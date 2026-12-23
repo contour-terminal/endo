@@ -25,7 +25,7 @@ let describe (points: list<Point>) (name: str): str =
     match (points, name) with
     | ([], "") -> "nothing"
     | ([{ x = 0; y = 0 }], _) -> "the origin"
-    | ({ x = px } :: _, _) -> $"{name}: {px}"
+    | ({x = px;_} :: _, _) -> $"{name}: {px}"
     | (_, other) -> other
 
 let classify (numbers: list<i64>): i64 =

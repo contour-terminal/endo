@@ -148,6 +148,12 @@ Target const* Lowerer::targetOf(syntax::NodeId node) const
     return target == _file.resolved.targets.end() ? nullptr : &target->second;
 }
 
+TopLevelRef const* Lowerer::topLevelOf(syntax::NodeId node) const
+{
+    auto const* const target = targetOf(node);
+    return target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+}
+
 LocalId Lowerer::newLocal(TypeId type, bool isMutable)
 {
     if (!_uses.type(type))
@@ -200,21 +206,23 @@ void Lowerer::leaveOut(ClauseKinds const& kinds)
 void Lowerer::leaveOutConditionOf(TypeId type, std::string const& caseName)
 {
     auto const* const named = typeAs<typedtree::NamedType>(type);
-    if (named != nullptr && named->module == _declarations.ownModule()
-        && (_conditions.contains({ named->name, {} }) || _conditions.contains({ named->name, caseName })))
+    auto const* const conditions = named == nullptr ? nullptr : findConditions(*named);
+    if (conditions != nullptr && (conditions->contains("") || conditions->contains(caseName)))
         leaveOut({ typedtree::ClauseKind::Where });
 }
 
-bool Lowerer::hasCondition(syntax::TypeExpr const& type)
+TypeConditions const* Lowerer::findConditions(typedtree::NamedType const& type) const
 {
-    if (std::holds_alternative<syntax::ConditionedType>(type.node))
-        return true;
-    auto found = false;
-    syntax::forEachChild(type, [&](auto const& child) {
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
-            found = found || hasCondition(child);
-    });
-    return found;
+    if (type.module == _declarations.ownModule())
+    {
+        auto const known = _conditions.find(type.name);
+        return known == _conditions.end() ? nullptr : &known->second;
+    }
+    auto const* const module = _declarations.findModule(type.module);
+    if (module == nullptr)
+        return nullptr; // A built-in type has none.
+    auto const known = module->types.find(type.name);
+    return known == module->types.end() ? nullptr : &known->second.conditions;
 }
 
 std::vector<typedtree::ClauseKind> Lowerer::notCheckedIn(Frame const& frame)

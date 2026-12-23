@@ -120,6 +120,8 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, MemberUse con
 
 Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const& target)
 {
+    if (isProperty(target, syntax::AccessorKind::Get))
+        return applicationOfValue(readProperty(expr, target, Position::Inner));
     auto const type = typeOf(expr);
     auto const known = [&](CallKind kind, std::size_t arity) {
         return Application { .kind = kind, .arity = arity, .type = type, .range = expr.range };

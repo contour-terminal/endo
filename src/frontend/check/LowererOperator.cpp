@@ -155,9 +155,11 @@ ExprId Lowerer::defaultValue(syntax::Expr const& expr, syntax::Binary const& nod
                { wrapped });
 }
 
-ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
+ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
     auto const* const target = targetOf(node.left->id);
+    if (target != nullptr && isProperty(*target, syntax::AccessorKind::Set))
+        return writeProperty(expr, *target, *node.right, position);
     if (auto const* const source = target == nullptr ? nullptr : std::get_if<LocalRef>(target))
         if (auto const known = _body.names.find(source->local);
             known != _body.names.end() && _body.locals.at(std::to_underlying(known->second)).isMutable)

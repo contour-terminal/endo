@@ -76,6 +76,7 @@ ModuleType describe(syntax::TypeDecl const& declaration)
     if (auto const* const choice = std::get_if<syntax::UnionDecl>(&declaration.definition))
         for (auto const& each: choice->cases)
             type.cases.push_back(each.name.name);
+    type.conditions = conditionsOf(declaration);
     return type;
 }
 

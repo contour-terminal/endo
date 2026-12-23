@@ -139,12 +139,14 @@ struct Lowered
 struct Sample
 {
     std::string_view source;
-    std::vector<std::string_view> parts;
+    std::vector<std::string_view> parts; ///< At least one.
 };
 
 /// @param samples Some sources.
 /// @param textOf Gives the text or shape of the tree of a source.
-/// @return Each part that is missing, with the source and what is there instead; empty if there is none.
+/// @return Each part that is missing, with the source and what is there instead, and each source without
+/// parts,
+///         which checks nothing; empty if there is none.
 [[nodiscard]] inline std::string missingParts(std::vector<Sample> const& samples,
                                               std::string (*textOf)(std::string_view) = shapeOf)
 {
@@ -152,6 +154,8 @@ struct Sample
     for (auto const& sample: samples)
     {
         auto const text = textOf(sample.source);
+        if (sample.parts.empty())
+            missing += std::format("{}\n  has no parts to look for in {}\n", sample.source, text);
         for (auto const part: sample.parts)
             if (!text.contains(part))
                 missing += std::format("{}\n  has no {}\n  but {}\n", sample.source, part, text);

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/check/TestInference.hpp>
@@ -278,6 +281,85 @@ TEST_CASE("Lowering: other modules")
               .contains(R"((record "Own" "P" 0)"));
 }
 
+TEST_CASE("Lowering: an imported type is declared once, whatever its arguments are")
+{
+    auto const modules = exportsOf({
+        { .name = "Lib",
+          .source = "type Box<'t> = { x: 't }\n"
+                    "type Tree<'t> = | Leaf | Node of 't * Tree<'t>\n"
+                    "let same (b: Box<'t>) = b\n" },
+    });
+    auto const sources = std::to_array<std::pair<std::string_view, std::string_view>>({
+        { "let f (a: Lib.Box<i64>) (b: Lib.Box<str>) = a.x", R"((record "Lib" "Box" 1)" },
+        { "let f (a: Lib.Tree<i64>) (b: Lib.Tree<list<Lib.Tree<str>>>) = a", R"((union "Lib" "Tree" 1)" },
+        { "let f (a: Lib.Box<i64>) = Lib.same a", R"((record "Lib" "Box" 1)" },
+    });
+    for (auto const& [source, declaration]: sources)
+    {
+        CAPTURE(source);
+        auto const text = treeOf(
+            std::format("import Lib\n{}", source), "t.endo", endo::typedtree::FileKind::Script, modules);
+        CAPTURE(text);
+        auto const first = text.find(declaration);
+        REQUIRE(first != std::string::npos);
+        CHECK(text.find(declaration, first + 1) == std::string::npos);
+    }
+}
+
+TEST_CASE("Lowering: a value of another module that can change is read in its turn")
+{
+    auto const modules = exportsOf({
+        { .name = "Lib",
+          .source = "let mut count = 0\nlet limit = 3\n"
+                    "let bump () =\n    count <- count + 1\n    count\n" },
+    });
+    auto const text = treeOf("import Lib\nlet add a b = a + b\nlet n = Lib.count |> add (Lib.bump ())",
+                             "t.endo",
+                             endo::typedtree::FileKind::Script,
+                             modules);
+    CAPTURE(text);
+    auto const read = text.find(R"((import "Lib" "count" 0 @)");
+    auto const bump = text.find(R"((callDirect (import "Lib" "bump"))");
+    REQUIRE(read != std::string::npos);
+    REQUIRE(bump != std::string::npos);
+    CHECK(read < bump);
+}
+
+TEST_CASE("Lowering: conditions of types from other modules are noted where values are made")
+{
+    auto const modules = exportsOf({
+        { .name = "Lib",
+          .source = "type P = { x: i64 where self > 0 }\n"
+                    "type Q = { x: i64 } where self.x > 0\n"
+                    "type S = | A of i64 | B of (i64 where self > 0)\n"
+                    "type R = { x: i64 }\n" },
+    });
+
+    struct Row
+    {
+        std::string_view source;
+        std::string_view expected;
+    };
+
+    auto const rows = std::vector<Row> {
+        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f (): Lib.Q = { x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f (q: Lib.Q) = { q with x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f () = Lib.B 1", .expected = R"((notChecked "where"))" },
+        { .source = "let f () = Lib.A 1", .expected = "(captures) (notChecked)" },
+        { .source = "let f (): Lib.R = { x = 1 }", .expected = "(captures) (notChecked)" },
+        { .source = "let f (p: Lib.P) = p.x", .expected = "(captures) (notChecked)" },
+    };
+    for (auto const& [source, expected]: rows)
+    {
+        CAPTURE(source);
+        auto const text = treeOf(
+            std::format("import Lib\n{}", source), "t.endo", endo::typedtree::FileKind::Script, modules);
+        CAPTURE(text);
+        CHECK(text.contains(expected));
+    }
+}
+
 TEST_CASE("Lowering: arithmetic of sizes and times")
 {
     checkSamples({
@@ -291,4 +373,47 @@ TEST_CASE("Lowering: arithmetic of sizes and times")
           .parts = { R"x((arith div (marks (0 overflow) (1 divisionByZero)) (field "bytes" (local 0)) (local 1)))x" } },
         { .source = "println (5MB + 1KB)", .parts = { R"x((record ("bytes") (arith add )x" } },
     });
+}
+
+TEST_CASE("Lowering: names of a pattern at the top level keep their numbers")
+{
+    checkSamples({
+        { .source = "let ((a, b) as c) = (1, \"x\")",
+          .parts = { R"((value 0 "a" (type 0)", R"((value 1 "b" (type 1)", R"((value 2 "c" (type 2)" } },
+        { .source = "let (a as b) = 5",
+          .parts = { R"((value 0 "a")",
+                     R"((value 1 "b")",
+                     "(initTopLevel 0 (local 1))",
+                     "(initTopLevel 1 (local 0))" } },
+        { .source = "let ((a, b) as c, d) = ((\"x\", \"y\"), \"z\")\nprintln d",
+          .parts = { R"((value 0 "a")",
+                     R"((value 1 "b")",
+                     R"((value 2 "c")",
+                     R"((value 3 "d")",
+                     "(topLevel 3 (typeArgs))" } },
+    });
+}
+
+TEST_CASE("Lowering: a case pattern in a 'let' at the top level")
+{
+    // The pattern has a target of its own, the case.
+    checkSamples({
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet (W n) = mk",
+          .parts = { R"((value 1 "n")",
+                     R"((match (topLevel 0 (typeArgs)) (arm (case "W" (bind 0 "n")))",
+                     "(initTopLevel 1 (local 0))" } },
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet (a, W b) = (1, mk)",
+          .parts = { R"((value 1 "a")", R"((value 2 "b")", R"((case "W" (bind 1 "b")))" } },
+        { .source = "type W = | W of i64 * str\nlet mk = W (5, \"x\")\nlet (W (n, s)) = mk\nprintln s",
+          .parts = { R"((case "W" (bind 0 "n") (bind 1 "s")))", R"((value 2 "s")" } },
+        // Only a name can be exported.
+        { .source = "type W = | W of i64\nlet mk = W 5\nlet export (W n) = mk",
+          .parts = { "'export' needs a name, not a pattern" } },
+    });
+}
+
+TEST_CASE("Lowering: a sample without parts checks nothing")
+{
+    CHECK_FALSE(missingParts({ { .source = "let x = 1", .parts = {} } }).empty());
+    CHECK(missingParts({ { .source = "let x = 1", .parts = { "(int 1)" } } }).empty());
 }

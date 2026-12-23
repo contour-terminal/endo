@@ -65,25 +65,12 @@ void Lowerer::declareType(syntax::Stmt const& statement,
             if (!_uses.type(field.type))
                 notSupported(statement.range, not_lowered::BuiltinTypes);
     };
-    auto const isConditioned = [](syntax::FieldDecl const& field) {
-        return hasCondition(*field.type);
-    };
-    if (type.condition)
-        _conditions.emplace(name, std::string {});
-    if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
-    {
-        addFields(std::get<typedtree::RecordDecl>(declaration->definition).fields);
-        if (std::ranges::any_of(record->fields, isConditioned))
-            _conditions.emplace(name, std::string {});
-    }
-    else if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
-    {
-        for (auto const& each: std::get<typedtree::UnionDecl>(declaration->definition).cases)
+    _conditions.emplace(name, conditionsOf(type));
+    if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration->definition))
+        addFields(record->fields);
+    else if (auto const* const choice = std::get_if<typedtree::UnionDecl>(&declaration->definition))
+        for (auto const& each: choice->cases)
             addFields(each.fields);
-        for (auto const& each: cases->cases)
-            if (std::ranges::any_of(each.parts, isConditioned))
-                _conditions.emplace(name, each.name.name);
-    }
     _tree.addTypeDecl(*std::move(declaration));
 }
 
@@ -123,8 +110,7 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 {
     for (auto const& binding: let.bindings)
     {
-        auto const* const target = targetOf(binding.target->id);
-        auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+        auto const* const topLevel = topLevelOf(binding.target->id);
         if (topLevel != nullptr
             && _file.resolved.bindings.at(std::to_underlying(topLevel->binding)).kind
                    == BindingKind::Function)
@@ -139,13 +125,13 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 void Lowerer::closeAtEnd(syntax::Pattern const& target)
 {
     auto const close = _uses.closingFunctionOf(typeOf(target.id));
-    if (!close || !std::holds_alternative<syntax::NamePattern>(target.node))
-        notSupported(target.range, not_lowered::UnnamedUse);
+    auto const* const topLevel = topLevelOf(target.id);
+    if (!close || topLevel == nullptr)
+        notSupported(target.range, not_lowered::UseOfParts);
     else if (_file.resolved.kind == typedtree::FileKind::Module)
         notSupported(target.range, not_lowered::ModuleUse);
     else
-        _cleanup.push_back(
-            { .binding = std::get<TopLevelRef>(*targetOf(target.id)).binding, .close = *close });
+        _cleanup.push_back({ .binding = topLevel->binding, .close = *close });
 }
 
 std::vector<typedtree::Generic> Lowerer::genericsOf(syntax::NodeId name) const
@@ -184,7 +170,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
         if (auto const* const first = targetOf(let.bindings.front().target->id))
             lowered.group = std::get<TopLevelRef>(*first).binding;
     auto const& known = _file.resolved.bindings.at(std::to_underlying(target.binding));
-    _tree.addBinding({ .name = known.name,
+    _tree.addBinding({ .name = nameInTree(known),
                        .type = typeOf(binding.target->id),
                        .generics = genericsOf(binding.target->id),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
@@ -216,10 +202,11 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
         auto const number = std::get<TopLevelRef>(*targetOf(name.id)).binding;
         return add(typedtree::InitTopLevelExpr { number }, _unit, place, { content });
     };
-    if (std::holds_alternative<syntax::NamePattern>(target.node))
+    // The pattern of a case has a target too.
+    if (topLevelOf(target.id) != nullptr)
     {
         _main.push_back(initialise(target, value, range));
-        if (isExported)
+        if (isExported && std::holds_alternative<syntax::NamePattern>(target.node))
             exportVariable(target, range);
         return;
     }
@@ -227,16 +214,21 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     // All names get their values in the arm of one `match`.
     auto names = PatternNames { .areCopies = true, .only = {}, .copies = {}, .locals = {} };
     auto const parts = pattern(target, names);
+    // In the order of their numbers, which is that of the source; in the tree, `as` comes first.
+    auto const found = namesOf(target);
     auto statements = std::vector<ExprId> {};
-    for (auto const& [name, local]: names.copies)
+    for (auto const* const name: found)
+    {
+        auto const local = names.locals.at(std::get<syntax::NamePattern>(name->node).name);
         statements.push_back(initialise(*name, localAt(local, name->range), name->range));
+    }
     if (statements.empty())
         statements.push_back(unitAt(range));
     auto const last = statements.back();
     statements.pop_back();
     _main.push_back(takeApart(value, parts, behind(std::move(statements), last), range));
     if (isExported)
-        for (auto const& [name, local]: names.copies)
+        for (auto const* const name: found)
             exportVariable(*name, range);
 }
 

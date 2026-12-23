@@ -80,6 +80,12 @@ class SourceClauses
                     walkBinding(binding, function);
                 return;
             }
+            if (auto const* const property = std::get_if<syntax::PropertyDecl>(&node.node))
+            {
+                for (auto const& accessor: property->accessors)
+                    walkBinding(accessor.function, function);
+                return;
+            }
             if (auto const* const loop = std::get_if<syntax::While>(&node.node))
                 note(loop->clauses, function);
             if (auto const* const loop = std::get_if<syntax::For>(&node.node))
@@ -214,6 +220,14 @@ TEST_CASE("Lowering: every clause is in the list of its function")
           R"((params (1 "x" 0)) (captures) (notChecked "where"))" },
         { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    x", R"((notChecked "where") (block)" },
         { "let f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
+        // Properties are functions; what runs later belongs to the function around it.
+        { "let mut s = 1\nlet x with get () = s and set (v: i64 where self > 0) = s <- v",
+          R"((params (0 "v" 0)) (captures) (notChecked "where"))" },
+        { "let x with get () =\n    assert true\n    1", R"((notChecked "assert"))" },
+        { "let f (n: i64) =\n    let l = lazy {\n        assert n > 0\n        n\n    }\n    force l",
+          R"((params (0 "n" 0)) (captures) (notChecked "assert"))" },
+        { "let f (n: i64) =\n    let q = seq {\n        assert n > 0\n        yield n\n    }\n    q",
+          R"((params (0 "n" 0)) (captures) (notChecked "assert"))" },
     });
     for (auto const& [source, part]: samples)
     {

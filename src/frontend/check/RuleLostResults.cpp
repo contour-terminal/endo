@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <frontend/check/HeldTypes.hpp>
+#include <frontend/check/KeptValues.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -44,10 +45,14 @@ namespace
 
         void found(syntax::Stmt const& statement, syntax::Let const& let)
         {
+            auto const isPropertyRead = [&](Target const& target) {
+                return isProperty(target);
+            };
             for (auto const& binding: let.bindings)
             {
                 // To take apart what the program still has loses nothing.
-                if (!binding.parameters.empty() || (takesApart(*binding.target) && isKept(*binding.body)))
+                if (!binding.parameters.empty()
+                    || (takesApart(*binding.target) && isKept(_file, *binding.body, isPropertyRead)))
                     continue;
                 look(*binding.target, { .let = statement.id, .visibility = let.visibility, .whole = {} });
             }
@@ -117,33 +122,12 @@ namespace
                    && !std::holds_alternative<syntax::WildcardPattern>(plain->node);
         }
 
-        /// @return Whether an expression only names a value, or a field or element of one, so that the value
-        /// is
-        ///         still there afterwards. A property makes a new value each time.
-        [[nodiscard]] bool isKept(syntax::Expr const& expr) const
+        /// @return Whether a target is a property.
+        [[nodiscard]] bool isProperty(Target const& target) const
         {
-            auto const* source = &expr;
-            while (true)
-            {
-                if (isProperty(source->id) || _file.members.contains(source->id))
-                    return false;
-                if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
-                    source = paren->inner.get();
-                else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
-                    source = index->base.get();
-                else if (auto const* const field = std::get_if<syntax::Field>(&source->node);
-                         field != nullptr && !_file.resolved.targets.contains(source->id))
-                    source = field->base.get();
-                else // `M.x` is a name too.
-                    return field != nullptr || std::holds_alternative<syntax::Name>(source->node);
-            }
-        }
-
-        [[nodiscard]] bool isProperty(syntax::NodeId node) const
-        {
-            if (auto const* const top = targetOf<TopLevelRef>(node))
+            if (auto const* const top = std::get_if<TopLevelRef>(&target))
                 return _file.resolved.bindings[std::to_underlying(top->binding)].kind == BindingKind::Getter;
-            auto const* const import = targetOf<ImportRef>(node);
+            auto const* const import = std::get_if<ImportRef>(&target);
             if (import == nullptr)
                 return false;
             return std::ranges::any_of(_imported | std::views::values, [&](auto const& module) {
