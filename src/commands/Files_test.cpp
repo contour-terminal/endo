@@ -183,7 +183,10 @@ TEST_CASE("cp -r with relative paths and links", "[commands]")
     CHECK(files.isSymlink("to/link"));
     CHECK(files.readFile("to/link/file") == "text");
     CHECK(files.isSymlink("to/fileLink"));
-    // Without -r, a link that is named is followed.
+    // A link that is named is followed, also with -r.
+    CHECK(runWith(services, { "cp", "-r", "from/link", "backup" }) == Outcome {});
+    CHECK_FALSE(files.isSymlink("backup"));
+    CHECK(files.readFile("backup/file") == "text");
     CHECK(runWith(services, { "cp", "from/fileLink", "copy" }) == Outcome {});
     CHECK_FALSE(files.isSymlink("copy"));
 }

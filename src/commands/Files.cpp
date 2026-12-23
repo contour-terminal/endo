@@ -287,10 +287,11 @@ namespace
         std::ignore = context.write(text);
     }
 
-    /// Gives a new file or link the name of an old one, which is gone only if that works.
+    /// Gives a new file or link the name of an old one.
     /// @param temporary The new one, in the same directory. In any case nothing has this name any more
     /// afterwards.
-    /// @return Nothing, or why it failed. The old one is still there then.
+    /// @return Nothing, or why it failed. The old one is still there then, except on Windows if it was a link
+    ///         and only the second attempt failed.
     [[nodiscard]] std::error_code moveIntoPlace(std::filesystem::path const& temporary,
                                                 std::filesystem::path const& target)
     {
@@ -676,9 +677,8 @@ namespace
                                                              CpOptions const& options)
     {
         auto const from = std::filesystem::path(source);
-        // With -r, links stay links. But `link/` stands for the directory behind the link.
-        auto const isLink = options.recursive && from.has_filename() && context.files.isSymlink(from);
-        if (!isLink && !context.files.exists(from))
+        // A link that is named is followed, also with -r: a backup must not become a link to the original.
+        if (!context.files.exists(from))
         {
             context.error(std::format("cp: cannot stat '{}': No such file or directory", source));
             return false;
@@ -690,13 +690,11 @@ namespace
             return false;
         }
 
-        if (isDirectory && !isLink)
+        if (isDirectory)
             return copyTree(context, source, target, options);
         if (options.noClobber && isTaken(context.files, target))
             return true;
-        if (auto const copied =
-                isLink ? copyLink(from, target) : context.files.copyFile(from, target, options.policy());
-            !copied)
+        if (auto const copied = context.files.copyFile(from, target, options.policy()); !copied)
         {
             context.error(std::format(
                 "cp: cannot copy '{}' to '{}': {}", source, normalizePath(target), copied.error()));

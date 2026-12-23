@@ -37,9 +37,11 @@ std::optional<std::string> InputFile::whyUnreadable(Context& context, std::strin
     if (path != std::filesystem::path(file))
         return std::nullopt;
     auto const isDirectory = context.files.isDirectory(path);
-    if (!isDirectory && context.files.exists(path))
+    auto const isPipeOrDevice =
+        !isDirectory && !context.files.isRegularFile(path) && context.files.exists(path);
+    if (isPipeOrDevice)
         return std::nullopt;
-    // Opening fails now, and says why.
+    // For a missing file and a directory, opening fails and says why. Any other is closed again at once.
     if (auto const opened = context.files.openRead(path); !opened)
         return opened.error();
     return isDirectory ? std::optional<std::string> { "Is a directory" } : std::nullopt;

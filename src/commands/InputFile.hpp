@@ -37,11 +37,11 @@ class InputFile
     [[nodiscard]] static std::expected<std::unique_ptr<InputFile>, std::string> open(
         Context& context, std::string const& file, ReadExtent extent = ReadExtent::CurrentSize);
 
-    /// Checks a name without opening the file.
+    /// Checks whether a file can be opened, and closes it again. A pipe or device is not opened, since that
+    /// may work only once.
     /// @param context The command's context.
     /// @param file The file as the user named it.
-    /// @return Why it cannot be read, if there is no such file or it is a directory. Otherwise nothing,
-    ///         although opening it may still fail.
+    /// @return Why it cannot be read, or nothing. For a pipe or device, opening it may still fail.
     [[nodiscard]] static std::optional<std::string> whyUnreadable(Context& context, std::string const& file);
 
     ~InputFile();

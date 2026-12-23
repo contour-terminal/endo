@@ -124,8 +124,8 @@ namespace
         auto const report = [&](std::string_view file, std::string_view reason) {
             context.error(std::format("{}: {}: {}", command, file, reason));
         };
-        // Check all first, so that errors come before any output. Without opening them: a pipe can be opened
-        // only once, and all of many files cannot be open at the same time.
+        // Check all first, so that errors come before any output. They cannot stay open meanwhile, since so
+        // many may be named.
         auto exitCode = 0;
         for (auto const& file: files)
         {
