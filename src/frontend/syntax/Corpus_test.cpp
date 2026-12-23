@@ -7,70 +7,33 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
 using testing::parsed;
+using testing::Program;
 using testing::shown;
+using testing::valuesOf;
 using namespace std::string_view_literals;
 
 namespace
 {
 
-/// The folder with the programs in the strict language.
-constexpr auto Corpus = std::string_view { ENDO_STRICT_TESTS_DIR };
-
 /// Correct programs that the parser does not read yet, as paths below the corpus folder.
 /// This list must be empty before the branch is merged.
 constexpr auto KnownProblems = std::array<std::string_view, 0> {};
 
-/// A program of the corpus.
-struct Program
-{
-    std::string name; ///< Its path below the corpus folder, with '/' between the parts.
-    std::string source;
-};
-
-/// @return The whole content of a file.
-[[nodiscard]] std::string readFile(std::filesystem::path const& path)
-{
-    auto stream = std::ifstream { path, std::ios::binary };
-    REQUIRE(stream.is_open());
-    return { std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> {} };
-}
-
 /// @return Every program of the corpus, ordered by name.
 [[nodiscard]] std::vector<Program> corpus()
 {
-    auto programs = std::vector<Program> {};
-    for (auto const& entry: std::filesystem::recursive_directory_iterator { Corpus })
-        if (entry.is_regular_file() && entry.path().extension() == ".endo")
-            programs.push_back({ .name = entry.path().lexically_relative(Corpus).generic_string(),
-                                 .source = readFile(entry.path()) });
-    std::ranges::sort(programs, {}, &Program::name);
-    return programs;
-}
-
-/// @return What follows `directive` on each line that begins with it, without the spaces in between.
-[[nodiscard]] std::vector<std::string> valuesOf(Program const& program, std::string_view directive)
-{
-    auto values = std::vector<std::string> {};
-    for (auto const part: program.source | std::views::split('\n'))
-    {
-        auto const line = std::string_view { part };
-        if (line.starts_with(directive))
-            values.emplace_back(
-                line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));
-    }
-    return values;
+    return testing::corpus(ENDO_STRICT_TESTS_DIR);
 }
 
 /// @return The messages that the parser must report for a program; none if it must parse.

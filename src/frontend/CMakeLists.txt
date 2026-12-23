@@ -5,9 +5,15 @@ add_library(endo-frontend STATIC
     Diagnostic.hpp
     Diagnostic.cpp
     Utf8.hpp
+    catalogue/Catalogue.hpp
+    catalogue/Catalogue.cpp
+    catalogue/LibraryFile.hpp
+    check/Scheme.hpp
+    check/Scheme.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
+    syntax/Natives.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp
@@ -17,6 +23,7 @@ add_library(endo-frontend STATIC
     syntax/ParserExpr.cpp
     syntax/ParserLet.cpp
     syntax/ParserLiteral.cpp
+    syntax/ParserNatives.cpp
     syntax/ParserPattern.cpp
     syntax/ParserStmt.cpp
     syntax/ParserType.cpp
@@ -31,6 +38,15 @@ add_library(endo-frontend STATIC
 target_link_libraries(endo-frontend PUBLIC endo-typedtree endo-lexer PRIVATE unicode::unicode)
 target_include_directories(endo-frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+# The built-in functions and types. The files belong to the runtime, but it is not needed to read them.
+include(EmbedFiles)
+endo_embed_files(endo-frontend
+    FUNCTION endo::frontend::embeddedLibraryFiles
+    HEADER frontend/catalogue/LibraryFile.hpp
+    DIRECTORY "${PROJECT_SOURCE_DIR}/src/runtime/library"
+    FILES Natives.endoi Prelude.endo Seq.endo
+)
+
 # Enable sanitizers and clang-tidy for the production library (always).
 enable_sanitizers(endo-frontend)
 enable_clang_tidy(endo-frontend)
@@ -41,6 +57,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        catalogue/Catalogue_test.cpp
         syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -48,6 +65,7 @@ if(ENDO_TESTING)
         syntax/ParserDeclError_test.cpp
         syntax/ParserExpr_test.cpp
         syntax/ParserLayout_test.cpp
+        syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
     )

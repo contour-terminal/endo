@@ -15,6 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -97,6 +98,11 @@ class Parser
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
     [[nodiscard]] File parseFile();
+
+    /// Reads the whole file as one that describes the runtime, see parseNatives(). Can be called once instead
+    /// of parseFile().
+    /// @return What could be read.
+    [[nodiscard]] NativesFile parseNativesFile();
 
   private:
     // {{{ Helper types
@@ -561,6 +567,14 @@ class Parser
     [[nodiscard]] UnionDecl parseUnionDecl();
     [[nodiscard]] std::vector<FieldDecl> parseCaseParts();
     [[nodiscard]] AliasDecl parseAliasDecl();
+
+    // }}}
+    // {{{ Descriptions of the runtime (ParserNatives.cpp)
+
+    void parseNativeItem(NativesFile& file);
+    [[nodiscard]] NativeValue parseNativeValue();
+    [[nodiscard]] ClosedType parseClosedType();
+    [[nodiscard]] Identifier parseMemberName(std::string_view what);
 
     // }}}
     // {{{ Commands (ParserCommand.cpp)
