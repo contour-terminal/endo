@@ -37,5 +37,5 @@ endif()
 # The strict front end must stay free of CoreVM, which the runtime that follows will replace.
 include(ForbidLinking)
 if(TARGET CoreVM)
-    endo_forbid_linking(CoreVM endo-typedtree endo-lexer endo-frontend endo-ide endo-format)
+    endo_forbid_linking(CoreVM endo-typedtree endo-lexer endo-frontend-objects endo-frontend endo-ide endo-format)
 endif()

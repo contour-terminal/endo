@@ -53,6 +53,13 @@ struct CatalogueProperty
 /// The limits of the type variables of functions, by the names of these.
 using FunctionLimits = std::map<std::string, std::vector<std::vector<TypeLimit>>, std::less<>>;
 
+/// What Catalogue::load() does with a function written in Endo that has no entry in the limits.
+enum class MissingLimits : uint8_t
+{
+    Allowed, ///< It has no limits. Only for who finds the limits out: `sort` would sort functions.
+    Refused, ///< That is an error.
+};
+
 /// The built-in functions and types. The type checker takes them from here, and the code generator
 /// implements them under the same names.
 class Catalogue
@@ -63,14 +70,16 @@ class Catalogue
     /// start with `X.`
     /// @param files The files. They can use each other's types.
     /// @param limits What the bodies of functions written in Endo need. They are not looked at here, but by
-    ///               checkLibrary(). A function that is not there has no limits.
+    ///               checkLibrary().
     /// @param properties The properties of the shell. The files must have their types.
+    /// @param missing What to do about a function that is not in the limits.
     /// @return The catalogue, or all errors, each with its file and place. The line of an error in a property
     ///         is its number in `properties`, counted from 1.
     [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> load(
         std::span<LibraryFile const> files,
         FunctionLimits const& limits = {},
-        std::span<ShellProperty const> properties = {});
+        std::span<ShellProperty const> properties = {},
+        MissingLimits missing = MissingLimits::Allowed);
 
     /// @return The catalogue of the files in src/runtime/library, which are part of the program.
     [[nodiscard]] static Catalogue const& builtIn();
