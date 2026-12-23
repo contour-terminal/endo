@@ -28,8 +28,8 @@ namespace
     constexpr auto FirstInvented = uint32_t { 1 } << 31;
 
     /// The rules of all groups of nodes.
-    constexpr auto RuleGroups = std::array { numberRules,  stringRules,  dataRules,    patternRules,
-                                             cleanupRules, controlRules, functionRules };
+    constexpr auto RuleGroups = std::array { numberRules,  stringRules,  dataRules,     patternRules,
+                                             cleanupRules, controlRules, functionRules, commandRules };
 
     /// The rules of all groups of built-ins.
     constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
@@ -201,6 +201,12 @@ FunctionRef ModuleContext::hostFunction(std::string_view name, wasm::FuncType co
 GlobalRef ModuleContext::moduleNumber()
 {
     return _builder.importGlobal("module", "number", wasm::GlobalType { .type = wasm::I32 });
+}
+
+uint32_t ModuleContext::addCommand(CommandDescription command)
+{
+    _commands.push_back(std::move(command));
+    return static_cast<uint32_t>(_commands.size() - 1);
 }
 
 void ModuleContext::declare(typedtree::BindingId binding, CallTarget target)

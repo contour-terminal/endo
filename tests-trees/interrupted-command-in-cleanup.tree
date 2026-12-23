@@ -1,0 +1,31 @@
+; Ctrl-C while a command of the cleanup runs warns, and the command goes on. The script stops after the cleanup.
+; interrupts: not-pressed pressed
+; expect: body
+; expect: done
+; expect: Ok ()
+; expect-error-output: Cleaning up. Press Ctrl-C again to stop without cleaning up.
+; expect-cancelled: yes
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (var 0))
+    (2 unit)
+    (3 (fun 1 2))
+    (4 i64)
+    (5 (named "builtin" "Error"))
+    (6 (result 2 5)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 4) (field "message" 0))
+    (builtin "println" (type 3) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (tryFinally 2 @9:1-9:9
+      (callDirect (builtin "println") 2 @2:1-2:9 (typeArgs 0)
+        (string "body" 0 @1:1-1:9))
+      (callDirect (builtin "println") 2 @8:1-8:9 (typeArgs 6)
+        (command print 6 @7:1-7:9
+          (program @6:1-6:9
+            (string "endo-test-program" 0 @5:1-5:9)
+            (string "wait" 0 @3:1-3:9)
+            (string "300" 0 @4:1-4:9)))))
+    (callDirect (builtin "println") 2 @11:1-11:9 (typeArgs 0)
+      (string "never" 0 @10:1-10:9))))

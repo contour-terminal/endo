@@ -15,7 +15,8 @@
 ;;
 ;;   The body ended normally:      `begin_cleanup`, the cleanup, `end_cleanup`, `cleaned`.
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
-;;   An `exitWith` leaves `main`:  `leaving_main` with its value, then for each cleanup the same as if the body
+;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
+;;                                 the built-in record; then for each cleanup the same as if the body
 ;;                                 had ended normally, and last `leave_main`.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
@@ -148,6 +149,17 @@
   (import "host" "format_f32" (func $format_f32 (param f32 (ref array)) (result i32)))
   (import "host" "format_f64" (func $format_f64 (param f64 (ref array)) (result i32)))
 
+  ;; Runs a `command` and waits for it: the number of the module it is in, and its number there. The operands
+  ;; are an $arguments. Results: 1 if it failed, else 0; the code and the message of the `Error`, or 0 and the
+  ;; captured output; and an InterruptAnswer.
+  (import "host" "run_command"
+    (func $host_run_command
+      (param $module i32) (param $command i32) (param $operands (ref array)) (param $phase i32)
+      (result i32 i64 (ref array) i32)))
+  ;; The built-in functions of commands: a CommandFunction and its argument.
+  (import "host" "command_text"
+    (func $command_text (param $function i32) (param $text (ref array)) (result (ref array))))
+
   ;; A failed check: the number of the module it is in, and the number of its mark there.
   (tag $failure (export "failure") (param i32 i32))
   ;; The program ends itself: its exit code.
@@ -170,9 +182,12 @@
   (global $cleanup_started (mut i32) (i32.const 0))
 
   ;; Asks the host in the phase $phase and does what it answers. Throws `cancelled` only while Running.
-  (func $ask (param $phase i32) (local $answer i32)
+  (func $ask (param $phase i32)
     (global.set $countdown (global.get $interval))
-    (local.set $answer (call $poll (local.get $phase)))
+    (call $obey (call $poll (local.get $phase)) (local.get $phase)))
+
+  ;; Does what the host answered in the phase $phase.
+  (func $obey (param $answer i32) (param $phase i32)
     ;; GoOn
     (if (i32.eqz (local.get $answer)) (then (return)))
     ;; Cancel, while Running
@@ -188,8 +203,11 @@
 
   ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
   (func $check (export "check")
-    ;; Cleanup or Running
-    (call $ask (select (i32.const 2) (i32.const 0) (global.get $cleaning))))
+    (call $ask (call $phase)))
+
+  ;; Cleanup or Running
+  (func $phase (result i32)
+    (select (i32.const 2) (i32.const 0) (global.get $cleaning)))
 
   ;; Counts for the next question for Ctrl-C.
   (func $count
@@ -251,25 +269,76 @@
     (call $write_line (i32.const 1)
       (array.get $values (call $fields_of (local.get $result)) (i32.const 0))))
 
-  ;; What `enter` prints to standard error when the program has ended, however it did: the content of the
-  ;; `Error` that left the top-level statements. Null if there is none.
+  ;; What `enter` prints to standard error when the program has ended, however it did: the text of the `Error`
+  ;; that left the top-level statements. Null if there is none.
   (global $last_words (mut (ref null $string)) (ref.null $string))
+  ;; The exit code after an `Error` or a `None` left them.
+  (global $last_code (mut i32) (i32.const 1))
   ;; Notes that an `exitWith` leaves the top-level statements with $value, an `Error` or a `None`.
   (func (export "leaving_main") (param $value (ref $object)) (local $fields (ref $values))
+    (global.set $last_code (i32.const 1))
     (local.set $fields (call $fields_of (local.get $value)))
     (if (array.len (local.get $fields))
       (then
         (global.set $last_words (call $line_of (array.get $values (local.get $fields) (i32.const 0)))))))
+  ;; The same for an `Error` with the built-in record, which has a code and a message. $place is where the
+  ;; `exitWith` stands: what the text starts with.
+  (func (export "leaving_main_from") (param $value (ref $object)) (param $place (ref $string))
+    (local $error (ref $object)) (local $text (ref $buffer))
+    (local.set $error
+      (ref.cast (ref $object) (array.get $values (call $fields_of (local.get $value)) (i32.const 0))))
+    (global.set $last_code (call $exit_code (call $number_in (local.get $error) (i32.const 0))))
+    ;; It must not look as if the script had succeeded.
+    (if (i32.eqz (global.get $last_code)) (then (global.set $last_code (i32.const 1))))
+    (local.set $text (call $new_buffer))
+    (call $append_text (local.get $text) (local.get $place))
+    (call $append_text (local.get $text)
+      (ref.cast (ref $string) (array.get $values (call $fields_of (local.get $error)) (i32.const 1))))
+    (call $append_byte (local.get $text) (i32.const 10))
+    (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
-  (func (export "leave_main") (throw $exit (i32.const 1)))
+  (func (export "leave_main") (throw $exit (global.get $last_code)))
 
-  ;; The built-in exit. A code that no process can end with becomes 255.
+  ;; The built-in exit.
   (func (export "exit_with") (param $code i64) (result eqref)
-    (throw $exit
-      (select
-        (i32.wrap_i64 (local.get $code))
-        (i32.const 255)
-        (i64.le_u (local.get $code) (i64.const 255)))))
+    (throw $exit (call $exit_code (local.get $code))))
+  ;; A code that no process can end with becomes 255.
+  (func $exit_code (param $code i64) (result i32)
+    (select
+      (i32.wrap_i64 (local.get $code))
+      (i32.const 255)
+      (i64.le_u (local.get $code) (i64.const 255))))
+
+  ;; ---- Commands
+
+  ;; Runs a `command`. Results: 1 if it failed, else 0; then the code and the message of the `Error`, or 0 and
+  ;; the captured output.
+  (func (export "run_command")
+    (param $module i32) (param $command i32) (param $operands (ref $arguments))
+    (result i32 i64 (ref $string))
+    (local $phase i32) (local $answer i32)
+    (local $failed i32) (local $code i64) (local $text (ref array))
+    ;; A press from before the command is none that its programs could have handled.
+    (call $check)
+    (local.set $phase (call $phase))
+    (call $host_run_command
+      (local.get $module) (local.get $command) (local.get $operands) (local.get $phase))
+    (local.set $answer)
+    (local.set $text)
+    (local.set $code)
+    (local.set $failed)
+    (call $obey (local.get $answer) (local.get $phase))
+    (local.get $failed)
+    (local.get $code)
+    (ref.cast (ref $string) (local.get $text)))
+
+  ;; The built-ins Command.quote, Command.home and Command.endLine.
+  (func (export "command_quote") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 0) (local.get $text))))
+  (func (export "command_home") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 1) (local.get $text))))
+  (func (export "command_end_line") (param $text (ref $string)) (result (ref $string))
+    (ref.cast (ref $string) (call $command_text (i32.const 2) (local.get $text))))
 
   ;; ---- Whole numbers
 

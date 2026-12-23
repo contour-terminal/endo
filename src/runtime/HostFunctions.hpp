@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <codegen/CompiledModule.hpp>
+#include <commands/Pipeline.hpp>
 #include <isoline/api/Store.hpp>
 #include <isoline/api/Types.hpp>
 #include <isoline/binary/Types.hpp>
@@ -34,6 +38,11 @@ struct HostServices
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
     /// Describes a failed check by the number of its module and of its mark there: place and kind.
     std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
+    /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
+    /// none.
+    std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;
+    /// What running commands needs; nothing if the session cannot run any. Its `takeInterrupt` is not used.
+    std::optional<commands::Services> const& commands;
 };
 
 /// A function that programs import from the module `host`.
@@ -50,7 +59,7 @@ struct HostFunction
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
 /// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
-/// - floatFunctions().
+/// - floatFunctions() and commandFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 
@@ -63,6 +72,22 @@ struct HostFunction
 [[nodiscard]] std::unexpected<isoline::api::Abrupt> hostFailure(HostServices const& services,
                                                                 std::string_view name,
                                                                 std::string_view complaint);
+
+/// Ends the program as out of memory.
+/// @return What the host function is to return as its error.
+[[nodiscard]] std::unexpected<isoline::api::Abrupt> outOfMemory() noexcept;
+
+/// Reads a text that a program passed.
+/// @param store The store of the program.
+/// @param array The text, an array of i8.
+/// @return Its bytes; nothing if it is something else.
+[[nodiscard]] std::optional<std::string> readText(isoline::api::Store& store, isoline::api::Ref const& array);
+
+/// Makes a text that a host function returns, of the type `$string` in runtime.wat.
+/// @param store The store of the program.
+/// @param text The text, in UTF-8.
+/// @return A new array of i8; nothing if memory ran out.
+[[nodiscard]] std::optional<isoline::api::Ref> newText(isoline::api::Store& store, std::string_view text);
 
 /// Calls a function of a program from a host function. Every host function that calls back does it with this
 /// one, and returns the error it gives, whatever else it does.

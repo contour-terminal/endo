@@ -19,6 +19,7 @@ if(ENDO_TESTING)
         Lowering.cpp
         Lowering.hpp
         LoweringCleanup.cpp
+        LoweringCommands.cpp
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp
@@ -52,7 +53,10 @@ if(ENDO_TESTING)
     target_compile_definitions(test-endo-codegen PRIVATE
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TREES_OF_THE_FRONT_END="${CMAKE_SOURCE_DIR}/src/typedtree/testdata"
+        # The external program that commands in trees run.
+        ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
     )
+    add_dependencies(test-endo-codegen endo-test-program)
     add_test(NAME test-endo-codegen COMMAND test-endo-codegen)
     enable_sanitizers(test-endo-codegen)
     enable_clang_tidy(test-endo-codegen)

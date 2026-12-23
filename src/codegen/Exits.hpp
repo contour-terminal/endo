@@ -104,10 +104,13 @@ class Exits
     /// @param number The number of the `tryWith`, whose body is being written.
     void leaveTry(typedtree::TryId number);
 
-    /// Leaves the function, or `main`, with the value on the stack.
-    /// @param representation How the value looks: like the function's result, or, in `main`, any option or
-    ///                       result.
+    /// Leaves a function other than `main` with the value on the stack.
+    /// @param representation How the value looks: like the function's result.
     void leaveFunction(Representation const& representation);
+
+    /// Leaves `main`. The runtime module already knows what is to be printed after the cleanup, and the exit
+    /// code.
+    void leaveMain();
 
   private:
     /// A scope whose body is being written.

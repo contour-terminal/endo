@@ -18,6 +18,9 @@ namespace
 
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "Command.endLine", .home = RuntimeModule, .import = "command_end_line", .marks = {} },
+        { .name = "Command.home", .home = RuntimeModule, .import = "command_home", .marks = {} },
+        { .name = "Command.quote", .home = RuntimeModule, .import = "command_quote", .marks = {} },
         { .name = "append", .home = InPlace, .import = {}, .marks = {} },
         { .name = "byte_length", .home = InPlace, .import = {}, .marks = {} },
         { .name = "codepoint_length", .home = RuntimeModule, .import = "codepoint_length", .marks = {} },

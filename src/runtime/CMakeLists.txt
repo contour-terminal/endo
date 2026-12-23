@@ -78,6 +78,8 @@ if(ENDO_TESTING)
     add_library(endo-runtime STATIC
         Bigint.cpp
         Bigint.hpp
+        CommandFunctions.cpp
+        CommandFunctions.hpp
         EngineConfig.hpp
         FloatFunctions.cpp
         FloatFunctions.hpp

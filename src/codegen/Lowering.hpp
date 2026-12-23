@@ -138,6 +138,15 @@ class ModuleContext
     /// @return The number of this module in its session, a constant global.
     [[nodiscard]] GlobalRef moduleNumber();
 
+    /// Adds what is constant in a `command`.
+    /// @param command The description.
+    /// @return Its number, which the runtime module's `run_command` takes.
+    [[nodiscard]] uint32_t addCommand(CommandDescription command);
+
+    /// Hands out the descriptions added so far.
+    /// @return Them, by number.
+    [[nodiscard]] std::vector<CommandDescription> takeCommands() noexcept { return std::move(_commands); }
+
     /// Makes a top-level function known, so that it can be called.
     /// @param binding The function in the tree.
     /// @param target The function in the module.
@@ -191,6 +200,7 @@ class ModuleContext
     std::map<typedtree::BindingId, LocalStorage> _values;
     Known<DataRef> _literalData;
     Known<GlobalRef> _literalGlobals;
+    std::vector<CommandDescription> _commands;
     Objects _objects;
     FunctionValues _functionValues;
 };
@@ -484,6 +494,10 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
+/// Pushes a string that is known when the module is compiled.
+/// @param lowering The function under construction.
+/// @param literal The string.
+void pushLiteral(Lowering& lowering, std::string const& literal);
 /// Compares the two strings on the stack.
 /// @param lowering The function under construction.
 /// @param op How to compare them.
@@ -500,5 +514,7 @@ void emitStringComparison(Lowering& lowering, typedtree::CompareOp op);
                                         typedtree::Expr const& expr);
 /// @return The rules for calls and function values.
 [[nodiscard]] std::span<LoweringRule const> functionRules() noexcept;
+/// @return The rule for `command`.
+[[nodiscard]] std::span<LoweringRule const> commandRules() noexcept;
 
 } // namespace endo::codegen

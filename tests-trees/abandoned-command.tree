@@ -1,0 +1,26 @@
+; The second Ctrl-C during the cleanup abandons the command and all that follows.
+; interrupts: not-pressed pressed pressed
+; expect: body
+; expect-error-output: Cleaning up. Press Ctrl-C again to stop without cleaning up.
+; expect-abandoned: the cleanup was abandoned after Ctrl-C
+(tree 3 "test.endo" script
+  (types
+    (0 str)
+    (1 (var 0))
+    (2 unit)
+    (3 (fun 1 2))
+    (4 i64)
+    (5 (named "builtin" "Error"))
+    (6 (result 2 5)))
+  (uses
+    (record "builtin" "Error" 0 (field "code" 4) (field "message" 0))
+    (builtin "println" (type 3) (arity 1) (generics ()))
+    (command "sleep"))
+  (main (notChecked) (cleanup)
+    (tryFinally 2 @7:1-7:9
+      (callDirect (builtin "println") 2 @2:1-2:9 (typeArgs 0)
+        (string "body" 0 @1:1-1:9))
+      (callDirect (builtin "println") 2 @6:1-6:9 (typeArgs 6)
+        (command print 6 @5:1-5:9
+          (builtinCommand "sleep" @4:1-4:9
+            (string "10" 0 @3:1-3:9)))))))

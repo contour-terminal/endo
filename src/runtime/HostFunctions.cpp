@@ -8,6 +8,7 @@
 #include <variant>
 
 #include <isoline/api/Roots.hpp>
+#include <runtime/CommandFunctions.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
@@ -21,26 +22,6 @@ namespace
 {
 
     constexpr auto I32 = api::ValueType { .kind = api::ValueKind::I32 };
-
-    /// Reads the array @p array of i8.
-    /// @return Its bytes; nothing if it is another kind of array.
-    std::optional<std::string> readText(api::Store& store, api::Ref const& array)
-    {
-        auto const length = store.arrayLength(array);
-        if (!length)
-            return std::nullopt;
-        auto text = std::string {};
-        text.reserve(*length);
-        for (auto const index: std::views::iota(uint32_t { 0 }, *length))
-        {
-            auto const element = store.arrayGet(array, index);
-            auto const* const byte = element ? std::get_if<api::I32>(&*element) : nullptr;
-            if (byte == nullptr || !std::in_range<uint8_t>(byte->bits))
-                return std::nullopt;
-            text.push_back(static_cast<char>(byte->bits));
-        }
-        return text;
-    }
 
     /// The host function `poll`.
     std::shared_ptr<api::IHostFunction> makePoll(HostServices services)
@@ -145,6 +126,7 @@ std::vector<HostFunction> hostFunctions()
         },
     };
     functions.append_range(floatFunctions());
+    functions.append_range(commandFunctions());
     return functions;
 }
 
@@ -154,6 +136,49 @@ std::unexpected<api::Abrupt> hostFailure(HostServices const& services,
 {
     services.complaint = std::format("host function '{}': {}", name, complaint);
     return std::unexpected { api::Abrupt { api::HostFailure { .kind = api::HostFailureKind::Embedder } } };
+}
+
+std::unexpected<api::Abrupt> outOfMemory() noexcept
+{
+    return std::unexpected { api::Abrupt { api::Trap { api::TrapCode::AllocationLimitExceeded } } };
+}
+
+std::optional<std::string> readText(api::Store& store, api::Ref const& array)
+{
+    auto const length = store.arrayLength(array);
+    if (!length)
+        return std::nullopt;
+    auto text = std::string {};
+    text.reserve(*length);
+    for (auto const index: std::views::iota(uint32_t { 0 }, *length))
+    {
+        auto const element = store.arrayGet(array, index);
+        auto const* const byte = element ? std::get_if<api::I32>(&*element) : nullptr;
+        if (byte == nullptr || !std::in_range<uint8_t>(byte->bits))
+            return std::nullopt;
+        text.push_back(static_cast<char>(byte->bits));
+    }
+    return text;
+}
+
+std::optional<api::Ref> newText(api::Store& store, std::string_view text)
+{
+    if (!std::in_range<uint32_t>(text.size()))
+        return std::nullopt;
+    // The store knows equal types already, so this is only a lookup.
+    auto const type = store.defineArrayType(
+        api::ArrayType { .element = { .storage = { .packed = isoline::binary::PackedType::I8 },
+                                      .mutability = api::Mutability::Var } });
+    if (!type)
+        return std::nullopt;
+    auto const array = store.newArray(*type, static_cast<uint32_t>(text.size()), api::I32 { 0 });
+    if (!array)
+        return std::nullopt;
+    for (auto const& [index, character]: std::views::enumerate(text))
+        if (!store.arraySet(
+                *array, static_cast<uint32_t>(index), api::I32 { static_cast<unsigned char>(character) }))
+            return std::nullopt;
+    return *array;
 }
 
 std::expected<void, api::Abrupt> callBack(api::HostContext& context,

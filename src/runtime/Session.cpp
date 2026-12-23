@@ -74,14 +74,17 @@ namespace
         std::string complaint; ///< Why a host function failed; empty if none did.
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
+        std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
+        std::optional<commands::Services> commands;
     };
 
-    /// What a session keeps of a module, for failure messages. There is one for each command ever typed at a
-    /// prompt, so it has to be small.
+    /// What a session keeps of a module, for failure messages and to run commands. There is one for each
+    /// command ever typed at a prompt, so it has to be small.
     struct ModuleRecord
     {
         std::string file;
         std::vector<typedtree::Mark> marks;
+        std::vector<codegen::CommandDescription> commands;
     };
 
     /// The mark @p mark of the module @p module among @p records; null if there is none.
@@ -242,8 +245,11 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
-        .hostSide = std::make_unique<HostSide>(
-            HostSide { .interrupts = Interrupts { host }, .complaint = {}, .describeFailure = {} }),
+        .hostSide = std::make_unique<HostSide>(HostSide { .interrupts = Interrupts { host },
+                                                          .complaint = {},
+                                                          .describeFailure = {},
+                                                          .findCommand = {},
+                                                          .commands = options.commands }),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
@@ -263,12 +269,22 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
                            failed->range.column,
                            toString(failed->kind));
     };
+    state->hostSide->findCommand =
+        [records = &state->records](int32_t number, int32_t command) -> codegen::CommandDescription const* {
+        auto const position = static_cast<uint32_t>(command);
+        if (static_cast<uint32_t>(number) >= records->size())
+            return nullptr;
+        auto const& all = records->at(static_cast<uint32_t>(number)).commands;
+        return position < all.size() ? &all[position] : nullptr;
+    };
     auto const services = HostServices {
         .store = *state->store,
         .host = host,
         .interrupts = state->hostSide->interrupts,
         .complaint = state->hostSide->complaint,
         .describeFailure = state->hostSide->describeFailure,
+        .findCommand = state->hostSide->findCommand,
+        .commands = state->hostSide->commands,
     };
     auto functions = endo::runtime::hostFunctions();
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
@@ -376,7 +392,9 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
-    records.push_back({ .file = std::move(module.file), .marks = std::move(module.marks) });
+    records.push_back({ .file = std::move(module.file),
+                        .marks = std::move(module.marks),
+                        .commands = std::move(module.commands) });
     auto const instance = store->instantiateByPosition(*loaded, *imports);
     if (!instance)
     {

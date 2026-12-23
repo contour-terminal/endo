@@ -49,6 +49,14 @@ enum class InterruptAnswer : uint8_t
                           ///< stopped already. Only during Cleanup.
 };
 
+/// The built-in functions of commands: the first parameter of the host function `host.command_text`.
+enum class CommandFunction : uint8_t
+{
+    Quote = 0,   ///< `Command.quote`
+    Home = 1,    ///< `Command.home`
+    EndLine = 2, ///< `Command.endLine`
+};
+
 /// What kind of value an object is: the field `kind` of its descriptor.
 enum class ObjectKind : uint8_t
 {

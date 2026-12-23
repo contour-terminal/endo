@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/Overloaded.hpp>
+#include <core/platform/Clock.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+#include <core/tui/ClipboardWriter.hpp>
+#include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -32,18 +39,27 @@
 #include <variant>
 #include <vector>
 
+#include <fcntl.h>
+
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/RuntimeTypes.hpp>
+#include <commands/PipeSupport.hpp>
+#include <commands/Pipeline.hpp>
+#include <commands/SystemText.hpp>
+#include <commands/TestServices.hpp>
 #include <isoline/Features.hpp>
 #include <isoline/binary/Decoder.hpp>
 #include <isoline/binary/Encoder.hpp>
 #include <isoline/binary/Module.hpp>
 #include <isoline/binary/NameSection.hpp>
 #include <isoline/binary/Opcode.hpp>
+#include <platform/PosixCompat.hpp>
+#include <platform/Streams.hpp>
+#include <platform/testing/MockProcessProvider.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/RuntimeModule.hpp>
@@ -59,6 +75,8 @@
 using namespace endo::codegen;
 using namespace endo::typedtree;
 
+namespace commands = endo::commands;
+namespace fs = std::filesystem;
 namespace runtime = endo::runtime;
 
 using Catch::Matchers::ContainsSubstring;
@@ -84,6 +102,12 @@ class TestHost final: public runtime::Host
         (stream == runtime::Stream::Output ? output : errors) += text;
     }
 
+    void flush() noexcept override
+    {
+        if (onFlush)
+            onFlush();
+    }
+
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
         auto const question = questions++;
@@ -104,7 +128,121 @@ class TestHost final: public runtime::Host
     std::string output;
     std::string errors;
     std::vector<runtime::CtrlC> interrupts;
-    std::size_t questions = 0; ///< How often the program asked for Ctrl-C.
+    std::size_t questions = 0;     ///< How often the program asked for Ctrl-C.
+    std::function<void()> onFlush; ///< Writes `output` and `errors` to where commands write.
+};
+
+/// Where the commands of trees run: in a directory of their own, which is also the home directory of the
+/// user. The only external program they find is `endo-test-program`. Their streams are files.
+class Surroundings
+{
+  public:
+    Surroundings()
+    {
+        fs::create_directory(_work);
+        commands::ignoreClosedPipes();
+    }
+
+    ~Surroundings()
+    {
+        for (auto const handle: { _input, _output.handle, _errors.handle })
+            commands::testing::nativeProcesses().closeHandle(handle);
+    }
+
+    Surroundings(Surroundings const&) = delete;
+    Surroundings(Surroundings&&) = delete;
+    Surroundings& operator=(Surroundings const&) = delete;
+    Surroundings& operator=(Surroundings&&) = delete;
+
+    /// What a session needs to run commands here.
+    [[nodiscard]] commands::Services services()
+    {
+        return {
+            .files = _files,
+            .workingDirectory = _workingDirectory,
+            .environment = _environment,
+            .processes = commands::testing::nativeProcesses(),
+            .processList = _processList,
+            .system = _system,
+            .highlighters = _highlighters,
+            .makeClipboard =
+                [] {
+                    return core::tui::ClipboardWriter { [] -> core::tui::TerminalChannelResult {
+                                                           return std::unexpected(
+                                                               core::tui::TerminalChannelError::NoTerminal);
+                                                       },
+                                                        core::platform::defaultSteadyClock() };
+                },
+            .endoProgram = ENDO_TEST_PROGRAM,
+            .standard = { .input = _input, .output = _output.handle, .errors = _errors.handle },
+            .captureLimit = 100'000,
+            .takeInterrupt = {},
+        };
+    }
+
+    /// Deletes the files that commands made.
+    void clean() const
+    {
+        for (auto const& entry: fs::directory_iterator { _work })
+            fs::remove_all(entry.path());
+    }
+
+    /// Writes what the program printed to where commands write.
+    void append(std::string const& output, std::string const& errors) const
+    {
+        CHECK(endo::platform::writeAll(_output.handle, output) == endo::platform::WriteResult::Complete);
+        CHECK(endo::platform::writeAll(_errors.handle, errors) == endo::platform::WriteResult::Complete);
+    }
+
+    /// What was written since the last time.
+    [[nodiscard]] std::string takeOutput() { return take(_output); }
+
+    [[nodiscard]] std::string takeErrors() { return take(_errors); }
+
+  private:
+    /// A file that is written to.
+    struct Written
+    {
+        fs::path path;
+        core::platform::NativeHandle handle = core::platform::InvalidHandle;
+        std::size_t taken = 0; ///< How much of it was looked at already.
+    };
+
+    /// Makes a file and opens it.
+    [[nodiscard]] static core::platform::NativeHandle open(fs::path const& path, int flags)
+    {
+        auto const handle = commands::testing::nativeProcesses().openFile(path, flags | O_CREAT);
+        REQUIRE(handle.has_value());
+        return *handle;
+    }
+
+    [[nodiscard]] Written written(std::string_view name) const
+    {
+        auto const path = _directory / name;
+        return { .path = path, .handle = open(path, O_WRONLY | O_APPEND) };
+    }
+
+    [[nodiscard]] std::string take(Written& file) const
+    {
+        auto const content = _files.readFile(file.path);
+        REQUIRE(content.has_value());
+        return content->substr(std::exchange(file.taken, content->size()));
+    }
+
+    core::testing::ScopedTempDir _directory { "endo_trees" };
+    fs::path _work = _directory / "work";
+    core::platform::NativeFileSystem _files;
+    core::platform::testing::TestWorkingDirectory _workingDirectory { _work.string() };
+    core::platform::testing::TestProcessEnvironment _environment { {
+        { "HOME", commands::fromSystemPath(_work) },
+        { "PATH", commands::fromSystemPath(fs::path { ENDO_TEST_PROGRAM }.parent_path()) },
+    } };
+    endo::platform::testing::MockProcessProvider _processList;
+    commands::testing::FixedSystem _system;
+    core::tui::SyntaxHighlighterRegistry _highlighters;
+    core::platform::NativeHandle _input = open(_directory / "input", O_RDONLY);
+    Written _output = written("output");
+    Written _errors = written("errors");
 };
 
 /// A program under construction. Every expression added with node() has a range of its own and the marks it
@@ -299,10 +437,38 @@ struct Machine
     explicit Machine(Setup const& setup)
     {
         auto created = runtime::Session::create(
-            { .engine = setup.engine, .collectGarbage = setup.collectGarbage }, host);
+            {
+                .engine = setup.engine,
+                .collectGarbage = setup.collectGarbage,
+                .commands = surroundings.services(),
+            },
+            host);
         INFO((created ? std::string {} : created.error()));
         REQUIRE(created.has_value());
         session.emplace(*std::move(created));
+        host.onFlush = [this] {
+            surroundings.append(std::exchange(host.output, {}), std::exchange(host.errors, {}));
+            hasFlushed = true;
+        };
+    }
+
+    /// Prepares for the next program. See TestHost::reset().
+    void reset(std::vector<runtime::CtrlC> answers = {})
+    {
+        host.reset(std::move(answers));
+        surroundings.clean();
+    }
+
+    /// Runs a module. Afterwards the host has all that it and its commands wrote, in the order they did.
+    std::expected<runtime::Ending, std::string> runWithCommands(CompiledModule const& module)
+    {
+        auto ending = session->run(module);
+        if (std::exchange(hasFlushed, false))
+        {
+            host.output.insert(0, surroundings.takeOutput());
+            host.errors.insert(0, surroundings.takeErrors());
+        }
+        return ending;
     }
 
     /// Runs a module and compares what it does.
@@ -318,7 +484,9 @@ struct Machine
         CHECK(*ending == expected.ending);
     }
 
+    Surroundings surroundings;
     TestHost host;
+    bool hasFlushed = false; ///< Whether something was written to the files of the surroundings.
     std::optional<runtime::Session> session;
 };
 
@@ -510,8 +678,6 @@ void runArithmetic(std::vector<ArithRow> const& rows)
 
 namespace
 {
-
-namespace fs = std::filesystem;
 
 constexpr auto TreesFolder = std::string_view { ENDO_TREES_FOLDER };
 
@@ -769,8 +935,8 @@ void runTreeFiles(fs::path const& path)
             auto const& module = modules[position];
             auto const& expected = expectations[position];
             INFO(setup.name << ": " << module.file);
-            machine.host.reset(expected.interrupts);
-            auto const ending = machine.session->run(module);
+            machine.reset(expected.interrupts);
+            auto const ending = machine.runWithCommands(module);
             INFO((ending ? describe(*ending) : ending.error()));
             CHECK((ending ? std::string {} : ending.error()) == expected.refusal);
             if (!ending)
@@ -825,8 +991,9 @@ TEST_CASE("Trees.programs_of_the_front_end")
     // Written by the checker for the sources beside them.
     auto const fizzbuzz =
         std::string { "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n" };
-    for (auto const& [name, output]:
-         { std::pair { "gcd", std::string { "6\n" } }, std::pair { "fizzbuzz", fizzbuzz } })
+    for (auto const& [name, output]: { std::pair { "gcd", std::string { "6\n" } },
+                                       std::pair { "fizzbuzz", fizzbuzz },
+                                       std::pair { "build", std::string {} } })
     {
         INFO(name);
         auto const file =
@@ -835,6 +1002,20 @@ TEST_CASE("Trees.programs_of_the_front_end")
         REQUIRE(module.has_value());
         for (auto const& setup: Setups)
             machineFor(setup).run(*module, { .output = output });
+    }
+
+    // `git add --verbose *.cpp` where there is no such file.
+    auto const add = readTreeFile(fs::path { ENDO_TREES_OF_THE_FRONT_END } / "add.tree");
+    auto const module = compile(add.tree, {});
+    REQUIRE(module.has_value());
+    for (auto const& setup: Setups)
+    {
+        auto& machine = machineFor(setup);
+        machine.reset();
+        auto const ending = machine.runWithCommands(*module);
+        REQUIRE(ending.has_value());
+        CHECK(describe(*ending) == "exit 1");
+        CHECK(machine.host.errors == "add.endo:2:1: no file matches '*.cpp'\n");
     }
 }
 
