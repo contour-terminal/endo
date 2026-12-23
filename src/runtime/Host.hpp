@@ -47,7 +47,7 @@ class Host
     [[nodiscard]] virtual platform::WriteResult write(Stream stream, std::string_view text) noexcept = 0;
 
     /// Writes out everything that write() has kept back, for both streams: a command is about to write to
-    /// the same places itself, or is doing so.
+    /// the same places itself, or is doing so, or the program is going to wait.
     /// @return As write().
     [[nodiscard]] virtual platform::WriteResult flush() noexcept = 0;
 

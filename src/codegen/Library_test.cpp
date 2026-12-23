@@ -136,7 +136,11 @@ class TestHost final: public runtime::Host
         return endo::platform::WriteResult::Complete;
     }
 
-    endo::platform::WriteResult flush() noexcept override { return endo::platform::WriteResult::Complete; }
+    endo::platform::WriteResult flush() noexcept override
+    {
+        flushed = output;
+        return endo::platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
@@ -145,6 +149,7 @@ class TestHost final: public runtime::Host
 
     std::string output;
     std::string errors;
+    std::string flushed;             ///< The output at the last flush().
     std::function<bool()> isPressed; ///< Whether Ctrl-C is pressed when the program asks.
 };
 
@@ -612,6 +617,19 @@ TEST_CASE("Library.objects_of_the_host_are_those_of_the_program")
                     [&](ExprId file) { return program.of("File.readLine", { file }); });
     CHECK(machine.run(program) == "completed");
     CHECK(machine.host.output == "1970\nOk Some \"one\"\n");
+}
+
+TEST_CASE("Library.output_is_written_before_the_program_waits")
+{
+    auto machine = Machine { eachEngine() };
+    auto program = Program {};
+    program.print(program.text("a"));
+    program.statements.push_back(
+        program.of("sleep", { program.of("TimeSpan.fromSeconds", { program.integer("2") }) }));
+    machine.host.isPressed = [&] {
+        return machine.host.flushed == "a\n";
+    };
+    CHECK(machine.run(program) == "cancelled");
 }
 
 TEST_CASE("Library.functions_are_called_back")

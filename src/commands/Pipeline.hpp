@@ -147,7 +147,7 @@ struct Services
 
     /// Called by run() before it returns, if a built-in command could not write because nobody reads the
     /// standard output any more. That is no failure of the command. Empty if it does not matter.
-    std::function<void()> readerIsGone = {};
+    std::function<void()> readerIsGone;
 };
 
 /// Ctrl-C was pressed again during cleanup.

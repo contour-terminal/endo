@@ -344,14 +344,19 @@ if(ENDO_TESTING)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
 
-    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: 
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
     # "<test>|<tree>|<exit code>|<output>|<whether somebody reads the output>".
-    # The program of engine-environment sees a variable that Env.set has set.
+    # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
+    # library and the commands share one object: all native ones work with the environment of the process.
     if(ENDO_ISOLINE_SHELL)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
             "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
             "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
+            "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
+            "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
+            "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
+            "engine-invalid-tree|LICENSE.txt|1|LICENSE.txt:1:[0-9]+: expected|read"
             "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
             "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     else()

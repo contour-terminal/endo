@@ -74,13 +74,17 @@ namespace
         /// Writes out what the program has printed so far.
         void flush() const { _services.interrupts.noteWritten(_services.host.flush()); }
 
-        /// The question whether Ctrl-C was pressed; must not outlive this object.
+        /// For a function that waits: writes out what the program has printed so far, now and at each
+        /// question.
+        /// @return The question whether Ctrl-C was pressed; must not outlive this object.
         [[nodiscard]] natives::StopQuestion stop()
         {
+            flush();
             auto phase = std::array { api::Value { api::I32 {} } };
             invoke(_services.calls.phase, {}, phase);
             _phase = static_cast<InterruptPhase>(std::get<api::I32>(phase[0]).bits);
             return [this] {
+                flush();
                 auto const answer = _services.interrupts.answer(_phase);
                 if (answer == InterruptAnswer::GoOn)
                     return false;
@@ -512,8 +516,6 @@ std::vector<NativeFunction> systemFunctions()
         native(
             "exec",
             +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
-                // Otherwise what was printed before could appear after what the program prints.
-                call.flush();
                 return { call.library().processes.exec(program, arguments, call.stop()) };
             }),
         native(

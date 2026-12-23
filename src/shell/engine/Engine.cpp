@@ -61,15 +61,15 @@ namespace
     constexpr auto NobodyReadsExitCode = 141;
 
     /// Lets a program use the standard streams of this process. Output for anything but a terminal is
-    /// collected and written in large pieces.
+    /// collected and written in large pieces, but always before errors that come after it.
     class ProcessHost final: public runtime::Host
     {
       public:
         /// @param streams Where to write to.
-        explicit ProcessHost(commands::StandardHandles const& streams): _streams { streams }
+        explicit ProcessHost(commands::StandardHandles const& streams):
+            _streams { streams }, _mostKept { core::platform::isTerminal(streams.output) ? 0 : MostKept }
         {
-            if (!core::platform::isTerminal(streams.output))
-                _kept.reserve(MostKept);
+            _kept.reserve(_mostKept);
         }
 
         ProcessHost(ProcessHost const&) = delete;
@@ -83,15 +83,19 @@ namespace
                                                   std::string_view text) noexcept override
         {
             if (stream == runtime::Stream::Error)
-                return platform::writeAll(_streams.errors, text);
-            if (text.size() <= _kept.capacity() - _kept.size())
+            {
+                auto const output = flush();
+                auto const errors = platform::writeAll(_streams.errors, text);
+                return output == platform::WriteResult::Closed ? output : errors;
+            }
+            if (text.size() <= _mostKept - _kept.size())
             {
                 _kept += text;
                 return platform::WriteResult::Complete;
             }
             if (auto const result = flush(); result != platform::WriteResult::Complete)
                 return result;
-            if (text.size() > _kept.capacity())
+            if (text.size() > _mostKept)
                 return platform::writeAll(_streams.output, text);
             _kept += text;
             return platform::WriteResult::Complete;
@@ -112,7 +116,8 @@ namespace
         static constexpr auto MostKept = std::size_t { 64 } * 1024;
 
         commands::StandardHandles _streams;
-        std::string _kept; ///< Output to be written. Never grows: without memory of its own nothing is kept.
+        std::size_t _mostKept; ///< How much is kept: nothing for a terminal.
+        std::string _kept;     ///< Output to be written. Has all of its memory from the start.
     };
 
 #if defined(_WIN32)
