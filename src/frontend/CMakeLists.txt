@@ -100,6 +100,7 @@ add_library(endo-frontend STATIC
     check/Resolver.cpp
     check/RuleCaptures.cpp
     check/RuleExports.cpp
+    check/RuleClosedResults.cpp
     check/RuleLostResults.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
@@ -127,6 +128,8 @@ add_library(endo-frontend STATIC
     check/TypeOutput.cpp
     check/Unifier.hpp
     check/Unifier.cpp
+    check/ValueParts.hpp
+    check/ValueParts.cpp
     check/UnionCases.hpp
     check/UnionCases.cpp
     syntax/Command.hpp

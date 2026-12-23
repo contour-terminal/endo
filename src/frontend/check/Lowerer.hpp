@@ -271,20 +271,12 @@ class Lowerer
     /// @return The name, or the field or element of one, that the value of an expression or a part of it
     ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
     [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
-    /// @return What a call gives to a function, also behind a dot, in a pipe, or in a function that has some
-    /// of
-    ///         its arguments already.
-    [[nodiscard]] std::vector<syntax::Expr const*> argumentsOf(syntax::Expr const& call) const;
     /// @param kept An expression for which isKept() is true.
     /// @return The name in it that has the value; `_` is one too.
     [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
     /// @param kept What ownerOf() found.
     /// @return The name in it that has the value.
     [[nodiscard]] std::string_view rootName(syntax::Expr const& kept) const;
-    /// @return The expressions inside of another one that can give its value or a part of it. For a call,
-    /// these
-    ///         are its arguments.
-    [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
     struct OpenBlock

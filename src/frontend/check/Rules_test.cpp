@@ -506,6 +506,51 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let f () = File.open \"a\" \"r\"\nlet fd = f ()",
       .message = "2:5 this value holds one that must be closed",
       .right = "type FileHandle = { a: i64 }\nlet fd = { a = 1 }" },
+    // What a block gives after it closed it
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok file",
+      .message =
+          "3:8 'file' is closed at the end of this block -> write 'let manual', and close it in the caller",
+      .right = "let f () =\n    let manual file = (File.open \"a\" \"r\")?\n    Ok file" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    File.readLine file" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok (1, [file])",
+      .message = "3:13 'file' is closed",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok (1, [File.readLine file])" },
+    { .wrong = "type H = { h: FileHandle }\nlet f () =\n    let use file = (File.open \"a\" \"r\")?\n    Ok "
+               "{ h = file }",
+      .message = "4:14 'file' is closed",
+      .right = "type H = { h: result<option<str>, str> }\nlet f () =\n    let use file = (File.open \"a\" "
+               "\"r\")?\n    Ok { h = File.readLine file }" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    file |> Ok",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    file |> File.readLine |> Ok" },
+    { .wrong = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    (if 1 > 2 then Error \"x\" else "
+               "Ok (file))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f () =\n    let use file = (File.open \"a\" \"r\")?\n    (if 1 > 2 then Error \"x\" else "
+               "Ok (File.readLine file))" },
+    { .wrong = "let f (o: option<FileHandle>) (g: FileHandle) =\n    let use file = g\n    match o with\n    "
+               "| Some h -> h\n    | None ->\n        println 1\n        file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (o: option<FileHandle>) (g: FileHandle) =\n    let use file = g\n    match o with\n    "
+               "| Some h -> h\n    | None ->\n        println (File.readLine file).isOk\n        g" },
+    { .wrong = "let f (g: FileHandle) =\n    let h = 1\n    println h\n    ignore (File.readLine (let use "
+               "file = g in file))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    ignore (let use file = g in File.readLine file)" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let n = 1\n    (let k = n in (file, k))",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    (let file = 1 in file)" },
+    { .wrong = "let f (g: FileHandle) (o: option<FileHandle>) =\n    let use file = g\n    o ?| file",
+      .message = "'file' is closed at the end of this block",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun (file: FileHandle) -> "
+               "file\n    (File.readLine file, 1)" },
+    { .wrong = "let f (g: FileHandle): result<i64, FileHandle> =\n    let use file = g\n    let n = (if 1 > "
+               "2 then Ok 1 else Error file)?\n    Ok n",
+      .message = "3:44 'file' is closed",
+      .right = "let f (g: FileHandle): result<i64, str> =\n    let use file = g\n    let r = (try (if 1 > 2 "
+               "then Ok 1 else Error file)? with | Error _ -> 1)\n    Ok r" },
     // One mistake, one error
     { .wrong = "let rec f () =\n    seq {\n        let use fd = open1 ()\n        yield 1\n        yield 2\n"
                "        if true then yield 3\n    }\nand open1 (): FileHandle = unreachable",
