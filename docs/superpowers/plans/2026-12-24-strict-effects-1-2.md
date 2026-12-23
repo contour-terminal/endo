@@ -23,7 +23,7 @@ The new errors stay off behind one constant until the programs in the repository
 | D1 | Effects are inferred in a **pass of their own behind `infer()`**, not in the `Unifier`. Every `->` in the type of an expression gets a set. A value that flows from one place to another adds "this set is contained in that one", also through lists, records and type arguments; parameters of functions go the other way. The smallest solution counts | Unification makes sets equal, so a pure function would not fit where `uses net` is allowed. |
 | D2 | The type of a definition at the top level has, for each `->`, a set and the numbers of **parameters whose effects are added** (`LatentEffects`). At a call, the effects of the argument take the place of the number. **Local definitions are not generalised**: all uses share their sets | The spec's "added at the call", also for `map f`. A local function can use parameters and refs of the one around it, which a number could not say; nothing is lost, since the outer body is the sum of all uses |
 | D3 | That a stored or returned `f` must state its effects is an error only where a type is **written**: exported functions, fields, annotations. Private functions and those of scripts are inferred, also if they return `fun x -> g (f x)`. The body of a `lazy` or `seq` is the exception: calling a parameter of unknown effects there is an error in every file | The rule keeps signatures honest. A `lazy<T>` or `seq<T>` has no `->` that could carry the effects of `f` |
-| D4 | Callers count the effects that a function **declares**, if it has a `uses` line or is exported. **What is declared comes from the head alone**, also for the library: its set, and the numbers of all parameters written as a function type without `uses`. An exported *value* that holds functions with effects states them in its type; until it does, importers count the inferred ones | One missing word gives one error, not one for each caller. Both catalogues know the library's effects without a look at a body |
+| D4 | Callers count the effects that a function **declares**, if it has a `uses` line or is exported. **What is declared comes from the head alone**, also for the library: its set, and the numbers of all parameters that have no `uses` of their own. An exported *value* that holds functions with effects states them in its type; until it does, importers count the inferred ones | One missing word gives one error, not one for each caller. Both catalogues know the library's effects without a look at a body |
 | D5 | A **missing or incomplete `uses` line** is an error with the complete line to paste. `endo check --fix` writes it, and the editor offers it. `endo format` never changes effects; the conversion of old files ends with a run of `--fix`. Typed lines declare nothing. When the prompt loads `init.endo` or a sourced file, it is a warning and the file still runs | Safety that is not in the way: a shell must start after an update |
 | D6 | A declared effect that nothing uses is a warning in scripts, session files and private functions, never for an exported function | Less permission is better, but an interface may promise more than it needs today |
 | D7 | `process` in a set hides all others: `uses process, net` is accepted, and suggestions write `uses process` | The spec: `process` implies every other effect |
@@ -152,7 +152,12 @@ New source files go into the `CMakeLists.txt` of their folder; whoever merges se
       WaitsForProof,  ///< It has a measure, found or written, that only a proof can confirm.
       NotShown,       ///< Nothing says that it ends: it has the effect `diverge`.
   };
-  struct EndingOf { Ending ending {}; SourceRange range; }; ///< The place: the call that decides, or the `while`.
+  struct EndingOf
+  {
+      Ending ending {};
+      SourceRange range;    ///< The call that decides, or the `while`.
+      std::string measure;  ///< With NotShown: what a `decreases` could name, as `b` for `gcd b (a % b)`; else empty.
+  };
   struct Endings
   {
       std::unordered_map<syntax::NodeId, EndingOf> functions; ///< Each function that calls itself, at its NamePattern.
@@ -171,9 +176,12 @@ already do something. `uses none` is the empty set. A `val` with a function type
 
 **A definition that declares its effects** (a native, a library function written in Endo, an exported function, one
 with a `uses` line) has at arrow `n` the written set *and the numbers of all parameters written as a function type
-without `uses`*. Its body is only compared with that (Task 6). Only a definition that declares nothing gets arrow `n`
-from its body (Task 4a). So `Catalogue::builtIn()` and the checked library have the same, final schemes; no pass over
-the library runs at a start, and nothing is embedded.
+without `uses`*. Its body is only compared with that (Task 6), the numbers too. Where the head of a function outside
+of the library leaves types out, only the set at arrow `n` comes from the `uses` line: a parameter without a written
+type counts like one written without `uses`, with its number at the arrows it provides and at arrow `n`; a result
+without a written type is inferred (Task 4a). Only a definition that declares nothing gets arrow `n` from its body
+(Task 4a). So `Catalogue::builtIn()` and the checked library have the same, final schemes; no pass over the library
+runs at a start, and nothing is embedded.
 
 - [ ] **Step 1: Write failing tests.**
   - `Effects_test.cpp`: names both ways for all ten; `effectNamed("fs")` is nothing; `withImplied({Process})` has all
@@ -229,7 +237,8 @@ the library runs at a start, and nothing is embedded.
   `src/frontend/check/{Ownership.hpp,Ownership.cpp,OwnershipArms.cpp,OwnershipWarnings.cpp,Ownership_test.cpp,LoweringNames.hpp}`
 - Modify:
   `src/frontend/check/{Lowerer.hpp,Lowerer.cpp,LowererBlock.cpp,LowererWrapped.cpp,Lowering.hpp,Lowering.cpp,RuleClosedResults.cpp,RuleYields.cpp,Rules.*,RuleParts.hpp,Checker.cpp,Library.cpp}`,
-  the uses of `callBuiltin("…")` in the other `Lowerer*.cpp`, `src/frontend/prompt/PromptCheck.cpp` if it is there
+  `src/frontend/catalogue/{Catalogue.hpp,Catalogue.cpp}`, the uses of `callBuiltin("…")` in the other `Lowerer*.cpp`,
+  `src/frontend/prompt/PromptCheck.cpp` if it is there
 - Delete: `src/frontend/check/LowererHandles.cpp` (moves), and in `LowererBlock.cpp` `endOf` to `ownerOf` (lines 119
   to 430 at `fd52dfc3`)
 - Rename: `LoweringHandles_test.cpp` becomes `OwnershipWarnings_test.cpp`
@@ -246,17 +255,17 @@ the library runs at a start, and nothing is embedded.
       std::string_view participle;  ///< "closed".
   };
   /// Knows the kinds. Today: each type of the catalogue that is `closed by` a function. A later kind is another entry.
+  /// The catalogue has it, as `Catalogue::ownedKinds()`, since it outlives every result.
   class OwnedKinds
   {
     public:
-      explicit OwnedKinds(Catalogue const& catalogue);
       /// @return The kind of the values of a type; null if nobody has to finish them.
       [[nodiscard]] OwnedKind const* find(typedtree::Type const& type) const;
   };
   /// A value that an arm finishes at its end.
   struct FinishedValue
   {
-      OwnedKind const* kind {};              ///< Never null; belongs to the OwnedKinds of the checker.
+      OwnedKind const* kind {};              ///< Never null; belongs to the catalogue.
       std::vector<typedtree::LocalId> names; ///< The names of the source for it, one for each alternative; never empty.
   };
   /// What happens at the end of an arm.
@@ -271,7 +280,7 @@ the library runs at a start, and nothing is embedded.
       std::unordered_map<syntax::NodeId, ArmEnd> arms; ///< By the pattern of the arm; only arms with something to say.
   };
   /// Finds it out, and reports what is wrong or suspicious.
-  [[nodiscard]] Ownership findOwnership(RuleInput const& input, OwnedKinds const& kinds, Reports& reports);
+  [[nodiscard]] Ownership findOwnership(RuleInput const& input, Reports& reports);
   ```
 
   `checkRules(file, catalogue, imported, diagnostics, part)` returns the `Ownership`;
@@ -287,7 +296,8 @@ the library runs at a start, and nothing is embedded.
   the rule for type variables from D14, and closing functions come from the catalogue (`mustBeClosed`). The lowering
   maps `FinishedValue::names` to its own locals and finds the closing function from the type. `areWordsCorrect` runs
   in `runSteps`, so that `examine()` has its errors too. `RuleYields` asks whether `finishes` is empty instead of the
-  pattern (point 23). Messages and hints stay word for word, with "close" and "closed" taken from the kind.
+  pattern (point 23). Messages and hints stay word for word, with "close" and "closed" taken from the kind. D19 binds
+  new names only: `mustBeClosed`, `ClosedResults.*` and `RuleClosedResults.cpp` keep theirs.
 - [ ] **Step 4: Clean the seam.** `LoweringNames.hpp` has one table of all functions of the library that the lowering
   calls (`concat`, `append`, `reverse`, `toText`, `charRange`, `print`, `Env.set`, `Prompt.get`, `Prompt.set`,
   `Prompt.setFunction`, `Command.*`), and a test that the catalogue has each. `typeOf` (Lowerer.cpp) and
@@ -368,7 +378,8 @@ state.
   {
       LatentEffects effects;                 ///< All of them, where callers count what is declared (D4).
       /// The same, but with what the definitions of this file really do. Of an exported one, what it declares counts
-      /// too. This is what a fix writes, so that one pass is enough.
+      /// too. This is what a fix writes, so that one pass is enough. The `diverge` of an EndingOf with a `measure`
+      /// is not in it.
       typedtree::EffectSet complete;
       std::vector<EffectCause> causes;       ///< The first in the source for each effect, in the order of the places.
   };
@@ -382,6 +393,7 @@ state.
       typedtree::EffectSet allowed;
       std::string taker;                     ///< The function that takes it, or the field.
       std::string what;                      ///< The parameter whose effects are not known, or the local ref; else empty.
+      std::string helper;                    ///< A local function whose uses share their effects, if that is the reason.
       std::optional<SourceRange> written;    ///< The FunctionType in this file that would have to change.
   };
   struct EffectsOfFile
@@ -399,8 +411,9 @@ state.
   `struct ValueEffects { EffectScheme type; LatentEffects get; LatentEffects set; }`; `TypePart` and `ConversionParts`
   get `EffectScheme effects` for their (base) types. Nothing fills them before Task 6; a missing one counts as no
   effects. `EffectWalk` (EffectWalk.hpp) has the walk; Tasks 4b and 4c each own one source file of it,
-  `EffectWalkCommand.cpp` and `EffectWalkState.cpp`. Here these have stand-ins that never lose anything: a command has
-  the effect `process`, a use of a `ref` or of a top-level `let mut` has `state`.
+  `EffectWalkCommand.cpp` and `EffectWalkState.cpp`. Here these have stand-ins that never lose anything: a command,
+  reading or writing a property and `let use` have the effect `process`, a use of a `ref` or of a top-level `let mut`
+  has `state`.
 
 **The algorithm.**
 1. A *shape* is a type of the file with one node of the graph for each `->`. A node has a set of effects, of
@@ -414,13 +427,20 @@ state.
 3. A definition at the top level gets nodes for its parameters. In a **written** function type, an outermost arrow
    without `uses` has the number of the parameter; all others have the written set as an upper limit. In a parameter
    **without a written type**, each arrow that the argument provides has the number, also inside a list or record; an
-   arrow inside of what the function gives *to* it has what the body puts there. When its recursive group is solved,
-   `EffectScheme` is read off; a definition that declares its effects has the one of its head (Task 1). A `let` at the
-   top level whose value is a `fun` counts as a definition.
+   arrow inside of what the function gives *to* it has what the body puts there. **The numbers count the parameters of
+   the *type* of a name at the top level:** its arrows in a row up to the first result that is no function, whether
+   the head, a `fun` in the body or a partial application provides them. So `let mk () = fun f -> f ()` has parameter
+   1, and `let runAll = each (fun g -> g ())` has parameter 0. Every other arrow that a caller provides, such as the
+   parameter of a function inside a list that is returned, has the limit "none", like a written one without `uses`.
+   When its recursive group is solved, `EffectScheme` is read off. A definition that declares its effects has those of
+   its head; what the head leaves open follows the second paragraph on written types in Task 1: `uses` sets only the
+   set at arrow `n`, a parameter without a written type has its number there and at the arrows it provides, a result
+   without one is inferred.
 4. **A use, called or only mentioned, gets a new shape of the whole type.** Each number at an arrow becomes edges from
    those arrows of that parameter, in this shape, that carry the number. Arguments then flow into the parameters by
    rule 2. Inside its own recursive group, and for every local definition, all uses share the nodes; only the shapes
-   of the type arguments are new for each use.
+   of the type arguments are new for each use. A mismatch that arises because a local definition is used in two places
+   with different limits names that definition in `helper`.
 5. Calling a known function with `n` arguments adds arrow `n`; with fewer, nothing is added, and the arrow stays in
    the type of the result; with more, the rest is a call of a value. For a function with `...rest`, `n` counts the
    parameters in front of it: a call by name with at least that many arguments (`argumentsOf`, `fixedArguments` in
@@ -463,6 +483,13 @@ state.
   | the same, but the inner call is `go (fun y -> println y) rest` | `console` and parameter 0 |
   | `let log (prefix: str) ...parts = println (join " " (prefix :: parts))`, `log "a"`; `log "a" "b"` | `m: console` each |
   | `time (fun () -> println 1)` | `m: console, clock` |
+  | script: `let run f`, `uses console`, `= …` with `println "x"` and `f ()`; `run (fun () -> ignore (fetch "a"))` | `m: console, fs.write, net` |
+  | script: `let mk (u: str)`, `uses none`, `= fun () -> fetch u`; `(mk "a") ()` | `m: fs.write, net`; `mk "a"` alone `none` |
+  | `let mk () = fun f -> f ()`; `(mk ()) (fun () -> println 1)` | `mk`: arrow 2 has parameter 1; `m: console` |
+  | `let runAll = each (fun g -> g ())`; `runAll [(fun () -> println 1)]` | `m: console` |
+  | `let mk2 () = fun f -> lazy (f ())` | mismatch `Lazy`, `what` = `f` |
+  | `let hs () = [fun f -> f ()]`; `match hs () with \| h :: _ -> h (fun () -> println 1) \| [] -> ()` | mismatch `Argument`, allowed `none` |
+  | a local `helper g = g ()`, used once with a function that prints and once in the body of a `lazy` | mismatch `Lazy`, `helper` = `helper` |
   | `exec "ls"` with one argument | `m: none` |
   | a function with `uses net` in its head whose body does nothing | callers get `net` |
   | an exported function without `uses` that calls `println` | its callers get nothing in `effects` and `console` in `complete` |
@@ -521,10 +548,12 @@ state.
 **The rule.** A `ref` that meets the first half of D9 is an entry of its own in the sets, beside effects and
 parameters. It stays one only on the body of the function that makes it and on the arrows of lambdas and local names
 inside. It counts as `state`, for the whole function, as soon as it reaches anything else: a field or case, a written
-type, an arrow in the type of a parameter of the function around it, the type of the result. In the body of a `lazy`
-or `seq` it is a mismatch `Lazy` or `Seq` with the ref in `what`. When the function is done, an entry that stayed
-inside disappears. The top-level code of a script is such a function; for its functions and properties, a top-level
-`ref` or `let mut` is `state`. In session files and at the prompt every top-level one is.
+type, an arrow in the type of a parameter of the function around it, the type of the result. The body of a `lazy` or
+`seq` counts as the function that makes a ref bound in it; a ref that is made outside and used inside is a mismatch
+`Lazy` or `Seq`, with the ref in `what`. The nodes that a use of another function gets, as in
+`each (fun x -> n <- …)`, count as inside. When the function is done, an entry that stayed inside disappears. The
+top-level code of a script is such a function; for its functions and properties, a top-level `ref` or `let mut` is
+`state`. In session files and at the prompt every top-level one is.
 
 - [ ] **Step 1: Write failing tests:**
 
@@ -534,6 +563,7 @@ inside disappears. The top-level code of a script is such a function; for its fu
   | the same with `let add x = n <- n.value + x` and `xs \|> each add` | `none` |
   | `let counter () = …`: `let n = ref 0`, and `fun () -> n <- n.value + 1` as the result | `state` at both arrows |
   | `type Counter = { next: unit -> i64 uses state }`, `make ()` gives `{ next = fun () -> … }` over a local `n` | `state`; without `uses state` in the field a mismatch `Field` |
+  | `let total (xs: list<i64>) = lazy { … }`: in it `let acc = ref 0`, `xs \|> each (fun x -> acc <- acc.value + x)`, `acc.value` | `none`, no mismatch |
   | `let ticks (): seq<i64> = …`: `let n = ref 0`, a `seq` that changes and yields it | mismatch `Seq`, `what` = `n` |
   | `let knot (): i64 = …`: `let r = ref (lazy 0)`, `r <- lazy (force r.value + 1)`, `force r.value` | mismatch `Lazy`, `what` = `r` |
   | `let run k = …`: `let n = ref 0`, `k (fun () -> …)` over `n`; `let next = run (fun g -> g)` | `run`: `state` |
@@ -592,8 +622,8 @@ part of an `&&`) is a whole-number `let mut` or a local `ref`'s `.value` that th
 one direction, at least once outside of a branch and in front of any `continue`. Otherwise `NotShown`. A `for` needs
 nothing here; one over a `seq` has `diverge` from Task 4a.
 
-A written `decreases` has to name something that changes: in each recursive call a parameter that is not *same* there,
-in a loop a `let mut` or `ref` that its body changes. Otherwise it is an error:
+A written `decreases` has to name something that can change: a parameter that is not *same* in at least one call of
+the circle, a `let mut` that the body of the loop assigns, or any `ref`. Otherwise it is an error:
 `nothing in this 'decreases' changes from one call to the next` (`… from one round to the next`), hint
 `name what gets smaller, or write: uses diverge`.
 
@@ -618,9 +648,13 @@ in a loop a `let mut` or `ref` that its body changes. Otherwise it is an error:
   | `while true do …`, `while n != 1 do` (Collatz), `x <- x / 2`, a counter changed only in an `if` | NotShown |
   | `decreases 0`; `decreases xs` with `f xs`; in a loop `decreases n` where only `i` changes | the error above |
 
-  All functions of `Prelude.endo` are `Shown` except `replicateOnto` and `mergeAll`, which are `WaitsForProof`. 2,000
-  calls in one function stay within the time test of Task 4a. In `LoweringClauses_test.cpp`, a function with only
-  `decreases n` has an empty `notChecked`; with `requires` too, only that.
+  | `while not (isEmpty queue.value) do` with `decreases length queue.value` and `pop queue` in the body; a recursive `drain q` with `decreases length q.value` and `drain q` | WaitsForProof, no error |
+  | two functions with `decreases n`, where one call passes `n` on and the other `n - 1` | no error |
+
+  `gcd b (a % b)` has the `measure` `b`, `half (n / 2)` and a loop with `x <- x / 2` have `n` and `x`; all others have
+  none. All functions of `Prelude.endo` are `Shown` except `replicateOnto` and `mergeAll`, which are `WaitsForProof`.
+  2,000 calls in one function stay within the time test of Task 4a. In `LoweringClauses_test.cpp`, a function with
+  only `decreases n` has an empty `notChecked`; with `requires` too, only that.
 - [ ] **Step 2: Run test `test-endo-frontend`.** Expected: does not link.
 - [ ] **Step 3: Implement.** A list of relations for each name in scope; no graph over the whole program.
   `ClauseFinder.cpp` and `Prelude.endo` go into **one** commit: the build compiles the library ahead of time and stops
@@ -702,16 +736,17 @@ of the circle: `WaitsForProof`. Otherwise `NotShown`, for all of them.
   `std::optional<EffectsOfFile> effects` and `Endings endings`; `interfaceOf` fills the fields of Task 4a from them.
   `program::compile` and the runner of endo-test take the value too, as a last parameter with the default, so that a
   test can choose. `CheckResult` gets `std::optional<typedtree::EffectSet> effects`: those of its top-level code with
-  all that it calls, `shortest()`; nothing with `Off`. `Reports` can add a diagnostic with notes and a fix, and keeps
-  the notes behind it when it sorts.
+  all that it calls, as inferred; only text for people is shortened with `shortest()`. Nothing with `Off`. `Reports`
+  can add a diagnostic with notes and a fix, and keeps the notes behind it when it sorts.
 
-**What is compared.** For a definition with `uses`: what its body has must be in `withImplied(declared)`. An exported
-function of a module without `uses` declares nothing, so it must be pure. Private functions, local ones, inline
-modules in a script, and everything in scripts and session files is free to have no `uses`. The top-level code of a
-script or session file is compared with the file's line, as if a missing line said `none`. That of a module must have
-no effect at all (D10), which replaces the entry `module top level` of `findNotChecked`. An exported value that holds
-functions with effects needs a written type that states them (D4). Parameters whose effects are added need no words
-anywhere, except in a written type (D3).
+**What is compared.** For a definition with `uses`: what its body has must be in `withImplied(declared)`, and each
+number in the body must stand at arrow `n`; otherwise: `'f' calls 'g', whose effects its type does not state`, at the
+call. An exported function of a module without `uses` declares nothing, so it must be pure. Private functions, local
+ones, inline modules in a script, and everything in scripts and session files is free to have no `uses`. The top-level
+code of a script or session file is compared with the file's line, as if a missing line said `none`. That of a module
+must have no effect at all (D10), which replaces the entry `module top level` of `findNotChecked`. An exported value
+that holds functions with effects needs a written type that states them (D4). Parameters whose effects are added need
+no words anywhere, except in a written type (D3).
 
 - [ ] **Step 1: Write failing tests.** `EffectRules_test.cpp`, with the message, the hint and the text after
   `applyFixes`. The names in `<…>` stand for the parts that change.
@@ -725,6 +760,7 @@ anywhere, except in a written type (D3).
   | script without the line | `the top-level code uses console, since it calls 'println' in line 2` | `write before the first statement: uses console` |
   | module: `println "a"` or `let home = env "HOME"` at the top level | `the top-level code of a module must be pure, but it uses env, since it calls 'env' in line 1` | `move it into a function` |
   | recursion that is not shown to end | `'f' may never finish, since it calls itself in line 3 and nothing shows that this ends` | `write 'decreases …' with what gets smaller, or: uses diverge` |
+  | the same, but `EndingOf::measure` is known: `gcd b (a % b)`, `half (n / 2)`, `x <- x / 2` | the message of the row above or below | `write: decreases b`, or: `uses diverge`. No fix, and its callers get no error about `diverge` |
   | a loop, the same | `'f' may never finish, since nothing shows that the loop in line 4 ends` | `write 'decreases …' at the start of its body, or: uses diverge` |
   | `run println`, where `run` takes `unit -> unit uses net` | `this function uses console, but 'run' takes one that uses only net` | `add console to the type of the parameter` (own file), otherwise none |
   | `let later (u: str): (unit -> unit) = fun () -> println u` | `this function uses console, but its written type says that it is pure` | `write: unit -> unit uses console` |
@@ -734,6 +770,7 @@ anywhere, except in a written type (D3).
   | `run steps`, where a parameter without a written type cannot take the function | the message of `run println` | `write the type of the parameter: (steps: list<unit -> unit uses console>)` |
   | `let later f = lazy (f ())`; the same with `seq` | `a 'lazy' has to be pure, but this calls 'f', whose effects are not known` | `write (f: unit -> 'a uses none)` |
   | a `lazy` or `seq` that uses a local ref | `a 'lazy' has to be pure, but this uses the ref 'n'` | `read its value before the 'lazy'` |
+  | one of the messages above or below, with a `helper` | | `move 'helper' to the top level`, instead of the hint of its row |
   | `lazy (println 1)` | `a 'lazy' has to be pure, but this uses console` | `make it a function: fun () -> …` |
   | `lazy (loop ())` with `diverge` | `a 'lazy' has to end, but this may never finish` | the same |
   | `seq { yield (env "A") }` | `a 'seq' has to be pure, but this uses env` | `read what is needed before the 'seq'` |
@@ -755,7 +792,8 @@ anywhere, except in a written type (D3).
 
   `Fixes_test.cpp`: the line goes in front of the first statement, with an empty line behind it, behind a `#!` line,
   head comments and directives and in front of a comment that touches the statement; CRLF stays CRLF; a byte order
-  mark stays first; an existing line is replaced in place; for a function, the line stands between head and `=` with
+  mark stays first; in an existing line, the names that stay keep their text and order, wrong ones go, and a new one
+  goes to the end: `uses process, console` is no mistake; for a function, the line stands between head and `=` with
   the indentation of the head plus four, `=` moves to a line of its own if the body stands on several lines; a
   function type gets ` uses …`, in new parentheses where it is the type of a result. The result parses, and its second
   check gives no fix. `Checker_test.cpp`: with `Off` the results of the whole corpus are equal to those without this
@@ -840,7 +878,7 @@ their tests; `docs/internals/prompt.md`
 
 **Interfaces:**
 - Consumes: Task 6; the prompt front end.
-- Produces: `PromptPart::effects` (`typedtree::EffectSet`, all effects of this part, `shortest()`; empty with `Off`).
+- Produces: `PromptPart::effects` (`typedtree::EffectSet`, all effects of this part, as inferred; empty with `Off`).
   `PromptFrontEnd` takes an `EffectChecks` as its last parameter, with the default.
 
 - [ ] **Step 1: Write failing tests** in `PromptCheck_test.cpp` and `Prompt_test.cpp`, with `On`:
@@ -1023,8 +1061,9 @@ one golden file, `src/frontend/check/{LowererTop.cpp,LowererFunction.cpp,Lowerin
 
 - [ ] **Step 1: Write the document,** version 5 for every kind of tree: the clause; that `main` has everything the
   file does when it runs, with what it calls, and in a module what its top-level code does, apart from its functions;
-  that `process` stands for all; that a consumer may ignore the clause; that types do not carry effects, and why
-  (D17). Versions 3 and 4 can still be read. Send it to the engine's session and wait for its agreement.
+  that the set is the one that was inferred, and that `process` implies all others; that a consumer may ignore the
+  clause; that types do not carry effects, and why (D17). Versions 3 and 4 can still be read. Send it to the engine's
+  session and wait for its agreement.
 - [ ] **Step 2: Write failing tests:** the text form both ways; `(effects "disk")` gives `unknown effect 'disk'`; a
   parameter number that does not exist; every golden tree of version 4 reads as before; the tree of `println (inc 41)`
   has `(effects "console")` in `main` and `(effects)` in `inc`; a typed line's tree has the set of
