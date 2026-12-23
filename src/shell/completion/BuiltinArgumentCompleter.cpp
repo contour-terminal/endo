@@ -2,7 +2,7 @@
 #include "BuiltinArgumentCompleter.hpp"
 #include <shell/completion/CompletionAdapter.hpp>
 
-#include <endo-language/ide/CompletionCandidates.hpp>
+#include <endo-language/ide/CompletionItem.hpp>
 
 #include <core/tui/KeyBindings.hpp>
 
@@ -170,25 +170,18 @@ namespace
 
         return {};
     }
+
+    [[nodiscard]] bool isBind(CompletionContext const& context)
+    {
+        return context.command == "bind";
+    }
 } // namespace
 
 std::vector<CompletionItem> BuiltinArgumentCompleter::complete(CompletionContext const& context)
 {
-    if (!context.command.has_value())
+    if (!isBind(context))
         return {};
-
-    // Special handling for bind
-    if (*context.command == "bind")
-    {
-        auto candidates = completeBindArgs(context);
-        return applyFuzzyScoring(candidates, context.prefix, 80);
-    }
-
-    if (!isBuiltinWithArgumentCompletion(*context.command))
-        return {};
-
-    auto candidates = builtinArgumentCandidates(*context.command, context.prefix);
-    return applyFuzzyScoring(candidates, context.prefix, 80);
+    return applyFuzzyScoring(completeBindArgs(context), context.prefix, 80);
 }
 
 bool BuiltinArgumentCompleter::canHandle(CompletionContextType type) const
@@ -198,7 +191,7 @@ bool BuiltinArgumentCompleter::canHandle(CompletionContextType type) const
 
 bool BuiltinArgumentCompleter::isExclusiveFor(CompletionContext const& context) const
 {
-    return context.command.has_value() && *context.command == "bind";
+    return isBind(context);
 }
 
 } // namespace endo

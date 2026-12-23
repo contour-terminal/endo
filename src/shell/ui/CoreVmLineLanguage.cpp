@@ -4,11 +4,13 @@
 #include <shell/ui/SyntaxHighlighter.hpp>
 #include <shell/util/ShellQuoting.hpp>
 
+#include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/ide/DiagnosticsCollector.hpp>
 #include <endo-language/ide/HoverProvider.hpp>
 
 #include <algorithm>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
 namespace endo
@@ -90,6 +92,13 @@ EditedLine CoreVmLineLanguage::inserted(std::string_view text, std::size_t curso
     auto const end = line.size();
     line += text.substr(cursor);
     return { .text = std::move(line), .cursor = end };
+}
+
+std::set<std::string> const& CoreVmLineLanguage::builtinCommandNames() const
+{
+    static auto const names = userFacingBuiltins() | std::views::transform(&BuiltinInfo::name)
+                              | std::ranges::to<std::set<std::string>>();
+    return names;
 }
 
 std::vector<std::string> CoreVmLineLanguage::takeCompletionErrors()

@@ -162,7 +162,7 @@ void Shell::builtinCallProcess(CoreVM::Params& context)
     {
         if (programPath.error() == ShellError::ProgramNotFound)
         {
-            auto const& builtins = CommandResolver::builtinNames();
+            auto const& builtins = _promptLanguage.builtinCommandNames();
             auto candidates = std::vector<std::string_view>(builtins.begin(), builtins.end());
             auto const suggestions = SuggestionGenerator::suggestCommand(program, candidates);
             auto hint = suggestions.empty()
@@ -260,7 +260,7 @@ void Shell::builtinCallProcessShellPiped(CoreVM::Params& context)
     {
         if (programPath.error() == ShellError::ProgramNotFound)
         {
-            auto const& builtins = CommandResolver::builtinNames();
+            auto const& builtins = _promptLanguage.builtinCommandNames();
             auto candidates = std::vector<std::string_view>(builtins.begin(), builtins.end());
             auto const suggestions = SuggestionGenerator::suggestCommand(program, candidates);
             auto hint = suggestions.empty()

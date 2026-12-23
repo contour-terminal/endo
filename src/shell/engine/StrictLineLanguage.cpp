@@ -388,4 +388,15 @@ CompletionSpot const& StrictLineLanguage::spotAt(std::string_view text, std::siz
     return _found->spot;
 }
 
+std::set<std::string> const& StrictLineLanguage::builtinCommandNames() const
+{
+    static auto const names = [] {
+        auto all = std::set<std::string> {};
+        for (auto const& command: frontend::BuiltinCommands)
+            all.emplace(command.name);
+        return all;
+    }();
+    return names;
+}
+
 } // namespace endo::engine

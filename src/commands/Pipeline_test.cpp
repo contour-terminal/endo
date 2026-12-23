@@ -941,7 +941,7 @@ TEST_CASE("commands.Pipeline.commandsOfThePrompt")
         CHECK(fixture.run({ command("source", { "missing" }), program({ "copy" }) })
               == "1: there is no 'missing'");
         CHECK(fixture.run({ command("source") }) == "2: source: too few arguments; usage: source FILE");
-        CHECK(fixture.run({ command("jobs", { "1" }) }) == "2: jobs: too many arguments; usage: jobs ");
+        CHECK(fixture.run({ command("jobs", { "1" }) }) == "2: jobs: too many arguments; usage: jobs");
         CHECK(fixture.run({ program({ "x" }), command("jobs") })
               == "126: 'jobs' can only be the first command");
         CHECK(fixture.run(Pipeline { .stages = { command("jobs") }, .placement = Placement::Background })

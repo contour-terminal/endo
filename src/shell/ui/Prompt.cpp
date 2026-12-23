@@ -79,7 +79,7 @@ void Prompt::initialize()
     if (!_envProvider && !_nativeEnvProvider)
         _nativeEnvProvider = core::platform::nativeProcessEnvironment();
     auto const& env = _envProvider ? *_envProvider : *_nativeEnvProvider;
-    _commandResolver = std::make_unique<CommandResolver>(env, fs);
+    _commandResolver = std::make_unique<CommandResolver>(env, fs, _language.builtinCommandNames());
 
     // Create PromptComponent
     _promptComponent = std::make_unique<PromptComponent>(_language);

@@ -21,13 +21,13 @@ namespace endo
 std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
     ProcessProvider& processProvider,
     PathCommandIndex const& pathCommands,
-    core::platform::ProcessEnvironment const& env)
+    core::platform::ProcessEnvironment const& env,
+    commands::Availability language)
 {
     // Git command spec completer (cmake/ssh/scp/ctest moved to scripted completers)
     auto specCompleter = std::make_unique<CommandSpecCompleter>();
     specCompleter->registerCommand(createGitSpec(), std::make_unique<GitQueryProvider>());
-    specCompleter->registerCommand(createDirconfigSpec(), nullptr);
-    // Builtin specs declare their dynamic queries by tag (InlineCommandDescriptor::positionalQuery),
+    // Builtin specs declare their dynamic queries by tag (CommandDescription::positionalQuery),
     // so hand each one every provider that builtins can draw on and let the tag pick. Selecting a
     // single provider at this site would mean a spec declaring a tag the chosen provider does not
     // serve completes to nothing -- silently, since exclusivity still suppresses FileCompleter.
@@ -38,7 +38,7 @@ std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
         return std::make_unique<CompositeQueryProvider>(std::move(providers));
     };
 
-    for (auto& spec: createBuiltinSpecs())
+    for (auto& spec: createBuiltinSpecs(language))
     {
         auto queryProvider = std::unique_ptr<CommandQueryProvider> {};
         if (std::ranges::any_of(spec.positionalArgs,
@@ -46,9 +46,8 @@ std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
             queryProvider = builtinQueryProvider();
         specCompleter->registerCommand(std::move(spec), std::move(queryProvider));
     }
-    // `which` is a parser-level builtin, so createBuiltinSpecs() does not cover it.
-    specCompleter->registerCommand(createWhichSpec(), builtinQueryProvider());
-    // Register after createBuiltinSpecs() to overwrite the auto-generated spec with subcommands
+    // Behind the others, whose entries for these commands have no subcommands.
+    specCompleter->registerCommand(createDirconfigSpec(language), nullptr);
     specCompleter->registerCommand(createHistorySpec(), nullptr);
     return specCompleter;
 }
@@ -56,22 +55,21 @@ std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
 Completer::Completer(core::platform::ProcessEnvironment const& env,
                      core::platform::WorkingDirectory const& workingDirectory,
                      History const& history,
-                     FSharpPersistentState const& fsharpState,
-                     core::platform::FileSystem const& fs):
+                     core::platform::FileSystem const& fs,
+                     CommandKnowledge knowledge):
     _pathCommands(env, fs)
 {
     _processProvider = createNativeProcessProvider();
 
     // Register default providers in priority order
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
-    _providers.push_back(std::make_unique<CommandCompleter>(_pathCommands, env, history));
-    _providers.push_back(std::make_unique<FSharpCompleter>(fsharpState));
+    _providers.push_back(
+        std::make_unique<CommandCompleter>(_pathCommands, env, history, std::move(knowledge.names)));
 
-    _providers.push_back(createCommandSpecCompleter(*_processProvider, _pathCommands, env));
-
-    _providers.push_back(std::make_unique<LetBindingCompleter>(fsharpState));
+    _providers.push_back(
+        createCommandSpecCompleter(*_processProvider, _pathCommands, env, knowledge.language));
     _providers.push_back(std::make_unique<VariableCompleter>(env));
-    _providers.push_back(std::make_unique<FileCompleter>(env, fs));
+    _providers.push_back(std::make_unique<FileCompleter>(env, fs, std::move(knowledge.takesNoFiles)));
     _providers.push_back(std::make_unique<HistoryCompleter>(history, env, workingDirectory, fs));
 
     // Sort by priority (highest first)

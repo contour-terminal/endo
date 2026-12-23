@@ -82,6 +82,8 @@ add_library(endo-shell STATIC
     # Completion
     completion/Completer.hpp
     completion/Completer.cpp
+    completion/CoreVmCompletion.hpp
+    completion/CoreVmCompletion.cpp
     completion/CompletionProvider.hpp
     completion/CompletionAdapter.hpp
     completion/CompletionAdapter.cpp
@@ -168,8 +170,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/WhichDescriptor.hpp
-    builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
     builtins/Registration.cpp
     builtins/ProcessExecution.cpp
@@ -328,6 +328,7 @@ if(ENDO_TESTING)
         ui/modules/PathModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
+        completion/BuiltinSpecs_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp

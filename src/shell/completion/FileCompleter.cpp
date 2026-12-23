@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "FileCompleter.hpp"
 
-#include <endo-language/ide/CompletionCandidates.hpp>
-
 #include <core/platform/PathUtils.hpp>
 #include <core/platform/UserPaths.hpp>
 #include <core/tui/completer/FuzzyMatch.hpp>
 #include <core/tui/completer/SmartCaseMatch.hpp>
 
 #include <algorithm>
+#include <utility>
 
 #if !defined(_WIN32)
     #include <pwd.h>
@@ -18,15 +17,15 @@ namespace endo
 {
 
 FileCompleter::FileCompleter(core::platform::ProcessEnvironment const& env,
-                             core::platform::FileSystem const& fs):
-    _env(env), _fs(fs)
+                             core::platform::FileSystem const& fs,
+                             std::function<bool(std::string const&)> takesNoFiles):
+    _env(env), _fs(fs), _takesNoFiles(std::move(takesNoFiles))
 {
 }
 
 std::vector<CompletionItem> FileCompleter::complete(CompletionContext const& context)
 {
-    // Skip file suggestions for builtins that accept only enumerated values
-    if (context.command.has_value() && isBuiltinWithArgumentCompletion(*context.command))
+    if (context.command.has_value() && _takesNoFiles && _takesNoFiles(*context.command))
         return {};
 
     // Normalize backslashes to forward slashes on Windows so that user-typed

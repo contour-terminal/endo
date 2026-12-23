@@ -43,6 +43,7 @@ class CoreVmLineLanguage final: public LineLanguage
     [[nodiscard]] EditedLine inserted(std::string_view text,
                                       std::size_t cursor,
                                       std::string_view candidate) override;
+    [[nodiscard]] std::set<std::string> const& builtinCommandNames() const override;
     [[nodiscard]] std::vector<std::string> takeCompletionErrors() override;
 
   private:

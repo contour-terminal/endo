@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Shell.hpp"
 #include <shell/builtins/InlineCommandDescriptor.hpp>
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 #include <shell/history/RequiredPaths.hpp>
 #include <shell/ui/Prompt.hpp>
@@ -1277,7 +1278,7 @@ void Shell::ensureInteractiveReady()
     history.autoImportIfEmpty();
 
     // Initialize completion system
-    completer = std::make_unique<Completer>(_env, _workingDirectory, history, _fsharpState, _fs);
+    completer = createCoreVmCompleter(_env, _workingDirectory, history, _fsharpState, _fs);
     _promptLanguage.setCompleter(completer.get());
     prompt.languageChanged();
     prompt.setHistory(&history);
