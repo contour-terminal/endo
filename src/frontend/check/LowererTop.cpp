@@ -223,16 +223,21 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     // All names get their values in the arm of one `match`.
     auto names = PatternNames { .areCopies = true, .only = {}, .copies = {}, .locals = {} };
     auto const parts = pattern(target, names);
+    // In the order of their numbers, which is that of the source; in the tree, `as` comes first.
+    auto const found = namesOf(target);
     auto statements = std::vector<ExprId> {};
-    for (auto const& [name, local]: names.copies)
+    for (auto const* const name: found)
+    {
+        auto const local = names.locals.at(std::get<syntax::NamePattern>(name->node).name);
         statements.push_back(initialise(*name, localAt(local, name->range), name->range));
+    }
     if (statements.empty())
         statements.push_back(unitAt(range));
     auto const last = statements.back();
     statements.pop_back();
     _main.push_back(takeApart(value, parts, behind(std::move(statements), last), range));
     if (isExported)
-        for (auto const& [name, local]: names.copies)
+        for (auto const* const name: found)
             exportVariable(*name, range);
 }
 

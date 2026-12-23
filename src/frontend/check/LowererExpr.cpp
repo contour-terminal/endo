@@ -128,7 +128,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::PlaceholderLambda const&
         auto const parameter = function == nullptr ? _unit : function->parameter;
         auto const local = newLocal(parameter);
         _placeholders.push_back(local);
-        auto const body = lower(*node.body, Position::Tail);
+        // It is a function of its own, also for `?`.
+        auto const body = within({ .target = {}, .type = resultOf(type, 1) },
+                                 [&] { return lower(*node.body, Position::Tail); });
         _placeholders.pop_back();
         return std::pair { std::vector { typedtree::Param { .local = local, .name = {}, .type = parameter } },
                            body };

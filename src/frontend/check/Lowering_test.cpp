@@ -129,7 +129,7 @@ TEST_CASE("Lowering: literals")
           .parts = { "(int -123456789012345678901234567890)" } },
         { .source = "let x = 1.5", .parts = { "(float 1.5)" } },
         { .source = "let x: f32 = 0.1", .parts = { "(float 0.1)" } },
-        { .source = "let x = 1e400000000 > 1.0", .parts = {} },
+        { .source = "let x = 1e400000000 > 1.0", .parts = { "does not fit in f64" } },
         { .source = "let x = true", .parts = { "(bool true)" } },
         { .source = "let x = ()", .parts = { "(unit)" } },
         { .source = R"(let x = "a\n")", .parts = { R"((string "a\n"))" } },

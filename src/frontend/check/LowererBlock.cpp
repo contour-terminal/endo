@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <iterator>
 #include <ranges>
+#include <type_traits>
 
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -101,11 +102,33 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
 std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern)
 {
     auto result = std::vector<typedtree::LocalCleanup> {};
-    for (auto const* const name: namesOf(pattern))
-        if (auto const close = _uses.closingFunctionOf(typeOf(name->id)))
-            result.push_back(
-                { .local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local), .close = *close });
+    addCleanup(pattern, result);
+    // The tree wants the order in which it binds them; there, `as` comes first.
+    std::ranges::sort(result, {}, &typedtree::LocalCleanup::local);
     return result;
+}
+
+void Lowerer::addCleanup(syntax::Pattern const& pattern, std::vector<typedtree::LocalCleanup>& cleanup)
+{
+    auto const isName = std::holds_alternative<syntax::NamePattern>(pattern.node)
+                        || std::holds_alternative<syntax::AsPattern>(pattern.node);
+    auto const close = isName ? _uses.closingFunctionOf(typeOf(pattern.id)) : std::nullopt;
+    if (!close)
+    {
+        syntax::forEachChild(pattern, [&](auto const& child) {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
+                addCleanup(child, cleanup);
+        });
+        return;
+    }
+    // All names in it are names of this one value. Another alternative may have listed one of them.
+    auto locals = std::vector<LocalId> {};
+    for (auto const* const name: namesOf(pattern))
+        locals.push_back(_body.names.at(std::get<LocalRef>(*targetOf(name->id)).local));
+    auto const isListed = std::ranges::any_of(
+        cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
+    if (!isListed)
+        cleanup.push_back({ .local = locals.front(), .close = *close });
 }
 
 void Lowerer::local(syntax::Stmt const& statement, syntax::ExprStmt const& node, OpenBlock& block)

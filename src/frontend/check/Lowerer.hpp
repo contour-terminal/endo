@@ -229,8 +229,10 @@ class Lowerer
     [[nodiscard]] ExprId closing(syntax::Expr const& expr,
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
-    /// @return How to close those names of a pattern that must be closed.
+    /// @return How to close what the names of a pattern stand for, each value once.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern);
+    /// Adds one name for each value in a pattern that must be closed.
+    void addCleanup(syntax::Pattern const& pattern, std::vector<typedtree::LocalCleanup>& cleanup);
 
     /// A block that is being lowered.
     struct OpenBlock

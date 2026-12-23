@@ -79,7 +79,8 @@ class TreeUses
     typedtree::Tree& _tree;
     std::set<std::string, std::less<>> _functions;
     std::set<ImportRef> _imports;
-    std::vector<bool> _isSeen; ///< Which types were looked at, by their ids.
+    std::set<TypeName> _importedTypes; ///< Those that are declared, whatever their arguments are.
+    std::vector<bool> _isSeen;         ///< Which types were looked at, by their ids.
 };
 
 } // namespace endo::frontend

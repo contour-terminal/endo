@@ -39,7 +39,22 @@ TEST_CASE("Lowering: '?'")
         // A lambda is a function of its own, and gives its own type.
         { .source = "let f = map (fun (o: option<i64>) -> Some (o? + 1))",
           .parts = { R"((exitWith function (case "None")))" } },
-        { .source = "let f (os: list<option<i64>>) = os |> map (Some (_?))", .parts = {} },
+        // So is one that is made for `_`, whatever the function or 'try' around it gives.
+        { .source = "let f (os: list<option<i64>>): i64 =\n    let r = os |> map (_? |> Some)\n    length r",
+          .parts = { R"((lambda (params (2 "" 1)) (captures) (notChecked) (case "Some" (match (local 2))",
+                     R"((exitWith function (case "None")))" } },
+        { .source = "let f (os: list<option<i64>>): result<str, i64> =\n"
+                    "    let r = os |> map (_? |> Some)\n"
+                    "    Error (length r)",
+          .parts = { R"((exitWith function (case "None")))" } },
+        { .source = "let f (os: list<option<i64>>) (o: option<i64>): i64 =\n"
+                    "    try\n"
+                    "        length (os |> map (_? |> Some)) + o?\n"
+                    "    with\n"
+                    "    | None -> 0",
+          .parts = { R"((exitWith function (case "None")))", R"((exitWith (try 0) (case "None")))" } },
+        { .source = "let r = [Some 1; None] |> map (_? |> Some)",
+          .parts = { R"((exitWith function (case "None")))" } },
         // The script ends.
         { .source = "let r: result<i64, str> = Ok 1\nprintln (r?)",
           .parts = { R"((exitWith function (case "Error" (local 1))))" } },
@@ -187,4 +202,29 @@ TEST_CASE("Lowering: what is closed")
                  "M.endo",
                  endo::typedtree::FileKind::Module)
               .contains("'?'"));
+}
+
+TEST_CASE("Lowering: two names of one value close it once")
+{
+    checkSamples({
+        { .source = "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | Ok (h as k) -> 1\n"
+                    "    | Error _ -> 0",
+          .parts = { R"((arm (case "Ok" (as 1 "k" (bind 2 "h"))) (block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        { .source =
+              "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | Ok ((h as k) as l) -> 1\n"
+              "    | Error _ -> 0",
+          .parts = { R"((block (cleanup (3 (builtin "File.close"))) (int 1)))" } },
+        // A name for something that only holds the value does not close it.
+        { .source = "let f (path: str): i64 =\n    match File.open path \"r\" with\n    | (Ok h) as r -> 1\n"
+                    "    | Error _ -> 0",
+          .parts = { R"((block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        // The alternatives can name them in another order.
+        { .source =
+              "type U = | A of FileHandle | B of FileHandle\nlet g (): U = unreachable\nlet f (): i64 =\n"
+              "    match g () with\n    | A (h as k) | B (k as h) -> 1",
+          .parts = { R"((block (cleanup (2 (builtin "File.close"))) (int 1)))" } },
+        { .source = "let g (): (FileHandle, FileHandle) = unreachable\nlet f (): i64 =\n"
+                    "    match g () with\n    | (a as b, c) -> 1",
+          .parts = { R"((block (cleanup (2 (builtin "File.close")) (3 (builtin "File.close"))) (int 1)))" } },
+    });
 }

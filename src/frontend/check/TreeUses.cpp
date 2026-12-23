@@ -237,6 +237,8 @@ std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
 
 bool TreeUses::declareImported(TypeName const& name)
 {
+    if (!_importedTypes.insert(name).second)
+        return true; // If something in it has no form in the tree, the first use has told so.
     auto declaration = _declarations.declarationOf(name);
     if (!declaration)
         return false;
