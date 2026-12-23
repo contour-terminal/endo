@@ -26,8 +26,9 @@ namespace
 {
     using core::platform::ProcessId;
 
-    /// The code of the error if a job is stopped: 146 on macOS, 148 on Linux.
-    constexpr auto StoppedJob = std::int64_t { 128 + SIGTSTP };
+    /// The code of the error if a job is stopped, the same on every system: 128 plus the number that SIGTSTP
+    /// has on Linux.
+    constexpr auto StoppedJob = std::int64_t { 148 };
 
     /// The code of an error if there is no such job.
     constexpr auto NoSuchJob = 1;

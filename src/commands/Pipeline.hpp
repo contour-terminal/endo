@@ -37,6 +37,7 @@ namespace endo::commands
 {
 
 class Jobs;
+class PromptCommands;
 
 /// What the text of an argument stands for.
 enum class ArgumentKind : std::uint8_t
@@ -194,6 +195,9 @@ struct Services
     /// that contain a program become jobs, see Jobs.
     Jobs* jobs = nullptr;
 
+    /// What `history`, `source` and others ask for, or null where there is no prompt.
+    PromptCommands* promptCommands = nullptr;
+
     ProgramGroup programGroup = ProgramGroup::Shared; ///< Where programs start that are no jobs.
 };
 
@@ -216,9 +220,11 @@ using PipelineResult = std::variant<std::string, CommandError, Stopped, Abandone
 
 /// Runs a pipeline and waits for all of its stages.
 ///
-/// If it is a job, see Services::jobs, it can also be stopped. The error then has the code 128 plus the
-/// number of `SIGTSTP`, which is 146 on macOS and 148 on Linux. A job that starts in the background gives an
-/// empty text.
+/// If it is a job, see Services::jobs, it can also be stopped. The error then has the code 148 on every
+/// system, although the number of `SIGTSTP` differs. A job that starts in the background gives an empty text.
+///
+/// A command of the prompt, see PromptCommands.hpp, is done here before anything starts, so it can only come
+/// first. What it prints is what the next stage reads.
 ///
 /// The process has to have called ignoreClosedPipes() before. What the caller has buffered for the standard
 /// output has to be written before. If a pattern matches
