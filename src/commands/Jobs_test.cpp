@@ -301,7 +301,7 @@ TEST_CASE("commands.Jobs.waitRightAfterKill")
     for (auto const& [line, result]:
          { std::pair { std::string { "kill %1" },
                        std::format("143: '{}' was ended by signal 15", ENDO_TEST_PROGRAM) },
-           std::pair { std::format("kill -{} %1", SIGCONT), std::string { "ok: " } } })
+           std::pair { std::string { "kill -CONT %1" }, std::string { "ok: " } } })
     {
         terminal.type("P ready-wait 1500\n");
         terminal.expect("\nready");
