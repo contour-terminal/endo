@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: replicate repeats a value, also zero times
+# expect: [42; 42; 42]
+# expect: ["ab"; "ab"]
+# expect: []
+# expect:
+# mode: check
+
+uses console
+
+println (replicate 3 42)
+println (replicate 2 "ab")
+println (replicate 0 1)

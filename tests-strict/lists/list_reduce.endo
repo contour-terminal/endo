@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: reduce combines from the left, and gives None for an empty list
+# expect: Some 5
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [10; 3; 2]
+let empty: list<bigint> = []
+
+println (numbers |> reduce (fun a b -> a - b))
+println (empty |> reduce (fun a b -> a - b))

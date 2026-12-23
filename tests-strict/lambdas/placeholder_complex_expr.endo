@@ -6,6 +6,6 @@
 
 uses console
 
-let f = (_ * _ + _)
+let f: f64 -> f64 = (_ * _ + _)
 
 print (f 3.0)

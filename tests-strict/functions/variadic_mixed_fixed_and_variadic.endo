@@ -15,4 +15,7 @@ let others x ...rest = rest
 
 println (first 1 2 3)
 println (others 1 2 3)
-println (others 1)
+
+let none: list<i64> = others 1
+
+println none

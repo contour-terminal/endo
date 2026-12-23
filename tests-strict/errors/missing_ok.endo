@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that ends with x? and does not wrap the value again
+# expect-error: write Ok or Some
+# mode: check
+
+uses console
+
+let next (x: result<i64, str>) = x?
+
+println (next (Ok 1))

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: try … with unwraps Some and hands None to the handler
+# expect: 42
+# expect: 0
+# expect:
+# mode: check
+
+uses console
+
+let orZero (value: option<i64>): i64 =
+    try value with
+    | None -> 0
+
+println (orZero (Some 42))
+println (orZero None)

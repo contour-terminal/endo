@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Time spans are printed in their parts that are not 0, also inside other values
+# expect: 1h 30m
+# expect: 1h 30m
+# expect: 0ms
+# expect: 1d 1h 1m 1s 1ms
+# expect: -1m 30s
+# expect: Some 2s 500ms
+# expect: [1s; 1m]
+# expect:
+# mode: check
+
+uses console
+
+println 90min
+println 1.5h
+println 0ms
+println (TimeSpan.fromMilliseconds 90061001)
+println (TimeSpan.fromMilliseconds (-90000))
+println (Some 2500ms)
+println [1s; 1min]

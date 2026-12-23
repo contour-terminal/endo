@@ -1,16 +1,21 @@
 # Tests in the strict language
 
-A first set of programs in the strict language, converted from `tests/`, `examples/` and `data/completers/`. The
-rules are in the [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The
-language". How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
+A first set of programs in the strict language, most of them converted from `tests/`, `examples/` and
+`data/completers/`. The rules are in the
+[design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
+How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
 
 For now, only the test `Corpus_test.cpp` in `src/frontend/syntax/` reads these files: each must parse without a
-message. Nothing checks their types or runs them yet. `endo-test` learns `# mode: check` later. Today's `endo` cannot
-read these files, so `endo format` skips the folder in CI.
+message, unless it states an error of the parser. Nothing checks their types or runs them yet. `endo-test` learns
+`# mode: check` later. Today's `endo` cannot read these files, so `endo format` skips the folder in CI.
 
 ## Adding a file
 
 - Begin with the directives, as in `tests/`, with `# mode: check`. State the output with `# expect:`.
+- A program with a mistake goes into `errors/`. It has one mistake, and states a part of the message instead of the
+  output: with `# expect-error:` if the checker finds the mistake, so that the program parses, and with
+  `# expect-parse-error:` if the parser does. The messages of the checker are those of the
+  [plan](../docs/superpowers/plans/2026-12-22-strict-front-end-1-1.md), Tasks 10 to 12.
 - Declare the effects of the top-level code with `uses`.
 - File names begin with a lower-case letter. A name with an upper-case letter is a module.
 - Do not depend on time, user, folder or network. The completers and `examples/fetch.endo`, which is skipped, are the
@@ -56,13 +61,22 @@ From `arithmetic`, `basics`, `let-in`, `match`, `patterns`, `records`, `recursio
 Files in mode `ir-only` in these folders were not converted. They check today's code generator, and most have a
 counterpart that runs.
 
-From `functions`, `lambdas`, `lists` and `types`, at most 10 files each were chosen, so that each feature appears
-once. Some of them combine several small tests. Not converted there:
+`recursion/exec_rec_non_tail_error` became `recursion/exec_rec_non_tail`, since it expects a value and no error.
+
+From `functions`, `lambdas`, `lists` and `types`, a selection of at most 10 files each was converted. It does not cover
+every feature, and some features appear more than once. Some files combine several small tests. Added to it later:
+
+- in `lists/`, one file for each of the functions `reduce`, `find`, `exists`, `forall`, `sort`, `sortBy`, `distinct`,
+  `reverse`, `take`, `drop`, `zip`, `flatten`, `nth`, `last`, `replicate`, `tail` and `isEmpty`, each with an edge case
+  such as an empty list; `lists/list_groupBy_pipeline` has one now too;
+- `types/timespan_print`, `types/try_with_option` and `functions/variadic_fixed_arguments_only`.
+
+Not converted from these folders:
 
 - `let passthrough`, which is removed;
 - calls without `()`, definitions across prompts, and data from `ps` in mode `structured`, which belong to the prompt
   or to the machine; `lambdas/placeholder_field_access` uses a list of records instead;
-- tests that expect an error, since the checker with its messages does not exist yet;
+- tests that expect an error; `errors/` has new programs for the errors of the strict checker instead;
 - tests of the difference between inlined and compiled functions, which the strict language does not have.
 
 From `examples/` and `data/completers/`, every file was converted. In them:

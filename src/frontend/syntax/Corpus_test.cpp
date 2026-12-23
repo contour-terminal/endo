@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -58,12 +59,25 @@ struct Program
     return programs;
 }
 
-/// @return Whether a program has a line that begins with `directive`.
-[[nodiscard]] bool hasDirective(Program const& program, std::string_view directive)
+/// @return What follows `directive` on each line that begins with it, without the spaces in between.
+[[nodiscard]] std::vector<std::string> valuesOf(Program const& program, std::string_view directive)
 {
-    return std::ranges::any_of(program.source | std::views::split('\n'), [&](auto const& line) {
-        return std::string_view { line }.starts_with(directive);
-    });
+    auto values = std::vector<std::string> {};
+    for (auto const part: program.source | std::views::split('\n'))
+    {
+        auto const line = std::string_view { part };
+        if (line.starts_with(directive))
+            values.emplace_back(
+                line.substr(std::min(line.find_first_not_of(' ', directive.size()), line.size())));
+    }
+    return values;
+}
+
+/// @return The messages that the parser must report for a program; none if it must parse.
+/// Errors of the checker are stated with `# expect-error:`; such a program parses.
+[[nodiscard]] std::vector<std::string> parseErrorsOf(Program const& program)
+{
+    return valuesOf(program, "# expect-parse-error:");
 }
 
 /// @return The names of the programs for which `isWrong` holds.
@@ -76,21 +90,36 @@ template <typename Predicate>
 
 } // namespace
 
-TEST_CASE("Corpus: every strict program parses", "[frontend][corpus]")
+TEST_CASE("Corpus: every strict program parses, unless it expects an error of the parser",
+          "[frontend][corpus]")
 {
     auto const programs = corpus();
     REQUIRE_THAT(programs, !Catch::Matchers::IsEmpty());
 
     for (auto const& program: programs)
     {
-        if (hasDirective(program, "# expect-error:"))
-            continue;
         auto const result = parsed(program.source);
+        auto const messages = shown(result, program.source);
         INFO(program.name);
-        INFO(shown(result, program.source));
+        INFO(messages);
+        auto const expected = parseErrorsOf(program);
         // A known problem that is gone must leave the list.
-        CHECK(result.diagnostics.empty() != std::ranges::contains(KnownProblems, program.name));
+        CHECK(result.diagnostics.empty()
+              == (expected.empty() && !std::ranges::contains(KnownProblems, program.name)));
+        for (auto const& text: expected)
+            CHECK_THAT(messages, Catch::Matchers::ContainsSubstring(text));
     }
+}
+
+TEST_CASE("Corpus: every program in the folder for errors states one", "[frontend][corpus]")
+{
+    auto const statesNoError = [](Program const& program) {
+        auto errors = valuesOf(program, "# expect-error:");
+        std::ranges::copy(parseErrorsOf(program), std::back_inserter(errors));
+        return program.name.starts_with("errors/")
+               && (errors.empty() || std::ranges::contains(errors, std::string {}));
+    };
+    CHECK_THAT(namesWhere(corpus(), statesNoError), Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Corpus: known problems name existing files", "[frontend][corpus]")
@@ -105,9 +134,11 @@ TEST_CASE("Corpus: known problems name existing files", "[frontend][corpus]")
 
 TEST_CASE("Corpus: every program uses the mode for the checker", "[frontend][corpus]")
 {
-    CHECK_THAT(
-        namesWhere(corpus(), [](Program const& program) { return !hasDirective(program, "# mode: check"); }),
-        Catch::Matchers::IsEmpty());
+    CHECK_THAT(namesWhere(corpus(),
+                          [](Program const& program) {
+                              return !std::ranges::contains(valuesOf(program, "# mode:"), "check");
+                          }),
+               Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][corpus]")
@@ -117,5 +148,6 @@ TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][co
         return std::isupper(static_cast<unsigned char>(fileName.front())) != 0;
     };
     CHECK_THAT(namesWhere(corpus(), isModule),
-               Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv }));
+               Catch::Matchers::RangeEquals(
+                   std::array { "completers/SshHosts.endo"sv, "errors/UntypedExport.endo"sv }));
 }
