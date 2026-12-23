@@ -414,7 +414,9 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, Placeho
 ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
 {
     take();
-    auto const scope = LayoutScope { *this, bodyLayout(BodyRole::Part) };
+    auto layout = bodyLayout(BodyRole::Part);
+    layout.division = _layout.division; // It has no names of its own.
+    auto const scope = LayoutScope { *this, layout };
     auto fallback = parseExpr();
     return make<Expr>(
         spanFrom(start),

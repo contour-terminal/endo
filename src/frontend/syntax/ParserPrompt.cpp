@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
-#include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -144,7 +144,7 @@ ParsedLine Parser::parseLine()
 LinePart Parser::parsePart(Joiner joiner)
 {
     auto const first = peek();
-    auto const text = _cursor.restOfLine(first.range);
+    auto const text = startingText(first.range);
     auto const start = classifyStart(text, *_scope);
     auto const& rule = partRuleOf(start.kind);
     _nodeCount = 0;
@@ -192,6 +192,31 @@ Parser::Item Parser::parseBareCommand()
     return itemOf(parseStages(start, {}, "the start of the line"));
 }
 
+/// @param place The first token of a part.
+/// @return The text from there on, up to the end of the line. Lines below that begin with a `|` or `|>`
+/// belong
+///         to it, since they can tell what the part is: `ls` in front of a `|` is a command.
+std::string Parser::startingText(SourceRange const& place) const
+{
+    auto text = std::string { _cursor.restOfLine(place) };
+    for (auto const line: std::views::iota(std::size_t { place.line } + 1, _cursor.lineCount() + 1))
+    {
+        auto const number = static_cast<uint32_t>(line);
+        auto const below = withoutBlanks(
+            _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 }));
+        if (below.empty() || below.starts_with('#') || below.starts_with("//"))
+            continue;
+        auto const part = syntax::partOf(text);
+        auto const behind = withoutBlanks(std::string_view { text }.substr(part.size()));
+        auto const isContinued =
+            below.starts_with('|') && !below.starts_with("||") && (behind.empty() || behind.starts_with('#'));
+        if (!isContinued)
+            break;
+        text = std::format("{} {}", part, below);
+    }
+    return text;
+}
+
 /// @return Whether the current token is a `&&` or `||` that ends the part, instead of an operator on truth
 ///         values. The text behind it decides, unless the part is a command.
 bool Parser::dividesLine()
@@ -202,8 +227,7 @@ bool Parser::dividesLine()
         return true;
     auto const& next = _cursor.next();
     return next.kind != Token::EndOfInput
-           && std::ranges::contains(DividingKinds,
-                                    classifyStart(_cursor.restOfLine(next.range), *_scope).kind);
+           && std::ranges::contains(DividingKinds, classifyStart(startingText(next.range), *_scope).kind);
 }
 
 /// @return Whether the current token ends a command, so that the line goes on with another part.

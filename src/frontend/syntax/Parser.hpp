@@ -618,6 +618,7 @@ class Parser
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
+    [[nodiscard]] std::string startingText(SourceRange const& place) const;
     [[nodiscard]] bool dividesLine();
     [[nodiscard]] bool endsPartOfLine();
     void continueLine();

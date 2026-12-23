@@ -192,6 +192,35 @@ TEST_CASE("PromptLine: whether '&&' divides", "[frontend][prompt][line]")
     CHECK_THAT(readText("x > 3 && test -f a").messages, ContainsSubstring("& test -f a"));
 }
 
+TEST_CASE("PromptLine: truth words and fallbacks in front of '&&'", "[frontend][prompt][line]")
+{
+    auto const hi = outcome("& echo hi");
+    CHECK(shape("true && y > 3") == "; truth " + outcome("true") + "\n&& value " + outcome("y > 3") + "\n");
+    CHECK(shape("x ?| 3 && echo hi") == "; value " + outcome("x ?| 3") + "\n&& value " + hi + "\n");
+    CHECK(shape("let a = x ?| 3 && echo hi")
+          == "; statement " + outcome("let a = x ?| 3") + "\n&& value " + hi + "\n");
+    CHECK(shape("x ?| y > 3 && y > 4") == "; value " + outcome("x ?| y > 3 && y > 4") + "\n");
+}
+
+TEST_CASE("PromptLine: the next line can tell what a part is", "[frontend][prompt][line]")
+{
+    CHECK(shape("ls src\n| cat") == "; value " + outcome("& ls src | cat") + "\n");
+    CHECK(shape("ls src # all\n\n  # more\n  | cat") == "; value " + outcome("& ls src | cat") + "\n");
+    CHECK_THAT(readText("x\n| cat").messages, ContainsSubstring("cat <<< (x)"));
+    CHECK_THAT(readText("greet\n  | cat").messages, ContainsSubstring("& greet | cat"));
+    CHECK_THAT(readText("ls -a\n|> length").messages, ContainsSubstring("takes no options"));
+    CHECK(readText("x; echo a\n| cat").messages.empty());
+    CHECK(readText("x\n|| echo a").line.parts.size() == 2);
+}
+
+TEST_CASE("PromptLine: tabs in the indentation", "[frontend][prompt][line]")
+{
+    auto const one = outcome("& echo one");
+    CHECK(shape("echo one\n\techo one") == "; value " + one + "\n; value " + one + "\n");
+    CHECK(shape("\techo one |\n\t\tcat") == "; value " + outcome("& echo one | cat") + "\n");
+    CHECK(shape("let f x =\n\tx + 1") == "; statement " + outcome("let f x =\n  x + 1") + "\n");
+}
+
 TEST_CASE("PromptLine: parts that can change the names", "[frontend][prompt][line]")
 {
     for (auto const* const text: { "cd a", "source a.endo", ". a.endo", "dirconfig allow", "& cd a", "cd" })

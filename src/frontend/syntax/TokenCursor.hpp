@@ -242,6 +242,9 @@ class TokenCursor
     /// @return The text from its start to the end of the line.
     [[nodiscard]] std::string_view restOfLine(SourceRange const& range) const noexcept;
 
+    /// @return The number of lines of the source.
+    [[nodiscard]] std::size_t lineCount() const noexcept { return _lines.size(); }
+
     /// @param range Where a token stands.
     /// @param endLine A line below it, counted from 1.
     /// @return The text from the start of the token up to that line, with `\n` behind each line.
