@@ -228,7 +228,10 @@ void Parser::endCommand(CommandExpr const& command)
 void Parser::checkComment(SyntaxToken const& token)
 {
     auto const& comment = token.pathBefore;
-    if (comment && comment->layoutColumn == 0)
+    if (!comment)
+        return;
+    // On a line of its own, a comment that is not further right than the command does not belong to it.
+    if (comment->layoutColumn == 0 || comment->layoutColumn > _environmentColumn.value_or(_layout.column))
         fail(comment->range,
              "'//' starts a comment",
              "put a path that starts with it in quotes, or a space behind the '//'");

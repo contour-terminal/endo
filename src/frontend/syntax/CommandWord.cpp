@@ -306,6 +306,11 @@ bool isFirstInSet(std::string_view text, std::size_t index) noexcept
     return end != std::string_view::npos && text[end] == ']';
 }
 
+bool endsWithBracketSet(std::string_view text) noexcept
+{
+    return text.ends_with("]]") && isFirstInSet(text, text.size() - 2);
+}
+
 std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position)
 {
     auto const* const rule =
