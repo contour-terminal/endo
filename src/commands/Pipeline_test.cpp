@@ -866,3 +866,15 @@ TEST_CASE("commands.Pipeline.waitForJobAfterKill")
     CHECK(describe(jobs.wait(1, interrupts)) == "143: 'P' was ended by signal 15");
     release();
 }
+
+TEST_CASE("commands.Pipeline.variables.everyStage")
+{
+    auto fixture = Fixture {};
+    auto const variable = Texts { "variable", "ENDO_TEST" };
+    CHECK(fixture.run(Pipeline {
+              .variables = { { "ENDO_TEST", "1" } },
+              .stages = { program(variable, { { .target = fixture.path("first") } }), program(variable) },
+              .mode = OutputMode::Capture })
+          == "ok: 1");
+    CHECK(fixture.read("first") == "1");
+}
