@@ -63,6 +63,12 @@ std::size_t checkRobust(std::string const& source)
 
 } // namespace
 
+TEST_CASE("Parameters behind a '...rest' leave a sound tree", "[frontend][parser]")
+{
+    CHECK(checkRobust("let deploy (host: str) ...argslet t log = 1") == 1);
+    CHECK(checkRobust("let f ...xs (a, b) (c: i64) ...ys = 1\nlet g = fun ...xs x -> x") == 2);
+}
+
 TEST_CASE("Nesting has a limit", "[frontend][parser]")
 {
     constexpr auto Many = std::size_t { 10'000 };

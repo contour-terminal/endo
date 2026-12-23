@@ -63,7 +63,7 @@ constexpr auto Correct = "let ratio (a: i64) (b: i64): i64\n"
                          "    file\n";
 
 /// A correct program without a tree, and with one clause.
-constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\n";
+constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n";
 
 constexpr auto WithTypeError = "let x: i64 = \"a\"\nprintln x\n";
 constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\"\n                 ^^^\n" };
@@ -185,12 +185,38 @@ TEST_CASE("CheckCommand: a warning is no error")
     CHECK(outcome.status == 0);
 }
 
+TEST_CASE("CheckCommand: a name that nothing uses")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let x = 42\n");
+    auto const outcome = run(files, { "/p/a.endo" });
+    CHECK(outcome.err
+          == "warning: 'x' is never used\n"
+             "  --> /p/a.endo:1:5\n"
+             "  | let x = 42\n"
+             "        ^\n"
+             "  fix: remove it, or let its name begin with '_'\n");
+    CHECK(outcome.out == "ok: 1 file, no errors, 1 warning\n");
+    CHECK(outcome.status == 0);
+
+    auto const json = run(files, { "/p/a.endo", "--json" });
+    CHECK(json.err.empty());
+    CHECK(json.status == 0);
+    auto const report = nlohmann::json::parse(json.out);
+    auto const& diagnostics = report.at("files").at(0).at("diagnostics");
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.at(0).at("severity") == "warning");
+    CHECK(diagnostics.at(0).at("message") == "'x' is never used");
+    CHECK(diagnostics.at(0).at("line") == 1);
+    CHECK(diagnostics.at(0).at("column") == 5);
+}
+
 TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
 {
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo",
                   "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n"
-                  "let p = tryPort 1\ntype Port = i64 where self > 0\n");
+                  "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
     CHECK(outcome.out
