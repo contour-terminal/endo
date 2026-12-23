@@ -86,9 +86,9 @@ std::size_t Layouter::wordOffset(std::string_view word, std::size_t from) const
     auto at = _source.source().find(word, from);
     // The word can also stand in a comment in front of it.
     auto const inComment = [&](std::size_t place) {
-        return std::ranges::any_of(_file.comments, [&](Comment const& comment) {
-            return place >= startOffset(comment.range) && place < endOffset(comment.range);
-        });
+        auto const behind = std::ranges::upper_bound(
+            _file.comments, place, {}, [&](Comment const& comment) { return startOffset(comment.range); });
+        return behind != _file.comments.begin() && place < endOffset(std::prev(behind)->range);
     };
     while (at != std::string::npos && inComment(at))
         at = _source.source().find(word, at + 1);
@@ -154,7 +154,7 @@ Layouter::Region const* Layouter::regionAt(std::size_t line) const
 void Layouter::copyRegion(Region const& region, std::size_t line, std::size_t last)
 {
     // What has been copied of the region already is not copied again.
-    auto const first = region.off > _copiedUpTo ? region.off : line;
+    auto const first = region.off > std::max(_copiedUpTo, _verbatimUpTo) ? region.off : line;
     _out.newline();
     _out.commentsBefore(_source.offsetOf({ .line = static_cast<uint32_t>(first), .column = 1 }));
     if (first > 1
@@ -223,10 +223,14 @@ void Layouter::statements(std::span<StmtPtr const> list, bool isTopLevel)
             if (!isTopLevel)
                 last = std::min<std::size_t>(last, list.back()->range.endLine);
             for (auto const& later: list.subspan(index))
-                if (later->range.line <= last)
-                    last = std::max<std::size_t>(last, later->range.endLine);
+            {
+                if (later->range.line > last)
+                    break;
+                last = std::max<std::size_t>(last, later->range.endLine);
+            }
             copyRegion(*region, each->range.line, last);
-            if (wasLong)
+            // No empty line goes into a region that was switched off inside a copied statement.
+            if (wasLong && region->off > _verbatimUpTo)
                 _out.separateAt(mark);
             wasLong = false;
             continue;
@@ -238,14 +242,23 @@ void Layouter::statements(std::span<StmtPtr const> list, bool isTopLevel)
             _out.blankLine();
         auto const own = _out.lineCount();
         // A statement that the formatter got wrong is copied as it is.
-        if (isTopLevel && _kept.contains(index))
+        auto const isKept = isTopLevel && _kept.contains(index);
+        if (isKept)
+        {
             verbatim(each->range);
+            _verbatimUpTo = each->range.endLine;
+        }
         else
+        {
             statement(*each);
+        }
         _out.commentsBehind(sourceBehind(endOffset(each->range)));
+        // What is indented below a statement that is copied stays as it is, too.
+        if (isKept)
+            _out.copyCommentsBelow(sourceBehind(endOffset(each->range)), each->range.column + 1);
         // At the top level, a definition on several lines stands apart.
         auto const isLong =
-            isTopLevel && _out.lineCount() > own
+            isTopLevel && (_out.lineCount() > own || (isKept && each->range.endLine > line))
             && (std::holds_alternative<Let>(each->node) || std::holds_alternative<TypeDecl>(each->node)
                 || std::holds_alternative<ModuleDecl>(each->node)
                 || std::holds_alternative<PropertyDecl>(each->node));

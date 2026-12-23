@@ -66,40 +66,49 @@ namespace
         return count == 0 ? 0 : count - 1;
     }
 
-    /// @return The index of the first statement at which what was written differs from the source, or nothing
-    ///         if it does not differ.
-    [[nodiscard]] std::optional<std::size_t> firstDifference(std::string_view source,
-                                                             syntax::File const& file,
-                                                             std::string const& text)
+    /// @return The indices of the statements at which what was written differs from the source, as far as
+    ///         one reading tells; none if it does not differ. The number of statements stands for a
+    ///         difference that no statement can be named for.
+    [[nodiscard]] std::set<std::size_t> differences(std::string_view source,
+                                                    syntax::File const& file,
+                                                    std::string const& text)
     {
         auto diagnostics = frontend::Diagnostics { file.name };
         auto const again = syntax::parse(text, file.name, diagnostics);
 
+        auto indices = std::set<std::size_t> {};
         auto const expected = printedLines(file);
         auto const found = printedLines(again);
-        auto const [first, second] = std::ranges::mismatch(expected, found);
-        if (first != expected.end() || second != found.end())
-        {
-            auto const line = static_cast<std::size_t>(first - expected.begin());
-            auto const above = std::size_t { file.uses ? 1U : 0U };
+        auto const above = std::size_t { file.uses ? 1U : 0U };
+        auto const statementOf = [&](std::size_t line) {
             return std::min(line < above ? 0 : line - above, file.statements.size());
+        };
+        if (expected.size() != found.size())
+        {
+            // Behind the first difference, the lines no longer belong to each other.
+            auto const first = std::ranges::mismatch(expected, found).in1;
+            indices.insert(statementOf(static_cast<std::size_t>(first - expected.begin())));
+            return indices;
         }
+        for (auto const line: std::views::iota(std::size_t { 0 }, expected.size()))
+            if (expected[line] != found[line])
+                indices.insert(statementOf(line));
+        if (!indices.empty())
+            return indices;
 
         auto const before = placedComments(source, file);
         auto const after = placedComments(text, again);
-        auto const [lost, other] = std::ranges::mismatch(before, after);
-        if (lost != before.end() || other != after.end())
-        {
-            auto const index = std::min(static_cast<std::size_t>(lost - before.begin()), before.size() - 1);
-            return before.empty() ? 0 : statementAt(file, file.comments[index].range.line);
-        }
-
-        // The same tree and comments, but it has a mistake: no statement can be named.
-        return diagnostics.hasErrors() ? std::optional { file.statements.size() } : std::nullopt;
+        for (auto const index: std::views::iota(std::size_t { 0 }, before.size()))
+            if (index >= after.size() || before[index] != after[index])
+                indices.insert(statementAt(file, file.comments[index].range.line));
+        // The same tree and comments, but it has a mistake.
+        if (indices.empty() && (diagnostics.hasErrors() || after.size() != before.size()))
+            indices.insert(file.statements.size());
+        return indices;
     }
 
-    /// @return The statement to keep next, given the first one that differs: that one, or one in front of it,
-    ///         whose layout can have taken it in. Nothing if all of these are kept already.
+    /// @return The statement to keep next, given one that differs: that one, or one in front of it, whose
+    ///         layout can have taken it in. Nothing if all of these are kept already.
     [[nodiscard]] std::optional<std::size_t> nextToKeep(std::set<std::size_t> const& kept,
                                                         std::size_t differs,
                                                         std::size_t count)
@@ -110,6 +119,34 @@ namespace
                 return index;
         return std::nullopt;
     }
+
+    /// @return Whether a statement has a `(* … *)` with code in front of it and behind it on its line. The
+    ///         formatter has no place for some of these, which is a mistake of nobody.
+    [[nodiscard]] bool hasCommentInCode(frontend::SourceLines const& lines,
+                                        syntax::File const& file,
+                                        syntax::Stmt const& statement)
+    {
+        auto const first = std::ranges::lower_bound(
+            file.comments, statement.range.line, {}, [](syntax::Comment const& each) {
+                return each.range.line;
+            });
+        return std::ranges::any_of(
+            std::ranges::subrange { first, file.comments.end() }
+                | std::views::take_while(
+                    [&](syntax::Comment const& each) { return each.range.line <= statement.range.endLine; }),
+            [&](syntax::Comment const& each) {
+                if (each.form != syntax::CommentForm::Block || each.place != syntax::CommentPlace::BehindCode)
+                    return false;
+                auto const rest = lines.line(each.range.endLine);
+                auto const end = lines.offsetOf(frontend::endOf(each.range))
+                                 - lines.offsetOf({ .line = each.range.endLine, .column = 1 });
+                return end < rest.size()
+                       && rest.substr(end).find_first_not_of(" \t") != std::string_view::npos;
+            });
+    }
+
+    /// How often a file is written again before it is left as it is.
+    constexpr auto MaxPasses = 4;
 } // namespace
 
 std::expected<Formatted, std::string> verified(std::string_view source,
@@ -118,28 +155,42 @@ std::expected<Formatted, std::string> verified(std::string_view source,
                                                Render const& render)
 {
     auto kept = std::set<std::size_t> {};
-    while (true)
+    auto const leftAsItIs = [&] {
+        return std::unexpected { std::format(
+            "{}: error: formatting would change the program or lose a comment, so the file is left as it is; "
+            "this is a mistake of endo format\n",
+            fileName) };
+    };
+    for ([[maybe_unused]] auto const pass: std::views::iota(0, MaxPasses))
     {
         auto text = render(kept);
-        auto const differs = firstDifference(source, file, text);
-        if (!differs)
+        auto const differing = differences(source, file, text);
+        if (differing.empty())
         {
+            auto const lines = frontend::SourceLines { std::string { source } };
             auto faults = std::string {};
             for (auto const index: kept)
-                faults += std::format("{}:{}: endo format left this statement as written, since what it made "
-                                      "of it reads differently; this is a mistake of endo format\n",
-                                      fileName,
-                                      file.statements[index]->range.line);
+                if (!hasCommentInCode(lines, file, *file.statements[index]))
+                    faults += std::format(
+                        "{}:{}: endo format left this statement as written, since what it made of it reads "
+                        "differently; this is a mistake of endo format\n",
+                        fileName,
+                        file.statements[index]->range.line);
             return Formatted { .text = std::move(text), .faults = std::move(faults) };
         }
-        auto const next = nextToKeep(kept, *differs, file.statements.size());
-        if (!next)
-            return std::unexpected { std::format(
-                "{}: error: formatting would change the program or lose a comment, so the file is left as it "
-                "is; this is a mistake of endo format\n",
-                fileName) };
-        kept.insert(*next);
+        auto isMoreKept = false;
+        for (auto const differs: differing)
+        {
+            if (auto const next = nextToKeep(kept, differs, file.statements.size()))
+            {
+                kept.insert(*next);
+                isMoreKept = true;
+            }
+        }
+        if (!isMoreKept)
+            return leftAsItIs();
     }
+    return leftAsItIs();
 }
 
 } // namespace endo::format

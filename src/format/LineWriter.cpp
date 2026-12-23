@@ -95,10 +95,12 @@ Comment const* LineWriter::nextComment() const noexcept
 
 bool LineWriter::hasCommentBetween(std::size_t first, std::size_t last) const
 {
-    return std::ranges::any_of(_comments | std::views::drop(_next), [&](Comment const& comment) {
-        auto const offset = offsetOf(comment);
-        return offset >= first && offset < last;
-    });
+    // The comments are in order. This is asked for every expression, so they are searched by halves.
+    auto const rest =
+        std::ranges::subrange { _comments.begin() + static_cast<std::ptrdiff_t>(_next), _comments.end() };
+    auto const found = std::ranges::lower_bound(
+        rest, first, {}, [this](Comment const& comment) { return offsetOf(comment); });
+    return found != rest.end() && offsetOf(*found) < last;
 }
 
 void LineWriter::writeOwnLine(std::string_view text)
@@ -179,6 +181,18 @@ void LineWriter::skipComments(std::size_t offset)
 {
     while (_next < _comments.size() && offsetOf(_comments[_next]) < offset)
         ++_next;
+}
+
+void LineWriter::copyCommentsBelow(std::size_t offset, uint32_t column)
+{
+    while (hasCommentBelow(offset, column))
+    {
+        auto const& comment = _comments[_next++];
+        newline();
+        for (auto const line: std::views::iota(comment.range.line, comment.range.endLine + 1))
+            addLine(std::string { _source.line(line) });
+        offset = _source.offsetOf(frontend::endOf(comment.range));
+    }
 }
 
 void LineWriter::addLine(std::string line)

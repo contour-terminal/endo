@@ -88,6 +88,12 @@ class LineWriter
     /// Counts the comments up to a place as written, for a part of the source that is copied.
     void skipComments(std::size_t offset);
 
+    /// Copies the comments on lines of their own that follow a place, as far as they are indented to a
+    /// column, each with its lines as they are.
+    /// @param offset The place, in bytes.
+    /// @param column The column, counted from 1.
+    void copyCommentsBelow(std::size_t offset, uint32_t column);
+
     /// Adds a whole line as it is.
     void addLine(std::string line);
 

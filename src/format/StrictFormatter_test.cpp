@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <ranges>
@@ -412,6 +413,90 @@ TEST_CASE("StrictFormatter: a long sum takes no longer than its length says", "[
     auto const much = timeOf(sum(200));
     // Four times as long: about four times the time, and never the sixty-four of a cubic one.
     CHECK(much < (20 * little) + std::chrono::milliseconds { 500 });
+}
+
+TEST_CASE("StrictFormatter: the time grows with the length, also with comments", "[format]")
+{
+    auto const definitions = [](int count) {
+        auto source = std::string {};
+        for (auto const index: std::views::iota(0, count))
+            source += std::format("# about {0}\nlet value{0} = {0} + 1 # behind\n", index);
+        return source;
+    };
+    auto const timeOf = [](std::string const& source) {
+        auto const start = std::chrono::steady_clock::now();
+        CHECK(formatStrict(source, "test.endo").has_value());
+        return std::chrono::steady_clock::now() - start;
+    };
+    auto const little = timeOf(definitions(800));
+    auto const much = timeOf(definitions(3200));
+    // Four times as long: about four times the time, and not the sixteen of a quadratic one.
+    CHECK(much < (10 * little) + std::chrono::milliseconds { 500 });
+}
+
+TEST_CASE("StrictFormatter: all statements that differ are kept at once", "[format]")
+{
+    auto source = std::string {};
+    for (auto const index: std::views::iota(0, 200))
+        source += std::format("let   v{} = 1\n", index);
+    auto diagnostics = frontend::Diagnostics { "test.endo" };
+    auto const file = frontend::syntax::parse(source, "test.endo", diagnostics);
+    auto passes = 0;
+    // A formatter that gets every statement wrong.
+    auto const faulty = [&](std::set<std::size_t> const& kept) {
+        ++passes;
+        auto text = std::string {};
+        for (auto const index: std::views::iota(std::size_t { 0 }, std::size_t { 200 }))
+            text += std::format(
+                "{} v{} = {}\n", kept.contains(index) ? "let  " : "let", index, kept.contains(index) ? 1 : 2);
+        return text;
+    };
+    auto const result = endo::format::verified(source, "test.endo", file, faulty);
+    REQUIRE(result.has_value());
+    CHECK(result->text == source);
+    CHECK(std::ranges::count(result->faults, '\n') == 200);
+    CHECK(passes == 2);
+}
+
+TEST_CASE("StrictFormatter: two comments that moved in one statement keep that statement only", "[format]")
+{
+    auto const source = std::string { "let a = 1\nlet b =\n    # x\n    # y\n    2\n" };
+    auto diagnostics = frontend::Diagnostics { "test.endo" };
+    auto const file = frontend::syntax::parse(source, "test.endo", diagnostics);
+    auto const faulty = [&](std::set<std::size_t> const& kept) {
+        CHECK_FALSE(kept.contains(0));
+        return kept.contains(1) ? source : std::string { "let a = 1\n# x\n# y\nlet b =\n    2\n" };
+    };
+    auto const result = endo::format::verified(source, "test.endo", file, faulty);
+    REQUIRE(result.has_value());
+    CHECK(result->text == source);
+    CHECK(std::ranges::count(result->faults, '\n') == 1);
+}
+
+TEST_CASE("StrictFormatter: a comment in the middle of code is no mistake of anybody", "[format]")
+{
+    check({
+        {
+            "kept without a message",
+            "let x = f (* a *) 1\n",
+            "let x = f (* a *) 1\n",
+        },
+        {
+            "as a statement",
+            "f (* a *) 1\nlet   y = 2\n",
+            "f (* a *) 1\nlet y = 2\n",
+        },
+        {
+            "with what is switched off in it",
+            "let g () =\n    let y = f (* a *) 1\n    # endo format off\n    y\nlet   z = 2\n",
+            "let g () =\n    let y = f (* a *) 1\n    # endo format off\n    y\nlet   z = 2\n",
+        },
+        {
+            "with a comment at its end",
+            "let g () =\n    let y = f (* a *) 1\n    y\n    # done\n\nlet   z = 2\n",
+            "let g () =\n    let y = f (* a *) 1\n    y\n    # done\n\nlet z = 2\n",
+        },
+    });
 }
 
 TEST_CASE("StrictFormatter: line ends and the byte order mark", "[format]")

@@ -222,7 +222,8 @@ class Layouter
     std::set<std::size_t> _stringLines; ///< The lines that begin inside of a string.
     std::vector<std::size_t> _dense;    ///< For each place, the characters besides white space before it.
     std::size_t _lineWidth;             ///< The widest a line should be.
-    std::size_t _copiedUpTo = 0;        ///< The last line that has been copied from the source.
+    std::size_t _copiedUpTo = 0;        ///< The last line of a region that has been copied.
+    std::size_t _verbatimUpTo = 0;      ///< The last line of a statement that has been copied.
     LineWriter _out;
 };
 

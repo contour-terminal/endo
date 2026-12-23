@@ -23,6 +23,8 @@ between the same words.
 - A file with a mistake is left as it is, and the mistake is shown.
 - A statement that the formatter would change stays as written. It is named on standard error. This is
   a mistake of `endo format`; please report it.
+- A statement with a `(* … *)` between two words of its code can stay as written too. That is not a mistake,
+  so nothing is said.
 - A file is written beside itself and then put in its place. If anything fails, the old file stays, a
   message says why, and the exit code is 1.
 
