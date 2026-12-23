@@ -1021,6 +1021,47 @@ TEST_CASE("Validator.what_outlives_a_command_uses_only_what_does_so_too")
         CHECK(t.messages().empty());
         CHECK(exportNamesOf(t.tree) == std::vector<std::optional<std::string>> { std::nullopt, "f" });
     }
+    SECTION("a direct call")
+    {
+        t.function("brief", { TestTree::param(0, t.i64) }, t.integer());
+        auto const kept = value("kept", true);
+        t.main({ t.init(kept, t.call(TopLevelRef { BindingId { 0 } }, t.i64, { t.integer() })) });
+        CHECK(t.messages() == Messages { "'kept' outlives its command, but uses 'brief', which does not" });
+    }
+    SECTION("what is assigned to a variable")
+    {
+        auto const brief = value("brief", false);
+        auto const kept = t.tree.addBinding({ .name = "kept",
+                                              .type = t.i64,
+                                              .generics = {},
+                                              .isMutable = true,
+                                              .outlivesCommand = true,
+                                              .definition = Value {} });
+        auto const earlier = ImportRef { .module = "session:0", .name = "x" };
+        t.tree.useFunction(
+            { .target = earlier, .type = t.i64, .generics = {}, .marks = {}, .isMutable = true });
+        t.main({ t.init(brief, t.integer()),
+                 t.init(kept, t.integer()),
+                 t.add(AssignExpr { TopLevelRef { kept } }, t.unit, { t.topLevel(brief, t.i64) }),
+                 t.add(AssignExpr { earlier }, t.unit, { t.topLevel(brief, t.i64) }) });
+        CHECK(t.messages()
+              == Messages { "'kept' outlives its command, but uses 'brief', which does not",
+                            "'session:0.x' outlives its command, but uses 'brief', which does not" });
+    }
+    SECTION("a function given to the shell")
+    {
+        auto const brief =
+            t.tree.addBinding({ .name = "brief", .type = t.str, .generics = {}, .definition = Value {} });
+        auto const text = t.fun({ t.unit }, t.str);
+        auto const set = t.builtin("Prompt.setFunction", t.fun({ t.str, text }, t.unit), 2);
+        t.main({ t.init(brief, t.text()),
+                 t.call(set,
+                        t.unit,
+                        { t.text(), t.lambda({ TestTree::param(0, t.unit) }, t.topLevel(brief, t.str)) }) });
+        CHECK(
+            t.messages()
+            == Messages { "a function of the shell outlives its command, but uses 'brief', which does not" });
+    }
     SECTION("a value")
     {
         auto const brief = value("brief", false);
@@ -1045,8 +1086,33 @@ TEST_CASE("Validator.what_outlives_a_command_uses_only_what_does_so_too")
                          .notChecked = {},
                          .cleanup = { { .binding = kept, .close = TopLevelRef { BindingId { 0 } } } } });
         CHECK(t.messages()
-              == Messages { "'kept' outlives its command, but 'close', which closes it, does not" });
+              == Messages { "the closing function of 'session:1.Door' is not exported",
+                            "'kept' outlives its command, but 'close', which closes it, does not" });
     }
+}
+
+TEST_CASE("Validator.the_closing_function_of_a_session_is_exported")
+{
+    auto t = TestTree { FileKind::Session, "", "session:1" };
+    auto const door = t.named("session:1", "Door");
+    t.tree.addTypeDecl({ .module = "session:1",
+                         .name = "Door",
+                         .closedBy = TopLevelRef { BindingId { 0 } },
+                         .definition = RecordDecl {} });
+    auto const isPrivate = GENERATE(true, false);
+    t.tree.addBinding({ .name = "close",
+                        .type = t.fun({ door }, t.unit),
+                        .generics = {},
+                        .outlivesCommand = true,
+                        .isPrivate = isPrivate,
+                        .definition = Function { .params = { TestTree::param(0, door) },
+                                                 .body = t.nothing(),
+                                                 .captures = {},
+                                                 .notChecked = {},
+                                                 .group = {} } });
+    CHECK(t.messages()
+          == (isPrivate ? Messages { "the closing function of 'session:1.Door' is not exported" }
+                        : Messages {}));
 }
 
 TEST_CASE("Tree.what_a_module_exports")

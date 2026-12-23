@@ -650,7 +650,10 @@ its top level is several trees, which the consumer runs one by one.
 - The bindings with `outlivesCommand` keep their values when the command has ended, and are exported unless they are
   `private`. All other bindings end with the command.
 - What outlives the command uses only what does so too: the body of such a function, the `initTopLevel` of such a
-  value, and the `cleanup` entry of such a resource refer to no binding of the tree without `outlivesCommand`.
+  value, the value of an `assign` to such a variable or to an import, the `cleanup` entry of such a resource, and the
+  function given to `Prompt.setFunction` refer to no binding of the tree without `outlivesCommand`.
+- The function in the `closedBy` of a type that the tree declares is exported: it has `outlivesCommand` and is not
+  `private`. If the source says `private`, the producer leaves the word out.
 - An export has the name of its binding. If several exported bindings have the same name, the first is `x`, the second
   `x:2`, the third `x:3`, in the order of their numbers. So each can be imported, also if a later one never got its
   value.
@@ -664,8 +667,9 @@ its top level is several trees, which the consumer runs one by one.
   target of `assign`, and every function that uses `x` sees the new value. An entry for anything but a value of a
   session has no `mutable`.
 - A module is read and initialised once for the whole prompt. If its file changes later, the producer keeps the
-  version that it has read, so its types stay equal. Only the first session that imports a module has a `module` entry
-  for it. So an import can be from a module without an entry.
+  version that it has read, so its types stay equal. There is a `module` entry for each `import` line all the same; the
+  consumer skips a module that it has. An import can also be from a module that only an earlier session has an entry
+  for.
 - The producer imports only what [counts](#what-counts-after-a-command). Validating a tree does not check it.
 
 ### What counts after a command
@@ -701,8 +705,11 @@ are closed at the end of the command, as in a script.
 | calls the built-in `exit` | ends | the one given |
 
 In all cases but the fifth, cleanup runs first. After an `exitWith` the program prints nothing: the consumer gets the
-text that a script would have printed. So `false` and `exit 1` end differently. If Ctrl-Z stops the programs of a
-command, they become a stopped job, and the exit code is 148.
+text that a script would have printed. So `false` and `exit 1` end differently.
+
+If Ctrl-Z stops the programs of a `command`, they become a stopped job. The result of the `command` is an `Error` with
+code 148 and a message that names the job. It is a failure like any other: a `match` can handle it, and as a statement
+it ends the tree. After `;` the next tree runs.
 
 ### Built-ins and commands of the prompt
 

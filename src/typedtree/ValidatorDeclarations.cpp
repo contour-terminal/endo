@@ -247,6 +247,13 @@ namespace
             // not list it. Where a cleanup names it, that is checked there.
             if (decl.closedBy && (origin == Origin::ThisFile || _tree.findUsedFunction(*decl.closedBy)))
                 checkClosing(decl, *decl.closedBy);
+            // Later sessions close values of the type too.
+            if (origin == Origin::ThisFile && _tree.kind() == FileKind::Session && decl.closedBy)
+                if (auto const* const own = std::get_if<TopLevelRef>(&*decl.closedBy);
+                    own && _tree.contains(own->binding)
+                    && (_tree.binding(own->binding).isPrivate
+                        || !_tree.binding(own->binding).outlivesCommand))
+                    report(std::format("the closing function of {} is not exported", quoted(decl)));
         }
 
         void checkClosing(TypeDecl const& decl, Target const& close)

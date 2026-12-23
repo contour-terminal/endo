@@ -82,8 +82,8 @@ namespace
         bool canYield = false;          ///< Whether `yield` may stand here.
         std::optional<ExprId> block;    ///< The parent, if it is a block.
         std::optional<TypeId> sequence; ///< The type of the `seq` whose body this is in.
-        /// The function or value that this defines, if that outlives its command.
-        std::optional<BindingId> outliving;
+        /// What this computes something for that outlives the command, as a message names it.
+        std::optional<std::string> outliving;
     };
 
     /// An expression whose children are being visited.
@@ -242,11 +242,29 @@ namespace
                 setInBody(expr, visit.context, TryPart::Body);
             if (auto const* init = std::get_if<InitTopLevelExpr>(&expr.kind);
                 init && _tree.contains(init->binding))
-            {
                 inner.generics = _tree.binding(init->binding).generics;
-                inner.outliving = ifOutliving(init->binding);
-            }
+            if (auto outliving = outlivingOf(expr, visit.next - 1))
+                inner.outliving = std::move(outliving);
             return inner;
+        }
+
+        /// @return What the child at @p position is kept as when the command has ended; empty if it is not.
+        [[nodiscard]] std::optional<std::string> outlivingOf(Expr const& expr, std::size_t position) const
+        {
+            if (auto const* init = std::get_if<InitTopLevelExpr>(&expr.kind))
+                return _tree.contains(init->binding) ? ifOutliving(init->binding) : std::nullopt;
+            if (auto const* assign = std::get_if<AssignExpr>(&expr.kind))
+            {
+                if (auto const* import = std::get_if<ImportRef>(&assign->target))
+                    return std::format("'{}'", _facts.describe(Target { *import }));
+                auto const* const topLevel = std::get_if<TopLevelRef>(&assign->target);
+                return topLevel && _tree.contains(topLevel->binding) ? ifOutliving(topLevel->binding)
+                                                                     : std::nullopt;
+            }
+            auto const* const call = std::get_if<CallDirectExpr>(&expr.kind);
+            if (call && call->target == Target { BuiltinRef { "Prompt.setFunction" } } && position == 1)
+                return std::string { "a function of the shell" };
+            return std::nullopt;
         }
 
         /// Cleans up after the child visited last.
@@ -811,13 +829,16 @@ namespace
             return topLevel && !_tree.contains(topLevel->binding);
         }
 
-        /// Checks that a function or value is defined, and in `main` initialised, where it is used.
-        /// @return The binding if it outlives its command; otherwise empty.
-        [[nodiscard]] std::optional<BindingId> ifOutliving(BindingId id) const
+        /// @return The binding as a message names it, if it outlives its command; otherwise empty.
+        [[nodiscard]] std::optional<std::string> ifOutliving(BindingId id) const
         {
-            return _tree.binding(id).outlivesCommand ? std::optional { id } : std::nullopt;
+            auto const& binding = _tree.binding(id);
+            return binding.outlivesCommand ? std::optional { std::format("'{}'", binding.name) }
+                                           : std::nullopt;
         }
 
+        /// Checks that a function or value is defined, and in `main` initialised, where it is used, and that
+        /// it lives as long as what it is used for.
         void useTarget(Target const& target, ExprId where, Context const& context)
         {
             auto const* const topLevel = std::get_if<TopLevelRef>(&target);
@@ -827,8 +848,8 @@ namespace
             auto const& name = _tree.binding(used).name;
             if (context.outliving && !_tree.binding(used).outlivesCommand)
                 report(where,
-                       std::format("'{}' outlives its command, but uses '{}', which does not",
-                                   _tree.binding(*context.outliving).name,
+                       std::format("{} outlives its command, but uses '{}', which does not",
+                                   *context.outliving,
                                    name));
             if (_function)
             {

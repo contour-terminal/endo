@@ -381,6 +381,14 @@ TEST_CASE("Commands.only_a_session_runs_in_the_background")
     {
         CHECK(messagesIn(statement(command)) == Messages { std::string { Outside } });
     }
+    SECTION("not in a function")
+    {
+        auto const function = around().body(command);
+        auto const text = replaced(function,
+                                   R"((type 1) (arity 1) (generics) (params (0 "x" 0)))",
+                                   R"((type 16) (arity 1) (generics) (params (0 "x" 2)))");
+        CHECK(messagesIn(asSession(text)) == Messages { std::string { Outside } });
+    }
     SECTION("not in a lambda")
     {
         auto const lambda =
