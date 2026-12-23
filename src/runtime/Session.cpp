@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -27,6 +28,7 @@
 #include <runtime/NativeFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/SessionHost.hpp>
 #include <runtime/SharedRuntime.hpp>
 #include <runtime/natives/Library.hpp>
 
@@ -104,6 +106,18 @@ namespace
     /// The part of a session that host functions refer to, so it never moves.
     struct HostSide
     {
+        HostSide(Host& outside,
+                 core::IClock const& clock,
+                 natives::Library* system,
+                 std::optional<commands::Services> forCommands):
+            host { outside },
+            interrupts { host, clock },
+            library { system },
+            commands { std::move(forCommands) }
+        {
+        }
+
+        SessionHost host; ///< Comes first, as others refer to it.
         Interrupts interrupts;
         std::string complaint; ///< Why a host function failed; empty if none did.
         /// See HostServices.
@@ -206,6 +220,26 @@ namespace
         bool* _flag;
     };
 
+    /// Lets nothing that programs print get out for as long as it lives.
+    class Detached
+    {
+      public:
+        explicit Detached(SessionHost& host) noexcept: _host { &host }
+        {
+            _host->setMode(SessionHost::Mode::Detached);
+        }
+
+        Detached(Detached const&) = delete;
+        Detached(Detached&&) = delete;
+        Detached& operator=(Detached const&) = delete;
+        Detached& operator=(Detached&&) = delete;
+
+        ~Detached() { _host->setMode(SessionHost::Mode::Connected); }
+
+      private:
+        SessionHost* _host;
+    };
+
 } // namespace
 
 /// The order of the members matters: the store refers to those before it, and is destroyed first.
@@ -248,11 +282,14 @@ struct Session::State
     /// See Session::callKept().
     [[nodiscard]] std::expected<Ending, std::string> callKept(
         api::Ref const& function,
+        std::chrono::milliseconds limit,
         std::string const& arguments,
         std::function<void(ValueReader const&, api::Value const&)> const& read);
 
     /// Prepares for a program: nothing of the one before counts any more.
-    [[nodiscard]] std::expected<void, std::string> prepare();
+    /// @param limit How long it may run, if there is a limit.
+    [[nodiscard]] std::expected<void, std::string> prepare(
+        std::optional<std::chrono::milliseconds> limit = std::nullopt);
 
     /// Finds the functions of the runtime module that the host calls, and describes the types of
     /// objectForms() to it.
@@ -299,14 +336,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
-        .hostSide = std::make_unique<HostSide>(HostSide { .interrupts = Interrupts { host },
-                                                          .complaint = {},
-                                                          .describeFailure = {},
-                                                          .calls = {},
-                                                          .completers = {},
-                                                          .library { options.library },
-                                                          .findCommand = {},
-                                                          .commands = options.commands }),
+        .hostSide = std::make_unique<HostSide>(host, *options.clock, options.library, options.commands),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
@@ -339,7 +369,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     };
     auto const services = HostServices {
         .store = *state->store,
-        .host = host,
+        .host = state->hostSide->host,
         .interrupts = state->hostSide->interrupts,
         .complaint = state->hostSide->complaint,
         .describeFailure = state->hostSide->describeFailure,
@@ -532,24 +562,23 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     return ending;
 }
 
-std::expected<void, std::string> Session::State::prepare()
+std::expected<void, std::string> Session::State::prepare(std::optional<std::chrono::milliseconds> limit)
 {
     // Faulty code can have left a cleanup open, although its program ended without a trap.
-    return resetRuntime().transform([this] {
-        hostSide->interrupts.startProgram();
+    return resetRuntime().transform([this, limit] {
+        hostSide->interrupts.startProgram(limit);
         hostSide->complaint.clear();
     });
 }
 
 std::expected<Ending, std::string> Session::State::callKept(
     api::Ref const& function,
+    std::chrono::milliseconds limit,
     std::string const& arguments,
     std::function<void(ValueReader const&, api::Value const&)> const& read)
 {
-    if (isRunning)
-        return std::unexpected { std::string { "another program is still running" } };
     auto const running = Setting { isRunning };
-    if (auto const ready = prepare(); !ready)
+    if (auto const ready = prepare(limit); !ready)
         return std::unexpected { ready.error() };
 
     auto const scope = api::RootScope { *store };
@@ -608,7 +637,10 @@ std::expected<Ending, std::string> Session::State::endingOf(
             };
         }
         case EndingKind::Exit: return Exited { .code = first };
-        case EndingKind::Cancelled: return Cancelled {};
+        case EndingKind::Cancelled:
+            if (hostSide->interrupts.reason() == Interrupts::Reason::Limit)
+                return LimitReached {};
+            return Cancelled {};
         case EndingKind::Foreign: break;
     }
     return std::unexpected { std::string { "the program threw an exception of its own" } };
@@ -631,6 +663,9 @@ std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError co
 
     return std::visit(core::Overloaded {
                           [&](api::Trap const& trap) -> std::expected<Ending, std::string> {
+                              if (hostSide->interrupts.isCleanupAbandoned()
+                                  && hostSide->interrupts.reason() == Interrupts::Reason::Limit)
+                                  return LimitReached {};
                               if (hostSide->interrupts.isCleanupAbandoned())
                                   return Abandoned { .reason = "the cleanup was abandoned after Ctrl-C" };
                               return Abandoned { .reason = describeTrap(trap) };
@@ -689,12 +724,19 @@ api::OwnedRoot const* Session::completer(std::string_view command) const
     return found != completers.end() ? &found->second : nullptr;
 }
 
-std::expected<Ending, std::string> Session::callKept(
+std::expected<Session::KeptEnding, std::string> Session::callKept(
     api::OwnedRoot const& function,
+    std::chrono::milliseconds limit,
     std::string const& arguments,
     std::function<void(ValueReader const&, api::Value const&)> const& read)
 {
-    return _state->callKept(function.ref(), arguments, read);
+    auto& host = _state->hostSide->host;
+    if (_state->isRunning)
+        return std::unexpected { std::string { "another program is still running" } };
+    auto const detached = Detached { host };
+    return _state->callKept(function.ref(), limit, arguments, read).transform([&](Ending const& ending) {
+        return KeptEnding { .ending = ending, .errors = host.errors() };
+    });
 }
 
 EngineKind Session::engine() const noexcept

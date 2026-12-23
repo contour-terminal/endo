@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -422,6 +423,7 @@ std::string text(std::expected<runtime::Ending, std::string> const& ending)
                           [](runtime::RuntimeFailure const& it) { return it.message; },
                           [](runtime::Exited const& it) { return std::format("exit {}", it.code); },
                           [](runtime::Cancelled const&) { return std::string { "cancelled" }; },
+                          [](runtime::LimitReached const&) { return std::string { "limit reached" }; },
                           [](runtime::Abandoned const& it) { return it.reason; },
                       },
                       *ending);
@@ -728,7 +730,8 @@ TEST_CASE("Library.open_files_live_on_in_a_session")
     auto const* const kept = machine.session.completer("git");
     REQUIRE(kept != nullptr);
     CHECK(machine.session
-              .call<std::vector<natives::Completion>>(*kept, std::vector<std::string> {}, std::string {})
+              .call<std::vector<natives::Completion>>(
+                  *kept, std::chrono::seconds { 10 }, std::vector<std::string> {}, std::string {})
               .has_value());
 
     auto reading = Program {};
@@ -779,7 +782,7 @@ TEST_CASE("Library.kept_functions")
     using Suggestions = std::vector<natives::Completion>;
     auto const complete = [&](std::string const& start) {
         return machine.session.call<Suggestions>(
-            *completer, std::vector<std::string> { "commit", "-m" }, start);
+            *completer, std::chrono::seconds { 10 }, std::vector<std::string> { "commit", "-m" }, start);
     };
     auto const called = complete("ab");
     REQUIRE(called.has_value());

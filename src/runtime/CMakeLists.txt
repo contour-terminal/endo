@@ -97,6 +97,8 @@ if(ENDO_TESTING)
         RuntimeModule.hpp
         Session.cpp
         Session.hpp
+        SessionHost.cpp
+        SessionHost.hpp
         SharedRuntime.cpp
         SharedRuntime.hpp
         Values.cpp

@@ -19,8 +19,10 @@
 #include <utility>
 #include <vector>
 
+#include <commands/DetachedStreams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+#include <runtime/natives/Clock.hpp>
 #include <runtime/natives/Processes.hpp>
 
 using namespace endo::runtime;
@@ -271,4 +273,42 @@ TEST_CASE("natives.Processes.nativeControl")
     CHECK(control->send(control->ownProcess(), 0));
     CHECK_FALSE(control->send(control->ownProcess(), 1'000));
     CHECK_FALSE(control->send(std::numeric_limits<int64_t>::max(), 0));
+}
+
+TEST_CASE("natives.Processes.execDetached")
+{
+#if defined(_WIN32)
+    SKIP("there is no shell");
+#else
+    auto fixture = Fixture {};
+    auto files = core::platform::NativeFileSystem {};
+    auto const environment = natives::Environment { fixture.variables, files, {} };
+    auto pauser = natives::ThreadPauser {};
+    auto processes = natives::Processes { { .environment = environment,
+                                            .files = files,
+                                            .manager = endo::platform::PosixProcessManager::instance(),
+                                            .provider = fixture.provider,
+                                            .control = fixture.control,
+                                            .pauser = pauser } };
+    auto errors = std::string {};
+    auto const run = [&](std::string const& script, natives::StopQuestion const& stop) {
+        return processes.execDetached("/bin/sh", std::array { "-c"s, script }, stop, errors);
+    };
+    // It can read nothing.
+    auto const failed = run("cat; echo error >&2; exit 7", goOn);
+    REQUIRE(failed.has_value());
+    REQUIRE(!failed->has_value());
+    CHECK(failed->error().code == 7);
+    CHECK(errors == "error\n");
+
+    // More than is kept, and more than fits into a pipe.
+    CHECK(run("head -c 200000 /dev/zero >&2", goOn).has_value());
+    CHECK(errors.size() == endo::commands::CollectedErrorsLimit);
+
+    auto const start = std::chrono::steady_clock::now();
+    CHECK_FALSE(run("sleep 30", [&] {
+                    return std::chrono::steady_clock::now() - start > std::chrono::milliseconds { 100 };
+                }).has_value());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+#endif
 }

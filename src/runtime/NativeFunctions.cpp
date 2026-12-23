@@ -65,7 +65,7 @@ namespace
 
         [[nodiscard]] natives::Library& library() const { return *_services.library; }
 
-        [[nodiscard]] Host& host() const { return _services.host; }
+        [[nodiscard]] SessionHost& host() const { return _services.host; }
 
         /// The question whether Ctrl-C was pressed; must not outlive this object.
         [[nodiscard]] natives::StopQuestion stop()
@@ -505,9 +505,18 @@ std::vector<NativeFunction> systemFunctions()
         native(
             "exec",
             +[](Call& call, Text program, Texts arguments) -> Stoppable<expected<void, CommandError>> {
+                auto& host = call.host();
+                auto& processes = call.library().processes;
+                if (host.mode() == SessionHost::Mode::Detached)
+                {
+                    auto errors = string {};
+                    auto result = processes.execDetached(program, arguments, call.stop(), errors);
+                    host.write(Stream::Error, errors);
+                    return { std::move(result) };
+                }
                 // Otherwise what was printed before could appear after what the program prints.
-                call.host().flush();
-                return { call.library().processes.exec(program, arguments, call.stop()) };
+                host.flush();
+                return { processes.exec(program, arguments, call.stop()) };
             }),
         native(
             "ps", +[](Call& call) { return call.library().processes.list(); }),
