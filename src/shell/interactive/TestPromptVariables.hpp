@@ -28,12 +28,17 @@ namespace endo::interactive::testing
         if (auto const* const value = std::getenv(name))
             if (!variables.setAndExport(name, value))
                 return false;
+#if defined(_WIN32)
+    // Has the history, which would be in the current folder without it.
+    if (!variables.setAndExport("LOCALAPPDATA", home.string()))
+        return false;
+#endif
     return variables.setAndExport("HOME", home.generic_string()).has_value();
 }
 
-/// Gives this process another home as long as it exists. The history takes its file from the environment of
-/// the process and not from the variables of the session, and writes it after each line: without this, tests
-/// would replace that of the user.
+/// Gives this process another home as long as it exists. A session takes the file of its history from its own
+/// variables, but whatever asks the process instead must not find the files of the user either: a history
+/// that a test has replaced cannot be brought back.
 class ProcessHome
 {
   public:
