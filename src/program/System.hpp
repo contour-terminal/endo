@@ -23,6 +23,7 @@
 #include <platform/ProcessProvider.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ValueDisplay.hpp>
 #include <runtime/natives/Library.hpp>
 
 namespace endo::program
@@ -75,8 +76,17 @@ class System
     /// Creates a session that works with this system. The process ignores closed pipes from then on, see
     /// commands::ignoreClosedPipes().
     /// @param host Where its programs write; must outlive the session, as this object must.
+    /// @param display Shows the values of a prompt; must outlive the session. Without it, they are printed as
+    ///                text.
     /// @return The session; or why programs cannot be run here.
-    [[nodiscard]] std::expected<runtime::Session, std::string> createSession(runtime::Host& host);
+    [[nodiscard]] std::expected<runtime::Session, std::string> createSession(
+        runtime::Host& host, runtime::ValueDisplay* display = nullptr);
+
+    /// @return The languages that commands highlight.
+    [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& highlighters() const noexcept
+    {
+        return _highlighters;
+    }
 
     /// @return What a session needs to run commands. It refers to this object. The process has to ignore
     /// closed

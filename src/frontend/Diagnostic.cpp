@@ -53,24 +53,6 @@ namespace
         return (character < 0x20 && character != U'\t') || (character >= 0x7F && character <= 0x9F);
     }
 
-    /// Replaces control characters, those that change the direction of the text, and bytes that are no
-    /// UTF-8, by a placeholder of one column each,
-    /// so that text from an untrusted file cannot steer the terminal. Characters keep their number.
-    [[nodiscard]] std::string printable(std::string_view text)
-    {
-        auto result = std::string {};
-        result.reserve(text.size());
-        while (!text.empty())
-        {
-            auto const [character, length] = firstCharacterOf(text);
-            auto const isShown = character != ReplacementCharacter && !isControl(character)
-                                 && lookOf(character) != CharacterLook::DirectionChange;
-            result += isShown ? text.substr(0, length) : Placeholder;
-            text.remove_prefix(length);
-        }
-        return result;
-    }
-
     /// Builds the line that goes under a source line: it indents as far as the range starts and then
     /// has a caret for each terminal column of the range.
     /// @param line The source line.
@@ -157,6 +139,56 @@ void Diagnostics::add(Severity severity, SourceRange range, std::string message,
                                         .hint = std::move(hint) });
 }
 
+std::string printable(std::string_view text)
+{
+    auto result = std::string {};
+    result.reserve(text.size());
+    while (!text.empty())
+    {
+        auto const [character, length] = firstCharacterOf(text);
+        auto const isShown = character != ReplacementCharacter && !isControl(character)
+                             && lookOf(character) != CharacterLook::DirectionChange;
+        result += isShown ? text.substr(0, length) : Placeholder;
+        text.remove_prefix(length);
+    }
+    return result;
+}
+
+std::string printableLines(std::string_view text)
+{
+    auto result = std::string {};
+    result.reserve(text.size());
+    for (auto const line: std::views::split(text, '\n'))
+    {
+        result += printable(std::string_view { line });
+        result += '\n';
+    }
+    // split() gives one line more than there are line feeds, and none at all for an empty text.
+    if (!result.empty())
+        result.pop_back();
+    return result;
+}
+
+std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view source)
+{
+    // Line 0 does not exist: the diagnostic is about the file as a whole.
+    if (range.line == 0)
+        return std::nullopt;
+    if (source.starts_with(ByteOrderMark))
+        source.remove_prefix(ByteOrderMark.size());
+    auto line = printable(lineOf(source, range.line));
+
+    // One past the last character of the line is a place of its own: something is missing there.
+    auto const behindLine = lengthOf(line) + 1;
+    auto const first = std::clamp<size_t>(range.column, 1, behindLine);
+    auto const last = range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
+    auto marks = caretLine(line, first, last);
+    return Excerpt { .line = std::move(line),
+                     .start = first - 1,
+                     .length = std::max(last, first + 1) - first,
+                     .marks = std::move(marks) };
+}
+
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
@@ -165,25 +197,11 @@ std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view sour
                             printable(diagnostic.message),
                             printable(diagnostic.file));
 
-    // Line 0 does not exist: the diagnostic is about the file as a whole.
-    if (range.line == 0)
-    {
-        text += '\n';
-    }
+    if (auto const excerpt = excerptOf(range, source))
+        text +=
+            std::format(":{}:{}\n  | {}\n    {}\n", range.line, range.column, excerpt->line, excerpt->marks);
     else
-    {
-        if (source.starts_with(ByteOrderMark))
-            source.remove_prefix(ByteOrderMark.size());
-        auto const line = printable(lineOf(source, range.line));
-
-        // One past the last character of the line is a place of its own: something is missing there.
-        auto const behindLine = lengthOf(line) + 1;
-        auto const first = std::clamp<size_t>(range.column, 1, behindLine);
-        auto const last =
-            range.endLine > range.line ? behindLine : std::min<size_t>(range.endColumn, behindLine);
-        text += std::format(
-            ":{}:{}\n  | {}\n    {}\n", range.line, range.column, line, caretLine(line, first, last));
-    }
+        text += '\n';
 
     if (!diagnostic.hint.empty())
         text += std::format("  fix: {}\n", printable(diagnostic.hint));

@@ -141,8 +141,12 @@ add_library(endo-shell STATIC
     output/CoreVMTable.cpp
     output/MarkdownOutput.hpp
     output/MarkdownOutput.cpp
+    output/MistakeFormatter.hpp
+    output/MistakeFormatter.cpp
     output/TableFormatter.hpp
     output/TableFormatter.cpp
+    output/TableOutput.hpp
+    output/TableOutput.cpp
 
     # Utilities
     util/CommandResolver.hpp
@@ -236,6 +240,7 @@ else()
     endif()
 endif()
 
+target_link_libraries(endo-shell PRIVATE endo-frontend)
 target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
@@ -249,7 +254,9 @@ endif()
 
 if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
-    target_sources(endo-shell PRIVATE engine/EngineCommand.hpp engine/EngineCommand.cpp)
+    target_sources(endo-shell PRIVATE
+        engine/EngineCommand.hpp engine/EngineCommand.cpp
+        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
     target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
@@ -349,6 +356,19 @@ if(ENDO_TESTING)
     set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 120)
     if(WIN32)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
+    endif()
+
+    # Compares what today's shell and the engine show. A program of its own: the engine makes this process ignore
+    # SIGPIPE, which today's shell relies on.
+    if(ENDO_ISOLINE_SHELL)
+        add_executable(test-endo-display test_main.cpp engine/TerminalDisplay_test.cpp)
+        target_link_libraries(test-endo-display endo-shell endo-engine endo-codegen endo-runtime core::testing
+            Catch2::Catch2)
+        add_test(NAME test-endo-display COMMAND test-endo-display)
+        set_tests_properties(test-endo-display PROPERTIES TIMEOUT 300)
+        enable_sanitizers(test-endo-display)
+        enable_clang_tidy(test-endo-display)
+        enable_static_linking(test-endo-display)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:

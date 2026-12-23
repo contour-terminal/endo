@@ -6,6 +6,9 @@
 #include <shell/engine/EngineCommand.hpp>
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/SourceRequests.hpp>
+#include <shell/engine/TerminalDisplay.hpp>
+#include <shell/output/MistakeFormatter.hpp>
+#include <shell/output/TableOutput.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <core/platform/FileSystem.hpp>
@@ -198,6 +201,13 @@ namespace
         };
     }
 
+    /// What shows the values of a program. Nothing can change the settings of listings yet, since the
+    /// properties of the shell are missing.
+    TerminalDisplay displayOf(TTY const& tty, core::tui::SyntaxHighlighterRegistry const& highlighters)
+    {
+        return TerminalDisplay { tty, highlighters, [] { return ListingSettings {}; } };
+    }
+
     /// Messages for standard error, one for each line.
     using Messages = std::vector<std::string>;
 
@@ -257,7 +267,7 @@ namespace
 
 } // namespace
 
-int runFile(std::string_view path, std::span<char const* const> arguments)
+int runFile(TTY& tty, std::string_view path, std::span<char const* const> arguments)
 {
     auto program = path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path);
     if (!program)
@@ -267,14 +277,14 @@ int runFile(std::string_view path, std::span<char const* const> arguments)
     }
     print(linesOf(program->warnings));
 
-    auto& tty = NativeTTY::instance();
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
     auto sixel = TerminalSixelCapability { tty, *variables };
     auto surroundings = surroundingsOf(tty, sixel, *variables, *directory, arguments);
     auto host = ProcessHost { surroundings.standard };
     auto system = program::System { std::move(surroundings) };
-    auto const ending = system.createSession(host).and_then([&](runtime::Session session) {
+    auto display = displayOf(tty, system.highlighters());
+    auto const ending = system.createSession(host, &display).and_then([&](runtime::Session session) {
         auto const catcher = InterruptCatcher {};
         return program::run(session, *std::move(program));
     });
@@ -294,26 +304,6 @@ int runFile(std::string_view path, std::span<char const* const> arguments)
 
 namespace
 {
-    /// Writes messages to standard error, after all output that came before.
-    class PlainMessages final: public PromptMessages
-    {
-      public:
-        /// @param host Writes them; must outlive this object.
-        explicit PlainMessages(ProcessHost& host) noexcept: _host { &host } {}
-
-        void show(frontend::Diagnostic const& diagnostic, std::string_view source) override
-        {
-            write(frontend::formatDiagnostic(diagnostic, source));
-        }
-
-        void show(std::string_view text) override { write(std::format("{}\n", text)); }
-
-      private:
-        void write(std::string const& text) { std::ignore = _host->write(runtime::Stream::Error, text); }
-
-        ProcessHost* _host;
-    };
-
     /// The commands of the prompt that need a shell. There is none, so only `source` works.
     class NoShell final: public commands::PromptCommands
     {
@@ -337,9 +327,8 @@ namespace
     };
 } // namespace
 
-int runLines()
+int runLines(TTY& tty)
 {
-    auto& tty = NativeTTY::instance();
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
     auto sixel = TerminalSixelCapability { tty, *variables };
@@ -356,7 +345,9 @@ int runLines()
     auto requests = SourceRequests { services.files, services.workingDirectory };
     auto shell = NoShell { requests };
     services.promptCommands = &shell;
-    auto engine = Engine::create({ .host = host, .library = system.library(), .services = services });
+    auto display = displayOf(tty, services.highlighters);
+    auto engine = Engine::create(
+        { .host = host, .library = system.library(), .services = services, .display = &display });
     if (!engine)
     {
         std::println(stderr, "endo: {}", engine.error());
@@ -364,12 +355,25 @@ int runLines()
     }
     auto frontEnd = frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, {} };
     auto const trees = treesOf(frontEnd);
-    auto messages = PlainMessages { host };
+    auto const noColor = services.environment.get("NO_COLOR").value_or("");
+    auto messages = TerminalMessages {
+        host, tty.isStderrTerminal() && noColor.empty() ? LineColors { &highlightColors } : LineColors {}
+    };
     auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages, requests };
 
     // Read without a buffer: what follows a line belongs to the commands in it.
     return lines.runInput(
         [&] { return commands::readSingleLine(services.standard.input, [] { return false; }); }, host);
+}
+
+int runFile(std::string_view path, std::span<char const* const> arguments)
+{
+    return runFile(NativeTTY::instance(), path, arguments);
+}
+
+int runLines()
+{
+    return runLines(NativeTTY::instance());
 }
 
 } // namespace endo::engine

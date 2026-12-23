@@ -57,12 +57,14 @@ System::System(Surroundings surroundings):
         std::ignore = _highlighters.registerLanguage(std::move(language));
 }
 
-std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host)
+std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
+                                                                   runtime::ValueDisplay* display)
 {
     commands::ignoreClosedPipes();
     auto options = runtime::SessionOptions {};
     options.library = &_library;
     options.commands.emplace(services());
+    options.display = display;
     return runtime::Session::create(options, host);
 }
 
