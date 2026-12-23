@@ -55,7 +55,7 @@ namespace
                 [](runtime::Failure const& failure) {
                     return Outcome { .kind = Kind::CheckFailed,
                                      .exitCode = EXIT_FAILURE,
-                                     .message = std::format("check failed: {}", toString(failure.kind)),
+                                     .message = std::format("check failed: {}", inWords(failure.kind)),
                                      .place = FailurePlace { .session = failure.session,
                                                              .file = failure.file,
                                                              .range = failure.range } };

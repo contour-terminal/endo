@@ -168,7 +168,7 @@ index outside of a list, a negative exponent, shifting by too many bits, and a p
 reached after all. The program then ends with a message and exit code 1:
 
 ```text
-report.endo:12:9: check failed: divisionByZero
+report.endo:12:9: check failed: division by zero
 ```
 
 `try … with` cannot catch that. Everything that a `finally` or

@@ -89,6 +89,10 @@ enum class MarkKind : uint8_t
 /// @return Its name in the text form.
 [[nodiscard]] std::string_view toString(MarkKind kind) noexcept;
 
+/// @param kind A kind of mark.
+/// @return What users read if its check fails, such as `division by zero`.
+[[nodiscard]] std::string_view inWords(MarkKind kind) noexcept;
+
 /// Whether the proof a mark asks for was found.
 enum class MarkState : uint8_t
 {
