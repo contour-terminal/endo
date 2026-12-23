@@ -67,6 +67,7 @@ namespace
 void Inferrer::declareTypes()
 {
     declareBuiltinRecords();
+    declareBuiltinUnions();
     declareImports();
     auto const& statements = _file.file.statements;
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
@@ -123,6 +124,26 @@ void Inferrer::declareBuiltinRecords()
                   .type = { .type = _unifier.function(self, fieldType), .variables = {} } });
         }
         _declared.add(std::move(declared));
+    }
+}
+
+void Inferrer::declareBuiltinUnions()
+{
+    for (auto const& type: _catalogue.types())
+    {
+        auto const* const choice = type.declaration == nullptr
+                                       ? nullptr
+                                       : std::get_if<syntax::UnionDecl>(&type.declaration->definition);
+        if (choice == nullptr)
+            continue;
+        auto const name = TypeName { .module = std::string { BuiltinModule }, .name = type.name };
+        auto const self = InferredScheme { .type = _unifier.named(name, {}), .variables = {} };
+        // The cases of a built-in union hold nothing; a test makes sure of it.
+        auto cases = choice->cases | std::views::transform([&](auto const& each) {
+                         return DeclaredCase { .name = each.name.name, .parts = {}, .make = self };
+                     })
+                     | std::ranges::to<std::vector>();
+        _declared.add(DeclaredUnion { .name = name, .cases = std::move(cases) });
     }
 }
 

@@ -14,7 +14,7 @@ namespace endo::frontend
 
 InferredScheme const* Inferrer::caseScheme(CaseRef const& ref)
 {
-    if (ref.type.module == BuiltinModule)
+    if (ref.type.module == BuiltinModule && isLanguageType(ref.type.name))
         return _builtins.unionCase(ref.name);
     auto const* const type = _declared.findUnion({ .module = ref.type.module, .name = ref.type.name });
     auto const* const found = type == nullptr ? nullptr : type->find(ref.name);

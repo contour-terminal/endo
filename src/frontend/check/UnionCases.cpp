@@ -10,7 +10,7 @@
 namespace endo::frontend
 {
 
-UnionCases::UnionCases(ResolvedFile const& file)
+UnionCases::UnionCases(ResolvedFile const& file, Catalogue const& catalogue)
 {
     auto const builtin = [](std::string_view name) {
         return TypeRef { .module = std::string { BuiltinModule }, .name = std::string { name } };
@@ -23,7 +23,7 @@ UnionCases::UnionCases(ResolvedFile const& file)
                    std::vector { UnionCase { .name = "Ok", .content = CaseContent::Value },
                                  UnionCase { .name = "Error", .content = CaseContent::Value } });
 
-    forEachType(file.file.statements, [&](std::string name, syntax::TypeDecl const& type) {
+    auto const add = [&](TypeRef ref, syntax::TypeDecl const& type) {
         auto const* const declaration = std::get_if<syntax::UnionDecl>(&type.definition);
         if (declaration == nullptr)
             return;
@@ -31,7 +31,13 @@ UnionCases::UnionCases(ResolvedFile const& file)
         for (auto const& each: declaration->cases)
             cases.push_back({ .name = each.name.name,
                               .content = each.parts.empty() ? CaseContent::Nothing : CaseContent::Value });
-        _cases.emplace(TypeRef { .module = {}, .name = std::move(name) }, std::move(cases));
+        _cases.emplace(std::move(ref), std::move(cases));
+    };
+    for (auto const& type: catalogue.types())
+        if (type.declaration != nullptr)
+            add(builtin(type.name), *type.declaration);
+    forEachType(file.file.statements, [&](std::string name, syntax::TypeDecl const& type) {
+        add({ .module = {}, .name = std::move(name) }, type);
     });
 }
 

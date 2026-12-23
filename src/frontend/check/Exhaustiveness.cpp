@@ -28,8 +28,8 @@ namespace
     class CoverageChecker
     {
       public:
-        CoverageChecker(TypedFile const& file, Reports& reports):
-            _file { file }, _unions { file.resolved }, _reports { reports }
+        CoverageChecker(TypedFile const& file, Catalogue const& catalogue, Reports& reports):
+            _file { file }, _unions { file.resolved, catalogue }, _reports { reports }
         {
         }
 
@@ -214,10 +214,10 @@ namespace
     };
 } // namespace
 
-void checkExhaustiveness(TypedFile const& file, Diagnostics& diagnostics)
+void checkExhaustiveness(TypedFile const& file, Catalogue const& catalogue, Diagnostics& diagnostics)
 {
     auto reports = Reports {};
-    auto checker = CoverageChecker { file, reports };
+    auto checker = CoverageChecker { file, catalogue, reports };
     for (auto const& statement: file.resolved.file.statements)
         checker.visit(*statement);
     std::move(reports).moveTo(diagnostics);

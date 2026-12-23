@@ -52,7 +52,8 @@ class UnionCases
 {
   public:
     /// @param file The file; its own unions and those of the language are known.
-    explicit UnionCases(ResolvedFile const& file);
+    /// @param catalogue The other built-in unions.
+    UnionCases(ResolvedFile const& file, Catalogue const& catalogue);
 
     /// @param type A union, as a pattern refers to it.
     /// @return Its cases in the order of their declaration; none if it is not known.

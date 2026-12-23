@@ -114,7 +114,7 @@ std::optional<typedtree::TypeDecl> TreeDeclarations::declarationOf(TypeName cons
 std::size_t TreeDeclarations::partCountOf(CaseRef const& target) const
 {
     if (target.type.module == BuiltinModule)
-        return target.name == "None" ? 0 : 1;
+        return isLanguageType(target.type.name) && target.name != "None" ? 1 : 0;
     auto const* const parts = findParts({ .module = target.type.module, .name = target.type.name });
     auto const* const cases =
         parts == nullptr ? nullptr : std::get_if<std::vector<CaseParts>>(&parts->definition);

@@ -229,6 +229,7 @@ class Inferrer
     /// Finds out what the types with a name are made of, before anything else is looked at.
     void declareTypes();
     void declareBuiltinRecords();
+    void declareBuiltinUnions();
     /// Declares the types of the modules that the file imports, and of those that they import.
     void declareImports();
     void declareImported(ModuleInterface const& module, TypeOrigin origin);
