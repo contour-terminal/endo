@@ -5,6 +5,7 @@
 #include <utility>
 #include <variant>
 
+#include <frontend/check/CallArguments.hpp>
 #include <frontend/check/Lowerer.hpp>
 
 /// Calls, and functions with fewer or more arguments than they have parameters.
@@ -57,7 +58,7 @@ Lowerer::Application Lowerer::applicationOf(syntax::Expr const& expr)
     // Only the name itself takes a list as single arguments, as the inference has it.
     if (targetOf(call->callee->id) == nullptr)
         application.fixedArguments.reset();
-    auto const arguments = std::span { call->arguments };
+    auto const arguments = argumentsOf(*call, application.fixedArguments);
     auto const hasRest = application.fixedArguments && arguments.size() >= *application.fixedArguments;
     auto const fixed = hasRest ? arguments.first(*application.fixedArguments) : arguments;
     for (auto const& argument: fixed)
