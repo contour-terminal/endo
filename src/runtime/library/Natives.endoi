@@ -408,7 +408,8 @@ val Path.join : str -> str -> str
 /// the root.
 val Path.dirname : str -> str
 
-/// The last part of a path: `c` for `a/b/c`. Empty if the path is empty or ends with a separator.
+/// The last part of a path: `c` for `a/b/c`. Separators at the end do not count, as for `Path.dirname`: `a/b/`
+/// gives `b`, and `a/` gives `a`. Empty for the root and for an empty path.
 val Path.basename : str -> str
 
 /// A path without `.`, repeated separators, and `..` behind a name, as far as that can be told from the text.

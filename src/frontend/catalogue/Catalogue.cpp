@@ -204,7 +204,8 @@ namespace
             if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
                 for (auto const& binding: let->bindings)
                     (*this)(binding.clauses);
-            if (std::holds_alternative<syntax::Assert>(statement.node))
+            if (std::holds_alternative<syntax::Assert>(statement.node)
+                || std::holds_alternative<syntax::Assume>(statement.node))
                 _diagnostics.error(statement.range, std::string { NoContracts });
             if (auto const* const loop = std::get_if<syntax::While>(&statement.node))
                 (*this)(loop->clauses);
