@@ -116,7 +116,7 @@ namespace
             auto const everybody = static_cast<ProcessId>(-static_cast<std::int64_t>(group));
             if (manager->sendSignal(everybody, signal))
                 return;
-            // Windows has no such groups.
+            // Windows knows such groups only to end them.
             for (auto const& process: living())
                 std::ignore = manager->sendSignal(process.id, signal);
         }

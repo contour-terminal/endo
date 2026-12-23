@@ -18,7 +18,7 @@ namespace
 
     void send(ProcessManager& manager, core::platform::ProcessId process, SignalReach reach, int signal)
     {
-        // Windows has no such groups.
+        // Windows knows such groups only to end them, and only if they were started as groups.
         if (reach == SignalReach::Process || !manager.sendSignal(groupOf(process), signal))
             std::ignore = manager.sendSignal(process, signal);
     }
