@@ -41,6 +41,8 @@ add_library(endo-frontend STATIC
     check/InferrerStatement.cpp
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
+    check/Library.hpp
+    check/Library.cpp
     check/LocalNames.hpp
     check/LocalNames.cpp
     check/Modules.hpp
@@ -137,6 +139,7 @@ if(ENDO_TESTING)
         check/InferenceRecord_test.cpp
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
+        check/Library_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
         check/RepeatedNames_test.cpp

@@ -25,8 +25,7 @@ namespace endo::frontend
 struct CatalogueFunction
 {
     std::string name; ///< The name, with its module, as in `Option.map`.
-    /// The type. For a function written in Endo, it has only the limits that the file states, which are none:
-    /// the others follow from the body, which is not looked at here.
+    /// The type. For a function written in Endo, the limits follow from its body, see Catalogue::load().
     Scheme type;
     uint32_t arity {}; ///< The number of parameters; 0 for a value.
     bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
@@ -41,6 +40,9 @@ struct CatalogueType
     std::string closedBy;                   ///< The function that closes a value; empty: not disposable.
 };
 
+/// The limits of the type variables of functions, by the names of these.
+using FunctionLimits = std::map<std::string, std::vector<std::vector<TypeLimit>>, std::less<>>;
+
 /// The built-in functions and types. The type checker takes them from here, and the code generator
 /// implements them under the same names.
 class Catalogue
@@ -50,9 +52,11 @@ class Catalogue
     /// is written in Endo. The names in `Prelude.endo` stand for themselves; those in another file `X.endo`
     /// start with `X.`
     /// @param files The files. They can use each other's types.
+    /// @param limits What the bodies of functions written in Endo need. They are not looked at here, but by
+    ///               checkLibrary(). A function that is not there has no limits.
     /// @return The catalogue, or all errors, each with its file and place.
     [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> load(
-        std::span<LibraryFile const> files);
+        std::span<LibraryFile const> files, FunctionLimits const& limits = {});
 
     /// @return The catalogue of the files in src/runtime/library, which are part of the program.
     [[nodiscard]] static Catalogue const& builtIn();
@@ -84,6 +88,11 @@ class Catalogue
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
 };
+
+/// @param file The name of a library file that is written in Endo.
+/// @param name The name of a function in it, as in `Option.map`.
+/// @return The name of the function in the catalogue.
+[[nodiscard]] std::string libraryNameOf(std::string_view file, std::string_view name);
 
 /// @param name The name of a type.
 /// @return The type without parts that has this name, if there is one.
