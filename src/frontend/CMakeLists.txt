@@ -6,6 +6,8 @@ add_library(endo-frontend STATIC
     Diagnostic.cpp
     Utf8.hpp
     syntax/Command.hpp
+    syntax/CommandWord.hpp
+    syntax/CommandWord.cpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp

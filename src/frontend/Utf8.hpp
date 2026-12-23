@@ -18,6 +18,20 @@ inline constexpr auto ByteOrderMark = std::string_view { "\uFEFF" };
 /// What stands for a byte that is not part of any character.
 inline constexpr char32_t ReplacementCharacter = U'\uFFFD';
 
+/// @param character A byte of a text.
+/// @return Whether it is a digit of ASCII.
+[[nodiscard]] constexpr bool isDigit(char character) noexcept
+{
+    return character >= '0' && character <= '9';
+}
+
+/// @param character A byte of a text.
+/// @return Whether it is a letter of ASCII.
+[[nodiscard]] constexpr bool isLetter(char character) noexcept
+{
+    return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+}
+
 /// What a character does to the look of a text.
 enum class CharacterLook : uint8_t
 {

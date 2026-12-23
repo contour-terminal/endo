@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Numbers and strings.
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -29,31 +36,278 @@ namespace
     /// The longest string that a message repeats in full, in bytes.
     constexpr auto MaxRepeatedString = std::size_t { 80 };
 
+    /// ReplacementCharacter in a string.
+    constexpr auto Replacement = std::string_view { "\uFFFD" };
+
+    /// The strings in which something is special.
+    enum class StringKind : uint8_t
+    {
+        Plain,        ///< `"…"`
+        Interpolated, ///< `$"…"`
+    };
+
+    /// What a backslash and a character stand for in a string.
+    struct StringEscape
+    {
+        char written;        ///< The character behind the backslash.
+        std::string_view is; ///< What both stand for.
+    };
+
+    constexpr auto StringEscapes = std::array {
+        StringEscape { .written = '"', .is = "\"" }, StringEscape { .written = '\\', .is = "\\" },
+        StringEscape { .written = 'n', .is = "\n" }, StringEscape { .written = 't', .is = "\t" },
+        StringEscape { .written = 'r', .is = "\r" }, StringEscape { .written = '$', .is = "$" },
+        StringEscape { .written = '`', .is = "`" },
+    };
+
+    /// The braces, which start and end a value in an interpolated string. Doubled, or behind a backslash,
+    /// they are text.
+    constexpr auto Braces = std::string_view { "{}" };
+
     /// @return Text as it is written in an interpolated string.
     [[nodiscard]] std::string escaped(std::string_view text)
     {
-        struct Escape
-        {
-            char character;
-            std::string_view written;
-        };
-
-        static constexpr auto Escapes = std::array {
-            Escape { .character = '"', .written = "\\\"" }, Escape { .character = '\\', .written = "\\\\" },
-            Escape { .character = '\n', .written = "\\n" }, Escape { .character = '\r', .written = "\\r" },
-            Escape { .character = '\t', .written = "\\t" }, Escape { .character = '{', .written = "{{" },
-            Escape { .character = '}', .written = "}}" },
-        };
         auto result = std::string {};
         for (auto const character: text)
         {
-            auto const* const escape = findRow(Escapes, character, &Escape::character);
-            if (escape != nullptr)
-                result += escape->written;
+            auto const* const escape = findRowIf(StringEscapes, [&](StringEscape const& row) {
+                return row.is == std::string_view { &character, 1 };
+            });
+            if (Braces.contains(character))
+                result.append(2, character);
+            else if (escape != nullptr)
+                result.append(1, '\\').append(1, escape->written);
             else
                 result += character;
         }
         return result;
+    }
+
+    /// Something in a string that a shell would replace. In the texts, `{}` stands for what is written, or
+    /// for what to write instead.
+    struct ShellReplacement
+    {
+        /// How it is found.
+        enum class Kind : uint8_t
+        {
+            Variable,     ///< `$name`
+            Braced,       ///< `${…}`
+            Substitution, ///< `$(…)`
+            Backticks,    ///< A command between backticks.
+            Special,      ///< `$@` and the like.
+            Position,     ///< `$1`
+        };
+
+        Kind kind;                         ///< How it is found.
+        std::string_view characters;       ///< For Special, the characters behind the `$`.
+        std::optional<StringKind> onlyIn;  ///< The only kind of string in which it is a mistake, if any.
+        std::string_view message;          ///< What is wrong.
+        std::string_view plainHint;        ///< What to write instead in `"…"`.
+        std::string_view interpolatedHint; ///< What to write instead in `$"…"`.
+    };
+
+    using enum ShellReplacement::Kind;
+
+    constexpr auto NotReplaced = std::string_view { "'{}' is not replaced in this string" };
+    constexpr auto ArgumentsHint =
+        std::string_view { "the arguments of a script are in the list 'args'; write \\$ for a dollar sign" };
+    constexpr auto DollarHint = std::string_view { "write \\$ for a dollar sign" };
+
+    constexpr auto ShellReplacements = std::array {
+        ShellReplacement { .kind = Variable,
+                           .characters = {},
+                           .onlyIn = std::nullopt,
+                           .message = NotReplaced,
+                           .plainHint = DollarHint,
+                           .interpolatedHint = "write {} for the value, or \\$ for a dollar sign" },
+        ShellReplacement { .kind = Braced,
+                           .characters = {},
+                           .onlyIn = std::nullopt,
+                           .message = "'${…}' is not available in files",
+                           .plainHint = "write $\"…{name}…\" for a value, or \\$ for a dollar sign",
+                           .interpolatedHint =
+                               "write {} for the value, or \\${} for a dollar sign in front of it" },
+        ShellReplacement { .kind = Substitution,
+                           .characters = {},
+                           .onlyIn = std::nullopt,
+                           .message = "'$(…)' is not available in files",
+                           .plainHint = "write $\"…{}…\", or \\$ for a dollar sign",
+                           .interpolatedHint = "write {}, or \\$ for a dollar sign" },
+        ShellReplacement { .kind = Backticks,
+                           .characters = {},
+                           .onlyIn = std::nullopt,
+                           .message = "backticks are not available in files",
+                           .plainHint = "write $\"…{}…\", or \\` for a backtick",
+                           .interpolatedHint = "write {}, or \\` for a backtick" },
+        ShellReplacement { .kind = Special,
+                           .characters = "@*#",
+                           .onlyIn = std::nullopt,
+                           .message = NotReplaced,
+                           .plainHint = ArgumentsHint,
+                           .interpolatedHint = ArgumentsHint },
+        ShellReplacement { .kind = Special,
+                           .characters = "?$!",
+                           .onlyIn = StringKind::Plain,
+                           .message = "'{}' is only available at the prompt",
+                           .plainHint = DollarHint,
+                           .interpolatedHint = {} },
+        ShellReplacement { .kind = Position,
+                           .characters = {},
+                           .onlyIn = StringKind::Plain,
+                           .message = NotReplaced,
+                           .plainHint = ArgumentsHint,
+                           .interpolatedHint = {} },
+    };
+
+    /// @param source The source from a place in a string on.
+    /// @return The replacement of a shell that starts there, or null.
+    [[nodiscard]] ShellReplacement const* findReplacement(std::string_view source, StringKind string) noexcept
+    {
+        auto const at = [&](std::size_t index) {
+            return index < source.size() ? source[index] : '\0';
+        };
+        auto const startsHere = [&](ShellReplacement const& row) {
+            if (row.kind == Backticks)
+                return at(0) == '`';
+            if (at(0) != '$' || (row.onlyIn && row.onlyIn != string))
+                return false;
+            switch (row.kind)
+            {
+                case Variable: return isLetter(at(1)) || at(1) == '_';
+                case Braced: return at(1) == '{';
+                case Substitution: return at(1) == '(';
+                case Special: return at(1) != '\0' && row.characters.contains(at(1));
+                case Position: return at(1) >= '1' && at(1) <= '9' && !isDigit(at(2));
+                case Backticks: break; // see above
+            }
+            return false;
+        };
+        return findRowIf(ShellReplacements, startsHere);
+    }
+
+    /// @param source The source from the `$` of a variable on, or from the brace behind it.
+    /// @return The name of the variable; empty if none is there.
+    [[nodiscard]] std::string_view variableNameIn(std::string_view source) noexcept
+    {
+        source.remove_prefix(1);
+        auto const isPart = [](char character) {
+            return isLetter(character) || isDigit(character) || character == '_';
+        };
+        return source.substr(
+            0, static_cast<std::size_t>(std::ranges::distance(source | std::views::take_while(isPart))));
+    }
+
+    /// @return What stands in place of a replacement of a shell in an interpolated string.
+    [[nodiscard]] std::string valueInsteadOf(ShellReplacement const& found, std::string_view source)
+    {
+        if (found.kind == Variable)
+            return std::format("{{{}}}", variableNameIn(source));
+        if (found.kind != Braced)
+            return std::format("{{{}}}", commandInsteadOf(source.substr(0, source.find('"'))));
+        auto const name = variableNameIn(source.substr(1));
+        auto const isWhole = !name.empty() && source.substr(name.size() + 2).starts_with('}');
+        return std::format("{{{}}}", isWhole ? name : "…");
+    }
+
+    /// What is wrong with a string.
+    struct StringMistake
+    {
+        SourceRange range;   ///< Where.
+        std::string message; ///< What is wrong.
+        std::string hint;    ///< What to write instead.
+    };
+
+    /// @param found What a shell would replace.
+    /// @param source The source from there on.
+    /// @param range Where it starts.
+    /// @param string The kind of string that it stands in.
+    [[nodiscard]] StringMistake mistakeFor(ShellReplacement const& found,
+                                           std::string_view source,
+                                           SourceRange range,
+                                           StringKind string)
+    {
+        auto const written = source.substr(0, found.kind == Variable ? variableNameIn(source).size() + 1 : 2);
+        range.endLine = range.line;
+        range.endColumn =
+            range.column + (found.kind == Backticks ? 1 : static_cast<uint32_t>(written.size()));
+        return { .range = range,
+                 .message = filled(found.message, written),
+                 .hint = filled(string == StringKind::Plain ? found.plainHint : found.interpolatedHint,
+                                valueInsteadOf(found, source)) };
+    }
+
+    /// @return The place behind a text.
+    /// @param start Where the text starts.
+    [[nodiscard]] SourceRange placeBehind(std::string_view text, SourceRange start) noexcept
+    {
+        while (!text.empty())
+        {
+            auto const [character, length] = firstCharacterOf(text);
+            start.column = character == U'\n' ? 1 : start.column + 1;
+            start.line += character == U'\n' ? 1 : 0;
+            text.remove_prefix(length);
+        }
+        return start;
+    }
+
+    /// The text between two values in a string.
+    struct StringPart
+    {
+        std::string text;                     ///< What it stands for.
+        std::optional<StringMistake> mistake; ///< The first mistake in it.
+    };
+
+    /// Reads a fragment of a string from the source. The lexer has only found out where it ends: it does not
+    /// know `\$` in an interpolated string, and its text does not tell whether a `$` had a backslash.
+    /// @param fragment The token.
+    /// @param string The kind of string that it stands in.
+    [[nodiscard]] StringPart readFragment(SyntaxToken const& fragment, StringKind string)
+    {
+        auto part = StringPart {};
+        auto rest = fragment.source;
+        auto const isInterpolated = string == StringKind::Interpolated;
+        while (!rest.empty() && rest.front() != '"')
+        {
+            auto const isAtStart = rest.size() == fragment.source.size();
+            auto const isBrace = isInterpolated && Braces.contains(rest.front());
+            auto const isDoubled = rest.size() > 1 && rest[1] == rest.front();
+            // The hole, or in the other kind of string the next token.
+            if (isBrace ? rest.front() == '{' && !isDoubled
+                        : !isInterpolated && !isAtStart && (rest.front() == '$' || rest.front() == '`'))
+                break;
+            auto const* const found = part.mistake ? nullptr : findReplacement(rest, string);
+            if (found != nullptr)
+                part.mistake =
+                    mistakeFor(*found,
+                               rest,
+                               placeBehind(fragment.source.substr(0, fragment.source.size() - rest.size()),
+                                           fragment.range),
+                               string);
+            if (isBrace)
+            {
+                part.text += rest.front();
+                rest.remove_prefix(isDoubled ? 2 : 1);
+                continue;
+            }
+            if (rest.front() == '\\' && rest.size() > 1)
+            {
+                auto const* const escape = findRow(StringEscapes, rest[1], &StringEscape::written);
+                auto const isEscapedBrace = isInterpolated && Braces.contains(rest[1]);
+                if (escape != nullptr || isEscapedBrace)
+                {
+                    part.text += escape != nullptr ? escape->is : rest.substr(1, 1);
+                    rest.remove_prefix(2);
+                    continue;
+                }
+                // Before anything else, a backslash is text.
+                part.text += '\\';
+                rest.remove_prefix(1);
+            }
+            auto const [character, length] = firstCharacterOf(rest);
+            part.text += character == ReplacementCharacter ? Replacement : rest.substr(0, length);
+            rest.remove_prefix(length);
+        }
+        return part;
     }
 } // namespace
 
@@ -121,19 +375,46 @@ ExprPtr Parser::parseDoubleQuoted()
     auto value = std::string {};
     auto replacement = std::string {};
     auto variable = std::optional<SyntaxToken> {};
-    while (at(Token::StringFragment) || at(Token::DollarName) || at(Token::DollarBraceName))
+    auto mistake = std::optional<StringMistake> {};
+    while (!at(Token::DblQuoteEnd) && !at(Token::EndOfInput))
     {
+        auto const source = peek().source;
+        auto const* const found = findReplacement(source, StringKind::Plain);
+        auto text = std::string {};
         if (at(Token::StringFragment))
         {
-            value += peek().text;
-            replacement += escaped(peek().text);
+            auto part = readFragment(peek(), StringKind::Plain);
+            text = std::move(part.text);
+            if (!mistake && !variable)
+                mistake = std::move(part.mistake);
+        }
+        else if (at(Token::DollarName) || at(Token::DollarBraceName))
+        {
+            replacement += std::format("{{{}}}", peek().text);
+            if (!variable && !mistake)
+                variable = peek();
+        }
+        else if (found == nullptr && at(Token::DollarNumber))
+        {
+            text = shownText(peek());
+        }
+        else if (found == nullptr)
+        {
+            break;
+        }
+        else if (found->kind == Special || found->kind == Position)
+        {
+            if (!mistake && !variable)
+                mistake = mistakeFor(*found, source, peek().range, StringKind::Plain);
         }
         else
         {
-            replacement += std::format("{{{}}}", peek().text);
-            if (!variable)
-                variable = peek();
+            // The lexer goes on as in a command, so the end of the string is not known.
+            auto wrong = mistakeFor(*found, source, peek().range, StringKind::Plain);
+            fail(wrong.range, std::move(wrong.message), std::move(wrong.hint));
         }
+        value += text;
+        replacement += escaped(text);
         take();
     }
     if (at(Token::EndOfInput) || at(Token::Invalid))
@@ -146,6 +427,8 @@ ExprPtr Parser::parseDoubleQuoted()
     take();
     _openString = outside;
 
+    if (mistake && !_failed)
+        report(mistake->range, std::move(mistake->message), std::move(mistake->hint));
     if (variable && !_failed)
         report(variable->range,
                replacement.size() <= MaxRepeatedString
@@ -170,12 +453,28 @@ ExprPtr Parser::parseInterpolated()
     take();
 
     auto parts = std::vector<ExprPtr> {};
+    auto mistake = std::optional<StringMistake> {};
     while (at(Token::StringFragment) || at(Token::FStringExprStart))
-        parts.push_back(at(Token::StringFragment) ? parseSingleQuoted() : parseHole());
+    {
+        if (at(Token::FStringExprStart))
+        {
+            parts.push_back(parseHole());
+            continue;
+        }
+        auto const range = peek().range;
+        auto part = readFragment(peek(), StringKind::Interpolated);
+        take();
+        parts.push_back(make<Expr>(range, StringLit { .value = std::move(part.text) }));
+        if (!mistake)
+            mistake = std::move(part.mistake);
+    }
     if (!at(Token::FStringEnd))
         failUnclosedString(start);
     take();
     _openString = outside;
+
+    if (mistake && !_failed)
+        report(mistake->range, std::move(mistake->message), std::move(mistake->hint));
 
     // Later the parts are joined one after the other, so each is a level.
     auto const extraLevels = parts.size();

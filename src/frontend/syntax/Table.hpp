@@ -2,6 +2,8 @@
 #pragma once
 
 #include <functional>
+#include <string>
+#include <string_view>
 
 namespace endo::frontend::syntax
 {
@@ -30,6 +32,26 @@ template <typename Table, typename Key, typename Member>
     -> Table::value_type const*
 {
     return findRowIf(table, [&](auto const& row) { return std::invoke(member, row) == key; });
+}
+
+/// Fills in a text of a table.
+/// @param pattern The text.
+/// @param text What stands in place of each `{}` in it.
+/// @return The result.
+[[nodiscard]] inline std::string filled(std::string_view pattern, std::string_view text)
+{
+    constexpr auto Hole = std::string_view { "{}" };
+    auto result = std::string {};
+    auto hole = pattern.find(Hole);
+    while (hole != std::string_view::npos)
+    {
+        result += pattern.substr(0, hole);
+        result += text;
+        pattern.remove_prefix(hole + Hole.size());
+        hole = pattern.find(Hole);
+    }
+    result += pattern;
+    return result;
 }
 
 } // namespace endo::frontend::syntax

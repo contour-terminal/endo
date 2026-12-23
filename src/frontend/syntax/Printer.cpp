@@ -37,7 +37,6 @@ namespace
     constexpr auto ClauseNames =
         std::to_array<std::string_view>({ "requires", "ensures", "invariant", "decreases" });
 
-    /// The name of a quantity in the printed form, in the order of Quantity.
     /// The spelling of each RedirectKind, in its order.
     constexpr auto RedirectNames =
         std::to_array<std::string_view>({ "<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1" });
@@ -48,6 +47,7 @@ namespace
     /// What an argument is called for each ArgumentKind, in its order.
     constexpr auto ArgumentKindNames = std::to_array<std::string_view>({ "word", "value", "splat" });
 
+    /// The name of a quantity in the printed form, in the order of Quantity.
     constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });
 
     /// @return The element of a table whose order is that of an enumeration.

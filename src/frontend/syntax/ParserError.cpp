@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <libunicode/utf8.h>
@@ -88,9 +89,6 @@ namespace
     constexpr auto StatementHint =
         std::string_view { "this is a statement, not a value; write it on a line of its own" };
 
-    /// How long a command can be to be repeated in a message, in bytes.
-    constexpr auto MaxRepeatedCommand = std::size_t { 60 };
-
     constexpr auto ConfusionHints = std::array {
         ConfusionHint { .kind = Token::Equal,
                         .word = Word::None,
@@ -111,23 +109,6 @@ namespace
     {
         return findRowIf(table,
                          [&](auto const& row) { return row.kind == token.kind && row.word == token.word; });
-    }
-
-    /// @return A text with each `{}` replaced.
-    [[nodiscard]] std::string filled(std::string_view pattern, std::string_view text)
-    {
-        constexpr auto Hole = std::string_view { "{}" };
-        auto result = std::string {};
-        auto hole = pattern.find(Hole);
-        while (hole != std::string_view::npos)
-        {
-            result += pattern.substr(0, hole);
-            result += text;
-            pattern.remove_prefix(hole + Hole.size());
-            hole = pattern.find(Hole);
-        }
-        result += pattern;
-        return result;
     }
 
     /// @return The place right behind another one, where something is missing.
@@ -393,18 +374,6 @@ void Parser::failReservedAs()
         fail(peek().range, "'as' is a reserved word", "choose another name");
 }
 
-/// @return What to write instead of the `$(…)` or the backticks that start at the current token.
-std::string Parser::hintForSubstitution() const
-{
-    auto const isBacktick = at(Token::Backtick);
-    auto const rest = _cursor.restOfLine(peek().range).substr(isBacktick ? 1 : 2);
-    auto const command = rest.substr(0, rest.find(isBacktick ? '`' : ')'));
-    // If there are others in it, this is not where it ends.
-    auto const isSimple = command.size() < std::min(rest.size(), MaxRepeatedCommand)
-                          && command.find_first_of("($`") == std::string_view::npos;
-    return isSimple ? std::format("write (& {})?", command) : "write (& command)?";
-}
-
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
 /// @return Whether it did.
@@ -416,7 +385,8 @@ bool Parser::failInvalidToken()
         auto const isSubstitution = at(Token::DollarRndOpen) || at(Token::Backtick);
         fail(token.range,
              filled(foreign->message, token.text),
-             isSubstitution ? hintForSubstitution() : filled(foreign->hint, token.text));
+             isSubstitution ? std::format("write {}", commandInsteadOf(_cursor.restOfLine(token.range)))
+                            : filled(foreign->hint, token.text));
         return true;
     }
     if (token.kind != Token::Invalid)

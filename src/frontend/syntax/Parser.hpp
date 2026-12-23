@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -71,7 +72,8 @@ struct OperatorInfo;
 /// - One that begins with `|>`, `&&` or `||` belongs to the innermost body on lines of its own that it is far
 ///   enough right for. A body that begins on the line of its opener never takes one: the line applies to the
 ///   whole expression that the body belongs to (see bodyLayout()).
-/// - An arm belongs to the `match` or `try` whose arms begin in its column (see startsArm()).
+/// - An arm belongs to the `match` or `try` whose arms begin in its column (see startsArm()). A line with a
+///   `|` further right belongs to the command at the end of the arm above it.
 /// - An `else` or `elif` belongs to the innermost `if` that is not further right (see startsBranch()).
 /// In brackets, only what has been opened in them counts.
 ///
@@ -145,6 +147,7 @@ class Parser
         Semicolon semicolon;  ///< What a `;` does.
         uint32_t operatorColumn = 0;   ///< A line that begins with `|>`, `&&` or `||` belongs to the current
                                        ///< expression if it starts here or further right.
+        uint32_t pipeColumn = 0;       ///< The same for a line that begins with `|` in a command.
         uint32_t ifColumn = NoColumn;  ///< The leftmost `if` that an `else` can belong to.
         uint32_t firstArms = 0;        ///< The first of _armColumns that counts.
         Place place = Place::Anywhere; ///< Where in a construct this is.
@@ -254,11 +257,13 @@ class Parser
     /// What a body is to the construct that it ends.
     enum class BodyRole : uint8_t
     {
-        Part,     ///< A part of an expression, such as a branch.
-        Value,    ///< The value of a definition. A line in the column of the statement that begins with an
-                  ///< operator belongs to it, since the definition itself has no value.
-        Scope,    ///< What stands behind `in`. The same holds, since the line can use the name. It may also
-                  ///< start in the column of the block.
+        Part,  ///< A part of an expression, such as a branch.
+        Arm,   ///< The body of an arm. It is a part, but a line that begins with `|` further right than the
+               ///< arms continues a command at its end.
+        Value, ///< The value of a definition. A line in the column of the statement that begins with an
+               ///< operator belongs to it, since the definition itself has no value.
+        Scope, ///< What stands behind `in`. The same holds, since the line can use the name. It may also
+               ///< start in the column of the block.
         Function, ///< The body of a `fun`. It is a part, but reaches to the end of the brackets around it.
     };
 
@@ -371,6 +376,8 @@ class Parser
     [[nodiscard]] SourceRange spanFrom(SourceRange const& start) const noexcept;
     [[nodiscard]] Layout blockLayout() const noexcept;
     [[nodiscard]] Layout bodyLayout(BodyRole role) const noexcept;
+    [[nodiscard]] uint32_t armPipeColumn(uint32_t otherwise) const noexcept;
+    [[nodiscard]] bool isArmColumn(uint32_t column) const noexcept;
     [[nodiscard]] Layout headLayout(Place place) const noexcept;
     [[nodiscard]] Layout bracketLayout(Semicolon semicolon) const noexcept;
     [[nodiscard]] Layout fieldLayout(Semicolon semicolon) const noexcept;
@@ -400,7 +407,6 @@ class Parser
     void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken();
     void failReservedAs();
-    [[nodiscard]] std::string hintForSubstitution() const;
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -561,18 +567,21 @@ class Parser
 
     [[nodiscard]] ExprPtr parseCommand();
     void returnToCommand();
-    void endCommand();
+    void endCommand(CommandExpr const& command);
     void checkCommandToken();
     void checkComment();
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
+    void checkProgramParts(CommandArgument const& program);
+    void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();
     [[nodiscard]] ExprPtr parseCommandValue();
     [[nodiscard]] CommandArgument parseCommandArgument();
     void parseSplat(CommandArgument& argument);
     void parseWordPart(std::vector<WordPart>& parts);
-    void checkBareWord();
+    void checkWord(SyntaxToken const& token, WordPosition position);
+    void checkBareWord(WordPosition position);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();
@@ -643,6 +652,7 @@ class Parser
     [[nodiscard]] ExprPtr parseIf();
     [[nodiscard]] ExprPtr parseMatch();
     [[nodiscard]] bool startsArm();
+    void failBesideArms();
     [[nodiscard]] std::vector<Arm> parseArms(Opening const& opening);
     [[nodiscard]] ExprPtr parseTry();
     [[nodiscard]] ExprPtr parseLambda();

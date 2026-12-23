@@ -71,7 +71,7 @@ TEST_CASE("Words of a command are read as they are written", "[frontend][parser]
           "(command (run echo \u00FCber \u65E5\u672C \U0001F600))" },
         { "& dir C:\\Users\\x \\\\server\\share C:\\x\\ D:\\",
           "(command (run dir C:\\Users\\x \\\\server\\share C:\\x\\ D:\\))" },
-        { "& printf a\\nb", "(command (run printf a\\nb))" },
+        { "& del C:\\x\\*.txt", "(command (run del (word C:\\x\\ (glob *) .txt)))" },
         { "& git show HEAD~2 a~ --x=~/y", "(command (run git show HEAD~2 a~ --x=~/y))" },
         { "& find . -exec echo {} +", "(command (run find . -exec echo {} +))" },
         { "& git show x@{1} a{b}c {", "(command (run git show x@{1} a{b}c {))" },
@@ -97,6 +97,19 @@ TEST_CASE("The special parts of a word are marked", "[frontend][parser][command]
         { "& a ~\"x\"", "(command (run a (word ~ \"x\")))" },
         { "& a \"b\"#c 'd'//e", "(command (run a (word \"b\" #c) (word \"d\" //e)))" },
         { "& echo \"a \\\" b\" c", "(command (run echo (word \"a \\\" b\") c))" },
+    })));
+}
+
+TEST_CASE("Brackets in a word that have no pair are text", "[frontend][parser][command]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "& a x[ [[ x[] [!] {a,b", "(command (run a x[ [[ x[] [!] {a,b))" },
+        { "& a [[:alpha:]] [a][b] {[ab],c}",
+          "(command (run a (word (glob [[:alpha:]])) (word (glob [a]) (glob [b])) (word (braces* "
+          "{[ab],c}))))" },
+        { "& a \"[\"b \"{\"c", "(command (run a (word \"[\" b) (word \"{\" c)))" },
+        { "[& a \"[\" b]", "(list (command (run a (word \"[\") b)))" },
+        { "[\n  & a x{\n]", "(list (command (run a x{)))" },
     })));
 }
 
@@ -225,6 +238,41 @@ TEST_CASE("Where a command ends", "[frontend][parser][command]")
         { "lazy & a", "(lazy (command (run a)))" },
         { "module M =\n    let f () = & a\n    let g () = & b",
           "(module M (block (let f (()) (command (run a))) (let g (()) (command (run b)))))" },
+    })));
+}
+
+TEST_CASE("A line with a stage belongs to the command of an arm", "[frontend][parser][command]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "match x with\n| A -> & cat f\n    | sort\n| B -> & rm y",
+          "(match x (arm A (command (run cat f) (run sort))) (arm B (command (run rm y))))" },
+        { "match x with\n| A -> & cat f\n | sort\n     | (lines)\n| B -> y",
+          "(match x (arm A (command (run cat f) (run sort) (function lines))) (arm B y))" },
+        { "match x with\n| A ->\n    & cat f\n  | sort\n| B ->\n    & a\n    & b\n      | c",
+          "(match x (arm A (command (run cat f) (run sort))) "
+          "(arm B (block (command (run a)) (command (run b) (run c)))))" },
+        { "try & a\nwith\n| A -> & b\n   | c\n| B -> d",
+          "(try (command (run a)) with (arm A (command (run b) (run c))) (arm B d))" },
+        { "match x with\n| A -> match y with\n       | C -> & a\n         | b\n       | D -> & c\n| B -> & "
+          "d\n  | e",
+          "(match x (arm A (match y (arm C (command (run a) (run b))) (arm D (command (run c))))) "
+          "(arm B (command (run d) (run e))))" },
+        { "(match x with\n | A -> & a\n   | b\n | B -> c)",
+          "(match x (arm A (command (run a) (run b))) (arm B c))" },
+        { "xs |> each (fun x -> match x with\n | A -> & a\n   | b\n | B -> c)",
+          "(|> xs (call each (lambda x (match x (arm A (command (run a) (run b))) (arm B c)))))" },
+        { "match x with\n| A -> let y = & a\n         | b\n       y\n| B -> c",
+          "(match x (arm A (block (let y (command (run a) (run b))) y)) (arm B c))" },
+        { "match x with\n| A -> lazy & a\n    | b\n| B -> c",
+          "(match x (arm A (lazy (command (run a) (run b)))) (arm B c))" },
+        { "match x with\n| A -> (& a\n| b)\n| B -> c",
+          "(match x (arm A (command (run a) (run b))) (arm B c))" },
+        // A line in the column of the arms is an arm, even if the command stands further left.
+        { "let r = match x with\n        | A ->\n    & a\n        | B -> & b",
+          "(let r (match x (arm A (command (run a))) (arm B (command (run b)))))" },
+        // As long as no arm begins a line, the first `|` that does is one.
+        { "match x with | A -> & a\n    | B -> & b\n      | c",
+          "(match x (arm A (command (run a))) (arm B (command (run b) (run c))))" },
     })));
 }
 

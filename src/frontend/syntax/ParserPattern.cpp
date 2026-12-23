@@ -67,6 +67,11 @@ PatternPtr Parser::parseAlternatives(SourceRange const& start, PatternPtr first,
     alternatives.push_back(std::move(first));
     while (at(Token::Pipe) && continuesConstruct(peek()))
     {
+        // In another column it could be meant as a stage of a command, or as an arm around this one.
+        auto const isInArm = _armColumns.size() > _layout.firstArms;
+        if (peek().isFirstOnLine && isInArm && _armColumns.back() != 0
+            && _armColumns.back() != peek().layoutColumn)
+            failBesideArms();
         take();
         auto const alternativeStart = peek().range;
         auto alternative = parsePatternElement();

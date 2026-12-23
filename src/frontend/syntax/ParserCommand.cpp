@@ -7,13 +7,15 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
-#include <limits>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -71,6 +73,9 @@ namespace
         Token::Identifier, Token::String, Token::DblQuoteStart, Token::FStringStart, Token::RndOpen
     };
 
+    /// The brackets that are no parts of words, unless a word has both of a pair.
+    constexpr auto Closers = std::array { Token::BracketClose, Token::BraceClose, Token::FStringExprEnd };
+
     /// The tokens of redirects.
     constexpr auto RedirectOperators =
         std::array { Token::Greater, Token::GreaterGreater, Token::GreaterAmp, Token::Less };
@@ -120,196 +125,11 @@ namespace
     /// The character that the lexer puts in place of bytes that are no UTF-8.
     constexpr auto Replacement = std::string_view { "\uFFFD" };
 
-    constexpr auto NoPosition = std::numeric_limits<std::size_t>::max();
-
-    [[nodiscard]] constexpr bool isDigit(char character) noexcept
-    {
-        return character >= '0' && character <= '9';
-    }
-
-    [[nodiscard]] constexpr bool isLetter(char character) noexcept
-    {
-        return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-    }
-
-    /// @return Whether a text can be the name of an environment variable.
-    [[nodiscard]] constexpr bool isVariableName(std::string_view text) noexcept
-    {
-        return !text.empty() && !isDigit(text.front()) && std::ranges::all_of(text, [](char character) {
-            return isDigit(character) || isLetter(character) || character == '_';
-        });
-    }
-
     /// @return Whether a text is a name of a value.
     [[nodiscard]] bool isValueName(std::string_view text) noexcept
     {
         return !text.empty() && !isDigit(text.front()) && text.front() != '-' && isNameText(text);
     }
-
-    /// @return Whether a word is a path of Windows from its root, in which a backslash can only be a
-    /// separator.
-    [[nodiscard]] constexpr bool isWindowsPath(std::string_view text) noexcept
-    {
-        return text.starts_with(R"(\\)")
-               || (text.size() > 2 && isLetter(text.front()) && text.substr(1).starts_with(R"(:\)"));
-    }
-
-    /// Finds the pairs of brackets with a meaning: `[…]` that is not empty, and `{…}` with a comma or two
-    /// dots in it and not in other braces.
-    /// @return For each character of a text the position of the bracket that closes such a pair, or
-    /// NoPosition.
-    ///         Empty if there are no brackets.
-    [[nodiscard]] std::vector<std::size_t> closersOf(std::string_view text)
-    {
-        struct OpenBrace
-        {
-            std::size_t position;
-            bool hasAlternatives;
-        };
-
-        if (text.find_first_of("[{") == std::string_view::npos)
-            return {};
-        auto closers = std::vector(text.size(), NoPosition);
-        auto braces = std::vector<OpenBrace> {};
-        auto brackets = std::vector<std::size_t> {};
-        for (auto const index: std::views::iota(std::size_t { 0 }, text.size()))
-        {
-            auto const rest = text.substr(index);
-            if (rest.front() == '{')
-            {
-                braces.push_back({ .position = index, .hasAlternatives = false });
-            }
-            else if (rest.front() == '[')
-            {
-                brackets.push_back(index);
-            }
-            else if (rest.front() == '}' && !braces.empty())
-            {
-                if (braces.back().hasAlternatives)
-                    closers[braces.back().position] = index;
-                braces.pop_back();
-            }
-            else if (rest.front() == ']' && !brackets.empty())
-            {
-                if (brackets.back() + 1 != index)
-                    closers[brackets.back()] = index;
-                brackets.pop_back();
-            }
-            else if ((rest.front() == ',' || rest.starts_with("..")) && !braces.empty())
-            {
-                braces.back().hasAlternatives = true;
-            }
-        }
-        return closers;
-    }
-
-    /// Divides a bare word into its parts.
-    class BareWord
-    {
-      public:
-        /// @param text The word.
-        /// @param range Where it stands.
-        BareWord(std::string_view text, SourceRange range):
-            _text { text }, _closers { closersOf(text) }, _place { range }
-        {
-        }
-
-        /// @param isStart Whether a `~` at the start stands for a home directory.
-        /// @return The parts.
-        [[nodiscard]] std::vector<WordPart> split(bool isStart) &&
-        {
-            if (isStart && _text.starts_with('~'))
-                splitHome();
-            while (_position < _text.size())
-            {
-                auto const [kind, length] = specialPartHere();
-                if (kind == WordPartKind::Text)
-                {
-                    _position += length;
-                    continue;
-                }
-                add(WordPartKind::Text, _position);
-                add(kind, _position + length);
-                _position = _start;
-            }
-            add(WordPartKind::Text, _text.size());
-            return std::move(_parts);
-        }
-
-      private:
-        /// A part that starts somewhere.
-        struct Found
-        {
-            WordPartKind kind;
-            std::size_t length;
-        };
-
-        /// `~` or `~user`, up to the first slash.
-        void splitHome()
-        {
-            auto const end = std::min(_text.find('/'), _text.size());
-            auto const isUser = std::ranges::all_of(_text.substr(1, end - 1), [](char character) {
-                return isLetter(character) || isDigit(character)
-                       || std::string_view { "_-." }.contains(character);
-            });
-            if (!isUser)
-                return;
-            add(WordPartKind::Home, end);
-            _parts.back().text.erase(0, 1);
-            _position = end;
-        }
-
-        [[nodiscard]] Found specialPartHere() const noexcept
-        {
-            auto const character = _text[_position];
-            if (character == '*')
-                return { .kind = WordPartKind::Glob,
-                         .length =
-                             std::min(_text.find_first_not_of('*', _position), _text.size()) - _position };
-            if (character == '?')
-                return { .kind = WordPartKind::Glob, .length = 1 };
-            auto const closer = _closers.empty() ? NoPosition : _closers[_position];
-            if (closer == NoPosition)
-                return { .kind = WordPartKind::Text, .length = 1 };
-            return { .kind = character == '[' ? WordPartKind::Glob : WordPartKind::Braces,
-                     .length = closer + 1 - _position };
-        }
-
-        /// Adds the text from the end of the last part on, unless it is empty.
-        /// @param kind What it is.
-        /// @param end Where it ends.
-        void add(WordPartKind kind, std::size_t end)
-        {
-            if (end <= _start)
-                return;
-            auto const text = _text.substr(_start, end - _start);
-            auto const isInside = [](char character) {
-                return (static_cast<unsigned char>(character) & 0b1100'0000U) == 0b1000'0000U;
-            };
-            _place.endLine = _place.line;
-            _place.endColumn =
-                _place.column
-                + static_cast<uint32_t>(text.size()
-                                        - static_cast<std::size_t>(std::ranges::count_if(text, isInside)));
-            auto const canMatch =
-                kind == WordPartKind::Glob
-                || (kind == WordPartKind::Braces && text.find_first_of("*?[") != std::string_view::npos);
-            _parts.push_back({ .kind = kind,
-                               .range = _place,
-                               .text = std::string { text },
-                               .value = nullptr,
-                               .matching = canMatch ? FileMatching::Possible : FileMatching::None });
-            _place.column = _place.endColumn;
-            _start = end;
-        }
-
-        std::string_view _text;
-        std::vector<std::size_t> _closers;
-        SourceRange _place; ///< The place of the last part; its column is where the next one starts.
-        std::vector<WordPart> _parts;
-        std::size_t _start = 0;    ///< The end of the last part.
-        std::size_t _position = 0; ///< What has been looked at.
-    };
 
     /// @return Whether a string contains bytes that are no UTF-8. The lexer has replaced them, so the program
     ///         would get another argument than the one that is written.
@@ -322,6 +142,66 @@ namespace
                    auto const* const literal = std::get_if<StringLit>(&part->node);
                    return literal != nullptr && literal->value.contains(Replacement);
                });
+    }
+
+    /// @return Whether a part of a word is written without quotes.
+    [[nodiscard]] bool isBare(WordPart const& part) noexcept
+    {
+        return !part.value;
+    }
+
+    /// @return Whether a `{` or `[` in a word has no counterpart in it.
+    [[nodiscard]] bool hasOpenBracket(CommandArgument const& word) noexcept
+    {
+        auto const countOf = [&](char character) {
+            auto count = std::ptrdiff_t { 0 };
+            for (auto const& part: word.parts)
+                count += std::ranges::count(part.text, character);
+            return count;
+        };
+        return countOf('{') > countOf('}') || countOf('[') > countOf(']');
+    }
+
+    /// @return The same for all words of a command.
+    [[nodiscard]] bool hasOpenBracket(CommandExpr const& command) noexcept
+    {
+        auto const isOpen = [](CommandArgument const& word) {
+            return hasOpenBracket(word);
+        };
+        return std::ranges::any_of(command.stages, [&](Stage const& stage) {
+            auto const* const program = std::get_if<ProgramStage>(&stage);
+            return program != nullptr
+                   && (isOpen(program->program) || std::ranges::any_of(program->arguments, isOpen)
+                       || std::ranges::any_of(program->redirects, [&](Redirect const& redirect) {
+                              return redirect.target && isOpen(*redirect.target);
+                          }));
+        });
+    }
+
+    /// Finds the end of a value that is written as in other shells: `"a b"`, `'a b'` or a bare word.
+    /// @param text The source from the value on, up to the end of the line.
+    /// @return The value as an expression, or `…` if that is not certain.
+    [[nodiscard]] std::string valueExpression(std::string_view text)
+    {
+        constexpr auto Unknown = std::string_view { "…" };
+        constexpr auto MaxLength = std::size_t { 60 };
+        auto const isQuoted = text.starts_with('"') || text.starts_with('\'');
+        auto const quote = isQuoted ? text.find(text.front(), 1) : std::string_view::npos;
+        if (isQuoted && quote == std::string_view::npos)
+            return std::string { Unknown };
+        auto const value =
+            text.substr(0, isQuoted ? quote + 1 : std::min(text.find_first_of(" \t"), text.size()));
+        auto const rest = text.substr(value.size());
+        auto const isWhole = rest.empty() || rest.starts_with(' ') || rest.starts_with('\t');
+        // What is special in one of the notations would make the other one mean something else.
+        auto const inside = isQuoted ? value.substr(1, value.size() - 2) : value;
+        auto const isSpecial =
+            inside.find_first_of(isQuoted ? "$`\\" : "$`\"'()|&;<>") != std::string_view::npos;
+        if (!isWhole || value.size() > MaxLength || (isSpecial && !value.starts_with('\'')))
+            return std::string { Unknown };
+        if (isQuoted)
+            return std::string { value };
+        return value.contains('\\') ? std::format("'{}'", value) : std::format("\"{}\"", value);
     }
 
     /// @return How the name of a program is written.
@@ -370,7 +250,7 @@ ExprPtr Parser::parseCommand()
         else
             command.stages.emplace_back(parseProgramStage("|"));
     }
-    endCommand();
+    endCommand(command);
     return make<Expr>(spanFrom(start), std::move(command));
 }
 
@@ -384,14 +264,21 @@ void Parser::returnToCommand()
 }
 
 /// Goes back to reading expressions, and fails if something follows the command that is no part of it.
-void Parser::endCommand()
+/// @param command The command.
+void Parser::endCommand(CommandExpr const& command)
 {
     if (_failed)
         return;
     checkComment();
     auto const& token = peek();
-    auto const isCloser = at(Token::BracketClose) || at(Token::BraceClose);
-    if (isCloser && _layout.surrounding == Surrounding::Statement)
+    auto const isCloser = std::ranges::contains(Closers, token.kind);
+    // In a shell, the bracket would be a part of the word. On a line of its own it can only be another one.
+    if (isCloser && !token.isFirstOnLine && hasOpenBracket(command))
+        fail(token.range,
+             std::format("{} ends the command, but a '{{' or '[' of the command is still open",
+                         describe(token)),
+             "put a word with such a bracket in quotes; in '{a,b}' and '[a-z]', no part can have quotes");
+    else if (isCloser && _layout.surrounding == Surrounding::Statement)
         fail(token.range,
              std::format("{} closes nothing", describe(token)),
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
@@ -435,6 +322,7 @@ std::vector<EnvBinding> Parser::parseEnvironment()
     auto const opening = Opening { .text = "{", .range = peek().range };
     take();
     auto bindings = std::vector<EnvBinding> {};
+    auto names = std::unordered_set<std::string> {};
     for (auto& field: parseFields(opening))
     {
         if (!isVariableName(field.name))
@@ -445,7 +333,7 @@ std::vector<EnvBinding> Parser::parseEnvironment()
             fail(field.range,
                  std::format("expected '=' and a value after '{}'", field.name),
                  "write & { NAME = value } program");
-        else if (std::ranges::contains(bindings, field.name, &EnvBinding::name))
+        else if (!names.insert(field.name).second)
             fail(field.range, std::format("'{}' is set twice", field.name));
         bindings.push_back(
             { .range = field.range, .name = std::move(field.name), .value = std::move(field.value) });
@@ -482,6 +370,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         fail(stage.program.range,
              "the name of a program cannot be a value",
              R"(write "name", $"{value}", or use the function 'exec')");
+    checkProgramParts(stage.program);
     stage.kind = kindOf(stage.program);
     while (!_failed && !isBoundary(peek()))
     {
@@ -510,7 +399,47 @@ void Parser::checkProgramName()
     else if (variable.size() != text.size() && isVariableName(variable))
         fail(token.range,
              "a variable for a command stands in braces",
-             std::format("write & {{ {} = \"{}\" }} program", variable, text.substr(variable.size() + 1)));
+             std::format("write & {{ {} = {} }} program",
+                         variable,
+                         valueExpression(_cursor.restOfLine(token.range).substr(variable.size() + 1))));
+}
+
+/// Fails if the name of a program can stand for several files, or for a home directory.
+void Parser::checkProgramParts(CommandArgument const& program)
+{
+    auto const isPattern = [](WordPart const& part) {
+        return part.kind == WordPartKind::Glob || part.kind == WordPartKind::Braces;
+    };
+    // Behind `~` has to stand a slash, and it starts the next part.
+    auto const isHome = !program.parts.empty() && program.parts.front().kind == WordPartKind::Home
+                        && (program.parts.size() == 1 || !program.parts.front().text.empty());
+    if (!isHome && std::ranges::none_of(program.parts, isPattern))
+        return;
+    auto const& last = program.parts.back();
+    auto name = std::string {};
+    for (auto const& part: program.parts)
+        name += part.value ? "…" : part.kind == WordPartKind::Home ? "~" + part.text : part.text;
+    auto const isResult = last.kind == WordPartKind::Glob && last.text == "?" && program.parts.size() == 2
+                          && program.parts.front().kind == WordPartKind::Text;
+    fail(program.range,
+         std::format("'{}' cannot be the name of a program", name),
+         isResult ? std::format("to get what it prints, write (& {})?", program.parts.front().text)
+                  : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
+}
+
+/// Fails if a word ends with a comma that probably separates the command from what stands behind it.
+/// @param word The word, which has just been read.
+void Parser::checkComma(CommandArgument const& word)
+{
+    if (_failed || _layout.surrounding == Surrounding::Statement || word.parts.empty()
+        || !isBare(word.parts.back()) || !word.parts.back().text.ends_with(','))
+        return;
+    auto range = word.parts.back().range;
+    range.column = range.endColumn - 1;
+    fail(range,
+         "this ',' would be a part of the command",
+         "put the command in parentheses, as in ((& a), 1), or the ',' in quotes if it belongs to an "
+         "argument");
 }
 
 /// `(function)` behind a `|`.
@@ -575,6 +504,7 @@ CommandArgument Parser::parseCommandArgument()
         argument.parts[0].text.insert(0, 1, '~');
     }
     argument.range = spanFrom(start);
+    checkComma(argument);
     return argument;
 }
 
@@ -602,7 +532,8 @@ void Parser::parseSplat(CommandArgument& argument)
     }
     if (!rest.empty() && rest.front() != '/' && rest.front() != '.')
         fail(token.range, std::format("{} is no list of arguments", describe(token)), "write ...(list)");
-    argument.parts = BareWord { token.text, token.range }.split(false);
+    checkWord(token, WordPosition::Start);
+    argument.parts = splitWord(token.text, token.range, WordPosition::Start);
 }
 
 /// Reads a bare word or a string, and adds what it consists of.
@@ -611,10 +542,10 @@ void Parser::parseWordPart(std::vector<WordPart>& parts)
 {
     if (at(Token::Identifier))
     {
-        checkBareWord();
+        auto const position = parts.empty() ? WordPosition::Start : WordPosition::BehindString;
+        checkBareWord(position);
         auto const token = peek();
-        std::ranges::move(BareWord { token.text, token.range }.split(parts.empty()),
-                          std::back_inserter(parts));
+        std::ranges::move(splitWord(token.text, token.range, position), std::back_inserter(parts));
         take();
         return;
     }
@@ -638,27 +569,24 @@ void Parser::parseWordPart(std::vector<WordPart>& parts)
     parts.push_back(std::move(part));
 }
 
+/// Fails if a bare word contains something that a shell would read differently.
+void Parser::checkWord(SyntaxToken const& token, WordPosition position)
+{
+    if (auto const mistake = findWordMistake(token.text, position))
+        fail(token.range, std::string { mistake->message }, std::string { mistake->hint });
+}
+
 /// Fails if the current token, a bare word, contains something that means something else than it seems to.
-void Parser::checkBareWord()
+/// @param position Where it stands in the argument.
+void Parser::checkBareWord(WordPosition position)
 {
     auto const& token = peek();
     auto const text = std::string_view { token.text };
     auto const range = token.range;
-    if (!token.isFirstOnLine && _layout.ifColumn != NoColumn
-        && std::ranges::contains(BranchWords, token.word))
+    if (_layout.ifColumn != NoColumn && std::ranges::contains(BranchWords, token.word))
         failConstructWord(range, text);
 
-    // Other shells remove a backslash and take away the meaning of what follows.
-    auto const isEscape = text.starts_with('\\') && text.substr(1).find_first_of("*?[{~#") == 0;
-    auto const isEnd = text.ends_with('\\') && !isWindowsPath(text);
-    if (isEscape || isEnd)
-        fail(range,
-             "a '\\' does not change what follows it in a command",
-             "put the whole argument in single quotes, as in 'my file'");
-    if (text.contains("{~") || (text.contains(",~") && text.contains('{')))
-        fail(range,
-             "'~' only stands for the home directory at the start of a word",
-             "write the arguments one by one");
+    checkWord(token, position);
 
     // The lexer divides `->` and `=>` like this, and `>` would create a file.
     auto const isArrow = (text.ends_with('-') || text.ends_with('=')) && _cursor.next().kind == Token::Greater

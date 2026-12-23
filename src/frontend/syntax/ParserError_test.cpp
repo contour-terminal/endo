@@ -69,6 +69,46 @@ TEST_CASE("Mistakes with a message of their own", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("A dollar sign in a string has to be meant", "[frontend][parser]")
+{
+    constexpr auto Text = std::string_view { "\\$" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "\"a $@\"", 1, 4, "'$@' is not replaced in this string", "'args'" },
+        { "\"$*\"", 1, 2, "'$*' is not replaced in this string", Text },
+        { "\"$#\"", 1, 2, "'$#' is not replaced in this string", "'args'" },
+        { "\"a\n$1\"", 2, 1, "'$1' is not replaced in this string", "'args'" },
+        { "\"$1a\"", 1, 2, "'$1' is not replaced in this string", Text },
+        { "\"$?\"", 1, 2, "'$?' is only available at the prompt", Text },
+        { "\"$$\"", 1, 2, "'$$' is only available at the prompt", Text },
+        { "\"$!\"", 1, 2, "'$!' is only available at the prompt", Text },
+        { "\"$(date)\"", 1, 2, "'$(…)' is not available in files", "$\"…{(& date)?}…\"" },
+        { "\"${A:-b}\"", 1, 2, "'${…}' is not available in files", "$\"…{name}…\"" },
+        { "\"${}\"", 1, 2, "'${…}' is not available in files", Text },
+        { "\"${\"", 1, 2, "'${…}' is not available in files", Text },
+        { "\"`date`\"", 1, 2, "backticks are not available in files", "$\"…{(& date)?}…\"" },
+        { "\"\\\\$@\"", 1, 4, "'$@' is not replaced in this string", "" },
+        { "\"a\\$b `$c $d\"", 1, 7, "backticks are not available in files", "\\`" },
+        { "\"\\$a $b\"", 1, 6, "use $\"\\$a {b}\"", "" },
+        { "match x with | \"$@\" -> 1", 1, 17, "'$@' is not replaced in this string", "" },
+        { "$\"a $name {x}\"", 1, 5, "'$name' is not replaced in this string", "write {name}" },
+        { "$\"{x} $name\"", 1, 7, "'$name' is not replaced in this string", Text },
+        { "$\"a\n $_x\"", 2, 2, "'$_x' is not replaced in this string", "write {_x}" },
+        { "$\"${x}\"", 1, 3, "'${…}' is not available in files", "write {x}" },
+        { "$\"a${x + 1}\"", 1, 4, "'${…}' is not available in files", "\\${" },
+        { "$\"${{x}}\"", 1, 3, "'${…}' is not available in files", "\\${" },
+        { "$\"$(date)\"", 1, 3, "'$(…)' is not available in files", "write {(& date)?}" },
+        { "$\"$@\"", 1, 3, "'$@' is not replaced in this string", "'args'" },
+        { "$\"$*\"", 1, 3, "'$*' is not replaced in this string", "'args'" },
+        { "$\"$#\"", 1, 3, "'$#' is not replaced in this string", "'args'" },
+        { "$\"a `date`\"", 1, 5, "backticks are not available in files", "write {(& date)?}" },
+        { "$\"$$x\"", 1, 4, "'$x' is not replaced in this string", "" },
+        { "$\"\\\\$x\"", 1, 5, "'$x' is not replaced in this string", "" },
+        { "$\"{f \"$x\"}\"", 1, 7, "'$x' is not replaced in this string", "" },
+        { "$\"{& a $\"b\"}\"", 1, 8, "an interpolated string cannot stand inside", "" },
+        { "& a $\"$x\"", 1, 7, "'$x' is not replaced in this string", "" },
+    })));
+}
+
 TEST_CASE("Something is missing", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({

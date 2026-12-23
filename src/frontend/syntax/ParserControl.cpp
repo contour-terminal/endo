@@ -182,19 +182,32 @@ bool Parser::startsArm()
     auto const outer = std::span { _armColumns }
                            .subspan(_layout.firstArms)
                            .first(_armColumns.size() - _layout.firstArms - 1);
-    if (token.layoutColumn != column && std::ranges::contains(outer, token.layoutColumn))
+    if (token.layoutColumn == column)
+        return true;
+    if (std::ranges::contains(outer, token.layoutColumn))
         return false;
-    if (token.layoutColumn >= column)
+    if (column == 0)
     {
         // The first arm that begins a line sets the column.
-        column = column == 0 ? token.layoutColumn : column;
+        column = token.layoutColumn;
         return true;
     }
-    if (!std::ranges::contains(outer, uint32_t { 0 }))
+    if (token.layoutColumn > column)
+        failBesideArms();
+    else if (!std::ranges::contains(outer, uint32_t { 0 }))
         fail(token.range,
              "this arm is in the column of no arm above it",
              "start it in the same column as the other arms of its 'match' or 'try'");
     return false;
+}
+
+/// Fails because the current token, a `|` that begins a line, stands beside the arms. A command could go on
+/// with it, but none stands in front of it.
+void Parser::failBesideArms()
+{
+    fail(peek().range,
+         "an arm stands in the column of the other arms",
+         "a line that begins with '|' further right only continues a command at the end of the line above");
 }
 
 /// Reads the arms of a `match` or `try`.
@@ -208,6 +221,12 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
         auto const arm = Opening { .text = "|", .range = peek().range };
         take();
         auto pattern = parsePattern();
+        // `| A -> cat f | sort` and an arm below would be an arm `sort | …`, which matches anything.
+        if (isBehindArm && std::holds_alternative<OrPattern>(pattern->node)
+            && pattern->range.endLine != arm.range.line)
+            fail(arm.range,
+                 "a '|' between commands is only available at the prompt",
+                 "if an arm starts here, write it on a line of its own");
         auto guard = ExprPtr {};
         if (atWord(Word::When))
         {
@@ -220,7 +239,7 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
         else if (isBehindArm)
             hint = "a '|' between commands is only available at the prompt";
         expect(Token::Arrow, guard ? "after the condition of" : "after the pattern of", arm, hint);
-        auto body = parseBody("->", arm);
+        auto body = parseBody("->", arm, BodyRole::Arm);
         arms.push_back({ .range = spanFrom(arm.range),
                          .pattern = std::move(pattern),
                          .guard = std::move(guard),

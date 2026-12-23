@@ -157,9 +157,19 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyR
         // follows.
         auto const isInBrackets = layout.surrounding != Surrounding::Statement;
         if (role == BodyRole::Scope || (role == BodyRole::Value && isInBrackets))
+        {
             layout.operatorColumn = std::min(layout.operatorColumn, _layout.operatorColumn);
+            layout.pipeColumn = std::min(layout.pipeColumn, _layout.pipeColumn);
+        }
         else if (role == BodyRole::Function && layout.surrounding == Surrounding::Brackets)
+        {
             layout.operatorColumn = 0;
+            layout.pipeColumn = 0;
+        }
+        else if (role == BodyRole::Arm)
+        {
+            layout.pipeColumn = armPipeColumn(layout.pipeColumn);
+        }
         auto const scope = LayoutScope { *this, layout };
         return parseBlock(BlockStyle::Layout, parseItem());
     }

@@ -255,6 +255,14 @@ namespace
         Token::Identifier, Token::String, Token::DblQuoteEnd, Token::FStringEnd, Token::RndClose
     };
 
+    /// The tokens in a string whose source matters: the lexer removes the backslashes, so its text does not
+    /// tell whether a `$` stands for itself.
+    constexpr auto StringParts = std::array {
+        Token::StringFragment,   Token::DollarName,     Token::DollarBraceName, Token::DollarBraceParam,
+        Token::DollarNumber,     Token::DollarRndOpen,  Token::DollarNot,       Token::DollarDollar,
+        Token::DollarDblRndOpen, Token::DollarQuestion, Token::Backtick,        Token::Invalid,
+    };
+
     /// @param character A character.
     /// @return Whether it can stand in a bare word of a command. Braces and brackets can only in pairs.
     [[nodiscard]] constexpr bool isWordCharacter(char32_t character) noexcept
@@ -388,6 +396,7 @@ void TokenCursor::splitAngle()
     // `!=` is the same token as `<>`.
     if (pair == nullptr || characterAt(_current.range) == U'!')
         return;
+    _current.text.clear();
     auto rest = splitFirstCharacter(_current);
     _current.kind = pair->first;
     rest.kind = pair->second;
@@ -796,10 +805,21 @@ SyntaxToken TokenCursor::read()
                                .range = rangeOf(_lexer.currentRange()),
                                .holeBraces = holeBracesBehind(_lexer.currentToken(), _last.holeBraces),
                                .hasSpaceBefore = _lexer.hasPrecedingSpace() };
+    // What stands behind a fragment is part of the string, so a line break at its end belongs to it.
+    if (token.kind == Token::StringFragment && _lexer.currentRange().end.column == 0)
+    {
+        token.range.endLine = static_cast<uint32_t>(_lexer.currentRange().end.line) + 1;
+        token.range.endColumn = 1;
+    }
     if (_mode == ReadMode::Command)
         token.hasSpaceBefore = std::pair { token.range.line, token.range.column }
                                != std::pair { _last.range.endLine, _last.range.endColumn };
+    // The first token after a restart has none before it, and is in no string.
+    if (_last.range.endLine != 0 && std::ranges::contains(StringParts, token.kind))
+        token.source = std::string_view { _text }.substr(endOfLast().offset);
     place(token);
+    if (token.kind == Token::NotEqual)
+        token.text = _text.substr(endOfLast().offset - 2, 2); // `!=` or `<>`
 
     if (auto const* const split = findRow(SplitTokens, token.kind, &SplitToken::whole))
     {

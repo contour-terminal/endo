@@ -221,9 +221,7 @@ void Parser::parseLetModifiers(Let& let)
 /// @param target What is defined.
 void Parser::checkSingleName(Let const& let, Pattern const& target)
 {
-    auto const isPattern = std::holds_alternative<TuplePattern>(target.node)
-                           || std::holds_alternative<ListPattern>(target.node)
-                           || std::holds_alternative<RecordPattern>(target.node);
+    auto const isPattern = !std::holds_alternative<NamePattern>(target.node);
     auto const modifiers = std::array {
         std::pair { let.visibility == Visibility::Exported, "export" },
         std::pair { let.kind == LetKind::Mutable, "mut" },
@@ -257,6 +255,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
         auto const scope = LayoutScope { *this, layout };
         if (std::holds_alternative<NamePattern>(binding.target->node))
             binding.parameters = parseParameters();
+        failReservedAs();
         if (at(Token::Colon))
             binding.type = parseTypeAnnotation();
         binding.clauses = parseClauses(ClauseOwner::Function);

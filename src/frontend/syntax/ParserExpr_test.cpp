@@ -180,6 +180,11 @@ TEST_CASE("Literals", "[frontend][parser]")
         { "$\"a{x}b\"", "(interpolate \"a\" x \"b\")" },
         { "$\"{f \"x\" (a + 1)}{{y}}\"", "(interpolate (call f \"x\" (+ a 1)) \"{y}\")" },
         { "$\"\"", "(interpolate)" },
+        // A dollar sign is text where no shell would replace anything, and behind a backslash.
+        { "\"$ $10 $0 $-a$\"", "\"$ $10 $0 $-a$\"" },
+        { R"("\$a \\ \`")", R"("$a \\ `")" },
+        { "$\"$ $5 $? $ü {x}$\"", "(interpolate \"$ $5 $? $ü \" x \"$\")" },
+        { R"($"\${x} \$y \`z\` \$\{\} \q")", R"((interpolate "$" x " $y `z` ${} \\q"))" },
         { "$\"{ { a = 1 } }\"", "(interpolate (record (a 1)))" },
     })));
 }

@@ -123,6 +123,8 @@ struct SyntaxToken
     Token kind = Token::EndOfInput; ///< What it is. Keywords are Token::Identifier with a `word`.
     Word word = Word::None;         ///< The meaning of the word, if it has one.
     std::string text;               ///< The name, digits or string contents; empty for punctuation.
+    std::string_view source;        ///< For a part of a string, the source from its start to the end of
+                                    ///< the file. It belongs to the cursor. No meaning elsewhere.
     SourceRange range;              ///< Where it stands.
     uint32_t layoutColumn = 0;      ///< Its column for comparing indentation. A tab reaches the next
                                     ///< stop, and a comment before the first token does not count.

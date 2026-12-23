@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/Utf8.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -19,11 +20,6 @@ namespace endo::frontend::syntax
 
 namespace
 {
-    [[nodiscard]] constexpr bool isLetter(char character) noexcept
-    {
-        return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-    }
-
     /// @return Whether a word is a path that cannot be the start of an operand.
     [[nodiscard]] constexpr bool startsPath(std::string_view word) noexcept
     {

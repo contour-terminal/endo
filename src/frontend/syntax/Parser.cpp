@@ -2,6 +2,7 @@
 // The frame of the parser: the file, tokens and layout.
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
@@ -24,9 +25,12 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
     _cursor { std::move(source) },
     _fileName { std::move(fileName) },
     _diagnostics { diagnostics },
-    _layout {
-        .column = 1, .blockColumn = 1, .anchor = 0, .semicolon = Semicolon::EndsStatement, .operatorColumn = 1
-    }
+    _layout { .column = 1,
+              .blockColumn = 1,
+              .anchor = 0,
+              .semicolon = Semicolon::EndsStatement,
+              .operatorColumn = 1,
+              .pipeColumn = 1 }
 {
 }
 
@@ -132,7 +136,9 @@ bool Parser::isLayoutBoundary(SyntaxToken const& token) const noexcept
         return false;
     if (startsDefinition(token) || isTerminator(token))
         return true;
-    if (token.kind == Token::Pipe || isOperatorOnNewLine(token))
+    if (token.kind == Token::Pipe)
+        return token.layoutColumn < _layout.pipeColumn || isArmColumn(token.layoutColumn);
+    if (isOperatorOnNewLine(token))
         return token.layoutColumn < _layout.operatorColumn;
     return token.layoutColumn <= _layout.column;
 }
@@ -193,6 +199,7 @@ Parser::Layout Parser::blockLayout() const noexcept
     layout.blockColumn = layout.column;
     layout.anchor = token.serial;
     layout.operatorColumn = layout.column;
+    layout.pipeColumn = layout.column;
     layout.place = Place::Anywhere;
     return layout;
 }
@@ -212,7 +219,22 @@ Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
         layout.operatorColumn = 0;
     else
         layout.operatorColumn = token.isFirstOnLine ? token.layoutColumn : NoColumn;
+    layout.pipeColumn = role == BodyRole::Arm ? armPipeColumn(layout.operatorColumn) : layout.operatorColumn;
     return layout;
+}
+
+/// @param otherwise The result as long as no arm of the innermost `match` or `try` begins a line.
+/// @return Where a line that begins with `|` has to start at least to continue a command in an arm.
+uint32_t Parser::armPipeColumn(uint32_t otherwise) const noexcept
+{
+    auto const column = _armColumns.back();
+    return column != 0 ? column + 1 : otherwise;
+}
+
+/// @return Whether the arms of a `match` or `try` that is open begin in a column.
+bool Parser::isArmColumn(uint32_t column) const noexcept
+{
+    return std::ranges::contains(_armColumns | std::views::drop(_layout.firstArms), column);
 }
 
 /// @return The layout inside of a condition. It is not complete, so every line that can continue it does. A

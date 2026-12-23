@@ -13,6 +13,7 @@
 using namespace endo::frontend::syntax;
 using Catch::Matchers::ContainsSubstring;
 using testing::isSound;
+using testing::outcome;
 using testing::parsed;
 using testing::shown;
 
@@ -184,6 +185,9 @@ TEST_CASE("Mistakes in commands", "[frontend][parser][command]")
         { "if x then & a else b", 1, 15, "'else' would be an argument" },
         { "if x then\n    & a else\n    b", 2, 9, "'else' would be an argument" },
         { "let x = & date in x", 1, 16, "'in' would be an argument" },
+        { "if x then & a\n  else\n    b", 2, 3, "'else' would be an argument" },
+        { "if x then\n    & a\n      elif y then b", 3, 7, "'elif' would be an argument" },
+        { "& a <>f", 1, 5, "'<>' has no meaning in a command" },
         { "match x with | A -> & a | B -> & b", 1, 29, "put '->' in quotes" },
         { "& a\n  requires x", 2, 3, "'requires'" },
     })));
@@ -197,4 +201,121 @@ TEST_CASE("The parser goes on behind a wrong command", "[frontend][parser][comma
     CHECK(result.diagnostics.size() == 3);
     CHECK_THAT(print(result.file), ContainsSubstring("(command (run d))"));
     CHECK(print(result.file).ends_with("\nx"));
+}
+
+TEST_CASE("A stage below an arm that ends in no command is an error", "[frontend][parser][command]")
+{
+    constexpr auto Message = std::string_view { "an arm stands in the column of the other arms" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "match x with\n| A -> f x\n    | sort\n| B -> & rm y", 3, 5, Message },
+        { "match x with\n| A -> (& cat f)\n    | sort\n| B -> & rm y", 3, 5, Message },
+        { "match x with\n| A -> & cat f |> g\n    | sort\n| B -> & rm y", 3, 5, Message },
+        { "match x with\n| A ->\n    f x\n    | sort\n| B -> & rm y", 4, 5, Message },
+        { "match x with\n| A -> & a\n  | B -> & rm y", 3, 7, "put '->' in quotes" },
+        { "match x with\n| A -> b\n  | B -> c", 3, 3, Message },
+        { "try a with\n| A -> b\n  | sort\n| B -> c", 3, 3, Message },
+        { "match x with\n| A -> if p then a else & b\n    | sort\n| B -> c", 3, 5, Message },
+        { "match x with\n| A -> for y in ys do & a\n    | sort\n| B -> c", 3, 5, Message },
+        { "match x with\n| A -> (match y with\n | C -> c\n   | sort\n | D -> d)\n| B -> c", 4, 4, Message },
+        // The patterns of one arm have to be told from stages, too.
+        { "match x with | A -> & a\n    | sort\n  | B -> & rm y", 3, 3, Message },
+        { "match x with\n| A -> cat f | sort\n| B -> & rm y", 2, 14, "only available at the prompt" },
+    })));
+}
+
+TEST_CASE("Words that a shell would read differently are errors", "[frontend][parser][command]")
+{
+    constexpr auto Backslash = std::string_view { "a '\\' does not change what follows" };
+    constexpr auto Quote = std::string_view { "quotes" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "& rm a\\*", 1, 6, Backslash },
+        { "& rm a\\*", 1, 6, Quote },
+        { "& printf a\\nb", 1, 10, Backslash },
+        { "& rm x\\{a,b}", 1, 6, Backslash },
+        { "& rm --x=C:\\y", 1, 6, Backslash },
+        { "& rm .\\x", 1, 6, Backslash },
+        { "& rm ~\\x", 1, 6, Backslash },
+        { "& rm \\\\*", 1, 6, Backslash },
+        { "& rm \"a\"\\*", 1, 9, Backslash },
+        { "& rm \"a\"C:\\*", 1, 9, Backslash },
+        { "& rm .../x\\*", 1, 6, Backslash },
+        { "& .\\x", 1, 3, Backslash },
+        { "& a > x\\y", 1, 7, Backslash },
+        { "& a | b x\\y", 1, 9, Backslash },
+        { "& ls [a{b,c}]", 1, 6, "'[…]'" },
+        { "& ls a{b[c,d}e]", 1, 6, "'[…]'" },
+        { "& ls [a[b]", 1, 6, "'[…]'" },
+        { "& ls [[]", 1, 6, "'[…]'" },
+        { "& ls ~+", 1, 6, "home directory" },
+        { "& ls ~-/x", 1, 6, "home directory" },
+        { "& ls ~:", 1, 6, "home directory" },
+        { "& ls ~1", 1, 6, "home directory" },
+        { "& ls ~{a,b}", 1, 6, "home directory" },
+        { "& make PREFIX=~/x", 1, 8, "home directory" },
+        { "& make P=/x:~/x", 1, 8, "home directory" },
+        { "& ls 'a'{~,b}", 1, 9, "home directory" },
+    })));
+}
+
+TEST_CASE("A bracket around a command is no part of its words", "[frontend][parser][command]")
+{
+    constexpr auto Message = std::string_view { "of the command is still open" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "$\"{& rm {\"a\",b}}\"", 1, 15, Message },
+        { "[& ls [\"a\"]", 1, 11, Message },
+        { "[& ls [\"a\"b]; c]", 1, 12, Message },
+        { "{ a = & rm {'a',b} }", 1, 18, Message },
+        { "[& ls {a]", 1, 9, Message },
+        { "$\"{& ls [a}\"", 1, 11, Message },
+        { "$\"{& rm {\"a\" b}}\"", 1, 15, Message },
+        { "[& a > [\"a\"]", 1, 12, Message },
+        { "[& a | b [\"a\"]", 1, 14, Message },
+        { "& rm {\"a\",b}", 1, 12, Message },
+        { "& rm {a$\"{b}\",c}", 1, 16, Message },
+        { "$\"{f (g [& rm {\"a\",b}])}\"", 1, 21, Message },
+    })));
+}
+
+TEST_CASE("A comma behind a command in brackets is an error", "[frontend][parser][command]")
+{
+    constexpr auto Message = std::string_view { "',' would be a part of the command" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "(& a, 1)", 1, 5, Message },
+        { "(& a b, 1)", 1, 7, Message },
+        { "(& a \"b\", 1)", 1, 9, Message },
+        { "(& a , 1)", 1, 6, Message },
+        { "[& a, & b]", 1, 5, Message },
+        { "{ x = & a, y = 1 }", 1, 10, Message },
+        { "(& a > b, 1)", 1, 9, Message },
+        { "f (match x with\n   | A -> & a, 1)", 2, 14, Message },
+    })));
+    CHECK(outcome("& a b, c") == "(command (run a b, c))");
+    CHECK(outcome("(& a b,c)") == "(command (run a b,c))");
+}
+
+TEST_CASE("The name of a program matches no files", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "& date?", 1, 3, "(& date)?" },
+        { "& a | b?", 1, 7, "'b?' cannot be the name of a program" },
+        { "& *", 1, 3, "'*' cannot be the name of a program" },
+        { "& x{a,b} c", 1, 3, "cannot be the name of a program" },
+        { "& \"x\"* c", 1, 3, "cannot be the name of a program" },
+        { "& ~bob/x", 1, 3, "cannot be the name of a program" },
+        { "& ~", 1, 3, "cannot be the name of a program" },
+    })));
+}
+
+TEST_CASE("The hint for a variable repeats its value", "[frontend][parser][command]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "& A=\"x y\" b", 1, 3, "write & { A = \"x y\" } program" },
+        { "& A='x y' b", 1, 3, "write & { A = 'x y' } program" },
+        { "& A=x\\y b", 1, 3, "write & { A = 'x\\y' } program" },
+        { "& A= b", 1, 3, "write & { A = \"\" } program" },
+        { "& A=\"x\"y b", 1, 3, "write & { A = … } program" },
+        { "& A=$B c", 1, 3, "write & { A = … } program" },
+        { "& A=(b) c", 1, 3, "write & { A = … } program" },
+        { "& A=\"x", 1, 3, "write & { A = … } program" },
+    })));
 }
