@@ -717,7 +717,12 @@ class Parser
                    WordPosition position,
                    SourceRange const& start,
                    CommandPart part);
+    void failEscape(SyntaxToken const& word,
+                    WordPosition position,
+                    CommandPart part,
+                    WordMistake const& mistake);
     void checkBareWord(WordPosition position, SourceRange const& start, CommandPart part);
+    [[nodiscard]] std::vector<WordPart> partsOf(SyntaxToken const& word, WordPosition position);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();

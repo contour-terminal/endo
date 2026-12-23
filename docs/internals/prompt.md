@@ -145,9 +145,9 @@ These rules hold in every command of a typed line, also behind `&`.
 | `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains) |
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
 | `>&2`, `1>&2` | the output goes to where the errors go: `outputToErrors` |
-| `\` in front of a character that is no letter and no digit | that character without its meaning: `My\ Files`, `\;`, `\*` |
-| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users` |
-| `\` at the end of a line | the command goes on in the next line |
+| `\` in front of a character that is no letter and no digit | that character without its meaning, as in quotes: `My\ Files`, `\;`, `\*`. In `[…]` and `{…}` it is an error |
+| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users`, where `\` always separates folders. `\\server\share` needs single quotes |
+| `\` at the end of a line | the command goes on in the next line, also behind `&&`, `\|\|` and `;`. Without a next line the input is incomplete |
 | `"…"` | as in a shell: `\` counts only in front of `$`, `` ` ``, `"`, `\` and a line end. Everywhere else it stays, so `"\n"` and `"\."` are two characters each |
 | `#` in front of a word | a comment. `//` and `(*` start none in a command: `echo a //b` has two arguments |
 | `'…'` | literal |

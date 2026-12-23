@@ -15,6 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 
 namespace endo::frontend::syntax
@@ -160,7 +161,8 @@ enum class ReadMode : uint8_t
     Expression, ///< As an expression: operators are tokens of their own.
     Command,    ///< As the words of a command. A bare word is a Token::Identifier with the text exactly as it
                 ///< is written, up to a blank or a character that means something in a command. It has
-                ///< complete pairs of `{}` and `[]` only. All other tokens are those of an expression.
+                ///< complete pairs of `{}` and `[]` only. At the prompt, a `\` in it can take the meaning of
+                ///< such a character or of a line break. All other tokens are those of an expression.
 };
 
 /// Reads the tokens of a file, one at a time.
@@ -225,6 +227,10 @@ class TokenCursor
     /// restart.
     /// @param mode How to read them.
     void reread(ReadMode mode);
+
+    /// Reads the current token, the one behind a command, and all behind it again as an expression. A `\` at
+    /// the end of a line in front of it still belongs to the command.
+    void endCommand();
 
     /// Takes a `"…"` of the prompt; the current token is its first quote. A `\` and what follows it does not
     /// end the string, and neither does a `"` in the `$(…)` in it.
@@ -353,6 +359,9 @@ class TokenCursor
     [[nodiscard]] bool canStartPart(Position const& position) const noexcept;
     [[nodiscard]] bool startsComment(Position const& position, ReadMode mode) const noexcept;
     [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode) noexcept;
+    [[nodiscard]] bool canContinueLine(ReadMode mode) const noexcept;
+    [[nodiscard]] Position behindContinuations(Position const& position) noexcept;
+    [[nodiscard]] Position endOfWord(Position position, WordPosition place) const noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
@@ -375,8 +384,12 @@ class TokenCursor
     std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
-    bool _isLexerBehind = false;               ///< Whether the lexer has to be moved before it can read on.
-    CommentChain _comments;                    ///< The last comments that were read.
+    bool _isLexerBehind = false; ///< Whether the lexer has to be moved before it can read on.
+    bool _isTouched = false;     ///< Whether the token to be read touches the last one.
+    CommentChain _comments;      ///< The last comments that were read. A `\` at the end of a line
+                                 ///< connects lines like a comment.
+    SourceRange _commandEnd {};  ///< Where the last token of the last command stands.
+    uint32_t _continuedLine = 0; ///< The line below the last `\` that continued one.
     std::optional<SourceRange> _pathInComment; ///< See pathInComment().
     std::size_t _inspectedLines = 0;           ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                    ///< Whether the lexer still has its first token.
