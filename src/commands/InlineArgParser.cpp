@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <format>
 #include <string>
 
 #include <commands/InlineArgParser.hpp>
@@ -229,7 +230,7 @@ std::optional<std::string_view> findUnknownWord(CommandDescription const& comman
                        : std::nullopt;
         if (word == "--help" || (word == "-h" && shortHelp == SystemProgram::ShortHelp::Known))
             continue;
-        if (!word.starts_with('-') || word.size() == 1)
+        if (!isOption(word))
         {
             if (operands == SystemProgram::Operands::None)
                 return word;
@@ -265,6 +266,19 @@ std::string_view takeNext(std::span<std::string const>& rest)
 bool isShortOptions(std::string_view argument) noexcept
 {
     return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+}
+
+bool isOption(std::string_view argument) noexcept
+{
+    return argument.starts_with('-') && argument.size() > 1;
+}
+
+std::string unknownWordMessage(std::string_view command, std::string_view word)
+{
+    return std::format("{0}: unknown {1} '{2}'; to run the {0} of the system, write \"{0}\" in quotes",
+                       command,
+                       word.starts_with('-') ? "option" : "argument",
+                       word);
 }
 
 std::optional<std::vector<std::string>> operandsUnlessHelp(std::span<std::string const> arguments)

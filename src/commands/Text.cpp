@@ -1310,9 +1310,18 @@ int runTee(Context& context, std::span<std::string const> arguments)
         if (argument == "-h" || argument == "--help")
             return renderHelp(context, TeeHelp);
         if (argument == "-a" || argument == "--append")
+        {
             mode = core::platform::WriteMode::Append;
+        }
+        else if (isOption(argument))
+        {
+            context.error(unknownWordMessage("tee", argument));
+            return 1;
+        }
         else
+        {
             files.emplace_back(argument);
+        }
     }
 
     auto targets = std::vector<CopyTarget> {};

@@ -79,6 +79,18 @@ struct ParsedInlineArgs
 /// @return Whether it has at least one letter after a single dash.
 [[nodiscard]] bool isShortOptions(std::string_view argument) noexcept;
 
+/// @brief Tells whether a word in front of `--` is an option, known or not. A dash alone is an operand.
+/// @param argument The word.
+/// @return Whether it begins with a dash and is longer than that.
+[[nodiscard]] bool isOption(std::string_view argument) noexcept;
+
+/// @brief What a command says about a word that it does not know, if a program of the system has its name.
+/// Many users mean the program then.
+/// @param command The command's name.
+/// @param word The word.
+/// @return The message, which begins with the name.
+[[nodiscard]] std::string unknownWordMessage(std::string_view command, std::string_view word);
+
 /// @brief Reads the arguments of a command that knows no option but `-h` and `--help`.
 /// @param arguments The command's name, then its arguments.
 /// @return Its operands, or std::nullopt if help is wanted.
