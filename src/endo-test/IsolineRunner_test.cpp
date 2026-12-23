@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <string>
@@ -206,6 +207,38 @@ TEST_CASE("IsolineRunner.a_test_can_have_several_files")
                                  + "# expect-nonempty:\nuses console\nprintln (claude_complete [] \"-\")");
     CAPTURE(joined.failureMessage);
     CHECK(joined.outcome == TestOutcome::Pass);
+}
+
+TEST_CASE("IsolineRunner.relative_paths_start_in_the_folder_of_the_test")
+{
+    auto const before = std::filesystem::current_path();
+    auto const run = [](std::string const& expected, std::string const& program) {
+        return resultOf("# mode: check\n" + expected
+                        + "# aux-file: in/a.txt\none\n# main-file:\nuses console\n" + program);
+    };
+    auto const passes = [&](std::string const& expected, std::string const& program) {
+        auto const result = run(expected, program);
+        CAPTURE(program, result.failureMessage);
+        CHECK(result.outcome == TestOutcome::Pass);
+    };
+    passes("# expect: true\n# expect: false\n",
+           "println (File.exists \"in/a.txt\")\nprintln (File.exists \"a.txt\")");
+    passes("# expect: [\"a.txt\"]\n", "println ((ls \"in\")? |> map (_.name))");
+#if !defined(_WIN32)
+    passes("# expect: one\n", "(exec \"/bin/cat\" [\"in/a.txt\"])?");
+#endif
+
+    // Patterns, redirects and commands. These are skipped until the front end lowers commands.
+    auto const doesNotFail = [&](std::string const& expected, std::string const& program) {
+        auto const result = run(expected, program);
+        CAPTURE(program, result.failureMessage);
+        CHECK(result.outcome != TestOutcome::Fail);
+    };
+    doesNotFail("# expect: one\n", "& cat in/*.txt > copy\n& cat < copy");
+    doesNotFail("# expect: in\n# expect: in/a.txt\n# expect: in/b.txt\n",
+                "& touch in/b.txt\n& find in | sort");
+    doesNotFail("# expect: one\n# expect: true\n", "& cd in\n& cat a.txt\nprintln (File.exists \"a.txt\")");
+    CHECK(std::filesystem::current_path() == before);
 }
 
 TEST_CASE("IsolineRunner.an_auxiliary_file_comes_first")

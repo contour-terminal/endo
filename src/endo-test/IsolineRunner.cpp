@@ -4,9 +4,11 @@
 #include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
+#include <core/platform/WorkingDirectory.hpp>
 #include <core/platform/testing/TestProcessEnvironment.hpp>
 #include <core/platform/testing/TestWorkingDirectory.hpp>
 #include <core/testing/ScopedTempDir.hpp>
+#include <core/testing/ScopedWorkingDirectory.hpp>
 
 #include <algorithm>
 #include <array>
@@ -413,9 +415,14 @@ namespace
         auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test, workspace) };
         auto processes =
             TestProcesses { program::nativeProcesses(), environment, variablesForPrograms(test) };
-        auto const start =
-            test.mockSystem ? std::string { MockSystem::Folder } : frontend::pathForMessage(workspace.work);
-        auto directory = core::platform::testing::TestWorkingDirectory { test.mockCwd.value_or(start) };
+        // As in the shell, the working directory of the session is that of the process, from where programs,
+        // redirects and commands take relative paths. The tests run one after the other. One that invents its
+        // working directory still has a real one, so that none of its files can end up elsewhere.
+        auto const current = core::testing::ScopedWorkingDirectory { workspace.work };
+        auto const realDirectory = core::platform::nativeWorkingDirectory();
+        auto inventedDirectory = core::platform::testing::TestWorkingDirectory { test.mockCwd.value_or(
+            std::string { MockSystem::Folder }) };
+        auto& directory = test.mockSystem || test.mockCwd ? inventedDirectory : *realDirectory;
         auto mockSystem = std::optional<MockSystem> {};
         if (test.mockSystem)
             mockSystem.emplace();
