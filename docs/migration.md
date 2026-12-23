@@ -20,7 +20,7 @@ to write instead. This page lists the changes in one place.
 1. Correct `~/.config/endo/init.endo`, see [below](#initendo).
 2. Correct your completers in `~/.config/endo/completers/`.
 3. Run `endo check FILE` for each of your scripts. It checks a file without running it.
-4. Allow each `.local-env.endo` again after you have changed it, with `dirconfig allow`.
+4. Correct each `.local-env.endo`, and allow it once again with `dirconfig allow`.
 
 ## Same text, another result
 
@@ -71,8 +71,7 @@ A mistake in `init.endo` does not keep the shell from starting. Endo prints the 
 the replacement. It leaves out the faulty statement and the statements that use names from it. All
 others run. `endo --no-profile` starts without the file.
 
-A directory configuration is treated the same way. A completer or a file that you `source` does not run at
-all if it has a mistake.
+A directory configuration, a completer or a file that you `source` does not run at all if it has a mistake.
 
 Before:
 
@@ -203,18 +202,23 @@ available for now.
 | `bind ctrl+y yank` | `Shell.bind "ctrl+y" "yank"` |
 | `source-env "vcvarsall.bat"` | `Shell.loadEnvironment "vcvarsall.bat"` |
 | `set-user-var` | a function too; the message names it |
-| `source helpers.endo` | `import Helpers`, see [Modules](#modules) |
+
+`source` and `.` still work in `init.endo` and in files that you `source`, but only in top-level code, also inside
+an `if`, `match`, `for` or `try`. In a function they are an error. For definitions that several files share, use
+`import`, see [Modules](#modules).
 
 ### Directory configurations
 
-The rules for `.local-env.endo` are those for `init.endo`. If the file changes, its approval ends.
-Endo then asks for `dirconfig allow` again, as today. The approval also covers every module that the file
-imports: if one of them changes, you are asked again. Modules from your own module folders and from the library
-do not count for that.
+A directory configuration is written in the new language, so you have to allow each one once again. The file is
+always called `.local-env.endo`.
 
-`source` cannot be used in a directory configuration. Use `import`.
-
-If a statement fails while the file runs, nothing that it defined stays.
+- `dirconfig allow` shows the names that the file defines, with those that hide a command at the end. Then it asks
+  `y/N`. Without a terminal it needs `--yes`. `dirconfig` itself can only be used in a typed line.
+- The approval ends if the file changes, as today. Now it also ends if a module changes that the file imports.
+  Modules from your own module folders and from the library do not count for that.
+- Programs that the file starts are not part of the approval. Endo does not notice if they change.
+- `source` cannot be used in a directory configuration. Use `import`.
+- With a mistake, nothing of the file runs. If a statement fails while it runs, nothing that it defined stays.
 
 ## Scripts and other files
 
@@ -487,8 +491,8 @@ if File.exists "/etc/hosts" then
 
 ### Modules
 
-`source` and `run_script` do not exist in files. Shared code goes into a module: a file whose name starts
-with a capital letter. A module only defines things. It cannot do anything when it is imported.
+`source` and `run_script` do not exist in scripts and modules. Shared code goes into a module: a file whose name
+starts with a capital letter. A module only defines things. It cannot do anything when it is imported.
 
 <!-- before -->
 <!-- endo-no-check -->
@@ -584,6 +588,11 @@ match Json.query ".name" "{\"name\": \"endo\"}" with
 | Error message -> println message
 ```
 
+### Formatting
+
+`endo format` writes files in the new language, see [Formatting](strict/format.md). Comments stay. If a file cannot be
+written, it stays as it was.
+
 ## At the prompt
 
 Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `$(…)`, `$?` and
@@ -603,11 +612,21 @@ Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `
 - **Commands inside a function, `if` or loop need `&`**, also at the prompt.
 - **`>&2` works** and sends output to the errors.
 - **A pattern such as `*.txt` that matches nothing is an error.**
-
 - **A line that could mean two things is an error** that shows both spellings. An example is `2/x`, which could
   be a division or a path.
 
+- **Enter on an unfinished line begins a new line**, for example after `|` or inside a bracket. On an empty last
+  line it submits.
+- **Closing the terminal window ends background jobs too**, as in bash. Before, they went on. A program that you
+  start with `nohup` lives on.
+- **The exit code of a command that you stop with Ctrl+Z is 148** on every system.
+- **`source` and `.` cannot be used in a function.** Write them in the line itself; inside an `if`, `match`, `for` or
+  `try` they work.
+
 `endo -l` and `endo -i` are accepted, as programs start a login shell or an interactive shell with them.
+
+`… | endo` reads a strict script, with the rules of a file: commands need `&`. For a line as you would type it, use
+`endo -c`.
 
 Endo does not have these forms of other shells, and says what to write:
 
@@ -626,8 +645,6 @@ Endo does not have these forms of other shells, and says what to write:
 
 ## What is missing for a while
 
-- **`endo format`** and formatting in editors may come later than the rest. Until then the command says so
-  and ends with exit code 1.
 - **Tables from commands** such as `docker ps` and `git log`, and your own definitions for them. You see the
   plain output of the command. `jobs |> …` goes with them: `jobs` lists the jobs as text and has no records.
 - **The debugger**, `endo --dap`.
