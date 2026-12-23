@@ -2,6 +2,7 @@
 #
 # description: Access FileMode.isExecutable property through FileInfo
 # expect: [true; false; true]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

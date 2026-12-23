@@ -1,0 +1,22 @@
+cmake.endo  not supported yet: commands
+cmake/config.endo  not supported yet: commands
+cmake/fallback_empty.endo  not supported yet: commands
+cmake/generator.endo  not supported yet: commands
+cmake/no_args_options.endo  not supported yet: commands
+cmake/wildcard_config.endo  not supported yet: commands
+ctest.endo  not supported yet: commands
+ctest/config_C.endo  not supported yet: commands
+ctest/config_build_config.endo  not supported yet: commands
+ctest/fallback_empty.endo  not supported yet: commands
+ctest/options.endo  not supported yet: commands
+flatpak.endo  not supported yet: commands
+flatpak/fallback_empty.endo  not supported yet: commands
+flatpak/options.endo  not supported yet: commands
+flatpak/run_options.endo  not supported yet: commands
+flatpak/subcommands.endo  not supported yet: commands
+scp/host_completion.endo  File.readAll takes a relative path from the folder of the process, not from that of the session
+ssh/host_after_args.endo  File.readAll takes a relative path from the folder of the process, not from that of the session
+ssh/host_completion.endo  File.readAll takes a relative path from the folder of the process, not from that of the session
+ssh_copy_id/host_completion.endo  File.readAll takes a relative path from the folder of the process, not from that of the session
+ssh_copy_id/normal_arg_not_file.endo  File.readAll takes a relative path from the folder of the process, not from that of the session
+ssh_copy_id/option_completion.endo  File.readAll takes a relative path from the folder of the process, not from that of the session

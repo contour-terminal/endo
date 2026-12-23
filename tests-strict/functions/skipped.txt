@@ -10,4 +10,3 @@ variadic_ir_generation_3.endo  not supported yet: commands
 variadic_stmt_level_ampersand.endo  not supported yet: commands
 variadic_stmt_level_with_splat.endo  not supported yet: commands
 variadic_unquoted_shell_args.endo  not supported yet: commands
-variadic_zero_arg_invocation.endo  f () with only a variadic parameter comes with part C, second pull request

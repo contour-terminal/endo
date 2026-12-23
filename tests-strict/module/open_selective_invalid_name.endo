@@ -1,5 +1,5 @@
 # description: Selective open with nonexistent name reports error
-# expect-error:
+# expect-error: the module 'Math' has no 'nonexistent'
 # mode: check
 
 module Math =

@@ -5,6 +5,6 @@ let_export_ir_generation_1.endo  'let export' of a number or a truth value does 
 let_export_mut.endo  'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 let_export_mut_env_initial_value.endo  'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 let_export_mut_multiple_mutations.endo  'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
-let_export_mut_string_mutation.endo  not supported yet: the directive 'expect-env'
+let_export_mut_string_mutation.endo  an assignment to a 'let export mut' variable does not reach the environment
 let_export_mut_updates_env_on_mutation.endo  'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed
 let_export_number.endo  'let export' of a number or a truth value does not compile: the lowering passes it where a text is needed

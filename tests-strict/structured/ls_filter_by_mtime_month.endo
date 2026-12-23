@@ -2,6 +2,7 @@
 #
 # description: Filter files by mtime month and get names
 # expect: ["docs"; "hello.txt"; "script.sh"]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

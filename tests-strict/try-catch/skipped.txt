@@ -1,3 +1,0 @@
-exec_try_env_println.endo  not supported yet: the directive 'mock-env'
-exec_try_env_via_let.endo  not supported yet: the directive 'mock-env'
-exec_try_toplevel_env_exists.endo  not supported yet: the directive 'mock-env'

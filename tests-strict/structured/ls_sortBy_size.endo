@@ -2,6 +2,7 @@
 #
 # description: sortBy size ascending: 42(hello.txt), 256(script.sh), 4096(docs)
 # expect: ["hello.txt"; "script.sh"; "docs"]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

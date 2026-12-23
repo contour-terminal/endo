@@ -3,7 +3,6 @@
 # description: Variable arguments
 # expect: hello
 # expect: 
-# skip: the output of a program that exec starts is not captured: it goes to the output of endo-test itself
 # mode: check
 
 uses process

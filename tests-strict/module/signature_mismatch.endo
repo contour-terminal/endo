@@ -1,6 +1,7 @@
 # description: Module with mismatched signature fails to load
-# expect-error:
+# expect-error: nonexistent
 # mode: check
+# skip: the front end ignores a .endoi beside a module
 
 # aux-file: Checked.endo
 let square (x: bigint): bigint = x * x

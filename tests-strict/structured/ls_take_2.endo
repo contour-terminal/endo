@@ -2,6 +2,7 @@
 #
 # description: take first 2 files, map to names
 # expect: ["docs"; "hello.txt"]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

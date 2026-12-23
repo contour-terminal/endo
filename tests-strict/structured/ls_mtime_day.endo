@@ -2,6 +2,7 @@
 #
 # description: Map to extract mtime day values
 # expect: [14; 14; 14]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

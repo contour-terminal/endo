@@ -2,6 +2,7 @@
 #
 # description: Check if any process has cpu > 10
 # expect: true
+# mock-system: structured
 # mode: check
 
 uses console, env

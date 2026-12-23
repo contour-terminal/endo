@@ -2,6 +2,7 @@
 #
 # description: Filter processes with pid > 10 — should get 2 (pid=42, pid=100)
 # expect: 2
+# mock-system: structured
 # mode: check
 
 uses console, env

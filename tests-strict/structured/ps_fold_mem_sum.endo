@@ -2,6 +2,7 @@
 #
 # description: fold to sum all memory values (Size auto-unwraps to bytes): 1024*1024 + 4096*1024 + 2048*1024 = 7340032
 # expect: 7340032
+# mock-system: structured
 # mode: check
 
 uses console, env

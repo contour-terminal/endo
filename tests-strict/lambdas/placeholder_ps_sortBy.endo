@@ -2,16 +2,11 @@
 #
 # description: Placeholder ps sortBy
 # expect: [1; 42; 100]
+# mock-system: structured
 # mode: check
 
-uses console
+uses console, env
 
-type Process = { pid: i64; user: str; command: str }
-let processes = [
-    { pid = 1; user = "root"; command = "/sbin/init" };
-    { pid = 42; user = "alice"; command = "firefox" };
-    { pid = 100; user = "bob"; command = "vim" }
-]
-let pids = processes |> sortBy _.pid |> map _.pid
+let pids = ps () |> sortBy _.pid |> map _.pid
 
 print pids

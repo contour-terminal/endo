@@ -6,9 +6,13 @@
 # expect: gateway
 # expect:
 # source-file: tests-strict/completers/ssh.endo
+# mock-env: HOME=.
 # mode: check
-# aux-file: SshHosts.endo
-let ssh_hosts (): list<str> = ["server1"; "server2"; "gateway"]
+# skip: File.readAll takes a relative path from the folder of the process, not from that of the session
+# aux-file: .ssh/config
+Host server1
+Host server2
+Host gateway
 # main-file:
 
 uses console

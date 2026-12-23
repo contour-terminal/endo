@@ -2,6 +2,7 @@
 #
 # description: ls returns a list — check length (3 mock files)
 # expect: 3
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

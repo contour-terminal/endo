@@ -1,5 +1,5 @@
-basename_suffix.endo  inline builtin not available in test runtime
-basename.endo  inline builtin not available in test runtime
+basename.endo  not supported yet: commands
+basename_suffix.endo  not supported yet: commands
 brace_empty_item.endo  not supported yet: commands
 brace_in_word.endo  not supported yet: commands
 brace_letters.endo  not supported yet: commands
@@ -11,10 +11,10 @@ brace_range.endo  not supported yet: commands
 cal_default.endo  not supported yet: commands
 cal_invalid_month.endo  not supported yet: commands
 cal_invalid_year.endo  not supported yet: commands
-cal_month_year.endo  not supported yet: the directive 'expect-expr'
-cal_sunday.endo  not supported yet: the directive 'expect-expr'
-cal_three.endo  not supported yet: the directive 'expect-expr'
-cal_year.endo  not supported yet: the directive 'expect-expr'
+cal_month_year.endo  not supported yet: commands
+cal_sunday.endo  not supported yet: commands
+cal_three.endo  not supported yet: commands
+cal_year.endo  not supported yet: commands
 cd_alias_unit_function.endo  not supported yet: commands
 cd_extra_args_rejected.endo  the checker does not check the arguments or redirections of the built-in command 'cd'
 cd_redirect_rejected.endo  the checker does not check the arguments or redirections of the built-in command 'cd'
@@ -29,44 +29,29 @@ clip_primary.endo  not supported yet: the directive 'expect-clipboard'; not supp
 clip_stdin.endo  not supported yet: the directive 'expect-clipboard'
 clip_substitution.endo  not supported yet: the directive 'expect-clipboard'
 clip_unconfirmed.endo  not supported yet: the directive 'mock-clipboard'
-cp_recursive.endo  not supported yet: the directive 'aux-file'
-cut_chars.endo  inline builtin not available in test runtime
-cut_fields.endo  inline builtin not available in test runtime
-date_epoch.endo  not supported yet: commands
+cp_recursive.endo  not supported yet: commands
+cut_chars.endo  not supported yet: commands
+cut_fields.endo  not supported yet: commands
 date.endo  not supported yet: commands
-dirname_root.endo  inline builtin not available in test runtime
-dirname.endo  inline builtin not available in test runtime
-env_empty_value.endo  not supported yet: the directive 'mock-env'
-env_existing_var.endo  not supported yet: the directive 'mock-env'
-env_in_function.endo  not supported yet: the directive 'mock-env'
-env_in_let.endo  not supported yet: the directive 'mock-env'
-env_match_some.endo  not supported yet: the directive 'mock-env'
-env_multiple_vars_1.endo  not supported yet: the directive 'mock-env'
-env_multiple_vars_2.endo  not supported yet: the directive 'mock-env'
-env_question_operator_1.endo  not supported yet: the directive 'mock-env'
-env_with_default_1.endo  not supported yet: the directive 'mock-env'
-env_with_default_2.endo  not supported yet: the directive 'mock-env'
-exec_multiple_args.endo  the output of a program that exec starts is not captured: it goes to the output of endo-test itself
+date_epoch.endo  not supported yet: commands
+dirname.endo  not supported yet: commands
+dirname_root.endo  not supported yet: commands
 exec_pipeline_ir_generation.endo  not supported yet: commands
-exec_single_command.endo  the output of a program that exec starts is not captured: it goes to the output of endo-test itself
 exec_three_stage_pipeline_ir.endo  not supported yet: commands
-exec_variable_argument.endo  the output of a program that exec starts is not captured: it goes to the output of endo-test itself
-exec_variable_program_path.endo  the output of a program that exec starts is not captured: it goes to the output of endo-test itself
-exec_with_tuple_pattern_match.endo  the output of a program that exec starts is not captured: it goes to the output of endo-test itself
 exit_extra_args_rejected.endo  the checker accepts 'exit 0 1', since the result of exit has any type, also a function's
-find_name_filter.endo  not supported yet: the directive 'aux-file'
-find_recursive_sorted.endo  not supported yet: the directive 'aux-file'
-find_type_dir.endo  not supported yet: the directive 'aux-file'
-grep_recursive_skip_binary.endo  not supported yet: the directive 'aux-file'
-grep_recursive.endo  not supported yet: the directive 'aux-file'
-head.endo  inline builtin not available in test runtime
-hostname_help.endo  not supported yet: commands
+find_name_filter.endo  not supported yet: commands
+find_recursive_sorted.endo  not supported yet: commands
+find_type_dir.endo  not supported yet: commands
+grep_recursive.endo  not supported yet: commands
+grep_recursive_skip_binary.endo  not supported yet: commands
+head.endo  not supported yet: commands
 hostname.endo  not supported yet: commands
+hostname_help.endo  not supported yet: commands
 ln_help.endo  not supported yet: commands
 mktemp_help.endo  not supported yet: commands
+nproc.endo  not supported yet: commands
 nproc_help.endo  not supported yet: commands
-nproc_ignore.endo  not supported yet: the directive 'expect-expr'
-nproc.endo  not supported yet: the directive 'expect-expr'
+nproc_ignore.endo  not supported yet: commands
 pgrep_count_no_match.endo  not supported yet: commands
 pgrep_help.endo  not supported yet: commands
 pgrep_missing_pattern.endo  not supported yet: commands
@@ -79,44 +64,40 @@ pkill_help.endo  not supported yet: commands
 property_getter_and_setter.endo  not supported yet: properties
 property_getter_only.endo  not supported yet: properties
 property_getter_with_backing_variable.endo  not supported yet: properties
+property_multiline_getter.endo  not supported yet: properties
 property_multiline_getter_and_setter.endo  not supported yet: properties
 property_multiline_getter_with_if.endo  not supported yet: properties
-property_multiline_getter.endo  not supported yet: properties
-property_multiline_setter_only.endo  not supported yet: properties
 property_multiline_setter.endo  not supported yet: properties
+property_multiline_setter_only.endo  not supported yet: properties
 property_setter_first_then_getter.endo  not supported yet: properties
 property_setter_only.endo  not supported yet: properties
-property_with_on_next_line_multiline_bodies.endo  not supported yet: properties
 property_with_on_next_line.endo  not supported yet: properties
-pwd.endo  not supported yet: the directive 'mock-cwd'
+property_with_on_next_line_multiline_bodies.endo  not supported yet: properties
+pwd.endo  not supported yet: commands
 realpath_help.endo  not supported yet: commands
-rm_recursive_verbose.endo  not supported yet: the directive 'aux-file'
-rm_recursive.endo  not supported yet: the directive 'aux-file'
+rm_recursive.endo  not supported yet: commands
+rm_recursive_verbose.endo  not supported yet: commands
 shell_hyperlinks_read.endo  the library has no 'shell_hyperlinks'
 shell_hyperlinks_typecheck_string.endo  the library has no 'shell_hyperlinks'
 shell_integration_read.endo  the library has no 'shell_integration'
 shell_integration_typecheck_string.endo  the library has no 'shell_integration'
 shell_is_interactive_conditional.endo  the library has no 'shell_is_interactive'
-shell_is_interactive_read_only_rejection.endo  the library has no 'shell_is_interactive'
 shell_is_interactive_read.endo  the library has no 'shell_is_interactive'
-sort_numeric.endo  inline builtin not available in test runtime
-sort_reverse.endo  inline builtin not available in test runtime
-sort.endo  inline builtin not available in test runtime
-tail.endo  inline builtin not available in test runtime
+shell_is_interactive_read_only_rejection.endo  the library has no 'shell_is_interactive'
+sort.endo  not supported yet: commands
+sort_numeric.endo  not supported yet: commands
+sort_reverse.endo  not supported yet: commands
+tail.endo  not supported yet: commands
 tee_help.endo  not supported yet: commands
 touch_help.endo  not supported yet: commands
-tr_delete.endo  inline builtin not available in test runtime
-tr_translate.endo  inline builtin not available in test runtime
-uname_all.endo  not supported yet: commands
+tr_delete.endo  not supported yet: commands
+tr_translate.endo  not supported yet: commands
 uname.endo  not supported yet: commands
-uniq_count.endo  inline builtin not available in test runtime
-uniq.endo  inline builtin not available in test runtime
-wc_lines.endo  inline builtin not available in test runtime
-wc_words.endo  inline builtin not available in test runtime
-which_default_operator.endo  not supported yet: the directive 'mock-which'
-which_found.endo  not supported yet: the directive 'mock-which'
-which_let_binding.endo  not supported yet: the directive 'mock-which'
-which_pipeline.endo  not supported yet: the directive 'mock-which'
-which_variadic_works.endo  not supported yet: the directive 'aux-file'
-whoami_help.endo  not supported yet: commands
+uname_all.endo  not supported yet: commands
+uniq.endo  not supported yet: commands
+uniq_count.endo  not supported yet: commands
+wc_lines.endo  not supported yet: commands
+wc_words.endo  not supported yet: commands
+which_variadic_works.endo  not supported yet: commands
 whoami.endo  not supported yet: commands
+whoami_help.endo  not supported yet: commands

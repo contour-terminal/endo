@@ -2,6 +2,7 @@
 #
 # description: toText as a direct call
 # expect: [{ pid = 1; ppid = 0; user = "root"; cpu = 0.1; mem = 1 MB; command = "/sbin/init" }; { pid = 42; ppid = 1; user = "alice"; cpu = 15.5; mem = 4 MB; command = "firefox" }; { pid = 100; ppid = 1; user = "bob"; cpu = 2.3; mem = 2 MB; command = "vim" }]
+# mock-system: structured
 # mode: check
 
 uses console, env

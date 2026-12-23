@@ -3,6 +3,7 @@
 # description: ls with tilde path piped into F# pipeline
 # expect-nonempty
 # expect: 3
+# mock-system: structured
 # mode: check
 
 uses console, fs.read, env

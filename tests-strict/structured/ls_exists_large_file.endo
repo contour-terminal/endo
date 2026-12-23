@@ -2,6 +2,7 @@
 #
 # description: check if any file has size > 1000
 # expect: true
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

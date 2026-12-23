@@ -1,2 +1,5 @@
 unit_let_binding.endo: the unit value prints as "()", not as 0
 unit_print.endo: the unit value prints as "()", not as 0
+exec_in_match_arm: the old test ran no program; the twin states what it prints
+exec_ir_generation: the old test ran no program; the twin states what it prints
+exec_with_which: the old test ran no program; the twin states what it prints

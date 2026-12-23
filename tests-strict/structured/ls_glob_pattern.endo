@@ -2,6 +2,7 @@
 #
 # description: ls with glob pattern filters entries by pattern
 # expect: 1
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

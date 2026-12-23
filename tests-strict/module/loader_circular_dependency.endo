@@ -1,5 +1,5 @@
 # description: Circular dependency is detected and reported
-# expect-error:
+# expect-error: circular import
 # mode: check
 
 # aux-file: CycleA.endo

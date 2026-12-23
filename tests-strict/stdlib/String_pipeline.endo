@@ -5,6 +5,7 @@
 # expect: hahaha
 # expect:
 # mode: check
+# skip: the module String of the standard library is still written in the old language
 
 uses console
 

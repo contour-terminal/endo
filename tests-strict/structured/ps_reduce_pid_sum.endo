@@ -2,6 +2,7 @@
 #
 # description: reduce via mapped pids: 1 + 42 + 100 = 143
 # expect: 143
+# mock-system: structured
 # mode: check
 
 uses console, env

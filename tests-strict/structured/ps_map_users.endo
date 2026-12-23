@@ -2,6 +2,7 @@
 #
 # description: map to extract user names
 # expect: ["root"; "alice"; "bob"]
+# mock-system: structured
 # mode: check
 
 uses console, env

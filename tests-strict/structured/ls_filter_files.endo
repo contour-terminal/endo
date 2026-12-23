@@ -2,6 +2,7 @@
 #
 # description: Filter to only files (not dirs) — should get 2
 # expect: 2
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

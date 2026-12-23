@@ -2,6 +2,7 @@
 #
 # description: ps returns a list — check length
 # expect: 3
+# mock-system: structured
 # mode: check
 
 uses console, env

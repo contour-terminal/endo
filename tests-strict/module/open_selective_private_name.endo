@@ -1,5 +1,5 @@
 # description: Selective open of private name reports error
-# expect-error:
+# expect-error: 'helper' is private
 # mode: check
 
 module Math =

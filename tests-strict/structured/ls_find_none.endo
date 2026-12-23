@@ -2,6 +2,7 @@
 #
 # description: find a file with size > 10000 — should be None
 # expect: none
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

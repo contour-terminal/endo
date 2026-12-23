@@ -2,6 +2,7 @@
 #
 # description: Map to extract mtime hour values
 # expect: [22; 22; 22]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read

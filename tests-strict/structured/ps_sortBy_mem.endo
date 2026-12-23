@@ -2,6 +2,7 @@
 #
 # description: sortBy memory ascending: 1024(pid=1), 2048(pid=100), 4096(pid=42)
 # expect: [1; 100; 42]
+# mock-system: structured
 # mode: check
 
 uses console, env

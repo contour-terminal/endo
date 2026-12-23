@@ -2,6 +2,7 @@
 #
 # description: Pipeline: filter by size > 100 then map to name
 # expect: ["docs"; "script.sh"]
+# mock-system: structured
 # mode: check
 
 uses console, fs.read
