@@ -54,6 +54,20 @@ namespace
                || std::holds_alternative<Lazy>(expr.node);
     }
 
+    /// @return Whether an expression ends with a command without brackets around it, which takes every word
+    ///         behind it on its line, `else` and `with` too.
+    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
+    {
+        if (auto const* const conditional = std::get_if<If>(&expr.node))
+            return endsInCommand(conditional->otherwise != nullptr ? *conditional->otherwise
+                                                                   : *conditional->branches.back().body);
+        if (auto const* const local = std::get_if<LetIn>(&expr.node))
+            return endsInCommand(*local->body);
+        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
+            return endsInCommand(*lambda->body);
+        return std::holds_alternative<CommandExpr>(expr.node);
+    }
+
     /// @return Whether an expression cannot stand behind a `=`, `->` or the like on the same line.
     [[nodiscard]] bool needsOwnLine(Expr const& expr) noexcept
     {
@@ -537,14 +551,20 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
     if (_out.isTrying())
     {
         auto word = std::string_view { "if" };
+        auto isBehindCommand = false;
         for (auto const& each: node.branches)
         {
+            if (isBehindCommand)
+                _out.fail();
             branch(each, word);
             body(*each.body);
+            isBehindCommand = endsInCommand(*each.body);
             word = " elif";
         }
         if (node.otherwise)
         {
+            if (isBehindCommand)
+                _out.fail();
             _out.write(" else");
             body(*node.otherwise);
         }
@@ -642,7 +662,7 @@ void Layouter::layout(TryWith const& node, Expr const& /*expr*/)
 {
     if (refuseFlat())
         return;
-    auto const isOneLine = !needsOwnLine(*node.body) && attempt([&] {
+    auto const isOneLine = !needsOwnLine(*node.body) && !endsInCommand(*node.body) && attempt([&] {
         _out.write("try ");
         expression(*node.body);
         _out.write(" with");

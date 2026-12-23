@@ -499,6 +499,15 @@ TEST_CASE("StrictFormatter: a comment in the middle of code is no mistake of any
     });
 }
 
+TEST_CASE("StrictFormatter: no keyword goes behind a command on its line", "[format]")
+{
+    check({
+        { "try",
+          "try\n    & no-such-program\nwith\n| Error e -> println e.message\n",
+          "try\n    & no-such-program\nwith\n| Error e -> println e.message\n" },
+    });
+}
+
 TEST_CASE("StrictFormatter: line ends and the byte order mark", "[format]")
 {
     CHECK(formatted("let x = 1\r\nlet y = 2\r\n") == "let x = 1\nlet y = 2\n");
