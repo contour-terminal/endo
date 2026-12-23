@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Print automatically converts numbers to strings via N2S
+# expect: 42
+# mode: check
+
+uses console
+
+print 42

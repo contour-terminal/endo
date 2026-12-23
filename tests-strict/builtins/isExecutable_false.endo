@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: 0644 = 420 — no execute bits
+# expect: false
+# mode: check
+
+uses console
+
+print (isExecutable (FileMode.fromBits 420))

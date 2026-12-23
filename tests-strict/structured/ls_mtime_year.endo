@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Map to extract mtime year values
+# expect: [2023; 2023; 2023]
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+let years = (ls ".")? |> map (_.mtime.year)
+
+print years

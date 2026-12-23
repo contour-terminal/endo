@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Variadic function iterating string args with each+print
+# expect: helloworld
+# mode: check
+
+uses console
+
+let say ...xs = each (print _) xs
+
+say "hello" "world"

@@ -3,7 +3,13 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <iostream>
+#include <map>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
 
 namespace endo::test
 {
@@ -21,6 +27,19 @@ namespace
         return std::format("{:.2f}s", static_cast<double>(us.count()) / 1'000'000.0);
     }
 
+    /// Prints how many tests were skipped for each reason.
+    /// @param results All results.
+    /// @param prefix What each line begins with.
+    void reportSkips(std::vector<TestResult> const& results, std::string_view prefix)
+    {
+        auto const groups = groupSkips(results);
+        if (groups.empty())
+            return;
+        std::cout << prefix << "Skipped tests by reason; one can have several:\n";
+        for (auto const& [reason, tests, alone]: groups)
+            std::cout << std::format("{}  {:>4}  {} ({} for nothing else)\n", prefix, tests, reason, alone);
+    }
+
     // ANSI color codes
     constexpr auto Reset = "\033[0m";
     constexpr auto Green = "\033[32m";
@@ -30,6 +49,32 @@ namespace
     constexpr auto Dim = "\033[2m";
 
 } // namespace
+
+std::string joinReasons(std::vector<std::string> const& reasons)
+{
+    auto line = std::string {};
+    for (auto const& reason: reasons)
+        line += (line.empty() ? "" : "; ") + reason;
+    return line;
+}
+
+std::vector<SkipGroup> groupSkips(std::vector<TestResult> const& results)
+{
+    auto byReason = std::map<std::string, SkipGroup, std::less<>> {};
+    for (auto const& result: results)
+    {
+        auto const reasons = std::set<std::string> { result.skipReasons.begin(), result.skipReasons.end() };
+        for (auto const& reason: reasons)
+        {
+            auto& group = byReason.try_emplace(reason, SkipGroup { .reason = reason }).first->second;
+            ++group.tests;
+            group.alone += reasons.size() == 1 ? 1 : 0;
+        }
+    }
+    auto groups = std::views::values(byReason) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(groups, std::ranges::greater {}, &SkipGroup::tests);
+    return groups;
+}
 
 TestReporter::TestReporter(OutputFormat format, bool verbose): _format(format), _verbose(verbose)
 {
@@ -65,6 +110,11 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
     auto const& relPath = result.testFile->relativePath;
     auto const durationStr = formatDuration(result.duration);
 
+    auto const showNotes = [&] {
+        if (_verbose)
+            for (auto const& note: result.notes)
+                std::cout << std::format("        {}\n", note);
+    };
     switch (result.outcome)
     {
         case TestOutcome::Pass:
@@ -72,6 +122,7 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
                 "  {}PASS{}  {} {}{}{}\n", Green, Reset, relPath, Dim, "(" + durationStr + ")", Reset);
             if (_verbose && !result.actualOutput.empty())
                 std::cout << std::format("        Output: \"{}\"\n", result.actualOutput);
+            showNotes();
             break;
 
         case TestOutcome::Fail:
@@ -79,13 +130,13 @@ void TestReporter::reportPrettyResult(TestResult const& result) const
                 "  {}FAIL{}  {} {}{}{}\n", Red, Reset, relPath, Dim, "(" + durationStr + ")", Reset);
             if (!result.failureMessage.empty())
                 std::cout << std::format("        {}\n", result.failureMessage);
+            showNotes();
             break;
 
         case TestOutcome::Skip:
             std::cout << std::format("  {}SKIP{}  {}", Yellow, Reset, relPath);
-            if (result.testFile->skipReason.has_value())
-                std::cout << std::format(" {}{}{}", Dim, "(", Reset)
-                          << std::format("{}", *result.testFile->skipReason)
+            if (!result.skipReasons.empty())
+                std::cout << std::format(" {}{}{}", Dim, "(", Reset) << joinReasons(result.skipReasons)
                           << std::format("{}{}{}", Dim, ")", Reset);
             std::cout << '\n';
             break;
@@ -112,8 +163,8 @@ void TestReporter::reportTAPResult(TestResult const& result, size_t index)
 
         case TestOutcome::Skip:
             std::cout << std::format("ok {} - {} # SKIP", index, description);
-            if (result.testFile->skipReason.has_value())
-                std::cout << " " << *result.testFile->skipReason;
+            if (!result.skipReasons.empty())
+                std::cout << " " << joinReasons(result.skipReasons);
             std::cout << '\n';
             break;
     }
@@ -148,6 +199,7 @@ void TestReporter::reportPrettySummary(std::vector<TestResult> const& results,
         std::cout << std::format(", {}{} skipped{}", Yellow, skipped, Reset);
 
     std::cout << std::format(" {}{}{}\n", Dim, "(" + formatDuration(totalDuration) + ")", Reset);
+    reportSkips(results, "");
 }
 
 void TestReporter::reportTAPSummary(std::vector<TestResult> const& results,
@@ -165,6 +217,7 @@ void TestReporter::reportTAPSummary(std::vector<TestResult> const& results,
                              failed,
                              skipped,
                              formatDuration(totalDuration));
+    reportSkips(results, "# ");
 }
 
 } // namespace endo::test

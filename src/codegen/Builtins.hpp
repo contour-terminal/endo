@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include <typedtree/Tree.hpp>
@@ -23,7 +24,13 @@ enum class BuiltinHome : uint8_t
     /// BuiltinRule in Lowering*.cpp has for it. That function knows the types of the arguments, so nothing is
     /// put into a box.
     InPlace,
+    /// In Endo, in a file of src/runtime/library. The compiled file is a module like others, from which the
+    /// function is imported; see compileLibrary(). It cannot have marks.
+    Library,
 };
+
+/// What the names of the modules with the library begin with. No module of a user can have such a name.
+inline constexpr auto LibraryPrefix = std::string_view { "library/" };
 
 /// Describes a built-in.
 struct Builtin
@@ -32,7 +39,12 @@ struct Builtin
     BuiltinHome home;                           ///< Where it is implemented.
     std::string_view import;                    ///< What it is exported as there; else empty.
     std::span<typedtree::MarkKind const> marks; ///< The marks that a call carries.
+    std::string_view module;                    ///< For BuiltinHome::Library the module; else empty.
 };
+
+/// @param fileName The name of a library file, as in `Seq.endo`.
+/// @return The name of its module.
+[[nodiscard]] std::string libraryModuleOf(std::string_view fileName);
 
 /// Finds a built-in.
 /// @param name Its name in the catalogue.

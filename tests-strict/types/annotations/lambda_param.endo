@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: TypeAnnotation lambda param
+# expect: 6
+# mode: check
+
+uses console
+
+let f = fun (x: bigint) -> x + 1
+
+print (f 5)

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: HOF indirect dispatch — each with function parameter via IUCALL
+# expect: 1
+# expect: 2
+# expect: 3
+# expect:
+# mode: check
+
+uses console
+
+let show (x: i64) = println x
+
+let myeach (f: i64 -> unit) (xs: list<i64>) = each f xs
+
+myeach show [1; 2; 3]

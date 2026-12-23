@@ -113,7 +113,8 @@ TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
         if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue; // Corpus_test.cpp has these.
         auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Rules);
-        auto const expected = syntax::testing::valuesOf(program, "# expect-error:");
+        auto expected = syntax::testing::valuesOf(program, "# expect-error:");
+        expected.append_range(syntax::testing::valuesOf(program, "# expect-follow-on-error:"));
         if (expected.empty())
         {
             CHECK_THAT(text, Equals(""));

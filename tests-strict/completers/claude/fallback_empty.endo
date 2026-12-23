@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Claude completer: empty completions for unknown context
+# expect-exit: 0
+# source-file: tests-strict/completers/claude.endo
+# mode: check
+
+uses console
+
+claude_complete ["mcp"; "add"] "" |> each (println _.text)

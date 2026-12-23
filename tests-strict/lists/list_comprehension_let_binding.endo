@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List comprehension let binding
+# expect: [1; 4; 9; 16]
+# mode: check
+
+uses console
+
+let numbers: list<bigint> = [1; 2; 3; 4]
+
+let s = [for x in numbers -> x * x]
+
+print s

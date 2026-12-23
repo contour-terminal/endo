@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List map empty
+# expect: []
+# mode: check
+
+uses console
+
+print (map (_ * 2) [])

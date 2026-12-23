@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: not all sizes are > 100 (hello.txt has 42)
+# expect: false
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+print ((ls ".")? |> forall (_.size > 100B))

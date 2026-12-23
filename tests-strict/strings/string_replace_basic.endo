@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: String replace basic
+# expect: herro
+# mode: check
+
+uses console
+
+print (replace "l" "r" "hello")

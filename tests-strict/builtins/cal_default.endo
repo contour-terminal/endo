@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cal with no args prints the current month
+# expect-nonempty
+# mode: check
+
+uses console, process
+
+& cal --no-color
