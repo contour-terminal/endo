@@ -172,6 +172,7 @@ PatternPtr Parser::parseNamePattern()
     take();
     if (name == "_")
         return make<Pattern>(range, WildcardPattern {});
+    noteListName(name);
     return make<Pattern>(range, NamePattern { .name = std::move(name) });
 }
 
@@ -307,6 +308,7 @@ FieldPattern Parser::parseFieldPattern()
     take();
     if (!at(Token::Equal))
     {
+        noteListName(name);
         auto pattern = make<Pattern>(spanFrom(start), NamePattern { name });
         return { .range = spanFrom(start),
                  .name = std::move(name),

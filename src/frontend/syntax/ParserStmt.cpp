@@ -56,6 +56,13 @@ void Parser::endStatement()
 /// Reads a statement or expression, at the top level or in a block.
 Parser::Item Parser::parseItem()
 {
+    auto item = readItem();
+    checkPathInComment();
+    return item;
+}
+
+Parser::Item Parser::readItem()
+{
     static constexpr auto Rules = std::array {
         StatementRule { .word = Word::Let, .parse = &Parser::parseLetItem },
         StatementRule { .word = Word::While, .parse = &Parser::parseWhile },

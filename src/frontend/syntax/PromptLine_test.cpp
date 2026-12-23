@@ -26,7 +26,8 @@ namespace
 {
 
 constexpr auto Definitions =
-    std::string_view { "let x = 6 ; let y = 2 ; let test = 5 ; let xs = [3; 1] ; let greet name = name" };
+    std::string_view { "let x = 6 ; let y = 2 ; let test = 5 ; let xs = [3; 1] ; let greet name = name ; "
+                       "let now2 () = 1 ; let ll ...args = 1" };
 
 /// A line that has been read, with what was reported.
 struct Read
@@ -190,6 +191,26 @@ TEST_CASE("PromptLine: whether '&&' divides", "[frontend][prompt][line]")
     CHECK(readText("(x > 3 && y > 4) || false").line.parts.size() == 2);
     CHECK(readText("ls && x").line.parts.size() == 2);
     CHECK_THAT(readText("x > 3 && test -f a").messages, ContainsSubstring("& test -f a"));
+}
+
+TEST_CASE("PromptLine: a function does not divide the value of a name", "[frontend][prompt][line]")
+{
+    // Otherwise 'ok' would be 'x > 3', and nobody would see that 'now2' does not belong to it.
+    for (auto const* const text: { "let ok = x > 3 && now2",
+                                   "let ok = b || now2",
+                                   "let ok = make && now2",
+                                   "let ok = b && ll",
+                                   "let ok = b && ll 1 2",
+                                   "let ok =\n    b && now2",
+                                   "ok <- x > 3 && now2" })
+    {
+        CAPTURE(text);
+        CHECK(shape(text) == "; statement " + outcome(text) + "\n");
+    }
+    CHECK(readText("make && let ok = b && now2").line.parts.size() == 2);
+    CHECK(readText("make && ok <- b && now2").line.parts.size() == 2);
+    CHECK(readText("x > 3 && now2").line.parts.size() == 2);
+    CHECK(readText("let ok = b && echo a").line.parts.size() == 2);
 }
 
 TEST_CASE("PromptLine: truth words and fallbacks in front of '&&'", "[frontend][prompt][line]")

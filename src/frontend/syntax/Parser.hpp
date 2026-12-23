@@ -170,6 +170,7 @@ class Parser
         Never,          ///< None: in files, and wherever names can stand that the line does not know, such as
                         ///< parameters.
         BeforeCommands, ///< Those with a command behind them.
+        BeforeParts,    ///< Also those with a function of the user that is called without `()`.
         Always,         ///< All, since a command stands in front of them.
     };
 
@@ -506,6 +507,7 @@ class Parser
 
     void endStatement();
     [[nodiscard]] Item parseItem();
+    [[nodiscard]] Item readItem();
     [[nodiscard]] Item itemOf(ExprPtr expr);
     [[nodiscard]] Item itemOf(StmtPtr stmt);
     [[nodiscard]] bool hasNextStatement(BlockStyle style);
@@ -631,6 +633,7 @@ class Parser
     [[nodiscard]] CommandExpr readBareCommand();
     [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
     [[nodiscard]] ExprPtr makeText(CommandArgument argument);
+    [[nodiscard]] ExprPtr makeName(CommandArgument argument);
     [[nodiscard]] ExprPtr parseBehindValue(SourceRange const& start, ExprPtr value);
     [[nodiscard]] std::string startingText(SourceRange const& place) const;
     [[nodiscard]] bool dividesLine();
@@ -638,6 +641,8 @@ class Parser
     void continueLine();
     void noteNameChange(CommandArgument const& program);
     void checkCommandAsValue(Opening const& opening, SourceRange const& name);
+    void noteListName(std::string_view name);
+    void checkListFunction(Binding const& binding);
 
     // }}}
     // {{{ Words of the prompt (PromptWords.cpp)
@@ -764,6 +769,7 @@ class Parser
     WordScope const* _scope;                   ///< At the prompt, the names in scope.
     Division _valueDivision = Division::Never; ///< Which `&&` and `||` end the current part if it is a value.
     NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
+    uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
     bool _failed = false;                      ///< Whether the current statement has an error.

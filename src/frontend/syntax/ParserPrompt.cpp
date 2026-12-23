@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
@@ -58,13 +59,18 @@ namespace
     /// What the text behind a `&&` or `||` starts with if that divides the line.
     constexpr auto DividingKinds = std::to_array<StartKind>({ StartKind::Command,
                                                               StartKind::StructuredList,
-                                                              StartKind::UnitCall,
-                                                              StartKind::VariadicCall,
                                                               StartKind::Variables,
                                                               StartKind::Export,
                                                               StartKind::Exit,
                                                               StartKind::Truth,
                                                               StartKind::Ambiguous });
+
+    /// The same for functions of the user that are called like commands. They do not divide the value of a
+    /// definition or assignment: `let ok = x > 3 && check` would define `ok` without `check`.
+    constexpr auto DividingCalls = std::to_array<StartKind>({ StartKind::UnitCall, StartKind::VariadicCall });
+
+    /// The characters that the function `ls` does not take as they are.
+    constexpr auto PatternCharacters = std::string_view { "*?[]\\" };
 
     /// The commands that can change which names are in scope.
     constexpr auto NameChangers = std::to_array<std::string_view>({ "cd", "source", ".", "dirconfig" });
@@ -93,8 +99,88 @@ namespace
                && std::ranges::all_of(argument.parts, isPlain);
     }
 
+    /// @return Whether an operand of `ls` is a text that the function takes as the name of one folder.
+    [[nodiscard]] bool isPlainName(Expr const& operand)
+    {
+        auto const* const text = std::get_if<StringLit>(&operand.node);
+        return text != nullptr && text->value.find_first_of(PatternCharacters) == std::string::npos;
+    }
+
+    /// `ls` or `ps` without an argument, where the value of a definition is expected.
+    struct ListFunction
+    {
+        Expr const* expr = nullptr;       ///< The name.
+        ListCommand const* row = nullptr; ///< The function; null if the value is something else.
+        bool isResult {};                 ///< Whether it is what a function gives.
+    };
+
+    /// @param value The value of a definition, or the body of a function.
+    /// @return The first `ls` or `ps` that it can end with.
+    [[nodiscard]] ListFunction listFunctionAtEnd(Expr const& value)
+    {
+        auto isResult = false;
+        auto pending = std::vector<Expr const*> { &value };
+        auto const addArms = [&](std::vector<Arm> const& arms) {
+            for (auto const& arm: arms)
+                pending.push_back(arm.body.get());
+        };
+        while (!pending.empty())
+        {
+            auto const* const expr = pending.back();
+            pending.pop_back();
+            if (expr == nullptr)
+                continue;
+            auto const& node = expr->node;
+            if (auto const* const name = std::get_if<Name>(&node))
+            {
+                if (auto const* const row =
+                        findRow(ListCommands, std::string_view { name->name }, &ListCommand::name))
+                    return { .expr = expr, .row = row, .isResult = isResult };
+            }
+            else if (auto const* const paren = std::get_if<Paren>(&node))
+            {
+                pending.push_back(paren->inner.get());
+            }
+            else if (auto const* const lambda = std::get_if<Lambda>(&node))
+            {
+                isResult = true;
+                pending.push_back(lambda->body.get());
+            }
+            else if (auto const* const letIn = std::get_if<LetIn>(&node))
+            {
+                pending.push_back(letIn->body.get());
+            }
+            else if (auto const* const block = std::get_if<Block>(&node))
+            {
+                if (!block->statements.empty())
+                    if (auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node))
+                        pending.push_back(last->expr.get());
+            }
+            else if (auto const* const choice = std::get_if<If>(&node))
+            {
+                pending.push_back(choice->otherwise.get());
+                for (auto const& branch: choice->branches)
+                    pending.push_back(branch.body.get());
+            }
+            else if (auto const* const match = std::get_if<Match>(&node))
+            {
+                addArms(match->arms);
+            }
+            else if (auto const* const attempt = std::get_if<TryWith>(&node))
+            {
+                pending.push_back(attempt->body.get());
+                addArms(attempt->arms);
+            }
+            else if (auto const* const guarded = std::get_if<TryFinally>(&node))
+            {
+                pending.push_back(guarded->body.get());
+            }
+        }
+        return {};
+    }
+
     /// @param command `ls`, `ls folder` or `ps`.
-    /// @return How to write the call of the function as a value.
+    /// @return How to write the call of the function, in parentheses.
     [[nodiscard]] std::string listCallText(std::string_view command)
     {
         auto const word = wordOf(command);
@@ -109,7 +195,10 @@ namespace
             folder = "\".\"";
         else if (!startsWithString(operand) && !operand.starts_with('('))
             folder = quotedText(operand);
-        return std::format("({} {})?", word, shownCode(folder));
+        else if (startsWithString(operand)
+                 && operand.find_first_of(PatternCharacters) != std::string_view::npos)
+            folder = std::format("(Command.quote {})", operand);
+        return std::format("({} {})", word, shownCode(folder));
     }
 
     [[nodiscard]] bool isAssignment(Expr const& expr) noexcept
@@ -130,9 +219,7 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
         { .kind = StartKind::StructuredList,
           .parse = &Parser::parseStructuredList,
           .division = Division::Always },
-        { .kind = StartKind::UnitCall,
-          .parse = &Parser::parseUnitCall,
-          .division = Division::BeforeCommands },
+        { .kind = StartKind::UnitCall, .parse = &Parser::parseUnitCall, .division = Division::BeforeParts },
         { .kind = StartKind::Truth,
           .parse = &Parser::parseBareValue,
           .role = PartRole::Truth,
@@ -141,8 +228,11 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
         { .kind = StartKind::Variables, .parse = nullptr },
         { .kind = StartKind::Export, .parse = nullptr },
         { .kind = StartKind::Exit, .parse = nullptr },
+        { .kind = StartKind::Assignment,
+          .parse = &Parser::parseBareValue,
+          .division = Division::BeforeCommands },
         // Everything else is an expression.
-        { .kind = StartKind::Value, .parse = &Parser::parseBareValue, .division = Division::BeforeCommands },
+        { .kind = StartKind::Value, .parse = &Parser::parseBareValue, .division = Division::BeforeParts },
     });
     auto const* const rule = findRow(Rules, kind, &PartRule::kind);
     return rule != nullptr ? *rule : Rules.back();
@@ -195,14 +285,14 @@ LinePart Parser::parsePart(Joiner joiner)
     auto const& rule = partRuleOf(start.kind);
     _nodeCount = 0;
     _nameChange = NameChange::None;
+    _listNames = 0;
     // Behind another part, `&&` and `||` go from left to right: `make && test () || undo ()` has three parts.
-    _valueDivision = joiner == Joiner::Always ? Division::BeforeCommands : Division::Always;
-    auto const isValue = rule.kind != StartKind::Construct && rule.division == Division::BeforeCommands;
+    _valueDivision = joiner == Joiner::Always ? Division::BeforeParts : Division::Always;
     _layout = { .column = rule.column == 0 ? first.layoutColumn : rule.column,
                 .blockColumn = 1,
                 .anchor = first.serial,
                 .semicolon = Semicolon::EndsStatement,
-                .division = isValue ? _valueDivision : rule.division };
+                .division = rule.division == Division::BeforeParts ? _valueDivision : rule.division };
 
     if (at(Token::EndOfInput) || std::ranges::contains(Continuations, first.kind))
         failExpected("a command");
@@ -228,13 +318,15 @@ LinePart Parser::parsePart(Joiner joiner)
 /// and it must not disappear without a message.
 void Parser::checkPathInComment()
 {
+    if (_dialect == Dialect::File || _failed)
+        return;
     constexpr auto Slashes = std::string_view { "//" };
     auto place = _cursor.previousRange();
     place.line = place.endLine;
     place.column = place.endColumn;
     auto const rest = _cursor.restOfLine(place);
     auto const comment = withoutBlanks(rest);
-    if (_failed || !comment.starts_with(Slashes) || startsLineComment(comment))
+    if (!comment.starts_with(Slashes) || startsLineComment(comment))
         return;
     place.column += static_cast<uint32_t>(rest.size() - comment.size());
     place.endColumn = place.column + static_cast<uint32_t>(Slashes.size());
@@ -322,7 +414,7 @@ Parser::Item Parser::parseStructuredList()
     auto function = make<Expr>(stage->program.range, BuiltinName { .name = std::string { list.name } });
     auto arguments = std::vector<ExprPtr> {};
     if (!stage->arguments.empty())
-        arguments.push_back(makeText(std::move(stage->arguments.front())));
+        arguments.push_back(makeName(std::move(stage->arguments.front())));
     else if (list.takesFolder)
         arguments.push_back(make<Expr>(range, StringLit { .value = "." }));
     else
@@ -366,6 +458,20 @@ ExprPtr Parser::makeText(CommandArgument argument)
         return std::move(parts.front());
     auto const extraLevels = parts.size();
     return make<Expr>(argument.range, Interpolation { .parts = std::move(parts) }, extraLevels);
+}
+
+/// Makes the operand of `ls` of an argument that is one text. The function reads some characters as a
+/// pattern, but here they belong to the name: a word with a pattern does not come here.
+ExprPtr Parser::makeName(CommandArgument argument)
+{
+    auto const range = argument.range;
+    auto text = makeText(std::move(argument));
+    if (isPlainName(*text))
+        return text;
+    auto function = make<Expr>(range, BuiltinName { .name = "Command.quote" });
+    auto arguments = std::vector<ExprPtr> {};
+    arguments.push_back(std::move(text));
+    return make<Expr>(range, Call { .callee = std::move(function), .arguments = std::move(arguments) });
 }
 
 /// Reads the operators behind a value that the start of a part stands for.
@@ -415,8 +521,11 @@ bool Parser::dividesLine()
     if (_cursor.hasPathBehind())
         return true;
     auto const& next = _cursor.next();
-    return next.kind != Token::EndOfInput
-           && std::ranges::contains(DividingKinds, classifyStart(startingText(next.range), *_scope).kind);
+    if (next.kind == Token::EndOfInput)
+        return false;
+    auto const kind = classifyStart(startingText(next.range), *_scope).kind;
+    return std::ranges::contains(DividingKinds, kind)
+           || (_layout.division == Division::BeforeParts && std::ranges::contains(DividingCalls, kind));
 }
 
 /// @return Whether the current token ends a command, so that the line goes on with another part.
@@ -469,21 +578,57 @@ void Parser::checkCommandAsValue(Opening const& opening, SourceRange const& name
     auto const argument = withoutBlanks(command.substr(wordOf(command).size()));
     auto const isOption =
         argument.size() > 1 && argument.front() == '-' && !startsWithBlank(argument.substr(1));
+    auto const stage = stageOf(command);
+    // The `|` of a `?|` is no pipe.
+    auto const isPiped = stage.size() < command.size() && !stage.ends_with('?');
     // A name alone can be a mistake in the name of a value, and that is what the checker says.
     auto const isUnknown = longestName(text, *_scope).first.empty() && operatorBeforeBlank(argument).empty();
-    if (!isList && (argument.empty() || (!isOption && !isUnknown)))
+    if (!isList && (argument.empty() || (!isOption && !isPiped && !isUnknown)))
         return;
     auto const definition = _cursor.restOfLine(opening.range);
     auto const head = name.line == peek().range.line
                           ? shownCode(definition.substr(0, definition.size() - text.size()))
                           : std::string_view {};
-    fail(peek().range,
-         isList ? "a list as a value needs the function with its argument, in parentheses"
-                : "a command as a value needs a '&' and parentheses",
-         std::format("write {}{}{}",
-                     head,
-                     isList ? listCallText(command) : std::format("(& {})?", shownCode(command)),
-                     shownCode(part.substr(command.size()))));
+    auto const behind = shownCode(part.substr(command.size()));
+    if (!isList)
+    {
+        fail(peek().range,
+             "a command as a value needs a '&' and parentheses",
+             std::format("write {}(& {})?{}", head, shownCode(command), behind));
+        return;
+    }
+    auto const call = listCallText(command);
+    auto const canFail = findRow(ListCommands, wordOf(command), &ListCommand::name)->canFail;
+    auto hint = std::format("write {}{}{}{}", head, call, canFail ? "?" : "", behind);
+    // In a file, this would be the call, which gives a result.
+    if (canFail && behind.empty() && (startsWithString(argument) || argument.starts_with('(')))
+        hint += std::format(" for the list, or {}{} for the result", head, call);
+    fail(peek().range, "a list as a value needs the function with its argument, in parentheses", hint);
+}
+
+/// Remembers that a name hides a built-in function that gives a list.
+/// @param name A name that the current part defines.
+void Parser::noteListName(std::string_view name)
+{
+    if (findRow(ListCommands, name, &ListCommand::name) != nullptr)
+        ++_listNames;
+}
+
+/// Fails if what a definition gives can be the function `ls` or `ps` itself. Nobody means that at the prompt,
+/// where `ls` alone is a call.
+/// @param binding The definition.
+void Parser::checkListFunction(Binding const& binding)
+{
+    if (_dialect == Dialect::File || _failed || _listNames > 0)
+        return;
+    auto const found = listFunctionAtEnd(*binding.body);
+    if (found.row == nullptr || _scope->meaningOf(found.row->name).origin == WordOrigin::User)
+        return;
+    auto const isResult = found.isResult || !binding.parameters.empty();
+    fail(found.expr->range,
+         std::format("'{}' alone is the function here, not the list", found.row->name),
+         std::format("write {} for the list", isResult ? found.row->call : found.row->list));
+    _isIncomplete = false;
 }
 
 } // namespace endo::frontend::syntax

@@ -247,6 +247,8 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     auto const isName = peek().isName() && !isBoundary(peek())
                         && !std::ranges::contains(PatternOperators, _cursor.next().kind)
                         && _cursor.next().word != Word::As;
+    auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
+    auto const listNames = _listNames;
     auto binding = Binding { .range = start,
                              .target = isName ? parseNamePattern() : parsePattern(),
                              .parameters = {},
@@ -254,6 +256,9 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
                              .clauses = {},
                              .body = nullptr };
     checkSingleName(let, *binding.target);
+    // The value does not see its own name, so `let ls () = ls` means the built-in function.
+    auto const ownListNames = isInGroup ? 0 : _listNames - listNames;
+    _listNames -= ownListNames;
     {
         auto layout = _layout;
         layout.terminator = Terminator::Clause;
@@ -272,7 +277,6 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
         // The scope of a line does not know parameters and the names of a group, so `b` in
         // `let f a b = a && b` would be a program.
         auto layout = _layout;
-        auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
         if (!binding.parameters.empty() || isInGroup)
             layout.division = Division::Never;
         auto const scope = LayoutScope { *this, layout };
@@ -280,6 +284,8 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
         binding.body = parseBody("=", opening, BodyRole::Value);
     }
     checkCommandInLet(*binding.body);
+    checkListFunction(binding);
+    _listNames += ownListNames;
     auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
                                 && peek().layoutColumn > _layout.column
                                 && findClauseRule(peek(), ClauseOwner::Function) != nullptr;
