@@ -277,3 +277,18 @@ TEST_CASE("Lowering: other modules")
     CHECK(treeOf("type P = { x: i64 }\nlet f (p: P) = p.x", "Own.endo", endo::typedtree::FileKind::Module)
               .contains(R"((record "Own" "P" 0)"));
 }
+
+TEST_CASE("Lowering: arithmetic of sizes and times")
+{
+    checkSamples({
+        { .source = "let f (a: Size) (b: Size) = a + b",
+          .parts = { R"x((record ("bytes") (arith add (marks (0 overflow)) (field "bytes" (local 0)) (field "bytes" (local 1)))))x" } },
+        { .source = "let f (a: TimeSpan) (b: TimeSpan) = a - b",
+          .parts = { R"x((record ("milliseconds") (arith sub (marks (0 overflow)) (field "milliseconds" (local 0)))x" } },
+        { .source = "let f (n: i64) (a: Size) = n * a",
+          .parts = { R"x((arith mul (marks (0 overflow)) (local 0) (field "bytes" (local 1))))x" } },
+        { .source = "let f (a: Size) (n: i64) = a / n",
+          .parts = { R"x((arith div (marks (0 overflow) (1 divisionByZero)) (field "bytes" (local 0)) (local 1)))x" } },
+        { .source = "println (5MB + 1KB)", .parts = { R"x((record ("bytes") (arith add )x" } },
+    });
+}

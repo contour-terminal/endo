@@ -5,6 +5,7 @@
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Quantities.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Operators.
@@ -78,7 +79,26 @@ ExprId Lowerer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node,
     if (isText(type))
         return callBuiltin("concat", {}, { left, right }, type, expr.range, position);
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
-    return add(typedtree::ArithExpr { std::get<ArithOp>(info->node) }, type, expr.range, { left, right });
+    auto const op = std::get<ArithOp>(info->node);
+    auto const* const quantity = typeAs<typedtree::NamedType>(type);
+    if (quantity == nullptr)
+        return add(typedtree::ArithExpr { op }, type, expr.range, { left, right });
+
+    // A size or time is a record with one number, and the arithmetic is that of the numbers. Its name is
+    // read first, since the table of types can grow after that.
+    auto const field =
+        std::string { syntax::findRow(QuantityInfos, quantity->name, &QuantityInfo::type)->field };
+    auto const number = primitive(typedtree::Primitive::I64);
+    auto const numberOf = [&](ExprId operand) {
+        auto const& known = _tree.expr(operand);
+        auto const range = known.range;
+        return known.type == number ? operand
+                                    : add(typedtree::FieldExpr { field }, number, range, { operand });
+    };
+    auto const leftNumber = numberOf(left);
+    auto const rightNumber = numberOf(right);
+    auto const result = add(typedtree::ArithExpr { op }, number, expr.range, { leftNumber, rightNumber });
+    return add(typedtree::RecordExpr { { field } }, type, expr.range, { result });
 }
 
 ExprId Lowerer::comparison(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
