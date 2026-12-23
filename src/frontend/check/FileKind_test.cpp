@@ -56,3 +56,27 @@ TEST_CASE("FileKind: the name of a file tells how it is used", "[frontend][modul
         CHECK(fileKindOf(core::pathFromTrustedUtf8(sample.path)) == sample.kind);
     }
 }
+
+TEST_CASE("FileKind: a completer cannot set the properties of the shell", "[frontend][modules][properties]")
+{
+    struct Sample
+    {
+        std::string_view path;
+        PropertyAccess access;
+    };
+
+    constexpr auto Samples = std::to_array<Sample>({
+        { .path = "/home/a/.config/endo/init.endo", .access = PropertyAccess::Full },
+        { .path = "a/.local-env.endo", .access = PropertyAccess::Full },
+        { .path = "completers/ssh.endo", .access = PropertyAccess::ReadOnly },
+        { .path = "/a/completers/./ssh-copy-id.endo", .access = PropertyAccess::ReadOnly },
+        { .path = "completers/SshHosts.endo", .access = PropertyAccess::None },
+        { .path = "deploy.endo", .access = PropertyAccess::None },
+        { .path = "", .access = PropertyAccess::None },
+    });
+    for (auto const& sample: Samples)
+    {
+        INFO(sample.path);
+        CHECK(propertyAccessOf(core::pathFromTrustedUtf8(sample.path)) == sample.access);
+    }
+}

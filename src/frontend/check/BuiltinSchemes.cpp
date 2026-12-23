@@ -112,8 +112,11 @@ InferredScheme const* BuiltinSchemes::value(std::string_view name)
     if (auto const* const row = syntax::findRow(LanguageValues, name, &LanguageScheme::name))
         return &_values.emplace(name, schemeOf(*row, _unifier)).first->second;
     auto const* const function = _catalogue.findFunction(name);
-    return function == nullptr ? nullptr
-                               : &_values.emplace(name, _unifier.import(function->type)).first->second;
+    auto const* const property = _catalogue.findProperty(name);
+    if (function == nullptr && property == nullptr)
+        return nullptr;
+    auto const& type = function == nullptr ? property->type : function->type;
+    return &_values.emplace(name, _unifier.import(type)).first->second;
 }
 
 InferredScheme const* BuiltinSchemes::unionCase(std::string_view name)

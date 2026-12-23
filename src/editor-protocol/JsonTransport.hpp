@@ -23,6 +23,12 @@ enum class ErrorCode : int
     RequestCancelled = -32800,
 };
 
+/// Reads the text of a single message from the input stream, whatever it is.
+/// @param input The input stream to read from
+/// @return The text, or an error string if the header is wrong or the stream has ended. Nothing that comes
+///         behind can be read then.
+[[nodiscard]] std::expected<std::string, std::string> readMessageBody(std::istream& input);
+
 /// Reads a single JSON-RPC message from the input stream.
 ///
 /// Parses `Content-Length: N\r\n\r\n` header followed by N bytes of JSON body.
@@ -32,7 +38,8 @@ enum class ErrorCode : int
 
 /// Writes a JSON-RPC message to the output stream.
 ///
-/// Prepends `Content-Length: <len>\r\n\r\n` header and flushes.
+/// Prepends `Content-Length: <len>\r\n\r\n` header and flushes. Bytes in its texts that are no UTF-8 become
+/// U+FFFD.
 /// @param output The output stream to write to
 /// @param message The JSON message to send
 void writeMessage(std::ostream& output, nlohmann::json const& message);

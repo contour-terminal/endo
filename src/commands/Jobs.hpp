@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <commands/CommandError.hpp>
@@ -97,6 +98,15 @@ struct JobInfo
     std::optional<CommandError> error = std::nullopt;                   ///< If it has ended and failed.
 };
 
+/// How the last job in the foreground ended or stopped, if a signal did that.
+struct SignaledEnd
+{
+    std::int64_t code = 0;  ///< The code of its error.
+    int signal = 0;         ///< The signal.
+    bool isStopped = false; ///< Whether it is only stopped.
+    bool operator==(SignaledEnd const&) const = default;
+};
+
 /// The jobs of a session.
 ///
 /// A job is a process group with one process for each stage. Built-in commands run in processes of endo, see
@@ -153,6 +163,13 @@ class Jobs
     /// @return An empty text, also if jobs have failed; or how Ctrl-C ended the waiting.
     [[nodiscard]] PipelineResult waitForAll(InterruptSource const& interrupts);
 
+    /// Tells all jobs that the terminal is gone, as other shells do: SIGHUP, and stopped ones go on so that
+    /// they can end. One that ignores the signal, as with `nohup`, lives on.
+    void hangUp() const;
+
+    /// @return How the last job in the foreground ended, once; nothing if no signal did that.
+    [[nodiscard]] std::optional<SignaledEnd> takeSignaledEnd() { return std::exchange(_signaledEnd, {}); }
+
     /// `jobs`.
     /// @return All jobs by their numbers, also those that have ended and were not reported yet.
     [[nodiscard]] std::vector<JobInfo> list() const;
@@ -202,6 +219,7 @@ class Jobs
     platform::ProcessManager* _processes;    ///< Never null.
     JobTerminal* _terminal;                  ///< Null without a terminal.
     std::vector<std::unique_ptr<Job>> _jobs; ///< By their numbers.
+    std::optional<SignaledEnd> _signaledEnd; ///< See takeSignaledEnd().
     std::uint64_t _lastUse = 0;              ///< Counts which job is the current one.
 };
 

@@ -497,6 +497,7 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::BoolLit const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::UnitLit const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Name const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::BuiltinName const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::ValueParameter const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Placeholder const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, Position position);
@@ -617,6 +618,17 @@ class Lowerer
     ExprId cons(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId append(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId defaultValue(syntax::Expr const& expr, syntax::Binary const& node, Position position);
+
+    // }}}
+    // {{{ LowererPrompt.cpp: what only the prompt and its files have
+
+    /// Reads or sets a property of the shell.
+    /// @param type The type of its value.
+    /// @param value What is assigned to it; nothing to read it.
+    [[nodiscard]] ExprId property(ShellProperty const& property,
+                                  TypeId type,
+                                  std::optional<ExprId> value,
+                                  SourceRange range);
 
     // }}}
     // {{{ LowererCall.cpp: calls

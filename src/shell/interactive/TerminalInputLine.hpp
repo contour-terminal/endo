@@ -22,8 +22,10 @@
 
 namespace endo
 {
+class History;
+class LineLanguage;
 class ShellIntegration;
-}
+} // namespace endo
 
 namespace endo::interactive
 {
@@ -37,6 +39,8 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
     /// What it works with; all of it must outlive this object.
     struct Parts
     {
+        LineLanguage& language;                                   ///< Knows the language of the lines.
+        History const& history;                                   ///< The earlier lines.
         ShellIntegration const& integration;                      ///< Marks the parts of the prompt.
         core::platform::ProcessEnvironment const& environment;    ///< For the user, their home and `PATH`.
         core::platform::WorkingDirectory const& workingDirectory; ///< For the names of files.
@@ -51,6 +55,12 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
     TerminalInputLine& operator=(TerminalInputLine const&) = delete;
     TerminalInputLine& operator=(TerminalInputLine&&) = delete;
     ~TerminalInputLine() override;
+
+    /// @return Whether the terminal could be prepared. If not, nobody can type anything.
+    [[nodiscard]] bool isReady() const { return _prompt.ready(); }
+
+    /// @return Whether the terminal is dark or light, as far as it says so.
+    [[nodiscard]] core::tui::ColorScheme colorScheme() { return _prompt.terminal().colorScheme(); }
 
     void takeTerminal() override;
     void giveTerminal() override;
@@ -73,9 +83,11 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
         ~Signals();
     };
 
-    // What ends is collected by commands::Jobs. The signal only wakes read().
+    // What ends is collected by commands::Jobs.
     void onSigchld() override {}
 
+    /// Stops the shell, but only at the prompt. While a line runs, the key was meant for that; and built-in
+    /// commands, which run in the shell itself, cannot be stopped.
     void onSigtstp() override;
 
     // Whoever continues the shell does so inside of onSigtstp().

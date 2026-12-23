@@ -3,6 +3,7 @@
 # The built-in types, and the built-in functions that the runtime implements. There are these lines:
 #
 #   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
+#   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   type Name = …                              any type declaration of the language
 #
@@ -65,6 +66,33 @@ type Completion = { text: str; description: str; detail: str }
 
 /// An open file.
 type FileHandle closed by File.close
+
+# The types of the properties of the shell, see src/frontend/catalogue/ShellProperties.hpp. The cases hold
+# nothing, and a program always writes them with the type in front: `Prompt.Layout.TwoLine`. The shell gets the
+# number of the case, so their order is a part of the agreement with it. A new case goes to the end.
+
+/// The look of the prompt as a whole.
+type Prompt.Preset =
+    | MinimalArrow
+    | LambdaClean
+    | OpencodeBar
+    | Powerline
+    | Transient
+    | Dashboard
+    | BoxedModule
+    | GradientGlow
+    | ContextAdaptive
+    | EndoSignature
+
+/// How the parts of the prompt are arranged: all on one line, the input on a line of its own, in a frame, or
+/// as segments with arrows between them.
+type Prompt.Layout = | SingleLine | TwoLine | Boxed | Powerline
+
+/// What stands between the parts of the prompt; with `Hidden` nothing.
+type Prompt.Separator = | Hidden | Bar | Powerline | Rounded | Boxed
+
+/// What remains of the prompt once a command runs: all of it, its indicator, or an arrow.
+type Prompt.Transient = | Off | Minimal | Arrow
 
 # --- Output ---
 
@@ -500,3 +528,30 @@ val Completion.detailed : str -> str -> str -> Completion
 
 /// The text of a suggestion.
 val Completion.text : Completion -> str
+
+# --- The shell, for its session files ---
+
+/// Binds a key to an action of the input line, such as `"ctrl+t"` to `"transpose"`: key, action.
+val Shell.bind : str -> str -> result<unit, Error> uses state
+
+/// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
+/// variables of the environment: script, arguments.
+val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read
+
+/// Tells the terminal a variable: name, value.
+val Shell.setUserVariable : str -> str -> result<unit, Error> uses console
+
+# --- Properties of the shell ---
+
+# What an assignment to a property such as `Prompt.layout`, and the use of one, turn into. The text is the name
+# of the property. The type of the value is the one that ShellProperties.hpp states for it. Only the lowering
+# makes these calls, so the runtime need not check the types.
+
+/// The value of a property: name.
+val private Prompt.get : str -> 'a uses state
+
+/// Sets the value of a property: name, value.
+val private Prompt.set : str -> 'a -> unit uses state
+
+/// Sets the function that the shell calls for a property: name, function.
+val private Prompt.setFunction : str -> (unit -> str) -> unit uses state

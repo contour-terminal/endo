@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegration.hpp>
+#include <shell/engine/ProcessHost.hpp>
 #include <shell/interactive/InterruptKey.hpp>
+#include <shell/interactive/ShellVariables.hpp>
 #include <shell/interactive/TerminalInputLine.hpp>
-#include <shell/ui/PromptPresets.hpp>
 
 #include <core/platform/PathUtils.hpp>
 #include <core/platform/SystemInfo.hpp>
 #include <core/platform/UserPaths.hpp>
 #include <core/tui/Theme.hpp>
 
+#include <chrono>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -29,8 +31,10 @@ TerminalInputLine::Signals::~Signals()
     SignalHandler::restore();
 }
 
-TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _signals { *this }
+TerminalInputLine::TerminalInputLine(Parts const& parts):
+    _parts { parts }, _signals { *this }, _prompt { parts.language }
 {
+    _prompt.setHistory(&_parts.history);
     _prompt.setEnvironmentProvider(&_parts.environment);
     _prompt.setWorkingDirectory(&_parts.workingDirectory);
     _prompt.setFileSystem(&_parts.files);
@@ -42,6 +46,10 @@ TerminalInputLine::TerminalInputLine(Parts const& parts): _parts { parts }, _sig
         return found != _look.texts.end() ? std::optional { found->second } : std::nullopt;
     });
     _prompt.setOnIdle([] { SignalHandler::processPendingSignals(); });
+    // Nothing wakes the prompt for SIGHUP, nor at the right moment for the end of a job: SIGCHLD comes before
+    // commands::Jobs has noted it, and not at all on macOS and Windows.
+    _prompt.setLongestWait(std::chrono::seconds { 1 });
+    _prompt.setHangUpQuestion(&engine::hasHungUp);
     _prompt.setNewsSource(
         [this] { return _listener != nullptr ? _listener->takeNews() : std::vector<std::string> {}; });
     _prompt.terminal().onColorSchemeChanged(
@@ -63,6 +71,9 @@ TerminalInputLine::~TerminalInputLine() = default;
 
 void TerminalInputLine::takeTerminal()
 {
+    // Those from before are not meant for the prompt, see onSigtstp().
+    SignalHandler::processSignalFd();
+    SignalHandler::processPendingSignals();
     _prompt.resume();
     _hasTerminal = true;
 }
@@ -97,6 +108,9 @@ void TerminalInputLine::draw(PromptLook const& look)
 {
     SignalHandler::processPendingSignals();
     _look = look;
+    if (look.config)
+        _prompt.setPromptConfig(*look.config);
+    _prompt.keyBindings() = look.bindings;
     auto context = PromptContext {};
     // The case of the path as it is on the disk, also for the home, since the two are compared.
     context.cwd = core::platform::canonicalCasePath(look.directory);
@@ -108,10 +122,14 @@ void TerminalInputLine::draw(PromptLook const& look)
     context.isSSH = _parts.environment.get("SSH_CONNECTION").has_value();
     context.hostname = core::platform::cachedHostName();
     context.username = core::platform::userName(_parts.environment).value_or("");
+    context.shellLevel = shellLevelOf(_parts.environment);
+    context.hyperlinks = look.hyperlinks;
     context.theme = &core::tui::currentTheme();
     context.cellPixelWidth = _prompt.terminal().cellPixelWidth();
     context.cellPixelHeight = _prompt.terminal().cellPixelHeight();
     _prompt.setPromptContext(std::move(context));
+    // The last line can have defined names.
+    _prompt.languageChanged();
     _prompt.display();
 }
 
@@ -122,8 +140,7 @@ Input TerminalInputLine::read(InputListener& listener)
     _listener = nullptr;
     if (_prompt.terminalGone())
         return TerminalIsGone {};
-    // Also if the terminal could not be prepared: nobody could ever type anything.
-    if (!_prompt.ready())
+    if (!isReady())
         return EndOfInput {};
     if (_prompt.lastAction() == PromptComponent::Action::Submit)
         return EnteredLine { std::move(text) };
@@ -137,15 +154,12 @@ void TerminalInputLine::remember(std::string const& line)
 
 void TerminalInputLine::onSigtstp()
 {
-    auto const hadTerminal = _hasTerminal;
-    if (hadTerminal)
-        giveTerminal();
+    if (!_hasTerminal)
+        return;
+    giveTerminal();
     SignalHandler::suspendSelf();
-    if (hadTerminal)
-    {
-        takeTerminal();
-        _prompt.display();
-    }
+    takeTerminal();
+    _prompt.display();
 }
 
 void TerminalInputLine::setColorScheme(core::tui::ColorScheme scheme)
@@ -154,15 +168,8 @@ void TerminalInputLine::setColorScheme(core::tui::ColorScheme scheme)
     themes.setCurrent(scheme == core::tui::ColorScheme::Light ? core::tui::lightTheme()
                                                               : core::tui::darkTheme());
     _prompt.setTheme(themes.current());
-    // Only the colors that the preset chooses change, not those of the user.
-    if (auto const& before = _prompt.promptConfig(); !before.name.empty())
-    {
-        auto config = promptPreset(before.name, scheme);
-        config.colorOverrides = before.colorOverrides;
-        _prompt.setPromptConfig(std::move(config));
-    }
     if (_listener != nullptr)
-        _listener->colorSchemeChanged(scheme);
+        _prompt.setPromptConfig(_listener->colorSchemeChanged(scheme));
 }
 
 } // namespace endo::interactive

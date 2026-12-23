@@ -418,6 +418,26 @@ TEST_CASE("commands.Jobs.lookRightAfterKill")
     }
 }
 
+TEST_CASE("commands.Jobs.signals")
+{
+    auto terminal = Terminal {};
+    terminal.type("P ready-wait 9000\n");
+    terminal.expect("\nready");
+    terminal.type(CtrlZ);
+    terminal.expect("$ ");
+    terminal.run("signal", std::format("148 by {}, stopped", SIGTSTP));
+    terminal.run("signal", "none");
+
+    // Both end: the one that is stopped, and the one in the background.
+    terminal.type("P wait 9000 &\n");
+    terminal.expect("$ ");
+    terminal.run("hangup", "ok");
+    terminal.run("wait 1", "129: ");
+    terminal.run("wait 2", "129: ");
+    terminal.run("P exit 3", "3: ");
+    terminal.run("signal", "none");
+}
+
 TEST_CASE("commands.Jobs.none")
 {
     auto terminal = Terminal {};

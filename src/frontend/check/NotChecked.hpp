@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,13 @@
 namespace endo::frontend
 {
 
+/// What is missing at a place.
+enum class NotCheckedKind : uint8_t
+{
+    Unverified,   ///< Nothing checks what is written there. The file can have a tree all the same.
+    NotSupported, ///< It has no form in the tree yet, so the file has no tree.
+};
+
 /// A place that the front end reads but does not check yet.
 struct NotChecked
 {
@@ -18,6 +26,7 @@ struct NotChecked
     /// What stands there: the word of a clause, as `requires` or `uses`, or `where`, `assert`, `assume`,
     /// `command`, `module top level`, or a text that starts with NotLoweredPrefix.
     std::string what;
+    NotCheckedKind kind {}; ///< What is missing.
 
     bool operator==(NotChecked const&) const = default;
 };

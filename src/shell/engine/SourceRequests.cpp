@@ -11,6 +11,9 @@ namespace endo::engine
 
 std::expected<std::string, commands::CommandError> SourceRequests::add(std::string_view file)
 {
+    if (_refusal)
+        return std::unexpected { commands::CommandError { .code = EXIT_FAILURE,
+                                                          .message = std::format("source: {}", *_refusal) } };
     auto const failed = [&](std::string const& reason) {
         return commands::CommandError { .code = EXIT_FAILURE,
                                         .message =

@@ -54,14 +54,17 @@ void Parser::parseNativeItem(NativesFile& file)
     else if (_cursor.ahead(2).text == ClosedWord)
         file.closedTypes.push_back(parseClosedType());
     else
-        file.types.push_back(parseTypeDecl().stmt);
+        file.types.push_back(parseNativeType());
 }
 
-/// `val name<'a: limit> : type marks kind, kind`
+/// `val private name<'a: limit> : type marks kind, kind`
 NativeValue Parser::parseNativeValue()
 {
     auto const opening = Opening { .text = ValWord, .range = peek().range };
     take();
+    auto const isPrivate = peek().word == Word::Private && !isBoundary(peek());
+    if (isPrivate)
+        take();
     auto name = parseMemberName("the name of the function");
     auto parameters =
         at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
@@ -79,7 +82,8 @@ NativeValue Parser::parseNativeValue()
              .name = std::move(name),
              .parameters = std::move(parameters),
              .type = std::move(type),
-             .marks = std::move(marks) };
+             .marks = std::move(marks),
+             .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
 }
 
 /// `type Name closed by function`
@@ -94,6 +98,14 @@ ClosedType Parser::parseClosedType()
     take();
     auto closedBy = parseMemberName("the function that closes it");
     return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// `type Module.Name = …`; in other files a type has no module in its name.
+StmtPtr Parser::parseNativeType()
+{
+    auto const opening = Opening { .text = "type", .range = peek().range };
+    take();
+    return parseTypeDecl(opening, parseMemberName("the name of the type")).stmt;
 }
 
 /// A name with the modules in front of it.

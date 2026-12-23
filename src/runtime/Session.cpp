@@ -1006,6 +1006,12 @@ void Session::setLastExitCode(int code) noexcept
     _state->hostSide->lastExitCode = code;
 }
 
+void Session::setTerminal(commands::TerminalProperties terminal) noexcept
+{
+    if (auto& services = _state->hostSide->commands)
+        services->terminal = std::move(terminal);
+}
+
 bool Session::isLoaded(std::string_view name) const
 {
     return _state->named.contains(name);

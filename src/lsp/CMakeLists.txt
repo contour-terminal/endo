@@ -74,8 +74,32 @@ target_include_directories(endo-lsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 enable_sanitizers(endo-lsp)
 enable_clang_tidy(endo-lsp)
 
+# The language server for the strict language, which takes the place of the one above with
+# ENDO_ISOLINE_SHELL. It is always built, so that its tests run in every configuration.
+add_library(endo-lsp-strict STATIC
+    FileUri.hpp
+    FileUri.cpp
+    LspTypes.hpp
+    StrictLspServer.hpp
+    StrictLspServer.cpp
+)
+target_link_libraries(endo-lsp-strict PUBLIC endo-ide core::platform nlohmann_json::nlohmann_json
+                                      PRIVATE endo-editor-protocol core::base)
+target_include_directories(endo-lsp-strict PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+enable_sanitizers(endo-lsp-strict)
+enable_clang_tidy(endo-lsp-strict)
+
 # Tests
 if(ENDO_TESTING)
+    add_executable(test-endo-lsp-strict
+        test_main.cpp
+        StrictLspServer_test.cpp
+    )
+    target_link_libraries(test-endo-lsp-strict endo-lsp-strict endo-editor-protocol core::testing Catch2::Catch2)
+    add_test(NAME test-endo-lsp-strict COMMAND test-endo-lsp-strict)
+    enable_sanitizers(test-endo-lsp-strict)
+    enable_clang_tidy(test-endo-lsp-strict)
+
     add_executable(test-endo-lsp
         test_main.cpp
         LspServer_test.cpp

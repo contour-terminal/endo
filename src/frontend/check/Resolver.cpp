@@ -92,11 +92,15 @@ namespace
     {
       public:
         /// @param result Receives the targets and bindings; its file must be there.
+        /// @param catalogue The built-in functions and types.
+        /// @param access What the file can do with the properties of the shell.
         /// @param builtins The built-in names.
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
         Resolver(ResolvedFile& result,
+                 Catalogue const& catalogue,
+                 PropertyAccess access,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
@@ -105,7 +109,7 @@ namespace
             _lookup { builtins, names, _laterLocals },
             _errors { errors },
             _diagnostics { diagnostics },
-            _reporter { _lookup, _locals, errors }
+            _reporter { _lookup, _locals, catalogue, access, errors }
         {
         }
 
@@ -582,6 +586,9 @@ namespace
                 }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
+                if (_reporter.reportShellProperty(
+                        node.range, *found.entry, isAssigned ? IsAssigned::Yes : IsAssigned::No))
+                    return;
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
                 {
                     _result.targets.emplace(node.id, *target);
@@ -676,6 +683,9 @@ namespace
                 _reporter.reportTypeAsValue(argument.range, parts, *found.entry, IsCalled::No);
                 return;
             }
+            if (found.result == LookupResult::Found
+                && _reporter.reportShellProperty(argument.range, *found.entry, IsAssigned::No))
+                return;
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
             if (target)
@@ -715,6 +725,12 @@ namespace
         void visit(syntax::Expr const& expr, syntax::Name const& /*name*/)
         {
             referValue(std::array { &expr }, Access::Read);
+        }
+
+        /// No definition can hide it.
+        void visit(syntax::Expr const& expr, syntax::BuiltinName const& name)
+        {
+            _result.targets.emplace(expr.id, BuiltinRef { name.name });
         }
 
         void visit(syntax::Expr const& expr, syntax::Field const& /*field*/)
@@ -773,13 +789,40 @@ namespace
                 return;
             }
             auto const isAssigned = binary.op == syntax::BinaryOp::Assign;
+            if (isAssigned && isWithoutEffect(*binary.left))
+            {
+                _result.withoutEffect.insert(expr.id);
+                return;
+            }
             if (isAssigned && std::holds_alternative<syntax::Name>(binary.left->node))
-                referValue(std::array<syntax::Expr const*, 1> { binary.left.get() }, Access::Assign);
+                assignName(*binary.left, *binary.right);
             else if (isAssigned && std::holds_alternative<syntax::Field>(binary.left->node))
                 walkField(*binary.left, Access::Assign);
             else
                 walk(binary.left);
             walk(binary.right);
+        }
+
+        /// @param target What stands in front of a `<-`.
+        /// @return Whether the assignment does nothing, which is reported.
+        [[nodiscard]] bool isWithoutEffect(syntax::Expr const& target)
+        {
+            auto const* const name = std::get_if<syntax::Name>(&target.node);
+            if (name == nullptr || !isUnknown(name->name) || !_reporter.isAgentSetting(name->name))
+                return false;
+            _diagnostics.warning(
+                target.range, std::format("'{}' has no effect", name->name), std::string { NoAgent });
+            return true;
+        }
+
+        /// Visits the name in front of a `<-`.
+        void assignName(syntax::Expr const& expr, syntax::Expr const& value)
+        {
+            auto const& name = std::get<syntax::Name>(expr.node).name;
+            // With the value, the hint can show the whole new line.
+            if (isUnknown(name) && _reporter.reportFormerProperty(expr.range, name, &value))
+                return;
+            referValue(std::array { &expr }, Access::Assign);
         }
 
         /// @return The program, if something read as a subtraction is a command such as `ls -l -a` or
@@ -806,7 +849,7 @@ namespace
             if (name == nullptr || _locals.find(name->name) != nullptr)
                 return std::nullopt;
             auto const found = _lookup.find(std::array { std::string_view { name->name } }, ValueKinds);
-            auto const isBuiltin = found.result == LookupResult::Found
+            auto const isBuiltin = found.result == LookupResult::Found && found.entry->target
                                    && std::holds_alternative<BuiltinRef>(*found.entry->target)
                                    && findBuiltinCommand(name->name) != nullptr;
             auto const isProgram =
@@ -932,7 +975,16 @@ namespace
             _locals.leave();
         }
 
-        // A misplaced statement is one error. What it defines counts as known, everywhere in the file.
+        // A misplaced statement, or one that could not be read, is one error. What it defines counts as
+        // known, everywhere in the file.
+
+        void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& lost)
+        {
+            for (auto const& name: lost.names)
+                _errors.forgive(name);
+            // What stands behind it in the function can be the rest of something that was not read.
+            _errors.mute();
+        }
 
         void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& property)
         {
@@ -1059,12 +1111,16 @@ ResolvedFile resolve(syntax::File file,
                      typedtree::FileKind kind,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
-                     Diagnostics& diagnostics)
+                     Diagnostics& diagnostics,
+                     PropertyAccess access)
 {
     auto imports = importsOf(file, imported);
-    auto result = ResolvedFile {
-        .file = std::move(file), .kind = kind, .targets = {}, .imports = std::move(imports), .bindings = {}
-    };
+    auto result = ResolvedFile { .file = std::move(file),
+                                 .kind = kind,
+                                 .targets = {},
+                                 .withoutEffect = {},
+                                 .imports = std::move(imports),
+                                 .bindings = {} };
     auto others = Diagnostics { {} };
     reportRepeatedNames(result.file.statements, others);
 
@@ -1072,7 +1128,8 @@ ResolvedFile resolve(syntax::File file,
     auto names = NameTable {};
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
-    Resolver { result, builtins, names, errors, others }.run();
+    auto const ownAccess = kind == typedtree::FileKind::Session ? access : PropertyAccess::None;
+    Resolver { result, catalogue, ownAccess, builtins, names, errors, others }.run();
     errors.report(others, diagnostics);
     return result;
 }

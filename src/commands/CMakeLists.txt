@@ -54,6 +54,8 @@ add_library(endo-commands STATIC
     Rendering.cpp
     Rendering.hpp
     Script.cpp
+    SourceEnvironment.cpp
+    SourceEnvironment.hpp
     StopCheck.hpp
     System.cpp
     SystemText.cpp

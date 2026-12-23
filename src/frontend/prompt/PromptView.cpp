@@ -29,15 +29,4 @@ std::span<Highlight const> PromptView::highlights() const noexcept
     return _contents->highlights;
 }
 
-CompletionSpot PromptView::completionAt(uint32_t line, uint32_t column) const
-{
-    auto const cursor = SourceRange { .line = line, .column = column, .endLine = line, .endColumn = column };
-    return { .place = CompletionPlace::None,
-             .replaced = cursor,
-             .prefix = {},
-             .command = {},
-             .arguments = {},
-             .base = {} };
-}
-
 } // namespace endo::frontend

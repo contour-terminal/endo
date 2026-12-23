@@ -8,6 +8,8 @@
 ///
 /// - `jobs`, `news`, `fg [N]`, `bg [N]`, `wait [N]`: see Jobs.
 /// - `continue N`: sends SIGCONT to the job as another program would, and waits until endo has noticed.
+/// - `hangup`: see Jobs::hangUp().
+/// - `signal`: see Jobs::takeSignaledEnd().
 /// - `echo?`: whether the terminal echoes keys.
 /// - A pipeline of built-in commands and `P`, the program of the tests (also as an argument), with ` | `
 /// between them and ` &` at the
@@ -218,6 +220,17 @@ class Shell
             return describe(_jobs.list());
         if (action == "news")
             return describe(_jobs.takeNews());
+        if (action == "hangup")
+        {
+            _jobs.hangUp();
+            return "ok";
+        }
+        if (action == "signal")
+        {
+            auto const end = _jobs.takeSignaledEnd();
+            return end ? std::format("{} by {}{}", end->code, end->signal, end->isStopped ? ", stopped" : "")
+                       : "none";
+        }
         if (action == "echo?")
             return echoesKeys() ? "echo" : "no echo";
         if (action == "fg")

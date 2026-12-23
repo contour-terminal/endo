@@ -14,8 +14,9 @@ namespace endo
 
 CommandCompleter::CommandCompleter(PathCommandIndex const& pathCommands,
                                    core::platform::ProcessEnvironment const& env,
-                                   History const& history):
-    _pathCommands(pathCommands), _env(env), _history(history)
+                                   History const& history,
+                                   BuiltinNames builtinNames):
+    _pathCommands(pathCommands), _env(env), _history(history), _builtinNames(builtinNames)
 {
 }
 
@@ -24,7 +25,8 @@ std::vector<CompletionItem> CommandCompleter::complete(CompletionContext const& 
     auto const& prefix = context.prefix;
 
     // Get builtin candidates from shared engine
-    auto builtins = builtinCandidates();
+    auto const builtins =
+        _builtinNames == BuiltinNames::Shown ? builtinCandidates() : std::vector<CompletionCandidate> {};
 
     // Build PATH command candidates with resolved path as description
     auto const& pathCommands = _pathCommands.entries();

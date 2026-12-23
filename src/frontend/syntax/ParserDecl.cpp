@@ -150,7 +150,8 @@ void Parser::inspectStatementStart()
         fail(token.range, "'export' is not available in files", "write: let export NAME = value");
     if (isCommand)
         fail(token.range,
-             "commands in files start with '&'",
+             _dialect == Dialect::Prompt ? "inside of a construct, commands start with '&'"
+                                         : "commands in files start with '&'",
              "write & in front of it; to subtract, put spaces on both sides of the '-'");
     // Here also a word in the middle of a line would not be a name.
     if (isClauseWord(token) && (startsClause(token) || hasOperandBehind()))
@@ -244,6 +245,7 @@ ExprPtr Parser::parseMembers()
         endStatement();
         if (_failed)
             recoverIn(statements, statement);
+        _isQuiet = false;
         _placeholders = placeholders;
     } while (!at(Token::EndOfInput) && !isBehindModule());
     _memberColumns.pop_back();
@@ -334,12 +336,19 @@ Identifier Parser::parseIdentifier(std::string_view what)
 /// `type Name<'a> = … where condition`
 Parser::Item Parser::parseTypeDecl()
 {
-    auto const ticks = TickScope { *this, TickMeaning::TypeName };
     auto const opening = Opening { .text = "type", .range = peek().range };
     take();
-    auto declaration = TypeDecl {
-        .name = parseIdentifier("the name of the type"), .parameters = {}, .definition = {}, .condition = {}
-    };
+    return parseTypeDecl(opening, parseIdentifier("the name of the type"));
+}
+
+/// Reads what stands behind the name of a type.
+/// @param opening The word `type`.
+/// @param name The name.
+Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
+{
+    auto const ticks = TickScope { *this, TickMeaning::TypeName };
+    auto declaration =
+        TypeDecl { .name = std::move(name), .parameters = {}, .definition = {}, .condition = {} };
     if (at(Token::Less) && !isBoundary(peek()))
         declaration.parameters = parseTypeParameters();
     expect(Token::Equal, "after the name in", opening);

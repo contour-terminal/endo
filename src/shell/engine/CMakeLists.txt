@@ -1,25 +1,37 @@
 # The engine of the prompt on Isoline, a library of its own so that its tests need neither today's shell nor CoreVM.
 # Only with ENDO_ISOLINE_SHELL.
 add_library(endo-engine STATIC
+    ConfigTrust.cpp
+    ConfigTrust.hpp
     Engine.cpp
     Engine.hpp
+    PromptCommandsOfShell.cpp
+    PromptCommandsOfShell.hpp
     PromptLines.cpp
     PromptLines.hpp
+    SessionFiles.cpp
+    SessionFiles.hpp
+    SettingsOfShell.cpp
+    SettingsOfShell.hpp
     SourceRequests.cpp
     SourceRequests.hpp
 )
 target_include_directories(endo-engine PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-engine
-    PUBLIC endo-commands endo-frontend endo-typedtree
-    PRIVATE endo-codegen endo-program endo-runtime)
+    PUBLIC endo-commands endo-frontend endo-shell-common endo-typedtree
+    PRIVATE endo-codegen endo-program endo-runtime nlohmann_json::nlohmann_json)
 enable_sanitizers(endo-engine)
 enable_clang_tidy(endo-engine)
 
 if(ENDO_TESTING)
     add_executable(test-endo-engine
         ${CMAKE_SOURCE_DIR}/src/runtime/test_main.cpp
+        ConfigTrust_test.cpp
         Engine_test.cpp
+        PromptCommandsOfShell_test.cpp
         PromptLines_test.cpp
+        SessionFiles_test.cpp
+        SettingsOfShell_test.cpp
         TestSurroundings.hpp
     )
     target_link_libraries(test-endo-engine endo-engine endo-codegen endo-runtime core::testing Catch2::Catch2)

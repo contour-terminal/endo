@@ -128,9 +128,8 @@ class Engine
     /// and none of its definitions counts. Variables that it has changed or removed stay so.
     /// @param tree The tree, of kind session.
     /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
-    /// leaving
-    ///                a config has unset variables that they had set, those are set again, also if the
-    ///                modules are not given here.
+    ///                leaving a config has undone what they had set, variables and functions that complete
+    ///                arguments, that is set again, also if the modules are not given here.
     /// @param layer What its resources and variables belong to.
     /// @return How it ended; if a module did not run to its end, how that ended.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -144,6 +143,11 @@ class Engine
     /// Sets `$?` for the next trees, for what fails without the engine, such as a line with a mistake.
     /// @param code The exit code.
     void setLastExitCode(int code) noexcept;
+
+    /// Sets what commands know about the terminal from now on. For the start of each line, as the window can
+    /// have another size by then; at first it is what Surroundings::services say.
+    /// @param terminal The terminal.
+    void setTerminal(commands::TerminalProperties terminal) noexcept;
 
     /// @return `$?`.
     [[nodiscard]] int lastExitCode() const noexcept;
@@ -173,6 +177,10 @@ class Engine
     ///         is what was written as errors.
     [[nodiscard]] std::expected<std::optional<std::string>, Outcome> callProperty(
         std::string_view name, std::chrono::milliseconds limit);
+
+    /// @param property The property, such as `Prompt.indicator`.
+    /// @return Which function is set as it, to tell it from another one; null if there is none.
+    [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
 
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
     /// has added, and puts back the functions of properties and those for completion that it has replaced.

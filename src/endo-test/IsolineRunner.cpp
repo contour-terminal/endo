@@ -38,11 +38,12 @@
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/StringEscape.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProgramSearch.hpp>
 #include <platform/Streams.hpp>
-#include <program/Library.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
@@ -480,7 +481,7 @@ namespace
                                                     frontend::syntax::escapedText(rtrimNewlines(printed)),
                                                     rewriteUnderscoreTokens(expr, Name)),
                                         modules,
-                                        program::LibraryCompiler::instance());
+                                        program::EmbeddedLibrary::instance());
         if (!program)
             return std::format("expect-expr `{}` has errors:{}", expr, linesOf(program.error().diagnostics));
         auto const execution = execute(TestFile {}, Workspace {}, *std::move(program));
@@ -542,7 +543,8 @@ namespace
     }
 
     /// Finds the source of a test, and writes its auxiliary files.
-    /// @return The source, or the file that cannot be read or written.
+    /// @return The source, or what is wrong: a file that cannot be read or written, or a kind that does not
+    /// exist.
     [[nodiscard]] std::expected<Source, std::string> prepareSource(TestFile const& test,
                                                                    Workspace const& workspace)
     {
@@ -582,6 +584,15 @@ namespace
                 source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
             source.path = workspace.work / source.path.filename();
         }
+        if (test.sessionFile)
+        {
+            auto path = frontend::syntax::testing::sessionPath(*test.sessionFile, source.path);
+            if (!path)
+                return std::unexpected { std::format("there is no session-file '{}'", *test.sessionFile) };
+            // The folder of a completer is another one, but the modules stay beside the test.
+            source.searchPaths.insert(source.searchPaths.begin(), source.path.parent_path());
+            source.path = *std::move(path);
+        }
         return source;
     }
 
@@ -617,7 +628,7 @@ namespace
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), source->searchPaths };
         auto program =
-            program::compile(source->path, source->text, modules, program::LibraryCompiler::instance());
+            program::compile(source->path, source->text, modules, program::EmbeddedLibrary::instance());
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))

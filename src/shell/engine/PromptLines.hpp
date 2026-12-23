@@ -51,7 +51,7 @@ class InputTrees
     /// @return What is wrong or suspicious.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
 
-    /// @return The statements of a session file that do not run although it is Ready; none for a typed line.
+    /// @return The statements of init.endo that do not run although it is Ready; none for anything else.
     [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
 
     /// @return A session file and the modules that it needs, with their texts: what the user trusts when they
@@ -106,6 +106,24 @@ class PromptTrees
     /// @param session The name of a tree.
     /// @return The text it was made of, if it is known.
     [[nodiscard]] virtual std::optional<frontend::PromptSource> sourceOf(std::string_view session) const = 0;
+
+    /// @return A new layer for a directory config.
+    [[nodiscard]] virtual frontend::Layer openLayer() = 0;
+
+    /// Takes the names of a layer out of scope. Engine::leave() comes first.
+    /// @param layer The layer.
+    /// @return What the engine can drop.
+    [[nodiscard]] virtual std::vector<frontend::ReleasedDefinition> closeLayer(frontend::Layer layer) = 0;
+
+    /// @param path A directory config.
+    /// @return What InputTrees::neededFiles() would give for it, so itself first; or why it cannot be read.
+    [[nodiscard]] virtual std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
+        std::filesystem::path const& path) const = 0;
+
+    /// @param files What configFiles() gave for a directory config; nothing of it is read again.
+    /// @return The names that it brings to the prompt; or why they are not known.
+    [[nodiscard]] virtual std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
+        std::span<frontend::NeededFile const> files) const = 0;
 };
 
 /// @param frontEnd The front end; must outlive the result.
@@ -135,7 +153,7 @@ class PromptMessages
 
 /// Reads the next line of an input, with its line feed. At the end of the input the line feed can be missing,
 /// or all of it.
-using LineReader = std::function<std::expected<std::string, commands::ReadError>()>;
+using LineSource = std::function<std::expected<std::string, commands::ReadError>()>;
 
 class PartFollower;
 
@@ -193,7 +211,9 @@ class PromptLines
 
     /// Runs exactly what readFile() has read. A file that is incomplete is shown as faulty.
     /// @param input What was read; is used up.
-    /// @param source Its text and the path given to readFile(), for messages.
+    /// @param source Its text and its name as the front end writes it, frontend::pathForMessage() of the path
+    /// given
+    ///               to readFile(); for messages.
     [[nodiscard]] Result runRead(InputTrees& input, frontend::PromptSource const& source);
 
     /// Both together: readFile() and runRead().
@@ -214,7 +234,7 @@ class PromptLines
     /// @param readLine Reads the input.
     /// @param host Where the output of the lines goes; is flushed after each of them.
     /// @return The exit code of the shell.
-    [[nodiscard]] int runInput(LineReader const& readLine, runtime::Host& host);
+    [[nodiscard]] int runInput(LineSource const& readLine, runtime::Host& host);
 
     /// Leaves all layers and shows what was not closed properly. For the end of the shell.
     void leaveAll();
@@ -222,6 +242,11 @@ class PromptLines
     /// Shows what was not closed properly.
     /// @param failures What Engine::leave() has returned.
     void show(std::span<ClosingFailure const> failures);
+
+    /// Shows what is wrong or suspicious in a line or file.
+    /// @param diagnostics What to show.
+    /// @param source What they are about.
+    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
 
   private:
     /// Whether Incomplete is for the caller or a mistake.
@@ -244,7 +269,6 @@ class PromptLines
     /// Calls the follower, unless it is this that runs the part.
     void follow(Result& result);
 
-    void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;

@@ -36,4 +36,13 @@ typedtree::FileKind fileKindOf(std::filesystem::path const& path)
     return typedtree::FileKind::Script;
 }
 
+PropertyAccess propertyAccessOf(std::filesystem::path const& path)
+{
+    if (fileKindOf(path) != typedtree::FileKind::Session)
+        return PropertyAccess::None;
+    auto const name = core::pathToUtf8(path.lexically_normal().filename());
+    return std::ranges::contains(SessionFiles, std::string_view { name }) ? PropertyAccess::Full
+                                                                          : PropertyAccess::ReadOnly;
+}
+
 } // namespace endo::frontend

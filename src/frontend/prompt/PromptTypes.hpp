@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <typedtree/Tree.hpp>
 
 /// What the headers of the prompt's front end share. See docs/internals/prompt.md.

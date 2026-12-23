@@ -237,6 +237,7 @@ class Inferrer
     /// Finds out what the types with a name are made of, before anything else is looked at.
     void declareTypes();
     void declareBuiltinRecords();
+    void declareBuiltinUnions();
     /// Declares the types of the modules that the file imports, and of those that they import.
     void declareImports();
     void declareImported(ModuleInterface const& module, TypeOrigin origin);
@@ -408,6 +409,7 @@ class Inferrer
     void visit(syntax::Expr const& expr, syntax::BoolLit const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::UnitLit const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Name const& node, TermId expected);
+    void visit(syntax::Expr const& expr, syntax::BuiltinName const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::ValueParameter const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::Placeholder const& node, TermId expected);
     void visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, TermId expected);
@@ -612,6 +614,7 @@ class Inferrer
     void comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
+    void assignProperty(syntax::Binary const& node, ShellProperty const& property);
     void pipe(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void compose(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);

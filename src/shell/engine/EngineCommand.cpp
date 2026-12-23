@@ -10,6 +10,7 @@
 #include <shell/engine/SourceRequests.hpp>
 #include <shell/engine/TerminalDisplay.hpp>
 #include <shell/engine/TerminalSurroundings.hpp>
+#include <shell/interactive/ShellVariables.hpp>
 #include <shell/output/MistakeFormatter.hpp>
 #include <shell/output/TableOutput.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
@@ -17,6 +18,7 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
@@ -26,10 +28,10 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <optional>
 #include <print>
-#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -41,11 +43,12 @@
 #include <commands/Jobs.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/Reader.hpp>
+#include <commands/SystemText.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
-#include <program/Library.hpp>
+#include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
 #include <runtime/Host.hpp>
@@ -110,61 +113,108 @@ namespace
             return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
         auto modules = std::vector<codegen::CompiledModule> {};
         modules.push_back(*std::move(module));
-        return program::link(std::move(modules), program::LibraryCompiler::instance())
+        return program::link(std::move(modules), program::EmbeddedLibrary::instance())
             .transform_error(
                 [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
     }
 
-    /// Reads and compiles a file with source. A `#!` line stays: it is a comment, and the places count it.
-    [[nodiscard]] std::expected<program::Program, Messages> compileSource(std::string_view name)
+    /// Compiles source. A `#!` line stays: it is a comment, and the places count it.
+    /// @param path Its file, or what stands for one.
+    [[nodiscard]] std::expected<program::Program, Messages> compileText(
+        std::filesystem::path const& path,
+        std::string source,
+        std::vector<std::filesystem::path> const& moduleFolders)
     {
-        auto const& files = core::platform::NativeFileSystem::instance();
-        auto const path = std::filesystem::path { name };
-        auto source = files.readFile(path);
-        if (!source)
-            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
-
-        auto modules = frontend::FileModuleSource { files, {} };
-        return program::compile(path, *std::move(source), modules, program::LibraryCompiler::instance())
+        auto modules =
+            frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), moduleFolders };
+        return program::compile(path, std::move(source), modules, program::EmbeddedLibrary::instance())
             .transform_error(
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }
 
+    /// Reads and compiles a file with source.
+    [[nodiscard]] std::expected<program::Program, Messages> compileSource(
+        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders)
+    {
+        auto const path = std::filesystem::path { name };
+        auto source = core::platform::NativeFileSystem::instance().readFile(path);
+        if (!source)
+            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
+        return compileText(path, *std::move(source), moduleFolders);
+    }
+
+    /// Runs a program that has the terminal of endo.
+    /// @param path Its file, or what stands for one.
+    /// @return The exit code.
+    int run(TTY& tty,
+            std::string_view path,
+            std::expected<program::Program, Messages> program,
+            std::vector<std::string> const& arguments)
+    {
+        if (!program)
+        {
+            print(program.error());
+            return EXIT_FAILURE;
+        }
+        print(linesOf(program->warnings));
+
+        auto const variables = core::platform::nativeProcessEnvironment();
+        auto const directory = core::platform::nativeWorkingDirectory();
+        interactive::setShellVariables(
+            *variables, commands::currentDirectory(*directory).value_or(std::filesystem::path {}));
+        auto sixel = TerminalSixelCapability { tty, *variables };
+        auto surroundings = surroundingsOf(tty, sixel, *variables, *directory, arguments);
+        auto host = ProcessHost { surroundings.standard };
+        auto system = program::System { std::move(surroundings) };
+        auto display = displayOf(tty, system.highlighters());
+        auto const ending = system.createSession(host, &display).and_then([&](runtime::Session session) {
+            auto const catcher = InterruptCatcher { IgnoredInterrupt::StaysIgnored };
+            return program::run(session, *std::move(program));
+        });
+        // What the program printed comes before why it failed.
+        std::ignore = host.flush();
+        if (!ending)
+        {
+            print({ std::format("endo: {}", ending.error()) });
+            return EXIT_FAILURE;
+        }
+
+        auto const [code, message] = program::exitOf(*ending, path);
+        if (!message.empty())
+            print({ message });
+        return code;
+    }
 } // namespace
 
-int runFile(TTY& tty, std::string_view path, std::span<char const* const> arguments)
+int runFile(TTY& tty,
+            std::string_view path,
+            std::vector<std::string> const& arguments,
+            std::vector<std::filesystem::path> const& moduleFolders)
 {
-    auto program = path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path);
+    return run(tty,
+               path,
+               path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path, moduleFolders),
+               arguments);
+}
+
+int runInput(std::vector<std::string> const& arguments,
+             std::vector<std::filesystem::path> const& moduleFolders)
+{
+    constexpr auto Name = std::string_view { "<stdin>" };
+    auto source = std::string { std::istreambuf_iterator<char> { std::cin }, {} };
+    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders);
     if (!program)
-    {
-        print(program.error());
-        return EXIT_FAILURE;
-    }
-    print(linesOf(program->warnings));
+        program.error().emplace_back(
+            "endo: standard input is read as a script; for a command as at the prompt, "
+            "use: endo -c 'ls -la'");
+    return run(NativeTTY::instance(), Name, std::move(program), arguments);
+}
 
-    auto const variables = core::platform::nativeProcessEnvironment();
-    auto const directory = core::platform::nativeWorkingDirectory();
-    auto sixel = TerminalSixelCapability { tty, *variables };
-    auto surroundings = surroundingsOf(tty, sixel, *variables, *directory, arguments);
-    auto host = ProcessHost { surroundings.standard };
-    auto system = program::System { std::move(surroundings) };
-    auto display = displayOf(tty, system.highlighters());
-    auto const ending = system.createSession(host, &display).and_then([&](runtime::Session session) {
-        auto const catcher = InterruptCatcher { IgnoredInterrupt::StaysIgnored };
-        return program::run(session, *std::move(program));
-    });
-    // What the program printed comes before why it failed.
-    std::ignore = host.flush();
-    if (!ending)
-    {
-        print({ std::format("endo: {}", ending.error()) });
-        return EXIT_FAILURE;
-    }
-
-    auto const [code, message] = program::exitOf(*ending, path);
-    if (!message.empty())
-        print({ message });
-    return code;
+std::vector<std::filesystem::path> withUserModules(std::vector<std::filesystem::path> first)
+{
+    if (auto const config = core::platform::configHome())
+        first.push_back(*config / "endo" / "modules");
+    return first;
 }
 
 int runLines(TTY& tty)
@@ -204,9 +254,11 @@ int runLines(TTY& tty)
         [&] { return commands::readSingleLine(services.standard.input, [] { return false; }); }, host);
 }
 
-int runFile(std::string_view path, std::span<char const* const> arguments)
+int runFile(std::string_view path,
+            std::vector<std::string> const& arguments,
+            std::vector<std::filesystem::path> const& moduleFolders)
 {
-    return runFile(NativeTTY::instance(), path, arguments);
+    return runFile(NativeTTY::instance(), path, arguments, moduleFolders);
 }
 
 int runLines()
