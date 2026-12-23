@@ -525,19 +525,17 @@ namespace
         std::function<bool()> const& _stop;
     };
 
-    /// What to say if nothing matches.
-    std::string noMatch(std::string_view pattern, Symbols symbols, PathStyle style)
+    /// What to say behind the message that nothing is there; empty if there is nothing to add.
+    std::string_view separatorHint(Symbols symbols, PathStyle style)
     {
         auto const isOrdinaryWildcard = [](Symbol const& symbol) {
             auto const number = symbol.character.number;
             return !symbol.isSpecial && (number == '*' || number == '?' || number == '[');
         };
         // Somebody may have meant the `\` in `src\*.c` as a separator.
-        auto const* const hint =
-            style == PathStyle::Windows && std::ranges::any_of(symbols, isOrdinaryWildcard)
-                ? "; a '\\' in front of a wildcard makes it ordinary, use '/' between directories"
-                : "";
-        return std::format("no file matches '{}'{}", pattern, hint);
+        return style == PathStyle::Windows && std::ranges::any_of(symbols, isOrdinaryWildcard)
+                   ? "; a '\\' in front of a wildcard makes it ordinary, use '/' between directories"
+                   : "";
     }
 } // namespace
 
@@ -550,7 +548,8 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
 {
     auto const symbols = readSymbols(pattern, style);
     auto const nothing = [&] {
-        return std::unexpected { CommandError { .message = noMatch(pattern, symbols, style) } };
+        return std::unexpected { CommandError {
+            .message = std::format("no file matches '{}'{}", pattern, separatorHint(symbols, style)) } };
     };
     // No name has this character, but the system would take it for the end of the path.
     if (pattern.contains('\0'))
@@ -592,7 +591,8 @@ std::expected<ListedPath, std::string> readListedPath(std::string_view path, Pat
     auto const symbols = style == PathStyle::Windows && isNetworkPathAsWritten(path)
                              ? readSymbolsAsWritten(path)
                              : readSymbols(path, style);
-    auto result = ListedPath { .path = textOf(symbols), .matches = {} };
+    auto result =
+        ListedPath { .path = textOf(symbols), .matches = {}, .hint = separatorHint(symbols, style) };
 
     auto name = Symbols { symbols };
     auto const lastSeparator = std::ranges::find_if(

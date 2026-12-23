@@ -380,6 +380,18 @@ TEST_CASE("natives.Files.list.quoted.networkPaths")
     }
 }
 
+TEST_CASE("natives.Files.list.quoted.separatorHint")
+{
+    using endo::commands::PathStyle;
+    auto const hint = [](std::string_view written) {
+        auto const read = endo::commands::readListedPath(written, PathStyle::Windows);
+        REQUIRE(read);
+        return read->hint;
+    };
+    CHECK(hint(R"(dir\*.txt)").contains("use '/' between directories"));
+    CHECK(hint("dir/*.txt").empty());
+}
+
 TEST_CASE("natives.Files.list.relativePath")
 {
     // The files are in memory, so that the working directory of the test itself does not matter.

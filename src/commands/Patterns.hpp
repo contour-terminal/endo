@@ -64,6 +64,9 @@ struct ListedPath
     /// front; otherwise empty, and path names a file or directory. Unlike in expand(), a name that starts
     /// with `.` needs no `.` in the pattern.
     std::function<bool(std::string_view)> matches;
+    /// What a message that nothing is there has to add, for a `\` of PathStyle::Windows that may have been
+    /// meant as a separator; often empty.
+    std::string_view hint;
 };
 
 /// Reads a path that is written like a pattern of expand(), for listing what it names.

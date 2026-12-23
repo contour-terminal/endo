@@ -80,7 +80,8 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
             return std::unexpected(absolutePath.error());
         auto file = describe(place, lastPart, *absolutePath);
         if (!file)
-            return std::unexpected(failure(Action, read->path, file.error().message()));
+            return std::unexpected(
+                failure(Action, read->path, std::format("{}{}", file.error().message(), read->hint)));
         auto result = std::vector<FileInfo> {};
         result.push_back(*std::move(file));
         return result;
@@ -96,7 +97,7 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
         return std::unexpected(absoluteDirectory.error());
     auto const entries = platform::listByName(_dependencies.files, directory);
     if (!entries)
-        return std::unexpected(toValidUtf8(entries.error()));
+        return std::unexpected(std::format("{}{}", toValidUtf8(entries.error()), read->hint));
 
     auto result = std::vector<FileInfo> {};
     for (auto const& [systemName, entry]: *entries)
