@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -85,6 +86,7 @@ class PromptScope final: public syntax::WordScope
     explicit PromptScope(Catalogue const& catalogue);
 
     [[nodiscard]] syntax::WordMeaning meaningOf(std::string_view name) const override;
+    [[nodiscard]] std::string commandOf(std::string_view name) const override;
 
     /// A definition of the library is no other one: an alias that has failed must not become the program.
     [[nodiscard]] std::string_view whyUndefined(std::string_view name) const override;
@@ -157,6 +159,8 @@ class PromptScope final: public syntax::WordScope
     [[nodiscard]] static std::vector<Meaning const*> visibleOf(std::vector<Meaning> const& meanings);
     [[nodiscard]] syntax::WordKind kindInLibrary(NameEntry const& entry) const;
     [[nodiscard]] syntax::WordKind kindOfSession(std::string_view head, NameEntry const& entry) const;
+    [[nodiscard]] std::optional<NameEntry> find(std::string_view name) const;
+    [[nodiscard]] ModuleValue const* valueOf(std::string_view name, NameEntry const& entry) const;
     void show(std::string const& name);
     void drop(Meaning const& meaning);
     void dropDefinition(ReleasedDefinition definition);

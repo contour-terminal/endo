@@ -9,18 +9,12 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Syntax.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 #include <frontend/syntax/WordScope.hpp>
 
 /// A line of the prompt as a list of parts: rules D1 and D9 of docs/internals/prompt.md.
 namespace endo::frontend::syntax
 {
-
-/// Whose rules a source follows.
-enum class Dialect : uint8_t
-{
-    File,   ///< A file. A command starts with `&`.
-    Prompt, ///< A typed line. A command starts with its name, and the names in scope decide what one is.
-};
 
 /// When a part runs, given how the parts in front of it ended.
 enum class Joiner : uint8_t
@@ -66,12 +60,24 @@ struct LinePart
     File file;         ///< Its tree, with one statement. The nodes have the places of the whole line.
 };
 
+/// A token of a line, for showing the line.
+struct LineToken
+{
+    Token kind {};               ///< What it is; Token::String for a whole string.
+    Word word {};                ///< The meaning of the word, if it has one.
+    SourceRange range;           ///< Where it stands.
+    bool isBareWord = false;     ///< Whether it is a word of a command.
+    bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
+};
+
 /// What parseLine() returns.
 struct ParsedLine
 {
     std::vector<LinePart>
         parts;                 ///< The parts, in order. After an error, the last one is that with the error.
     bool isIncomplete = false; ///< Whether more text is needed. The diagnostics then say why.
+    /// All tokens, also those behind an error. A string stands in front of what is in its holes.
+    std::vector<LineToken> tokens;
 };
 
 /// Divides a line into its parts and reads each. Stops at the first error.

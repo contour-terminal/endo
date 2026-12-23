@@ -288,6 +288,13 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
 
 // }}}
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::WordList const& node, TermId expected)
+{
+    for (auto const& word: node.words)
+        checkCommandArgument(word);
+    give(expr, expected, _unifier.make(TermKind::List, { primitive(Primitive::Str) }));
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, TermId expected)
 {
     auto const errorsBefore = _errors.count();

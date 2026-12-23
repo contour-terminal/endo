@@ -286,6 +286,18 @@ namespace
         for (auto const& statement: names.file.statements)
             visit(*statement);
     }
+
+    /// Adds the sessions that define types.
+    /// @param types The types.
+    /// @param known The sessions that can define them.
+    /// @param sessions Receives those that do.
+    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+    {
+        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+                if (auto const session = known.find(named->module); session != known.end())
+                    sessions.insert(*session);
+    }
 } // namespace
 
 CheckedPart checkPart(syntax::File file,
@@ -315,7 +327,10 @@ CheckedPart checkPart(syntax::File file,
     auto const shown = scope.shownTypes();
     auto known = needed;
     known.insert(shown.records.begin(), shown.records.end());
-    auto const typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
+    result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
+    auto const& typed = *result.typed;
+    result.imported = needed;
+    addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
@@ -334,11 +349,7 @@ CheckedPart checkPart(syntax::File file,
         return result;
     }
     // Of the records in scope, the interface holds only those that the part uses.
-    auto const& types = result.tree->types();
-    for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
-        if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
-            if (auto const session = known.find(named->module); session != known.end())
-                needed.insert(*session);
+    addSessionsOf(result.tree->types(), known, needed);
     result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
     result.uses = usesOf(*result.tree);
     result.uses.nameChange = std::max(part.nameChange, scope.nameChangeOf(*result.tree));

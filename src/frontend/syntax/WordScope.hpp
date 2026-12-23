@@ -45,6 +45,8 @@ struct WordMeaning
     WordKind kind {};       ///< What it can be used for.
     WordOrigin origin {};   ///< Who defines it.
     WordExport exported {}; ///< Whether `$name` is its value.
+    /// Of a VariadicFunction: the number of its parameters in front of `...rest`.
+    uint32_t fixedArguments {};
 };
 
 /// The names that the parser of the prompt has to know, since they decide what a line is.
@@ -61,6 +63,11 @@ class WordScope
     /// @param name A name, with its module if it has one, as in `Text.trim`.
     /// @return What it means; `WordMeaning {}` if nothing of this name is in scope.
     [[nodiscard]] virtual WordMeaning meaningOf(std::string_view name) const = 0;
+
+    /// @param name The name of a VariadicFunction.
+    /// @return For one such as `let ll ...args = & ls -l ...args` what stands in front of the words, here
+    ///         `& ls -l`; empty if the function does something else.
+    [[nodiscard]] virtual std::string commandOf(std::string_view /*name*/) const { return {}; }
 
     /// @param name A name without dots.
     /// @return Why nobody but the library has this name although a definition of it was typed, as in "its

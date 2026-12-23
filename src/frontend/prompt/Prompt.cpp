@@ -12,11 +12,13 @@
 #include <tuple>
 #include <utility>
 
+#include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptLine.hpp>
@@ -73,11 +75,13 @@ namespace
     /// The part that a line goes on with.
     struct ReadPart
     {
-        std::optional<syntax::LinePart> part; ///< Nothing after an error, or if there is no part any more.
-        SourceRange place;                    ///< Where it stands, also after an error.
-        std::optional<NextPart> next;         ///< What follows it. Nothing at the end and after an error.
-        std::vector<Diagnostic> diagnostics;  ///< What is wrong or suspicious in the part.
-        bool isIncomplete = false;            ///< Whether the error is that the text ends too early.
+        std::optional<syntax::LinePart> part;   ///< Nothing after an error, or if there is no part any more.
+        std::optional<syntax::LinePart> broken; ///< After an error: what could be read of the part.
+        SourceRange place;                      ///< Where it stands, also after an error.
+        std::optional<NextPart> next;           ///< What follows it. Nothing at the end and after an error.
+        std::vector<Diagnostic> diagnostics;    ///< What is wrong or suspicious in the part.
+        bool isIncomplete = false;              ///< Whether the error is that the text ends too early.
+        std::vector<syntax::LineToken> tokens;  ///< The tokens up to the next part; after an error, all.
     };
 
     /// Reads one part. What is wrong behind it does not count yet, since the part can define names that
@@ -96,8 +100,9 @@ namespace
         {
             result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
             result.isIncomplete = line.isIncomplete;
-            if (!line.parts.empty() && !diagnostics.hasErrors())
-                result.part = std::move(line.parts.front());
+            result.tokens = std::move(line.tokens);
+            if (!line.parts.empty())
+                (diagnostics.hasErrors() ? result.broken : result.part) = std::move(line.parts.front());
             return result;
         }
         auto const& behind = line.parts[1];
@@ -108,6 +113,10 @@ namespace
         };
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
+        std::erase_if(line.tokens, [&](syntax::LineToken const& token) {
+            return startOf(token.range) >= startOf(behind.range);
+        });
+        result.tokens = std::move(line.tokens);
         result.next = NextPart { .text = syntax::sourceFrom(source, behind.range),
                                  .joiner = behind.joiner,
                                  .place = behind.range };
@@ -194,9 +203,11 @@ namespace
     /// @param source The line.
     /// @param scope The names in scope; a copy, which gets those of the line.
     /// @param catalogue The built-in functions and types.
+    /// @param highlighter Gets all parts, also those behind an error; null if nobody wants to see the line.
     [[nodiscard]] ReadLine readThrough(std::string const& source,
                                        PromptScope scope,
-                                       Catalogue const& catalogue)
+                                       Catalogue const& catalogue,
+                                       PromptHighlighter* highlighter = nullptr)
     {
         auto result = ReadLine {};
         if (isEmptyInput(source))
@@ -222,6 +233,8 @@ namespace
             }
             if (!read.part)
             {
+                if (highlighter != nullptr)
+                    highlighter->addPart(read.tokens, nullptr);
                 // Of the rest, there is only the text.
                 auto rest = isBroken ? syntax::definitionsIn(syntax::textFrom(source, read.place))
                                      : std::vector<std::vector<std::string>> {};
@@ -239,6 +252,8 @@ namespace
                                                .deciding = read.part->deciding,
                                                .nameChange = read.part->nameChange };
             auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
+            if (highlighter != nullptr)
+                highlighter->addPart(read.tokens, checked.typed ? &*checked.typed : nullptr);
             if (result.status == InputStatus::Empty)
                 result.status = InputStatus::Ready;
             // The name can be that of a function in the next line.
@@ -270,6 +285,80 @@ namespace
         auto reason = UndefinedReason::Mistake;
         for (auto const& names: definitions)
             scope.noteUndefined(names, std::exchange(reason, UndefinedReason::LineMistake), Layer::Prompt);
+    }
+
+    // }}}
+    // {{{ Looking at a line
+
+    /// @param lines A line.
+    /// @param tokens The tokens of a part and of those in front of it.
+    /// @return Whether a place is in a comment. The end of one like `# text` still is.
+    [[nodiscard]] bool isInComment(SourceLines const& lines,
+                                   std::span<syntax::LineToken const> tokens,
+                                   SourcePosition position)
+    {
+        return std::ranges::any_of(commentsIn(lines, tokens), [&](SourceRange const& comment) {
+            auto const text = std::string_view { lines.source() }.substr(0, lines.offsetOf(endOf(comment)));
+            auto const isClosed = text.ends_with("*)");
+            return startOf(comment) < position
+                   && (isClosed ? position < endOf(comment) : position <= endOf(comment));
+        });
+    }
+
+    /// The part of a line around a place.
+    struct FoundPart
+    {
+        CheckedPart checked;                 ///< The part.
+        std::vector<Diagnostic> diagnostics; ///< What was found when it was read.
+    };
+
+    /// Reads a line up to the part around a place. Errors in the parts in front of it do not matter.
+    /// @param source The line.
+    /// @param position The place.
+    /// @param scope The names in scope; a copy, which gets those of the line.
+    /// @param catalogue The built-in functions and types.
+    /// @return The part; nothing if there is none.
+    [[nodiscard]] std::optional<FoundPart> partAt(std::string const& source,
+                                                  SourcePosition position,
+                                                  PromptScope scope,
+                                                  Catalogue const& catalogue)
+    {
+        auto const lines = SourceLines { source };
+        auto next = std::optional { NextPart { .text = source } };
+        auto tokens = std::vector<syntax::LineToken> {};
+        auto count = uint32_t { 0 };
+        while (next)
+        {
+            auto read = readPart(source, *next, scope);
+            next = std::move(read.next);
+            tokens.append_range(read.tokens);
+            // Behind an error in the syntax nothing is read, so the part with it is the last one.
+            auto const isBroken = !read.part;
+            auto part = std::move(isBroken ? read.broken : read.part);
+            if (!part || position < startOf(part->range))
+                return std::nullopt;
+            auto const range = part->range;
+            // No tree that runs has such a name.
+            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
+                                               .role = part->role,
+                                               .deciding = part->deciding };
+            auto checked = checkPart(std::move(part->file), source, session, scope, catalogue, {});
+            auto const isLast = !next || lines.offsetOf(position) < next->text.find_first_not_of(" \t\r\n");
+            if (!isLast)
+            {
+                std::ignore =
+                    scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
+                continue;
+            }
+            // Behind `;` and the like, there is no part yet.
+            auto const isBehind = !isBroken && std::ranges::any_of(read.tokens, [&](auto const& token) {
+                return startOf(token.range) >= endOf(range) && startOf(token.range) < position;
+            });
+            if (isBehind || isInComment(lines, tokens, position))
+                return std::nullopt;
+            return FoundPart { .checked = std::move(checked), .diagnostics = std::move(read.diagnostics) };
+        }
+        return std::nullopt;
     }
 
     // }}}
@@ -701,8 +790,12 @@ PromptScope const& PromptFrontEnd::scope() const noexcept
 PromptView PromptFrontEnd::look(std::string_view source) const
 {
     auto const& memory = _contents->memory;
-    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue);
+    auto highlighter = PromptHighlighter { std::string { source } };
+    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue, &highlighter);
+    if (read.status != InputStatus::Incomplete)
+        highlighter.addErrors(read.diagnostics);
     auto contents = std::make_unique<PromptView::Contents>();
+    contents->highlights = highlighter.highlights();
     // A mistake that the checks find can be mended by a further line, such as a missing arm of a `match`.
     contents->status = read.end == LineEnd::Open ? InputStatus::Open : read.status;
     if (contents->status != InputStatus::Incomplete)
@@ -730,11 +823,35 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
 }
 
 std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
-                                                    SourcePosition /*position*/,
+                                                    SourcePosition position,
                                                     std::filesystem::path const& /*folder*/) const
 {
-    [[maybe_unused]] auto const kept = std::move(source); // The result will have it.
-    return std::nullopt;
+    auto const& memory = _contents->memory;
+    auto found = partAt(source, position, memory.scope, memory.catalogue);
+    if (!found || !found->checked.typed)
+        return std::nullopt;
+    auto& [checked, diagnostics] = *found;
+    std::ranges::move(checked.diagnostics, std::back_inserter(diagnostics));
+    // An earlier line is a module without a path. Its syntax tree is gone.
+    auto modules = ImportGraph {};
+    for (auto const& name: checked.imported | std::views::keys)
+    {
+        modules.imports.emplace(name, modules.modules.size());
+        auto const known = memory.sourceOf(name);
+        modules.modules.push_back({ .name = name,
+                                    .path = {},
+                                    .source = known ? known->text : std::string {},
+                                    .file = {},
+                                    .diagnostics = Diagnostics { "" },
+                                    .imports = {} });
+    }
+    return ExaminedFile { .name = {},
+                          .source = std::move(source),
+                          .typed = *std::move(checked.typed),
+                          .imported = std::move(checked.imported),
+                          .modules = std::move(modules),
+                          .diagnostics = std::move(diagnostics),
+                          .faultyModules = {} };
 }
 
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view session) const

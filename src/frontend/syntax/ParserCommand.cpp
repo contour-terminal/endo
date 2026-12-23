@@ -212,10 +212,31 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
         if (at(Token::RndOpen) && !isBoundary(peek()))
             command.stages.emplace_back(parseFunctionStage());
         else
-            command.stages.emplace_back(parseProgramStage("|"));
+        {
+            auto stage = parseProgramStage("|");
+            // Whoever writes `&` means programs.
+            if (opener.empty() || opener == "$(")
+                warnOfFunction(stage);
+            command.stages.emplace_back(std::move(stage));
+        }
     }
     endCommand(command);
     return command;
+}
+
+/// Warns if a program behind a `|` has the name of a function that would be called at the start of a line.
+void Parser::warnOfFunction(ProgramStage const& stage)
+{
+    if (_failed || _scope == nullptr || stage.kind != ProgramKind::Name || stage.program.parts.size() != 1)
+        return;
+    auto const& name = stage.program.parts.front().text;
+    auto const meaning = _scope->meaningOf(name);
+    if (meaning.kind == WordKind::VariadicFunction && meaning.origin == WordOrigin::User)
+        _diagnostics.warning(
+            stage.program.range,
+            std::format("a function with '...rest' is not used behind a '|'; this runs the program '{}'",
+                        name),
+            "if you mean the program, write '&' in front of the command");
 }
 
 /// Reads the source behind the last token as words of a command again, after a part that is an expression.
@@ -331,6 +352,15 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     checkProgramParts(stage.program);
     noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
+    parseWords(stage);
+    stage.range = spanFrom(start);
+    return stage;
+}
+
+/// Reads the arguments and redirects of a program.
+/// @param stage Receives them.
+void Parser::parseWords(ProgramStage& stage)
+{
     while (!_failed && !isBoundary(peek()))
     {
         if (startsRedirect())
@@ -340,8 +370,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         else
             break;
     }
-    stage.range = spanFrom(start);
-    return stage;
 }
 
 /// Fails if the current token is the name of a program that means something else in other shells.
