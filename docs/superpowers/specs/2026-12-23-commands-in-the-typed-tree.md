@@ -157,7 +157,7 @@ These built-ins are new in the catalogue. **(call: all)**
 | 1 | Evaluate all children in the order listed. | as for any expression |
 | 2 | Write out what `print` and `println` have buffered. | |
 | 3 | Expand all patterns, in the order listed. | Nothing starts. `Error` 1 of the first that fails. |
-| 4 | Find all external programs, as `which` does. If a `set` names `PATH`, its value counts. | Nothing starts. `Error` 127 of the last one not found. A file that exists but may not be executed: `Error` 126, except for a `.endo` file, which needs no such permission. |
+| 4 | Find all external programs, as `which` does. If a `set` names `PATH`, its value counts. | Nothing starts. The `Error` of the last program that fails here: 127 if it is not found, 126 if the file exists but may not be executed. A `.endo` file needs no such permission. |
 | 5 | Look for the code point 0 in arguments, names of programs and values of `set`; then open the files of all redirects, in the order listed. | Nothing starts. `Error` 126. Files opened before stay as they are, possibly emptied. |
 | 6 | Connect the stages and start all of them. They run at the same time. | A stage that cannot start counts as failed with 126. The others run on. |
 | 7 | Wait until every stage has ended. For `capture`, also read the output to its end. | |
