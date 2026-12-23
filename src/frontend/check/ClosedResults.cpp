@@ -45,7 +45,11 @@ namespace
                 auto const& next = *left.back();
                 left.pop_back();
                 if (std::holds_alternative<syntax::Name>(next.node))
+                {
                     add(next, GivenAs::Whole);
+                    checkFunction(next);
+                }
+                noteFunctions(next);
                 if (runsLater(next))
                 {
                     checkUses(next);
@@ -65,6 +69,47 @@ namespace
                 else
                     left.append_range(valuesIn(_file, next, CallResult::New));
             }
+        }
+
+        /// Remembers the names that a block or `let … in` gives to code which runs later.
+        void noteFunctions(syntax::Expr const& expr)
+        {
+            auto const note = [&](syntax::Stmt const& statement) {
+                auto const* const let = std::get_if<syntax::Let>(&statement.node);
+                if (let == nullptr)
+                    return;
+                for (auto const& binding: let->bindings)
+                    if (auto const* const local = localOf(binding.target->id);
+                        local != nullptr && (!binding.parameters.empty() || runsLater(plain(*binding.body))))
+                        _functions.insert_or_assign(local->local, binding.body.get());
+            };
+            if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
+                for (auto const& statement: block->statements)
+                    note(*statement);
+            else if (auto const* const let = std::get_if<syntax::LetIn>(&expr.node))
+                note(*let->definition);
+        }
+
+        /// Finds what the code uses that a name stands for, if there is such code.
+        void checkFunction(syntax::Expr const& name)
+        {
+            if (auto const* const local = localOf(name.id))
+                if (auto const code = _functions.find(local->local); code != _functions.end())
+                    checkUses(*code->second);
+        }
+
+        [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const
+        {
+            auto const target = _file.resolved.targets.find(node);
+            return target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
+        }
+
+        [[nodiscard]] static syntax::Expr const& plain(syntax::Expr const& expr)
+        {
+            auto const* source = &expr;
+            while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+                source = paren->inner.get();
+            return *source;
         }
 
         /// @param use Names a closed value, if it is one.
@@ -169,6 +214,8 @@ namespace
         TypedFile const& _file;
         ClosedNames const& _closed;
         ExprTest const& _canHold;
+        /// The code that runs later, by the names that it has in the block.
+        std::unordered_map<typedtree::LocalId, syntax::Expr const*> _functions;
         std::vector<ClosedResult> _found;
     };
 } // namespace

@@ -258,13 +258,17 @@ class Lowerer
         Try,   ///< One of a `try`. It gets only what went wrong.
     };
 
+    /// What happens to the new values of an arm behind its body.
+    struct ArmEnd
+    {
+        std::vector<typedtree::LocalCleanup> cleanup; ///< How to close them, each once.
+        std::set<LocalId> givenOn;                    ///< See Body::givenOn; for when the body is lowered.
+    };
+
     /// Finds out what an arm closes, and reports what is wrong with that. A value that it only gives on is
     /// not closed; if that is possible, but not sure, it is an error.
     /// @param subject What the pattern takes apart.
-    /// @return How to close the new values that the names of the pattern stand for, each value once.
-    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm,
-                                                                 syntax::Expr const& subject,
-                                                                 ArmPlace place);
+    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
 
     /// What is known about the values in a pattern that must be closed.
     struct Closables

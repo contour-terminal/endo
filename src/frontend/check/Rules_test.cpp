@@ -575,6 +575,21 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "'file' is closed at the end of this block, and this runs later",
       .right = "let f (path: str) =\n    seq { for i in 1..2 do yield (let use file = (File.open path \"r\") "
                "?| unreachable in File.readLine file) }" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let all = seq { yield (File.readLine "
+               "file) }\n    Ok all",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right =
+          "let f (g: FileHandle) =\n    let use file = g\n    let all = [File.readLine file]\n    Ok all" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun () -> File.readLine file\n "
+               "   Some (read, 1)",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read = fun () -> File.readLine file\n "
+               "   Some (read (), 1)" },
+    { .wrong = "let f (g: FileHandle) =\n    let use file = g\n    let read (n: i64) = (File.readLine file, "
+               "n)\n    read",
+      .message = "'file' is closed at the end of this block, and this runs later",
+      .right = "let f (g: FileHandle) =\n    let use file = g\n    let read (n: i64) = (File.readLine file, "
+               "n)\n    read 1" },
     // One mistake, one error
     { .wrong = "let rec f () =\n    seq {\n        let use fd = open1 ()\n        yield 1\n        yield 2\n"
                "        if true then yield 3\n    }\nand open1 (): FileHandle = unreachable",

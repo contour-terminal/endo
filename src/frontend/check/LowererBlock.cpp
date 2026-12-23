@@ -116,13 +116,12 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
                      statements->statements, nullptr, expr.range, typeOf(expr), position, std::move(cleanup));
 }
 
-std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm,
-                                                        syntax::Expr const& subject,
-                                                        ArmPlace place)
+Lowerer::ArmEnd Lowerer::endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place)
 {
     auto const& pattern = *arm.pattern;
     auto const& body = *arm.body;
     auto found = Closables {};
+    auto givenOn = std::set<LocalId> {};
     addClosables(pattern, subject, found);
     // The copies of a generic function have the same patterns.
     if (found.mixed && _wrongArms.insert(pattern.id).second)
@@ -163,14 +162,14 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm,
             reportClosed(body, names, canLeave && isHandled, each.close);
             return false;
         }
-        _body.givenOn.insert_range(names | std::views::keys);
+        givenOn.insert_range(names | std::views::keys);
         return true;
     });
     if (!found.mixed)
         warnOfArm(arm, found, place);
     // The tree wants the order in which it binds them; there, `as` comes first.
     std::ranges::sort(found.cleanup, {}, &typedtree::LocalCleanup::local);
-    return std::move(found.cleanup);
+    return { .cleanup = std::move(found.cleanup), .givenOn = std::move(givenOn) };
 }
 
 ArmValue Lowerer::armValueOf(Closables const& found, Closables::Value const& value)

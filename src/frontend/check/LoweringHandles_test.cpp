@@ -154,6 +154,37 @@ TEST_CASE("Handles: no name takes a new value")
     }));
 }
 
+TEST_CASE("Handles: an arm that gives a value on can use it before that")
+{
+    // While the arm runs, the value belongs to its name: nothing in the arm closes it, and nothing is
+    // reported.
+    for (auto const body: std::to_array<std::string_view>({
+             "match Some h with\n        | Some y -> println (look y)\n        | None -> ()\n        Ok h",
+             "match (h, 1) with\n        | (y, 1) -> println (look y)\n        | (y, _) -> ()\n        Ok h",
+             "match h with\n        | y -> println (look y)\n        Ok h",
+             "match Some h with\n        | Some _ -> ()\n        | None -> ()\n        Ok h",
+             "println (look h)\n        Ok h",
+             "let first = File.readLine h\n        println first.isOk\n        Ok h",
+             "ignore (Some h)\n        Ok h",
+         }))
+    {
+        CAPTURE(body);
+        auto const source = std::format(
+            "{}match make p with\n    | Ok h ->\n        {}\n    | Error e -> Error e", Functions, body);
+        auto const result = lowered(source);
+        auto const text = messages(result.diagnostics);
+        CAPTURE(text);
+        CHECK(text.empty());
+        CHECK_FALSE(treeOf(source).contains("(cleanup ("));
+    }
+    auto const source =
+        std::format("{}match make p with\n    | (Ok h) as r ->\n        match r with\n        | Ok y -> "
+                    "println (look y)\n        | _ -> ()\n        r\n    | r -> r",
+                    Functions);
+    CHECK(lowered(source).diagnostics.empty());
+    CHECK_FALSE(treeOf(source).contains("(cleanup ("));
+}
+
 TEST_CASE("Handles: the copies of a generic function report once")
 {
     auto const result = lowered(

@@ -331,7 +331,10 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
         auto const place = whole == ArmsOf::Try ? ArmPlace::Try : inMatch;
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(arm, subject, place), position);
+        auto end = endOf(arm, subject, place);
+        auto const body = closing(*arm.body, std::move(end.cleanup), position);
+        // Only what gets the value of the arm has something new; until then, it belongs to the names.
+        _body.givenOn.insert_range(end.givenOn);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
