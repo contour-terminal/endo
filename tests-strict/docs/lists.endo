@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Lists and their parts
+# expect: ([0; 10; 20; 30], [10; 20; 30; 40; 50])
+# expect: (20, 3, false)
+# expect: (Some 10, Some 30, None)
+# expect: ([20; 30], [10; 20], [30])
+# expect:
+# mode: check
+
+uses console
+
+let xs = [10; 20; 30]
+
+println (0 :: xs, xs @ [40; 50])
+# => ([0; 10; 20; 30], [10; 20; 30; 40; 50])
+
+println (xs[1], length xs, isEmpty xs)
+# => (20, 3, false)
+
+println (head xs, last xs, nth 7 xs)
+# => (Some 10, Some 30, None)
+
+println (tail xs, take 2 xs, drop 2 xs)
+# => ([20; 30], [10; 20], [30])

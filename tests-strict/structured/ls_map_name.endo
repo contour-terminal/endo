@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Map to extract names from all files
+# expect: ["docs"; "hello.txt"; "script.sh"]
+# mock-system: structured
+# mode: check
+
+uses console, fs.read
+
+let names = (ls ".")? |> map (_.name)
+
+print names

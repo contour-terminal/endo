@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Unit let binding
+# expect: ()
+# mode: check
+
+uses console
+
+let x = ()
+
+print x

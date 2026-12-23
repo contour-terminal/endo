@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -28,8 +29,19 @@ struct Program
     return { std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> {} };
 }
 
+/// @param source The text of a program of the corpus.
+/// @return Whether only endo-test can make something of it: it holds several files, continues another one,
+/// uses
+///         a folder with modules, or is marked since something that it needs is missing.
+[[nodiscard]] inline bool isOnlyForEndoTest(std::string_view source)
+{
+    return std::ranges::any_of(
+        std::array { "\n# aux-file:", "\n# source-file:", "\n# module-path:", "\n# skip:" },
+        [&](std::string_view directive) { return source.contains(directive); });
+}
+
 /// @param folder The folder tests-strict; the build passes it to the tests as ENDO_STRICT_TESTS_DIR.
-/// @return Every program in it and below, ordered by name.
+/// @return Every program in it and below that is a file of its own, ordered by name; see isOnlyForEndoTest().
 [[nodiscard]] inline std::vector<Program> corpus(std::string_view folder)
 {
     auto programs = std::vector<Program> {};
@@ -37,6 +49,7 @@ struct Program
         if (entry.is_regular_file() && entry.path().extension() == ".endo")
             programs.push_back({ .name = entry.path().lexically_relative(folder).generic_string(),
                                  .source = readFile(entry.path()) });
+    std::erase_if(programs, [](Program const& program) { return isOnlyForEndoTest(program.source); });
     std::ranges::sort(programs, {}, &Program::name);
     return programs;
 }

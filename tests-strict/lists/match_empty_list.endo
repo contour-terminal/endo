@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Match empty list
+# expect: empty
+# mode: check
+
+uses console
+
+let x: list<i64> = []
+
+let r =
+    match x with
+    | [] -> "empty"
+    | _ -> "not"
+
+print r

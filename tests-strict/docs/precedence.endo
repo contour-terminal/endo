@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Which operator comes first
+# expect: (19, 9)
+# expect: (512, 5)
+# expect: true
+# expect: true
+# expect: (14, 14)
+# expect: (1, 11)
+# expect:
+# mode: check
+
+uses console
+
+println (1 + 2 * 3 ** 2, (1 + 2) * 3)
+# => (19, 9)
+
+println (2 ** 3 ** 2, 10 - 3 - 2)
+# => (512, 5)
+
+println (1 + 1 == 2 && 3 > 2 || false)
+# => true
+
+println (0 :: [1] @ [2] == [0; 1; 2])
+# => true
+
+let missing: option<i64> = None
+
+println (missing ?| 4 + 10, (missing ?| 4) + 10)
+# => (14, 14)
+
+println (Some 1 ?| 4 + 10, (Some 1 ?| 4) + 10)
+# => (1, 11)

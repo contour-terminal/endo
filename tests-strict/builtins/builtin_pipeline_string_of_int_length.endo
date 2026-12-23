@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Builtin pipeline string of int length
+# expect: 2
+# mode: check
+
+uses console
+
+let r = 42 |> toText |> grapheme_length
+
+print r

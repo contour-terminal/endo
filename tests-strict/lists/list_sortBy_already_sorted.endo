@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: List sortBy already sorted
+# expect: [1; 2; 3]
+# mode: check
+
+uses console
+
+print (sortBy (_) [1; 2; 3])

@@ -106,7 +106,7 @@ struct Sessions
 template <typename Build>
 [[nodiscard]] SessionUses usesIn(Build const& build)
 {
-    auto t = TestTree { FileKind::Session, "" };
+    auto t = TestTree { FileKind::Session, "", "session:9" };
     build(t);
     return usesOf(t.tree);
 }

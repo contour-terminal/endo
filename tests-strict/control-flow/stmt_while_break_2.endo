@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Stmt while break
+# expect: 12
+# mode: check
+
+uses console
+
+let mut x = 0
+
+while x < 10 do
+    x <- x + 1
+    if x == 3 then break
+    else print x

@@ -14,6 +14,24 @@ namespace endo::runtime
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> runtimeModule() noexcept;
 
+/// The runtime module as machine code, an object of Isoline that module/Precompile.cpp made when endo was
+/// built. It holds the module's bytes, too.
+/// @return The object, valid for as long as the process runs; empty if there is none, see precompilation().
+[[nodiscard]] std::span<std::byte const> precompiledRuntimeModule() noexcept;
+
+/// What the build made of the runtime module as machine code.
+enum class Precompilation : uint8_t
+{
+    Done = 0,          ///< precompiledRuntimeModule() holds the code.
+    CrossCompiled = 1, ///< There is none: the build tool compiles only for the machine it runs on.
+    /// There is none: the machine that built endo lacks some of FixedCpuFeatures.
+    BuildCpuLacksFeatures = 2,
+    Failed = 3, ///< There is none, though there should be: Isoline could not compile the module.
+};
+
+/// @return Why precompiledRuntimeModule() holds code, or none.
+[[nodiscard]] Precompilation precompilation() noexcept;
+
 /// How a program ended: the first result of the runtime module's `enter`. A trap is none of these: the call
 /// of `enter` itself fails.
 ///
@@ -27,6 +45,9 @@ enum class EndingKind : uint8_t
     Exit = 2,      ///< It threw `exit`; the first result is the exit code.
     Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C or since nobody reads the output.
     Foreign = 4,   ///< It threw an exception the runtime module does not define.
+    /// An `exitWith` left the top-level statements of a session; the first result is the exit code, and
+    /// `take_last_words` has the text.
+    Failed = 5,
 };
 
 /// The module number in a `failure` that the runtime module throws itself.
@@ -36,6 +57,7 @@ inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
 enum class RuntimeCheck : uint8_t
 {
     LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
+    ValueReleased = 1,   ///< A value of a prompt command is read that the shell has released.
 };
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
@@ -58,6 +80,15 @@ enum class InterruptAnswer : uint8_t
     Abandon = 2,          ///< Trap, so that not even cleanup goes on.
     StopAfterCleanup = 3, ///< Go on, and throw `cancelled` after the cleanup unless the program is being
                           ///< stopped already. Only during Cleanup.
+};
+
+/// What the number of a property of the shell stands for: a parameter of the host functions
+/// `prompt_set_number` and `prompt_get_number`.
+enum class PropertyNumber : uint8_t
+{
+    Bool = 0,    ///< A `bool`: 0 or 1.
+    Integer = 1, ///< An `i64`.
+    Case = 2,    ///< The number of a case of a union, in the order of declaration.
 };
 
 /// The built-in functions of commands: the first parameter of the host function `host.command_text`.

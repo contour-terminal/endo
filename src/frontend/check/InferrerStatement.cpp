@@ -40,6 +40,11 @@ InferredTypes Inferrer::run() &&
     declareTypes();
     defineImports();
     visitAll(_file.file.statements);
+    // Nobody can write the type of the elements of a list that a call leaves out, and it has none.
+    for (auto const element: _emptyRests)
+        if (_unifier.kind(element) == TermKind::Variable
+            && _unifier.state(element).level != Unifier::GenericLevel)
+            expect(element, primitive(Primitive::Unit));
     for (auto const& [literal, type]: _numbers)
     {
         auto const& number = std::get<syntax::NumberLit>(literal->node);
@@ -109,13 +114,15 @@ void Inferrer::checkUnused(syntax::Expr const& expr)
         give(expr, primitive(Primitive::Unit), type);
         return;
     }
-    if (kind != TermKind::Function || !_unifier.is(_unifier.part(type, 0), Primitive::Unit))
+    if (kind != TermKind::Function
+        || (fixedArgumentsOf(expr) != 0U && !_unifier.is(_unifier.part(type, 0), Primitive::Unit)))
         return;
     auto const* const name = std::get_if<syntax::Name>(&expr.node);
     _errors.report(expr.range,
                    "this function is not called",
                    name == nullptr ? std::string { "write () behind it to call it" }
                                    : std::format("write '{} ()' to call it", name->name));
+    giveUp(expr, type);
 }
 
 void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& module)

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Names whose value changes, and cells
+# expect: 3
+# expect: 6
+# expect:
+# mode: check
+
+uses console
+
+let mut count = 0
+
+for word in ["a"; "b"; "c"] do
+    count <- count + 1
+
+println count
+# => 3
+
+let total = ref 0
+
+let add (n: i64): unit = total <- total.value + n
+
+[1; 2; 3] |> each add
+
+println total.value
+# => 6

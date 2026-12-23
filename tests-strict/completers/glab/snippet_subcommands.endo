@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GLab completer: snippet subcommands
+# expect: create
+# expect: delete
+# expect: list
+# expect: view
+# expect:
+# source-file: tests-strict/completers/glab.endo
+# mode: check
+
+uses console
+
+glab_complete ["snippet"] "" |> each (println _.text)

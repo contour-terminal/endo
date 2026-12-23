@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <ranges>
@@ -127,11 +128,20 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
 std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Pattern const& pattern,
                                                         syntax::Expr const& subject)
 {
-    auto result = std::vector<typedtree::LocalCleanup> {};
-    addCleanup(pattern, subject, result);
+    auto found = Closables {};
+    addClosables(pattern, subject, found);
+    // The copies of a generic function have the same patterns.
+    if (found.mixed && _mixedPatterns.insert(pattern.id).second)
+        _diagnostics.error(
+            pattern.range,
+            std::format("one alternative takes '{}' from '{}', which keeps it, and another one "
+                        "takes a new value that is closed here",
+                        std::get<syntax::NamePattern>(found.mixed->name->node).name,
+                        rootName(*found.mixed->owner)),
+            "write an arm for each of them");
     // The tree wants the order in which it binds them; there, `as` comes first.
-    std::ranges::sort(result, {}, &typedtree::LocalCleanup::local);
-    return result;
+    std::ranges::sort(found.cleanup, {}, &typedtree::LocalCleanup::local);
+    return std::move(found.cleanup);
 }
 
 bool Lowerer::leavesNothing(syntax::Stmt const& last) const
@@ -150,13 +160,11 @@ bool Lowerer::leavesNothing(syntax::Stmt const& last) const
     });
 }
 
-void Lowerer::addCleanup(syntax::Pattern const& pattern,
-                         syntax::Expr const& subject,
-                         std::vector<typedtree::LocalCleanup>& cleanup)
+void Lowerer::addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found)
 {
     if (auto const* const paren = std::get_if<syntax::Paren>(&subject.node))
     {
-        addCleanup(pattern, *paren->inner, cleanup);
+        addClosables(pattern, *paren->inner, found);
         return;
     }
     auto const isName = std::holds_alternative<syntax::NamePattern>(pattern.node)
@@ -170,25 +178,58 @@ void Lowerer::addCleanup(syntax::Pattern const& pattern,
         if (parts != nullptr && values != nullptr)
         {
             for (auto const& [part, value]: std::views::zip(parts->elements, values->elements))
-                addCleanup(*part, *value, cleanup);
+                addClosables(*part, *value, found);
             return;
         }
         syntax::forEachChild(pattern, [&](auto const& child) {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-                addCleanup(child, subject, cleanup);
+                addClosables(child, subject, found);
         });
         return;
     }
-    if (belongsToName(subject))
-        return;
     // All names in it are names of this one value. Another alternative may have listed one of them.
+    auto const* const owner = ownerOf(subject);
     auto locals = std::vector<LocalId> {};
     for (auto const* const name: namesOf(pattern))
-        locals.push_back(_body.names.at(std::get<LocalRef>(*targetOf(name->id)).local));
+    {
+        auto const local = _body.names.at(std::get<LocalRef>(*targetOf(name->id)).local);
+        locals.push_back(local);
+        auto const* const known = found.owners.emplace(local, owner).first->second;
+        if (!found.mixed && (known == nullptr) != (owner == nullptr))
+            found.mixed = { .name = name, .owner = owner == nullptr ? known : owner };
+    }
     auto const isListed = std::ranges::any_of(
-        cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
-    if (!isListed)
-        cleanup.push_back({ .local = locals.front(), .close = *close });
+        found.cleanup, [&](auto const& each) { return std::ranges::contains(locals, each.local); });
+    if (owner == nullptr && !isListed)
+        found.cleanup.push_back({ .local = locals.front(), .close = *close });
+}
+
+syntax::Expr const& Lowerer::rootOf(syntax::Expr const& kept) const
+{
+    auto const* source = &kept;
+    while (true)
+    {
+        auto const* const paren = std::get_if<syntax::Paren>(&source->node);
+        auto const* const index = std::get_if<syntax::Index>(&source->node);
+        auto const* const field = std::get_if<syntax::Field>(&source->node);
+        if (paren != nullptr)
+            source = paren->inner.get();
+        else if (index != nullptr)
+            source = index->base.get();
+        else if (field != nullptr && targetOf(source->id) == nullptr)
+            source = field->base.get();
+        else // `M.x` is a name too.
+            return *source;
+    }
+}
+
+std::string_view Lowerer::rootName(syntax::Expr const& kept) const
+{
+    auto const& root = rootOf(kept);
+    if (auto const* const field = std::get_if<syntax::Field>(&root.node))
+        return field->name;
+    auto const* const name = std::get_if<syntax::Name>(&root.node);
+    return name == nullptr ? std::string_view { "_" } : std::string_view { name->name };
 }
 
 bool Lowerer::canHoldClosable(TypeId type)
@@ -215,11 +256,8 @@ bool Lowerer::canHoldClosable(TypeId type)
             auto const& kind = _tree.types()[next];
             if (std::holds_alternative<typedtree::TypeVariable>(kind) && place == Place::Use)
                 return true;
-            if (auto const* const function = std::get_if<typedtree::FunctionType>(&kind))
-            {
-                left.emplace_back(function->result, place); // It takes the parameter, but does not have it.
-                continue;
-            }
+            if (std::holds_alternative<typedtree::FunctionType>(kind))
+                continue; // No pattern takes anything out of a function.
             for (auto const part: typedtree::partsOf(kind))
                 left.emplace_back(part, place);
             auto const* const named = std::get_if<typedtree::NamedType>(&kind);
@@ -243,18 +281,80 @@ bool Lowerer::canHoldClosable(TypeId type)
     return _canHoldClosable.emplace(type, search()).first->second;
 }
 
-bool Lowerer::belongsToName(syntax::Expr const& expr)
+syntax::Expr const* Lowerer::ownerOf(syntax::Expr const& expr)
 {
     // `None` is a name too, but not that of a value which something else closes.
     auto const* const target = targetOf(expr.id);
     if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHoldClosable(typeOf(expr)))
-        return false;
+        return nullptr;
     auto const isPropertyRead = [&](Target const& name) {
         return isProperty(name, syntax::AccessorKind::Get);
     };
-    return isKept(_file, expr, isPropertyRead)
-           || std::ranges::any_of(valuesIn(expr),
-                                  [&](syntax::Expr const* value) { return belongsToName(*value); });
+    if (isKept(_file, expr, isPropertyRead))
+    {
+        auto const* const root = targetOf(rootOf(expr).id);
+        auto const* const local = root == nullptr ? nullptr : std::get_if<LocalRef>(root);
+        return local != nullptr && _newElements.contains(local->local) ? nullptr : &expr;
+    }
+    for (auto const* const value: valuesIn(expr))
+        if (auto const* const owner = ownerOf(*value))
+            return owner;
+
+    auto const* const comprehension = std::get_if<syntax::Comprehension>(&expr.node);
+    if (comprehension == nullptr)
+        return nullptr;
+    // What it runs over is new, and so are the elements that its body names.
+    auto outside = _newElements;
+    for (auto const& generator: comprehension->generators)
+        for (auto const* const name: namesOf(*generator.pattern))
+            if (auto const* const element = std::get_if<LocalRef>(targetOf(name->id)))
+                _newElements.insert(element->local);
+    auto const* const owner = ownerOf(*comprehension->body);
+    _newElements = std::move(outside);
+    return owner;
+}
+
+std::vector<syntax::Expr const*> Lowerer::givenIn(syntax::Expr const& call) const
+{
+    auto arguments = std::vector<syntax::Expr const*> {};
+    // The calls and functions that are left. A function can have some of its arguments already.
+    auto left = std::vector { &call };
+    auto const add = [&](syntax::Expr const& argument) {
+        // It stands for another argument, which is found where it is given.
+        if (!std::holds_alternative<syntax::Placeholder>(argument.node))
+            arguments.push_back(&argument);
+    };
+    while (!left.empty())
+    {
+        auto const& next = *left.back();
+        left.pop_back();
+        std::visit(Overloaded {
+                       [&](syntax::Paren const& node) { left.push_back(node.inner.get()); },
+                       [&](syntax::PlaceholderLambda const& node) { left.push_back(node.body.get()); },
+                       [&](syntax::Call const& node) {
+                           left.push_back(node.callee.get());
+                           for (auto const& argument: node.arguments)
+                               add(*argument);
+                       },
+                       [&](syntax::Field const& node) {
+                           if (_file.members.contains(next.id))
+                               add(*node.base);
+                       },
+                       [&](syntax::Binary const& node) {
+                           if (node.op == syntax::BinaryOp::Pipe)
+                               add(*node.left);
+                           else if (node.op == syntax::BinaryOp::ComposeForward
+                                    || node.op == syntax::BinaryOp::ComposeBackward)
+                               left.push_back(node.left.get());
+                           else
+                               return;
+                           left.push_back(node.right.get());
+                       },
+                       [](auto const& /*node*/) {},
+                   },
+                   next.node);
+    }
+    return arguments;
 }
 
 std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) const
@@ -262,10 +362,6 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
     using Values = std::vector<syntax::Expr const*>;
     auto const pointersTo = [](std::span<syntax::ExprPtr const> all) {
         return all | std::views::transform(&syntax::ExprPtr::get) | std::ranges::to<Values>();
-    };
-    auto const isCase = [&](syntax::Expr const& function) {
-        auto const* const target = targetOf(function.id);
-        return target != nullptr && std::holds_alternative<CaseRef>(*target);
     };
     auto const add = [](Values values, auto const& rows, auto part) {
         for (auto const& row: rows)
@@ -277,19 +373,27 @@ std::vector<syntax::Expr const*> Lowerer::valuesIn(syntax::Expr const& expr) con
             [&](syntax::Paren const& node) { return Values { node.inner.get() }; },
             [&](syntax::Tuple const& node) { return pointersTo(node.elements); },
             [&](syntax::List const& node) { return pointersTo(node.elements); },
+            [&](syntax::Comprehension const& node) {
+                return add({}, node.generators, &syntax::Generator::source); // See ownerOf() for its body.
+            },
             [&](syntax::Record const& node) { return add({}, node.fields, &syntax::FieldInit::value); },
             [&](syntax::Update const& node) {
                 return add({ node.base.get() }, node.fields, &syntax::FieldInit::value);
             },
-            [&](syntax::Call const& node) {
-                return isCase(*node.callee) ? pointersTo(node.arguments) : Values {};
+            // What a call gives can be what it was given.
+            [&](syntax::Call const& /*node*/) { return givenIn(expr); },
+            [&](syntax::Lazy const& node) { return Values { node.body.get() }; },
+            [&](syntax::Index const& node) { return Values { node.base.get() }; },
+            [&](syntax::Field const& node) {
+                // A part, or the argument of a function behind the dot; `M.x` has neither.
+                return targetOf(expr.id) == nullptr ? Values { node.base.get() } : Values {};
             },
             [&](syntax::Unary const& node) {
                 return node.op == syntax::UnaryOp::Propagate ? Values { node.operand.get() } : Values {};
             },
             [&](syntax::Binary const& node) {
                 if (node.op == syntax::BinaryOp::Pipe)
-                    return isCase(*node.right) ? Values { node.left.get() } : Values {};
+                    return givenIn(expr);
                 return std::ranges::contains(PassingOperators, node.op)
                            ? Values { node.left.get(), node.right.get() }
                            : Values {};

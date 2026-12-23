@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: uniq -c counts occurrences
+# expect-expr: _ == "      2 a\n      1 b\n      1 a"
+# mode: check
+
+uses console, process
+
+& echo "a\na\nb\na" | uniq -c

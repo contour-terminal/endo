@@ -127,7 +127,7 @@ void Inferrer::checkSplat(syntax::Expr const& list)
     {
         auto write = TermWriter { _unifier };
         _errors.report(valueOf(list).range,
-                       std::format("expected {}, got {}", write(needed), write(actual)),
+                       write.format("expected {}, got {}", needed, actual),
                        "convert the elements with 'map toText'");
     }
     else
@@ -157,6 +157,25 @@ void Inferrer::checkRedirect(syntax::Redirect const& redirect)
 // }}}
 // {{{ Stages
 
+/// Checks what stands behind `cd`: at most one argument, and nothing that only other commands have.
+void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
+{
+    constexpr auto IsSplat = [](syntax::CommandArgument const& argument) {
+        return argument.kind == syntax::ArgumentKind::Splat;
+    };
+    auto const& arguments = stage.arguments;
+    if (auto const splat = std::ranges::find_if(arguments, IsSplat); splat != arguments.end())
+        _errors.report(
+            splat->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
+    else if (arguments.size() > 1)
+        _errors.report(
+            arguments[1].range, "'cd' takes only one directory", "if its name has spaces, put it in quotes");
+    if (!stage.redirects.empty())
+        _errors.report(stage.redirects.front().range,
+                       "'cd' reads and prints nothing, so it cannot have a redirect",
+                       "remove it");
+}
+
 void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
@@ -169,6 +188,10 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
                                        builtin->name,
                                        info == nullptr ? "" : info->reason),
                            std::string { info == nullptr ? "" : info->hint });
+        }
+        else if (builtin->name == ChangeDirectory)
+        {
+            checkChangeDirectory(stage);
         }
         else if (builtin->name == ReadLine)
         {
@@ -255,7 +278,14 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
     auto const errorsBefore = _errors.count();
     auto const place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
-        check(*variable.value, primitive(Primitive::Str));
+    {
+        auto const type = infer(*variable.value);
+        // A parameter without a type is a text here.
+        if (auto const plain = _aliases.plain(type);
+            _unifier.kind(plain) == TermKind::Variable && !_unifier.isNumber(plain))
+            expect(plain, primitive(Primitive::Str));
+        checkTextual(variable.value->range, type, { .what = "the value of a variable", .hint = "" });
+    }
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);
@@ -309,8 +339,8 @@ void Inferrer::giveResult(syntax::Expr const& expr, TermId expected, TermId prin
     if (_aliases.fit(expected, printed))
         return;
     auto write = TermWriter { _unifier };
-    auto message = std::format(
-        "a command that ends a function gives {}, but {} is needed", write(printed), write(expected));
+    auto message =
+        write.format("a command that ends a function gives {}, but {} is needed", printed, expected);
     auto const isCaptureNeeded = _aliases.fit(expected, captured).has_value();
     auto hint = std::string { MatchInstead };
     if (isCaptureNeeded)

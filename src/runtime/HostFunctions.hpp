@@ -19,6 +19,8 @@
 #include <isoline/binary/Types.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/SessionHost.hpp>
+#include <runtime/ShellProperties.hpp>
+#include <runtime/ValueDisplay.hpp>
 
 namespace endo::runtime
 {
@@ -47,6 +49,16 @@ struct RuntimeCalls
 /// Function values by a name, kept alive after the program that made them.
 using KeptFunctions = std::map<std::string, isoline::api::OwnedRoot, std::less<>>;
 
+/// Function values by the name of the property of the shell that they were set as.
+using ShellFunctions = std::map<std::string, std::shared_ptr<isoline::api::OwnedRoot const>, std::less<>>;
+
+/// Whether a host function keeps values of programs when it has returned.
+enum class Handles : uint8_t
+{
+    Released, ///< It does not, so a handle left behind is a mistake.
+    Kept,     ///< It can.
+};
+
 /// What the host functions of a session work with. All of it outlives them.
 struct HostServices
 {
@@ -56,9 +68,17 @@ struct HostServices
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
     /// Describes a failed check by the number of its module and of its mark there: place and kind.
     std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
-    RuntimeCalls const& calls; ///< The functions to call back.
-    KeptFunctions& completers; ///< The functions that complete arguments, by command.
-    natives::Library* library; ///< The system; null if the session has none.
+    RuntimeCalls const& calls;      ///< The functions to call back.
+    KeptFunctions& completers;      ///< The functions that complete arguments, by command.
+    std::vector<uint32_t>& defined; ///< The top-level values that got their value in this run, by number.
+    int const& lastExitCode;        ///< `$?`.
+    std::string& spokenError;    ///< The message of the last command that failed, if it has spoken; or empty.
+    ShellProperties* properties; ///< The properties of the shell; null if the session has none.
+    natives::Library* library;   ///< The system; null if the session has none.
+    ValueDisplay* display;       ///< Shows values of the prompt; null if they are printed as text.
+    ShellFunctions& shellFunctions; ///< What programs have given to the shell to call.
+    /// Finds what is constant in a table that a program shows, as findCommand; null if there is none.
+    std::function<codegen::TableDescription const*(int32_t module, int32_t table)> const& findTable;
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
     std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;
@@ -73,6 +93,7 @@ struct HostFunction
     isoline::api::FuncType type; ///< Its type.
     /// Makes the function for one session. Like every host function, it must not throw.
     std::function<std::shared_ptr<isoline::api::IHostFunction>(HostServices)> make;
+    Handles handles = Handles::Released; ///< Whether it keeps values.
 };
 
 /// The host functions every session has:
@@ -80,7 +101,8 @@ struct HostFunction
 /// - `poll (phase i32) -> i32` asks for Ctrl-C: InterruptPhase and InterruptAnswer.
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
 /// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
-/// - floatFunctions(), bigintFunctions() and commandFunctions().
+/// - `defined (binding i32)` notes that a top-level value of a session got its value.
+/// - floatFunctions(), bigintFunctions(), commandFunctions() and promptFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 
@@ -93,6 +115,20 @@ struct HostFunction
 [[nodiscard]] std::unexpected<isoline::api::Abrupt> hostFailure(HostServices const& services,
                                                                 std::string_view name,
                                                                 std::string_view complaint);
+
+/// What makeGuarded() makes a host function of. It may throw.
+using GuardedFunction = std::expected<void, isoline::api::Abrupt> (*)(HostServices const&,
+                                                                      std::span<isoline::api::Value const>,
+                                                                      std::span<isoline::api::Value>);
+
+/// Makes a host function of @p run. If that throws, the program ends, and not endo.
+/// @param name The name of the host function, which lives as long as the process.
+/// @param run Gets the services, the arguments and where the results go.
+/// @param services The session's services.
+/// @return The host function.
+[[nodiscard]] std::shared_ptr<isoline::api::IHostFunction> makeGuarded(std::string_view name,
+                                                                       GuardedFunction run,
+                                                                       HostServices services);
 
 /// Ends the program as out of memory.
 /// @return What the host function is to return as its error.
@@ -129,7 +165,7 @@ struct HostFunction
 
 /// Makes a host function that collects garbage before each call of @p function, to find references that are
 /// not kept properly. If @p function leaves a handle to an object behind, the call fails with hostFailure().
-/// Only a function that returns no reference is checked for that.
+/// Only a function that returns no reference and has Handles::Released is checked for that.
 /// @param function What to call; its `make` is used up.
 /// @param services The session's services.
 /// @return The host function.

@@ -282,7 +282,8 @@ void Exits::leaveFunction(Representation const& representation)
 void Exits::leaveMain()
 {
     jumpTo({ .number = FunctionTarget, .scopes = 0, .jump = [this] {
-                callRuntime(_lowering, "leave_main");
+                callRuntime(_lowering,
+                            _lowering.module().tree().sessionName().empty() ? "leave_main" : "leave_session");
                 _lowering.code().emit(Unreachable);
             } });
 }
@@ -456,8 +457,11 @@ namespace
         if (!hasBuiltinError(tree, lowering.expr(value).type))
             return lowering.lower(value).transform([&] { leave("leaving_main"); });
         return lowering.lower(value).transform([&] {
+            // A command typed at the prompt is in no file.
             pushLiteral(lowering,
-                        std::format("{}:{}:{}: ", tree.fileName(), expr.range.line, expr.range.column));
+                        tree.fileName().empty()
+                            ? std::string {}
+                            : std::format("{}:{}:{}: ", tree.fileName(), expr.range.line, expr.range.column));
             leave("leaving_main_from");
         });
     }

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Should fail IR generation
+# expect-error: expected i64, got str
+# mode: check
+
+let add (x: i64) (y: i64) = x + y
+
+ignore (add "a" 1)

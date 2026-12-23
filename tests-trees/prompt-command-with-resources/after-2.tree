@@ -1,0 +1,6 @@
+; Closing it again does nothing.
+; close-before: session:open
+(tree 4 "" session "session:open-after-2"
+  (types)
+  (uses)
+  (main (notChecked) (cleanup)))

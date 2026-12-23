@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What the words of a command become
+# expect: my notes.txt old-my notes.txt -n 5
+# expect: a b c $d ef g
+# expect: f1 f2 08 09 10 {a,b}
+# expect:
+# mode: check
+
+uses console
+
+let file = "my notes.txt"
+let options = ["-n"; "5"]
+
+& echo (file) $"old-{file}" ...options
+# => my notes.txt old-my notes.txt -n 5
+
+& echo "a b" 'c $d' e"f g"
+# => a b c $d ef g
+
+& echo f{1,2} {08..10} "{a,b}"
+# => f1 f2 08 09 10 {a,b}

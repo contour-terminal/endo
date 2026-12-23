@@ -51,3 +51,30 @@ TEST_CASE("System commands", "[commands]")
     };
     CHECK(runWith(services, { "sleep", "1d" }).exitCode == 130);
 }
+
+TEST_CASE("sleep takes units and refuses what is no duration", "[commands]")
+{
+    auto services = Services {};
+    CHECK(runWith(services, { "sleep", "0m", "0h", "0d" }) == Outcome {});
+
+    for (auto const& arguments: std::initializer_list<Arguments> {
+             { "sleep" },
+             { "sleep", "abc" },
+             { "sleep", "-1" },
+         })
+    {
+        CAPTURE(arguments);
+        auto const refused = runWith(services, arguments);
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.errors.starts_with("sleep: "));
+    }
+
+    for (auto const* const flag: { "--help", "-h" })
+    {
+        CAPTURE(flag);
+        auto const help = runWith(services, { "sleep", flag });
+        CHECK(help.exitCode == 0);
+        CHECK(help.output.contains("# sleep"));
+        CHECK(help.output.contains("Suffix"));
+    }
+}

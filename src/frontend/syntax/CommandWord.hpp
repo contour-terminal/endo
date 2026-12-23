@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -51,6 +52,16 @@ struct WordMistake
 /// @param text A word.
 /// @return Whether it is a path of Windows from its root, in which a backslash can only be a separator.
 [[nodiscard]] bool isWindowsPath(std::string_view text) noexcept;
+
+/// @param text A bare word and what follows it.
+/// @param index The place of a `]` in the word.
+/// @return Whether the `]` is the first character of a set, as in `[]x]` and `[!]x]`, and not the end of one:
+///         another `]` closes the set, in the same word and the same part of a path.
+[[nodiscard]] bool isFirstInSet(std::string_view text, std::size_t index) noexcept;
+
+/// @param text A bare word.
+/// @return Whether it ends with a set that has only a `]`: `[]]`, `[!]]` or `[^]]`.
+[[nodiscard]] bool endsWithBracketSet(std::string_view text) noexcept;
 
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.

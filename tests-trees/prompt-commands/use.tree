@@ -1,0 +1,55 @@
+; Uses a value, a function, a generic function at two types, a type, and a mutable value, which it assigns to and
+; which a function of the first command then changes.
+; expect: 41
+; expect: (2, 2)
+; expect: ("a", "a")
+; expect: { x = 5 }
+; expect: 6
+; expect: 11
+(tree 4 "" session "session:use"
+  (types
+    (0 i64)
+    (1 unit)
+    (2 (fun 0 0))
+    (3 (named "session:define" "Point"))
+    (4 (var 0))
+    (5 (tuple 4 4))
+    (6 (fun 4 5))
+    (7 (fun 1 1))
+    (8 (fun 0 3))
+    (9 (fun 4 1))
+    (10 (tuple 0 0))
+    (11 str)
+    (12 (tuple 11 11)))
+  (uses
+    (record "session:define" "Point" 0
+      (field "x" 0))
+    (builtin "println" (type 9) (arity 1) (generics ()))
+    (import "session:define" "addX" (type 2) (arity 1) (generics))
+    (import "session:define" "count" mutable (type 0) (arity 0) (generics))
+    (import "session:define" "increase" (type 7) (arity 1) (generics))
+    (import "session:define" "pointAt" (type 8) (arity 1) (generics))
+    (import "session:define" "twice" (type 6) (arity 1) (generics ())))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 1 @1:1-1:9 (typeArgs 0)
+      (callDirect (import "session:define" "addX") 0 @2:1-2:9 (typeArgs)
+        (int 1 0 @3:1-3:9)))
+    (callDirect (builtin "println") 1 @4:1-4:9 (typeArgs 10)
+      (callDirect (import "session:define" "twice") 10 @5:1-5:9 (typeArgs 0)
+        (int 2 0 @6:1-6:9)))
+    (callDirect (builtin "println") 1 @7:1-7:9 (typeArgs 12)
+      (callDirect (import "session:define" "twice") 12 @8:1-8:9 (typeArgs 11)
+        (string "a" 11 @9:1-9:9)))
+    (callDirect (builtin "println") 1 @10:1-10:9 (typeArgs 3)
+      (record ("x") 3 @11:1-11:9
+        (int 5 0 @12:1-12:9)))
+    (callDirect (builtin "println") 1 @13:1-13:9 (typeArgs 0)
+      (field "x" 0 @14:1-14:9
+        (callDirect (import "session:define" "pointAt") 3 @15:1-15:9 (typeArgs)
+          (int 6 0 @16:1-16:9))))
+    (assign (import "session:define" "count") 1 @17:1-17:9
+      (int 10 0 @18:1-18:9))
+    (callDirect (import "session:define" "increase") 1 @19:1-19:9 (typeArgs)
+      (unit 1 @20:1-20:9))
+    (callDirect (builtin "println") 1 @21:1-21:9 (typeArgs 0)
+      (import "session:define" "count" 0 @22:1-22:9 (typeArgs)))))

@@ -1,0 +1,12 @@
+# description: grapheme_length returns character count
+# expect: 5
+# expect: 0
+# expect: 5
+# expect:
+# mode: check
+
+uses console
+
+println (grapheme_length "hello")
+println (grapheme_length "")
+println (grapheme_length "a b c")

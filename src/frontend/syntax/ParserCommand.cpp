@@ -180,6 +180,8 @@ CommandExpr Parser::readCommand()
 
     auto command = CommandExpr {};
     auto opener = std::string_view { "&" };
+    // What stands behind the `&` decides how it is read.
+    checkComment(_cursor.next());
     if (_cursor.next().kind == Token::BraceOpen)
     {
         take();
@@ -229,7 +231,6 @@ void Parser::endCommand(CommandExpr const& command)
 {
     if (_failed)
         return;
-    checkComment();
     checkSubstitutionEnd();
     auto const& token = peek();
     auto const isCloser = std::ranges::contains(Closers, token.kind);
@@ -251,11 +252,17 @@ void Parser::endCommand(CommandExpr const& command)
     readFirst();
 }
 
-/// Fails if a comment behind the last word was probably meant as a path.
-void Parser::checkComment()
+/// Fails if a comment in a command was probably meant as a path. Each token of a command is checked when it
+/// becomes the current one, so no place that reads a word can forget it.
+/// @param token The token behind the comment.
+void Parser::checkComment(SyntaxToken const& token)
 {
-    if (auto const comment = _cursor.pathInComment())
-        fail(*comment,
+    auto const& comment = token.pathBefore;
+    if (!comment)
+        return;
+    // On a line of its own, a comment that is not further right than the command does not belong to it.
+    if (comment->layoutColumn == 0 || comment->layoutColumn > _environmentColumn.value_or(_layout.column))
+        fail(comment->range,
              "'//' starts a comment",
              "put a path that starts with it in quotes, or a space behind the '//'");
 }
@@ -264,10 +271,13 @@ void Parser::checkComment()
 std::vector<EnvBinding> Parser::parseEnvironment()
 {
     auto const opening = Opening { .text = "{", .range = peek().range };
+    auto const outside = std::exchange(_environmentColumn, _layout.column);
     take();
+    auto fields = parseFields(opening);
+    _environmentColumn = outside;
     auto bindings = std::vector<EnvBinding> {};
     auto names = std::unordered_set<std::string> {};
-    for (auto& field: parseFields(opening))
+    for (auto& field: fields)
     {
         if (!isVariableName(field.name))
             fail(field.range,
@@ -297,7 +307,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         .arguments = {},
         .redirects = {}
     };
-    checkComment();
     auto const isMissing = isBoundary(peek()) || !startsWord(peek());
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
@@ -321,7 +330,6 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     stage.kind = kindOf(stage.program);
     while (!_failed && !isBoundary(peek()))
     {
-        checkComment();
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
         else if (startsWord(peek()))
@@ -369,10 +377,14 @@ void Parser::checkProgramParts(CommandArgument const& program)
     }
     auto const isResult = last.kind == WordPartKind::Glob && last.text == "?" && program.parts.size() == 2
                           && program.parts.front().kind == WordPartKind::Text;
+    auto const result =
+        isResult ? std::format("(& {})?", shownCode(program.parts.front().text)) : std::string {};
+    // A `,` or `!` is no program there.
+    auto const isCommand = isResult && isCode(result);
     fail(program.range,
          std::format("'{}' cannot be the name of a program", name),
-         isResult ? std::format("to get what it prints, write (& {})?", shownCode(program.parts.front().text))
-                  : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
+         isCommand ? std::format("to get what it prints, write {}", result)
+                   : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
 }
 
 /// Fails if a word ends with a comma that probably separates the command from what stands behind it.
@@ -630,11 +642,18 @@ Redirect Parser::parseRedirect()
                  "write 2>&1");
         take();
     }
+    else if (at(Token::EndOfInput) || peek().range.line != symbol.range.line)
+    {
+        // A word of the next line could be meant as an argument, and the file would be overwritten.
+        fail(spanFrom(start),
+             std::format("'{}' has no file behind it", written),
+             "write the file on the same line, in quotes if its name starts with '#' or '//'");
+    }
     else
     {
-        auto const isTarget = !isBoundary(peek()) && startsWord(peek())
-                              && !(at(Token::Identifier) && peek().text.starts_with("..."));
-        if (!isTarget && !isBoundary(peek()))
+        auto const isTarget =
+            startsWord(peek()) && !(at(Token::Identifier) && peek().text.starts_with("..."));
+        if (!isTarget)
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
             failIncurably(std::format("a file after '{}'", written));

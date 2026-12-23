@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
-#include <filesystem>
 #include <ranges>
 #include <utility>
 #include <variant>
@@ -30,11 +29,7 @@ namespace
 TreeDeclarations::TreeDeclarations(TypedFile const& file,
                                    ModuleExports const& imported,
                                    typedtree::Tree& tree):
-    _file { file },
-    _tree { tree },
-    _ownModule { file.resolved.kind == typedtree::FileKind::Module
-                     ? std::filesystem::path { file.resolved.file.name }.stem().string()
-                     : std::string {} }
+    _file { file }, _tree { tree }, _ownModule { tree.moduleName() }
 {
     auto left = std::vector<ModuleInterface const*> {};
     for (auto const& module: imported | std::views::values)

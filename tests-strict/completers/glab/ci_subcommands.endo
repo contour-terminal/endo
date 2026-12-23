@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: GLab completer: ci subcommands
+# expect: artifact
+# expect: delete
+# expect: get
+# expect: lint
+# expect: list
+# expect: retry
+# expect: run
+# expect: status
+# expect: trace
+# expect: trigger
+# expect: view
+# expect:
+# source-file: tests-strict/completers/glab.endo
+# mode: check
+
+uses console
+
+glab_complete ["ci"] "" |> each (println _.text)

@@ -14,6 +14,7 @@
 
 #include <frontend/check/NameTable.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
@@ -48,6 +49,11 @@ namespace
                                  : row->cases | std::ranges::to<std::vector<std::string>>();
     }
 } // namespace
+
+bool isTryFunction(NameEntry const& entry)
+{
+    return entry.kind == NameKind::Value && entry.target && std::holds_alternative<TryRef>(*entry.target);
+}
 
 std::string tryNameOf(std::string_view type)
 {
@@ -193,6 +199,18 @@ void NameTable::addModule(std::string_view name, std::shared_ptr<NameTable> cons
         known->setUnknown();
 }
 
+void NameTable::replaceModule(std::string_view name)
+{
+    if (auto const found = _entries.find(name); found != _entries.end())
+        std::erase_if(found->second, [&](NameEntry const& entry) {
+            if (entry.kind != NameKind::Module)
+                return false;
+            _containers.erase({ std::string { name }, definitionKey(entry) });
+            return true;
+        });
+    module(name).setUnknown();
+}
+
 void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType const& description)
 {
     auto inside = std::make_shared<NameTable>(pathOf(name));
@@ -275,6 +293,9 @@ NameTable namesOf(Catalogue const& catalogue)
         names.add(name, builtin(name));
     for (auto const& function: catalogue.functions())
     {
+        // No program can write these names.
+        if (typedtree::isPromptBuiltin(function.name))
+            continue;
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
