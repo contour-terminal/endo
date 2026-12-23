@@ -21,9 +21,25 @@ enum class WordPosition : uint8_t
     BehindString, ///< Directly behind a string. There a `~` is text.
 };
 
+/// What a word is to a command.
+enum class CommandPart : uint8_t
+{
+    Program,  ///< The name of a program. It cannot be a value in parentheses.
+    Argument, ///< An argument.
+    Target,   ///< The target of a redirect.
+};
+
+/// The mistakes in a bare word that need different hints.
+enum class WordMistakeKind : uint8_t
+{
+    Other,     ///< The hint is always the same.
+    Backslash, ///< A backslash that a shell would remove. Often, the hint can show the whole word.
+};
+
 /// What is wrong with a bare word.
 struct WordMistake
 {
+    WordMistakeKind kind;     ///< Which mistake it is.
     std::string_view message; ///< What is wrong.
     std::string_view hint;    ///< What to write instead.
 };
@@ -31,11 +47,6 @@ struct WordMistake
 /// @param text A text.
 /// @return Whether it can be the name of an environment variable.
 [[nodiscard]] bool isVariableName(std::string_view text) noexcept;
-
-/// @param source The source from a `$(` or a backtick on.
-/// @param ends The characters behind which the command cannot go on.
-/// @return What files write instead of the command in it, such as `(& date)?`.
-[[nodiscard]] std::string commandInsteadOf(std::string_view source, std::string_view ends);
 
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.

@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include <frontend/syntax/TestHint.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 namespace endo::frontend::syntax::testing
@@ -22,7 +23,7 @@ struct Mistake
 };
 
 /// @return What is reported for a source, if it is not one error at the right place with the right text;
-///         otherwise nothing.
+///         otherwise what is wrong with the code in its hint, or nothing.
 [[nodiscard]] inline std::string differenceFrom(Mistake const& mistake)
 {
     auto const result = parsed(mistake.source);
@@ -31,7 +32,7 @@ struct Mistake
                && error.range.line == mistake.line && error.range.column == mistake.column;
     };
     if (result.diagnostics.size() == 1 && isRight(result.diagnostics.front()))
-        return {};
+        return brokenHints(result);
     return std::format("{} errors:\n{}", result.diagnostics.size(), shown(result, mistake.source));
 }
 

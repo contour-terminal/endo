@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: FileMode.owner is what the owner may do, as an octal digit
+# expect: 7
+# expect: 7
+# expect: 0
+# expect:
+# mode: check
+
+uses console
+
+let mode = FileMode.fromBits 493
+
+println mode.owner
+println (FileMode.owner mode)
+println (FileMode.fromBits 0).owner

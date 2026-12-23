@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A subtraction without spaces is a name
+# expect-error: write n - a
+# mode: check
+
+uses console
+
+let n = 3
+let a = 1
+
+println (n-a)

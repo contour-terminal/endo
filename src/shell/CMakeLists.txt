@@ -306,6 +306,7 @@ if(ENDO_TESTING)
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
         ui/Gradient_test.cpp
+        builtins/BuiltinCommands_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp

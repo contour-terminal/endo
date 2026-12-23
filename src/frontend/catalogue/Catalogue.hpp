@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/check/Scheme.hpp>
+#include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Tree.hpp>
+
+namespace endo::frontend
+{
+
+/// A built-in function or value.
+struct CatalogueFunction
+{
+    std::string name; ///< The name, with its module, as in `Option.map`.
+    /// The type. For a function written in Endo, it has only the limits that the file states, which are none:
+    /// the others follow from the body, which is not looked at here.
+    Scheme type;
+    uint32_t arity {}; ///< The number of parameters; 0 for a value.
+    bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
+    std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
+};
+
+/// A built-in type with a name of its own.
+struct CatalogueType
+{
+    std::string name;                       ///< The name.
+    syntax::TypeDecl const* declaration {}; ///< What it is made of; null if it has no visible parts.
+    std::string closedBy;                   ///< The function that closes a value; empty: not disposable.
+};
+
+/// The built-in functions and types. The type checker takes them from here, and the code generator
+/// implements them under the same names.
+class Catalogue
+{
+  public:
+    /// Reads library files. One that ends with `.endoi` describes what the runtime implements, any other
+    /// is written in Endo. The names in `Prelude.endo` stand for themselves; those in another file `X.endo`
+    /// start with `X.`
+    /// @param files The files. They can use each other's types.
+    /// @return The catalogue, or all errors, each with its file and place.
+    [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> load(
+        std::span<LibraryFile const> files);
+
+    /// @return The catalogue of the files in src/runtime/library, which are part of the program.
+    [[nodiscard]] static Catalogue const& builtIn();
+
+    /// @param name A name with its module.
+    /// @return The function or value, or null if there is none.
+    [[nodiscard]] CatalogueFunction const* findFunction(std::string_view name) const;
+
+    /// @param name The name of a type.
+    /// @return The type, or null if there is none. Types such as `i64` and `list` are not in the catalogue.
+    [[nodiscard]] CatalogueType const* findType(std::string_view name) const;
+
+    /// @return All functions and values, sorted by name.
+    [[nodiscard]] auto functions() const { return std::views::values(_functions); }
+
+    /// @return All types in the catalogue, sorted by name.
+    [[nodiscard]] auto types() const { return std::views::values(_types); }
+
+    /// @param name A name such as `Option`.
+    /// @return Whether there are functions or values whose names start with it and a dot.
+    [[nodiscard]] bool hasModule(std::string_view name) const;
+
+  private:
+    class Loader;
+
+    Catalogue() = default;
+
+    std::vector<syntax::StmtPtr> _declarations; ///< What the types point to.
+    std::map<std::string, CatalogueFunction, std::less<>> _functions;
+    std::map<std::string, CatalogueType, std::less<>> _types;
+};
+
+/// @param name The name of a type.
+/// @return The type without parts that has this name, if there is one.
+[[nodiscard]] std::optional<typedtree::Primitive> primitiveNamed(std::string_view name);
+
+/// @return The names of the types that are a part of the language, such as `i64` and `list`.
+[[nodiscard]] std::vector<std::string_view> languageTypes();
+
+/// @param name The name of a type.
+/// @return Whether it is a part of the language. Such a type is not in the catalogue.
+[[nodiscard]] bool isLanguageType(std::string_view name);
+
+/// What replaces a function that was removed.
+enum class ReplacementKind : uint8_t
+{
+    Function, ///< A function in the catalogue.
+    Field,    ///< A field of a record; the replacement shows how it is read.
+};
+
+/// A function that Endo had before, and what replaces it.
+struct RemovedFunction
+{
+    std::string_view name;        ///< The name.
+    std::string_view replacement; ///< What to write instead: the name of a function, or as in `md.content`.
+    ReplacementKind kind {};      ///< Which of them it is.
+};
+
+/// @return All of them, for error messages.
+[[nodiscard]] std::span<RemovedFunction const> removedFunctions() noexcept;
+
+} // namespace endo::frontend

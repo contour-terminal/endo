@@ -6,9 +6,12 @@
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <cstdint>
+#include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 
+#include <frontend/syntax/Printer.hpp>
 #include <frontend/syntax/TestParser.hpp>
 
 using namespace endo::frontend::syntax;
@@ -343,6 +346,86 @@ TEST_CASE("The parts of an expression have ranges of their own", "[frontend][par
     CHECK(parts[0]->range == range(1, 3, 1, 5));
     CHECK(parts[1]->range == range(1, 6, 1, 7));
     CHECK(parts[2]->range == range(1, 8, 2, 2));
+}
+
+TEST_CASE("A minus knows whether it could start an option of a command", "[frontend][parser]")
+{
+    auto const [source, spacing] = GENERATE(table<char const*, OperatorSpacing>({
+        { "ls -la", OperatorSpacing::TouchesRight },
+        { "ls --all", OperatorSpacing::TouchesRight },
+        { "n - a", OperatorSpacing::Plain },
+        { "n- a", OperatorSpacing::Plain },
+        { "n-1", OperatorSpacing::Plain },
+        { "n -\n    a", OperatorSpacing::Plain },
+        { "n +a", OperatorSpacing::Plain },
+    }));
+    CAPTURE(source);
+    // In a definition, since the parser rejects `ls -la` as a statement.
+    auto const result = parsed(std::format("let x = {}", source));
+    REQUIRE(result.diagnostics.empty());
+    CHECK(std::get<Binary>(only<Let>(result.file).bindings.front().body->node).spacing == spacing);
+}
+
+TEST_CASE("A bare field has a node for the name that it means", "[frontend][parser]")
+{
+    auto const expression = parsed("{ x; y = 1 }");
+    auto const& fields = std::get<Record>(only<ExprStmt>(expression.file).expr->node).fields;
+    CHECK(fields[0].form == FieldForm::Bare);
+    CHECK(std::get<Name>(fields[0].value->node).name == "x");
+    CHECK(fields[0].value->range == range(1, 3, 1, 4));
+    CHECK(fields[1].form == FieldForm::WithValue);
+
+    auto const definition = parsed("let { x; y = z } = r");
+    auto const& target = only<Let>(definition.file).bindings.front().target;
+    auto const& patterns = std::get<RecordPattern>(target->node).fields;
+    CHECK(patterns[0].form == FieldForm::Bare);
+    CHECK(std::get<NamePattern>(patterns[0].pattern->node).name == "x");
+    CHECK(patterns[0].pattern->range == range(1, 7, 1, 8));
+    CHECK(patterns[1].form == FieldForm::WithValue);
+}
+
+TEST_CASE("The names in a text that was skipped are kept", "[frontend][parser]")
+{
+    auto const checkNames = [](std::string_view source, std::string_view printed) {
+        CAPTURE(source);
+        auto const result = parsed(source);
+        CHECK(isSound(result.file));
+        CHECK(print(result.file) == printed);
+    };
+    checkNames("let rec f = )\nand g = 1\nlet h = 2", "(let rec f (error))\n(error g)\n(let h 2)");
+    checkNames("let (a, ), c = 1", "(let (tuple a (error)) (error))\n(error c)");
+    checkNames("type T = A | b | C | D of i64", "(type T A)\n(error C D)");
+    checkNames("type = A | B", "(type  (error))\n(error A B)");
+    checkNames("type =\n    A of i64\n    | B", "(type  (error))\n(error A B)");
+    checkNames("type = A", "(type  (error))");
+    checkNames("type = A || B |> C", "(type  (error))");
+    checkNames("let f x =\n    let y = )\n    let mut z = 2\n    y + z\nf 1",
+               "(let f (x) (block (let y (error))))\n(error z)\n(call f 1)");
+    checkNames("module M =\n    let a = ) || B == c\n    let b = 1",
+               "(module M (block (let a (error)) (let b 1)))");
+    checkNames("module M =\n    let a = )\n    and b = 1\n    let c = 1",
+               "(module M (block (let a (error)) (error b) (let c 1)))");
+}
+
+TEST_CASE("The names of a statement that is nested too deeply are kept", "[frontend][parser]")
+{
+    auto const [head, names] = GENERATE(table<char const*, char const*>({
+        { "let f x = ", "(error f)" },
+        { "let (a, { b; c = d }) = ", "(error a b d)" },
+        { "let p with get () = ", "(error p)" },
+        { "type T = { a: i64 } where ", "(error T)" },
+        { "type T = | A | B where ", "(error T A B)" },
+        { "module M =\n    let x = ", "(error M)" },
+    }));
+    CAPTURE(head);
+    // Only one length makes an expression that is allowed in a statement that is not.
+    auto const isCut = [&](std::size_t length) {
+        auto source = std::string { head } + "1";
+        for ([[maybe_unused]] auto const term: std::views::iota(std::size_t { 0 }, length))
+            source += " + 1";
+        return print(parsed(source).file) == names;
+    };
+    CHECK(std::ranges::any_of(std::views::iota(std::size_t { 250 }, std::size_t { 256 }), isCut));
 }
 
 TEST_CASE("Nodes are numbered from 0 without gaps", "[frontend][parser]")

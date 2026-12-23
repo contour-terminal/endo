@@ -1,0 +1,860 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
+#include <frontend/syntax/TestParser.hpp>
+
+using namespace endo::frontend;
+using endo::typedtree::MarkKind;
+
+namespace
+{
+
+/// Where a built-in function is defined.
+enum class Origin : uint8_t
+{
+    Endo,
+    Native,
+};
+
+/// What a built-in function has to be.
+struct Expected
+{
+    std::string_view name;
+    std::string_view type;
+    uint32_t arity;
+    Origin origin;
+    std::vector<MarkKind> marks;
+};
+
+/// A library file with one mistake.
+struct LibraryMistake
+{
+    std::string_view file;
+    std::string_view source;
+    uint32_t line;
+    uint32_t column;
+    std::string_view message;
+};
+
+/// The errors for some files as text; empty if there are none.
+[[nodiscard]] std::string errorsOf(std::vector<LibraryFile> const& files)
+{
+    auto const catalogue = Catalogue::load(files);
+    auto text = std::string {};
+    if (!catalogue)
+        for (auto const& error: catalogue.error())
+            text += std::format(
+                "{}:{}:{}: {}\n", error.file, error.range.line, error.range.column, error.message);
+    return text;
+}
+
+// {{{ Names in a program
+
+/// Names that are a part of the language.
+constexpr auto LanguageNames = std::to_array<std::string_view>({
+    "Some", "None", "Ok",  "Error", "ref", "force", "args", "result", "self",   "i8",
+    "i16",  "i32",  "i64", "u8",    "u16", "u32",   "u64",  "f32",    "bigint", "f64",
+});
+
+/// Types that are a part of the language.
+constexpr auto LanguageTypes = std::to_array<std::string_view>({
+    "i8",     "i16",  "i32", "i64",  "u8",   "u16",    "u32",    "u64", "f32",  "f64",
+    "bigint", "bool", "str", "unit", "list", "option", "result", "ref", "lazy", "seq",
+});
+
+/// The names that a program defines and those that it uses, without regard to where.
+struct Names
+{
+    std::set<std::string> defined;
+    std::set<std::string> used;
+    std::set<std::string> usedTypes;
+};
+
+/// @return A name with the modules in front of it, or nothing if the expression is another one.
+[[nodiscard]] std::string memberName(syntax::Expr const& expr)
+{
+    if (auto const* const name = std::get_if<syntax::Name>(&expr.node))
+        return name->name;
+    auto const* const field = std::get_if<syntax::Field>(&expr.node);
+    if (field == nullptr)
+        return {};
+    auto const module = memberName(*field->base);
+    auto const isModule = !module.empty() && module.front() >= 'A' && module.front() <= 'Z';
+    return isModule ? std::format("{}.{}", module, field->name) : std::string {};
+}
+
+/// Collects the names in a node and below it.
+class NameCollector
+{
+  public:
+    explicit NameCollector(Names& names): _names { names } {}
+
+    void operator()(syntax::Expr const& expr) const
+    {
+        if (auto name = memberName(expr); !name.empty())
+            _names.used.insert(std::move(name));
+        else
+            visitParts(expr);
+    }
+
+    void operator()(syntax::Pattern const& pattern) const
+    {
+        if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node))
+            _names.defined.insert(name->name);
+        if (auto const* const record = std::get_if<syntax::RecordPattern>(&pattern.node))
+            for (auto const& field: record->fields)
+                _names.defined.insert(field.name);
+        visitParts(pattern);
+    }
+
+    void operator()(syntax::TypeExpr const& type) const
+    {
+        if (auto const* const named = std::get_if<syntax::NamedType>(&type.node))
+            _names.usedTypes.insert(named->name);
+        visitParts(type);
+    }
+
+    void operator()(syntax::Stmt const& statement) const
+    {
+        if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement.node))
+            defineType(*type);
+        if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement.node))
+            _names.defined.insert(import->module.name);
+        if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement.node))
+            _names.defined.insert(module->name.name);
+        if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement.node))
+            _names.defined.insert(property->name.name);
+        visitParts(statement);
+    }
+
+  private:
+    void defineType(syntax::TypeDecl const& type) const
+    {
+        _names.defined.insert(type.name.name);
+        if (auto const* const cases = std::get_if<syntax::UnionDecl>(&type.definition))
+            for (auto const& unionCase: cases->cases)
+                _names.defined.insert(unionCase.name.name);
+    }
+
+    void visitParts(auto const& node) const { syntax::forEachChild(node, *this); }
+
+    Names& _names;
+};
+
+/// @return Whether a program defines a name, or the module it is in.
+[[nodiscard]] bool isDefined(Names const& names, std::string const& name)
+{
+    return names.defined.contains(name) || names.defined.contains(name.substr(0, name.find('.')));
+}
+
+// }}}
+
+} // namespace
+
+TEST_CASE("Catalogue: the embedded files have no errors", "[frontend][catalogue]")
+{
+    auto const files = embeddedLibraryFiles();
+    CHECK(files.size() == 3);
+    CHECK_THAT(errorsOf(files), Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
+{
+    auto const expectations = std::vector<Expected> {
+        // Written in Endo
+        { .name = "map",
+          .type = "('a -> 'b) -> list<'a> -> list<'b>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "fold",
+          .type = "'a -> ('a -> 'b -> 'a) -> list<'b> -> 'a",
+          .arity = 3,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "Command.quote", .type = "str -> str", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "Command.home", .type = "str -> str", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "Command.endLine",
+          .type = "str -> str",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "head", .type = "list<'a> -> option<'a>", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "nth",
+          .type = "i64 -> list<'a> -> option<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "last", .type = "list<'a> -> option<'a>", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "reduce",
+          .type = "('a -> 'a -> 'a) -> list<'a> -> option<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "tail", .type = "list<'a> -> list<'a>", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "trd", .type = "('a, 'b, 'c) -> 'c", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "groupBy",
+          .type = "('a -> 'b) -> list<'a> -> list<('b, list<'a>)>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "Option.bind",
+          .type = "('a -> option<'b>) -> option<'a> -> option<'b>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "Seq.take",
+          .type = "i64 -> seq<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "sort", .type = "list<'a> -> list<'a>", .arity = 1, .origin = Origin::Endo, .marks = {} },
+        { .name = "sortBy",
+          .type = "('a -> 'b) -> list<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "take",
+          .type = "i64 -> list<'a> -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "replicate",
+          .type = "i64 -> 'a -> list<'a>",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        { .name = "Option.defaultValue",
+          .type = "'a -> option<'a> -> 'a",
+          .arity = 2,
+          .origin = Origin::Endo,
+          .marks = {} },
+        // In the runtime
+        { .name = "println", .type = "'a -> unit", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "ps",
+          .type = "unit -> list<ProcessInfo>",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "exec",
+          .type = "str -> list<str> -> result<unit, Error>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "exit", .type = "i64 -> 'a", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "ls",
+          .type = "str -> result<list<FileInfo>, str>",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "Json.query",
+          .type = "str -> str -> result<list<str>, str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "File.readLine",
+          .type = "FileHandle -> result<option<str>, str>",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "repeat", .type = "i64 -> str -> str", .arity = 2, .origin = Origin::Native, .marks = {} },
+        { .name = "split",
+          .type = "str -> str -> list<str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "formatNumber",
+          .type = "str -> i64 -> str",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "Process.signal",
+          .type = "i64 -> i64 -> result<unit, str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "tryBigint",
+          .type = "'a -> option<bigint> with 'a: number",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "checkedMod",
+          .type = "'a -> 'a -> option<'a> with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "env", .type = "str -> option<str>", .arity = 1, .origin = Origin::Native, .marks = {} },
+        { .name = "range",
+          .type = "'a -> 'a -> list<'a> with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "rangeStep",
+          .type = "'a -> 'a -> 'a -> list<'a> with 'a: integer",
+          .arity = 3,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "charRange",
+          .type = "str -> str -> list<str>",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "parseI64",
+          .type = "str -> result<i64, str>",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "tryU8",
+          .type = "'a -> option<u8> with 'a: number",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "checkedAdd",
+          .type = "'a -> 'a -> option<'a> with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "checkedDiv",
+          .type = "'a -> 'a -> option<'a> with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "wrappingDiv",
+          .type = "'a -> 'a -> 'a with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = { MarkKind::DivisionByZero } },
+        { .name = "saturatingPow",
+          .type = "'a -> 'a -> 'a with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = { MarkKind::NegativeExponent } },
+        { .name = "shiftLeft",
+          .type = "'a -> i64 -> 'a with 'a: integer",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = { MarkKind::ShiftAmount } },
+        { .name = "sum",
+          .type = "list<'a> -> 'a with 'a: number",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = { MarkKind::Overflow } },
+        { .name = "Size.fromKB",
+          .type = "i64 -> Size",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = { MarkKind::Overflow } },
+        { .name = "File.close",
+          .type = "FileHandle -> unit",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = {} },
+        { .name = "Path.separator", .type = "str", .arity = 0, .origin = Origin::Native, .marks = {} },
+        { .name = "Completion.register",
+          .type = "str -> (list<str> -> str -> list<Completion>) -> unit",
+          .arity = 2,
+          .origin = Origin::Native,
+          .marks = {} },
+    };
+    for (auto const& expected: expectations)
+    {
+        INFO(expected.name);
+        auto const* const function = Catalogue::builtIn().findFunction(expected.name);
+        CHECK(function != nullptr);
+        if (function == nullptr)
+            continue;
+        CHECK(function->name == expected.name);
+        CHECK(toString(function->type) == expected.type);
+        CHECK(function->arity == expected.arity);
+        CHECK(function->isNative == (expected.origin == Origin::Native));
+        CHECK(function->marks == expected.marks);
+    }
+}
+
+TEST_CASE("Catalogue: types", "[frontend][catalogue]")
+{
+    auto const& catalogue = Catalogue::builtIn();
+
+    auto const* const file = catalogue.findType("FileHandle");
+    REQUIRE(file != nullptr);
+    CHECK(file->closedBy == "File.close");
+    CHECK(file->declaration == nullptr);
+
+    auto const* const error = catalogue.findType("Error");
+    REQUIRE(error != nullptr);
+    CHECK(error->closedBy.empty());
+    REQUIRE(error->declaration != nullptr);
+    auto const* const record = std::get_if<syntax::RecordDecl>(&error->declaration->definition);
+    REQUIRE(record != nullptr);
+    CHECK(record->fields.size() == 2);
+}
+
+TEST_CASE("Catalogue: what is not in it", "[frontend][catalogue]")
+{
+    auto const& catalogue = Catalogue::builtIn();
+    for (auto const* const name: { "", "Map", "take2", "Prelude.map", "Option", "sortByKey", "format" })
+    {
+        INFO(name);
+        CHECK(catalogue.findFunction(name) == nullptr);
+    }
+    CHECK(catalogue.findType("i64") == nullptr);
+    CHECK(catalogue.findType("list") == nullptr);
+}
+
+TEST_CASE("Catalogue: removed functions have a replacement in it", "[frontend][catalogue]")
+{
+    for (auto const& removed: removedFunctions())
+    {
+        INFO(removed.name);
+        CHECK(Catalogue::builtIn().findFunction(removed.name) == nullptr);
+        if (removed.kind == ReplacementKind::Function)
+            CHECK(Catalogue::builtIn().findFunction(removed.replacement) != nullptr);
+    }
+}
+
+TEST_CASE("Catalogue: the content of Markdown is a field now", "[frontend][catalogue]")
+{
+    auto const removed = std::ranges::find(removedFunctions(), "Markdown.content", &RemovedFunction::name);
+    REQUIRE(removed != removedFunctions().end());
+    CHECK(removed->replacement == "md.content");
+    CHECK(removed->kind == ReplacementKind::Field);
+
+    auto const* const markdown = Catalogue::builtIn().findType("Markdown");
+    REQUIRE(markdown != nullptr);
+    REQUIRE(markdown->declaration != nullptr);
+    auto const* const record = std::get_if<syntax::RecordDecl>(&markdown->declaration->definition);
+    REQUIRE(record != nullptr);
+    CHECK(std::ranges::contains(record->fields, "content", &syntax::FieldDecl::name));
+}
+
+TEST_CASE("Catalogue: mistakes in library files are reported with file and place", "[frontend][catalogue]")
+{
+    auto const mistakes = std::vector<LibraryMistake> {
+        { .file = "N.endoi",
+          .source = "val f : i64\nval f : str",
+          .line = 2,
+          .column = 5,
+          .message = "'f' is defined twice" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks overflow, big",
+          .line = 1,
+          .column = 36,
+          .message = "unknown mark 'big'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks overflow, overflow",
+          .line = 1,
+          .column = 36,
+          .message = "the mark 'overflow' is given twice" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> int",
+          .line = 1,
+          .column = 16,
+          .message = "there is no type 'int'" },
+        { .file = "N.endoi",
+          .source = "val f : list<i64, i64>",
+          .line = 1,
+          .column = 9,
+          .message = "the type 'list' needs 1 type argument(s), but 2 are given" },
+        { .file = "N.endoi",
+          .source = "val f<'n: even> : 'n",
+          .line = 1,
+          .column = 11,
+          .message = "unknown limit of a type variable" },
+        { .file = "N.endoi",
+          .source = "val f<'m: integer> : 'n",
+          .line = 1,
+          .column = 7,
+          .message = "the type does not use 'm" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 uses fs.look",
+          .line = 1,
+          .column = 25,
+          .message = "unknown effect 'fs.look'" },
+        { .file = "N.endoi",
+          .source = "type T = { x: int }",
+          .line = 1,
+          .column = 15,
+          .message = "there is no type 'int'" },
+        { .file = "N.endoi",
+          .source = "type T = { x: 'a }",
+          .line = 1,
+          .column = 15,
+          .message = "there is no type variable 'a" },
+        { .file = "N.endoi",
+          .source = "type list = { x: i64 }",
+          .line = 1,
+          .column = 6,
+          .message = "the type 'list' is defined twice" },
+        { .file = "N.endoi",
+          .source = "type T = { x: i64 }\ntype T = { y: i64 }",
+          .line = 2,
+          .column = 6,
+          .message = "the type 'T' is defined twice" },
+        { .file = "N.endoi",
+          .source = "type T closed by f",
+          .line = 1,
+          .column = 18,
+          .message = "there is no function 'f'" },
+        { .file = "N.endoi",
+          .source = "type T closed by f\nval f : i64 -> unit",
+          .line = 1,
+          .column = 18,
+          .message = "'f' cannot close a 'T'" },
+        { .file = "N.endoi",
+          .source = "type T closed by f\nval f : T -> unit marks overflow",
+          .line = 1,
+          .column = 18,
+          .message = "'f' cannot close a 'T'" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 = x\nlet f (x: i64): i64 = x",
+          .line = 2,
+          .column = 5,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let f x: i64 = x",
+          .line = 1,
+          .column = 7,
+          .message = "'f' must state all its types" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64) = x",
+          .line = 1,
+          .column = 5,
+          .message = "'f' must state all its types" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i32): int = x",
+          .line = 1,
+          .column = 17,
+          .message = "there is no type 'int'" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: int): i32 = x",
+          .line = 1,
+          .column = 19,
+          .message = "there is no type 'int'" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 uses look = x",
+          .line = 1,
+          .column = 26,
+          .message = "unknown effect 'look'" },
+        { .file = "Prelude.endo",
+          .source = "let x: i64 = 1",
+          .line = 1,
+          .column = 5,
+          .message = "a library file defines only functions" },
+        { .file = "Prelude.endo",
+          .source = "print 1",
+          .line = 1,
+          .column = 1,
+          .message = "a library file has only functions, types and modules" },
+        { .file = "Prelude.endo",
+          .source = "module M =\n    let f (x: int): i64 = 1",
+          .line = 2,
+          .column = 15,
+          .message = "there is no type 'int'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks index",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'index'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks narrowing",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'narrowing'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 -> i64 marks unreachable",
+          .line = 1,
+          .column = 26,
+          .message = "a call of a built-in cannot have the mark 'unreachable'" },
+        { .file = "N.endoi",
+          .source = "val f : i64 marks overflow",
+          .line = 1,
+          .column = 19,
+          .message = "only a function has marks" },
+        { .file = "N.endoi",
+          .source = "val f<'n: integer, 'n: number> : 'n",
+          .line = 1,
+          .column = 20,
+          .message = "the type variable 'n is given twice" },
+        { .file = "N.endoi",
+          .source = "type T<'a, 'a> = { x: 'a }",
+          .line = 1,
+          .column = 12,
+          .message = "the type variable 'a is given twice" },
+        { .file = "N.endoi",
+          .source = "type T<'n: bigint> = { x: i64 }",
+          .line = 1,
+          .column = 8,
+          .message = "a type in a library file cannot depend on a value" },
+        { .file = "N.endoi",
+          .source = "type T = { x: i64; x: str }",
+          .line = 1,
+          .column = 20,
+          .message = "the field 'x' is given twice" },
+        { .file = "N.endoi",
+          .source = "type T = | A | A",
+          .line = 1,
+          .column = 16,
+          .message = "the case 'A' is given twice" },
+        { .file = "N.endoi",
+          .source = "type T = | A of x: i64 * x: i64",
+          .line = 1,
+          .column = 26,
+          .message = "the field 'x' is given twice" },
+        { .file = "N.endoi",
+          .source = "val f : (i64 where self > 0) -> i64",
+          .line = 1,
+          .column = 10,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 = x\nlet private f (x: i64): i64 = x",
+          .line = 2,
+          .column = 13,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 = x\nlet f (x: i64): i64 = x",
+          .line = 2,
+          .column = 5,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 = x\nlet private f (x: i64): i64 = x",
+          .line = 2,
+          .column = 13,
+          .message = "'f' is defined twice" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64) (x: i64): i64 = x",
+          .line = 1,
+          .column = 17,
+          .message = "the name 'x' is given twice" },
+        { .file = "Prelude.endo",
+          .source = "let mut f (x: i64): i64 = x",
+          .line = 1,
+          .column = 9,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let use f (x: i64): i64 = x",
+          .line = 1,
+          .column = 9,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let manual f (x: i64): i64 = x",
+          .line = 1,
+          .column = 12,
+          .message = "a library function is defined with 'let' or 'let private'" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 requires x > 0 = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 ensures result > 0 = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 decreases x = x",
+          .line = 1,
+          .column = 21,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64 where self > 0): i64 = x",
+          .line = 1,
+          .column = 11,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let private f (x: i64): i64 requires x > 0 = x",
+          .line = 1,
+          .column = 29,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 =\n    let g (y: i64): i64 requires y > 0 = y\n    g x",
+          .line = 2,
+          .column = 25,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): unit =\n    while x > 0 do\n        invariant x > 0\n        ()",
+          .line = 3,
+          .column = 9,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 =\n    assert x > 0\n    x",
+          .line = 2,
+          .column = 5,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "let f (x: i64): i64 =\n    assume x > 0 because \"it is\"\n    x",
+          .line = 2,
+          .column = 5,
+          .message = "contracts in library files are not supported yet" },
+        { .file = "Prelude.endo",
+          .source = "module M =\n    type T = { x: i64 }",
+          .line = 2,
+          .column = 5,
+          .message = "a type in a library file stands outside of modules" },
+    };
+    for (auto const& mistake: mistakes)
+    {
+        INFO(mistake.source);
+        auto const errors =
+            errorsOf({ { .name = std::string { mistake.file }, .content = std::string { mistake.source } } });
+        INFO(errors);
+        CHECK(errors.starts_with(
+            std::format("{}:{}:{}: {}", mistake.file, mistake.line, mistake.column, mistake.message)));
+        CHECK(std::ranges::count(errors, '\n') == 1);
+    }
+}
+
+TEST_CASE("Catalogue: a name in two files is reported in the second", "[frontend][catalogue]")
+{
+    CHECK(errorsOf({ { .name = "N.endoi", .content = "val f : i64\nval M.g : i64" },
+                     { .name = "Prelude.endo", .content = "let f (x: i64): i64 = x" },
+                     { .name = "M.endo", .content = "let f (x: i64): i64 = x\nlet g (x: i64): i64 = x" } })
+          == "Prelude.endo:1:5: 'f' is defined twice\nM.endo:2:5: 'M.g' is defined twice\n");
+}
+
+TEST_CASE("Catalogue: a private name in one file cannot be a public one in another", "[frontend][catalogue]")
+{
+    CHECK(errorsOf({ { .name = "N.endoi", .content = "val f : i64" },
+                     { .name = "Prelude.endo", .content = "let private f (x: i64): i64 = x" } })
+          == "Prelude.endo:1:13: 'f' is defined twice\n");
+}
+
+TEST_CASE("Catalogue: private names in different modules do not meet", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(std::vector<LibraryFile> {
+        { .name = "Prelude.endo",
+          .content = "let private f (x: i64): i64 = x\nmodule M =\n    let private f (x: i64): i64 = x" },
+        { .name = "N.endo", .content = "let f (x: i64): i64 = x" } });
+    REQUIRE(catalogue.has_value());
+    CHECK(catalogue->findFunction("f") == nullptr);
+    CHECK(catalogue->findFunction("M.f") == nullptr);
+    CHECK(catalogue->findFunction("N.f") != nullptr);
+}
+
+TEST_CASE("Catalogue: a library function can have no arguments", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(
+        std::vector<LibraryFile> { { .name = "Prelude.endo", .content = "let f (): i64 = 1" } });
+    REQUIRE(catalogue.has_value());
+    auto const* const function = catalogue->findFunction("f");
+    REQUIRE(function != nullptr);
+    CHECK(toString(function->type) == "unit -> i64");
+    CHECK(function->arity == 1);
+}
+
+TEST_CASE("Catalogue: files can use types of later files", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(
+        std::vector<LibraryFile> { { .name = "M.endo", .content = "let f (x: T<i64>): U = y" },
+                                   { .name = "N.endoi",
+                                     .content = "type T<'a> = { x: 'a; u: U }\n"
+                                                "type U = | A of T<i64> | B" } });
+    REQUIRE(catalogue.has_value());
+    auto const* const function = catalogue->findFunction("M.f");
+    REQUIRE(function != nullptr);
+    CHECK(toString(function->type) == "T<i64> -> U");
+}
+
+TEST_CASE("Catalogue: it lists its functions and types", "[frontend][catalogue]")
+{
+    auto const catalogue = Catalogue::load(std::vector<LibraryFile> {
+        { .name = "N.endoi", .content = "type U = | A\ntype T = { x: i64 }\nval Mn.h : i64" },
+        { .name = "Prelude.endo", .content = "let g (x: i64): i64 = x\nlet private p (x: i64): i64 = x" },
+        { .name = "M.endo",
+          .content = "let f (x: i64): i64 = x\nmodule In =\n    let i (x: i64): i64 = x" } });
+    REQUIRE(catalogue.has_value());
+    CHECK(std::ranges::equal(catalogue->functions() | std::views::transform(&CatalogueFunction::name),
+                             std::to_array<std::string_view>({ "M.In.i", "M.f", "Mn.h", "g" })));
+    CHECK(std::ranges::equal(catalogue->types() | std::views::transform(&CatalogueType::name),
+                             std::to_array<std::string_view>({ "T", "U" })));
+
+    for (auto const* const module: { "M", "M.In", "Mn" })
+    {
+        INFO(module);
+        CHECK(catalogue->hasModule(module));
+    }
+    for (auto const* const name: { "", "g", "p", "In", "M.f", "M.", "T", "Z", "m" })
+    {
+        INFO(name);
+        CHECK_FALSE(catalogue->hasModule(name));
+    }
+}
+
+TEST_CASE("Catalogue: the types of the language", "[frontend][catalogue]")
+{
+    CHECK(std::ranges::is_permutation(languageTypes(), LanguageTypes));
+    CHECK(std::ranges::all_of(LanguageTypes, isLanguageType));
+    for (auto const* const name: { "", "I64", "int", "Option", "Error" })
+    {
+        INFO(name);
+        CHECK_FALSE(isLanguageType(name));
+    }
+}
+
+TEST_CASE("Catalogue: it has every name that the strict programs use", "[frontend][catalogue][corpus]")
+{
+    auto const& catalogue = Catalogue::builtIn();
+    auto checked = std::size_t { 0 };
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    {
+        // The mistakes can be about names. Resolver_test.cpp looks at all programs.
+        auto const parsed = syntax::testing::parsed(program.source);
+        if (!parsed.diagnostics.empty() || !syntax::testing::valuesOf(program, "# expect-error:").empty())
+            continue;
+
+        auto names = Names {};
+        std::ranges::for_each(parsed.file.statements,
+                              [&](auto const& statement) { NameCollector { names }(*statement); });
+        INFO(program.name);
+        for (auto const& name: names.used)
+            if (!isDefined(names, name) && !std::ranges::contains(LanguageNames, name))
+            {
+                INFO(name);
+                CHECK(catalogue.findFunction(name) != nullptr);
+                ++checked;
+            }
+        for (auto const& name: names.usedTypes)
+            if (!isDefined(names, name) && !std::ranges::contains(LanguageTypes, name))
+            {
+                INFO(name);
+                CHECK(catalogue.findType(name) != nullptr);
+                ++checked;
+            }
+    }
+    CHECK(checked > 300);
+}
+
+TEST_CASE("Catalogue: it has the functions that the language itself calls", "[frontend][catalogue]")
+{
+    // See "What the surface language turns into" in docs/internals/typed-tree.md.
+    for (auto const* const name: { "concat",
+                                   "toText",
+                                   "append",
+                                   "range",
+                                   "rangeStep",
+                                   "charRange",
+                                   "Size.fromBytes",
+                                   "TimeSpan.fromMilliseconds",
+                                   "Env.set" })
+    {
+        INFO(name);
+        CHECK(Catalogue::builtIn().findFunction(name) != nullptr);
+    }
+}

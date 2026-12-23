@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function for any type cannot use a built-in function for integers
+# expect-error: a number is needed here, but 'a can be any type
+# mode: check
+
+uses console
+
+let next (x: 'a): option<'a> = checkedAdd x x
+
+println (next 1)

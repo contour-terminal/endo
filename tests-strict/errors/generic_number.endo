@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function for lists of any type cannot use a built-in function for numbers
+# expect-error: a number is needed here, but 'a can be any type
+# mode: check
+
+uses console
+
+let total (xs: list<'a>): 'a = sum xs
+
+println (total [1; 2])

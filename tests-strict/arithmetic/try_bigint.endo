@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: tryBigint drops a fraction, and gives None for what is not a finite number
+# expect: Some 42
+# expect: Some 2
+# expect: Some -2
+# expect: Some 100000000000000000000
+# expect: None
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+println (tryBigint 42)
+println (tryBigint 2.75)
+println (tryBigint (-2.75))
+println (tryBigint 1e20)
+println (tryBigint (0.0 / 0.0))
+println (tryBigint (1.0 / 0.0))
