@@ -388,6 +388,9 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP: Isoline hashes core-cpp's MANIFEST into the identity of
 # compiled code it caches, and only a vendored core-cpp has that file. With this switch a changed
 # core-cpp no longer invalidates such a cache, so endo must not keep one on disk while it is on.
+# The compiled runtime module in endo (src/runtime) is safe although it is such code: it is part of the
+# executable, and every build whose core-cpp or Isoline changed relinks the tool that makes it and runs it
+# again, so it cannot outlive what it was compiled with.
 set(ENDO_USE_ISOLINE OFF)
 if((ENDO_TESTING OR ENDO_ISOLINE_SHELL) AND NOT EMSCRIPTEN)
     set(ENDO_USE_ISOLINE ON)

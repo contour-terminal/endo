@@ -331,6 +331,20 @@ api::ExecutionEngine eachEngine()
     return GENERATE(api::ExecutionEngine::Interpreter, api::ExecutionEngine::Compiled);
 }
 
+/// Skips the test in a build that is meant to have no compiled code. Fails it if the code is missing for any
+/// other reason.
+void requireEmbeddedCode()
+{
+    using endo::runtime::Precompilation;
+    auto const made = endo::runtime::precompilation();
+    if (made == Precompilation::CrossCompiled)
+        SKIP("a cross-compiled build has no such code");
+    if (made == Precompilation::BuildCpuLacksFeatures)
+        SKIP("the machine that built this lacks features that the code needs");
+    REQUIRE(made == Precompilation::Done);
+    REQUIRE_FALSE(endo::runtime::precompiledRuntimeModule().empty());
+}
+
 using enum InterruptAnswer;
 using Phases = std::vector<InterruptPhase>;
 using Printed = std::vector<int32_t>;
@@ -347,8 +361,7 @@ constexpr auto Failed = Ending { .kind = EndingKind::Failure, .first = 5, .secon
 
 TEST_CASE("RuntimeModule.the_code_in_endo_is_used")
 {
-    if (endo::runtime::precompiledRuntimeModule().empty())
-        SKIP("this build has no such code");
+    requireEmbeddedCode();
     std::ignore = endo::runtime::testing::runtimeOrSkip(api::ExecutionEngine::Compiled);
     auto const lacking = endo::runtime::FixedCpuFeatures.without(api::HostCpuFeatureProbe {}.features());
     if (lacking != isoline::compiler::machine::CpuFeatures {})
@@ -360,9 +373,8 @@ TEST_CASE("RuntimeModule.the_code_in_endo_is_used")
 TEST_CASE("RuntimeModule.the_code_in_endo_is_refused_with_other_cpu_features")
 {
     // What happens on a machine that lacks some of the fixed features. Here it has more of them.
+    requireEmbeddedCode();
     auto const code = endo::runtime::precompiledRuntimeModule();
-    if (code.empty())
-        SKIP("this build has no such code");
     auto config = endo::runtime::testing::configFor(api::ExecutionEngine::Compiled);
     config.cpuFeatures = api::HostCpuFeatureProbe {}.features();
     auto const engine = api::Engine { config };

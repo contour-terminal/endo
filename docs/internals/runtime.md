@@ -16,11 +16,14 @@ cleanup.
 ## The runtime module as machine code
 
 To compile the runtime module takes longer than all the rest of a start. So the build tool `endo-precompile` compiles it
-when endo is built, and the object of Isoline that it writes becomes part of endo. endo compiles the module itself, as
+when endo is built, and the object of Isoline that it writes becomes part of endo. Loading it checks the header and
+the structure of the object, but not the machine code itself, which is trusted as little or as much as the rest of
+endo. endo compiles the module itself, as
 its source is in the object as well, if
 
 - endo was cross-compiled, since the tool compiles only for the kind of machine it runs on,
-- Isoline could not compile on the machine that built endo; the build then prints a warning,
+- the machine that built endo lacks one of the CPU features below, or Isoline could not compile on it; the build then
+  prints a warning,
 - or Isoline refuses to load the object.
 
 Isoline links only modules that were compiled with the same CPU features. As those of the runtime module are fixed when

@@ -5,12 +5,12 @@
 //
 //     endo-precompile <output.cpp>
 //
-// The output defines endo::runtime::precompiledRuntimeModule() (RuntimeModule.hpp). The tool compiles for the
-// kind of machine it runs on, so it is not used when cross-compiling. The code fits only the Isoline that the
-// tool is linked with, which is that of endo. If Isoline cannot compile here, the source says that there is
-// no code, and endo compiles the module when it starts.
-
-#include <core/Random.hpp>
+// The output defines endo::runtime::precompiledRuntimeModule() and precompilation() (RuntimeModule.hpp). The
+// tool compiles for the kind of machine it runs on, so it is not used when cross-compiling. The code fits
+// only the Isoline that the tool is linked with, which is that of endo. If this machine lacks CPU features
+// that the code is to use, or Isoline cannot compile here, the source says that there is no code, and endo
+// compiles the module when it starts. The same tool writes the same bytes every time, so that the compiler
+// cache finds them.
 
 #include <algorithm>
 #include <array>
@@ -48,18 +48,42 @@ namespace cache = isoline::cache;
 /// How many numbers stand on one line of the output.
 constexpr auto NumbersPerLine = std::size_t { 4 };
 
+using endo::runtime::Precompilation;
+
+/// Why there is no code.
+struct NoCode
+{
+    Precompilation reason; ///< What the generated source says.
+    std::string message;   ///< What the warning says.
+};
+
+/// The key of the seal. Nobody checks the seal: tool and endo come from the same build, and the object is
+/// part of endo's executable. It is constant, so that every run writes the same bytes.
+constexpr auto SealKey = std::array<std::byte, cache::MacKey::Bytes> {};
+
 /// Compiles the runtime module.
 /// @return The object, in the form that Isoline loads; or why there is none.
-std::expected<std::vector<std::byte>, std::string> precompile()
+std::expected<std::vector<std::byte>, NoCode> precompile()
 {
-    auto const engine = api::Engine { endo::runtime::configFor(api::ExecutionEngine::Compiled) };
+    auto const config = endo::runtime::configFor(api::ExecutionEngine::Compiled);
+    // Code for other features would be refused by machines that have all of the fixed ones.
+    if (config.cpuFeatures != endo::runtime::FixedCpuFeatures)
+        return std::unexpected { NoCode {
+            .reason = Precompilation::BuildCpuLacksFeatures,
+            .message =
+                "the CPU of this machine lacks features that endo's compiled code uses (x86-64-v2)" } };
+    auto const engine = api::Engine { config };
     auto const module = endo::runtime::runtimeModule();
     auto payload = engine.precompile(module);
     if (!payload)
-        return std::unexpected { api::describe(payload.error()) };
-    // Nobody checks the seal of code that is part of endo, so the key is not kept.
+        return std::unexpected { NoCode { .reason = Precompilation::Failed,
+                                          .message = api::describe(payload.error()) } };
+    auto const key = cache::MacKey::fromBytes(SealKey);
+    if (!key)
+        return std::unexpected { NoCode { .reason = Precompilation::Failed,
+                                          .message = "the key of the seal has the wrong size" } };
     return cache::sealObject(
-               cache::MacKey::generate(core::systemRandom()),
+               *key,
                cache::ObjectContents {
                    .source = cache::CoreModuleSource { .moduleHash = cache::hashModule(module) },
                    .identity = engine.identity(),
@@ -71,8 +95,9 @@ std::expected<std::vector<std::byte>, std::string> precompile()
 
 /// The C++ source that holds @p bytes: as numbers of eight bytes, which compile much faster than single ones.
 /// @param bytes The object; may be empty.
+/// @param precompilation Why it is, or is not.
 /// @return The source.
-std::string sourceWith(std::span<std::byte const> bytes)
+std::string sourceWith(std::span<std::byte const> bytes, Precompilation precompilation)
 {
     constexpr auto Size = sizeof(uint64_t);
     // An array cannot be empty.
@@ -106,8 +131,14 @@ std::string sourceWith(std::span<std::byte const> bytes)
                           "std::span<std::byte const> endo::runtime::precompiledRuntimeModule() noexcept\n"
                           "{{\n"
                           "    return std::as_bytes(std::span {{ Numbers }}).first({});\n"
+                          "}}\n"
+                          "\n"
+                          "endo::runtime::Precompilation endo::runtime::precompilation() noexcept\n"
+                          "{{\n"
+                          "    return Precompilation {{ {} }};\n"
                           "}}\n",
-                          bytes.size());
+                          bytes.size(),
+                          std::to_underlying(precompilation));
     return source;
 }
 
@@ -126,10 +157,10 @@ int main(int argc, char const* argv[])
         auto const object = precompile();
         if (!object)
             std::cerr << "endo-precompile: warning: endo will compile its runtime module at every start: "
-                      << object.error() << '\n';
+                      << object.error().message << '\n';
         auto const path = std::filesystem::path { arguments[1] };
         auto file = std::ofstream { path, std::ios::binary };
-        file << sourceWith(object ? std::span<std::byte const> { *object } : std::span<std::byte const> {});
+        file << (object ? sourceWith(*object, Precompilation::Done) : sourceWith({}, object.error().reason));
         file.close();
         if (!file)
         {
