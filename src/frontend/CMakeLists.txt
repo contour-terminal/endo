@@ -39,6 +39,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Diagnostic_test.cpp
         LexerOptions_test.cpp
+        syntax/Corpus_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserDecl_test.cpp
         syntax/ParserExpr_test.cpp
@@ -46,6 +47,8 @@ if(ENDO_TESTING)
         syntax/ParserError_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
     enable_sanitizers(test-endo-frontend)
     enable_clang_tidy(test-endo-frontend)

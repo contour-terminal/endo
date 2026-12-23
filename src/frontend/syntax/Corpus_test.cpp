@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <frontend/syntax/TestParser.hpp>
+
+using namespace endo::frontend::syntax;
+using testing::parsed;
+using testing::shown;
+using namespace std::string_view_literals;
+
+namespace
+{
+
+/// The folder with the programs in the strict language.
+constexpr auto Corpus = std::string_view { ENDO_STRICT_TESTS_DIR };
+
+/// Correct programs that the parser does not read yet, as paths below the corpus folder.
+/// This list must be empty before the branch is merged.
+constexpr auto KnownProblems = std::array<std::string_view, 0> {};
+
+/// A program of the corpus.
+struct Program
+{
+    std::string name; ///< Its path below the corpus folder, with '/' between the parts.
+    std::string source;
+};
+
+/// @return The whole content of a file.
+[[nodiscard]] std::string readFile(std::filesystem::path const& path)
+{
+    auto stream = std::ifstream { path, std::ios::binary };
+    REQUIRE(stream.is_open());
+    return { std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> {} };
+}
+
+/// @return Every program of the corpus, ordered by name.
+[[nodiscard]] std::vector<Program> corpus()
+{
+    auto programs = std::vector<Program> {};
+    for (auto const& entry: std::filesystem::recursive_directory_iterator { Corpus })
+        if (entry.is_regular_file() && entry.path().extension() == ".endo")
+            programs.push_back({ .name = entry.path().lexically_relative(Corpus).generic_string(),
+                                 .source = readFile(entry.path()) });
+    std::ranges::sort(programs, {}, &Program::name);
+    return programs;
+}
+
+/// @return Whether a program has a line that begins with `directive`.
+[[nodiscard]] bool hasDirective(Program const& program, std::string_view directive)
+{
+    return std::ranges::any_of(program.source | std::views::split('\n'), [&](auto const& line) {
+        return std::string_view { line }.starts_with(directive);
+    });
+}
+
+/// @return The names of the programs for which `isWrong` holds.
+template <typename Predicate>
+[[nodiscard]] std::vector<std::string> namesWhere(std::vector<Program> const& programs, Predicate isWrong)
+{
+    return programs | std::views::filter(isWrong) | std::views::transform(&Program::name)
+           | std::ranges::to<std::vector>();
+}
+
+} // namespace
+
+TEST_CASE("Corpus: every strict program parses", "[frontend][corpus]")
+{
+    auto const programs = corpus();
+    REQUIRE_THAT(programs, !Catch::Matchers::IsEmpty());
+
+    for (auto const& program: programs)
+    {
+        if (hasDirective(program, "# expect-error:"))
+            continue;
+        auto const result = parsed(program.source);
+        INFO(program.name);
+        INFO(shown(result, program.source));
+        // A known problem that is gone must leave the list.
+        CHECK(result.diagnostics.empty() != std::ranges::contains(KnownProblems, program.name));
+    }
+}
+
+TEST_CASE("Corpus: known problems name existing files", "[frontend][corpus]")
+{
+    auto const programs = corpus();
+    for (auto const name: KnownProblems)
+    {
+        INFO(name);
+        CHECK(std::ranges::contains(programs, name, &Program::name));
+    }
+}
+
+TEST_CASE("Corpus: every program uses the mode for the checker", "[frontend][corpus]")
+{
+    CHECK_THAT(
+        namesWhere(corpus(), [](Program const& program) { return !hasDirective(program, "# mode: check"); }),
+        Catch::Matchers::IsEmpty());
+}
+
+TEST_CASE("Corpus: only modules begin with an upper-case letter", "[frontend][corpus]")
+{
+    auto const isModule = [](Program const& program) {
+        auto const fileName = std::string_view { program.name }.substr(program.name.rfind('/') + 1);
+        return std::isupper(static_cast<unsigned char>(fileName.front())) != 0;
+    };
+    CHECK_THAT(namesWhere(corpus(), isModule),
+               Catch::Matchers::RangeEquals(std::array { "completers/SshHosts.endo"sv }));
+}
