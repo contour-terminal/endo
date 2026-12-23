@@ -344,24 +344,35 @@ if(ENDO_TESTING)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
 
-    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows.
+    # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows: "<test>|<tree>|<exit code>|<output>".
+    # The program of engine-environment sees a variable that Env.set has set.
     if(ENDO_ISOLINE_SHELL)
-        set(_engine_exit 3)
-        set(_engine_text "body.*finally")
+        set(_engine_tests
+            "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally"
+            "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$")
     else()
-        set(_engine_exit 1)
-        set(_engine_text "Unknown option: --engine=isoline")
+        set(_engine_tests
+            "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline")
     endif()
-    add_test(
-        NAME engine-option
-        COMMAND ${CMAKE_COMMAND}
-            -DENDO=$<TARGET_FILE:endo-bin>
-            -DTREE=${CMAKE_SOURCE_DIR}/tests-trees/cleanup-after-exit.tree
-            -DEXPECT_EXIT=${_engine_exit}
-            "-DEXPECT_TEXT=${_engine_text}"
-            -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
-    )
-    set_tests_properties(engine-option PROPERTIES TIMEOUT 60)
+    foreach(_row IN LISTS _engine_tests)
+        string(REPLACE "|" ";" _row "${_row}")
+        list(GET _row 0 _name)
+        list(GET _row 1 _tree)
+        list(GET _row 2 _exit)
+        list(GET _row 3 _text)
+        add_test(
+            NAME ${_name}
+            COMMAND ${CMAKE_COMMAND}
+                -DENDO=$<TARGET_FILE:endo-bin>
+                -DTREE=${CMAKE_SOURCE_DIR}/${_tree}
+                -DEXPECT_EXIT=${_exit}
+                "-DEXPECT_TEXT=${_text}"
+                -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
+        )
+        set_tests_properties(${_name} PROPERTIES
+            TIMEOUT 60
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:endo-test-program>")
+    endforeach()
 
     # Documentation snippet validation test
     find_package(Python3 COMPONENTS Interpreter QUIET)

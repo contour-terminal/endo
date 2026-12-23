@@ -58,6 +58,8 @@ class OutputHost final: public runtime::Host
         std::fwrite(text.data(), 1, text.size(), stdout);
     }
 
+    void flush() noexcept override { std::fflush(stdout); }
+
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
 };
 

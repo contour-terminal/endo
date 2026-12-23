@@ -9,61 +9,66 @@ endo --engine=isoline FILE.tree
 
 It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.
 
+The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
+it sets with `Env.set` reaches the programs it starts. Two things are missing so far: Ctrl-C ends `endo` at once, without
+cleanup, and a program goes on when nobody reads its output any more, as in `endo --engine=isoline FILE.tree | head`.
+
 ## What it costs
 
 These are first numbers. They were taken on 2026-12-23 on an Apple M1 Max with macOS 26.5.1, with Homebrew's Clang
-23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `16bb7f7cf020`. The machine
-was busy with other work (load average about 40 on 10 cores), so each time is the smallest of 200 runs. The runs of
-all rows took turns. x86-64, Linux and Windows have not been measured.
+23.1.6, the preset `clang-release`, without the agent and without binaryen, and Isoline at `d9ba66bafa02`. The machine
+was busy with other work (load average between 55 and 70 on 10 cores), so each time is the smallest of many runs, and
+the runs of all rows took turns. x86-64, Linux and Windows have not been measured.
 
 ### Size
 
 | `endo` | As built | After `strip -x` |
 |---|---|---|
-| without Isoline | 10,687,208 bytes | 9,126,432 bytes |
-| with Isoline | 19,076,616 bytes | 14,065,488 bytes |
+| without Isoline | 10,833,400 bytes | 9,239,984 bytes |
+| with Isoline | 20,927,960 bytes | 14,796,000 bytes |
 
 ### From the start of the process to its end
 
+The smallest of 600 runs:
+
 | Command | Time |
 |---|---|
-| `/usr/bin/true`, for comparison | 2.4 ms |
-| `endo -c ""`, without Isoline | 15.2 ms |
-| `endo -c ""`, with Isoline | 14.2 ms |
-| `endo -c 'println "hello"'`, without Isoline | 15.4 ms |
-| `endo -c 'println "hello"'`, with Isoline | 14.5 ms |
-| `endo --engine=isoline` with an empty tree | 32.7 ms |
-| `endo --engine=isoline` with a tree that prints a line | 33.0 ms |
+| `/usr/bin/true`, for comparison | 2.7 ms |
+| `endo -c ""`, without Isoline | 17.5 ms |
+| `endo --engine=isoline` with an empty tree | 47.4 ms |
+| `endo --engine=isoline` with `& echo hello \| cat` | 48.5 ms |
 
+- So a start takes 30 ms longer than today. The limit is 20 ms.
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
-- `endo --engine=isoline` does not create today's shell object, which every other command in the table does.
-- `endo` with Isoline is faster than without it at the same command because of the linker option below. That option
-  makes `endo` without Isoline faster, too: `endo --version` takes 11.0 ms instead of 12.2 ms, the smallest of 60 runs.
-  It is not used there yet.
+- `endo --engine=isoline` does not create today's shell object, which `endo -c ""` does.
 
 ### The steps
 
 Measured inside the process by `endo-startup-benchmark` (`src/codegen/benchmark/`), which links only the code generator
-and the runtime. The tree prints a line. An engine is chosen for a whole session: a store refuses modules of another
-engine, so the runtime module cannot be interpreted while programs are compiled.
+and the runtime, and gives programs neither the library nor commands. The tree is empty; the smallest of 200 runs. An
+engine is chosen for a whole session: a store refuses modules of another engine, so the runtime module cannot be
+interpreted while programs are compiled.
 
 | Step | Compiled | Interpreter |
 |---|---|---|
-| Load the runtime module (11,442 bytes) | 18.46 ms | 0.63 ms |
-| Make a session | 0.20 ms | 0.18 ms |
-| Read and validate the tree | 0.06 ms | 0.05 ms |
-| Generate code | 0.23 ms | 0.22 ms |
-| Load and run the program | 0.17 ms | 0.04 ms |
-| The whole process | 30.7 ms | 12.1 ms |
+| Load the runtime module (18,176 bytes) | 29.3 ms | 0.9 ms |
+| Make a session | 0.4 ms | 0.4 ms |
+| Read and validate the tree | 0.05 ms | 0.05 ms |
+| Generate code | 0.3 ms | 0.3 ms |
+| Load and run the program | 0.07 ms | 0.01 ms |
+| The whole process | 41.2 ms | 12.0 ms |
+
+The time to compile the runtime module grows with it: when it had 11,442 bytes, earlier on the same day, it took 18.5 ms.
+That was with Isoline at `16bb7f7cf020`.
 
 How fast programs run on either engine is not part of these numbers.
 
 To repeat them, configure with `-DENDO_ISOLINE_SHELL=ON`, build the target `endo-startup-benchmark` and run it often:
 
 ```bash
-endo-startup-benchmark compiled src/codegen/benchmark/line.tree
-endo-startup-benchmark interpreter src/codegen/benchmark/line.tree
+endo-startup-benchmark compiled src/codegen/benchmark/empty.tree
+endo-startup-benchmark interpreter src/codegen/benchmark/empty.tree
 ```
 
 ### Exported symbols on macOS
@@ -71,6 +76,7 @@ endo-startup-benchmark interpreter src/codegen/benchmark/line.tree
 By default an executable exports the inline functions of C++ as weak symbols, and the dynamic loader looks each of them
 up in every loaded library. With Isoline that made every start of `endo` slower, also `endo --version`: 30.9 ms instead
 of 14.2 ms, the smallest of 20 runs. So whatever links `endo-runtime` on macOS is linked with `-no_exported_symbols`.
+Without Isoline `endo` still exports them. The option would save it 1.2 ms (12.2 ms to 11.0 ms, the smallest of 60 runs).
 
 ## Signing on macOS
 
