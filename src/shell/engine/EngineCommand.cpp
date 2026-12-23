@@ -401,32 +401,8 @@ int runLines()
     auto lines = PromptLines { *engine, *trees, services.workingDirectory, messages };
 
     // Read without a buffer: what follows a line belongs to the commands in it.
-    auto const goOn = std::function<bool()> { [] { return false; } };
-    auto exitCode = EXIT_SUCCESS;
-    auto shellExit = std::optional<int> {};
-    auto text = std::string {};
-    while (!shellExit)
-    {
-        auto const line = commands::readSingleLine(services.standard.input, goOn);
-        if (!line || line->empty())
-            break;
-        text += *line;
-        auto const result = lines.runLine(text);
-        if (result.status == frontend::InputStatus::Incomplete)
-            continue;
-        text.clear();
-        if (result.status != frontend::InputStatus::Empty)
-            exitCode = result.exitCode;
-        shellExit = result.shellExit;
-    }
-    if (!text.empty())
-    {
-        lines.refuseIncomplete(text);
-        exitCode = EXIT_FAILURE;
-    }
-    std::ignore = engine->leaveAll();
-    std::ignore = host.flush();
-    return shellExit.value_or(exitCode);
+    return lines.runInput(
+        [&] { return commands::readSingleLine(services.standard.input, [] { return false; }); }, host);
 }
 
 } // namespace endo::engine

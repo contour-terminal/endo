@@ -20,6 +20,7 @@
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
 #include <runtime/Host.hpp>
+#include <runtime/Interrupts.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/natives/Library.hpp>
@@ -30,6 +31,7 @@ namespace endo::engine
 namespace
 {
     using Kind = Outcome::Kind;
+    using Presses = runtime::Interrupts::Presses;
 
     /// `$?` after Ctrl-C.
     constexpr auto CancelledExitCode = 130;
@@ -141,6 +143,9 @@ struct Engine::State
                               std::span<typedtree::Tree const> modules,
                               frontend::Layer layer);
 
+    /// Adds the `Error` that a program was leaving with when its cleanup ended it in another way.
+    [[nodiscard]] Outcome withDroppedMessage(Outcome outcome) const;
+
     /// Compiles and runs the modules that are not loaded.
     /// @return Completed; or how the first one ended that did not run to its end.
     [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
@@ -160,8 +165,24 @@ struct Engine::State
                      runtime::ShellFunctions const& functionsBefore) const;
 
     /// See Engine::leave().
-    [[nodiscard]] Outcome leave(frontend::Layer layer);
+    /// @param presses Whether an earlier Ctrl-C counts. Afterwards it does.
+    [[nodiscard]] std::vector<ClosingFailure> leave(frontend::Layer layer, Presses& presses);
+
+    /// The same for one layer alone.
+    [[nodiscard]] std::vector<ClosingFailure> leave(frontend::Layer layer)
+    {
+        auto presses = Presses::Forgotten;
+        return leave(layer, presses);
+    }
 };
+
+Outcome Engine::State::withDroppedMessage(Outcome outcome) const
+{
+    if (auto const& dropped = session.droppedMessage(); !dropped.empty())
+        outcome.message +=
+            std::format("{}it was leaving with: {}", outcome.message.empty() ? "" : "\n", dropped);
+    return outcome;
+}
 
 Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
 {
@@ -236,11 +257,7 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
         [](auto const& numbers) { return numbers | std::ranges::to<std::vector>(); });
     if (canStayOpen && outcome.counted)
         layers[layer].sessions.emplace_back(tree.moduleName());
-    // Its cleanup ended it in another way than the `Error` that it was leaving with.
-    if (auto const& dropped = session.droppedMessage(); !dropped.empty())
-        outcome.message +=
-            std::format("{}it was leaving with: {}", outcome.message.empty() ? "" : "\n", dropped);
-    return outcome;
+    return withDroppedMessage(std::move(outcome));
 }
 
 void Engine::State::noteChanges(LayerContents& contents,
@@ -264,18 +281,23 @@ void Engine::State::noteChanges(LayerContents& contents,
     }
 }
 
-Outcome Engine::State::leave(frontend::Layer layer)
+std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses& presses)
 {
     auto const found = layers.find(layer);
     if (found == layers.end())
         return {};
     // Taken out first, so that nothing is closed twice.
     auto const contents = std::move(layers.extract(found).mapped());
-    auto result = Outcome {};
+    auto failures = std::vector<ClosingFailure> {};
     for (auto const& name: contents.sessions | std::views::reverse)
-        if (auto outcome = outcomeOf(session.close(name));
-            result.kind == Kind::Completed && outcome.kind != Kind::Completed)
-            result = std::move(outcome);
+    {
+        auto outcome = withDroppedMessage(outcomeOf(session.close(name, presses)));
+        presses = Presses::Counted;
+        auto failure = ClosingFailure { .message = std::move(outcome.message), .place = outcome.place };
+        // Once it is abandoned, all the rest is for the same reason.
+        if (!failure.message.empty() && !std::ranges::contains(failures, failure))
+            failures.push_back(std::move(failure));
+    }
     for (auto const& name: contents.variables)
         std::ignore = environment->unset(name);
 
@@ -292,7 +314,7 @@ Outcome Engine::State::leave(frontend::Layer layer)
             functions.erase(current);
     }
     session.setShellFunctions(std::move(functions));
-    return result;
+    return failures;
 }
 
 std::expected<Engine, std::string> Engine::create(Surroundings const& surroundings)
@@ -333,7 +355,7 @@ Outcome Engine::run(typedtree::Tree const& tree,
         _state->noteChanges(_state->layers[layer], before, functionsBefore);
     if (isConfig && outcome.kind != Kind::Completed)
     {
-        std::ignore = _state->leave(layer);
+        outcome.closing = _state->leave(layer);
         // Its modules have run all the same, so the front end must not give them out again.
         if (outcome.counted)
             outcome.counted->clear();
@@ -394,19 +416,20 @@ std::expected<std::optional<std::string>, Outcome> Engine::callProperty(std::str
     });
 }
 
-Outcome Engine::leave(frontend::Layer layer)
+std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)
 {
     return _state->leave(layer);
 }
 
-Outcome Engine::leaveAll()
+std::vector<ClosingFailure> Engine::leaveAll()
 {
-    auto result = Outcome {};
+    auto failures = std::vector<ClosingFailure> {};
+    auto presses = Presses::Forgotten;
     while (!_state->layers.empty())
-        if (auto outcome = _state->leave(_state->layers.rbegin()->first);
-            result.kind == Kind::Completed && outcome.kind != Kind::Completed)
-            result = std::move(outcome);
-    return result;
+        for (auto& failure: _state->leave(_state->layers.rbegin()->first, presses))
+            if (!std::ranges::contains(failures, failure))
+                failures.push_back(std::move(failure));
+    return failures;
 }
 
 } // namespace endo::engine

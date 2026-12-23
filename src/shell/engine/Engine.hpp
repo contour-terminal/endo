@@ -44,6 +44,14 @@ struct FailurePlace
     bool operator==(FailurePlace const&) const = default;
 };
 
+/// Why something that a command had left open was not closed properly.
+struct ClosingFailure
+{
+    std::string message;               ///< Why, for people, without the place.
+    std::optional<FailurePlace> place; ///< The place, if it is known.
+    bool operator==(ClosingFailure const&) const = default;
+};
+
 /// How a prompt command, a session file or a call ended.
 struct Outcome
 {
@@ -67,6 +75,8 @@ struct Outcome
     /// from Engine::run().
     std::optional<std::vector<typedtree::BindingId>> counted;
     std::optional<FailurePlace> place; ///< Only for CheckFailed, and not for all of them.
+    /// What went wrong while a directory config was left at once that did not run to its end.
+    std::vector<ClosingFailure> closing;
     bool operator==(Outcome const&) const = default;
 };
 
@@ -160,15 +170,18 @@ class Engine
         std::string_view name, std::chrono::milliseconds limit);
 
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is.
+    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is, and so
+    /// do variables that a config has changed or removed.
+    ///
+    /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
+    /// not closed any more.
     /// @param layer The layer.
-    /// @return Completed; or how the first one ended that was not closed properly. The others are closed all
-    ///         the same.
-    Outcome leave(frontend::Layer layer);
+    /// @return What was not closed properly. The others are closed all the same.
+    [[nodiscard]] std::vector<ClosingFailure> leave(frontend::Layer layer);
 
     /// Leaves all layers, the last first and the prompt at the end. For the end of the shell.
-    /// @return As leave().
-    Outcome leaveAll();
+    /// @return As leave(); also for Ctrl-C, all layers count as one.
+    [[nodiscard]] std::vector<ClosingFailure> leaveAll();
 
   private:
     struct State;

@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -121,6 +122,13 @@ class FakeTrees final: public PromptTrees
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
 
+        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::span<endo::frontend::NeededFile const> neededFiles() const override { return {}; }
+
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -181,6 +189,21 @@ struct Fixture
     {
         trees.lines.insert_or_assign("line", FakeLine { .parts = std::move(parts) });
         return lines.runLine("line");
+    }
+
+    /// Runs an input of these lines, whose end or failure follows.
+    int runInput(std::vector<std::string> input, bool isReadable = true)
+    {
+        auto next = input.begin();
+        return lines.runInput(
+            [&]() -> std::expected<std::string, endo::commands::ReadError> {
+                if (next != input.end())
+                    return *next++;
+                if (!isReadable)
+                    return std::unexpected { endo::commands::ReadError::Failed };
+                return std::string {};
+            },
+            around.host);
     }
 };
 
@@ -293,4 +316,42 @@ TEST_CASE("PromptLines.without_a_working_directory")
     CHECK(fixture.around.output.take() == "a\n");
     REQUIRE_FALSE(fixture.trees.folders.empty());
     CHECK(fixture.trees.folders.front().empty());
+}
+
+TEST_CASE("PromptLines.folders")
+{
+    // Each part is asked for with the working directory that the part before has left.
+    auto fixture = Fixture {};
+    auto const& directory = fixture.around.directory;
+    std::filesystem::create_directory(directory / "inner");
+    REQUIRE(fixture.around.system.directory.changeDirectory(directory.path()));
+    auto const before = fixture.around.system.directory.currentDirectory();
+    auto change =
+        sessionTree({ .name = "cd", .commands = R"((command "cd"))", .statements = R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (builtinCommand "cd" @1:1-1:9 (string "inner" 2 @1:1-1:9)))
+      (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))" });
+    CHECK(fixture.run({ { std::move(change) }, { printing("a", "a") } }).exitCode == 0);
+    CHECK(fixture.trees.folders == std::vector { before, before / "inner", before / "inner" });
+}
+
+TEST_CASE("PromptLines.input")
+{
+    auto fixture = Fixture {};
+    auto& [around, engine, trees, messages, lines] = fixture;
+    trees.lines = { { "", { .status = InputStatus::Empty, .parts = {} } },
+                    { "if x", { .status = InputStatus::Incomplete, .parts = {} } } };
+    trees.lines["if x\ny"].parts.emplace_back(printing("joined", "joined"));
+    trees.lines["last"].parts.emplace_back(
+        sessionTree({ .name = "last", .statements = runProgram("exit 3") }));
+    trees.lines["leave"].parts.emplace_back(treeFile("prompt-commands-that-fail/exit"));
+
+    CHECK(fixture.runInput({ "\n", "if x\n", "y\r\n", "last" }) == 3);
+    CHECK(around.output.take() == "joined\n");
+    CHECK(messages.take().empty());
+
+    CHECK(fixture.runInput({ "if x\n" }) == 1);
+    CHECK(messages.take() == Texts { "a mistake in 'if x'" });
+    CHECK(fixture.runInput({ "\n" }, false) == 1);
+    CHECK(messages.take() == Texts { "endo: the input cannot be read" });
+    CHECK(fixture.runInput({ "leave\n", "never\n" }) == 1);
 }
