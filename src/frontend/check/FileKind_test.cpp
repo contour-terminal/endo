@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Utf8Path.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -24,6 +26,8 @@ TEST_CASE("FileKind: the name of a file tells how it is used", "[frontend][modul
         { .path = "completers/SshHosts.endo", .kind = FileKind::Module },
         { .path = "M.endo", .kind = FileKind::Module },
         { .path = "Http2_x.endo", .kind = FileKind::Module },
+        { .path = "M\u00F6rtel.endo", .kind = FileKind::Module },
+        { .path = "Mo\u0308rtel.endo", .kind = FileKind::Module },
         // Session files
         { .path = "init.endo", .kind = FileKind::Session },
         { .path = "/home/a/.config/endo/init.endo", .kind = FileKind::Session },
@@ -49,6 +53,6 @@ TEST_CASE("FileKind: the name of a file tells how it is used", "[frontend][modul
     for (auto const& sample: Samples)
     {
         INFO(sample.path);
-        CHECK(fileKindOf(sample.path) == sample.kind);
+        CHECK(fileKindOf(core::pathFromTrustedUtf8(sample.path)) == sample.kind);
     }
 }

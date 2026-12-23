@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/Utf8Path.hpp>
 
-#include <algorithm>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
 
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/syntax/Parser.hpp>
 
@@ -65,7 +65,8 @@ namespace
         /// Loads what a file imports. Can be called once.
         [[nodiscard]] ImportGraph run(syntax::File const& file, std::filesystem::path const& path)
         {
-            enter({ .name = core::pathToUtf8(path.stem()), .path = _source.canonical(path) },
+            auto const stem = core::pathToUtf8(path.stem());
+            enter({ .name = stem, .folder = {}, .path = _source.canonical(path), .location = path },
                   importsOf(file),
                   {});
             while (true)
@@ -79,15 +80,48 @@ namespace
                     break;
             }
             _graph.imports = std::move(_visits.back().imports);
+            if (fileKindOf(path) == typedtree::FileKind::Module)
+                _graph.name = freeName(stem);
             return std::move(_graph);
         }
 
       private:
+        /// How the program reaches a module.
+        enum class Reach : uint8_t
+        {
+            ByName,      ///< By its name in the folder of the program or in a search path.
+            ThroughLink, ///< It is next to a real file that is known by a link, so it may have another name.
+        };
+
         /// Which file it is.
         struct Identity
         {
-            std::string name;           ///< Its name in the whole program.
-            std::filesystem::path path; ///< Its path.
+            std::string name;   ///< Its name in the whole program; for the program itself, that for messages.
+            std::string folder; ///< What the names of the modules in its folder start with, as `Tools.`.
+            std::filesystem::path path;     ///< Its canonical path.
+            std::filesystem::path location; ///< The path by which it was found.
+            Reach reach {};                 ///< How the program reaches it.
+        };
+
+        /// A module that has a name.
+        struct Named
+        {
+            std::filesystem::path path; ///< Its canonical path.
+            Reach reach {};             ///< How the program reaches it.
+        };
+
+        /// How far a file is.
+        enum class Stage : uint8_t
+        {
+            Following, ///< Its imports are being followed.
+            Finished,  ///< It is in the graph.
+        };
+
+        /// Where a file is.
+        struct Progress
+        {
+            Stage stage {};       ///< How far it is.
+            std::size_t index {}; ///< Its index in `_visits` or in the modules of the graph.
         };
 
         /// What belongs to a module but not to the program itself.
@@ -111,8 +145,7 @@ namespace
 
         void enter(Identity identity, std::vector<syntax::Identifier> lines, std::optional<Parsed> module)
         {
-            _names.emplace(identity.name, identity.path);
-            _entered.emplace(identity.path, std::nullopt);
+            _entered.emplace(identity.path, Progress { .stage = Stage::Following, .index = _visits.size() });
             _visits.push_back({ .identity = std::move(identity),
                                 .module = std::move(module),
                                 .lines = std::move(lines),
@@ -120,10 +153,33 @@ namespace
                                 .imports = {} });
         }
 
+        /// @return The name, or if another module has it, one like it that no import can have.
+        [[nodiscard]] std::string freeName(std::string name) const
+        {
+            while (_names.contains(name))
+                name.insert(0, "./");
+            return name;
+        }
+
+        /// @param place Where a module was found.
+        /// @param importer The file that imports it.
+        /// @return How the program reaches the module.
+        [[nodiscard]] static Reach reachOf(ModulePlace place, Identity const& importer) noexcept
+        {
+            switch (place)
+            {
+                case ModulePlace::NextToImporter: return importer.reach;
+                case ModulePlace::NextToRealFile: return Reach::ThroughLink;
+                case ModulePlace::SearchPath: break;
+            }
+            return Reach::ByName;
+        }
+
         /// Follows one import of the current file.
         void follow(syntax::Identifier const& line)
         {
-            auto loaded = _source.load(line.name, _visits.back().identity.path);
+            auto const& importer = _visits.back().identity;
+            auto loaded = _source.load(line.name, importer.location);
             if (!loaded)
             {
                 report(line.range, loaded.error());
@@ -131,29 +187,40 @@ namespace
             }
             if (auto const known = _entered.find(loaded->path); known != _entered.end())
             {
-                if (known->second)
-                    _visits.back().imports.insert_or_assign(line.name, *known->second);
+                if (known->second.stage == Stage::Finished)
+                    _visits.back().imports.insert_or_assign(line.name, known->second.index);
                 else
-                    reportCircle(line.range, loaded->path);
+                    reportCircle(line.range, known->second.index);
                 return;
             }
 
-            auto name = loaded->place == ModulePlace::NextToImporter
-                            ? std::format("{}{}", folderOf(_visits.back().identity.name), line.name)
-                            : line.name;
+            auto const isInFolder = loaded->place != ModulePlace::SearchPath;
+            auto const reach = reachOf(loaded->place, importer);
+            auto name = isInFolder ? importer.folder + line.name : line.name;
+            auto folder = std::string { folderOf(name) };
             if (auto const other = _names.find(name); other != _names.end())
             {
-                current().error(line.range,
-                                std::format("this program has two modules '{}'", name),
-                                std::format("rename '{}' or '{}'",
-                                            pathForMessage(other->second),
-                                            pathForMessage(loaded->path)));
-                return;
+                if (reach == Reach::ByName && other->second.reach == Reach::ByName)
+                {
+                    current().error(line.range,
+                                    std::format("this program has two modules '{}'", name),
+                                    std::format("rename '{}' or '{}'",
+                                                pathForMessage(other->second.path),
+                                                pathForMessage(loaded->path)));
+                    return;
+                }
+                name = freeName(std::move(name));
             }
+            _names.emplace(name, Named { .path = loaded->path, .reach = reach });
             auto diagnostics = Diagnostics { pathForMessage(loaded->path) };
             auto file = syntax::parse(loaded->source, pathForMessage(loaded->path), diagnostics);
             auto lines = importsOf(file);
-            enter({ .name = std::move(name), .path = std::move(loaded->path) },
+            auto location = loaded->location.empty() ? loaded->path : std::move(loaded->location);
+            enter({ .name = std::move(name),
+                    .folder = std::move(folder),
+                    .path = std::move(loaded->path),
+                    .location = std::move(location),
+                    .reach = reach },
                   std::move(lines),
                   Parsed { .writtenName = line.name,
                            .source = std::move(loaded->source),
@@ -167,7 +234,8 @@ namespace
             auto visit = std::move(_visits.back());
             _visits.pop_back();
             auto const index = _graph.modules.size();
-            _entered.insert_or_assign(visit.identity.path, index);
+            _entered.insert_or_assign(visit.identity.path,
+                                      Progress { .stage = Stage::Finished, .index = index });
             _visits.back().imports.insert_or_assign(std::move(visit.module->writtenName), index);
             _graph.modules.push_back({ .name = std::move(visit.identity.name),
                                        .path = std::move(visit.identity.path),
@@ -195,23 +263,29 @@ namespace
             current().note(range, std::format("searched for: {}", places));
         }
 
-        /// Reports an import of a file that is being followed, with all files in between.
-        void reportCircle(SourceRange range, std::filesystem::path const& path)
+        /// Reports an import of a file that is being followed, with the files in between.
+        /// @param first The index of that file in `_visits`.
+        void reportCircle(SourceRange range, std::size_t first)
         {
-            auto const first = std::ranges::find(
-                _visits, path, [](Visit const& visit) -> auto const& { return visit.identity.path; });
-            if (std::next(first) == _visits.end())
+            auto const circle = std::span { _visits }.subspan(first);
+            auto const& name = circle.front().identity.name;
+            if (circle.size() == 1)
             {
-                current().error(range,
-                                std::format("the module '{}' imports itself", first->identity.name),
-                                "remove this line");
+                current().error(
+                    range, std::format("the module '{}' imports itself", name), "remove this line");
                 return;
             }
+            // There can be a circle for each module, so a message must not grow with their number.
+            constexpr auto MaxShown = std::size_t { 10 };
             auto chain = std::string {};
-            for (auto const& visit: std::ranges::subrange(first, _visits.end()))
+            for (auto const& visit: circle | std::views::take(MaxShown))
                 chain += std::format("{} -> ", visit.identity.name);
+            if (circle.size() > MaxShown + 1)
+                chain += "\u2026 -> ";
+            if (circle.size() > MaxShown)
+                chain += std::format("{} -> ", circle.back().identity.name);
             current().error(range,
-                            std::format("circular import: {}{}", chain, first->identity.name),
+                            std::format("circular import: {}{}", chain, name),
                             "put what they need from each other into a module that imports neither");
         }
 
@@ -219,9 +293,8 @@ namespace
         Diagnostics& _diagnostics;
         ImportGraph _graph;
         std::vector<Visit> _visits; ///< The files from the program to the current one.
-        /// Every file so far, with its place in the graph once all that it imports is there.
-        std::map<std::filesystem::path, std::optional<std::size_t>> _entered;
-        std::map<std::string, std::filesystem::path, std::less<>> _names; ///< Every file so far, by name.
+        std::map<std::filesystem::path, Progress> _entered; ///< Every file so far, by its canonical path.
+        std::map<std::string, Named, std::less<>> _names;   ///< Every module so far, without the program.
     };
 } // namespace
 

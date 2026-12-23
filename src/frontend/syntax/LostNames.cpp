@@ -18,6 +18,7 @@ namespace
         Other,      ///< Nothing that is defined.
         Definition, ///< Something that is defined.
         Case,       ///< A case of a union if it is capitalized.
+        FirstCase,  ///< The same if a `|` follows, since it can also be the type that an alias stands for.
     };
 
     constexpr auto Definers = std::array<std::string_view, 4> { "let", "and", "type", "module" };
@@ -112,18 +113,31 @@ std::vector<std::string> namesDefinedIn(std::string_view text)
             names.emplace_back(word);
 
     auto expected = Expected::Other;
+    auto firstCase = std::string_view {}; // waits for a `|`
     while (!text.empty())
     {
         auto const word = takeWord(text);
-        if (word == " " || (expected == Expected::Definition && std::ranges::contains(Modifiers, word)))
+        auto const isSpace = word == " " || (word == "\n" && expected == Expected::FirstCase);
+        if (isSpace || (expected == Expected::Definition && std::ranges::contains(Modifiers, word)))
             continue;
-        auto const isDefined = expected == Expected::Definition
-                                   ? isNameCharacter(word.front())
-                                   : expected == Expected::Case && isUpper(word.front());
-        if (isDefined)
+        auto const isBar =
+            word == "|" && expected != Expected::Case && !text.starts_with('|') && !text.starts_with('>');
+        if (isBar && !firstCase.empty())
+            names.emplace_back(firstCase);
+        auto const isDefiner = std::ranges::contains(Definers, word);
+        if (isBar || isDefiner || word == "=")
+            firstCase = {};
+
+        if (expected == Expected::FirstCase && isUpper(word.front()))
+            firstCase = word;
+        else if (expected == Expected::Definition ? isNameCharacter(word.front())
+                                                  : expected == Expected::Case && isUpper(word.front()))
             names.emplace_back(word);
-        if (std::ranges::contains(Definers, word))
+
+        if (isDefiner)
             expected = Expected::Definition;
+        else if (word == "=")
+            expected = Expected::FirstCase;
         else
             expected = word == "|" && expected != Expected::Case ? Expected::Case : Expected::Other;
     }

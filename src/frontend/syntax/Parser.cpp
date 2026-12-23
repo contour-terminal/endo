@@ -256,13 +256,15 @@ Parser::Layout Parser::headLayout(Place place) const noexcept
 /// @return The layout inside of brackets: line breaks do not matter.
 Parser::Layout Parser::bracketLayout(Semicolon semicolon) const noexcept
 {
+    auto const closer = at(Token::BracketOpen) ? ']' : '}';
     return { .column = 0,
              .blockColumn = _layout.blockColumn,
              .anchor = peek().serial,
              .semicolon = semicolon,
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
              .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
-             .surrounding = Surrounding::Brackets };
+             .surrounding = Surrounding::Brackets,
+             .closer = at(Token::RndOpen) ? '\0' : closer };
 }
 
 /// @return The layout inside of braces: lines in the column of the current token or further left start
@@ -276,7 +278,8 @@ Parser::Layout Parser::fieldLayout(Semicolon semicolon) const noexcept
              .semicolon = semicolon,
              .firstArms = static_cast<uint32_t>(_armColumns.size()),
              .terminator = canClauseFollow() ? Terminator::Enclosed : Terminator::None,
-             .surrounding = Surrounding::Brackets };
+             .surrounding = Surrounding::Brackets,
+             .closer = '}' };
 }
 
 Parser::TickScope::~TickScope()

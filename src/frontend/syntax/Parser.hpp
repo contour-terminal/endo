@@ -160,6 +160,7 @@ class Parser
         Place place = Place::Anywhere; ///< Where in a construct this is.
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
         Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
+        char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such.
     };
 
     /// Sets the layout and restores the one before.
@@ -588,7 +589,7 @@ class Parser
     void returnToCommand();
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
-    [[nodiscard]] bool failForeignPart(CommandPart part);
+    [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
     void checkComment();
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
@@ -598,11 +599,14 @@ class Parser
     void checkComma(CommandArgument const& word);
     [[nodiscard]] FunctionStage parseFunctionStage();
     [[nodiscard]] ExprPtr parseCommandValue();
-    [[nodiscard]] CommandArgument parseCommandArgument();
-    void parseSplat(CommandArgument& argument);
-    void parseWordPart(std::vector<WordPart>& parts);
-    void checkWord(SyntaxToken const& token, WordPosition position, SourceRange const& start);
-    void checkBareWord(WordPosition position, SourceRange const& start);
+    [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
+    void parseSplat(CommandArgument& argument, CommandPart part);
+    void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
+    void checkWord(SyntaxToken const& token,
+                   WordPosition position,
+                   SourceRange const& start,
+                   CommandPart part);
+    void checkBareWord(WordPosition position, SourceRange const& start, CommandPart part);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();

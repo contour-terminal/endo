@@ -17,6 +17,7 @@
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
@@ -270,7 +271,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     auto const isMissing = isBoundary(peek()) || !std::ranges::contains(ArgumentStarts, peek().kind);
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
-    else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program))
+    else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
         return stage;
     else if (isMissing)
         failExpected(std::format("a command after '{}'", opener));
@@ -278,7 +279,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     if (_failed)
         return stage;
 
-    stage.program = parseCommandArgument();
+    stage.program = parseCommandArgument(CommandPart::Program);
     if (stage.program.kind != ArgumentKind::Word)
         fail(stage.program.range,
              "the name of a program cannot be a value",
@@ -291,7 +292,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
         else if (std::ranges::contains(ArgumentStarts, peek().kind))
-            stage.arguments.push_back(parseCommandArgument());
+            stage.arguments.push_back(parseCommandArgument(CommandPart::Argument));
         else
             break;
     }
@@ -337,7 +338,7 @@ void Parser::checkProgramParts(CommandArgument const& program)
                           && program.parts.front().kind == WordPartKind::Text;
     fail(program.range,
          std::format("'{}' cannot be the name of a program", name),
-         isResult ? std::format("to get what it prints, write (& {})?", program.parts.front().text)
+         isResult ? std::format("to get what it prints, write (& {})?", shownCode(program.parts.front().text))
                   : "write the name without patterns, a path from '/' or '~/', or put it in quotes");
 }
 
@@ -380,7 +381,8 @@ ExprPtr Parser::parseCommandValue()
 }
 
 /// Reads an argument, the name of a program or the target of a redirect.
-CommandArgument Parser::parseCommandArgument()
+/// @param part Which of them it is.
+CommandArgument Parser::parseCommandArgument(CommandPart part)
 {
     auto const start = peek().range;
     auto argument =
@@ -390,7 +392,7 @@ CommandArgument Parser::parseCommandArgument()
     };
     if (at(Token::Identifier) && peek().text.starts_with("..."))
     {
-        parseSplat(argument);
+        parseSplat(argument, part);
     }
     else if (at(Token::RndOpen))
     {
@@ -400,7 +402,7 @@ CommandArgument Parser::parseCommandArgument()
     else
     {
         do
-            parseWordPart(argument.parts);
+            parseWordPart(argument.parts, part);
         while (isTouched() && !at(Token::RndOpen));
     }
     if (isTouched())
@@ -424,7 +426,7 @@ CommandArgument Parser::parseCommandArgument()
 
 /// Reads `...name` or `...(expr)`. Three dots in front of something else, as in `.../x`, are a word like
 /// others.
-void Parser::parseSplat(CommandArgument& argument)
+void Parser::parseSplat(CommandArgument& argument, CommandPart part)
 {
     auto token = peek();
     auto const rest = std::string_view { token.text }.substr(3);
@@ -446,18 +448,19 @@ void Parser::parseSplat(CommandArgument& argument)
     }
     if (!rest.empty() && rest.front() != '/' && rest.front() != '.')
         fail(token.range, std::format("{} is no list of arguments", describe(token)), "write ...(list)");
-    checkWord(token, WordPosition::Start, token.range);
+    checkWord(token, WordPosition::Start, token.range, part);
     argument.parts = splitWord(token.text, token.range, WordPosition::Start);
 }
 
 /// Reads a bare word or a string, and adds what it consists of.
 /// @param parts The parts of the word so far.
-void Parser::parseWordPart(std::vector<WordPart>& parts)
+/// @param role What the word is to the command.
+void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
 {
     if (at(Token::Identifier))
     {
         auto const position = parts.empty() ? WordPosition::Start : WordPosition::BehindString;
-        checkBareWord(position, parts.empty() ? peek().range : parts.front().range);
+        checkBareWord(position, parts.empty() ? peek().range : parts.front().range, role);
         auto const token = peek();
         std::ranges::move(splitWord(token.text, token.range, position), std::back_inserter(parts));
         take();
@@ -486,7 +489,8 @@ void Parser::parseWordPart(std::vector<WordPart>& parts)
 /// Fails if the current token, a bare word, contains something that means something else than it seems to.
 /// @param position Where it stands in the argument.
 /// @param start Where the argument starts.
-void Parser::checkBareWord(WordPosition position, SourceRange const& start)
+/// @param part What the argument is.
+void Parser::checkBareWord(WordPosition position, SourceRange const& start, CommandPart part)
 {
     auto const& token = peek();
     auto const text = std::string_view { token.text };
@@ -494,7 +498,7 @@ void Parser::checkBareWord(WordPosition position, SourceRange const& start)
     if (_layout.ifColumn != NoColumn && std::ranges::contains(BranchWords, token.word))
         failConstructWord(range, text);
 
-    checkWord(token, position, start);
+    checkWord(token, position, start, part);
 
     // The lexer divides `->` and `=>` like this, and `>` would create a file.
     auto const isArrow = (text.ends_with('-') || text.ends_with('=')) && _cursor.next().kind == Token::Greater
@@ -576,11 +580,11 @@ Redirect Parser::parseRedirect()
         auto const isTarget = !isBoundary(peek()) && std::ranges::contains(ArgumentStarts, peek().kind)
                               && !(at(Token::Identifier) && peek().text.starts_with("..."));
         if (!isTarget && !isBoundary(peek()))
-            static_cast<void>(failForeignPart(CommandPart::Argument));
+            static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
             failExpected(std::format("a file after '{}'", written));
         if (!_failed)
-            redirect.target = parseCommandArgument();
+            redirect.target = parseCommandArgument(CommandPart::Target);
     }
     redirect.range = spanFrom(start);
     return redirect;

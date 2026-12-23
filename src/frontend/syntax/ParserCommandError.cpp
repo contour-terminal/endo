@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <variant>
 
 #include <frontend/Utf8.hpp>
@@ -68,15 +70,74 @@ namespace
     /// The arguments of `find` that start a command, which a `;` ends.
     constexpr auto CommandOptions = std::array<std::string_view, 4> { "-exec", "-execdir", "-ok", "-okdir" };
 
-    /// @return Whether a command has an argument that starts another command, which a `;` ends.
+    /// @return The text of an argument, if it is only one word or string.
+    [[nodiscard]] std::string_view textOf(CommandArgument const& argument) noexcept
+    {
+        if (argument.parts.size() != 1)
+            return {};
+        auto const& part = argument.parts.front();
+        auto const* const string = part.value ? std::get_if<StringLit>(&part.value->node) : nullptr;
+        return string != nullptr ? std::string_view { string->value } : std::string_view { part.text };
+    }
+
+    /// @return Whether a command has an argument that starts another command, which a `;` has to end.
     [[nodiscard]] bool runsOther(CommandExpr const& command)
     {
-        auto const isOption = [](CommandArgument const& argument) {
-            return argument.parts.size() == 1
-                   && std::ranges::contains(CommandOptions, argument.parts[0].text);
-        };
         auto const* const program = std::get_if<ProgramStage>(&command.stages.back());
-        return program != nullptr && std::ranges::any_of(program->arguments, isOption);
+        if (program == nullptr)
+            return false;
+        auto isOpen = false;
+        auto previous = std::string_view {};
+        for (auto const& argument: program->arguments)
+        {
+            auto const text = textOf(argument);
+            if (std::ranges::contains(CommandOptions, text))
+                isOpen = true;
+            else if (text == ";" || (text == "+" && previous == "{}"))
+                isOpen = false;
+            previous = text;
+        }
+        return isOpen;
+    }
+
+    /// A word of a command.
+    struct WordPlace
+    {
+        CommandPart part = CommandPart::Argument; ///< What it is.
+        SourceRange start;                        ///< Where it starts.
+    };
+
+    /// @param command The command so far.
+    /// @param token The token behind it.
+    /// @return The word that the token continues, or the argument that it starts.
+    [[nodiscard]] WordPlace wordOf(CommandExpr const& command, SyntaxToken const& token) noexcept
+    {
+        auto const isNew = token.hasSpaceBefore || token.isFirstOnLine;
+        auto const isContinued = [&](SourceRange const& range) {
+            return !isNew && range.endLine == token.range.line && range.endColumn == token.range.column;
+        };
+        if (auto const* const function = std::get_if<FunctionStage>(&command.stages.back()))
+            return { .part = CommandPart::Argument, .start = isNew ? token.range : function->range };
+        auto const& program = std::get<ProgramStage>(command.stages.back());
+        auto const& [arguments, redirects] = std::tie(program.arguments, program.redirects);
+        if (!redirects.empty() && redirects.back().target && isContinued(redirects.back().target->range))
+            return { .part = CommandPart::Target, .start = redirects.back().target->range };
+        if (isContinued(program.program.range))
+            return { .part = CommandPart::Program, .start = program.program.range };
+        return { .part = CommandPart::Argument,
+                 .start = !arguments.empty() && isContinued(arguments.back().range) ? arguments.back().range
+                                                                                    : token.range };
+    }
+
+    /// @param rest What follows a `&` on its line.
+    /// @param closer The `]` or `}` that ends the command, if any.
+    /// @return Whether the command ends there.
+    [[nodiscard]] bool endsCommand(std::string_view rest, char closer) noexcept
+    {
+        constexpr auto Ends = std::array<std::string_view, 4> { ")", "#", "//", "(*" };
+        rest.remove_prefix(std::min(rest.find_first_not_of(" \t"), rest.size()));
+        return rest.empty() || (closer != '\0' && rest.front() == closer)
+               || std::ranges::any_of(Ends, [&](std::string_view end) { return rest.starts_with(end); });
     }
 
     /// Finds the end of a value that is written as in other shells: `"a b"`, `'a b'` or a bare word.
@@ -85,7 +146,6 @@ namespace
     [[nodiscard]] std::string valueExpression(std::string_view text)
     {
         constexpr auto Unknown = std::string_view { "…" };
-        constexpr auto MaxLength = std::size_t { 60 };
         auto const isQuoted = text.starts_with('"') || text.starts_with('\'');
         auto const quote = isQuoted ? text.find(text.front(), 1) : std::string_view::npos;
         if (isQuoted && quote == std::string_view::npos)
@@ -94,11 +154,15 @@ namespace
             text.substr(0, isQuoted ? quote + 1 : std::min(text.find_first_of(" \t"), text.size()));
         auto const rest = text.substr(value.size());
         auto const isWhole = rest.empty() || rest.starts_with(' ') || rest.starts_with('\t');
-        if (!isWhole || value.size() > MaxLength)
+        if (!isWhole || value.size() > MaxRepeatedCode)
             return std::string { Unknown };
         if (!isQuoted && (value.starts_with('~') || value.contains(":~") || value.contains('$')))
-            return interpolationOf(value, ShellWordRole::Assignment, VariableOrigin::Environment)
-                .value_or(std::string { Unknown });
+        {
+            auto const word = readShellWord(value, { .role = ShellWordRole::Value });
+            return word && word->length == value.size()
+                       ? writtenInFile(*word, VariableOrigin::Environment).value_or(std::string { Unknown })
+                       : std::string { Unknown };
+        }
         // What is special in one of the notations would make the other one mean something else.
         auto const inside = isQuoted ? value.substr(1, value.size() - 2) : value;
         auto const isSpecial =
@@ -118,58 +182,114 @@ namespace
     }
 
     /// @param source The source from the start of an argument with a backslash on, up to the end of the line.
+    /// @param role What the argument is.
+    /// @param closer The `]` or `}` that ends the command, if any.
     /// @return What to write instead, or nothing if that is not certain.
-    [[nodiscard]] std::optional<std::string> backslashHint(std::string_view source)
+    [[nodiscard]] std::optional<std::string> backslashHint(std::string_view source,
+                                                           ShellWordRole role,
+                                                           char closer)
     {
-        auto const end = source.find_last_not_of(" \t");
-        if (source.substr(0, end + 1).ends_with('\\') && !source.substr(0, end).contains(' '))
+        auto const word = readShellWord(source, { .role = role, .closer = closer });
+        if (!word)
+            return std::nullopt;
+        auto hint = hintFor(*word);
+        if (hint.empty() || !word->isContinued)
+            return hint.empty() ? std::nullopt : std::optional { std::move(hint) };
+        if (source.substr(0, word->length).find_first_of("\\\"'") == std::string_view::npos)
             return "leave the '\\' out, and indent the next line to continue the command";
-        return textOfShellWord(source).transform(
-            [](std::string const& text) { return std::format("write {}", quotedText(text)); });
+        return hint + ", and indent the next line to continue the command";
+    }
+
+    /// @param source The source from the start of an argument with a backslash on, up to the end of the line.
+    /// @return Whether quotes around all of it would change more than the backslash.
+    [[nodiscard]] bool hasOtherSyntax(std::string_view source) noexcept
+    {
+        auto isEscaped = false;
+        for (auto const character: source)
+        {
+            if (std::exchange(isEscaped, false))
+                continue;
+            if (std::string_view { " \t|&;<>()" }.contains(character))
+                return false;
+            if (std::string_view { "~*?[{$`\"'" }.contains(character))
+                return true;
+            isEscaped = character == '\\';
+        }
+        return false;
+    }
+
+    /// The words of a command, by what they are to a shell.
+    constexpr auto roleOf(CommandPart part) noexcept
+    {
+        return part == CommandPart::Program ? ShellWordRole::Program : ShellWordRole::Argument;
+    }
+
+    /// @param part What a word is that a shell would divide at blanks after it has replaced it.
+    /// @return What a hint has to say about that.
+    [[nodiscard]] std::string_view noteFor(CommandPart part) noexcept
+    {
+        return part == CommandPart::Argument ? " (passed as one argument)" : "";
     }
 
     /// @param token A `$NAME` or `${NAME}` in a command.
-    /// @param word The word that it stands in.
+    /// @param source The source from the start of its word on, up to the end of the line.
+    /// @param offset Where the token stands in the source.
     /// @param part What the word is.
-    [[nodiscard]] std::string variableHint(SyntaxToken const& token, std::string_view word, CommandPart part)
+    /// @param closer The `]` or `}` that ends the command, if any.
+    [[nodiscard]] std::string variableHint(
+        SyntaxToken const& token, std::string_view source, std::size_t offset, CommandPart part, char closer)
     {
-        // Brackets around the command can touch its last word.
-        constexpr auto Closers = std::string_view { "]}\"" };
-        auto const isWhole = std::ranges::any_of(
-            std::array { std::format("${{{}}}", token.text), std::format("${}", token.text) },
-            [&](std::string_view written) {
-                return word.starts_with(written)
-                       && word.find_first_not_of(Closers, written.size()) == std::string_view::npos;
-            });
+        auto const word = readShellWord(source, { .role = roleOf(part), .closer = closer });
+        auto const isKnown = word && word->length > offset;
+        auto const isAlone =
+            isKnown && word->pieces.size() == 1 && word->pieces.front().kind == ShellPieceKind::Variable;
+        if (isKnown && (!isAlone || part == CommandPart::Program))
+            if (auto hint = hintFor(*word); !hint.empty())
+                return hint;
         auto const expressionFor = [&](VariableOrigin origin) {
             auto const value = variableExpression(token.text, origin);
-            if (isWhole)
-                return part == CommandPart::Program ? std::format("$\"{{{}}}\"", value)
-                                                    : std::format("({})", value);
-            return interpolationOf(word, ShellWordRole::Argument, origin)
-                .value_or(std::format("$\"…{{{}}}…\"", value));
+            return isAlone && part != CommandPart::Program ? std::format("({})", value)
+                                                           : std::format("$\"…{{{}}}…\"", value);
         };
-        return std::format("write {} for a value of this file, or {} for the environment",
-                           expressionFor(VariableOrigin::File),
-                           expressionFor(VariableOrigin::Environment));
+        auto const hint =
+            originHint(canBeInFile(token.text) ? expressionFor(VariableOrigin::File) : std::string {},
+                       expressionFor(VariableOrigin::Environment));
+        return std::format("{}{}", hint, isAlone ? noteFor(part) : "");
     }
 
-    /// @param token A `$(` or a backtick in a command.
-    /// @param source The source from there on, up to the end of the line.
+    /// @param source The source from the start of a word like `it's` on, up to the end of the line.
+    /// @param offset Where the `'` stands in the source.
+    /// @param role What the word is.
+    /// @param closer The `]` or `}` that ends the command, if any.
+    /// @return What to write instead, or nothing if the `'` is probably no apostrophe.
+    [[nodiscard]] std::optional<std::string> apostropheHint(std::string_view source,
+                                                            std::size_t offset,
+                                                            ShellWordRole role,
+                                                            char closer)
+    {
+        auto const word =
+            readShellWord(source, { .role = role, .closer = closer, .apostrophe = Apostrophe::Text });
+        auto const written = source.substr(0, word ? word->length : 0);
+        auto const isApostrophe = written.size() > offset && std::ranges::count(written, '\'') == 1
+                                  && !written.ends_with('\'')
+                                  && written.find_first_of("\"\\$`") == std::string_view::npos;
+        auto hint = isApostrophe ? hintFor(*word) : std::string {};
+        return hint.empty() ? std::nullopt : std::optional { std::move(hint) };
+    }
+
+    /// @param source The source from a `$(` or a backtick in a command on, up to the end of the line.
+    /// @param offset Where it stands in its word.
     /// @param part What the word is that it stands in.
     /// @return What to write instead; empty if there is no command in it.
-    [[nodiscard]] std::string substitutionHint(SyntaxToken const& token,
-                                               std::string_view source,
-                                               CommandPart part)
+    [[nodiscard]] std::string substitutionHint(std::string_view source, std::size_t offset, CommandPart part)
     {
         auto const found = readSubstitution(source, SubstitutionPlace::Code);
-        auto const isStart = part == CommandPart::Program || token.hasSpaceBefore;
         if (found.expression.empty())
             return {};
-        if (!isStart || !found.isAlone)
+        if (offset > 0 || !found.isAlone)
             return std::format("write $\"…{{{}}}…\"", found.expression);
         return part == CommandPart::Program ? std::format("write $\"{{{}}}\"", found.expression)
-                                            : std::format("write ({})", found.expression);
+                                            : std::format("write ({}){}", found.expression, noteFor(part));
     }
 } // namespace
 
@@ -188,19 +308,22 @@ void Parser::checkCommandToken(CommandExpr const& command)
         auto hint = std::string { foreign->hint };
         if (at(Token::Semicolon) && runsOther(command))
             hint = "write \";\" to pass it to the program";
-        else if (at(Token::Ampersand) && token.hasSpaceBefore && _cursor.isLastOnLine(token.range))
+        else if (at(Token::Ampersand) && token.hasSpaceBefore
+                 && endsCommand(_cursor.restOfLine(token.range).substr(1), _layout.closer))
             hint = "leave the '&' out; files have no jobs in the background";
         fail(token.range, message, std::move(hint));
         return;
     }
-    static_cast<void>(failForeignPart(CommandPart::Argument));
+    auto const word = wordOf(command, token);
+    static_cast<void>(failForeignPart(word.part, word.start));
 }
 
 /// Fails if the current token can stand nowhere in a command, or if it is something that a shell would
 /// replace.
 /// @param part What a word would be there.
+/// @param start Where the word starts that the token belongs to.
 /// @return Whether it did.
-bool Parser::failForeignPart(CommandPart part)
+bool Parser::failForeignPart(CommandPart part, SourceRange const& start)
 {
     constexpr auto Kinds = std::array {
         Token::DollarName, Token::DollarBraceName, Token::DollarRndOpen, Token::Backtick, Token::Invalid
@@ -210,19 +333,19 @@ bool Parser::failForeignPart(CommandPart part)
     if (!std::ranges::contains(Kinds, token.kind))
         return failInvalidToken();
     auto const source = _cursor.restOfLine(token.range);
-    auto const word = _cursor.wordAround(token.range);
+    auto const argument = _cursor.restOfLine(start);
+    // A string in the word can have begun on a line above. Then nothing is known about the word.
+    auto const offset = argument.size() - (start.line == token.range.line ? source.size() : 0);
     if (at(Token::DollarName) || at(Token::DollarBraceName))
-        return failInvalidToken(variableHint(token, word, part));
+        return failInvalidToken(variableHint(token, argument, offset, part, _layout.closer));
     if (at(Token::DollarRndOpen) || at(Token::Backtick))
-        return failInvalidToken(substitutionHint(token, source, part));
-    if (auto const text = textOfDollarString(source))
+        return failInvalidToken(substitutionHint(source, offset, part));
+    if (auto const string = readDollarString(source))
         return failInvalidToken(std::format(
-            "write {} instead of {}", quotedText(*text), source.substr(0, source.find('\'', 2) + 1)));
-    // An apostrophe in a word, as in `it's`.
-    auto const isApostrophe = at(Token::Invalid) && !token.hasSpaceBefore && source.starts_with('\'')
-                              && word.find('\'') + 1 < word.size() && std::ranges::count(word, '\'') == 1
-                              && word.find_first_of("\"\\$`") == std::string_view::npos;
-    return isApostrophe ? failInvalidToken(std::format("write {}", quotedText(word))) : failInvalidToken();
+            "write {} instead of {}", quotedText(string->text), source.substr(0, string->length)));
+    if (at(Token::Invalid) && offset > 0 && source.starts_with('\''))
+        return failInvalidToken(apostropheHint(argument, offset, roleOf(part), _layout.closer));
+    return failInvalidToken();
 }
 
 /// @param variable The name in `NAME=value` in front of a program.
@@ -233,21 +356,32 @@ std::string Parser::assignmentHint(std::string_view variable, std::string_view v
     auto const word = value.substr(0, value.find_first_of(" \t"));
     if (!value.starts_with('"') && !value.starts_with('\'') && hasEscape(word))
         return {};
-    return std::format("write & {{ {} = {} }} program", variable, valueExpression(value));
+    return std::format("write & {{ {} = {} }} program", shownCode(variable), valueExpression(value));
 }
 
 /// Fails if a bare word contains something that a shell would read differently.
 /// @param token The word.
 /// @param position Where it stands in the argument.
 /// @param start Where the argument starts.
-void Parser::checkWord(SyntaxToken const& token, WordPosition position, SourceRange const& start)
+/// @param part What the argument is.
+void Parser::checkWord(SyntaxToken const& token,
+                       WordPosition position,
+                       SourceRange const& start,
+                       CommandPart part)
 {
     auto const mistake = findWordMistake(token.text, position);
     if (!mistake)
         return;
     auto hint = std::string { mistake->hint };
     if (mistake->kind == WordMistakeKind::Backslash)
-        hint = backslashHint(_cursor.restOfLine(start)).value_or(hint);
+    {
+        auto const source = _cursor.restOfLine(start);
+        if (hasOtherSyntax(source))
+            hint =
+                "put only the part with the '\\' in single quotes, since '~' and patterns are text there; in "
+                "a path, '/' works on every system";
+        hint = backslashHint(source, roleOf(part), _layout.closer).value_or(hint);
+    }
     fail(token.range, std::string { mistake->message }, std::move(hint));
 }
 

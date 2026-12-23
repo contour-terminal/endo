@@ -25,7 +25,8 @@ enum class WordPosition : uint8_t
 enum class CommandPart : uint8_t
 {
     Program,  ///< The name of a program. It cannot be a value in parentheses.
-    Argument, ///< An argument, or the target of a redirect.
+    Argument, ///< An argument.
+    Target,   ///< The target of a redirect.
 };
 
 /// The mistakes in a bare word that need different hints.

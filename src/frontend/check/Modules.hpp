@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -55,6 +56,7 @@ enum class ModulePlace : uint8_t
 {
     NextToImporter, ///< In the folder of the file that imports it, or below that.
     SearchPath,     ///< In one of the search paths, or below it.
+    NextToRealFile, ///< The importing file is a link, and it is next to the file behind that, or below.
 };
 
 /// The source of a module.
@@ -64,6 +66,9 @@ struct LoadedModule
     std::filesystem::path path; ///< The file, as ModuleSource::canonical() gives it.
     ModulePlace place {};       ///< Where it was found.
     std::string source;         ///< Its text.
+    /// The file as it was found, with links; its own imports are looked for from here. Empty: the same as
+    /// `path`.
+    std::filesystem::path location;
 };
 
 /// Why a module could not be loaded.
@@ -90,10 +95,12 @@ class ModuleSource
     ModuleSource& operator=(ModuleSource&&) = delete;
     virtual ~ModuleSource() = default;
 
-    /// Looks next to the importing file first, then in the search paths. The name of the file must match
-    /// exactly, also on a file system that ignores case.
+    /// Looks next to the importing file first; if that is a link, then next to the real file; then in the
+    /// search paths. The name of the file must match exactly, also on a file system that ignores case. Only
+    /// a letter with an accent can be stored in another way, as one character or as two.
     /// @param moduleName The name as in the program. `Tools.Text` is the file `Tools/Text.endo`.
-    /// @param importer The file with the import.
+    /// @param importer The file with the import, as it was given or found: its links count. Without a file
+    ///                 name, as at the prompt, it is a folder, and an empty path is the current one.
     /// @return The module, or why there is none.
     [[nodiscard]] virtual std::expected<LoadedModule, ImportError> load(
         std::string_view moduleName, std::filesystem::path const& importer) = 0;
@@ -123,20 +130,21 @@ class FileModuleSource final: public ModuleSource
         ModulePlace place {};         ///< What it is for the importing file.
     };
 
-    /// The names in a folder, or why it cannot be read.
-    using Listing = std::expected<std::set<std::string, std::less<>>, std::string>;
-
-    /// Whether a file is in a folder.
-    enum class Presence : uint8_t
+    /// The names in a folder.
+    struct Names
     {
-        Missing, ///< It is not there, or its name is spelled in another way.
-        Present, ///< It is there.
+        std::set<std::string, std::less<>> exact; ///< As they are stored.
+        /// Those beyond ASCII, from the composed form to the stored one.
+        std::map<std::string, std::string, std::less<>> composed;
     };
+
+    /// The names in a folder, or why it cannot be read.
+    using Listing = std::expected<Names, std::string>;
 
     [[nodiscard]] std::vector<Base> basesFor(std::filesystem::path const& importer) const;
     [[nodiscard]] Listing const& listingOf(std::filesystem::path const& folder);
-    [[nodiscard]] std::expected<Presence, ImportError> look(std::filesystem::path const& folder,
-                                                            std::filesystem::path const& file);
+    [[nodiscard]] std::expected<std::optional<std::filesystem::path>, ImportError> look(
+        std::filesystem::path const& folder, std::filesystem::path const& file);
     [[nodiscard]] std::vector<std::filesystem::path> otherSpellings(std::filesystem::path const& folder,
                                                                     std::filesystem::path const& file);
     [[nodiscard]] ImportError missing(std::string_view moduleName,

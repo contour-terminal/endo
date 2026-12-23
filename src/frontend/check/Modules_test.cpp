@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Utf8Path.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/PathUtils.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
@@ -15,11 +16,13 @@
 #include <vector>
 
 #include <frontend/check/CaseInsensitiveFileSystem_testing.hpp>
+#include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/check/Modules.hpp>
 
 using namespace endo::frontend;
 using core::platform::testing::InMemoryFileSystem;
 using endo::frontend::testing::CaseInsensitiveFileSystem;
+using endo::frontend::testing::LinkedFileSystem;
 
 namespace
 {
@@ -32,6 +35,17 @@ struct Sample
     std::string_view outcome;
 };
 
+[[nodiscard]] std::string_view placeName(ModulePlace place)
+{
+    switch (place)
+    {
+        case ModulePlace::NextToImporter: return "next to it";
+        case ModulePlace::SearchPath: return "search path";
+        case ModulePlace::NextToRealFile: return "next to the real file";
+    }
+    return "?";
+}
+
 /// What comes of an import: the path, place and text of the module, or the error with its hint and places.
 [[nodiscard]] std::string outcomeOf(ModuleSource& source, std::string_view name, std::string_view importer)
 {
@@ -41,7 +55,7 @@ struct Sample
         CHECK(loaded->name == name);
         return std::format("{} {}: {}",
                            core::platform::normalizePath(loaded->path),
-                           loaded->place == ModulePlace::NextToImporter ? "next to it" : "search path",
+                           placeName(loaded->place),
                            loaded->source);
     }
     auto text = loaded.error().message;
@@ -126,10 +140,6 @@ TEST_CASE("Modules: only modules can be imported", "[frontend][modules]")
         { .name = "Deploy",
           .importer = "/p/a.endo",
           .outcome = "'deploy' is a script and cannot be imported" },
-        { .name = "build", .importer = "/p/a.endo", .outcome = "'build' is a script and cannot be imported" },
-        { .name = "Release",
-          .importer = "/p/a.endo",
-          .outcome = "'Release' is a script and cannot be imported" },
         { .name = "Tools.run",
           .importer = "/p/a.endo",
           .outcome = "'Tools.run' is a script and cannot be imported" },
@@ -245,6 +255,12 @@ TEST_CASE("Modules: files on the disk", "[frontend][modules]")
     REQUIRE_FALSE(misspelled.has_value());
     CHECK(misspelled.error().hint == "there is 'SshHosts.endo', write: import SshHosts");
 
+    // A file system may store the accent in another form than the one it was given.
+    REQUIRE(files.writeFile(folder / "real" / core::pathFromTrustedUtf8("Mo\u0308rtel.endo"), "o"));
+    auto fresh = FileModuleSource { files, { folder / "real" } };
+    CHECK(fresh.load("M\u00F6rtel", importer).has_value());
+    CHECK(fresh.load("Mo\u0308rtel", importer).has_value());
+
     // A link is another name for the same file. Not every user may make one on Windows.
     auto error = std::error_code {};
     std::filesystem::create_symlink(folder / "real" / "Text.endo", folder / "Link.endo", error);
@@ -258,4 +274,112 @@ TEST_CASE("Modules: files on the disk", "[frontend][modules]")
         CHECK(link->path == text->path);
         CHECK(link->place == ModulePlace::NextToImporter);
     }
+}
+
+TEST_CASE("Modules: files without the right extension", "[frontend][modules]")
+{
+    auto const files = InMemoryFileSystem {
+        { .path = "/p/License", .content = "" },        { .path = "/p/build", .content = "" },
+        { .path = "/p/Other.ENDO", .content = "" },     { .path = "/p/SOME.Endo", .content = "" },
+        { .path = "/p/geo/Shape.ENDO", .content = "" }, { .path = "/p/run.ENDO", .content = "" },
+    };
+    auto source = FileModuleSource { files, {} };
+    constexpr auto Samples = std::to_array<Sample>({
+        { .name = "License",
+          .importer = "/p/a.endo",
+          .outcome =
+              "'License' is no '.endo' file and cannot be imported; a module is a file with a name such "
+              "as 'Tools.endo' [/p/License.endo]" },
+        { .name = "build",
+          .importer = "/p/a.endo",
+          .outcome = "'build' is no '.endo' file and cannot be imported; a module is a file with a name such "
+                     "as 'Tools.endo' [/p/build.endo]" },
+        { .name = "Other",
+          .importer = "/p/a.endo",
+          .outcome = "there is no module 'Other'; rename 'Other.ENDO' to 'Other.endo' [/p/Other.endo]" },
+        { .name = "Some",
+          .importer = "/p/a.endo",
+          .outcome = "there is no module 'Some'; rename 'SOME.Endo' to 'SOME.endo' [/p/Some.endo]" },
+        { .name = "Geo.Shape",
+          .importer = "/p/a.endo",
+          .outcome = "there is no module 'Geo.Shape'; rename 'geo/Shape.ENDO' to 'Geo/Shape.endo' "
+                     "[/p/Geo/Shape.endo]" },
+        { .name = "run",
+          .importer = "/p/a.endo",
+          .outcome =
+              "'run' is a script and cannot be imported; put what both files need into a module, a file "
+              "with a name such as 'Tools.endo'" },
+    });
+    for (auto const& sample: Samples)
+    {
+        INFO(sample.name);
+        CHECK(outcomeOf(source, sample.name, sample.importer) == sample.outcome);
+    }
+}
+
+TEST_CASE("Modules: a letter with an accent can be stored as one character or as two", "[frontend][modules]")
+{
+    // o with a diaeresis, as one character and as the letter and a combining mark.
+    constexpr auto Composed = std::string_view { "M\u00F6rtel" };
+    constexpr auto Decomposed = std::string_view { "Mo\u0308rtel" };
+    for (auto const stored: { Composed, Decomposed })
+        for (auto const written: { Composed, Decomposed })
+        {
+            auto files = InMemoryFileSystem {};
+            files.addFile(core::pathFromTrustedUtf8(std::format("/p/{0}/{0}.endo", stored)), "text");
+            auto source = FileModuleSource { files, {} };
+            INFO(stored << " as " << written);
+            CHECK(outcomeOf(source, std::format("{0}.{0}", written), "/p/a.endo")
+                  == std::format("/p/{0}/{0}.endo next to it: text", stored));
+        }
+
+    SECTION("where both are there, the exact one counts")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile(core::pathFromTrustedUtf8(std::format("/p/{}.endo", Composed)), "one");
+        files.addFile(core::pathFromTrustedUtf8(std::format("/p/{}.endo", Decomposed)), "two");
+        auto source = FileModuleSource { files, {} };
+        CHECK(source.load(Composed, "/p/a.endo").value().source == "one");
+        CHECK(source.load(Decomposed, "/p/a.endo").value().source == "two");
+    }
+    SECTION("other differences are still suggested")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile(core::pathFromTrustedUtf8(std::format("/p/{}.endo", Decomposed)), "");
+        auto source = FileModuleSource { files, {} };
+        auto const loaded = source.load("M\u00F6RTEL", "/p/a.endo");
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.error().hint == std::format("there is '{0}.endo', write: import {0}", Decomposed));
+    }
+}
+
+TEST_CASE("Modules: the importing file can be a link", "[frontend][modules]")
+{
+    auto const files = LinkedFileSystem {
+        { { .path = "/real/a.endo", .content = "" },
+          { .path = "/real/Both.endo", .content = "real" },
+          { .path = "/real/Real.endo", .content = "real" },
+          { .path = "/lib/Real.endo", .content = "lib" },
+          { .path = "/conf/Both.endo", .content = "conf" } },
+        { { .path = "/conf/a.endo", .target = "/real/a.endo" },
+          { .path = "/conf/Link.endo", .target = "/real/Real.endo" } },
+    };
+    auto source = FileModuleSource { files, { "/lib" } };
+    CHECK(outcomeOf(source, "Both", "/conf/a.endo") == "/conf/Both.endo next to it: conf");
+    CHECK(outcomeOf(source, "Real", "/conf/a.endo") == "/real/Real.endo next to the real file: real");
+    CHECK(outcomeOf(source, "None", "/conf/a.endo")
+          == "there is no module 'None' [/conf/None.endo] [/real/None.endo] [/lib/None.endo]");
+
+    auto const link = source.load("Link", "/conf/a.endo");
+    REQUIRE(link.has_value());
+    CHECK(link->path == source.canonical("/real/Real.endo"));
+    CHECK(core::platform::normalizePath(link->location) == "/conf/Link.endo");
+}
+
+TEST_CASE("Modules: a search path under two names is searched once", "[frontend][modules]")
+{
+    auto files = InMemoryFileSystem {};
+    files.setCurrentPath("/p");
+    auto source = FileModuleSource { files, { "lib", "/p/x/../lib" } };
+    CHECK(outcomeOf(source, "A", "/a.endo") == "there is no module 'A' [/A.endo] [/p/lib/A.endo]");
 }

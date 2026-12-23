@@ -39,11 +39,11 @@ namespace
         ForeignToken { .kind = Token::DollarName,
                        .word = Word::None,
                        .message = "'${}' is not available in files",
-                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+                       .hint = "" },
         ForeignToken { .kind = Token::DollarBraceName,
                        .word = Word::None,
                        .message = "'${{}}' is not available in files",
-                       .hint = "write {} for a value of this file, or env \"{}\" for the environment" },
+                       .hint = "" },
         ForeignToken { .kind = Token::DollarBraceParam,
                        .word = Word::None,
                        .message = "'${…}' is only available at the prompt",
@@ -388,6 +388,11 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
         {
             advice = readSubstitution(_cursor.restOfLine(token.range), SubstitutionPlace::Code).expression;
             advice.insert(0, advice.empty() ? "" : "write ");
+        }
+        else if (!hint && (at(Token::DollarName) || at(Token::DollarBraceName)))
+        {
+            auto const name = shownCode(token.text);
+            advice = originHint(canBeInFile(name) ? name : "", std::format("env \"{}\"", name));
         }
         fail(token.range, filled(foreign->message, token.text), std::move(advice));
         return true;

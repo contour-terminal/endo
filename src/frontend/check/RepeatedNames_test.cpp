@@ -69,6 +69,10 @@ TEST_CASE("RepeatedNames: parameters and patterns give a name once", "[frontend]
         { .source = "module M =\n    let f x x = x", .repeated = "2:13 x" },
         { .source = "let f x =\n    let g y y = y\n    g x", .repeated = "2:13 y" },
         { .source = "f (fun x -> fun y y -> x)", .repeated = "1:19 y" },
+        { .source = "let f x\n    requires g (fun y y -> y)\n  = x", .repeated = "2:23 y" },
+        { .source = "let f (x: i64 where g (fun y y -> y)) = x", .repeated = "1:30 y" },
+        { .source = "let f x: (i64 where g (fun y y -> y)) = x", .repeated = "1:30 y" },
+        { .source = "let h = fun x: (i64 where g (fun y y -> y)) -> x", .repeated = "1:36 y" },
         // Alternatives
         { .source = "match p with\n| (x, (A x | B x)) -> x", .repeated = "2:10 x, 2:16 x" },
         { .source = "match p with\n| ((A x | B x), x) -> x", .repeated = "2:17 x" },
