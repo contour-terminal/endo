@@ -201,6 +201,25 @@ TEST_CASE("PromptAlias: what needs a program", "[frontend][prompt][alias]")
     }
 }
 
+TEST_CASE("PromptAlias: a program behind '|' with the name of a function", "[frontend][prompt][alias]")
+{
+    auto const prompt = Prompt { "let sort ...args = & sort -r ...args\nlet f a = a\n" };
+    for (auto const* const line: { "echo a | sort", "echo a | sort -n | wc", "echo $(echo a | sort)" })
+    {
+        CAPTURE(line);
+        CHECK(prompt.read(line)
+              == "a function with '...rest' is not used behind a '|'; this runs the program 'sort' -> if you "
+                 "mean "
+                 "the program, write '&' in front of the command");
+    }
+    for (auto const* const line:
+         { "& echo a | sort", "echo a | wc", "echo sort | f", "echo a | 'sort'", "sort a" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(prompt.read(line).contains("->"));
+    }
+}
+
 TEST_CASE("PromptAlias: a name of the user comes before a command", "[frontend][prompt][alias]")
 {
     auto const prompt = Prompt { "let ls ...args = & exa ...args\n" };

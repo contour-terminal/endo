@@ -704,6 +704,7 @@ class Parser
     [[nodiscard]] bool startsWord(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
+    void warnOfFunction(ProgramStage const& stage);
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void endCommand(CommandExpr const& command);

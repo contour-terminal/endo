@@ -323,6 +323,18 @@ TEST_CASE("PromptLines.functions_with_words")
     CHECK(prompt.run("old .a") == "0 .a\n");
     CHECK(prompt.run("let at (first: str) ...rest = & echo (first + \":\") ...rest; at .git .x (1 + 2)")
           == "0 .git: .x 3\n");
+    // Behind a `|`, the program runs, and a warning says so once.
+    CHECK(prompt.run("let cat ...args = & echo wrong ...args") == "0 ");
+    CHECK(prompt.run("echo a | cat")
+          == "0 a\na function with '...rest' is not used behind a '|'; this runs the program 'cat' in 'echo "
+             "a | cat'; ");
+    CHECK(prompt.run("& echo a | cat") == "0 a\n");
+    CHECK(prompt.run("cat a") == "0 wrong a\n");
+    auto const both = std::string { "let tr ...args = & echo ...args; echo a | tr a b" };
+    CHECK(prompt.run(both)
+          == std::format(
+              "0 b\na function with '...rest' is not used behind a '|'; this runs the program 'tr' in '{}'; ",
+              both));
     // One that fails ends what depends on it.
     CHECK(prompt.run("let no ...args = & false ...args").starts_with("0 "));
     CHECK(prompt.run("no .a && ll b || ll .c").contains("new .c\n"));
