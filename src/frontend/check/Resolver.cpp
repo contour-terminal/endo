@@ -33,11 +33,10 @@ namespace endo::frontend
 
 namespace
 {
-    constexpr auto ValueKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Conversion };
+    constexpr auto ValueKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
     constexpr auto OpenKinds = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
     constexpr auto CaseKinds = std::array { NameKind::Case };
     constexpr auto TypeKinds = std::array { NameKind::Type };
-    constexpr auto ConversionKinds = std::array { NameKind::Conversion };
     constexpr auto ModuleKinds = std::array { NameKind::Module };
 
     constexpr auto StartsLikeCommand = std::string_view { "commands in files start with '&'" };
@@ -125,10 +124,10 @@ namespace
         {
             for (auto const& statement: statements)
             {
-                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
-                _errors.unmute();
                 forEachDefinedName(*statement,
                                    [&](std::string_view name) { _lookup.current().later().remove(name); });
+                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
+                _errors.unmute();
             }
         }
 
@@ -517,8 +516,8 @@ namespace
                 return std::nullopt;
             auto type = parts | std::ranges::to<std::vector>();
             type.back().remove_prefix(Prefix.size());
-            auto const found = _lookup.find(type, ConversionKinds);
-            if (found.result != LookupResult::Found)
+            auto const found = _lookup.find(type, TypeKinds);
+            if (found.result != LookupResult::Found || !isCallable(found.entry->form))
                 return std::nullopt;
             return std::get<TypeRef>(*found.entry->target);
         }
@@ -558,6 +557,14 @@ namespace
             if (found.result == LookupResult::Found)
             {
                 auto const& node = *nodes[found.used - 1];
+                if (!canBeValue(*found.entry))
+                {
+                    _reporter.reportTypeAsValue(node.range,
+                                                std::span { parts }.first(found.used),
+                                                *found.entry,
+                                                _callee == nodes.back() ? IsCalled::Yes : IsCalled::No);
+                    return;
+                }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
@@ -590,6 +597,12 @@ namespace
             {
                 _reporter.report(nodes[found.used - 1]->range, parts, ValueKinds, found, _open);
             }
+        }
+
+        /// @return Whether a name in an expression can have this meaning.
+        [[nodiscard]] static bool canBeValue(NameEntry const& entry) noexcept
+        {
+            return entry.kind != NameKind::Type || isCallable(entry.form);
         }
 
         /// @return What a value refers to; nothing if it is a property that lacks that function.
@@ -658,6 +671,11 @@ namespace
                 return;
             }
             auto const found = find(parts, ValueKinds);
+            if (found.result == LookupResult::Found && !canBeValue(*found.entry))
+            {
+                _reporter.reportTypeAsValue(argument.range, parts, *found.entry, IsCalled::No);
+                return;
+            }
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
             if (target)
@@ -740,6 +758,7 @@ namespace
                     return;
                 }
             }
+            _callee = call.callee.get();
             walkChildren(call);
         }
 
@@ -1015,6 +1034,7 @@ namespace
         std::map<std::pair<NameTable const*, std::string_view>, Definition> _definitions;
         std::string_view _parameter; ///< The parameter whose type is visited; empty if there is none.
         uint32_t _localCount = 0;    ///< The locals so far, in the current function or in `main`.
+        syntax::Expr const* _callee = nullptr; ///< What the last visited call calls.
         NameReporter _reporter;
     };
 

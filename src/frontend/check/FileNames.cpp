@@ -68,7 +68,7 @@ namespace
         {
             auto const& name = type.name.name;
             auto const path = names.path().empty() ? name : std::format("{}.{}", names.path(), name);
-            names.addType(name, { .module = {}, .name = path }, casesOf(&type), useOf(&type), &type);
+            names.addType(name, { .module = {}, .name = path }, casesOf(&type), formOf(&type), &type);
         }
 
         void add(syntax::ImportStmt const& import, NameTable& names) const
@@ -81,7 +81,7 @@ namespace
             auto const module = isLoaded ? namesOf(*found->second, name) : std::make_shared<NameTable>(name);
             if (!isLoaded)
                 module->setUnknown();
-            auto const place = placeOf(names, name);
+            auto const place = placeOf(names, name, ModuleReason::Path);
             place.table.addModule(place.name, module);
         }
 

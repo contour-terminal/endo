@@ -118,6 +118,32 @@ constexpr auto Text = std::string_view { "let trim x = x\n"
                                          "type Shape =\n    | Circle of f64\n    | Dot\n"
                                          "module Inner =\n    let deep = 1\n" };
 
+/// The modules for the tests of the places of names.
+[[nodiscard]] std::vector<TestModule> placeModules()
+{
+    constexpr auto Size =
+        std::string_view { "module Size =\n    let a = 1\n    let private p = 1\n    let Max = 1\n"
+                           "type Path =\n    | Here\n    | There\n" };
+    return {
+        TestModule { .name = "A", .source = Size },
+        TestModule { .name = "B",
+                     .source = "module Size =\n    let a = 1\n    let b = 1\n"
+                               "type Path =\n    | Here\n    | Away\n" },
+        TestModule { .name = "C", .source = "module Size =\n    let c = 1\n" },
+        TestModule { .name = "Broken", .source = "module In =\n    let rec g = )\n    and gone = 1" },
+        TestModule { .name = "D", .source = "module In =\n    let gone = 1" },
+        TestModule { .name = "Geo",
+                     .source = "module Shape =\n    let x = 1\n"
+                               "type Shape =\n    | Dot\n    | Line\n" },
+        TestModule { .name = "E",
+                     .source = "let Config = { port = 1 }\ntype Port = i64 where self > 0\nlet Dot = 1\n"
+                               "let private hidden = 1\nmodule Tools =\n    let helper = 1\n" },
+        TestModule { .name = "Tools.Text", .source = "let u = 1" },
+        TestModule { .name = "O", .source = "module Option =\n    let own = 1\n" },
+        TestModule { .name = "Q", .source = "module Option =\n    let other = 1\n" },
+    };
+}
+
 } // namespace
 
 TEST_CASE("Resolver: names refer to locals, definitions and built-in functions", "[frontend][resolver]")
@@ -484,7 +510,8 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
           "1:6 'M.N' is defined further down -> move its definition above this line\n" },
         { "module M =\n    let a = b\nlet b = 1",
           "2:13 'b' is defined further down -> move its definition above this line\n" },
-        { "import Geo\nlet a = Geo.Shape 1", "2:9 'Geo.Shape' is a type, not a value\n" },
+        { "import Geo\nlet a = Geo.Shape 1",
+          "2:9 'Geo.Shape' is a type, not a function -> it is a union, write one of its cases\n" },
         { "import A\nlet a = A?.T", "2:9 unknown name 'A'\n" },
         { "import Broken\nopen Broken\nlet a = Broken.lost\nlet b = lost\nlet c = Broken.In.gone", "" },
     }));
@@ -492,95 +519,113 @@ TEST_CASE("Resolver: names with several parts", "[frontend][resolver]")
     CHECK_THAT(errorsIn(errors.source, modules), Equals(std::string { errors.expected }));
 }
 
-TEST_CASE("Resolver: the order in which a name with several parts is looked for", "[frontend][resolver]")
+// One test or more for each row of the tables at NameLookup::find().
+TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
 {
-    // One test for each row of the table at NameLookup::find().
-    constexpr auto Size = std::string_view { "module Size =\n    let a = 1\n    let private p = 1\n"
-                                             "type Path =\n    | Here\n    | There\n" };
-    auto const modules = std::vector {
-        TestModule { .name = "A", .source = Size },
-        TestModule { .name = "B",
-                     .source = "module Size =\n    let a = 1\n    let b = 1\n"
-                               "type Path =\n    | Here\n    | Away\n" },
-        TestModule { .name = "C", .source = "module Size =\n    let c = 1\n" },
-        TestModule { .name = "Broken", .source = "module In =\n    let rec g = )\n    and gone = 1" },
-        TestModule { .name = "D", .source = "module In =\n    let gone = 1" },
-        TestModule { .name = "Geo",
-                     .source = "module Shape =\n    let x = 1\n"
-                               "type Shape =\n    | Dot\n    | Line\n" },
-    };
+    auto const modules = placeModules();
     auto const found = GENERATE(values<Sample>({
-        // 1: a local or value, with fields.
-        { "let f s = s.a", "1:5 top 0, 1:7 local 0, 1:11 local 0" },
-        // 2: own module, before 3: own type.
-        { "module T =\n    let a = 1\ntype T =\n    | One\nlet x = T.a\nlet y = T.One",
-          "2:9 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 case :T.One" },
-        // 2 before 4: own before opened.
+        // Places. 1: the inline modules from inside to outside, then the file; all before 2: what is opened.
         { "import A\nopen A\nmodule Size =\n    let own = 1\n    let a = 2\nlet x = Size.a",
           "4:9 top 0, 5:9 top 1, 6:5 top 2, 6:9 top 1" },
-        // 3 before 4.
-        { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.X", "5:5 top 0, 5:9 case :Size.X" },
-        // A type can only have cases, so it does not hide the functions of an opened module.
-        { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.a", "5:5 top 0, 5:9 import A:Size.a" },
-        { "import A\nopen A\ntype Size = { a: i64 }\nlet x = Size.a",
-          "3:18 type builtin:i64, 4:5 top 0, 4:9 import A:Size.a" },
-        // 4: only those that have the member count.
-        { "import A\nimport B\nimport C\nopen A\nopen B\nopen C\nlet x = Size.b\nlet y = Size.c",
-          "7:5 top 0, 7:9 import B:Size.b, 8:5 top 1, 8:9 import C:Size.c" },
-        // 5: the same with types.
-        { "import A\nimport B\nopen A\nopen B\nlet x = Path.Away", "5:5 top 0, 5:9 case B:Path.Away" },
-        // 6: the modules around an inline module.
         { "module Size =\n    let a = 1\nmodule M =\n    let x = Size.a",
           "2:9 top 0, 4:9 top 1, 4:13 top 0" },
         { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let a = 2\n    let x = "
           "Size.a",
           "2:9 top 0, 5:13 top 1, 6:9 top 2, 6:13 top 1" },
-        // 7: the built-in modules.
-        { "import A\nimport B\nopen A\nopen B\nlet x = Path.basename\nlet y = Size.fromBytes",
-          "5:5 top 0, 5:9 builtin Path.basename, 6:5 top 1, 6:9 builtin Size.fromBytes" },
+        { "import C\nmodule Size =\n    let a = 1\nmodule M =\n    open C\n    let x = Size.a",
+          "3:9 top 0, 6:9 top 1, 6:13 top 0" },
+        { "import E\nlet Dot = 2\nmodule M =\n    open E\n    let x = Dot",
+          "2:5 top 0, 5:9 top 1, 5:13 top 0" },
+        // 2 before 3.
+        { "import A\nopen A\nlet x = Size.a", "3:5 top 0, 3:9 import A:Size.a" },
+        // Names. 1: a value or case before a type, also if the type is one's own.
+        { "import E\nopen E\ntype Dot = { a: i64 }\nlet x = Dot",
+          "3:17 type builtin:i64, 4:5 top 0, 4:9 import E:Dot" },
+        { "type length = { a: i64 }\nlet x = length",
+          "1:20 type builtin:i64, 2:5 top 0, 2:9 builtin length" },
+        { "import E\nopen E\nlet x = Port 1", "3:5 top 0, 3:9 type E:Port" },
+        // 2: a case or type of its kind.
+        { "import A\nopen A\nlet Here = 1\nlet f x =\n    match x with\n    | Here -> 1",
+          "3:5 top 0, 4:5 top 1, 4:7 local 0, 5:11 local 0, 6:7 case A:Path.Here" },
+        // 3: a local or value, with fields, before a module, and that before a type.
+        { "let f s = s.a", "1:5 top 0, 1:7 local 0, 1:11 local 0" },
+        { "module Size =\n    let a = 1\nlet Size = { a = 1 }\nlet x = Size.a",
+          "2:9 top 0, 3:5 top 1, 4:5 top 2, 4:9 top 1" },
+        { "import E\nopen E\nlet x = Config.port", "3:5 top 0, 3:9 import E:Config" },
+        { "module T =\n    let a = 1\ntype T =\n    | One\nlet x = T.a\nlet y = T.One",
+          "2:9 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 case :T.One" },
+        { "import Geo\nlet x = Geo.Shape.Line", "2:5 top 0, 2:9 case Geo:Shape.Line" },
+        { "import Geo\nopen Geo\nlet x = Shape.Line\nlet y = Shape.x",
+          "3:5 top 0, 3:9 case Geo:Shape.Line, 4:5 top 1, 4:9 import Geo:Shape.x" },
+        { "import A\nopen A\ntype Size =\n    | X\nlet x = Size.X", "5:5 top 0, 5:9 case :Size.X" },
+        // A value does not count in the name of a type.
+        { "import Geo\nopen Geo\nlet Shape = 1\nlet f x =\n    match x with\n    | Shape.Dot -> 1",
+          "3:5 top 0, 4:5 top 1, 4:7 local 0, 5:11 local 0, 6:7 case Geo:Shape.Dot" },
+        // The exception: what the first place lacks can come from a built-in module.
         { "module Option =\n    let map f x = Option.map f x",
           "2:9 top 0, 2:13 local 0, 2:15 local 1, 2:19 builtin Option.map, 2:30 local 0, 2:32 local 1" },
-        { "let a = Option.map\nmodule Option =\n    let map = 1\nlet b = Option.map",
-          "1:5 top 0, 1:9 builtin Option.map, 3:9 top 1, 4:5 top 2, 4:9 top 1" },
-        { "module Option =\n    let private map = 1\nlet b = Option.map",
-          "2:17 top 0, 3:5 top 1, 3:9 builtin Option.map" },
-        // Within a module: a type next to a module.
-        { "import Geo\nlet x = Geo.Shape.Line", "2:5 top 0, 2:9 case Geo:Shape.Line" },
+        { "type Size = { a: i64 }\nlet x = Size.fromBytes",
+          "1:18 type builtin:i64, 2:5 top 0, 2:9 builtin Size.fromBytes" },
+        { "import A\nopen A\nlet y = Size.fromBytes", "3:5 top 0, 3:9 builtin Size.fromBytes" },
+        { "import O\nimport Q\nopen O\nopen Q\nlet x = Option.map", "5:5 top 0, 5:9 builtin Option.map" },
+        // `import Tools.Text` defines no `Tools`.
+        { "import E\nimport Tools.Text\nopen E\nlet x = Tools.helper\nlet y = Tools.Text.u",
+          "4:5 top 0, 4:9 import E:Tools.helper, 5:5 top 1, 5:9 import Tools.Text:u" },
+        { "import Tools.Text\nmodule Tools =\n    let own = 1\nlet x = Tools.own\nlet y = Tools.Text.u",
+          "3:9 top 0, 4:5 top 1, 4:9 top 0, 5:5 top 2, 5:9 import Tools.Text:u" },
     }));
     CAPTURE(found.source);
     CHECK_THAT(targetsIn(found.source, modules), Equals(std::string { found.expected }));
+}
 
+TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]")
+{
+    auto const modules = placeModules();
     auto const failed = GENERATE(values<Sample>({
+        // Two opened modules that define the name, whatever each has in it.
         { "import A\nimport B\nopen A\nopen B\nlet x = Size.a",
           "5:9 'Size' is in more than one opened module -> write A.Size or B.Size\n" },
-        { "import A\nimport B\nopen A\nopen B\nlet x = Path.Here",
+        { "import A\nimport B\nopen A\nopen B\nlet x = Size.b",
+          "5:9 'Size' is in more than one opened module -> write A.Size or B.Size\n" },
+        { "import A\nimport B\nopen A\nopen B\nlet x = Path.Away",
           "5:9 'Path' is in more than one opened module -> write A.Path or B.Path\n" },
+        { "import E\nimport Geo\nopen E\nopen Geo\nlet x = Dot",
+          "5:9 'Dot' is in more than one opened module -> write E.Dot or Geo.Shape.Dot\n" },
+        { "import E\nimport C\nopen C\nmodule M =\n    open A\n    let x = Size.c\nimport A",
+          "6:13 'Size' is in more than one opened module -> write A.Size or C.Size\n" },
         { "import Broken\nimport D\nopen Broken\nopen D\nlet x = In.gone", "" },
-        // What one's own module lacks, hides or defines later never comes from an opened one,
-        { "import A\nopen A\nmodule Size =\n    let own = 1\nlet x = Size.a",
-          "5:9 the module 'Size' has no 'a'\n" },
+        // What the first place lacks, hides or defines later never comes from an opened module,
+        { "import E\nopen E\nmodule Config =\n    let host = 1\nlet x = Config.port",
+          "5:9 the module 'Config' has no 'port'\n" },
+        { "import E\nopen E\ntype Port = { a: i64 }\nlet x = Port 1",
+          "4:9 'Port' is a type, not a function -> it is a record, write its fields in braces\n" },
+        { "import E\nopen E\ntype Port = { a: i64 }\nlet x = tryPort 1", "4:9 unknown name 'tryPort'\n" },
+        { "import A\nopen A\ntype Size = { a: i64 }\nlet x = Size.Max",
+          "4:9 the type 'Size' has no case 'Max'\n" },
+        { "import A\nopen A\ntype Size = { a: i64 }\nlet x = Size.a", "4:9 the type 'Size' has no 'a'\n" },
         { "import A\nopen A\nmodule Size =\n    let private a = 1\nlet x = Size.a",
           "5:9 'a' is private in the module 'Size'\n" },
         { "import A\nopen A\nlet x = Size.a\nmodule Size =\n    let a = 1",
           "3:9 'Size.a' is defined further down -> move its definition above this line\n" },
-        { "import A\nimport C\nopen A\nmodule M =\n    open C\n    let x = Size.a",
-          "6:13 the module 'C.Size' has no 'a'\n" },
         { "import A\nopen A\ntype Path =\n    | Home\nlet x = Path.There",
           "5:9 the type 'Path' has no case 'There'\n" },
-        { "import A\nopen A\ntype Path = { a: i64 }\nlet x = Path.There",
-          "4:9 the type 'Path' has no case 'There'\n" },
-        // nor from a module of the same name further out.
-        { "import C\nmodule Size =\n    let a = 1\nmodule M =\n    open C\n    let x = Size.a",
-          "6:13 the module 'C.Size' has no 'a'\n" },
+        // nor from a module of the same name further out,
         { "module Size =\n    let a = 1\nmodule M =\n    module Size =\n        let b = 1\n    let x = "
           "Size.a",
           "6:13 the module 'M.Size' has no 'a'\n" },
-        // If no candidate fits, the message is about the first one that has something to say.
-        { "module Option =\n    let private own = 1\nlet x = Option.own",
-          "3:9 'own' is private in the module 'Option'\n" },
-        { "let x = Option.own\nmodule Option =\n    let own = 1",
-          "1:9 'Option.own' is defined further down -> move its definition above this line\n" },
+        // nor from a built-in one, unless it is missing altogether.
+        { "module Option =\n    let private map = 1\nlet b = Option.map",
+          "3:9 'map' is private in the module 'Option'\n" },
+        { "let a = Option.map\nmodule Option =\n    let map = 1",
+          "1:9 'Option.map' is defined further down -> move its definition above this line\n" },
         { "module Option =\n    let one = 1\nlet x = Option.zzz", "3:9 the module 'Option' has no 'zzz'\n" },
+        { "module M =\n    let f x = M.f x",
+          "2:15 unknown name 'f' -> to use a function in its own definition, write let rec f\n" },
+        // `import Tools.Text` defines no `Tools`.
+        { "import Tools.Text\nlet x = Tools.zzz",
+          "2:9 unknown module 'Tools' -> write import Tools first\n" },
+        { "import Tools.Text\nopen Tools", "2:6 unknown module 'Tools' -> write import Tools first\n" },
+        { "import E\nopen E\nlet x = hidden", "3:9 'hidden' is private in the module 'E'\n" },
     }));
     CAPTURE(failed.source);
     CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));
@@ -678,9 +723,10 @@ TEST_CASE("Resolver: many modules are open", "[frontend][resolver]")
     auto const source =
         repeated("module M{0} =\n    let v{0} = 1\n    let private p{0} = 1\nopen M{0}\n", 12);
     CHECK(errorsIn(source + "println (v0 + v11)").empty());
-    // Each opened one has a module `In`, and only the last has the member.
+    // Each opened one has a module `In`: an error, also if only the last has the member.
     auto const inner = repeated("module M{0} =\n    module In =\n        let w{0} = 1\nopen M{0}\n", 14);
-    CHECK(errorsIn(inner + "println (In.w0 + In.w13)").empty());
+    CHECK_THAT(errorsIn(inner + "println In.w13"),
+               ContainsSubstring("'In' is in more than one opened module"));
     CHECK_THAT(errorsIn(source + "println p11"), ContainsSubstring("'p11' is private in the module 'M11'"));
     CHECK_THAT(errorsIn(source + "module Last =\n    let v0 = 2\nopen Last\nprintln v0"),
                ContainsSubstring("'v0' is in more than one opened module"));
@@ -757,14 +803,15 @@ TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver
         { "let f () = println -zz", "1:21 unknown name 'zz'\n" },
         { "let cats = 1\nlet f x = cat x",
           "2:11 commands in files start with '&' -> write & in front of it\n" },
-        { "let f xs = list xs", "1:12 'list' is a type, not a value\n" },
-        { "let f xs = result xs", "1:12 'result' is a type, not a value\n" },
+        { "let f xs = list xs", "1:12 'list' is a type, not a function\n" },
+        { "let f xs = result xs", "1:12 'result' is a type, not a function\n" },
         { "let head n = n\nlet f () = head -zz", "2:18 unknown name 'zz'\n" },
         { "let f head = head -zz", "1:20 unknown name 'zz'\n" },
         // Types that cannot be called.
         { "let n = length list", "1:16 'list' is a type, not a value\n" },
         { "type R = { a: i64 }\nlet n = R 1\nlet m = tryR 1",
-          "2:9 'R' is a type, not a value\n3:9 unknown name 'tryR'\n" },
+          "2:9 'R' is a type, not a function -> it is a record, write its fields in braces\n3:9 unknown name "
+          "'tryR'\n" },
     }));
     CAPTURE(sample.source);
     CHECK_THAT(errorsIn(sample.source), Equals(std::string { sample.expected }));
@@ -885,7 +932,7 @@ TEST_CASE("Resolver: many opened modules have a module of the same name", "[fron
             repeated("module M{0} =\n    module In =\n        let a{0} = 1\nopen M{0}\n", count)
             + "println In.a0\n";
         auto const start = std::chrono::steady_clock::now();
-        CHECK(errorsIn(source).empty());
+        CHECK_THAT(errorsIn(source), ContainsSubstring("'In' is in more than one opened module"));
         return std::chrono::duration<double> { std::chrono::steady_clock::now() - start }.count();
     };
     constexpr auto Count = std::size_t { 3'000 };

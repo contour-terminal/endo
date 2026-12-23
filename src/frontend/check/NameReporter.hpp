@@ -36,6 +36,13 @@ struct OpenDefinition
     bool isCurrent = false;
 };
 
+/// Whether arguments stand behind a name.
+enum class IsCalled : uint8_t
+{
+    No,
+    Yes,
+};
+
 /// Explains what is wrong with names that refer to nothing.
 class NameReporter
 {
@@ -61,6 +68,16 @@ class NameReporter
                 Lookup const& lookup,
                 std::span<OpenDefinition const> open);
 
+    /// Reports a type that stands where a value must.
+    /// @param range Its place.
+    /// @param parts Its name, split at its dots.
+    /// @param type What the search gave.
+    /// @param isCalled Whether it is used as a function.
+    void reportTypeAsValue(SourceRange range,
+                           std::span<std::string_view const> parts,
+                           NameEntry const& type,
+                           IsCalled isCalled);
+
     /// Reports `import deploy` and `open text`, which are read as calls.
     /// @param call The call of a name that is not known.
     /// @return Whether it is one of them.
@@ -85,7 +102,6 @@ class NameReporter
     [[nodiscard]] std::size_t knownStart(std::string_view name) const;
     [[nodiscard]] std::string separated(std::string_view name) const;
     [[nodiscard]] std::string moduleHint(std::string const& module, std::string_view name, bool isMember);
-    [[nodiscard]] bool isType(std::span<std::string_view const> parts) const;
     void reportMissing(SourceRange range,
                        std::span<std::string_view const> parts,
                        std::span<NameKind const> kinds,

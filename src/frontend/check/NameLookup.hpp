@@ -54,7 +54,7 @@ class NameLookup
     void leave();
 
     /// @return The names of the innermost module around the current place, or of the file.
-    [[nodiscard]] NameTable& current() noexcept { return *_frames.back().own; }
+    [[nodiscard]] NameTable& current() const noexcept { return *_frames.back().own; }
 
     /// Makes the names of a module visible in the current one.
     void open(NameTable const& module);
@@ -67,36 +67,28 @@ class NameLookup
 
     /// Looks for a name.
     ///
-    /// A name with one part is looked for in this order; the first place that has it counts:
+    /// The places where it can be defined, from inside to outside; the first one that defines it counts:
     ///
     /// | | Place |
     /// |---|---|
-    /// | 1 | what the innermost module defines |
-    /// | 2 | what it opens; an error if two definitions there fit |
-    /// | 3 | 1 and 2 for each module around it, up to the file |
-    /// | 4 | the built-in names |
+    /// | 1 | the inline modules around the current place, the innermost first, then the file |
+    /// | 2 | everything that is opened there, as one place; an error if two modules define the name |
+    /// | 3 | the built-in names |
     ///
-    /// For a name with several parts, the candidates for the first part are, in this order:
+    /// What the name must be to count, by its form:
     ///
-    /// | | Candidate |
-    /// |---|---|
-    /// | 1 | a function or value; the other parts are fields |
-    /// | 2 | a module that the innermost module defines, or that the file imports |
-    /// | 3 | a union that it defines |
-    /// | 4 | the modules in what it opens; an error if two of them have the member |
-    /// | 5 | the unions in what it opens; the same |
-    /// | 6 | 2 to 5 for each module around it, up to the file |
-    /// | 7 | the built-in modules and unions |
+    /// | | Name | What counts |
+    /// |---|---|---|
+    /// | 1 | `x` in an expression | a value or a case; if there is none anywhere, a type |
+    /// | 2 | `T` as a type, a case or a module | the same kind |
+    /// | 3 | `X.y` | `X` as a value, a module or a type, in this order |
     ///
-    /// The search ends at the first of 2 and 3 together, or of 4 and 5 together, that has a candidate. Only 7
-    /// is looked at behind it, if the candidates lack the member, have it as a private name or define it
-    /// further down. So a name never means something from another file because one's own does not fit. If 7
-    /// has no such member either, the result is about the first candidate that has it in this way, or else
-    /// about the first.
+    /// In 3, `y` is a field of the value, or it is looked for in the module and the type of the first place
+    /// that defines `X`, and nowhere else. The only exception: if that place has no `y` at all, a built-in
+    /// module `X` is asked. So a name never means something from another file because one's own does not fit.
+    /// A value counts for `X` only where a value can stand, not in the name of a type.
     ///
-    /// A union is a candidate only for the name of a case, which starts with a capital letter. At a module
-    /// that could not be loaded the search ends. Within a module, a part is looked for as a module first,
-    /// then as a union.
+    /// `import Tools.Text` defines `Tools` only for names that start with `Tools.Text`.
     /// @param parts The name, split at its dots.
     /// @param kinds What the last part can stand for; the first of them that there is counts. If a value is
     ///              allowed, more parts can follow it: they are fields.
@@ -122,21 +114,25 @@ class NameLookup
     /// So many modules are searched one by one; if more are open, their names are copied into one table.
     static constexpr auto MaxOpenTables = std::size_t { 8 };
 
-    [[nodiscard]] static std::optional<Lookup> findOpened(Frame const& frame,
-                                                          std::string_view name,
-                                                          std::span<NameKind const> kinds,
-                                                          Audience audience);
-    [[nodiscard]] static std::vector<NameEntry const*> openedHeads(Frame const& frame,
-                                                                   std::string_view name,
-                                                                   NameKind kind);
-    [[nodiscard]] std::optional<Lookup> findBelowOne(std::span<NameEntry const* const> heads,
-                                                     std::span<std::string_view const> parts,
-                                                     std::span<NameKind const> kinds,
-                                                     std::optional<Lookup>& failure) const;
-    [[nodiscard]] Lookup findFirst(std::string_view name, std::span<NameKind const> kinds) const;
+    /// Tables that count as one place.
+    struct Place
+    {
+        std::vector<NameTable const*> tables; ///< Its tables.
+        Audience audience {};                 ///< Whether their private names count.
+    };
+
+    [[nodiscard]] std::vector<Place> places() const;
+    [[nodiscard]] Place openedPlace(Audience audience) const;
+    [[nodiscard]] Lookup findFirst(std::span<std::string_view const> parts,
+                                   std::span<NameKind const> kinds) const;
+    [[nodiscard]] Lookup findMember(std::span<NameEntry const* const> heads,
+                                    std::span<std::string_view const> parts,
+                                    std::span<NameKind const> kinds) const;
     [[nodiscard]] Lookup findBelow(NameEntry const& head,
                                    std::span<std::string_view const> parts,
-                                   std::span<NameKind const> kinds) const;
+                                   std::span<NameKind const> kinds,
+                                   std::size_t used) const;
+    [[nodiscard]] Lookup explainMissing(std::string_view name, std::span<NameKind const> kinds) const;
     [[nodiscard]] Audience audienceFor(NameTable const& table) const;
 
     NameTable const& _builtins;

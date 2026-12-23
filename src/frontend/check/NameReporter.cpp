@@ -24,7 +24,7 @@ namespace endo::frontend
 
 namespace
 {
-    constexpr auto Values = std::array { NameKind::Value, NameKind::Case, NameKind::Conversion };
+    constexpr auto Values = std::array { NameKind::Value, NameKind::Case, NameKind::Type };
 
     /// The words that start a clause.
     constexpr auto ClauseWords =
@@ -46,6 +46,20 @@ namespace
     /// Modules that functions have in other languages, and which here stand without a module.
     constexpr auto UnneededModules = std::to_array<std::string_view>({ "Array", "List", "String" });
 
+    /// What to write instead of a type that cannot be called.
+    struct TypeHint
+    {
+        TypeForm form;         ///< What the type is.
+        std::string_view name; ///< Its name; empty for all others of this form.
+        std::string_view text; ///< The hint.
+    };
+
+    constexpr auto TypeHints = std::to_array<TypeHint>({
+        { .form = TypeForm::Other, .name = "str", .text = "convert a value with 'toText'" },
+        { .form = TypeForm::Record, .name = {}, .text = "it is a record, write its fields in braces" },
+        { .form = TypeForm::Union, .name = {}, .text = "it is a union, write one of its cases" },
+    });
+
     /// What a file with the name of a script is.
     struct FileText
     {
@@ -61,8 +75,7 @@ namespace
     /// @return What an unknown name could have been.
     [[nodiscard]] std::string_view textOf(NameKind kind)
     {
-        constexpr auto Texts =
-            std::to_array<std::string_view>({ "name", "case", "name", "type", "module", "name" });
+        constexpr auto Texts = std::to_array<std::string_view>({ "name", "case", "type", "module", "name" });
         return std::span { Texts }[static_cast<std::size_t>(kind)];
     }
 
@@ -137,10 +150,21 @@ bool NameReporter::isKnown(std::string_view name) const
            || _lookup.find(std::array { name }, Values).result == LookupResult::Found;
 }
 
-bool NameReporter::isType(std::span<std::string_view const> parts) const
+void NameReporter::reportTypeAsValue(SourceRange range,
+                                     std::span<std::string_view const> parts,
+                                     NameEntry const& type,
+                                     IsCalled isCalled)
 {
-    constexpr auto Types = std::array { NameKind::Type };
-    return _lookup.find(parts, Types).result == LookupResult::Found;
+    auto const name = joined(parts);
+    auto const rows = std::span { TypeHints };
+    auto const row = std::ranges::find_if(rows, [&](TypeHint const& hint) {
+        return hint.form == type.form && (hint.name.empty() || hint.name == name);
+    });
+    _errors.add(
+        range,
+        parts.front(),
+        std::format("'{}' is a type, not a {}", name, isCalled == IsCalled::Yes ? "function" : "value"),
+        row == rows.end() ? std::string_view {} : row->text);
 }
 
 bool NameReporter::isLikelyProgram(std::string_view name)
@@ -151,7 +175,7 @@ bool NameReporter::isLikelyProgram(std::string_view name)
         return letter >= 'A' && letter <= 'Z';
     };
     if (isRemoved || isRenamed || std::ranges::any_of(name, isUpper)
-        || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0 || isType(std::array { name }))
+        || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0)
         return false;
     return findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty();
 }
@@ -318,28 +342,22 @@ void NameReporter::reportMissing(SourceRange range,
     if (isValue && reportSpecial(range, joined(parts)))
         return;
     auto const name = parts[lookup.used - 1];
-    if (isValue && isType(parts.first(lookup.used)))
-    {
-        _errors.add(range,
-                    parts.front(),
-                    std::format("'{}' is a type, not a value", joined(parts.first(lookup.used))));
-        return;
-    }
     if (lookup.module != nullptr)
     {
-        _errors.add(range,
-                    parts.front(),
-                    std::format("the {} '{}' has no {}'{}'",
-                                textOf(lookup.container),
-                                lookup.module->path(),
-                                lookup.container == NameKind::Type ? "case " : "",
-                                name),
-                    [&] {
-                        auto closest = ClosestName { name };
-                        if (takeSearch())
-                            considerNames(closest, *lookup.module, kinds, Audience::Public);
-                        return didYouMean(closest.best());
-                    });
+        _errors.add(
+            range,
+            parts.front(),
+            std::format("the {} '{}' has no {}'{}'",
+                        textOf(lookup.container),
+                        lookup.module->path(),
+                        lookup.container == NameKind::Type && syntax::isCapitalized(name) ? "case " : "",
+                        name),
+            [&] {
+                auto closest = ClosestName { name };
+                if (takeSearch())
+                    considerNames(closest, *lookup.module, kinds, Audience::Public);
+                return didYouMean(closest.best());
+            });
         return;
     }
     if (kinds.front() == NameKind::Module || (parts.size() > 1 && syntax::isCapitalized(name)))
@@ -366,8 +384,9 @@ void NameReporter::report(SourceRange range,
                           std::span<OpenDefinition const> open)
 {
     auto const isUndefined = lookup.result == LookupResult::Missing || lookup.result == LookupResult::Later;
-    if (isUndefined && lookup.module == nullptr && std::ranges::contains(kinds, NameKind::Value)
-        && reportOpen(range, parts.front(), open))
+    auto const isInCurrent = lookup.module == nullptr || lookup.module == &_lookup.current();
+    if (isUndefined && isInCurrent && std::ranges::contains(kinds, NameKind::Value)
+        && reportOpen(range, parts[lookup.used - 1], open))
         return;
     switch (lookup.result)
     {
@@ -391,13 +410,14 @@ void NameReporter::report(SourceRange range,
             return;
         }
         case LookupResult::Ambiguous:
-            _errors.add(range,
-                        parts.front(),
-                        syntax::filled(lookup.entry->kind == NameKind::Case
-                                           ? "more than one type has a case '{}'"
-                                           : "'{}' is in more than one opened module",
-                                       parts[lookup.used - 1]),
-                        std::format("write {} or {}", lookup.entry->path, lookup.other->path));
+            _errors.add(
+                range,
+                parts.front(),
+                syntax::filled(lookup.entry->kind == NameKind::Case && lookup.other->kind == NameKind::Case
+                                   ? "more than one type has a case '{}'"
+                                   : "'{}' is in more than one opened module",
+                               parts[lookup.used - 1]),
+                std::format("write {} or {}", lookup.entry->path, lookup.other->path));
             return;
     }
 }
