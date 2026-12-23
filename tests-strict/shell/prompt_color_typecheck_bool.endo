@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Assigning a bool to shell_prompt_color_indicator is rejected at the semantic checking phase.
-# expect-error: cannot accept a value of type bool
+# description: A truth value is no color
+# expect-error: expected unit -> str, got bool
 # mode: check
-# skip: the strict front end does not have the shell's properties yet
+# session-file: init
 
-uses console
+uses state
 
-shell_prompt_color_indicator <- true
+Prompt.colorIndicator <- true

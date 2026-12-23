@@ -44,6 +44,10 @@ enum class AtStart : uint8_t
     Ignored, ///< Nothing, as sh wants it for `endo FILE &`.
 };
 
+/// How long something may take that has to happen. On a busy machine, a debug build needs 20 seconds to
+/// start.
+constexpr auto Patience = 120s;
+
 /// The program endo on a terminal of its own, and the user in front of it.
 class Endo
 {
@@ -140,7 +144,7 @@ class Endo
     bool readMore()
     {
         INFO("on the screen: " << _screen);
-        REQUIRE(endo::platform::waitForInput(_keyboard, 20s) != endo::platform::InputState::Waiting);
+        REQUIRE(endo::platform::waitForInput(_keyboard, Patience) != endo::platform::InputState::Waiting);
         auto buffer = std::array<char, 1024> {};
         auto const count = read(_keyboard, buffer.data(), buffer.size());
         if (count <= 0) // Linux reports an error at the end.
@@ -301,10 +305,10 @@ TEST_CASE("engine.CtrlC.cleans_up")
             if (asSignal && !alsoAsSignal)
                 continue;
             CAPTURE(name, asSignal);
-            auto const start = std::chrono::steady_clock::now();
             auto endo = Endo { { path } };
             endo.expect(begun);
             letItBegin();
+            auto const pressed = std::chrono::steady_clock::now();
             if (asSignal)
                 endo.interrupt();
             else
@@ -313,7 +317,7 @@ TEST_CASE("engine.CtrlC.cleans_up")
             CAPTURE(endo.screen());
             CHECK(endo.screen().ends_with("finally\r\nclosed\r\n"));
             CHECK_FALSE(endo.screen().contains("after"));
-            CHECK(std::chrono::steady_clock::now() - start < 25s);
+            CHECK(std::chrono::steady_clock::now() - pressed < 25s);
         }
     }
 }
@@ -358,9 +362,11 @@ TEST_CASE("engine.CtrlC.belongs_to_a_program_that_handles_it")
         CAPTURE(body);
         std::filesystem::remove(file);
         auto endo = Endo { { write(directory, body) } };
-        auto const deadline = std::chrono::steady_clock::now() + 20s;
+        auto const deadline = std::chrono::steady_clock::now() + Patience;
         while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(10ms);
+        // Pressed any earlier, it would end the command.
+        REQUIRE(std::filesystem::exists(file));
         endo.type(CtrlC);
         std::this_thread::sleep_for(300ms);
         endo.type(CtrlC);

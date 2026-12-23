@@ -36,7 +36,7 @@ namespace
     if (!result.diagnostics.empty())
         return "not typed: " + messages(result.diagnostics);
     auto diagnostics = Diagnostics { "t.endo" };
-    checkExhaustiveness(result.file, imported, diagnostics);
+    checkExhaustiveness(result.file, Catalogue::builtIn(), imported, diagnostics);
     auto const all = diagnostics.all();
     return messages({ all.begin(), all.end() });
 }
@@ -220,7 +220,7 @@ TEST_CASE("Exhaustiveness: arms that are never reached")
     auto const result = inferred(matchOn(sample.type, sample.arms));
     REQUIRE(messages(result.diagnostics).empty());
     auto diagnostics = Diagnostics { "t.endo" };
-    checkExhaustiveness(result.file, {}, diagnostics);
+    checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
     auto columns = std::string {};
     for (auto const& each: diagnostics.all())
     {
@@ -291,7 +291,7 @@ TEST_CASE("Exhaustiveness: the same answers as trying all values")
         auto const result = inferred(source);
         REQUIRE(messages(result.diagnostics).empty());
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, {}, diagnostics);
+        checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
         auto found = std::string {};
         constexpr auto ArmStart = 7U;
         for (auto const& each: diagnostics.all())
@@ -462,7 +462,7 @@ TEST_CASE("Exhaustiveness: a union of another module with an error")
     auto const result = inferredWith(
         "import Broken\nlet f (t: Broken.T) =\n    match t with\n    | Broken.B -> 1\n", imported);
     auto diagnostics = Diagnostics { "t.endo" };
-    checkExhaustiveness(result.file, imported, diagnostics);
+    checkExhaustiveness(result.file, Catalogue::builtIn(), imported, diagnostics);
     CHECK(!std::ranges::any_of(diagnostics.all(),
                                [](Diagnostic const& each) { return each.message.contains("not known"); }));
 }
@@ -580,7 +580,7 @@ TEST_CASE("Exhaustiveness: an error of inference causes no others")
         auto const result = inferred(source);
         CHECK(!result.diagnostics.empty());
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, {}, diagnostics);
+        checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
         auto const all = diagnostics.all();
         CHECK(messages({ all.begin(), all.end() }).empty());
     }
@@ -593,7 +593,7 @@ TEST_CASE("Exhaustiveness: large and hostile matches")
         REQUIRE(messages(result.diagnostics).empty());
         return timeOf([&] {
             auto diagnostics = Diagnostics { "t.endo" };
-            checkExhaustiveness(result.file, {}, diagnostics);
+            checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
             auto const all = diagnostics.all();
             auto const text = messages({ all.begin(), all.end() });
             CHECK(text.contains(expected));
@@ -673,7 +673,7 @@ TEST_CASE("Exhaustiveness: the time grows with the size of the file")
         auto const result = inferred(source);
         return timeOf([&] {
             auto diagnostics = Diagnostics { "t.endo" };
-            checkExhaustiveness(result.file, {}, diagnostics);
+            checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
             CHECK(diagnostics.all().empty());
         });
     };
@@ -710,7 +710,7 @@ TEST_CASE("Exhaustiveness: the programs of the corpus")
             continue;
         CAPTURE(program.name);
         auto diagnostics = Diagnostics { "t.endo" };
-        checkExhaustiveness(result.file, {}, diagnostics);
+        checkExhaustiveness(result.file, Catalogue::builtIn(), {}, diagnostics);
         auto const all = diagnostics.all();
         auto const found = messages({ all.begin(), all.end() });
         ++checked;

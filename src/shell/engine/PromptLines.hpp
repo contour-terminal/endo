@@ -211,7 +211,9 @@ class PromptLines
 
     /// Runs exactly what readFile() has read. A file that is incomplete is shown as faulty.
     /// @param input What was read; is used up.
-    /// @param source Its text and the path given to readFile(), for messages.
+    /// @param source Its text and its name as the front end writes it, frontend::pathForMessage() of the path
+    /// given
+    ///               to readFile(); for messages.
     [[nodiscard]] Result runRead(InputTrees& input, frontend::PromptSource const& source);
 
     /// Both together: readFile() and runRead().

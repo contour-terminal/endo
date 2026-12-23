@@ -89,6 +89,8 @@ void Lowerer::lowerTop(std::span<syntax::StmtPtr const> statements)
 
 void Lowerer::top(syntax::Stmt const& statement, syntax::ExprStmt const& node)
 {
+    if (_file.resolved.withoutEffect.contains(node.expr->id))
+        return;
     auto const value = lower(*node.expr);
     auto const type = _tree.expr(value).type;
     if (type == _unit)

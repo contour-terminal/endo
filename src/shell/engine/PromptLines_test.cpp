@@ -24,6 +24,7 @@
 
 #include <commands/Reader.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -516,6 +517,19 @@ TEST_CASE("PromptLines.read_and_run")
     CHECK(around.output.take() == "config\n");
     CHECK(lines.runRead(*read("incomplete"), { .file = "/config.endo", .text = "incomplete" }).exitCode == 1);
     CHECK(messages.take() == Texts { "a mistake in 'incomplete'" });
+}
+
+TEST_CASE("PromptLines.name_of_a_file")
+{
+    // The front end writes a path in its own way, here with `/` for `\\`. The line is shown all the same.
+    auto fixture = Fixture {};
+    auto const path = std::filesystem::path { "/my folder\\init.endo" };
+    auto wrong = mistake("a mistake");
+    wrong.file = endo::frontend::pathForMessage(path);
+    fixture.trees.lines["text"].status = InputStatus::Faulty;
+    fixture.trees.lines["text"].diagnostics = { wrong };
+    std::ignore = fixture.lines.runFile("text", path, endo::frontend::SessionFile::Init, Layer::Prompt);
+    CHECK(fixture.messages.take().front() == "a mistake in 'text'");
 }
 
 TEST_CASE("PromptLines.follower")

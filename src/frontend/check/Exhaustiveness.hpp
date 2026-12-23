@@ -13,8 +13,12 @@ namespace endo::frontend
 ///
 /// What has an error in its patterns or no type is left out, since inference has reported that.
 /// @param file The file with its types.
+/// @param catalogue The built-in types.
 /// @param imported The modules that the file imports.
 /// @param diagnostics Receives the errors and warnings, in the order of their places.
-void checkExhaustiveness(TypedFile const& file, ModuleExports const& imported, Diagnostics& diagnostics);
+void checkExhaustiveness(TypedFile const& file,
+                         Catalogue const& catalogue,
+                         ModuleExports const& imported,
+                         Diagnostics& diagnostics);
 
 } // namespace endo::frontend
