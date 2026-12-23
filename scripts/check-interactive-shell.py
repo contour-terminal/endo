@@ -153,6 +153,52 @@ def check_lines(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_programs(endo: str, home: str) -> None:
+    """Lines run; Ctrl-C ends a program and Ctrl-Z stops it; a hang-up ends what is stopped."""
+    started = b"\x1b]133;C"  # The start of a command.
+    # Without `exec`: macOS lets a process go on that is stopped in the middle of it.
+    waiting = b"sh -c 'echo $$ > number; echo ready; while :; do sleep 1; done'"
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes, key: bytes = b"", mark: bytes = b"\\ready\r\n") -> tuple[bytes, bytes, bytes]:
+        """Types a line, and a key after @p mark. Gives the output, `$?` and what stands above the prompt."""
+        shell.send(line + b"\r")
+        shell.read_until(started)
+        if key:
+            shell.read_until(mark)
+            shell.send(key)
+        shown = shell.read_until(FINISHED)
+        code = shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\")
+        return shown, code, shell.read_until(PROMPT)
+
+    run(b"let x = 5")
+    shown, code, _ = run(b"x + 1")
+    expect("a value of an earlier line", (b"\\6\r\n" in shown, code), (True, b"0"))
+    expect("$? after Ctrl-C", run(waiting, b"\x03")[1], b"130")
+
+    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines.
+    code = run(b"sleep 1", b"\x1a", b"\x1b\\")[1]
+    if code not in (b"0", b"148"):
+        raise AssertionError(f"$? after an early Ctrl-Z: {code!r}")
+
+    _, code, news = run(waiting, b"\x1a")
+    expect("$? after Ctrl-Z", (code, b"Stopped" in news), (b"148", True))
+    with open(shell.number, encoding="ascii") as file:
+        stopped = int(file.read())
+    shell.hang_up()
+    expect("the shell after a hang-up", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    end = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < end:
+        try:
+            os.kill(stopped, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    os.kill(stopped, signal.SIGKILL)
+    raise AssertionError("the stopped program is still there after a hang-up")
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -247,6 +293,7 @@ def main() -> int:
         try:
             check_calls(endo, home)
             check_lines(endo, home)
+            check_programs(endo, home)
             check_deleted_folder(endo, home)
             check_stop(endo, home)
             check_start(endo, home)
