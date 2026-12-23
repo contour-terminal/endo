@@ -38,6 +38,15 @@ File Parser::parseFile()
     auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
     inspectToken();
     _layout = blockLayout();
+    if (peek().word == Word::Uses && peek().range.column == 1 && _cursor.next().isName()
+        && !_cursor.next().isFirstOnLine)
+    {
+        auto const line = peek().serial;
+        file.uses = parseEffects();
+        endStatement();
+        if (_failed)
+            recover(line);
+    }
     while (!at(Token::EndOfInput))
     {
         auto const statement = peek().serial;
@@ -64,12 +73,25 @@ bool Parser::isBoundary(SyntaxToken const& token) const noexcept
 {
     if (!token.isFirstOnLine || token.serial == _layout.anchor)
         return false;
-    if (token.startsDefinition())
+    if (token.startsDefinition() || isTerminator(token))
         return true;
     if (token.kind == Token::Pipe || isOperatorOnNewLine(token))
         return token.layoutColumn < _layout.operators.leastColumn
                || token.layoutColumn == _layout.operators.outerColumn;
     return token.layoutColumn <= _layout.column;
+}
+
+/// @return Whether a token is a word that ends the current expression. It does so only where another argument
+///         could stand, so that it can still be a name.
+bool Parser::isTerminator(SyntaxToken const& token) const noexcept
+{
+    switch (_layout.terminator)
+    {
+        case Terminator::None: return false;
+        case Terminator::Clause: return findClauseRule(token, ClauseOwner::Function) != nullptr;
+        case Terminator::Because: return token.word == Word::Because;
+    }
+    return false;
 }
 
 /// @return Whether a token begins a line and is an operator that continues the line above even in the column

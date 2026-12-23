@@ -112,6 +112,14 @@ class Parser
         Head, ///< In the condition; a word such as `then` has to follow.
     };
 
+    /// Which words end an expression, although they could be the name of an argument.
+    enum class Terminator : uint8_t
+    {
+        None,
+        Clause,  ///< Those that start a clause, between the head and the body of a function.
+        Because, ///< The `because` of an `assume`.
+    };
+
     /// Further right than every column.
     static constexpr auto NoColumn = std::numeric_limits<uint32_t>::max();
 
@@ -123,10 +131,11 @@ class Parser
         uint32_t exprColumn;  ///< Where the statement, or the element in brackets, starts.
         uint32_t anchor;      ///< The token that starts the current statement; it ends nothing.
         Semicolon semicolon;  ///< What a `;` does.
-        OperatorLines operators {};    ///< The lines that begin with an operator.
-        uint32_t ifColumn = NoColumn;  ///< The leftmost `if` that an `else` can belong to.
-        uint32_t firstArms = 0;        ///< The first of _armColumns that counts.
-        Place place = Place::Anywhere; ///< Where in a construct this is.
+        OperatorLines operators {};               ///< The lines that begin with an operator.
+        uint32_t ifColumn = NoColumn;             ///< The leftmost `if` that an `else` can belong to.
+        uint32_t firstArms = 0;                   ///< The first of _armColumns that counts.
+        Place place = Place::Anywhere;            ///< Where in a construct this is.
+        Terminator terminator = Terminator::None; ///< Which words end an expression.
     };
 
     /// Sets the layout and restores the one before.
@@ -285,6 +294,16 @@ class Parser
     /// How the word that starts a statement is read.
     struct StatementRule;
 
+    /// How a clause is read.
+    struct ClauseRule;
+
+    /// What clauses belong to.
+    enum class ClauseOwner : uint8_t
+    {
+        Function,
+        Loop,
+    };
+
     /// How the word that starts a declaration is read, and what has to follow it.
     struct DeclarationRule;
 
@@ -297,6 +316,7 @@ class Parser
 
     void take();
     [[nodiscard]] bool isBoundary(SyntaxToken const& token) const noexcept;
+    [[nodiscard]] bool isTerminator(SyntaxToken const& token) const noexcept;
     [[nodiscard]] static bool isOperatorOnNewLine(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool continuesConstruct(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool atWord(Word word) const noexcept;
@@ -386,17 +406,12 @@ class Parser
     [[nodiscard]] ExprPtr parseBody(std::string_view opener,
                                     Opening const& opening,
                                     BodyRole role = BodyRole::Part);
-    [[nodiscard]] Item parseLetItem();
-    [[nodiscard]] StmtPtr parseLet();
-    void parseLetModifiers(Let& let);
-    [[nodiscard]] Binding parseBinding(Opening const& opening);
     [[nodiscard]] Item parseWhile();
     [[nodiscard]] Item parseFor();
     [[nodiscard]] Item parseBreak();
     [[nodiscard]] Item parseContinue();
     [[nodiscard]] Item parseYield();
-    [[nodiscard]] std::vector<Parameter> parseParameters();
-    [[nodiscard]] Parameter parseParameter();
+    [[nodiscard]] ExprPtr parseLoopBody(Opening const& opening, Clauses& clauses);
 
     // }}}
     // {{{ Patterns (ParserPattern.cpp)
@@ -438,6 +453,21 @@ class Parser
     void failInnerType(std::string_view place);
 
     // }}}
+    // {{{ Definitions and clauses (ParserLet.cpp)
+
+    [[nodiscard]] Item parseLetItem();
+    [[nodiscard]] StmtPtr parseLet();
+    void parseLetModifiers(Let& let);
+    [[nodiscard]] Binding parseBinding(Opening const& opening);
+    [[nodiscard]] std::vector<Parameter> parseParameters();
+    [[nodiscard]] Parameter parseParameter();
+    [[nodiscard]] static ClauseRule const* findClauseRule(SyntaxToken const& token,
+                                                          ClauseOwner owner) noexcept;
+    [[nodiscard]] bool startsClauseBehindParameters();
+    [[nodiscard]] bool startsLoopClause();
+    [[nodiscard]] Clauses parseClauses(ClauseOwner owner);
+
+    // }}}
     // {{{ Declarations (ParserDecl.cpp)
 
     [[nodiscard]] DeclarationRule const* findDeclaration();
@@ -454,8 +484,6 @@ class Parser
     // }}}
     // {{{ What later stages of the parser fill in. For now these report that it is not supported.
 
-    [[nodiscard]] bool startsClause() const noexcept;
-    void parseClauses();
     [[nodiscard]] ExprPtr parseCommand();
 
     // }}}
@@ -480,6 +508,7 @@ class Parser
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument() const noexcept;
+    [[nodiscard]] static bool startsOperand(SyntaxToken const& token) noexcept;
     [[nodiscard]] ExprPtr parseArgument(PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parsePostfix();
     [[nodiscard]] ExprPtr parseField(SourceRange const& start, ExprPtr base);

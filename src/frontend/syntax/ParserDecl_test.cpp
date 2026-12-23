@@ -140,3 +140,49 @@ TEST_CASE("Type declarations", "[frontend][parser]")
         { "let f x =\n    type T = { x: i64 }\n    x", "(let f (x) (block (type T (record (: x i64))) x))" },
     })));
 }
+
+TEST_CASE("Definitions with clauses", "[frontend][parser]")
+{
+    checkSample(GENERATE(values<Sample>({
+        { "let private f x = x", "(let private f (x) x)" },
+        { "let export mut X = 1", "(let export mut X 1)" },
+        { "let rec private f x = x", "(let private rec f (x) x)" },
+        { "let f (x: i64): i64\n    uses fs.read, net\n    requires x > 0\n    requires x < 9\n"
+          "    ensures result > x\n    decreases (x, 1)\n  = x",
+          "(let f ((: x i64)) : i64 (uses fs.read net) (requires (> x 0)) (requires (< x 9)) "
+          "(ensures (> result x)) (decreases (tuple x 1)) x)" },
+        { "let f x\n    requires g x\n      && x > 0\n    && x < 9\n=\n    x",
+          "(let f (x) (requires (&& (&& (call g x) (> x 0)) (< x 9))) x)" },
+        { "let f x\n    requires if a then b else c\n    ensures d\n  = x",
+          "(let f (x) (requires (if a b c)) (ensures d) x)" },
+        { "let f x: str uses net = x", "(let f (x) : str (uses net) x)" },
+        { "let f x uses net = x", "(let f (x) (uses net) x)" },
+        { "let f x: str uses none requires g x ensures h = x",
+          "(let f (x) : str (uses none) (requires (call g x)) (ensures h) x)" },
+        { "let f x: a -> b uses net = x", "(let f (x) : (-> a b (uses net)) x)" },
+        { "let f x: a -> b\n    uses net\n  = x", "(let f (x) : (-> a b) (uses net) x)" },
+        { "let f x: i64 where result > 0\n    ensures g 'n\n  = 'n m'",
+          "(let f (x) : (where i64 (> result 0)) (ensures (call g 'n)) \"n m\")" },
+        { "let f x =\n    let g y\n        requires y\n      = y\n    g x",
+          "(let f (x) (block (let g (y) (requires y) y) (call g x)))" },
+        { "let rec f x\n    decreases x\n  = g x\nand g x\n    decreases x\n  = f x",
+          "(let rec f (x) (decreases x) (call g x) and g (x) (decreases x) (call f x))" },
+        { "uses fs.read, net\nf x", "(uses fs.read net)\n(call f x)" },
+        { "uses none\n'a' |> f", "(uses none)\n(|> \"a\" f)" },
+        { "while a do\n    invariant x > 0\n    invariant 'n > 0\n    decreases y\n    'a' |> f\n    g",
+          "(while a (invariant (> x 0)) (invariant (> 'n 0)) (decreases y) (block (|> \"a\" f) g))" },
+        { "for x in xs do\n    invariant x\n      > 0\n    f x\ng",
+          "(for x xs (invariant (> x 0)) (call f x))\ng" },
+        // The words are reserved only in their positions.
+        { "let requires = 1", "(let requires 1)" },
+        { "let result = 2", "(let result 2)" },
+        { "let private = 1\nprivate", "(let private 1)\nprivate" },
+        { "let f uses = uses + ensures", "(let f (uses) (+ uses ensures))" },
+        { "let f (requires: i64) decreases: str = 1", "(let f ((: requires i64) decreases) : str 1)" },
+        { "let f x = g requires ensures", "(let f (x) (call g requires ensures))" },
+        { "let f x\n    requires decreases > uses\n  = x", "(let f (x) (requires (> decreases uses)) x)" },
+        { "fun uses net -> net", "(lambda uses net net)" },
+        { "while a do\n    invariant <- 3\n    b", "(while a (block (<- invariant 3) b))" },
+        { "uses <- 1", "(<- uses 1)" },
+    })));
+}

@@ -449,13 +449,6 @@ TEST_CASE("What later stages of the parser read is reported as not supported", "
 {
     checkMistake(GENERATE(values<Mistake>({
         { "import Foo\nf", 1, 1, "declarations with 'import' are not supported yet", "" },
-        { "let f x\n    requires x > 0\n  =\n    x\nf",
-          2,
-          5,
-          "clauses such as 'requires' are not supported yet",
-          "" },
-        { "let export mut x = 1", 1, 5, "definitions with 'export' are not supported yet", "" },
-        { "let global x = 1", 1, 5, "definitions with 'global' are not supported yet", "" },
         { "& echo it's\nf", 1, 1, "commands are not supported yet", "" },
     })));
 }
@@ -540,6 +533,51 @@ TEST_CASE("Mistakes in type declarations", "[frontend][parser]")
         { "type = i64", 1, 6, "expected the name of the type, but found '='", "" },
         { "type T", 1, 7, "expected '=' after the name in the 'type' at 1:1", "" },
         { "type T =\nf", 1, 9, "expected a type, but found the end of the line", "" },
+    })));
+}
+
+TEST_CASE("Mistakes in definitions and clauses", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { "let global x = 1", 1, 5, "'let global' is not available in files", "'let export'" },
+        { "let passthrough x = 1", 1, 5, "'let passthrough' is not available in files", "remove" },
+        { "let mut use x = 1", 1, 9, "'use' cannot follow the words before it", "" },
+        { "let export private x = 1", 1, 12, "'private' cannot follow the words before it", "" },
+        { "let f (x: i64)\n    requires x > 0\n    uses net\n  = 1",
+          3,
+          5,
+          "'uses' must come before 'requires'",
+          "" },
+        { "let f (x: i64): i64\n    decreases x\n    ensures x > 0\n  = 1",
+          3,
+          5,
+          "'ensures' must come before 'decreases'",
+          "" },
+        { "let f x\n    uses net\n    uses env\n  = 1", 3, 5, "'uses' can only stand here once", "commas" },
+        { "let f x\n    decreases x\n    decreases y\n  = 1",
+          3,
+          5,
+          "'decreases' can only stand here once",
+          "(a, b)" },
+        { "let f x\n    requires\n  = 1", 3, 3, "expected an expression, but found '='", "" },
+        { "let f x\n    uses\n    requires x\n  = 1", 2, 9, "expected an effect such as 'fs.read'", "" },
+        { "let f x\n    requires x = 1\n  = 1",
+          2,
+          16,
+          "this '=' ends the clauses, but there is another one below",
+          "" },
+        { "let f x\n    requires x\nf", 2, 15, "expected '=' after the name in the 'let' at 1:1", "" },
+        { "while a do\n    decreases a\n    invariant b\n    c",
+          3,
+          5,
+          "'invariant' must come before 'decreases'",
+          "" },
+        { "while a do\n    invariant b\nc",
+          2,
+          16,
+          "expected a statement behind the clauses at the start of the 'while' at 1:1",
+          "" },
+        { "uses\nf x = 1", 2, 5, "expected the end of the statement, but found '='", "" },
     })));
 }
 

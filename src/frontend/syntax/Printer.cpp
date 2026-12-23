@@ -4,6 +4,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -27,6 +28,13 @@ namespace
 
     /// The word behind `let` for each LetKind, in its order.
     constexpr auto LetKindNames = std::to_array<std::string_view>({ "", "mut", "use", "manual" });
+
+    /// The word behind `let` for each Visibility, in its order.
+    constexpr auto VisibilityNames = std::to_array<std::string_view>({ "", "private", "export" });
+
+    /// The word of each ClauseKind, in its order.
+    constexpr auto ClauseNames =
+        std::to_array<std::string_view>({ "requires", "ensures", "invariant", "decreases" });
 
     /// The name of a quantity in the printed form, in the order of Quantity.
     constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });
@@ -250,9 +258,13 @@ namespace
 
         void write(Block const& block) { list("block", block.statements); }
 
+        void write(Unreachable const& /*expr*/) { write("(unreachable)"); }
+
         void write(ErrorExpr const& /*expr*/) { write("(error)"); }
 
         void write(ExprStmt const& statement) { write(statement.expr); }
+
+        void write(Clause const& clause) { list(entryOf(ClauseNames, clause.kind), clause.condition); }
 
         void write(Binding const& binding)
         {
@@ -264,6 +276,7 @@ namespace
                 sequenceBehind(":");
                 sequenceBehind(binding.type);
             }
+            sequenceBehind(binding.clauses);
             sequenceBehind(binding.body);
         }
 
@@ -272,7 +285,7 @@ namespace
             auto const kind = entryOf(LetKindNames, let.kind);
             auto const recursion = std::string_view { let.recursion == Recursion::Recursive ? "rec" : "" };
             write("(let");
-            for (auto const modifier: { kind, recursion })
+            for (auto const modifier: { entryOf(VisibilityNames, let.visibility), kind, recursion })
                 if (!modifier.empty())
                     sequenceBehind(modifier);
             sequenceBehind(let.bindings.front());
@@ -284,9 +297,9 @@ namespace
             write(")");
         }
 
-        void write(While const& loop) { list("while", loop.condition, loop.body); }
+        void write(While const& loop) { list("while", loop.condition, loop.clauses, loop.body); }
 
-        void write(For const& loop) { list("for", loop.pattern, loop.source, loop.body); }
+        void write(For const& loop) { list("for", loop.pattern, loop.source, loop.clauses, loop.body); }
 
         void write(Break const& /*statement*/) { write("(break)"); }
 
@@ -301,12 +314,11 @@ namespace
 
         void write(TypeParameter const& parameter)
         {
-            if (!parameter.type)
-                return tick(parameter.name);
-            write("(: ");
-            tick(parameter.name);
-            sequenceBehind(parameter.type);
-            write(")");
+            auto const name = std::string { "'" } + parameter.name;
+            if (parameter.type)
+                list(":", name, parameter.type);
+            else
+                write(name);
         }
 
         void write(FieldDecl const& field)
@@ -370,6 +382,13 @@ namespace
         {
             for (auto const& element: elements)
                 sequenceBehind(element);
+        }
+
+        /// Writes a space before each clause.
+        void sequenceBehind(Clauses const& clauses)
+        {
+            sequenceBehind(clauses.uses);
+            sequenceBehind(clauses.conditions);
         }
 
         /// Writes nothing for a part that is not there.
@@ -461,6 +480,11 @@ std::string print(File const& file)
 {
     auto writer = Writer {};
     auto separator = std::string_view {};
+    if (file.uses)
+    {
+        writer.write(*file.uses);
+        separator = "\n";
+    }
     for (auto const& statement: file.statements)
     {
         writer.write(separator);

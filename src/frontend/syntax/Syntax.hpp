@@ -691,6 +691,11 @@ struct Block
     static constexpr auto Children = std::tuple { &Block::statements };
 };
 
+/// `unreachable`, for a place that the program never gets to.
+struct Unreachable
+{
+};
+
 /// Stands where an expression could not be read. The error has been reported.
 struct ErrorExpr
 {
@@ -730,6 +735,7 @@ struct Expr
                               Seq,
                               LetIn,
                               Block,
+                              Unreachable,
                               ErrorExpr>;
 
     NodeId id;         ///< Its number in the file.
@@ -749,6 +755,34 @@ struct ExprStmt
     static constexpr auto Children = std::tuple { &ExprStmt::expr };
 };
 
+/// The kinds of clauses with a condition.
+enum class ClauseKind : uint8_t
+{
+    Requires,  ///< What holds for the arguments.
+    Ensures,   ///< What holds for the result.
+    Invariant, ///< What holds before and after each round of a loop.
+    Decreases, ///< What gets smaller with each call of itself, or each round.
+};
+
+/// `requires condition` or the like
+struct Clause
+{
+    SourceRange range; ///< Where it stands, from the word on.
+    ClauseKind kind;   ///< Which one it is.
+    ExprPtr condition; ///< The condition, or the measure of `decreases`.
+
+    static constexpr auto Children = std::tuple { &Clause::condition };
+};
+
+/// What stands between the head and the body of a function, or at the start of the body of a loop.
+struct Clauses
+{
+    std::optional<EffectList> uses; ///< The effects; none if not written. A loop has none.
+    std::vector<Clause> conditions; ///< The others in order.
+
+    static constexpr auto Children = std::tuple { &Clauses::conditions };
+};
+
 /// One definition: a value, or a function if it has parameters.
 struct Binding
 {
@@ -756,10 +790,12 @@ struct Binding
     PatternPtr target;                 ///< What is defined; a NamePattern if there are parameters.
     std::vector<Parameter> parameters; ///< The parameters; empty for a value.
     TypePtr type;                      ///< The type of the value or result; null if not written.
+    Clauses clauses;                   ///< The contract.
     ExprPtr body;                      ///< The value.
 
-    static constexpr auto Children =
-        std::tuple { &Binding::target, &Binding::parameters, &Binding::type, &Binding::body };
+    static constexpr auto Children = std::tuple {
+        &Binding::target, &Binding::parameters, &Binding::type, &Binding::clauses, &Binding::body
+    };
 };
 
 /// What may happen to a definition after it was made.
@@ -778,9 +814,18 @@ enum class Recursion : uint8_t
     Recursive, ///< `let rec`
 };
 
+/// Where a definition can be seen.
+enum class Visibility : uint8_t
+{
+    Plain,    ///< `let`: also in files that import this one.
+    Private,  ///< `let private`: only in its module.
+    Exported, ///< `let export`: also as an environment variable.
+};
+
 /// `let` with one definition, or several joined by `and`.
 struct Let
 {
+    Visibility visibility;         ///< Where it can be seen.
     LetKind kind;                  ///< What may happen to it.
     Recursion recursion;           ///< Whether the definitions see themselves and each other.
     std::vector<Binding> bindings; ///< At least one.
@@ -792,9 +837,10 @@ struct Let
 struct While
 {
     ExprPtr condition; ///< The condition.
-    ExprPtr body;      ///< The body.
+    Clauses clauses;   ///< The invariants and the measure at the start of the body.
+    ExprPtr body;      ///< The rest of the body.
 
-    static constexpr auto Children = std::tuple { &While::condition, &While::body };
+    static constexpr auto Children = std::tuple { &While::condition, &While::clauses, &While::body };
 };
 
 /// `for pattern in source do body`
@@ -802,9 +848,10 @@ struct For
 {
     PatternPtr pattern; ///< What each element is bound to.
     ExprPtr source;     ///< Where the elements come from.
-    ExprPtr body;       ///< The body.
+    Clauses clauses;    ///< The invariants and the measure at the start of the body.
+    ExprPtr body;       ///< The rest of the body.
 
-    static constexpr auto Children = std::tuple { &For::pattern, &For::source, &For::body };
+    static constexpr auto Children = std::tuple { &For::pattern, &For::source, &For::clauses, &For::body };
 };
 
 /// `break`

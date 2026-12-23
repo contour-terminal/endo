@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Statements, blocks and definitions.
+// Statements and blocks.
 #include <algorithm>
 #include <array>
 #include <format>
@@ -11,38 +11,6 @@
 
 namespace endo::frontend::syntax
 {
-
-namespace
-{
-    /// A word that can stand between `let` and the name.
-    struct LetModifier
-    {
-        Word word;                          ///< The word.
-        std::optional<LetKind> kind;        ///< The kind it chooses, if it does.
-        std::optional<Recursion> recursion; ///< The recursion it chooses, if it does.
-    };
-
-    constexpr auto LetModifiers = std::array {
-        LetModifier { .word = Word::Mut, .kind = LetKind::Mutable, .recursion = std::nullopt },
-        LetModifier { .word = Word::Use, .kind = LetKind::Use, .recursion = std::nullopt },
-        LetModifier { .word = Word::Manual, .kind = LetKind::Manual, .recursion = std::nullopt },
-        LetModifier { .word = Word::Rec, .kind = std::nullopt, .recursion = Recursion::Recursive },
-    };
-
-    /// The words between `let` and the name that a later stage of the parser reads.
-    constexpr auto DeclarationModifiers =
-        std::array { Word::Export, Word::Global, Word::Passthrough, Word::Private };
-
-    /// The tokens behind a name that make it the start of a longer pattern.
-    constexpr auto PatternOperators = std::array { Token::Comma, Token::ColonColon, Token::Pipe };
-
-    /// The words that start a clause between the head and the body of a function.
-    constexpr auto ClauseWords = std::array { Word::Uses, Word::Requires, Word::Ensures, Word::Decreases };
-
-    /// The tokens besides names that a parameter starts with.
-    constexpr auto ParameterStarts =
-        std::array { Token::RndOpen, Token::Ellipsis, Token::BraceOpen, Token::BracketOpen };
-} // namespace
 
 /// How the word that starts a statement is read.
 struct Parser::StatementRule
@@ -202,86 +170,6 @@ ExprPtr Parser::parseBody(std::string_view opener, Opening const& opening, BodyR
     return toExpression(parseItem(), BlockStyle::Layout);
 }
 
-/// `let …`, with `in` an expression.
-Parser::Item Parser::parseLetItem()
-{
-    auto const nesting = Nesting { *this };
-    auto const opening = Opening { .text = "let", .range = peek().range };
-    auto definition = parseLet();
-    if (!atWord(Word::In))
-        return itemOf(std::move(definition));
-    take();
-    auto body = parseBody("in", opening, BodyRole::Scope);
-    return itemOf(make<Expr>(spanFrom(opening.range),
-                             LetIn { .definition = std::move(definition), .body = std::move(body) }));
-}
-
-StmtPtr Parser::parseLet()
-{
-    auto const opening = Opening { .text = "let", .range = peek().range };
-    take();
-
-    auto let = Let { .kind = LetKind::Plain, .recursion = Recursion::None, .bindings = {} };
-    parseLetModifiers(let);
-    let.bindings.push_back(parseBinding(opening));
-    while (atWord(Word::And))
-    {
-        take();
-        let.bindings.push_back(parseBinding(opening));
-    }
-    return make<Stmt>(spanFrom(opening.range), std::move(let));
-}
-
-/// Reads the words between `let` and the name.
-void Parser::parseLetModifiers(Let& let)
-{
-    auto const findModifier = [this] {
-        return findRow(LetModifiers, peek().word, &LetModifier::word);
-    };
-    auto const* modifier = findModifier();
-    while (modifier != nullptr)
-    {
-        auto const isRepeated =
-            modifier->kind ? let.kind != LetKind::Plain : let.recursion != Recursion::None;
-        if (isRepeated)
-            fail(peek().range,
-                 std::format("{} cannot follow the words before it", describe(peek())),
-                 "write one of 'mut', 'use' and 'manual', and 'rec' once");
-        let.kind = modifier->kind.value_or(let.kind);
-        let.recursion = modifier->recursion.value_or(let.recursion);
-        take();
-        modifier = findModifier();
-    }
-    if (std::ranges::contains(DeclarationModifiers, peek().word)
-        && (!peek().isName() || _cursor.next().kind == Token::Identifier))
-        failNotSupported(std::format("definitions with {}", describe(peek())));
-}
-
-/// `target parameters: type = body`
-Binding Parser::parseBinding(Opening const& opening)
-{
-    auto const start = peek().range;
-    // Behind `let` also a capitalized name is defined, not matched.
-    auto const isName = peek().isName() && !isBoundary(peek())
-                        && !std::ranges::contains(PatternOperators, _cursor.next().kind)
-                        && _cursor.next().word != Word::As;
-    auto target = isName ? parseNamePattern() : parsePattern();
-    auto const isNamed = std::holds_alternative<NamePattern>(target->node);
-    auto parameters = isNamed ? parseParameters() : std::vector<Parameter> {};
-    auto type = at(Token::Colon) ? parseTypeAnnotation() : TypePtr {};
-    if (startsClause())
-        parseClauses();
-    if (isNamed && atWord(Word::With))
-        failNotSupported("properties");
-    expect(Token::Equal, "after the name in", opening);
-    auto body = parseBody("=", opening, BodyRole::Value);
-    return { .range = spanFrom(start),
-             .target = std::move(target),
-             .parameters = std::move(parameters),
-             .type = std::move(type),
-             .body = std::move(body) };
-}
-
 Parser::Item Parser::parseWhile()
 {
     static constexpr auto Head =
@@ -290,10 +178,12 @@ Parser::Item Parser::parseWhile()
     auto const opening = Opening { .text = "while", .range = peek().range };
     take();
     auto condition = parseHead(Head, opening);
-    auto body = parseBody("do", opening);
+    auto clauses = Clauses {};
+    auto body = parseLoopBody(opening, clauses);
     failOperatorBehindLoop(opening);
-    return itemOf(make<Stmt>(spanFrom(opening.range),
-                             While { .condition = std::move(condition), .body = std::move(body) }));
+    return itemOf(make<Stmt>(
+        spanFrom(opening.range),
+        While { .condition = std::move(condition), .clauses = std::move(clauses), .body = std::move(body) }));
 }
 
 Parser::Item Parser::parseFor()
@@ -306,11 +196,14 @@ Parser::Item Parser::parseFor()
     auto pattern = parsePattern();
     expectWord(Word::In, "in", "after the name in", opening);
     auto source = parseHead(Head, opening);
-    auto body = parseBody("do", opening);
+    auto clauses = Clauses {};
+    auto body = parseLoopBody(opening, clauses);
     failOperatorBehindLoop(opening);
-    return itemOf(make<Stmt>(
-        spanFrom(opening.range),
-        For { .pattern = std::move(pattern), .source = std::move(source), .body = std::move(body) }));
+    return itemOf(make<Stmt>(spanFrom(opening.range),
+                             For { .pattern = std::move(pattern),
+                                   .source = std::move(source),
+                                   .clauses = std::move(clauses),
+                                   .body = std::move(body) }));
 }
 
 Parser::Item Parser::parseBreak()
@@ -340,43 +233,19 @@ Parser::Item Parser::parseYield()
         Yield { .kind = isSequence ? YieldKind::Sequence : YieldKind::Element, .value = std::move(value) }));
 }
 
-/// Reads parameters until something else follows.
-std::vector<Parameter> Parser::parseParameters()
+/// Reads the body of a loop, which can start with clauses.
+/// @param opening The loop.
+/// @param clauses Receives them.
+ExprPtr Parser::parseLoopBody(Opening const& opening, Clauses& clauses)
 {
-    auto parameters = std::vector<Parameter> {};
-    while ((peek().isName() || std::ranges::contains(ParameterStarts, peek().kind)) && !isBoundary(peek())
-           && !startsClause())
-        parameters.push_back(parseParameter());
-    return parameters;
-}
+    if (!startsLoopClause())
+        return parseBody("do", opening);
 
-/// `x`, `_`, `()`, `(x: type)`, `(a, b)` or `...xs`
-Parameter Parser::parseParameter()
-{
-    auto const start = peek().range;
-    auto const kind = at(Token::Ellipsis) ? ParameterKind::Variadic : ParameterKind::Single;
-    if (kind == ParameterKind::Variadic)
-        take();
-    if (at(Token::RndOpen))
-    {
-        auto [pattern, type] = parseParenPattern(Annotation::Allowed);
-        return {
-            .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = std::move(type)
-        };
-    }
-    auto pattern = parsePatternPrimary();
-    return { .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = nullptr };
-}
-
-/// @return Whether a clause such as `requires` starts at the current token.
-bool Parser::startsClause() const noexcept
-{
-    return peek().isFirstOnLine && std::ranges::contains(ClauseWords, peek().word) && !isBoundary(peek());
-}
-
-void Parser::parseClauses()
-{
-    failNotSupported(std::format("clauses such as {}", describe(peek())));
+    auto const scope = LayoutScope { *this, blockLayout() };
+    clauses = parseClauses(ClauseOwner::Loop);
+    if (at(Token::EndOfInput) || peek().layoutColumn < _layout.column || !peek().startsStatement())
+        failExpected("a statement behind the clauses at the start", "of", opening);
+    return _failed ? errorExpr() : parseBlock(BlockStyle::Layout, parseItem());
 }
 
 } // namespace endo::frontend::syntax

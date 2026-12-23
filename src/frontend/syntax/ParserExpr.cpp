@@ -387,8 +387,18 @@ ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
 bool Parser::startsArgument() const noexcept
 {
     auto const& token = peek();
-    return !isBoundary(token) && token.word != Word::Let && !isSubtraction(token)
+    return !isBoundary(token) && !isTerminator(token) && token.word != Word::Let && !isSubtraction(token)
            && findPrimaryRule(token) != nullptr;
+}
+
+/// @param token The token behind a word that can start a statement but is also a name, such as `assert`.
+/// @return Whether an expression starts with it on the line of the word, and it does not continue one that
+///         starts with the name.
+bool Parser::startsOperand(SyntaxToken const& token) noexcept
+{
+    auto const isIndex = token.kind == Token::BracketOpen && !token.hasSpaceBefore;
+    return !token.isFirstOnLine && !isIndex && !isSubtraction(token)
+           && (token.kind == Token::Not || findPrimaryRule(token) != nullptr);
 }
 
 /// Reads an argument. `_.name` is a function of its own there, as in `map _.name xs`.

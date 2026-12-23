@@ -11,6 +11,7 @@ add_library(endo-frontend STATIC
     syntax/ParserDecl.cpp
     syntax/ParserError.cpp
     syntax/ParserExpr.cpp
+    syntax/ParserLet.cpp
     syntax/ParserLiteral.cpp
     syntax/ParserPattern.cpp
     syntax/ParserStmt.cpp
