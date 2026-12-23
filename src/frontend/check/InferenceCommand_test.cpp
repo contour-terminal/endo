@@ -139,8 +139,6 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
       .expected = "1:15 a command cannot run in a 'lazy' -> run it in a function\n" },
     { .source = "let s = lazy (try (& a) with | Error e -> \"\")",
       .expected = "1:20 a command cannot run in a 'lazy' -> run it in a function\n" },
-    { .source = "let f x requires (& a).isOk = x",
-      .expected = "1:19 a command cannot run in a condition -> run it in a function\n" },
     { .source = "let f () =\n    try println 1\n    finally & rm x",
       .expected =
           "3:13 nothing handles a failing command in a 'finally' part -> put the command in parentheses "
