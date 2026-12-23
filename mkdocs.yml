@@ -132,4 +132,6 @@ nav:
   - Comparisons: comparisons.md
   - Releases: releases.md
   - Contributing: contributing.md
-  - Internals: internals/typed-tree.md
+  - Internals:
+    - Typed Tree: internals/typed-tree.md
+    - Front End of the Prompt: internals/prompt.md
