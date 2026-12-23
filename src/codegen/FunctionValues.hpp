@@ -50,14 +50,14 @@ enum class FunctionField : uint8_t
 /// @param name Its name for debugging.
 /// @param params What it takes.
 /// @param range The place of its code that comes before the body.
-/// @param prepare Called with the parameters bound. It binds what else the body needs and returns the body.
+/// @param writeBody Called with the parameters bound. It writes the body, which leaves the result.
 /// @return The function, or why it cannot be compiled.
 [[nodiscard]] std::expected<FunctionRef, CompileError> addGenericEntry(
     ModuleContext& module,
     std::string_view name,
     std::span<typedtree::Param const> params,
     typedtree::SourceRange range,
-    std::function<std::expected<typedtree::ExprId, CompileError>(Lowering&)> const& prepare);
+    std::function<std::expected<void, CompileError>(Lowering&)> const& writeBody);
 
 /// A function that has a name in the tree, to be used as a value.
 struct KnownFunction

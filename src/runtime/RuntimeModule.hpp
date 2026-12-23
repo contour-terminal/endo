@@ -20,11 +20,22 @@ namespace endo::runtime
 /// The other two results depend on it, and are 0 where nothing is said.
 enum class EndingKind : uint8_t
 {
-    Returned = 0,  ///< It returned.
-    Failure = 1,   ///< It threw `failure`; the results are the module number and the mark number.
+    Returned = 0, ///< It returned.
+    /// It threw `failure`; the results are the module number and the mark number, or RuntimeModuleNumber and
+    /// a RuntimeCheck.
+    Failure = 1,
     Exit = 2,      ///< It threw `exit`; the first result is the exit code.
     Cancelled = 3, ///< It threw `cancelled`, because of Ctrl-C.
     Foreign = 4,   ///< It threw an exception the runtime module does not define.
+};
+
+/// The module number in a `failure` that the runtime module throws itself.
+inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
+
+/// What the runtime module checks itself, as nothing in the tree has a mark for it.
+enum class RuntimeCheck : uint8_t
+{
+    LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
 };
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.

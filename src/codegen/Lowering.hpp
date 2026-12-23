@@ -63,6 +63,11 @@ using Lowered = std::expected<void, CompileError>;
                                      std::span<typedtree::ClauseKind const> clauses,
                                      std::optional<typedtree::SourceRange> range);
 
+/// Pushes the value that a WebAssembly local of a type starts with.
+/// @param code The code under construction.
+/// @param type The type; no reference that cannot be null.
+void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type);
+
 class ModuleContext;
 
 /// A function that generated code can call directly.
@@ -343,7 +348,8 @@ class Lowering
     /// @param storage Where it lives.
     void bind(typedtree::LocalId local, LocalStorage const& storage);
 
-    /// Adds a local of the source to the function and makes it known.
+    /// Adds a local of the source to the function and makes it known. One that bind() has given a place, such
+    /// as in the frame of a sequence, keeps it.
     /// @param local The local.
     /// @param name Its name; empty for one that the checker invented.
     /// @param representation How its values look.
@@ -374,6 +380,12 @@ class Lowering
     /// @param body The body.
     /// @return Nothing, or why it cannot be compiled.
     [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, typedtree::ExprId body);
+
+    /// As above, for a body that is not one expression.
+    /// @param labels Where they go.
+    /// @param writeBody Writes the body.
+    /// @return What @p writeBody returned.
+    [[nodiscard]] Lowered lowerLoopBody(LoopLabels const& labels, std::function<Lowered()> const& writeBody);
 
     /// @return Where `break` and `continue` go at this place.
     [[nodiscard]] LoopTargets const& innermostLoop() const;
@@ -425,6 +437,14 @@ struct LoweringRule
     LowerFunction lower; ///< Writes its code.
 };
 
+/// The position of one kind of node in typedtree::ExprKind.
+/// @tparam Node The kind.
+template <typename Node>
+inline constexpr auto KindPosition = []<std::size_t... Positions>(std::index_sequence<Positions...>) {
+    return ((std::is_same_v<Node, std::variant_alternative_t<Positions, typedtree::ExprKind>> ? Positions : 0)
+            + ...);
+}(std::make_index_sequence<std::variant_size_v<typedtree::ExprKind>> {});
+
 /// Makes the rule for one kind of node.
 /// @tparam Node The kind, one of typedtree::ExprKind.
 /// @tparam Function Writes its code. Gets the lowering of the function, the expression and its kind.
@@ -432,12 +452,7 @@ struct LoweringRule
 template <typename Node, Lowered (*Function)(Lowering&, typedtree::Expr const&, Node const&)>
 [[nodiscard]] constexpr LoweringRule rule()
 {
-    constexpr auto Position = []<std::size_t... Positions>(std::index_sequence<Positions...>) {
-        return (
-            (std::is_same_v<Node, std::variant_alternative_t<Positions, typedtree::ExprKind>> ? Positions : 0)
-            + ...);
-    }(std::make_index_sequence<std::variant_size_v<typedtree::ExprKind>> {});
-    return { .kind = Position, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
+    return { .kind = KindPosition<Node>, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
                 return Function(lowering, expr, std::get<Node>(expr.kind));
             } };
 }
@@ -490,6 +505,19 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> cleanupRules() noexcept;
 /// @return The rules for `match`.
 [[nodiscard]] std::span<LoweringRule const> patternRules() noexcept;
+/// Writes the body of an arm.
+using LowerBody = std::function<Lowered(typedtree::ExprId)>;
+/// Lowers a `match` whose arms may do something else than to leave their value.
+/// @param lowering The function under construction.
+/// @param expr The `match`.
+/// @param writeBody Writes the body of an arm, in the representation of the whole. If empty, that is done as
+///                  for any expression.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered lowerMatchWith(Lowering& lowering,
+                                     typedtree::Expr const& expr,
+                                     LowerBody const& writeBody);
+/// @return The rules for loops.
+[[nodiscard]] std::span<LoweringRule const> loopRules() noexcept;
 /// @return The rules for lists, tuples, records and unions.
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for built-ins that build lists.

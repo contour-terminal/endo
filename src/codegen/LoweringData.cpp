@@ -221,48 +221,6 @@ namespace
         });
     }
 
-    Lowered lowerForList(Lowering& lowering, Expr const& expr, ForListExpr const& loop)
-    {
-        auto& module = lowering.module();
-        auto& code = lowering.code();
-        auto const list = expr.children[0];
-        auto const element = std::get<ListType>(module.tree().types()[lowering.expr(list).type]).element;
-        auto const representation = representationOf(module, element);
-        if (!representation)
-            return std::unexpected { representation.error() };
-        auto const& local = lowering.declareLocal(loop.local, loop.name, *representation);
-        return lowering.lower(list).and_then([&] {
-            auto const rest = temporaryList(lowering);
-            code.emit(LocalSet, rest);
-            return lowering.countdown().duringLoop([&] {
-                return code.block({}, [&](Label end) {
-                    return code.loop({}, [&](Label next) {
-                        code.emit(LocalGet, rest);
-                        code.emit(RefIsNull);
-                        code.branchIf(end);
-                        lowering.countdown().count();
-                        return local
-                            .write(code,
-                                   [&] {
-                                       code.emit(LocalGet, rest);
-                                       readCell(module, code, CellField::Head);
-                                       changeRepresentation(module, code, Element, *representation);
-                                       return Lowered {};
-                                   })
-                            .and_then([&] {
-                                // Before the body, so that the loop does not keep what it is done with.
-                                code.emit(LocalGet, rest);
-                                readCell(module, code, CellField::Tail);
-                                code.emit(LocalSet, rest);
-                                return lowering.lowerLoopBody({ .end = end, .next = next }, expr.children[1]);
-                            })
-                            .transform([&] { code.branch(next); });
-                    });
-                });
-            });
-        });
-    }
-
     /// Evaluates the parts of nested calls of `append`, from left to right, and adds them to @p parts.
     /// @param lowering The function under construction.
     /// @param id A call of `append` or one of its arguments.
@@ -614,11 +572,15 @@ namespace
     });
 
     constexpr auto Rules = std::array {
-        rule<ListExpr, lowerList>(),         rule<IndexExpr, lowerIndex>(),
-        rule<ForListExpr, lowerForList>(),   rule<TupleExpr, lowerTuple>(),
-        rule<RecordExpr, lowerRecord>(),     rule<UpdateRecordExpr, lowerUpdateRecord>(),
-        rule<CaseExpr, lowerCase>(),         rule<FieldExpr, lowerField>(),
-        rule<NewRefExpr, lowerNewRef>(),     rule<ReadRefExpr, lowerReadRef>(),
+        rule<ListExpr, lowerList>(),
+        rule<IndexExpr, lowerIndex>(),
+        rule<TupleExpr, lowerTuple>(),
+        rule<RecordExpr, lowerRecord>(),
+        rule<UpdateRecordExpr, lowerUpdateRecord>(),
+        rule<CaseExpr, lowerCase>(),
+        rule<FieldExpr, lowerField>(),
+        rule<NewRefExpr, lowerNewRef>(),
+        rule<ReadRefExpr, lowerReadRef>(),
         rule<WriteRefExpr, lowerWriteRef>(),
     };
 } // namespace
