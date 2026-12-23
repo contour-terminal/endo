@@ -40,6 +40,8 @@ endif()
 # Homebrew Clang compiles against its own libc++ headers but links against the
 # system libc++ by default, causing undefined symbols for newer APIs (e.g.
 # __hash_memory).  Point the linker at Homebrew's libc++ instead.
+option(ENDO_STATIC_CXX_RUNTIME
+       "macOS with Homebrew's Clang: link its C++ runtime into the executables, as a package needs [default: OFF]" OFF)
 if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     get_filename_component(_llvm_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     get_filename_component(_llvm_prefix "${_llvm_bin_dir}/.." ABSOLUTE)
@@ -53,20 +55,30 @@ if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT CMAKE_CXX_COMPILER_I
         # runtime as the exception handling (required for catch blocks to work
         # when exceptions cross translation-unit boundaries).
         set(_llvm_libunwind "${_llvm_prefix}/lib/unwind")
-        add_link_options(
-            "-nostdlib++"
-            "-L${_llvm_libcxx}"
-            "-Wl,-rpath,${_llvm_libcxx}"
-            "-lc++"
-            "-lc++abi"
-        )
-        if(EXISTS "${_llvm_libunwind}")
+        if(ENDO_STATIC_CXX_RUNTIME)
+            # For a package: a Mac without Homebrew has none of these libraries. The archives are named
+            # by their paths, since -l takes a shared library over an archive beside it.
+            add_link_options("-nostdlib++")
+            link_libraries(
+                "${_llvm_libcxx}/libc++.a"
+                "${_llvm_libcxx}/libc++abi.a"
+                "${_llvm_libunwind}/libunwind.a")
+        else()
             add_link_options(
-                "-L${_llvm_libunwind}"
-                "-Wl,-rpath,${_llvm_libunwind}"
-                "-lunwind"
+                "-nostdlib++"
+                "-L${_llvm_libcxx}"
+                "-Wl,-rpath,${_llvm_libcxx}"
+                "-lc++"
+                "-lc++abi"
             )
-            message(STATUS "Using Homebrew libunwind: ${_llvm_libunwind}")
+            if(EXISTS "${_llvm_libunwind}")
+                add_link_options(
+                    "-L${_llvm_libunwind}"
+                    "-Wl,-rpath,${_llvm_libunwind}"
+                    "-lunwind"
+                )
+                message(STATUS "Using Homebrew libunwind: ${_llvm_libunwind}")
+            endif()
         endif()
         message(STATUS "Using Homebrew libc++: ${_llvm_libcxx}")
     endif()
