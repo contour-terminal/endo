@@ -602,6 +602,13 @@ TEST_CASE("Checker: every program of the corpus")
         {
             CHECK(testing::mistakesOf(*result.tree).empty());
             ++trees;
+            // Who stores proofs by the numbers of the marks can take them from the tree or from its text.
+            auto const read = typedtree::fromText(typedtree::toText(*result.tree));
+            REQUIRE(read);
+            CHECK(std::ranges::equal(
+                result.tree->marks(), read->marks(), [](auto const& left, auto const& right) {
+                    return left.kind == right.kind && left.range == right.range;
+                }));
         }
         auto const isReason = [](NotChecked const& entry) {
             return entry.what.starts_with(NotLoweredPrefix);
