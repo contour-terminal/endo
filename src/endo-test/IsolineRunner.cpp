@@ -397,7 +397,7 @@ namespace
     [[nodiscard]] std::expected<fs::path, std::string> makeEndoFolder(Workspace const& workspace)
     {
         auto& files = core::platform::NativeFileSystem::instance();
-        auto const folder = workspace.folder / "bin";
+        auto folder = workspace.folder / "bin";
         auto const script = folder / "endo";
         // Quoted for the shell: a `'` ends the quoted text, stands for itself, and starts the next.
         auto path = std::string {};
@@ -409,7 +409,7 @@ namespace
                                        std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
             })
             .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
-            .transform([&] { return folder; })
+            .transform([&] { return std::move(folder); })
             .transform_error(
                 [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
     }
