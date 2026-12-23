@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: grep -r searches a directory tree through the FileSystem coroutine walk
-# expect: /test/dir/b.txt:has a needle inside
+# expect: dir/b.txt:has a needle inside
 # mode: check
 
 # aux-file: dir/a.txt
@@ -11,4 +11,4 @@ has a needle inside
 # main-file:
 uses console, process, fs.read
 
-& grep -r --color=never needle /test/dir
+& grep -r --color=never needle dir

@@ -141,6 +141,102 @@ TEST_CASE("A backslash in a string starts an escape", "[frontend][parser]")
     })));
 }
 
+TEST_CASE("The hint for an escape of other languages shows the character", "[frontend][parser]")
+{
+    checkMistake(GENERATE(values<Mistake>({
+        { R"("don\'t")", 1, 5, R"('\'' is no escape)", "write ' without a backslash" },
+        { R"($"\'{x}")", 1, 3, R"('\'' is no escape)", "write ' without a backslash" },
+        { R"("\e[0m")", 1, 2, "", R"(write \u{1b} for this character, or \\e for a backslash)" },
+        { R"("\033[0m")", 1, 2, "", R"(write \u{1b} for this character, or \\0 for a backslash)" },
+        { R"("\x1b{x")", 1, 2, "", R"(write \u{1b} for this character, or \\x for a backslash)" },
+        { R"("\0")", 1, 2, "", R"(write \u{0} for this character)" },
+        { R"("\08")", 1, 2, "", R"(write \u{0} for this character)" },
+        { R"("\x41")", 1, 2, "", "write A for this character" },
+        { R"("\x4g")", 1, 2, "", R"(write \u{4} for this character)" },
+        { R"("\x0a")", 1, 2, "", R"(write \n for this character)" },
+        { R"("\x20")", 1, 2, "", R"(write \u{20} for this character)" },
+        { R"($"\x7b")", 1, 3, "", "write {{ for this character" },
+        { R"("\a\b")", 1, 2, "", R"(write \u{7} for this character)" },
+        { R"("\bword\b")", 1, 2, "", R"(write \u{8} for this character, or \\b for a backslash)" },
+        // Some languages mean a byte, others a character.
+        { R"("\xe9")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("\xgg")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("\x")", 1, 2, "", R"(write \\x for a backslash)" },
+        { R"("C:\dir\x41")", 1, 4, "", R"(write C:\\dir\\x41 for this path)" },
+    })));
+}
+
+TEST_CASE("An address without quotes gets them in the hint", "[frontend][parser]")
+{
+    constexpr auto Found = std::string_view { "but found ':'" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "fetch https://x.org", 1, 12, Found, R"(write fetch "https://x.org")" },
+        { "let x = fetch https://x.org/a?b=1&c=2", 1, 20, Found, R"(write fetch "https://x.org/a?b=1&c=2")" },
+        { "(fetch https://x.org)", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "(fetch https://x.org, 1)", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "[fetch https://x.org; y]", 1, 13, Found, R"(write fetch "https://x.org")" },
+        { "let x = https://x.org", 1, 14, Found, R"(write "https://x.org")" },
+        { "if a then https://x.org", 1, 16, Found, R"(write "https://x.org")" },
+        { "File.exists file://x", 1, 17, Found, R"(write "file://x")" },
+        { "curl https://x.org",
+          1,
+          11,
+          Found,
+          R"(write curl "https://x.org"; a program needs a '&' in front of its name)" },
+        { "fetch https://x.org/$y", 1, 12, Found, R"(write fetch $"https://x.org/)" },
+        { "fetch https://x.org/(y)", 1, 12, Found, R"(write fetch "…")" },
+        { "print a:b", 1, 8, Found, "" },
+    })));
+    auto const result = parsed(std::format("fetch https://{}", std::string(100, 'x')));
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint == R"(write fetch "…")");
+    CHECK(parsed("print a:b").diagnostics.front().hint.empty());
+}
+
+TEST_CASE("The hint for an address names only what can be a function", "[frontend][parser]")
+{
+    constexpr auto Program = std::string_view { "; a program needs a '&' in front of its name" };
+    auto const [source, hint, note] =
+        GENERATE_COPY(table<std::string_view, std::string_view, std::string_view>({
+            { "git clone https://x.org/a.git", R"(write "https://x.org/a.git")", Program },
+            { "let x = git clone -q https://x.org/a.git", R"(write "https://x.org/a.git")", Program },
+            { "git \"a\" clone https://x.org", R"(write "https://x.org")", Program },
+            { "let x = git clone https://x.org", R"(write "https://x.org")", Program },
+            { "git fetch https://x.org", R"(write "https://x.org")", Program },
+            { "curl https://x.org", R"(write curl "https://x.org")", Program },
+            { "fetch https://x.org -o y", R"(write fetch "https://x.org")", Program },
+            { "fetch https://x.org y", R"(write fetch "https://x.org")", Program },
+            { "fetch ./x -o y", R"(write fetch "./x")", Program },
+            { "trim http://x.org/a,b", R"(write trim "http://x.org/a,b")", "" },
+            { "(trim http://x.org/a,b, 1)", R"(write trim "http://x.org/a,b")", "" },
+            { "fetch https://x.org |> f", R"(write fetch "https://x.org")", "" },
+            { "fetch https://x.org // c", R"(write fetch "https://x.org")", "" },
+            { "fetch https://x.org == y", R"(write fetch "https://x.org")", "" },
+            { "if a then fetch https://x.org else b", R"(write fetch "https://x.org")", "" },
+            { "let x = y |> f (fetch https://x.org)", R"(write fetch "https://x.org")", "" },
+            { "let x = https://x.org", R"(write "https://x.org")", "" },
+        }));
+    CAPTURE(source);
+    auto const result = parsed(source);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().hint == std::format("{}{}", hint, note));
+}
+
+TEST_CASE("A path behind a function of the library needs quotes", "[frontend][parser]")
+{
+    constexpr auto Quotes = std::string_view { "is a function, and a text behind it needs quotes" };
+    checkMistake(GENERATE_COPY(values<Mistake>({
+        { "println ./a", 1, 1, Quotes, R"(write println "./a")" },
+        { "println /etc/passwd", 1, 1, Quotes, R"(write println "/etc/passwd")" },
+        { "print *.txt", 1, 1, Quotes, R"(write print "*.txt")" },
+        { "println ~/x", 1, 1, Quotes, R"(write println $"{env "HOME" ?| "default"}/x")" },
+        { "let f () =\n    fetch ../x", 2, 5, Quotes, R"(write fetch "../x")" },
+        { "ls ./a", 1, 1, "commands in files start with '&'", "" },
+        { "fetch --long", 1, 1, "commands in files start with '&'", "" },
+        { "cat ./a", 1, 1, "commands in files start with '&'", "" },
+    })));
+}
+
 TEST_CASE("The hint for a path of Windows shows all of it", "[frontend][parser]")
 {
     checkMistake(GENERATE(values<Mistake>({
@@ -219,6 +315,8 @@ TEST_CASE("Hints escape what cannot be seen", "[frontend][parser]")
         { R"("\u{7}\u{1b}\n$b")", 1, 15, R"(use $"\u{7}\u{1b}\n{b}")", "" },
         { R"("\u{0}\u{7f}\u{9f}\u{a0}$b")", 1, 25, "use $\"\\u{0}\\u{7f}\\u{9f}\u00A0{b}\"", "" },
         { R"("\u{202e}{$b")", 1, 11, R"(use $"\u{202e}{{{b}")", "" },
+        { R"("\u{200b}$b")", 1, 10, R"(use $"\u{200b}{b}")", "" },
+        { R"("\u{feff}\u{2060}$b")", 1, 18, R"(use $"\u{feff}\u{2060}{b}")", "" },
         { "& a $'\x07'", 1, 5, "", R"("\u{7}")" },
     })));
 }
@@ -614,7 +712,8 @@ TEST_CASE("The parser goes on after an error", "[frontend][parser]")
     auto const result = parsed(source);
     CAPTURE(source, shown(result, source), print(result.file));
     CHECK(result.diagnostics.size() == 1);
-    REQUIRE(result.file.statements.size() == 3);
+    // An ErrorStmt stands behind the broken statement: in the function, or else behind it.
+    REQUIRE(result.file.statements.size() >= 3);
     // What could be read of the broken function is there, so its name is known.
     auto const& function = std::get<Let>(result.file.statements.front()->node).bindings.front();
     CHECK(std::get<NamePattern>(function.target->node).name == "f");
@@ -693,4 +792,80 @@ TEST_CASE("Each mistake is reported once", "[frontend][parser]")
         lines.push_back(diagnostic.range.line);
     CAPTURE(shown(result, source));
     CHECK(lines == std::vector<uint32_t> { 1, 1, 2, 3, 4 });
+}
+
+TEST_CASE("The parser goes on in a block after an error", "[frontend][parser]")
+{
+    // The broken statement stands in the column of the block.
+    auto const* const broken = GENERATE("let a = (x + 1",
+                                        "let a =",
+                                        "let a = x +",
+                                        "let a =\n        if x then\n        2",
+                                        "let a = [1; 2",
+                                        "let a = $\"a{x \"",
+                                        "let a = \"a",
+                                        "let a = f (\n        1,\n    2 3",
+                                        "x.",
+                                        "x )",
+                                        "g x y )\n      z",
+                                        "match x with\n    | 1 = 2\n    | 3 -> 4",
+                                        "if x then (\n        1\n    else 2",
+                                        "while x\n        g 1",
+                                        "for i in do\n        g i");
+    auto const* const behind = GENERATE("", "\n    # a comment\n", "\n\n");
+    auto const source =
+        std::format("let f x =\n    let before = 1\n    {}{}\n    let after = 2\n    after\nlet last = 3\n",
+                    broken,
+                    behind);
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK(isSound(result.file));
+    REQUIRE(result.file.statements.size() >= 2);
+    CHECK_THAT(print(result.file), ContainsSubstring("(let before 1)"));
+    CHECK_THAT(print(result.file), ContainsSubstring("(let after 2)"));
+    CHECK_THAT(print(result.file), Catch::Matchers::EndsWith("(let last 3)"));
+}
+
+TEST_CASE("The parser goes on in the innermost block with another line", "[frontend][parser]")
+{
+    auto const* const source = "let f x =\n"
+                               "    for i in x do\n"
+                               "        g (i\n"
+                               "        let inner = 1\n"
+                               "        g inner )\n"
+                               "    let outer = 2\n"
+                               "    outer\n";
+    auto const result = parsed(source);
+    CAPTURE(shown(result, source), print(result.file));
+    // The second mistake is in the same definition, so it can be a part of the first one.
+    CHECK(result.diagnostics.size() == 1);
+    auto const& function = std::get<Let>(result.file.statements.front()->node).bindings.front();
+    auto const& body = std::get<Block>(function.body->node);
+    // The loop, what was skipped behind it, and the two lines below.
+    REQUIRE(body.statements.size() == 4);
+    auto const& loop = std::get<For>(body.statements.front()->node);
+    CHECK(std::get<Block>(loop.body->node).statements.size() >= 3);
+}
+
+TEST_CASE("A '=' that is meant to assign does not end the block", "[frontend][parser]")
+{
+    auto const* const source = "let f x =\n    let mut n = x\n    n = 5\n    let after = n\n    after\n";
+    auto const result = parsed(source);
+    CAPTURE(shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK_THAT(print(result.file), ContainsSubstring("(let after n) after"));
+}
+
+TEST_CASE("The parser does not go on inside of a comment", "[frontend][parser]")
+{
+    auto const* const comment = GENERATE("    (* old\n    let b = 1 + \"s\"\n    *)\n",
+                                         "      (* old (* inner\n    let b = 1\n *)\n    let b = 2\n    *)\n",
+                                         "    (* one *) (* old\n    let b = 1\n    *)\n");
+    auto const source = std::format("let f x =\n    let a = )\n{}    let after = 2\n    after\n", comment);
+    auto const result = parsed(source);
+    CAPTURE(source, shown(result, source), print(result.file));
+    CHECK(result.diagnostics.size() == 1);
+    CHECK_THAT(print(result.file), ContainsSubstring("(let after 2) after"));
+    CHECK_THAT(print(result.file), !ContainsSubstring("(let b"));
 }

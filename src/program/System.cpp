@@ -60,13 +60,15 @@ System::System(Surroundings surroundings):
 }
 
 std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
-                                                                   runtime::ValueDisplay* display)
+                                                                   runtime::ValueDisplay* display,
+                                                                   runtime::ShellProperties* properties)
 {
     commands::ignoreClosedPipes();
     auto options = runtime::SessionOptions {};
     options.library = &_library;
     options.commands.emplace(services());
     options.display = display;
+    options.properties = properties;
     return runtime::Session::create(options, host);
 }
 

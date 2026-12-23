@@ -18,13 +18,21 @@ namespace endo::frontend
 /// @param file A file without errors.
 /// @param catalogue The built-in functions that the file was checked with.
 /// @param imported The modules that the file imports.
-/// @param diagnostics Receives an error for each kind of construct that NotLowered.hpp lists, at its first
-///                    place in the file.
-/// @return The tree; nothing if the file uses such a construct.
+/// @param diagnostics Receives an error with DiagnosticCause::NotSupported for each kind of construct that
+///                    NotLowered.hpp lists, at its first place in the file, and an error for each mistake in
+///                    the words of a command.
+/// @return The tree; nothing if there is an error, or if finishTree() finds a mistake.
 [[nodiscard]] std::optional<typedtree::Tree> lower(TypedFile const& file,
                                                    Catalogue const& catalogue,
                                                    ModuleExports const& imported,
                                                    Diagnostics& diagnostics);
+
+/// The last step of the lowering: validates a tree and numbers its marks.
+/// @param tree The tree.
+/// @param diagnostics Receives an error if the tree breaks a rule. That is a mistake in the lowering, not in
+///                    the program.
+/// @return The tree; nothing if it breaks a rule.
+[[nodiscard]] std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& diagnostics);
 
 /// Lowers the built-in functions that are written in Endo.
 /// @param library The checked library.

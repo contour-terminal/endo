@@ -4,11 +4,15 @@
 
 #include <lsp/LspServer.hpp>
 
+#include <core/Environment.hpp>
 #include <core/log/LogStore.hpp>
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/Types.hpp>
 
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <print>
 #include <span>
 #include <string>
@@ -26,18 +30,38 @@
 #endif
 #include <shell/EndoVersion.hpp>
 
+#include "CheckCommand.hpp"
 #include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
 #include "Shell.hpp"
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include "engine/EngineCommand.hpp"
+    #include <format/StrictFormatter.hpp>
 #endif
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/RunCommand.hpp>
     #include <agent/auth/LoginCommand.hpp>
     #include <agent/providers/local/ModelsCommand.hpp>
     #include <agent/tracing/TraceReplay.hpp>
+#endif
+
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    #include <lsp/StrictLspServer.hpp>
+
+    #include <filesystem>
+    #include <iostream>
+    #include <ranges>
+    #include <utility>
+    #include <vector>
+
+    #if defined(_WIN32)
+        #include <cstdio>
+        #include <tuple>
+
+        #include <fcntl.h>
+        #include <io.h>
+    #endif
 #endif
 
 using namespace std::string_view_literals;
@@ -295,7 +319,14 @@ int main(int argc, char const* argv[])
 
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
-        return endo::format::runFormatCommand(args.subspan(2));
+    {
+        auto const& files = core::platform::NativeFileSystem::instance();
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+        return endo::format::runFormatCommand(args.subspan(2), files, endo::format::formatStrict);
+#else
+        return endo::format::runFormatCommand(args.subspan(2), files);
+#endif
+    }
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     // Handle `endo --engine=isoline FILE ARGUMENTS` and `--lines` before general argument parsing
@@ -305,6 +336,19 @@ int main(int argc, char const* argv[])
     if (args.size() >= 3 && std::string_view(args[1]) == "--engine=isoline"sv)
         return endo::engine::runFile(args[2], args.subspan(3));
 #endif
+
+    // Handle `endo check <files>` before general argument parsing. The option --check is something else.
+    if (args.size() >= 2 && std::string_view(args[1]) == "check"sv)
+    {
+        auto const target = core::platform::isTerminal(core::platform::standardError())
+                                ? endo::check::ErrorTarget::Terminal
+                                : endo::check::ErrorTarget::Other;
+        return endo::check::runCheckCommand(args.subspan(2),
+                                            core::platform::NativeFileSystem::instance(),
+                                            std::cout,
+                                            std::cerr,
+                                            endo::check::checkSettingsFor(core::LiveEnvironment {}, target));
+    }
 
     // Handle `endo agent <subcommand>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "agent"sv)
@@ -389,7 +433,20 @@ int main(int argc, char const* argv[])
 
     // Handle --lsp mode (launch LSP server over stdio)
     if (parsed.launchLsp)
+    {
+#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+    #if defined(_WIN32)
+        // The protocol counts bytes, and Windows writes each line feed as two of them otherwise.
+        std::ignore = _setmode(_fileno(stdin), _O_BINARY);
+        std::ignore = _setmode(_fileno(stdout), _O_BINARY);
+    #endif
+        auto const files = core::platform::NativeFileSystem {};
+        auto searchPaths = parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>();
+        return endo::lsp::StrictLspServer { std::cin, std::cout, files, std::move(searchPaths) }.run();
+#else
         return endo::lsp::LspServer {}.run();
+#endif
+    }
 
     // Handle --dap mode (launch DAP server over stdio)
     if (parsed.launchDap)

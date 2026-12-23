@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/format/FormatConfig.hpp>
+#include <format/FormatConfig.hpp>
 #include <endo-language/format/SourceFormatter.hpp>
 
 #include <catch2/catch_test_macros.hpp>

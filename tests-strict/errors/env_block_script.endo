@@ -4,6 +4,7 @@
 # expect: environment block applies only to external programs; './tool.endo' runs inside the shell
 # expect-exit: 1
 # mode: check
+# skip: a script runs with the endo in PATH, and endo-test has none of its own
 
 # aux-file: tool.endo
 echo "tool ran"

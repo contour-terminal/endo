@@ -1,1 +1,2 @@
+env_block_cleared: the program ignores the result of the command, so its error is not printed
 prompt_indicator_string: a text is no longer an indicator, and an indicator cannot be read

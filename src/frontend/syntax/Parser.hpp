@@ -23,6 +23,8 @@
 namespace endo::frontend::syntax
 {
 
+struct ShellWordContext;
+
 /// Reads a file. Always returns what could be parsed; problems are in `diagnostics`, and an ErrorExpr
 /// or its like stands where something could not be read.
 /// @param source The text of the file.
@@ -67,6 +69,10 @@ struct OperatorInfo;
 /// returns soon, with error nodes in place of what is missing. parseFile() then goes on at the next line
 /// that starts a statement in the first column, and parseMembers() at one in the column of its module. No
 /// function needs to check the results of another.
+///
+/// Before that, parseBlock() goes on at the next line of the block around the error, see recoverInBlock(). So
+/// the rest of a function is there. The first error of a statement at the top level stays the only one that
+/// is reported for it, since those behind it can follow from it.
 ///
 /// **Layout.** isBoundary() tells whether a token on a new line ends the expression before it; it
 /// compares the column with that of the block around it (see Layout). Three kinds of lines can belong to
@@ -425,6 +431,10 @@ class Parser
     void reportUnclosedComment();
     [[nodiscard]] std::vector<std::string> recover(uint32_t statement);
     void recoverIn(std::vector<StmtPtr>& statements, uint32_t statement);
+    [[nodiscard]] uint32_t lineToSkipFrom(uint32_t statement,
+                                          std::span<uint32_t const> columns) const noexcept;
+    [[nodiscard]] bool canGoOnAt(uint32_t line) const noexcept;
+    [[nodiscard]] std::optional<std::vector<std::string>> recoverInBlock(uint32_t statement);
     void failClause(ClausePlace place);
     [[nodiscard]] bool failMisplacedClause();
     [[nodiscard]] bool canClauseFollow() const noexcept;
@@ -555,6 +565,7 @@ class Parser
     [[nodiscard]] bool isFollowedBy(Follower follower);
     void inspectStatementStart();
     [[nodiscard]] bool startsWithCommand() const noexcept;
+    [[nodiscard]] bool failBareText();
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -592,8 +603,11 @@ class Parser
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
     [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
+    [[nodiscard]] ShellWordContext wordContext(CommandPart part) const noexcept;
+    [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
+    [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
-    void checkComment();
+    void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
     void checkProgramName();
@@ -693,13 +707,20 @@ class Parser
     std::string _fileName;
     Diagnostics& _diagnostics;
     SyntaxToken _end;                                ///< What peek() returns after an error.
+    std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
     std::optional<SourceRange> _lastError;           ///< Where the last error was reported.
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
-    OpenString _openString = OpenString::None;       ///< The string that is being read.
-    TickMeaning _ticks = TickMeaning::String;        ///< What a `'` starts at the current place.
+    /// Whether the last mistake is in brackets, whose other lines can look like statements.
+    bool _hasFailedInBrackets = false;
+    /// Whether a mistake in the current statement of the file or module has been reported. Others in it can
+    /// follow from that one, so they are not reported.
+    bool _isQuiet = false;
+    uint32_t _searchedLine = 0; ///< Up to here, an inner block has looked for a line of its own to go on.
+    OpenString _openString = OpenString::None; ///< The string that is being read.
+    TickMeaning _ticks = TickMeaning::String;  ///< What a `'` starts at the current place.
     uint32_t _clause = 0;     ///< The last word that was found to start a clause, or a second `where`.
     uint32_t _peekedWord = 0; ///< The last word behind which behindWord() has looked.
     Layout _layout;

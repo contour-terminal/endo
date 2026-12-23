@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,6 +35,8 @@ struct OpenDefinition
     DefinitionKind kind {}; ///< What it is.
     /// Whether the current place is in the definition of this name, not in that of another in the same `let`.
     bool isCurrent = false;
+    /// The local of that name outside of the definition. Another one is inside and hides the name.
+    std::optional<Target> outside;
 };
 
 /// Whether arguments stand behind a name.

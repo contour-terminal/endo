@@ -393,7 +393,7 @@ TEST_CASE("engine.CtrlC.source_file")
     auto const path = directory / "program.endo";
     for (auto const& body:
          { std::string { "while true do ()" },
-           std::format("println (exec \"{}\" [\"ready-wait\"; \"30000\"])", ENDO_TEST_PROGRAM) })
+           std::format(R"(println (exec "{}" ["ready-wait"; "30000"]))", ENDO_TEST_PROGRAM) })
     {
         CAPTURE(body);
         auto const source = std::format("uses console, process\n"

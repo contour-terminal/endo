@@ -17,9 +17,11 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>
+#include <frontend/syntax/TextFunctions.hpp>
 
 using namespace endo::frontend;
 using endo::typedtree::MarkKind;
@@ -390,6 +392,22 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
         CHECK(function->arity == expected.arity);
         CHECK(function->isNative == (expected.origin == Origin::Native));
         CHECK(function->marks == expected.marks);
+    }
+}
+
+TEST_CASE("Catalogue: the functions with a text behind them", "[frontend][catalogue]")
+{
+    CHECK(std::ranges::is_sorted(syntax::TextFunctions));
+    for (auto const name: syntax::TextFunctions)
+    {
+        INFO(name);
+        auto const* const function = Catalogue::builtIn().findFunction(name);
+        REQUIRE(function != nullptr);
+        auto const type = toString(function->type);
+        CHECK(function->arity == 1);
+        CHECK((type.starts_with("str -> ") || type.starts_with("'a -> ")));
+        // A path behind the name of a command can be meant for that.
+        CHECK_FALSE(std::ranges::contains(BuiltinCommands, name, &BuiltinCommand::name));
     }
 }
 

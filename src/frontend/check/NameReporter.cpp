@@ -104,11 +104,7 @@ namespace
     [[nodiscard]] std::string fileOf(NameEntry const& entry)
     {
         auto const end = entry.home.find(':');
-        if (end == std::string::npos)
-            return "this file";
-        auto path = entry.home.substr(0, end);
-        std::ranges::replace(path, '.', '/');
-        return path.append(EndoExtension);
+        return end == std::string::npos ? "this file" : fileOfModule(entry.home.substr(0, end));
     }
 
     /// @return A name with a capital first letter.
@@ -377,12 +373,11 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
     }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))
     {
+        auto const form = removed->kind == ReplacementKind::Function ? "write {}"
+                          : removed->kind == ReplacementKind::Field  ? "write it as in {}"
+                                                                     : "{}";
         _errors.add(
-            range,
-            name,
-            std::format("'{}' was removed", name),
-            syntax::filled(removed->kind == ReplacementKind::Function ? "write {}" : "write it as in {}",
-                           removed->replacement));
+            range, name, std::format("'{}' was removed", name), syntax::filled(form, removed->replacement));
         return true;
     }
     if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before))
@@ -459,7 +454,12 @@ void NameReporter::report(SourceRange range,
                           Lookup const& lookup,
                           std::span<OpenDefinition const> open)
 {
-    auto const isUndefined = lookup.result == LookupResult::Missing || lookup.result == LookupResult::Later;
+    // A later definition of the name that is just being defined is another one.
+    auto const innermost =
+        std::ranges::find(open | std::views::reverse, parts[lookup.used - 1], &OpenDefinition::name);
+    auto const isPartner = innermost != open.rend() && !innermost->isCurrent;
+    auto const isUndefined =
+        lookup.result == LookupResult::Missing || (lookup.result == LookupResult::Later && isPartner);
     auto const isInCurrent = lookup.module == nullptr || lookup.module == &_lookup.current();
     if (isUndefined && isInCurrent && std::ranges::contains(kinds, NameKind::Value)
         && reportOpen(range, parts[lookup.used - 1], open))
@@ -486,6 +486,16 @@ void NameReporter::report(SourceRange range,
             return;
         }
         case LookupResult::Ambiguous:
+            if (isTryFunction(*lookup.entry) && lookup.other->kind == NameKind::Type)
+            {
+                auto const path = std::string_view { lookup.other->path };
+                _errors.add(
+                    range,
+                    parts.front(),
+                    std::format("'{}' is in more than one opened module", path.substr(path.rfind('.') + 1)),
+                    std::format("write {}", lookup.entry->path));
+                return;
+            }
             if (lookup.entry->path == lookup.other->path)
             {
                 _errors.add(range,

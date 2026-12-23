@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Values from a JSON text
+# expect: Ok ["endo"]
+# expect: (Ok ["1"; "2"], Ok ["2"])
+# expect: Ok []
+# expect:
+# mode: check
+
+uses console
+
+let text = '{ "name": "endo", "tags": [{ "id": 1 }, { "id": 2 }] }'
+
+println (Json.query ".name" text)
+# => Ok ["endo"]
+
+println (Json.query ".tags[].id" text, Json.query ".tags[1].id" text)
+# => (Ok ["1"; "2"], Ok ["2"])
+
+println (Json.query ".missing" text)
+# => Ok []

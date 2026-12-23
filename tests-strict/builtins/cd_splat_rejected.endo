@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: passing a splat into the cd builtin is rejected at compile time
-# expect-error: builtin 'cd' does not accept a splat
-# skip: the checker does not check the arguments or redirections of the built-in command 'cd'
+# expect-error: 'cd' takes one directory, not a list
 # mode: check
 
 uses console, process

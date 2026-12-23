@@ -1,0 +1,99 @@
+# Every word and form of the strict language, once. It is a sample for highlighting
+# (check_highlighting.py), not a test: it is never run.
+// A comment of the other kind.
+(* A block comment (* nested *). *)
+
+uses process, fs.read, fs.write, env
+
+import SshHosts
+open Json with (query)
+module Shapes =
+    type Shape =
+        | Circle of f64
+        | Square of f64
+
+type Port = i64 where self >= 1 && self <= 65535
+type Vec<'a, 'n: bigint> = list<'a> where length self == 'n
+type Widths = (i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bigint)
+type Other = { name: str; flag: bool; nothing: unit; maybe: option<i64>; outcome: result<str, Error> }
+type Times = (Size, TimeSpan, DateTime, lazy<i64>, seq<i64>)
+type Callback = str -> unit uses net, console
+type Lucky = unit -> i64 uses clock, random, state, diverge
+let always = true
+let never = false
+
+let private secret = 'literal \n $x'
+let export EDITOR = "a \"quoted\" \$dollar \t \r \\ \`"
+let scalar = "\u{41}" + $"\u{1F600} {counter}"
+let mut counter = 0x1F + 0o17 + 0b101 + 42 + 2.5 + 1e6 + 10KB + 5min + 250ms
+let greeting = $"Hello, {name}: {{literal}} {count + 1} {{}}"
+
+let clamp (i: i64) (n: i64): i64
+    requires n > 0
+    ensures result >= 0 && result < n
+  = if i < 0 then 0 elif i >= n then n - 1 else i
+
+let rec depth (n: u8): u8
+    decreases n
+  = match n with
+    | 0 when true -> 0
+    | _ -> depth (n - 1)
+
+let total (xs: list<i64>): i64 =
+    let mut sum = 0
+    for x in xs do
+        invariant sum >= 0
+        sum <- wrappingAdd sum x
+        if x == 0 then continue
+        if x > 100 then break
+    while sum > 10 do
+        decreases sum
+        sum <- sum - 1
+    assert sum <= 10
+    assume sum >= 0 because "all elements are"
+    sum
+
+let first (xs: list<i64>) =
+    match xs with
+    | x :: _ -> Some x
+    | [] -> None
+
+let impossible (o: option<i64>) =
+    match o with
+    | Some v as whole -> Ok v
+    | None -> unreachable
+
+let files ...names =
+    let log = (& git log --oneline --type | (lines))?
+    & { LANG = "C"; TERM = "dumb" } sort -u ...names 2>&1
+    & cat notes.txt | grep TODO > out.txt
+    & wc -l (names[0]) ~/*.{md,txt} $"--name={names[0]}" ...(names) &>> all.log
+    & git ls-files
+        | (lines)
+        | (map (fun line -> line.length))
+    log |> ignore
+
+let use handle = File.open "a"
+let manual other = File.open "b"
+let safely () =
+    try
+        yield_free ()
+    with
+    | Error e -> println e
+    finally
+        println "done"
+let numbers = seq { yield 1; yield! [2..5] }
+let later = lazy (force (ref 1))
+
+let Volume
+    with get () = counter
+    and set (v: i64) =
+        counter <- v
+let Label with get () = args
+and set (v) = v
+
+# Reserved words that files reject: they are never names.
+let global x = 1
+let mutable y = 2
+let passthrough f () = & vim
+return 0

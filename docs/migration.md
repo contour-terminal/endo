@@ -484,8 +484,10 @@ let update () =
 
 ### Effects
 
-A file whose top-level code does something to the outside begins with a `uses` line. The error for a
-missing one lists the words.
+A file whose top-level code does something to the outside begins with a `uses` line.
+
+**The `uses` line is accepted, but not checked yet:** a file without it runs. Write it now all the same,
+since it will be checked.
 
 <!-- strict -->
 <!-- endo-no-check -->
@@ -510,6 +512,7 @@ if File.exists "/etc/hosts" then
 - An exported function in a module needs a `uses` line of its own. Functions in `init.endo` and in scripts do
   not.
 - A loop or recursion that visibly comes to an end needs nothing. For any other, write `uses diverge`.
+  This is also accepted, but not checked yet; write it now, since it will be checked.
 - At the prompt you never write effects.
 
 ### Modules

@@ -7,7 +7,7 @@
 namespace endo::editor_protocol
 {
 
-std::expected<nlohmann::json, std::string> readMessage(std::istream& input)
+std::expected<std::string, std::string> readMessageBody(std::istream& input)
 {
     // Read headers until blank line (\r\n\r\n)
     int contentLength = -1;
@@ -50,10 +50,19 @@ std::expected<nlohmann::json, std::string> readMessage(std::istream& input)
         return std::unexpected(
             std::format("Truncated body: expected {} bytes, got {}", contentLength, input.gcount()));
 
+    return body;
+}
+
+std::expected<nlohmann::json, std::string> readMessage(std::istream& input)
+{
+    auto const body = readMessageBody(input);
+    if (!body)
+        return std::unexpected(body.error());
+
     // Parse JSON
     try
     {
-        return nlohmann::json::parse(body);
+        return nlohmann::json::parse(*body);
     }
     catch (nlohmann::json::parse_error const& e)
     {
@@ -63,7 +72,8 @@ std::expected<nlohmann::json, std::string> readMessage(std::istream& input)
 
 void writeMessage(std::ostream& output, nlohmann::json const& message)
 {
-    auto const body = message.dump();
+    // A text can come from a file that is not UTF-8. The default is to throw then.
+    auto const body = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     output << "Content-Length: " << body.size() << "\r\n\r\n" << body;
     output.flush();
 }

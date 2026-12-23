@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A file that is closed by itself, and one that an arm closes
+# expect: Ok ()
+# expect: Ok Some "first"
+# expect: Ok Some "first"
+# expect: (Ok (), false)
+# expect:
+# mode: check
+
+uses console, env, fs.read, fs.write
+
+let path = Path.join (Path.temporary_directory ()) "endo-docs-open-files.txt"
+
+let writeSample (): result<unit, str> = File.writeAll path "first\nsecond\n"
+
+let firstLine (): result<option<str>, str> =
+    let use file = (File.open path "r")?
+    File.readLine file
+
+println (writeSample ())
+# => Ok ()
+
+println (firstLine ())
+# => Ok Some "first"
+
+match File.open path "r" with
+| Ok file -> println (File.readLine file)
+| Error message -> println message
+# => Ok Some "first"
+
+println (File.delete path, File.exists path)
+# => (Ok (), false)

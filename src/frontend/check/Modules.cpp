@@ -153,6 +153,42 @@ std::expected<LoadedModule, ImportError> FileModuleSource::load(std::string_view
     return std::unexpected { missing(moduleName, bases, *file) };
 }
 
+std::vector<std::string> FileModuleSource::namesIn(std::string_view folder,
+                                                   std::filesystem::path const& importer)
+{
+    // An empty part would make another folder of it: `.` is the root of the file system.
+    auto const areNames = std::ranges::all_of(folder | std::views::split('.'), [](auto const& part) {
+        auto const name = std::string_view { part };
+        return !name.empty() && syntax::isNameText(name);
+    });
+    if (!folder.empty() && !areNames)
+        return {};
+    auto relative = std::string { folder };
+    std::ranges::replace(relative, '.', '/');
+    auto const below = core::pathFromUtf8(relative);
+    if (!below)
+        return {};
+    auto names = std::set<std::string> {};
+    for (auto const& base: basesFor(importer))
+    {
+        auto const place = below->empty() ? base.folder : base.folder / *below;
+        auto const& listing = listingOf(place);
+        if (!listing)
+            continue;
+        for (auto const& stored: listing->exact)
+        {
+            auto name = std::string_view { stored };
+            auto const isFile = name.ends_with(EndoExtension);
+            if (isFile)
+                name.remove_suffix(EndoExtension.size());
+            if (syntax::isCapitalized(name) && syntax::isNameText(name)
+                && (isFile || _fs.isDirectory(place / core::pathFromTrustedUtf8(stored))))
+                names.emplace(name);
+        }
+    }
+    return { names.begin(), names.end() };
+}
+
 /// @return The folders to look in, each one once.
 std::vector<FileModuleSource::Base> FileModuleSource::basesFor(std::filesystem::path const& importer) const
 {

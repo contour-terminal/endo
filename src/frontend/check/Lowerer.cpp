@@ -7,8 +7,8 @@
 #include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/syntax/Table.hpp>
-#include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
 
 /// The tree, types and locals.
@@ -69,14 +69,12 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
-    if (!_reported.empty())
+    if (!_reported.empty() || !_mixedPatterns.empty())
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
                     .cleanup = std::move(_cleanup) });
-    // A mark is made before the node that has it, and that behind its children.
-    typedtree::numberMarks(_tree);
-    return std::move(_tree);
+    return finishTree(std::move(_tree), _diagnostics);
 }
 
 ExprId Lowerer::add(typedtree::ExprKind kind, TypeId type, SourceRange range, std::vector<ExprId> children)
@@ -202,7 +200,7 @@ ExprId Lowerer::localAt(LocalId local, SourceRange range)
 void Lowerer::notSupported(SourceRange range, std::string_view what)
 {
     if (_reported.insert(what).second)
-        _diagnostics.error(range, std::format("{}{}", NotLoweredPrefix, what));
+        _diagnostics.notSupported(range, std::format("{}{}", NotLoweredPrefix, what));
 }
 
 ExprId Lowerer::lost(SourceRange range, std::string_view what)

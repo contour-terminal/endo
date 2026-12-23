@@ -110,6 +110,12 @@ void Diagnostics::error(SourceRange range, std::string message, std::string hint
     add(Severity::Error, range, std::move(message), std::move(hint));
 }
 
+void Diagnostics::notSupported(SourceRange range, std::string message)
+{
+    add(Severity::Error, range, std::move(message), {});
+    _diagnostics.back().cause = DiagnosticCause::NotSupported;
+}
+
 void Diagnostics::warning(SourceRange range, std::string message, std::string hint)
 {
     add(Severity::Warning, range, std::move(message), std::move(hint));

@@ -178,6 +178,14 @@ TEST_CASE("Shell properties: what init.endo can do with them", "[frontend][promp
     CHECK(reportedIn(source).empty());
 }
 
+TEST_CASE("Shell properties: a program cannot use what is meant for the prompt itself",
+          "[frontend][prompt][properties]")
+{
+    auto const name = GENERATE(as<std::string> {}, "words", "lastExitCode", "get", "set", "setFunction");
+    CAPTURE(name);
+    CHECK_FALSE(reportedIn("let x = Prompt." + name).empty());
+}
+
 TEST_CASE("Shell properties: mistakes", "[frontend][prompt][properties]")
 {
     auto const mistake = GENERATE(from_range(std::to_array<Mistake>({
@@ -326,7 +334,7 @@ TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properti
     auto const [name, call] = GENERATE(from_range(CallsOfShell));
     auto const kind = GENERATE(FileKind::Script, FileKind::Module);
     CAPTURE(name);
-    auto const inFunction = std::format("let f () =\n    {}\n    Ok ()", call);
+    auto const inFunction = std::format("let f (): result<unit, Error> =\n    {}\n    Ok ()", call);
     auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
     if (!std::ranges::contains(SessionFunctions, name))
     {
@@ -409,6 +417,9 @@ TEST_CASE("Shell properties: calls in the tree", "[frontend][prompt][properties]
                      R"("Shell.isInteractive")",
                      R"x((callDirect (builtin "Prompt.set"))x",
                      R"("Prompt.spacing")" } },
+        { .source = "let mine () = \"> \"\nPrompt.indicator <- mine",
+          .parts = { R"x((function 0 "mine" outlivesCommand)x",
+                     R"x((callDirect (builtin "Prompt.setFunction"))x" } },
         { .source = "open Prompt\nlet f () =\n    match layout with\n    | Layout.Boxed -> 1\n    | _ -> 2",
           .parts = { R"x((callDirect (builtin "Prompt.get"))x", R"("Prompt.layout")", R"("Boxed")" } },
     };

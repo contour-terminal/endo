@@ -4,7 +4,7 @@
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/ast/Pattern.hpp>
 #include <endo-language/ast/Visitor.hpp>
-#include <endo-language/format/FormatConfig.hpp>
+#include <format/FormatConfig.hpp>
 #include <endo-language/lexer/CommentTrivia.hpp>
 
 #include <functional>

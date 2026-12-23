@@ -36,7 +36,9 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
 
 File Parser::parseFile()
 {
-    auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
+    auto file = File {
+        .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0, .comments = {}
+    };
     readFirst();
     _layout = blockLayout();
     if (peek().word == Word::Uses && peek().range.column == 1 && startsClause(peek()))
@@ -54,9 +56,11 @@ File Parser::parseFile()
         endStatement();
         if (_failed)
             recoverIn(file.statements, statement);
+        _isQuiet = false;
     }
     reportUnclosedComment();
     file.nodeCount = _nodeCount;
+    file.comments = _cursor.comments();
     return file;
 }
 
@@ -75,6 +79,8 @@ void Parser::take()
 /// Looks at a token that has just become the current one.
 void Parser::readFirst()
 {
+    if (_environmentColumn || _cursor.mode() == ReadMode::Command)
+        checkComment(peek());
     inspectToken();
     findClause();
 }

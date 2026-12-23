@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that gives nothing instead of a wrong average
+# expect: Some 30
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+let average (xs: list<i64>): option<i64> =
+    match xs with
+    | [] -> None
+    | _ ->
+        match checkedSum xs with
+        | Some total -> Some (total / length xs)
+        | None -> None
+
+println (average [10; 20; 60])
+# => Some 30
+
+println (average [])
+# => None

@@ -152,7 +152,7 @@ struct BuiltinCallEntry
     /// from a list, so a text there would be read as a list, past its end.
     int listArgument = -1;
     /// The callback to call if that argument is a text; without one a text is a type error.
-    std::string_view textCallback {};
+    std::string_view textCallback = "";
 
     /// Derives arity from callbackSignature.
     [[nodiscard]] constexpr auto arity() const -> int { return arityFromSignature(callbackSignature); }

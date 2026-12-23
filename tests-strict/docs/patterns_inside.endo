@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Patterns for lists, tuples and records, and patterns inside of others
+# expect: ("Ann and Bob", "Ann and 2 more")
+# expect: Ann, 30
+# expect: not a whole number
+# expect:
+# mode: check
+
+uses console
+
+type User = { name: str; age: option<i64> }
+
+let show (xs: list<str>): str =
+    match xs with
+    | [] -> "nobody"
+    | [name] -> name
+    | [a; b] -> $"{a} and {b}"
+    | first :: rest -> $"{first} and {length rest} more"
+
+println (show ["Ann"; "Bob"], show ["Ann"; "Bob"; "Cid"])
+# => ("Ann and Bob", "Ann and 2 more")
+
+let describe (user: User): str =
+    match user with
+    | { name = "root"; _ } -> "the administrator"
+    | { name; age = Some age } -> $"{name}, {age}"
+    | { name; age = None } -> name
+
+println (describe { name = "Ann"; age = Some 30 })
+# => Ann, 30
+
+match (parseI64 "4", parseI64 "x") with
+| (Ok a, Ok b) -> println (a + b)
+| (Error message, _) | (_, Error message) -> println message
+# => not a whole number

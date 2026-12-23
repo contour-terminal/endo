@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A property of the shell under its former name
+# expect-error: write Prompt.indicator <- fun ()
+# session-file: init
+# mode: check
+
+shell_prompt_indicator <- "$"

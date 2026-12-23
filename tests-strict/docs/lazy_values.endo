@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A value that is computed when it is needed
+# expect: <lazy>
+# expect: computing
+# expect: 42
+# expect: 42
+# expect:
+# mode: check
+
+uses console
+
+let answer = lazy {
+    println "computing"
+    42
+}
+
+println answer
+# => <lazy>
+
+println (force answer)
+# => computing
+# => 42
+
+println (force answer)
+# => 42

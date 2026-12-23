@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: uniq -c counts occurrences
-# expect:       2 a
-# expect:       1 b
-# expect:       1 a
+# expect-expr: _ == "      2 a\n      1 b\n      1 a"
 # mode: check
 
 uses console, process

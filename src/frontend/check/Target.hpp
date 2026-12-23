@@ -55,6 +55,14 @@ struct ConditionRef
 using Target =
     std::variant<LocalRef, TopLevelRef, ImportRef, BuiltinRef, TypeRef, CaseRef, TryRef, ConditionRef>;
 
+/// @param target What a name refers to.
+/// @return Whether it is the function `exit`, which never returns.
+[[nodiscard]] inline bool isExit(Target const& target)
+{
+    auto const* const builtin = std::get_if<BuiltinRef>(&target);
+    return builtin != nullptr && builtin->name == "exit";
+}
+
 /// A function that is written like a field of its argument: `xs.length` for `length xs`.
 struct MemberUse
 {

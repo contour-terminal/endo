@@ -27,6 +27,9 @@ class NameCounts
             _counts.erase(found);
     }
 
+    /// Takes back all add() of a name.
+    void removeAll(std::string_view name) { _counts.erase(name); }
+
     /// @return Whether a name was added more often than removed.
     [[nodiscard]] bool contains(std::string_view name) const { return _counts.contains(name); }
 

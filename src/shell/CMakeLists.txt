@@ -203,6 +203,10 @@ add_library(endo-shell STATIC
     FormatCommand.hpp
     FormatCommand.cpp
 
+    # Check of programs in the strict language
+    CheckCommand.hpp
+    CheckCommand.cpp
+
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
     CompileCommand.cpp
@@ -263,6 +267,7 @@ if(ENDO_ISOLINE_SHELL)
         engine/EngineCommand.hpp engine/EngineCommand.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
     target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
+    target_link_libraries(endo-shell PUBLIC endo-format)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
 endif()
 
@@ -305,12 +310,17 @@ add_executable(endo-bin
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
+if(ENDO_ISOLINE_SHELL)
+    target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
+endif()
 enable_static_linking(endo-bin)
 
 if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
         Shell_test.cpp
+        CheckCommand_test.cpp
+        FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp
@@ -400,6 +410,12 @@ if(ENDO_TESTING)
     else()
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|1|Unknown option: --engine=isoline|read")
+    endif()
+    if(ENDO_ISOLINE_SHELL)
+        # The formatter of the strict language is chosen by the engine that is asked for.
+        add_test(NAME engine-format
+            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/tests-strict/completers/gh.endo)
+        set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     endif()
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")

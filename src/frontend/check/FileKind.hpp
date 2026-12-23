@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 #include <frontend/catalogue/ShellProperties.hpp>
@@ -12,6 +13,10 @@ namespace endo::frontend
 
 /// What the names of files with Endo source end with.
 inline constexpr auto EndoExtension = std::string_view { ".endo" };
+
+/// @param module The name of a module, `Tools.Text`.
+/// @return Its file for a message, `Tools/Text.endo`.
+[[nodiscard]] std::string fileOfModule(std::string_view module);
 
 /// Tells from the name of a file how it is used:
 /// - Module: `Name.endo`, where `Name` can be a name in a program and starts with a capital letter.

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An exit code that is an answer and no failure
+# expect: (Ok true, Ok false)
+# expect:
+# mode: check
+
+uses console
+
+let has (word: str) (text: str): result<bool, Error> =
+    match (& echo (text) | grep (word)) with
+    | Ok _ -> Ok true
+    | Error e when e.code == 1 -> Ok false
+    | Error e -> Error e
+
+println (has "two" "one two", has "four" "one two")
+# => (Ok true, Ok false)
