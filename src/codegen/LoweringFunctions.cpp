@@ -362,6 +362,25 @@ namespace
             .transform([&](Closure const& closure) { pushClosure(lowering, closure); });
     }
 
+    /// Lowers a `lazy`: its body becomes a function without parameters.
+    Lowered lowerLazy(Lowering& lowering, Expr const& expr, LazyExpr const& lazy)
+    {
+        auto& module = lowering.module();
+        auto const function = Expr {
+            .kind = LambdaExpr { .params = {}, .captures = lazy.captures, .notChecked = {} },
+            .type = expr.type,
+            .range = expr.range,
+            .children = expr.children,
+            .marks = {},
+        };
+        return compileLambda(lowering, function, std::format("{}#lazy", lowering.code().name()), {})
+            .transform([&](Closure const& closure) {
+                pushClosure(lowering, closure);
+                lowering.code().emit(RefNull, GenericValue);
+                lowering.code().emit(StructNew, module.runtimeType("lazy"));
+            });
+    }
+
     Lowered lowerLetRec(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
     {
         auto& code = lowering.code();
@@ -404,9 +423,13 @@ namespace
     }
 
     constexpr auto Rules = std::array {
-        rule<CallDirectExpr, lowerCallDirect>(), rule<CallIndirectExpr, lowerCallIndirect>(),
-        rule<BuiltinExpr, lowerBuiltin>(),       rule<PartialExpr, lowerPartial>(),
-        rule<LambdaExpr, lowerLambda>(),         rule<LetRecExpr, lowerLetRec>(),
+        rule<CallDirectExpr, lowerCallDirect>(),
+        rule<CallIndirectExpr, lowerCallIndirect>(),
+        rule<BuiltinExpr, lowerBuiltin>(),
+        rule<PartialExpr, lowerPartial>(),
+        rule<LambdaExpr, lowerLambda>(),
+        rule<LetRecExpr, lowerLetRec>(),
+        rule<LazyExpr, lowerLazy>(),
     };
 } // namespace
 

@@ -1,0 +1,86 @@
+; A body runs when it is first forced, and only once, also if its value is an empty list or a unit.
+; expect: <lazy>
+; expect: run
+; expect: (21, 21)
+; expect: 21
+; expect: <lazy>
+; expect: empty
+; expect: ([], [])
+; expect: unit
+; expect: inner
+(tree 2 "test.endo" script
+  (types
+    (0 (var 0))
+    (1 (lazy 0))
+    (2 (tuple 0 0))
+    (3 (fun 1 2))
+    (4 (fun 1 0))
+    (5 unit)
+    (6 i64)
+    (7 (lazy 6))
+    (8 str)
+    (9 (fun 0 5))
+    (10 (tuple 6 6))
+    (11 (list 6))
+    (12 (lazy 11))
+    (13 (tuple 11 11))
+    (14 (lazy 5))
+    (15 (lazy 8))
+    (16 (lazy 15)))
+  (uses
+    (builtin "force" (type 4) (arity 1) (generics ()))
+    (builtin "println" (type 9) (arity 1) (generics ())))
+  (function 0 "twice" (type 3) (arity 1) (generics ()) (params (0 "z" 1)) (captures) (notChecked)
+    (tuple 2 @1:1-1:9
+      (callDirect (builtin "force") 0 @2:1-2:9 (typeArgs 0)
+        (local 0 1 @3:1-3:9))
+      (callDirect (builtin "force") 0 @4:1-4:9 (typeArgs 0)
+        (local 0 1 @5:1-5:9))))
+  (main (notChecked) (cleanup)
+    (block 5 @6:1-6:9 (cleanup)
+      (let 0 "n" 5 @7:1-7:9
+        (int 20 6 @8:1-8:9))
+      (let 1 "z" 5 @9:1-9:9
+        (lazy 7 @10:1-10:9 (captures 0)
+          (block 6 @11:1-11:9 (cleanup)
+            (callDirect (builtin "println") 5 @12:1-12:9 (typeArgs 8)
+              (string "run" 8 @13:1-13:9))
+            (arith add 6 @14:1-14:9 (marks (0 overflow))
+              (local 0 6 @15:1-15:9)
+              (int 1 6 @16:1-16:9)))))
+      (callDirect (builtin "println") 5 @17:1-17:9 (typeArgs 7)
+        (local 1 7 @18:1-18:9))
+      (callDirect (builtin "println") 5 @19:1-19:9 (typeArgs 10)
+        (callDirect (topLevel 0) 10 @20:1-20:9 (typeArgs 6)
+          (local 1 7 @21:1-21:9)))
+      (callDirect (builtin "println") 5 @22:1-22:9 (typeArgs 6)
+        (callDirect (builtin "force") 6 @23:1-23:9 (typeArgs 6)
+          (local 1 7 @24:1-24:9)))
+      (callDirect (builtin "println") 5 @25:1-25:9 (typeArgs 7)
+        (local 1 7 @26:1-26:9)))
+    (block 5 @27:1-27:9 (cleanup)
+      (let 2 "z" 5 @28:1-28:9
+        (lazy 12 @29:1-29:9 (captures)
+          (block 11 @30:1-30:9 (cleanup)
+            (callDirect (builtin "println") 5 @31:1-31:9 (typeArgs 8)
+              (string "empty" 8 @32:1-32:9))
+            (list 11 @33:1-33:9))))
+      (callDirect (builtin "println") 5 @34:1-34:9 (typeArgs 13)
+        (callDirect (topLevel 0) 13 @35:1-35:9 (typeArgs 11)
+          (local 2 12 @36:1-36:9))))
+    (block 5 @37:1-37:9 (cleanup)
+      (let 3 "z" 5 @38:1-38:9
+        (lazy 14 @39:1-39:9 (captures)
+          (block 5 @40:1-40:9 (cleanup)
+            (callDirect (builtin "println") 5 @41:1-41:9 (typeArgs 8)
+              (string "unit" 8 @42:1-42:9)))))
+      (callDirect (builtin "force") 5 @43:1-43:9 (typeArgs 5)
+        (local 3 14 @44:1-44:9))
+      (callDirect (builtin "force") 5 @45:1-45:9 (typeArgs 5)
+        (local 3 14 @46:1-46:9)))
+    (callDirect (builtin "println") 5 @47:1-47:9 (typeArgs 8)
+      (callDirect (builtin "force") 8 @48:1-48:9 (typeArgs 8)
+        (callDirect (builtin "force") 15 @49:1-49:9 (typeArgs 15)
+          (lazy 16 @50:1-50:9 (captures)
+            (lazy 15 @51:1-51:9 (captures)
+              (string "inner" 8 @52:1-52:9))))))))
