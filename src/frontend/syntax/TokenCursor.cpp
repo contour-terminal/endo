@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/StringEscape.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
@@ -275,14 +276,15 @@ namespace
     }
 
     /// @param comment A comment up to the end of the line.
-    /// @return Whether it starts with a path such as `//server/share`.
+    /// @return Whether something touches its `//`, as in `//server/share` and `//*`, or if it is only
+    /// slashes.
+    ///         It could be an argument, and a command must not lose one without a word.
     [[nodiscard]] bool isPathInComment(std::string_view comment) noexcept
     {
         if (!comment.starts_with("//"))
             return false;
-        auto const path = comment.substr(2);
-        auto const word = path.substr(0, path.find_first_of(Blanks));
-        return !word.starts_with('/') && word.contains('/');
+        auto const behind = comment.find_first_not_of('/');
+        return behind == std::string_view::npos || !Blanks.contains(comment[behind]);
     }
 
     /// @param kind A token.
@@ -651,15 +653,17 @@ std::optional<SyntaxToken> TokenCursor::readWord()
     auto const end = endOfLast();
     _pathInComment.reset();
     auto const start = skipBlanksAndComments(end);
+    auto const rest = std::string_view { _text }.substr(start.offset);
     auto length = std::size_t { 0 };
     auto column = start.column;
     auto braces = 0;
     auto brackets = 0;
-    while (start.offset + length < _text.size())
+    while (length < rest.size())
     {
-        auto const character = firstCharacterOf(std::string_view { _text }.substr(start.offset + length));
+        auto const character = firstCharacterOf(rest.substr(length));
         braces += static_cast<int>(character.value == U'{') - static_cast<int>(character.value == U'}');
-        brackets += static_cast<int>(character.value == U'[') - static_cast<int>(character.value == U']');
+        auto const isCloser = character.value == U']' && !isFirstInSet(rest, length);
+        brackets += static_cast<int>(character.value == U'[') - static_cast<int>(isCloser);
         if (!isWordCharacter(character.value) || braces < 0 || brackets < 0)
             break;
         length += character.length;

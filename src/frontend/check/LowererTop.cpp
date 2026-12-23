@@ -236,13 +236,13 @@ void Lowerer::exportVariable(syntax::Pattern const& name, SourceRange range)
 {
     auto const text = add(typedtree::StringExpr { std::get<syntax::NamePattern>(name.node).name },
                           primitive(typedtree::Primitive::Str),
-                          name.range);
+                          range);
     auto const value = add(
         typedtree::TopLevelExpr { .target = std::get<TopLevelRef>(*targetOf(name.id)), .typeArguments = {} },
         typeOf(name.id),
-        name.range);
+        range);
     // The environment has only texts; the name itself keeps its type.
-    auto const content = toText(value, name.range, Position::Inner);
+    auto const content = toText(value, range, Position::Inner);
     _main.push_back(callBuiltin("Env.set", {}, { text, content }, _unit, range, Position::Inner));
 }
 

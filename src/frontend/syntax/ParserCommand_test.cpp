@@ -66,6 +66,8 @@ TEST_CASE("Words of a command are read as they are written", "[frontend][parser]
           "(command (run echo a,b : a:b ::1 @x a@b %d + ^x ! a!b .. ../x ./... ...))" },
         { "& echo a#b http://x/y #c", "(command (run echo a#b http://x/y))" },
         { "& echo a // c", "(command (run echo a))" },
+        { "& echo a /// c*", "(command (run echo a))" },
+        { "& echo a\n    //*c\n    b", "(command (run echo a b))" },
         { "& echo (* b *) a (* c\n *) b\nx", "(command (run echo a b))\nx" },
         { "& echo \u00FCber \u65E5\u672C \U0001F600",
           "(command (run echo \u00FCber \u65E5\u672C \U0001F600))" },
@@ -84,6 +86,9 @@ TEST_CASE("The special parts of a word are marked", "[frontend][parser][command]
     checkSample(GENERATE(values<Sample>({
         { "& ls *.txt", "(command (run ls (word (glob *) .txt)))" },
         { "& ls **/a?[b-d]e", "(command (run ls (word (glob **) /a (glob ?) (glob [b-d]) e)))" },
+        { "& ls []x] [!]x]* a[^]]b",
+          "(command (run ls (word (glob []x])) (word (glob [!]x]) (glob *)) (word a (glob [^]]) b)))" },
+        { "& ls {[]a],b}", "(command (run ls (word (braces* {[]a],b}))))" },
         { "& ls \"*.txt\" '*' \"~\" '{a,b}'",
           "(command (run ls (word \"*.txt\") (word \"*\") (word \"~\") (word \"{a,b}\")))" },
         { "& ls ~ ~/y ~bob ~bob/y",
@@ -104,6 +109,8 @@ TEST_CASE("Brackets in a word that have no pair are text", "[frontend][parser][c
 {
     checkSample(GENERATE(values<Sample>({
         { "& a x[ [[ x[] [!] {a,b", "(command (run a x[ [[ x[] [!] {a,b))" },
+        { "& a x[]/[b]", "(command (run a (word x[]/ (glob [b]))))" },
+        { "[& a x[] ]", "(list (command (run a x[])))" },
         { "& a [[:alpha:]] [a][b] {[ab],c}",
           "(command (run a (word (glob [[:alpha:]])) (word (glob [a]) (glob [b])) (word (braces* "
           "{[ab],c}))))" },

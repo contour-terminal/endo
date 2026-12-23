@@ -2,6 +2,7 @@
 #include <ranges>
 #include <utility>
 
+#include <frontend/check/CommandWords.hpp>
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/Lowering.hpp>
 
@@ -13,6 +14,8 @@ std::optional<typedtree::Tree> lower(TypedFile const& file,
                                      ModuleExports const& imported,
                                      Diagnostics& diagnostics)
 {
+    if (!areWordsCorrect(file.resolved.file, diagnostics))
+        return std::nullopt;
     return Lowerer { file, catalogue, imported, diagnostics }.run();
 }
 
