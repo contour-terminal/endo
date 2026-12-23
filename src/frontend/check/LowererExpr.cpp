@@ -320,14 +320,16 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::If const& node, Position
     return result;
 }
 
-std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, Position position)
+std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
+                                            syntax::Expr const& subject,
+                                            Position position)
 {
     auto result = std::vector<typedtree::Arm> {};
     for (auto const& arm: arms)
     {
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(*arm.pattern), position);
+        auto const body = closing(*arm.body, cleanupOf(*arm.pattern, subject), position);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
@@ -336,7 +338,7 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, P
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Match const& node, Position position)
 {
     auto const subject = lower(*node.subject);
-    auto arms = armsOf(node.arms, position);
+    auto arms = armsOf(node.arms, *node.subject, position);
     return add(typedtree::MatchExpr { std::move(arms) }, typeOf(expr), expr.range, { subject });
 }
 

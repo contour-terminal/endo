@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -226,5 +228,77 @@ TEST_CASE("Lowering: two names of one value close it once")
         { .source = "let g (): (FileHandle, FileHandle) = unreachable\nlet f (): i64 =\n"
                     "    match g () with\n    | (a as b, c) -> 1",
           .parts = { R"((block (cleanup (2 (builtin "File.close")) (3 (builtin "File.close"))) (int 1)))" } },
+    });
+}
+
+TEST_CASE("Lowering: an arm closes only what is new")
+{
+    constexpr auto Closed = std::string_view { R"((block (cleanup ()" };
+    constexpr auto Types = std::string_view { "type S = { h: option<FileHandle> }\n"
+                                              "let make (): option<FileHandle> = unreachable\n"
+                                              "let P with\n    get (): option<FileHandle> = make ()\n"
+                                              "let k (c: bool) (path: str) (s: S) (o: option<FileHandle>) "
+                                              "(all: list<option<FileHandle>>) (g: FileHandle): " };
+
+    struct Row
+    {
+        std::string_view body;
+        std::string_view result;
+        bool isClosed;
+    };
+
+    auto const rows = std::to_array<Row>({
+        // What a name has, or a part of it, belongs to that name.
+        { .body = "match o with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (o) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match s.h with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match s with | { h = Some h } -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match all[0] with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match all with | (Some h) :: _ -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match o? with | h -> Some 1", .result = "option<i64>", .isClosed = false },
+        { .body = "match g with | h -> 1", .result = "i64", .isClosed = false },
+        // Also if it is put into something new.
+        { .body = "match (g, 1) with | (h, n) -> n", .result = "i64", .isClosed = false },
+        { .body = "match ((o, 1), 2) with | ((Some h, _), n) -> n | _ -> 0",
+          .result = "i64",
+          .isClosed = false },
+        { .body = "match Some g with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (g |> Some) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = false },
+        { .body = "match [g] with | [h] -> 1 | _ -> 0", .result = "i64", .isClosed = false },
+        { .body = "match (if c then o else make ()) with | Some h -> 1 | None -> 0",
+          .result = "i64",
+          .isClosed = false },
+        // The result of a call or of a property is new.
+        { .body = "match make () with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match (make ()) with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match P with | Some h -> 1 | None -> 0", .result = "i64", .isClosed = true },
+        { .body = "match (make ())? with | h -> Some 1", .result = "option<i64>", .isClosed = true },
+        { .body = "match (if c then make () else None) with | Some h -> 1 | None -> 0",
+          .result = "i64",
+          .isClosed = true },
+        { .body = "match [(make (), path)] with | [(Some h, _)] -> 1 | _ -> 0",
+          .result = "i64",
+          .isClosed = true },
+        { .body = "match (path, make ()) with | (_, Some h) -> 1 | _ -> 0",
+          .result = "i64",
+          .isClosed = true },
+    });
+    for (auto const& [body, result, isClosed]: rows)
+    {
+        CAPTURE(body);
+        auto const shape = shapeOf(std::format("{}{} =\n    {}", Types, result, body));
+        CAPTURE(shape);
+        CHECK(shape.contains("(arm "));
+        CHECK(shape.contains(Closed) == isClosed);
+    }
+
+    checkSamples({
+        // Each part of a tuple has its own owner.
+        { .source = "let f (path: str): result<i64, str> =\n"
+                    "    let use h = (File.open path \"r\")?\n"
+                    "    match (h, File.open path \"r\") with\n"
+                    "    | (g, Ok n) -> Ok 1\n"
+                    "    | _ -> Ok 2",
+          .parts = { R"((arm (tuple (bind 4 "g") (case "Ok" (bind 5 "n"))) (block (cleanup (5 (builtin "File.close"))))" } },
     });
 }

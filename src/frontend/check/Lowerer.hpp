@@ -229,10 +229,22 @@ class Lowerer
     [[nodiscard]] ExprId closing(syntax::Expr const& expr,
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
-    /// @return How to close what the names of a pattern stand for, each value once.
-    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern);
-    /// Adds one name for each value in a pattern that must be closed.
-    void addCleanup(syntax::Pattern const& pattern, std::vector<typedtree::LocalCleanup>& cleanup);
+    /// @param subject What the pattern takes apart.
+    /// @return How to close the new values that the names of the pattern stand for, each value once.
+    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Pattern const& pattern,
+                                                                 syntax::Expr const& subject);
+    /// Adds one name for each new value in a pattern that must be closed.
+    void addCleanup(syntax::Pattern const& pattern,
+                    syntax::Expr const& subject,
+                    std::vector<typedtree::LocalCleanup>& cleanup);
+    /// @return Whether the value of an expression, or a part of it, belongs to a name, which outlives the
+    /// arms
+    ///         of a `match` on it.
+    [[nodiscard]] bool belongsToName(syntax::Expr const& expr);
+    /// @return The expressions inside of another one that can give its value or a part of it; none if it
+    /// makes
+    ///         a value in any other way, such as by a call.
+    [[nodiscard]] std::vector<syntax::Expr const*> valuesIn(syntax::Expr const& expr) const;
 
     /// A block that is being lowered.
     struct OpenBlock
@@ -510,7 +522,10 @@ class Lowerer
     /// @return The number of a part of a tuple, as in `.0` or `.fst`.
     [[nodiscard]] static std::size_t tupleIndex(std::string_view name);
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
-    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
+    /// @param subject What the arms take apart; for a `try`, its body.
+    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms,
+                                                     syntax::Expr const& subject,
+                                                     Position position);
 
     /// The names and values of fields, as they are written.
     struct Fields
