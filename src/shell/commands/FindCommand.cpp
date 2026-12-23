@@ -16,10 +16,11 @@ namespace endo
 
 namespace
 {
+    /// @param directory The entry at hand; must outlive the answer.
     /// @return The question for a FindEntry, asked of the disk that this command walks.
-    [[nodiscard]] find::DirectoryEmptiness emptinessOnDisk(std::filesystem::path path)
+    [[nodiscard]] find::DirectoryEmptiness emptinessOnDisk(std::filesystem::path const& directory)
     {
-        return find::DirectoryEmptiness { [directory = std::move(path)] {
+        return find::DirectoryEmptiness { [&directory] {
             auto ec = std::error_code {};
             return std::filesystem::is_empty(directory, ec) && !ec;
         } };

@@ -5591,7 +5591,7 @@ TEST_CASE("shell.builtin.find_structured_empty")
     std::filesystem::create_directories(directory / "emptydir");
     std::filesystem::create_directories(directory / "full");
     std::ofstream { directory / "full" / "kept" } << "content";
-    std::ofstream { directory / "nothing" };
+    std::ofstream { directory / "nothing" } << "";
     auto const root = directory.path().generic_string();
 
     TestShell empty;
@@ -5621,7 +5621,7 @@ TEST_CASE("shell.builtin.find_structured_empty_does_not_follow_links")
 {
     auto const directory = core::testing::ScopedTempDir { "endo_find_links" };
     std::filesystem::create_directories(directory / "emptydir");
-    std::ofstream { directory / "nothing" };
+    std::ofstream { directory / "nothing" } << "";
     auto error = std::error_code {};
     std::filesystem::create_directory_symlink("emptydir", directory / "to-directory", error);
     if (error)
