@@ -83,16 +83,22 @@ class TestHost final: public runtime::Host
 
     [[nodiscard]] platform::WriteResult write(runtime::Stream stream, std::string_view text) noexcept override
     {
+        isFlushed = false;
         return platform::writeAll((stream == runtime::Stream::Output ? _output : _errors)->handle(), text);
     }
 
-    [[nodiscard]] platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
+    [[nodiscard]] platform::WriteResult flush() noexcept override
+    {
+        isFlushed = true;
+        return platform::WriteResult::Complete;
+    }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override
     {
         return isPressed && isPressed() ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
     }
 
+    bool isFlushed = true;           ///< Whether flush() was called after the last write().
     std::function<bool()> isPressed; ///< Whether Ctrl-C is pressed when somebody asks.
 
   private:
@@ -339,6 +345,54 @@ inline typedtree::Tree runningBuiltin(std::string const& name,
                          .statements = runStage(std::format(
                              R"((builtinCommand "{}" @1:1-1:9 {}))", command, argumentsOf(arguments))) });
 }
+
+/// A file that sets the variable OF_CONFIG and opens something, whose closing function prints `close` and the
+/// name.
+inline SessionText opening(std::string const& name)
+{
+    auto declarations = std::format(R"((record "session:{}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
+  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
+    (callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 2) (field "name" 2 @1:1-1:9 (local 0 18 @1:1-1:9))))
+  (value 1 "door" outlivesCommand (type 18) (generics)))",
+                                    name);
+    auto statements = std::format(R"((callDirect (builtin "Env.set") 0 @1:1-1:9 (typeArgs)
+    (string "OF_CONFIG" 2 @1:1-1:9) (string "1" 2 @1:1-1:9))
+  (initTopLevel 1 0 @1:1-1:9 (record ("name") 18 @1:1-1:9 (string "close {}" 2 @1:1-1:9))))",
+                                  name);
+    return { .name = name,
+             .file = ".local-env.endo",
+             .modules = {},
+             .records = {},
+             .uses = R"((builtin "Env.set" (type 9) (arity 2) (generics)))",
+             .declarations = std::move(declarations),
+             .cleanup = "(1 (topLevel 0))",
+             .statements = std::move(statements) };
+}
+
+/// The same, but the closing function prints the name and then does something.
+/// @param closing What it does: an expression of the type `unit`, in the place of a tail call.
+inline SessionText leavingOpenText(std::string const& name, std::string_view closing)
+{
+    auto text = opening(name);
+    text.declarations =
+        std::format(R"((record "session:{0}" "Door" 0 (closedBy (topLevel 0)) (field "name" 2))
+  (function 0 "close" outlivesCommand (type 19) (arity 1) (generics) (params (0 "door" 18)) (captures) (notChecked)
+    (block 0 @1:1-1:9 (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2) (string "{0}" 2 @1:1-1:9)) {1}))
+  (value 1 "door" outlivesCommand (type 18) (generics)))",
+                    name,
+                    closing);
+    return text;
+}
+
+inline typedtree::Tree leavingOpen(std::string const& name, std::string_view closing)
+{
+    return sessionTree(leavingOpenText(name, closing));
+}
+
+/// Fails a check, for leavingOpenText().
+constexpr auto BrokenClosing =
+    std::string_view { R"((callDirect (builtin "println") 0 @1:1-1:9 tail (typeArgs 1)
+        (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9))))" };
 
 /// A statement that never ends.
 constexpr auto EndlessLoop =

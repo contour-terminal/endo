@@ -183,6 +183,8 @@ struct Engine::State
         std::string name;
         std::vector<std::string> imports;             ///< The names of those that it imports itself.
         std::map<std::string, std::string> variables; ///< Those that it has set, with their values.
+        /// Those of them that leaving a layer has unset. They are set again when the module is needed again.
+        std::map<std::string, std::string> undone;
     };
 
     runtime::Host* host;                             ///< Never null.
@@ -190,6 +192,7 @@ struct Engine::State
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
     std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
+    int lastExitCode = 0;                            ///< `$?`.
 
     /// See Engine::run(), without what is different for a directory config.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -199,9 +202,10 @@ struct Engine::State
     /// Adds the `Error` that a program was leaving with when its cleanup ended it in another way.
     [[nodiscard]] Outcome withDroppedMessage(Outcome outcome) const;
 
-    /// Compiles and runs the modules that are not loaded.
+    /// Compiles and runs the modules that are not loaded, and prepares the variables of those that are.
+    /// @param tree What needs the modules.
     /// @return Completed; or how the first one ended that did not run to its end.
-    [[nodiscard]] Outcome load(std::span<typedtree::Tree const> modules);
+    [[nodiscard]] Outcome load(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
 
     /// Runs the modules of the library that compiled modules use and that are not loaded.
     /// @return As load().
@@ -210,11 +214,15 @@ struct Engine::State
     /// @return All variables with their values.
     [[nodiscard]] std::map<std::string, std::string> variables() const;
 
-    /// Sets the variables again that loaded modules had set and that are missing now. One that has another
-    /// value by now keeps that.
+    /// Sets the variables again that leaving a layer has unset, if modules had set them that are needed now,
+    /// and if they are still missing. Afterwards they are like any other: what the user changes stays.
     /// @param tree Imports the modules, directly or not.
     /// @param modules Those that it needs and that may not be loaded yet.
     void restoreVariables(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
+
+    /// Unsets variables, and remembers for the modules those that they had set.
+    /// @param names The variables.
+    void undoVariables(std::span<std::string const> names);
 
     /// Notes what a directory config has changed.
     void noteChanges(LayerContents& contents, Before const& before) const;
@@ -254,19 +262,19 @@ Outcome Engine::State::withDroppedMessage(Outcome outcome) const
     return outcome;
 }
 
-Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
+Outcome Engine::State::load(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules)
 {
     auto const isLoaded = [this](std::string_view name) {
         return session.isLoaded(name);
     };
     auto compiled = std::vector<codegen::CompiledModule> {};
-    for (auto const& tree: modules)
+    for (auto const& needed: modules)
     {
-        if (isLoaded(tree.moduleName()))
+        if (isLoaded(needed.moduleName()))
             continue;
-        auto module = codegen::compile(tree, {});
+        auto module = codegen::compile(needed, {});
         if (!module)
-            return abandoned(std::format("{}: {}", tree.fileName(), module.error().message));
+            return abandoned(std::format("{}: {}", needed.fileName(), module.error().message));
         compiled.push_back(*std::move(module));
     }
     if (auto library = loadLibrary(compiled); library.kind != Kind::Completed)
@@ -274,10 +282,13 @@ Outcome Engine::State::load(std::span<typedtree::Tree const> modules)
     auto const order = runtime::initialisationOrder(compiled, isLoaded);
     if (!order)
         return abandoned(order.error());
+    // Those that run now can already need them.
+    restoreVariables(tree, modules);
     for (auto const position: *order)
     {
         auto& module = compiled[position];
-        auto loaded = LoadedModule { .name = module.name, .imports = module.imports, .variables = {} };
+        auto loaded =
+            LoadedModule { .name = module.name, .imports = module.imports, .variables = {}, .undone = {} };
         auto const before = variables();
         if (auto outcome = outcomeOf(session.run(std::move(module))); outcome.kind != Kind::Completed)
             return withDroppedMessage(std::move(outcome));
@@ -309,14 +320,31 @@ void Engine::State::restoreVariables(typedtree::Tree const& tree, std::span<type
             needed.insert_range(module.imports);
 
     // If several have set the same one, the last that ran counts.
-    auto missing = std::map<std::string, std::string> {};
+    auto undone = std::map<std::string, std::string> {};
     for (auto const& module: loadedModules)
         if (needed.contains(module.name))
-            for (auto const& [name, value]: module.variables)
-                if (!environment->get(name))
-                    missing.insert_or_assign(name, value);
-    for (auto const& [name, value]: missing)
-        std::ignore = environment->setAndExport(name, value);
+            for (auto const& [name, value]: module.undone)
+                undone.insert_or_assign(name, value);
+    for (auto const& [name, value]: undone)
+    {
+        if (!environment->get(name))
+            std::ignore = environment->setAndExport(name, value);
+        for (auto& module: loadedModules)
+            module.undone.erase(name);
+    }
+}
+
+void Engine::State::undoVariables(std::span<std::string const> names)
+{
+    for (auto const& name: names)
+    {
+        // One that is gone already was unset by somebody else, who meant it.
+        if (environment->get(name))
+            for (auto& module: loadedModules)
+                if (auto const set = module.variables.find(name); set != module.variables.end())
+                    module.undone.insert_or_assign(name, set->second);
+        std::ignore = environment->unset(name);
+    }
 }
 
 Outcome Engine::State::run(typedtree::Tree const& tree,
@@ -329,10 +357,7 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
         return abandoned(module.error().message);
     if (auto library = loadLibrary({ &*module, 1 }); library.kind != Kind::Completed)
         return library;
-    // Those that run now can already need them.
-    if (layer != frontend::Layer::Prompt)
-        restoreVariables(tree, modules);
-    if (auto loaded = load(modules); loaded.kind != Kind::Completed)
+    if (auto loaded = load(tree, modules); loaded.kind != Kind::Completed)
         return loaded;
     auto const canStayOpen = module->session && !module->session->closedLater.empty();
     auto outcome = outcomeOf(session.run(*std::move(module)));
@@ -376,9 +401,7 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
         if (!failure.message.empty() && !std::ranges::contains(failures, failure))
             failures.push_back(std::move(failure));
     }
-    for (auto const& name: contents.variables)
-        std::ignore = environment->unset(name);
-
+    undoVariables(contents.variables);
     session.setShellFunctions(contents.functions.undoneIn(session.shellFunctions()));
     session.setCompleters(contents.completers.undoneIn(session.completers()));
     return failures;
@@ -397,7 +420,8 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
                                                         .environment = &surroundings.services.environment,
                                                         .session = std::move(session),
                                                         .layers = {},
-                                                        .loadedModules = {} }) };
+                                                        .loadedModules = {},
+                                                        .lastExitCode = 0 }) };
     });
 }
 
@@ -436,7 +460,13 @@ void Engine::forgetInterrupt()
 
 void Engine::setLastExitCode(int code) noexcept
 {
+    _state->lastExitCode = code;
     _state->session.setLastExitCode(code);
+}
+
+int Engine::lastExitCode() const noexcept
+{
+    return _state->lastExitCode;
 }
 
 void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
