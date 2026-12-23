@@ -15,13 +15,15 @@ namespace endo::frontend
 /// What a part of a program is inside of, as far as a rule depends on it.
 enum class Surrounding : uint8_t
 {
-    Function,      ///< A function with parameters, a lambda, or the `get` or `set` of a property.
-    Comprehension, ///< Everything in a comprehension but its first source: it runs for each element.
-    Lazy,          ///< The body of a `lazy`.
-    Seq,           ///< The body of a `seq`.
-    Loop,          ///< The body of a loop.
-    Finally,       ///< What stands behind `finally`.
-    Condition,     ///< A clause, `where`, `assert` or `assume`.
+    Function, ///< A function with parameters, a lambda, or the `get` or `set` of a property.
+    /// Everything in a comprehension but its first source. It is no function: it turns into a loop, but not
+    /// into one that `break` can leave.
+    Comprehension,
+    Lazy,      ///< The body of a `lazy`.
+    Seq,       ///< The body of a `seq`.
+    Loop,      ///< The body of a loop.
+    Finally,   ///< What stands behind `finally`.
+    Condition, ///< A clause, `where`, `assert` or `assume`.
 };
 
 /// Goes through a file from the outside to the inside, and knows what is around each part.
@@ -90,7 +92,6 @@ class RuleWalk
         self.visitInside(Surrounding::Function, node);
     }
 
-    /// It turns into calls of `map` and `filter`, whose arguments are functions.
     template <typename Self>
     void visitParts(this Self& self, syntax::Comprehension const& node)
     {

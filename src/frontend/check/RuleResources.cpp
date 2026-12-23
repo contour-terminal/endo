@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <span>
 #include <type_traits>
 #include <variant>
 
@@ -34,6 +35,26 @@ namespace
             for (auto const& binding: let.bindings)
                 if (binding.parameters.empty())
                     check(*binding.target);
+        }
+
+        /// Reports every `let use` at the top level of a module and of the modules in it. Nothing would close
+        /// such a value, since a module does not end.
+        void checkTopLevel(std::span<syntax::StmtPtr const> statements)
+        {
+            for (auto const& statement: statements)
+            {
+                if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
+                    if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                        checkTopLevel(block->statements);
+                    continue;
+                }
+                auto const* const let = std::get_if<syntax::Let>(&statement->node);
+                if (let != nullptr && let->kind == syntax::LetKind::Use)
+                    _reports.error(let->bindings.front().target->range,
+                                   "'let use' cannot stand at the top level of a module",
+                                   "open it in a function");
+            }
         }
 
         void found(syntax::Expr const& expr, syntax::Name const& /*node*/)
@@ -108,6 +129,8 @@ namespace
 void checkClosedValues(RuleInput const& input, Reports& reports)
 {
     auto rule = ClosedValues { input, reports };
+    if (input.file.resolved.kind == typedtree::FileKind::Module)
+        rule.checkTopLevel(input.file.resolved.file.statements);
     rule.visitAll(input.file.resolved.file);
 }
 

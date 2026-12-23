@@ -42,8 +42,8 @@ void checkPlaces(RuleInput const& input, Reports& reports);
 /// is an error of inference.
 void checkYields(RuleInput const& input, Reports& reports);
 
-/// Reports values that must be closed and are bound by a plain `let`, alone or inside of another value, or
-/// are in a `ref`.
+/// Reports a `let use` at the top level of a module, and values that must be closed and are bound by a plain
+/// `let`, alone or inside of another value, or are in a `ref`.
 void checkClosedValues(RuleInput const& input, Reports& reports);
 
 /// Reports types that contain themselves in the argument of a function. With such a type, a program could

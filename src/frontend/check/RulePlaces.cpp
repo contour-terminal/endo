@@ -46,11 +46,8 @@ namespace
     });
 
     /// Where `exit` cannot stand, not even in a script.
-    constexpr auto NoExit = std::to_array<Surrounding>({ Surrounding::Function,
-                                                         Surrounding::Comprehension,
-                                                         Surrounding::Lazy,
-                                                         Surrounding::Seq,
-                                                         Surrounding::Condition });
+    constexpr auto NoExit = std::to_array<Surrounding>(
+        { Surrounding::Function, Surrounding::Lazy, Surrounding::Seq, Surrounding::Condition });
 
     /// Finds what stands where it may not.
     class Places: public RuleWalk
