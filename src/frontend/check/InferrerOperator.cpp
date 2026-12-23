@@ -199,9 +199,11 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
     if (auto const both = areMixedIntegers(left, right) ? std::optional { left } : _aliases.join(left, right))
+    {
         limit(expr,
               *both,
               node.op == Equal || node.op == NotEqual ? TypeLimit::Comparable : TypeLimit::Ordered);
+    }
     else
     {
         auto const isSame = _unifier.unify(left, right);
