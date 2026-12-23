@@ -27,13 +27,15 @@ enum class BindingKind : uint8_t
 /// A function or value of a file. Its index in ResolvedFile::bindings is its number in a TopLevelRef.
 struct ResolvedBinding
 {
-    std::string name;                 ///< The name, with its inline modules, as in `Inner.x`.
+    /// The name, with its inline modules, as in `Inner.x`. Empty for `let use _`.
+    std::string name;
     BindingKind kind {};              ///< What it is.
     syntax::Visibility visibility {}; ///< Where it can be seen.
     syntax::NodeId node {};           ///< The NamePattern; for a property that of the word `get` or `set`.
     /// The number of locals of a function; more can be numbered from there on. A value has none of its own,
     /// those in its definition belong to `main`.
     uint32_t localCount = 0;
+    uint32_t arity = 0; ///< The number of parameters, those of a `fun` included; 0 for a value.
     /// The number of parameters in front of `...rest`; nothing if there is no such parameter.
     std::optional<uint32_t> fixedArguments;
 };

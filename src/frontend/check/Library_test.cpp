@@ -69,8 +69,8 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
     for (auto const& [name, file]: library->files)
     {
         auto diagnostics = Diagnostics { name };
-        checkExhaustiveness(file, diagnostics);
-        checkRules(file, library->catalogue, diagnostics);
+        checkExhaustiveness(file, {}, diagnostics);
+        checkRules(file, library->catalogue, {}, diagnostics);
         CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)
         {
@@ -129,6 +129,20 @@ TEST_CASE("Library: the limits follow from the bodies")
     CAPTURE(expected.name);
     CHECK_THAT(toString(Catalogue::builtIn().findFunction(expected.name)->type),
                Equals(std::string { expected.type }));
+}
+
+TEST_CASE("Library: a file has the limits of the files in front of it")
+{
+    auto const files = std::vector<LibraryFile> {
+        { .name = "Natives.endoi", .content = std::string { Natives } },
+        { .name = "Prelude.endo", .content = "let same (a: 'a) (b: 'a): bool = a == b" },
+        { .name = "Seq.endo", .content = "let both (a: 'a) (b: 'a): bool = same a b" },
+    };
+    auto const library = checkLibrary(files);
+    REQUIRE(library.has_value());
+    auto const* const both = library->catalogue.findFunction("Seq.both");
+    REQUIRE(both != nullptr);
+    CHECK_THAT(toString(both->type), Equals("'a -> 'a -> bool with 'a: comparable"));
 }
 
 TEST_CASE("Library: programs keep to the limits")

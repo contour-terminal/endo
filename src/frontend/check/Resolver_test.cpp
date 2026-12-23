@@ -21,7 +21,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
-#include <frontend/check/TestInference.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestProgram.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -51,6 +51,7 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/import_script.endo",
     "errors/minus_without_spaces.endo",
     "errors/misplaced_open.endo",
+    "errors/opened_name_before_definition.endo",
     "errors/private_member.endo",
     "errors/removed_function.endo",
     "errors/repeated_parameter.endo",
@@ -107,6 +108,20 @@ constexpr auto Text = std::string_view { "let trim x = x\n"
         TestModule { .name = "P", .source = "type S =\n    | Port of i64\n" },
         TestModule { .name = "O", .source = "module Option =\n    let own = 1\n" },
         TestModule { .name = "Q", .source = "module Option =\n    let other = 1\n" },
+        TestModule { .name = "R",
+                     .source = "module Option =\n    let private map = 1\n    let private secret = 1\n" },
+        TestModule { .name = "S", .source = "module Option =\n    let map = 1\n" },
+        TestModule { .name = "V", .source = "let tryPort x = x\nlet length x = x\n" },
+        TestModule { .name = "W", .source = "let private tryPort x = x\n" },
+        TestModule { .name = "Both", .source = "type Port = i64 where self > 0\nlet tryPort x = x\n" },
+        TestModule { .name = "Tools", .source = "let t = 1\nmodule Make =\n    let m = 1\n" },
+        TestModule { .name = "Tools.Text.Deep", .source = "let d = 1" },
+        TestModule { .name = "G",
+                     .source = "module B =\n    let x = 1\n    let i = 1\n    type T =\n        | One\n"
+                               "    module C =\n        let c = 1\n" },
+        TestModule { .name = "G.B",
+                     .source = "let x = 1\nlet j = 1\ntype T =\n    | One\n"
+                               "module C =\n    let k = 1\n" },
     };
 }
 
@@ -190,8 +205,8 @@ TEST_CASE("Resolver: types, cases and modules", "[frontend][resolver]")
         { "import Text\nlet f (x: Text.Port) = Text.trim x.y",
           "2:5 top 0, 2:8 local 0, 2:11 type Text:Port, 2:24 import Text:trim, 2:34 local 0" },
         // An own name hides an opened one, and that hides a built-in one.
-        { "import Text\nopen Text\nlet a = trim\nlet trim = 1\nlet b = trim",
-          "3:5 top 0, 3:9 import Text:trim, 4:5 top 1, 5:5 top 2, 5:9 top 1" },
+        { "import Text\nopen Text\nlet trim = trim\nlet b = trim",
+          "3:5 top 0, 3:12 import Text:trim, 4:5 top 1, 4:9 top 0" },
     }));
     CAPTURE(sample.source);
     CHECK_THAT(targetsIn(sample.source, modules), Equals(std::string { sample.expected }));
@@ -502,6 +517,20 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "3:9 top 0, 6:9 top 1, 6:13 top 0" },
         { "import E\nlet Dot = 2\nmodule M =\n    open E\n    let x = Dot",
           "2:5 top 0, 5:9 top 1, 5:13 top 0" },
+        // The definition of a name is not above itself, so what is opened is found there.
+        { "import E\nopen E\nlet Dot = Dot", "3:5 top 0, 3:11 import E:Dot" },
+        { "import E\nopen E\nlet f () =\n    let Dot = Dot\n    Dot",
+          "3:5 top 0, 4:9 local 0, 4:15 import E:Dot, 5:5 local 0" },
+        // What the file defines above the place counts, whatever is further down.
+        { "let Dot = 1\nmodule M =\n    let a = Dot\n    let Dot = 2",
+          "1:5 top 0, 3:9 top 1, 3:13 top 0, 4:9 top 2" },
+        { "import V\nopen V\nlet f length =\n    let a = length\n    let length = 2\n    a",
+          "3:5 top 0, 3:7 local 0, 4:9 local 1, 4:13 local 0, 5:9 local 2, 6:5 local 1" },
+        // A built-in name is found above a definition of the same name.
+        { "let a = length\nlet length = 3", "1:5 top 0, 1:9 builtin length, 2:5 top 1" },
+        { "let f () =\n    let a = length\n    let length = 3\n    a",
+          "1:5 top 0, 2:9 local 0, 2:13 builtin length, 3:9 local 1, 4:5 local 0" },
+        { "let a = Option.map\nlet Option = 3", "1:5 top 0, 1:9 builtin Option.map, 2:5 top 1" },
         // 2 before 3.
         { "import A\nopen A\nlet x = Size.a", "3:5 top 0, 3:9 import A:Size.a" },
         // Names. 1: a value or case before a type, also if the type is one's own.
@@ -517,6 +546,18 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "4:15 type builtin:i64, 5:5 top 0, 5:9 case :S.Port" },
         { "import P\nopen P\ntype Port = { a: i64 }\nlet x = Port 1",
           "3:18 type builtin:i64, 4:5 top 0, 4:9 case P:S.Port" },
+        // `tryPort` belongs to the type `Port`, and is found like it.
+        { "import V\nopen V\ntype Port = i64 where self > 0\nlet x = tryPort 1",
+          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 try :Port" },
+        { "import W\nopen W\ntype Port = i64 where self > 0\nlet x = tryPort 1",
+          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 try :Port" },
+        { "import E\nopen E\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
+        { "import E\nopen E with (Port)\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
+        { "import E\nopen E\nlet tryPort = 1\nlet x = tryPort", "3:5 top 0, 4:5 top 1, 4:9 top 0" },
+        { "let tryPort x = x\nmodule M =\n    type Port = i64 where self > 0\n    let x = tryPort 1",
+          "1:5 top 0, 1:13 local 0, 1:17 local 0, 3:17 type builtin:i64, 3:27 condition self, 4:9 top 1, "
+          "4:13 try :M.Port" },
+        { "import Both\nlet x = Both.tryPort 1", "2:5 top 0, 2:9 import Both:tryPort" },
         // 2: a case or type of its kind.
         { "import A\nopen A\nlet Here = 1\nlet f x =\n    match x with\n    | Here -> 1",
           "3:5 top 0, 4:5 top 1, 4:7 local 0, 5:11 local 0, 6:7 case A:Path.Here" },
@@ -534,6 +575,8 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
         // A value does not count in the name of a type.
         { "import Geo\nopen Geo\nlet Shape = 1\nlet f x =\n    match x with\n    | Shape.Dot -> 1",
           "3:5 top 0, 4:5 top 1, 4:7 local 0, 5:11 local 0, 6:7 case Geo:Shape.Dot" },
+        { "import Geo\nopen Geo\nlet f x =\n    match x with\n    | Shape.Dot -> 1\nlet Shape = 1",
+          "3:5 top 0, 3:7 local 0, 4:11 local 0, 5:7 case Geo:Shape.Dot, 6:5 top 1" },
         // The exception: what the first place lacks can come from a built-in module.
         { "module Option =\n    let map f x = Option.map f x",
           "2:9 top 0, 2:13 local 0, 2:15 local 1, 2:19 builtin Option.map, 2:30 local 0, 2:32 local 1" },
@@ -541,11 +584,25 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "1:18 type builtin:i64, 2:5 top 0, 2:9 builtin Size.fromBytes" },
         { "import A\nopen A\nlet y = Size.fromBytes", "3:5 top 0, 3:9 builtin Size.fromBytes" },
         { "import O\nimport Q\nopen O\nopen Q\nlet x = Option.map", "5:5 top 0, 5:9 builtin Option.map" },
+        { "import R\nopen R\nlet x = Option.map", "3:5 top 0, 3:9 builtin Option.map" },
+        { "import R\nimport O\nopen R\nopen O\nlet x = Option.map", "5:5 top 0, 5:9 builtin Option.map" },
         // `import Tools.Text` defines no `Tools`.
         { "import E\nimport Tools.Text\nopen E\nlet x = Tools.helper\nlet y = Tools.Text.u",
           "4:5 top 0, 4:9 import E:Tools.helper, 5:5 top 1, 5:9 import Tools.Text:u" },
         { "import Tools.Text\nmodule Tools =\n    let own = 1\nlet x = Tools.own\nlet y = Tools.Text.u",
           "3:9 top 0, 4:5 top 1, 4:9 top 0, 5:5 top 2, 5:9 import Tools.Text:u" },
+        { "import Tools.Text\nmodule Tools =\n    module Text =\n        let own = 1\n    let x = "
+          "Text.own\nlet y = Tools.Text.own\nlet z = Tools.Text.u",
+          "4:13 top 0, 5:9 top 1, 5:13 top 0, 6:5 top 2, 6:9 top 0, 7:5 top 3, 7:9 import Tools.Text:u" },
+        { "import Tools.Text.Deep\nmodule Tools =\n    module Text =\n        let own = 1\nlet x = "
+          "Tools.Text.own\nlet y = Tools.Text.Deep.d",
+          "4:13 top 0, 5:5 top 1, 5:9 top 0, 6:5 top 2, 6:9 import Tools.Text.Deep:d" },
+        // An inline module and a file of the same name both count.
+        { "import G\nimport G.B\nlet x = G.B.i\nlet y = G.B.j",
+          "3:5 top 0, 3:9 import G:B.i, 4:5 top 1, 4:9 import G.B:j" },
+        { "import G.B\nimport G\nopen G.B\nlet x = i\nlet y = j",
+          "4:5 top 0, 4:9 import G:B.i, 5:5 top 1, 5:9 import G.B:j" },
+        { "import G\nimport G.B\nopen G\nlet x = B.x", "4:5 top 0, 4:9 import G:B.x" },
     }));
     CAPTURE(found.source);
     CHECK_THAT(targetsIn(found.source, modules), Equals(std::string { found.expected }));
@@ -567,6 +624,52 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
         { "import E\nimport C\nopen C\nmodule M =\n    open A\n    let x = Size.c\nimport A",
           "6:13 'Size' is in more than one opened module -> write A.Size or C.Size\n" },
         { "import Broken\nimport D\nopen Broken\nopen D\nlet x = In.gone", "" },
+        { "import V\nimport E\nopen V\nopen E\nlet x = tryPort 1",
+          "5:9 'tryPort' is in more than one opened module -> write V.tryPort or E.tryPort\n" },
+        { "import R\nimport S\nopen R\nopen S\nlet x = Option.map",
+          "5:9 'Option' is in more than one opened module -> write R.Option or S.Option\n" },
+        // An inline module and a file of the same name that both define it.
+        { "import G\nimport G.B\nlet x = G.B.x",
+          "3:9 'x' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        { "import G.B\nimport G\nlet x = G.B.x",
+          "3:9 'x' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        { "import G\nimport G.B\nlet f (x: G.B.T) = 1",
+          "3:11 'T' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        { "import G\nimport G.B\nlet x = G.B.T.One",
+          "3:9 'One' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        { "import G\nimport G.B\nopen G.B\nlet y = x",
+          "4:9 'x' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        { "import G.B\nmodule G =\n    module B =\n        let x = 1\nlet y = G.B.x",
+          "5:9 'x' is defined in this file and in G/B.endo -> rename one of them\n" },
+        { "import G\nimport G.B\nopen G.B.C\nlet y = c",
+          "3:6 'C' is defined in G.endo and in G/B.endo -> rename one of them\n" },
+        // The file E/Tools.endo cannot be loaded, so it could have the name.
+        { "import E\nimport E.Tools\nlet x = E.Tools.zz", "" },
+        { "import E\nimport E.Tools\nopen E.Tools with (zz)\nlet x = zz", "" },
+        // A misplaced 'open' is the only error, whichever of the two has the name.
+        { "import G\nimport G.B\nlet f () =\n    open G.B\n    i + j",
+          "4:5 'open' cannot be used here -> move it to the top level of the file\n" },
+        // What the file or the block defines further down hides what is opened.
+        { "import E\nopen E\nlet f () = Dot\nlet Dot = 3",
+          "3:12 'Dot' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nlet a = Config.port\nlet Config = { port = 2 }",
+          "3:9 'Config' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nlet a = Port 1\nlet Port = 3",
+          "3:9 'Port' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nlet a = tryPort 1\nlet tryPort = 3",
+          "3:9 'tryPort' is defined further down -> move its definition above this line\n" },
+        { "import V\nopen V\nlet a = length\nlet length = 3",
+          "3:9 'length' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nmodule M =\n    let a = Dot\nlet Dot = 3",
+          "4:13 'Dot' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nlet f () =\n    let a = Dot\n    let Dot = 3\n    a",
+          "4:13 'Dot' is defined further down -> move its definition above this line\n" },
+        { "import E\nopen E\nlet f () =\n    let a = fun () -> Config.port\n    let Config = 3\n    a",
+          "4:23 'Config' is defined further down -> move its definition above this line\n" },
+        { "import Geo\nopen Geo\nlet a = Shape\nlet Shape = 3",
+          "3:9 'Shape' is defined further down -> move its definition above this line\n" },
+        { "type Port = i64 where self > 0\nlet a = tryPort 1\nlet tryPort = 3",
+          "2:9 'tryPort' is defined further down -> move its definition above this line\n" },
         // What the first place lacks, hides or defines later never comes from an opened module,
         { "import E\nopen E\nmodule Config =\n    let host = 1\nlet x = Config.port",
           "5:9 the module 'Config' has no 'port'\n" },
@@ -597,8 +700,18 @@ TEST_CASE("Resolver: a name that its place does not have", "[frontend][resolver]
         // `import Tools.Text` defines no `Tools`.
         { "import Tools.Text\nlet x = Tools.zzz",
           "2:9 unknown module 'Tools' -> write import Tools first\n" },
+        { "import Tools\nimport Tools.Text\nopen Tools\nlet x = Text.u",
+          "4:9 unknown module 'Text' -> write import Text first\n" },
+        { "import Tools.Text\nimport Tools\nopen Tools\nlet x = Text.u",
+          "4:9 unknown module 'Text' -> write import Text first\n" },
+        { "import Tools.Text.Deep\nimport Tools\nopen Tools\nlet x = Text.Deep.d",
+          "4:9 unknown module 'Text.Deep' -> write import Text.Deep first\n" },
+        { "import Tools.Text\nmodule Tools =\n    let x = Text.u",
+          "3:13 unknown module 'Text' -> write import Text first\n" },
         { "import Tools.Text\nopen Tools", "2:6 unknown module 'Tools' -> write import Tools first\n" },
         { "import E\nopen E\nlet x = hidden", "3:9 'hidden' is private in the module 'E'\n" },
+        { "import W\nopen W\nlet x = tryPort 1", "3:9 'tryPort' is private in the module 'W'\n" },
+        { "import R\nopen R\nlet x = Option.secret", "3:9 'secret' is private in the module 'R.Option'\n" },
     }));
     CAPTURE(failed.source);
     CHECK_THAT(errorsIn(failed.source, modules), Equals(std::string { failed.expected }));

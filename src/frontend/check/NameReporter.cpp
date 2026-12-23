@@ -96,6 +96,17 @@ namespace
         return base.empty() ? base : std::format("{}.{}", base, field->name);
     }
 
+    /// @return The file that defines a name, for a message.
+    [[nodiscard]] std::string fileOf(NameEntry const& entry)
+    {
+        auto const end = entry.home.find(':');
+        if (end == std::string::npos)
+            return "this file";
+        auto path = entry.home.substr(0, end);
+        std::ranges::replace(path, '.', '/');
+        return path.append(EndoExtension);
+    }
+
     /// @return A name with a capital first letter.
     [[nodiscard]] std::string capitalized(std::string name)
     {
@@ -355,7 +366,7 @@ void NameReporter::reportMissing(SourceRange range,
             [&] {
                 auto closest = ClosestName { name };
                 if (takeSearch())
-                    considerNames(closest, *lookup.module, kinds, Audience::Public);
+                    considerNames(closest, *lookup.module, kinds, Audience::Public, PartPlace::Behind);
                 return didYouMean(closest.best());
             });
         return;
@@ -410,6 +421,17 @@ void NameReporter::report(SourceRange range,
             return;
         }
         case LookupResult::Ambiguous:
+            if (lookup.entry->path == lookup.other->path)
+            {
+                _errors.add(range,
+                            parts.front(),
+                            std::format("'{}' is defined in {} and in {}",
+                                        parts[lookup.used - 1],
+                                        fileOf(*lookup.entry),
+                                        fileOf(*lookup.other)),
+                            "rename one of them");
+                return;
+            }
             _errors.add(
                 range,
                 parts.front(),
