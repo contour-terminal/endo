@@ -8,6 +8,7 @@
 
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -49,6 +50,13 @@ class FakeControl final: public natives::ProcessControl
     std::vector<std::pair<int64_t, int64_t>> sent; ///< The processes and their signals.
 };
 
+/// Does not wait.
+class NoPauser final: public natives::Pauser
+{
+  public:
+    void pause(std::chrono::milliseconds /*duration*/) override {}
+};
+
 bool goOn()
 {
     return false;
@@ -63,11 +71,13 @@ struct Fixture
     endo::platform::testing::MockProcessManager manager;
     endo::platform::testing::MockProcessProvider provider;
     FakeControl control;
+    NoPauser pauser;
     natives::Processes processes { { .environment = environment,
                                      .files = files,
                                      .manager = manager,
                                      .provider = provider,
-                                     .control = control } };
+                                     .control = control,
+                                     .pauser = pauser } };
 
     Fixture()
     {
@@ -109,9 +119,9 @@ TEST_CASE("natives.Processes.exec.errors")
 
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
     CHECK(fixture.run("tool") == 3);
-    // Windows has this exit code.
+    // Windows has this exit code, which has no sign there.
     fixture.manager.onWait([](auto, auto) { return WaitResult { .exitCode = -1 }; });
-    CHECK(fixture.run("tool") == -1);
+    CHECK(fixture.run("tool") == 4'294'967'295);
     fixture.manager.onWait(
         [](auto, auto) { return WaitResult { .exitCode = 137, .signaled = true, .signal = 9 }; });
     CHECK(fixture.run("tool") == 137);
@@ -138,11 +148,13 @@ TEST_CASE("natives.Processes.exec.realProgram")
     auto const environment = natives::Environment { variables, files, {} };
     auto const provider = endo::platform::testing::MockProcessProvider {};
     auto control = FakeControl {};
+    auto pauser = NoPauser {};
     auto processes = natives::Processes { { .environment = environment,
                                             .files = files,
                                             .manager = endo::platform::PosixProcessManager::instance(),
                                             .provider = provider,
-                                            .control = control } };
+                                            .control = control,
+                                            .pauser = pauser } };
     auto const refused = processes.exec(script.string(), {}, goOn);
     REQUIRE(refused);
     REQUIRE_FALSE(*refused);
@@ -210,6 +222,16 @@ TEST_CASE("natives.Processes.exec.press_after_end")
     CHECK(events == "question wait question ");
     // The press is still there for whoever asks next.
     CHECK(stop());
+}
+
+TEST_CASE("natives.Processes.exec.late_press")
+{
+    // The program has ended by Ctrl-C before endo itself learns of the press.
+    auto fixture = Fixture {};
+    fixture.manager.onWait(
+        [](auto, auto) { return WaitResult { .exitCode = 130, .signaled = true, .signal = 2 }; });
+    auto questions = 0;
+    CHECK_FALSE(fixture.processes.exec("tool", {}, [&] { return ++questions == 4; }));
 }
 
 TEST_CASE("natives.Processes.list")

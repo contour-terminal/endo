@@ -40,6 +40,9 @@
 ;; its descriptor says, and of that only the content. There can be several of one type, so do not compare their
 ;; identity.
 ;;
+;; An opaque value, such as an open file, is a `$object_number`: an object with the number by which the host
+;; knows it.
+;;
 ;; A `ref` is a `$ref` with its content as an `eqref`. A `lazy` is a `$lazy`, which `force` reads.
 ;;
 ;; Functions. A function value is a `$function`: the number of its parameters, as many as its definition has, and
@@ -93,7 +96,8 @@
     (field $head eqref)
     (field $tail (mut (ref null $cell)))))
 
-  (type $strings (array (ref $string)))
+  ;; Written only while the host describes a type; see `define_descriptor`.
+  (type $strings (array (mut (ref $string))))
   (type $values (array eqref))
   (rec
     ;; What an object is.
@@ -108,6 +112,25 @@
     (type $object (sub (struct (field $descriptor (ref $descriptor)))))
     ;; Gives the fields of an object with this descriptor, numbers in their boxes.
     (type $unpack (func (param (ref $object)) (result (ref $values)))))
+
+  ;; The structs of the objects that the host makes, by what their fields hold: the same types as generated code
+  ;; has for them. ObjectLayout in ../Values.hpp numbers them in this order.
+  (type $object_empty (sub final $object (struct (field (ref $descriptor)))))
+  (type $object_value (sub final $object (struct (field (ref $descriptor)) (field eqref))))
+  (type $object_number (sub final $object (struct (field (ref $descriptor)) (field i64))))
+  (type $object_error (sub final $object (struct (field (ref $descriptor)) (field i64) (field eqref))))
+  (type $object_3_values (sub final $object (struct
+    (field (ref $descriptor)) (field eqref) (field eqref) (field eqref))))
+  (type $object_date_time (sub final $object (struct
+    (field (ref $descriptor))
+    (field i64) (field i64) (field i64) (field i64) (field i64) (field i64) (field i64))))
+  (type $object_8_values (sub final $object (struct
+    (field (ref $descriptor))
+    (field eqref) (field eqref) (field eqref) (field eqref)
+    (field eqref) (field eqref) (field eqref) (field eqref))))
+  (type $object_process (sub final $object (struct
+    (field (ref $descriptor))
+    (field i64) (field i64) (field eqref) (field f64) (field eqref) (field eqref))))
 
   ;; A mutable reference.
   (type $ref (struct
@@ -201,7 +224,7 @@
     (call $obey (call $poll (local.get $phase)) (local.get $phase)))
 
   ;; Does what the host answered in the phase $phase.
-  (func $obey (param $answer i32) (param $phase i32)
+  (func $obey (export "obey") (param $answer i32) (param $phase i32)
     ;; GoOn
     (if (i32.eqz (local.get $answer)) (then (return)))
     ;; Cancel, while Running
@@ -220,7 +243,7 @@
     (call $ask (call $phase)))
 
   ;; The phase the program is in: Cleanup or Running.
-  (func $phase (result i32)
+  (func $phase (export "phase") (result i32)
     (select (i32.const 2) (i32.const 0) (global.get $cleaning)))
 
   ;; Counts for the next question for Ctrl-C.
@@ -478,7 +501,7 @@
   (func $made (param $digits (ref array)) (param $negative i32) (param $answer i32) (result (ref $bigint))
     (call $obey (local.get $answer) (call $phase))
     (struct.new $bigint (local.get $negative) (ref.cast (ref $magnitude) (local.get $digits))))
-  (func (export "bigint_add") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
+  (func $bigint_add (export "bigint_add") (param $left (ref $bigint)) (param $right (ref $bigint)) (result (ref $bigint))
     (if (call $both_small (local.get $left) (local.get $right))
       (then
         (return
@@ -601,7 +624,7 @@
   ;; ---- Text
 
   ;; The value ().
-  (global (export "unit") (ref $unit) (struct.new $unit))
+  (global $the_unit (export "unit") (ref $unit) (struct.new $unit))
 
   ;; The digits of the unsigned number $value, after a `-` if $negative is 1.
   (func $digits (param $value i64) (param $negative i32) (result (ref $string))
@@ -1053,15 +1076,17 @@
       (br_if $next (i32.lt_u (local.get $index) (i32.const 9))))
     (local.get $text))
 
-  ;; A built-in record that is printed in a way of its own; null for every other object.
+  ;; An object that is printed in a way of its own; null for every other one.
   (func $special_text (param $object (ref $object)) (result (ref null $string))
+    (local $buffer (ref $buffer))
     (block $other
+      (block $opaque
       (block $markdown
         (block $file_mode
           (block $date_time
             (block $time_span
               (block $size
-                (br_table $other $other $other $size $time_span $date_time $file_mode $markdown $other
+                (br_table $other $other $other $size $time_span $date_time $file_mode $markdown $opaque $other
                   (struct.get $descriptor $kind
                     (struct.get $object $descriptor (local.get $object)))))
               (return (call $size_text (call $number_in (local.get $object) (i32.const 0)))))
@@ -1072,6 +1097,12 @@
       (return
         (ref.cast (ref $string)
           (array.get $values (call $fields_of (local.get $object)) (i32.const 0)))))
+      (local.set $buffer (call $new_buffer))
+      (call $append_byte (local.get $buffer) (i32.const 60)) ;; <
+      (call $append_text (local.get $buffer)
+        (struct.get $descriptor $type_name (struct.get $object $descriptor (local.get $object))))
+      (call $append_byte (local.get $buffer) (i32.const 62)) ;; >
+      (return (call $text_of (local.get $buffer))))
     (ref.null $string))
 
   ;; The text of a value without parts of its own, as inside another value; null for every other value.
@@ -1114,7 +1145,7 @@
             (i32.const 0)))))
     (if (ref.test (ref $function) (local.get $value)) (then (return (global.get $t_function))))
     (if (ref.test (ref $lazy) (local.get $value)) (then (return (global.get $t_lazy))))
-    ;; Here is the place for `<Name>` and `<seq>`.
+    ;; Here is the place for `<seq>`.
     (ref.null $string))
 
   ;; What is still to be printed, one after the other. This is the stack of $to_text: nothing here may
@@ -1281,7 +1312,10 @@
   ;; The built-in println: writes any value as text, and a line end, to standard output, in one go.
   (func (export "println") (param $value eqref)
     (call $write_line (i32.const 0) (local.get $value)))
-  ;; The same to a Stream.
+  ;; The built-in print: the same without the line end.
+  (func (export "print") (param $value eqref)
+    (call $write (i32.const 0) (call $to_text (local.get $value))))
+  ;; As println, to a Stream.
   (func $write_line (param $stream i32) (param $value eqref)
     (call $write (local.get $stream) (call $line_of (local.get $value))))
   ;; Any value as text, and a line end.
@@ -1373,6 +1407,91 @@
           (local.set $last (call $bigint_sub (local.get $last) (local.get $one)))
           (br $next))))
     (local.get $list))
+
+  ;; How many steps rangeStep makes after $first, which count for whole numbers of 64 bits, signed if $signed
+  ;; is 1. The second result is 1 if the list is empty.
+  (func (export "count_steps")
+    (param $first i64) (param $distance i64) (param $last i64) (param $signed i32) (result i64 i32)
+    (local $lower i64) (local $upper i64)
+    (local.set $lower (local.get $first))
+    (local.set $upper (local.get $last))
+    (if (i32.and (local.get $signed) (i64.lt_s (local.get $distance) (i64.const 0)))
+      (then
+        (local.set $lower (local.get $last))
+        (local.set $upper (local.get $first))
+        ;; The smallest number stays as it is, which is right as an unsigned one.
+        (local.set $distance (i64.sub (i64.const 0) (local.get $distance)))))
+    (if (i32.or
+          (i64.eqz (local.get $distance))
+          (if (result i32) (local.get $signed)
+            (then (i64.gt_s (local.get $lower) (local.get $upper)))
+            (else (i64.gt_u (local.get $lower) (local.get $upper)))))
+      (then (return (i64.const 0) (i32.const 1))))
+    (i64.div_u (i64.sub (local.get $upper) (local.get $lower)) (local.get $distance))
+    (i32.const 0))
+
+  ;; The sum of whole numbers of a fixed size, signed if $signed is 1, and 1 if it does not fit into 64 bits.
+  ;; It is computed in 128 bits, so only the whole sum counts.
+  (func (export "sum_integers") (param $list (ref null $cell)) (param $signed i32) (result i64 i32)
+    (local $low i64) (local $high i64) (local $value i64)
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (local.set $value (call $integer_in (struct.get $cell $head (local.get $list))))
+        (local.set $low (i64.add (local.get $low) (local.get $value)))
+        (local.set $high
+          (i64.add
+            (i64.add
+              (local.get $high)
+              (i64.extend_i32_u (i64.lt_u (local.get $low) (local.get $value))))
+            (select
+              (i64.shr_s (local.get $value) (i64.const 63)) (i64.const 0) (local.get $signed))))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (local.get $low)
+    (i64.ne
+      (local.get $high)
+      (select (i64.shr_s (local.get $low) (i64.const 63)) (i64.const 0) (local.get $signed))))
+  (func (export "sum_f32") (param $list (ref null $cell)) (result f32)
+    (local $sum f32)
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (local.set $sum
+          (f32.add
+            (local.get $sum)
+            (struct.get $box_f32 0 (ref.cast (ref $box_f32) (struct.get $cell $head (local.get $list))))))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (local.get $sum))
+  (func (export "sum_f64") (param $list (ref null $cell)) (result f64)
+    (local $sum f64)
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (local.set $sum
+          (f64.add
+            (local.get $sum)
+            (struct.get $box_f64 0 (ref.cast (ref $box_f64) (struct.get $cell $head (local.get $list))))))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (local.get $sum))
+  (func (export "sum_bigint") (param $list (ref null $cell)) (result (ref $bigint))
+    (local $sum (ref $bigint))
+    (local.set $sum (call $bigint_from_i64 (i64.const 0)))
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (local.set $sum
+          (call $bigint_add
+            (local.get $sum) (ref.cast (ref $bigint) (struct.get $cell $head (local.get $list)))))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (local.get $sum))
 
   ;; ---- Functions
 
@@ -1761,6 +1880,259 @@
       (struct.set $lazy $body (local.get $lazy) (ref.null $function)))
     (struct.get $lazy $value (local.get $lazy)))
 
+  ;; ---- Values from the host
+  ;;
+  ;; A host function cannot make boxes, cells and objects itself. So it writes down how to make them, as a text of
+  ;; instructions for a machine with a stack, and `decode` carries that out. ../Values.hpp writes it.
+
+  ;; The function that gives the fields of an object, by its layout.
+  (table $unpack_by_layout (ref null $unpack)
+    (elem (ref.func $unpack_empty) (ref.func $unpack_value) (ref.func $unpack_number) (ref.func $unpack_error) (ref.func $unpack_3_values) (ref.func $unpack_date_time) (ref.func $unpack_8_values) (ref.func $unpack_process)))
+  (func $unpack_empty (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 0))
+  (func $unpack_value (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 1
+      (struct.get $object_value 1 (ref.cast (ref $object_value) (local.get $object)))))
+  (func $unpack_number (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 1
+      (struct.new $box_i64 (struct.get $object_number 1 (ref.cast (ref $object_number) (local.get $object))))))
+  (func $unpack_error (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 2
+      (struct.new $box_i64 (struct.get $object_error 1 (ref.cast (ref $object_error) (local.get $object))))
+      (struct.get $object_error 2 (ref.cast (ref $object_error) (local.get $object)))))
+  (func $unpack_3_values (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 3
+      (struct.get $object_3_values 1 (ref.cast (ref $object_3_values) (local.get $object)))
+      (struct.get $object_3_values 2 (ref.cast (ref $object_3_values) (local.get $object)))
+      (struct.get $object_3_values 3 (ref.cast (ref $object_3_values) (local.get $object)))))
+  (func $unpack_date_time (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 7
+      (struct.new $box_i64 (struct.get $object_date_time 1 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 2 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 3 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 4 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 5 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 6 (ref.cast (ref $object_date_time) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_date_time 7 (ref.cast (ref $object_date_time) (local.get $object))))))
+  (func $unpack_8_values (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 8
+      (struct.get $object_8_values 1 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 2 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 3 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 4 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 5 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 6 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 7 (ref.cast (ref $object_8_values) (local.get $object)))
+      (struct.get $object_8_values 8 (ref.cast (ref $object_8_values) (local.get $object)))))
+  (func $unpack_process (type $unpack) (param $object (ref $object)) (result (ref $values))
+    (array.new_fixed $values 6
+      (struct.new $box_i64 (struct.get $object_process 1 (ref.cast (ref $object_process) (local.get $object))))
+      (struct.new $box_i64 (struct.get $object_process 2 (ref.cast (ref $object_process) (local.get $object))))
+      (struct.get $object_process 3 (ref.cast (ref $object_process) (local.get $object)))
+      (struct.new $box_f64 (struct.get $object_process 4 (ref.cast (ref $object_process) (local.get $object))))
+      (struct.get $object_process 5 (ref.cast (ref $object_process) (local.get $object)))
+      (struct.get $object_process 6 (ref.cast (ref $object_process) (local.get $object)))))
+
+  ;; The descriptors of the types that host functions make values of, by numbers that the host chooses.
+  (type $descriptors (array (mut (ref null $descriptor))))
+  (global $descriptors (ref $descriptors) (array.new_default $descriptors (i32.const 32)))
+
+  ;; The word of $text that starts at $start: up to a space or the end.
+  (func $word (param $text (ref $string)) (param $start i32) (result (ref $string))
+    (local $end i32) (local $word (ref $string))
+    (local.set $end (local.get $start))
+    (block $found
+      (loop $next
+        (br_if $found (i32.ge_u (local.get $end) (array.len (local.get $text))))
+        (br_if $found
+          (i32.eq (array.get_u $string (local.get $text) (local.get $end)) (i32.const 32)))
+        (local.set $end (i32.add (local.get $end) (i32.const 1)))
+        (br $next)))
+    (local.set $word (array.new_default $string (i32.sub (local.get $end) (local.get $start))))
+    (array.copy $string $string
+      (local.get $word) (i32.const 0)
+      (local.get $text) (local.get $start) (array.len (local.get $word)))
+    (local.get $word))
+
+  ;; Defines the descriptor $number. $names are the names of the type, of the case and of the fields, with a
+  ;; space between them; a name can be empty.
+  (func (export "define_descriptor")
+    (param $number i32) (param $layout i32) (param $kind i32) (param $case i32) (param $fields i32)
+    (param $names (ref array))
+    (local $text (ref $string)) (local $type_name (ref $string)) (local $case_name (ref $string))
+    (local $field_names (ref $strings)) (local $start i32) (local $index i32)
+    (local.set $text (ref.cast (ref $string) (local.get $names)))
+    (local.set $type_name (call $word (local.get $text) (i32.const 0)))
+    (local.set $start (i32.add (array.len (local.get $type_name)) (i32.const 1)))
+    (local.set $case_name (call $word (local.get $text) (local.get $start)))
+    (local.set $start (i32.add (local.get $start) (array.len (local.get $case_name))))
+    (local.set $field_names (array.new $strings (local.get $case_name) (local.get $fields)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $fields)))
+        (local.set $start (i32.add (local.get $start) (i32.const 1)))
+        (array.set $strings (local.get $field_names) (local.get $index)
+          (call $word (local.get $text) (local.get $start)))
+        (local.set $start
+          (i32.add
+            (local.get $start)
+            (array.len (array.get $strings (local.get $field_names) (local.get $index)))))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    (array.set $descriptors (global.get $descriptors) (local.get $number)
+      (struct.new $descriptor
+        (local.get $kind)
+        (local.get $type_name)
+        (local.get $case_name)
+        (local.get $case)
+        (local.get $field_names)
+        (ref.as_non_null (table.get $unpack_by_layout (local.get $layout))))))
+
+  ;; The number in the $size bytes of $code from $position on, the lowest byte first.
+  (func $read_number (param $code (ref $string)) (param $position i32) (param $size i32) (result i64)
+    (local $value i64)
+    (loop $next
+      (local.set $size (i32.sub (local.get $size) (i32.const 1)))
+      (local.set $value
+        (i64.or
+          (i64.shl (local.get $value) (i64.const 8))
+          (i64.extend_i32_u
+            (array.get_u $string (local.get $code) (i32.add (local.get $position) (local.get $size))))))
+      (br_if $next (local.get $size)))
+    (local.get $value))
+
+  ;; Element $index of the fields that begin at $base on $stack, as a number.
+  (func $number_at (param $stack (ref $arguments)) (param $base i32) (param $index i32) (result i64)
+    (struct.get $box_i64 0
+      (ref.cast (ref $box_i64)
+        (array.get $arguments (local.get $stack) (i32.add (local.get $base) (local.get $index))))))
+  (func $value_at (param $stack (ref $arguments)) (param $base i32) (param $index i32) (result eqref)
+    (array.get $arguments (local.get $stack) (i32.add (local.get $base) (local.get $index))))
+
+  ;; An object with the layout $layout and the fields that begin at $base on $stack.
+  (func $new_object
+    (param $layout i32) (param $descriptor (ref $descriptor)) (param $stack (ref $arguments)) (param $base i32)
+    (result (ref $object))
+    (block $process (block $8_values (block $date_time (block $3_values (block $error (block $number (block $value (block $empty
+      (br_table $empty $value $number $error $3_values $date_time $8_values $process (local.get $layout)))
+      (return (struct.new $object_empty (local.get $descriptor))))
+      (return (struct.new $object_value (local.get $descriptor)
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 0)))))
+      (return (struct.new $object_number (local.get $descriptor)
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 0)))))
+      (return (struct.new $object_error (local.get $descriptor)
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 0))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 1)))))
+      (return (struct.new $object_3_values (local.get $descriptor)
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 0))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 1))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 2)))))
+      (return (struct.new $object_date_time (local.get $descriptor)
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 0))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 1))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 2))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 3))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 4))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 5))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 6)))))
+      (return (struct.new $object_8_values (local.get $descriptor)
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 0))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 1))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 2))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 3))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 4))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 5))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 6))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 7)))))
+    (struct.new $object_process (local.get $descriptor)
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 0))
+        (call $number_at (local.get $stack) (local.get $base) (i32.const 1))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 2))
+        (struct.get $box_f64 0 (ref.cast (ref $box_f64) (call $value_at (local.get $stack) (local.get $base) (i32.const 3))))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 4))
+        (call $value_at (local.get $stack) (local.get $base) (i32.const 5))))
+
+  ;; Carries out $code and returns what is left on its stack. Counts for Ctrl-C with every instruction:
+  ;;
+  ;;   0  ()               3  an i64, 8 bytes     6  the empty list
+  ;;   1  true             4  an f64, 8 bytes     7  a cell of the two topmost values, the head above the tail
+  ;;   2  false            5  a string: its length in 4 bytes, and its bytes
+  ;;   8  an object: its layout, how many values it takes, and the number of its descriptor, a byte each
+  (func $decode_all (param $code (ref $string)) (result (ref $arguments))
+    (local $stack (ref $arguments)) (local $top i32) (local $position i32) (local $operation i32)
+    (local $text (ref $string)) (local $value eqref)
+    ;; Lists are built from their end, so the depth depends only on the type.
+    (local.set $stack (array.new_default $arguments (i32.const 64)))
+    (loop $next
+      (if (i32.eq (local.get $position) (array.len (local.get $code)))
+        (then (return (call $slice (local.get $stack) (i32.const 0) (local.get $top)))))
+      (call $count)
+      (local.set $operation (array.get_u $string (local.get $code) (local.get $position)))
+      (local.set $position (i32.add (local.get $position) (i32.const 1)))
+      (block $push
+        (block $object (block $cell (block $empty (block $string (block $f64 (block $i64 (block $bool (block $unit
+          (br_table $unit $bool $bool $i64 $f64 $string $empty $cell $object (local.get $operation)))
+          (local.set $value (global.get $the_unit))
+          (br $push))
+          (local.set $value (struct.new $box_bool (i32.eq (local.get $operation) (i32.const 1))))
+          (br $push))
+          (local.set $value
+            (struct.new $box_i64
+              (call $read_number (local.get $code) (local.get $position) (i32.const 8))))
+          (local.set $position (i32.add (local.get $position) (i32.const 8)))
+          (br $push))
+          (local.set $value
+            (struct.new $box_f64
+              (f64.reinterpret_i64
+                (call $read_number (local.get $code) (local.get $position) (i32.const 8)))))
+          (local.set $position (i32.add (local.get $position) (i32.const 8)))
+          (br $push))
+          (local.set $text
+            (call $new_string (call $read_number (local.get $code) (local.get $position) (i32.const 4))))
+          (local.set $position (i32.add (local.get $position) (i32.const 4)))
+          (array.copy $string $string
+            (local.get $text) (i32.const 0)
+            (local.get $code) (local.get $position) (array.len (local.get $text)))
+          (local.set $position (i32.add (local.get $position) (array.len (local.get $text))))
+          (local.set $value (local.get $text))
+          (br $push))
+          (local.set $value (ref.null $cell))
+          (br $push))
+          (local.set $top (i32.sub (local.get $top) (i32.const 2)))
+          (local.set $value
+            (struct.new $cell
+              (call $value_at (local.get $stack) (local.get $top) (i32.const 1))
+              (ref.cast (ref null $cell)
+                (call $value_at (local.get $stack) (local.get $top) (i32.const 0)))))
+          (br $push))
+        (local.set $top
+          (i32.sub
+            (local.get $top)
+            (array.get_u $string (local.get $code) (i32.add (local.get $position) (i32.const 1)))))
+        (local.set $value
+          (call $new_object
+            (array.get_u $string (local.get $code) (local.get $position))
+            (ref.as_non_null
+              (array.get $descriptors (global.get $descriptors)
+                (array.get_u $string (local.get $code) (i32.add (local.get $position) (i32.const 2)))))
+            (local.get $stack)
+            (local.get $top)))
+        (local.set $position (i32.add (local.get $position) (i32.const 3))))
+      (array.set $arguments (local.get $stack) (local.get $top) (local.get $value))
+      (local.set $top (i32.add (local.get $top) (i32.const 1)))
+      (br $next))
+    (unreachable))
+
+  ;; The value that $code describes.
+  (func (export "decode") (param $code (ref array)) (result eqref)
+    (array.get $arguments (call $decode_all (ref.cast (ref $string) (local.get $code))) (i32.const 0)))
+
+  ;; Calls $callee with the arguments that $code describes. For host functions that call back.
+  (func $call_described (export "call_described") (param $callee (ref struct)) (param $code (ref array)) (result eqref)
+    (return_call $apply_many
+      (ref.cast (ref $function) (local.get $callee))
+      (call $decode_all (ref.cast (ref $string) (local.get $code)))))
+
   ;; ---- For the host
 
   ;; Runs a program and catches every exception. Only for the outermost call: a host function that calls back
@@ -1779,7 +2151,7 @@
   ;; Requirement: a host function that calls back passes on the error it gets from callBack(), whatever else
   ;; it does. It must not go on as if nothing had happened: this module would still hold state of the program
   ;; that was stopped.
-  (func (export "enter") (param $program (ref $program)) (result i32 i32 i32)
+  (func $enter (export "enter") (param $program (ref $program)) (result i32 i32 i32)
     (local $first i32) (local $second i32)
     (local $ending i32)
     ;; What an earlier program left behind. During a cleanup this is not the outermost call, and the program
@@ -1819,6 +2191,29 @@
       (return (i32.const 3) (i32.const 0) (i32.const 0)))
     (i32.const 4) (i32.const 0) (i32.const 0))
 
+  ;; The same for a call of a function value that the host kept, once no program is running any more. The fourth
+  ;; result is what it returned, if it did.
+  (global $kept_callee (mut (ref null struct)) (ref.null struct))
+  (global $kept_code (mut (ref null array)) (ref.null array))
+  (global $kept_result (mut eqref) (ref.null eq))
+  (func $call_kept (type $program)
+    (global.set $kept_result
+      (call $call_described
+        (ref.as_non_null (global.get $kept_callee)) (ref.as_non_null (global.get $kept_code)))))
+  (elem declare func $call_kept)
+  (func (export "enter_kept") (param $callee (ref struct)) (param $code (ref array)) (result i32 i32 i32 eqref)
+    (local $result eqref)
+    (global.set $kept_callee (local.get $callee))
+    (global.set $kept_code (local.get $code))
+    (global.set $kept_result (ref.null eq))
+    (call $enter (ref.func $call_kept))
+    ;; Nothing is kept any longer than needed.
+    (local.set $result (global.get $kept_result))
+    (global.set $kept_callee (ref.null struct))
+    (global.set $kept_code (ref.null array))
+    (global.set $kept_result (ref.null eq))
+    (local.get $result))
+
   ;; Makes this module's state right again after a trap, which skips the code that does so otherwise. To be
   ;; called once no program is running any more.
   (func (export "recover")
@@ -1826,5 +2221,8 @@
     (global.set $cleaning (i32.const 0))
     (global.set $stop_later (i32.const 0))
     (global.set $cleanup_started (i32.const 0))
-    (global.set $last_words (ref.null $string)))
+    (global.set $last_words (ref.null $string))
+    (global.set $kept_callee (ref.null struct))
+    (global.set $kept_code (ref.null array))
+    (global.set $kept_result (ref.null eq)))
 )

@@ -24,6 +24,7 @@ if(ENDO_TESTING)
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp
+        LoweringLibrary.cpp
         LoweringNumbers.cpp
         LoweringPatterns.cpp
         LoweringStrings.cpp
@@ -48,10 +49,12 @@ if(ENDO_TESTING)
     add_executable(test-endo-codegen
         ../runtime/test_main.cpp
         Builder_test.cpp
+        Library_test.cpp
         Trees_test.cpp
     )
     target_link_libraries(test-endo-codegen endo-codegen endo-runtime core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-codegen PRIVATE
+        ENDO_NATIVES_FILE="${CMAKE_SOURCE_DIR}/src/runtime/library/Natives.endoi"
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TREES_OF_THE_FRONT_END="${CMAKE_SOURCE_DIR}/src/typedtree/testdata"
     )

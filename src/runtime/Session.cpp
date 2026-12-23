@@ -8,6 +8,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <new>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -21,9 +22,11 @@
 #include <isoline/api/TypedCall.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/Interrupts.hpp>
+#include <runtime/NativeFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/SharedRuntime.hpp>
+#include <runtime/natives/Library.hpp>
 
 namespace endo::runtime
 {
@@ -74,6 +77,30 @@ namespace
         std::string complaint; ///< Why a host function failed; empty if none did.
         /// See HostServices.
         std::function<std::string(int32_t module, int32_t mark)> describeFailure;
+        RuntimeCalls calls;                  ///< See HostServices.
+        KeptFunctions completers;            ///< See HostServices.
+        natives::Library* library = nullptr; ///< See HostServices.
+    };
+
+    /// Tells the library when a program has ended, however it does.
+    class ProgramRun
+    {
+      public:
+        explicit ProgramRun(natives::Library* library) noexcept: _library { library } {}
+
+        ProgramRun(ProgramRun const&) = delete;
+        ProgramRun(ProgramRun&&) = delete;
+        ProgramRun& operator=(ProgramRun const&) = delete;
+        ProgramRun& operator=(ProgramRun&&) = delete;
+
+        ~ProgramRun()
+        {
+            if (_library != nullptr)
+                _library->programEnded();
+        }
+
+      private:
+        natives::Library* _library;
     };
 
     /// What a session keeps of a module, for failure messages. There is one for each command ever typed at a
@@ -180,6 +207,7 @@ struct Session::State
     std::optional<api::Instance> runtime; ///< The runtime module; missing only while a session is created.
     std::optional<Enter> enter;           ///< Its `enter`; the same.
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
+    std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
 
     std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                       ///< By module number.
@@ -201,6 +229,20 @@ struct Session::State
 
     /// Links and runs @p module.
     [[nodiscard]] std::expected<Ending, std::string> run(codegen::CompiledModule module);
+
+    /// See Session::callKept().
+    [[nodiscard]] std::expected<Ending, std::string> callKept(
+        api::Ref const& function,
+        std::string const& arguments,
+        std::function<void(ValueReader const&, api::Value const&)> const& read);
+
+    /// Prepares for a program: nothing of the one before counts any more.
+    [[nodiscard]] std::expected<void, std::string> prepare();
+
+    /// Finds the functions of the runtime module that the host calls, and describes the types of
+    /// objectForms() to it.
+    /// @return Nothing, or what the runtime module lacks.
+    [[nodiscard]] std::expected<void, std::string> connectRuntime();
 
     /// Turns the results of `enter` into an ending.
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
@@ -242,13 +284,18 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
-        .hostSide = std::make_unique<HostSide>(
-            HostSide { .interrupts = Interrupts { host }, .complaint = {}, .describeFailure = {} }),
+        .hostSide = std::make_unique<HostSide>(HostSide { .interrupts = Interrupts { host },
+                                                          .complaint = {},
+                                                          .describeFailure = {},
+                                                          .calls = {},
+                                                          .completers = {},
+                                                          .library = options.library }),
         .store = *std::move(store),
         .hostFunctions = {},
         .runtime = std::nullopt,
         .enter = std::nullopt,
         .recover = std::nullopt,
+        .enterKept = std::nullopt,
     });
 
     // The state does not move, and outlives its store and with it the host functions.
@@ -269,8 +316,18 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .interrupts = state->hostSide->interrupts,
         .complaint = state->hostSide->complaint,
         .describeFailure = state->hostSide->describeFailure,
+        .calls = state->hostSide->calls,
+        .completers = state->hostSide->completers,
+        .library = options.library,
     };
     auto functions = endo::runtime::hostFunctions();
+    auto const addNatives = [&](std::vector<NativeFunction> natives) {
+        for (auto& native: natives)
+            functions.push_back(std::move(native.function));
+    };
+    addNatives(pureFunctions());
+    if (options.library != nullptr)
+        addNatives(systemFunctions());
     functions.insert(functions.end(), options.moreHostFunctions.begin(), options.moreHostFunctions.end());
     for (auto const& function: functions)
     {
@@ -297,7 +354,53 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     state->runtime = *std::move(instance);
     state->enter = *enter;
     state->recover = *recover;
+    if (auto const connected = state->connectRuntime(); !connected)
+        return std::unexpected { connected.error() };
     return state;
+}
+
+std::expected<void, std::string> Session::State::connectRuntime()
+{
+    auto const lacks = [](std::string_view name) {
+        return std::unexpected { std::format("the runtime module lacks '{}'", name) };
+    };
+    auto& calls = hostSide->calls;
+    for (auto const& [name, address]: {
+             std::pair { std::string_view { "call_described" }, &calls.callDescribed },
+             std::pair { std::string_view { "obey" }, &calls.obey },
+             std::pair { std::string_view { "phase" }, &calls.phase },
+         })
+    {
+        auto const function = runtime->function(name);
+        if (!function)
+            return lacks(name);
+        *address = function->address();
+    }
+    enterKept = runtime->function("enter_kept");
+    if (!enterKept)
+        return lacks("enter_kept");
+
+    auto const define = runtime->function("define_descriptor");
+    if (!define)
+        return lacks("define_descriptor");
+    auto const scope = api::RootScope { *store };
+    for (auto const& form: objectForms())
+    {
+        auto const number = [](uint8_t value) {
+            return api::Value { api::I32 { value } };
+        };
+        auto const arguments = std::array {
+            number(std::to_underlying(form.id)),
+            number(std::to_underlying(form.layout)),
+            number(std::to_underlying(form.kind)),
+            number(form.caseNumber),
+            number(form.fields),
+            api::Value { makeBytes(*store, form.names) },
+        };
+        if (!store->call(*define, arguments, {}))
+            return std::unexpected { std::format("the runtime module refuses the type '{}'", form.names) };
+    }
+    return {};
 }
 
 std::optional<api::Extern> Session::State::resolve(api::ImportDescription const& import, std::size_t number)
@@ -368,11 +471,9 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (!imports)
         return std::unexpected { imports.error() };
 
-    // Faulty code can have left a cleanup open, although its program ended without a trap.
-    if (auto const ready = resetRuntime(); !ready)
+    if (auto const ready = prepare(); !ready)
         return std::unexpected { ready.error() };
-    hostSide->interrupts.startProgram();
-    hostSide->complaint.clear();
+    auto const programRun = ProgramRun { hostSide->library };
     // Recorded first: a module that traps while it is linked keeps its number, since functions of it can
     // already be in use elsewhere.
     module.marks.shrink_to_fit();
@@ -398,6 +499,60 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
     if (!module.name.empty() && ending && std::holds_alternative<Completed>(*ending))
         named.emplace(std::move(module.name), *instance);
     return ending;
+}
+
+std::expected<void, std::string> Session::State::prepare()
+{
+    // Faulty code can have left a cleanup open, although its program ended without a trap.
+    return resetRuntime().transform([this] {
+        hostSide->interrupts.startProgram();
+        hostSide->complaint.clear();
+    });
+}
+
+std::expected<Ending, std::string> Session::State::callKept(
+    api::Ref const& function,
+    std::string const& arguments,
+    std::function<void(ValueReader const&, api::Value const&)> const& read)
+{
+    if (isRunning)
+        return std::unexpected { std::string { "another program is still running" } };
+    auto const running = Setting { isRunning };
+    if (auto const ready = prepare(); !ready)
+        return std::unexpected { ready.error() };
+    auto const programRun = ProgramRun { hostSide->library };
+
+    auto const scope = api::RootScope { *store };
+    try
+    {
+        auto results = std::array {
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::Ref {} },
+        };
+        auto const called =
+            store->call(*enterKept,
+                        std::array { api::Value { function }, api::Value { makeBytes(*store, arguments) } },
+                        results);
+        if (!called)
+            return recoverFrom(called.error());
+        auto const number = [&](std::size_t index) {
+            return static_cast<int32_t>(std::get<api::I32>(results.at(index)).bits);
+        };
+        auto ending = endingOf({ number(0), number(1), number(2) });
+        if (ending && std::holds_alternative<Completed>(*ending))
+            read(ValueReader { *store }, results[3]);
+        return ending;
+    }
+    catch (std::bad_alloc const&)
+    {
+        return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
+    }
+    catch (ValueMisuse const& misuse)
+    {
+        return std::unexpected { std::string { misuse.what() } };
+    }
 }
 
 std::expected<Ending, std::string> Session::State::endingOf(
@@ -482,6 +637,21 @@ std::expected<Ending, std::string> Session::run(codegen::CompiledModule module)
     return _state->run(std::move(module)).transform_error([&](std::string const& error) {
         return std::format("{}: {}", file, error);
     });
+}
+
+api::OwnedRoot const* Session::completer(std::string_view command) const
+{
+    auto const& completers = _state->hostSide->completers;
+    auto const found = completers.find(command);
+    return found != completers.end() ? &found->second : nullptr;
+}
+
+std::expected<Ending, std::string> Session::callKept(
+    api::OwnedRoot const& function,
+    std::string const& arguments,
+    std::function<void(ValueReader const&, api::Value const&)> const& read)
+{
+    return _state->callKept(function.ref(), arguments, read);
 }
 
 EngineKind Session::engine() const noexcept

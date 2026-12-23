@@ -40,6 +40,10 @@ class Host
     /// @param text The text, with its line ends.
     virtual void write(Stream stream, std::string_view text) noexcept = 0;
 
+    /// Hands on what write() may have held back. Called before something else writes to the same place, as a
+    /// program does that was started. A host that holds nothing back need not do anything.
+    virtual void flush() noexcept {}
+
     /// Says whether Ctrl-C was pressed since the last call, however often. What that leads to is decided by
     /// Interrupts.
     ///

@@ -372,7 +372,7 @@ class Lowering
     /// Finds the mark of a node that has to be checked.
     /// @param expr The node, which has to have such a mark.
     /// @param kind The kind of the mark.
-    /// @return The mark; nothing if it is proven.
+    /// @return The mark; nothing if it is proven. For a redirected check, which has none, any number.
     [[nodiscard]] std::optional<typedtree::MarkId> openMark(typedtree::Expr const& expr,
                                                             typedtree::MarkKind kind) const;
 
@@ -383,11 +383,34 @@ class Lowering
     template <PlainBody Condition>
     void failIf(typedtree::Expr const& expr, typedtree::MarkKind kind, Condition const& pushCondition)
     {
+        if (isRedirected(kind))
+        {
+            pushCondition();
+            _code.ifThen(_redirection->instead);
+            return;
+        }
         if (auto const mark = openMark(expr, kind))
         {
             pushCondition();
             _code.ifThen([&] { fail(*mark); });
         }
+    }
+
+    /// Writes code in which some checks do not end the program if they fail. That is for built-ins such as
+    /// `checkedAdd`, which have no marks for them.
+    /// @param kinds The kinds of these checks; must outlive the call.
+    /// @param instead Writes what happens instead. Control must not get behind it.
+    /// @param body Writes the code.
+    /// @return What @p body returned.
+    [[nodiscard]] Lowered redirectChecks(std::span<typedtree::MarkKind const> kinds,
+                                         std::function<void()> instead,
+                                         std::function<Lowered()> const& body);
+
+    /// @param kind The kind of a check.
+    /// @return Whether redirectChecks() decides what happens if it fails.
+    [[nodiscard]] bool isRedirected(typedtree::MarkKind kind) const
+    {
+        return _redirection && std::ranges::contains(_redirection->kinds, kind);
     }
 
     /// Ends the program because of a failed check.
@@ -404,6 +427,15 @@ class Lowering
     std::map<typedtree::LocalId, LocalStorage> _locals;
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
+
+    /// See redirectChecks().
+    struct Redirection
+    {
+        std::span<typedtree::MarkKind const> kinds;
+        std::function<void()> instead;
+    };
+
+    std::optional<Redirection> _redirection; ///< The one for the code being written.
 };
 
 /// Writes the code of one kind of node.
@@ -483,6 +515,8 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> patternRules() noexcept;
 /// @return The rules for lists, tuples, records and unions.
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
+/// @return The rules for other built-ins that depend on number types.
+[[nodiscard]] std::span<BuiltinRule const> libraryBuiltins() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
 /// Pushes the object of a literal. It is made when it is first evaluated and then kept: it never changes, so

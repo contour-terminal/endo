@@ -257,39 +257,6 @@ namespace
         code.emit(number.info().arithmetic.at(std::to_underlying(op)).value());
     }
 
-    /// `pow` of integers, computed in 64 bits by the runtime module.
-    void emitPower(Lowering& lowering, Expr const& expr, Number const& number)
-    {
-        auto& code = lowering.code();
-        auto const operands = Operands { code, number.info().value };
-        // An unsigned exponent has the mark too, but cannot fail.
-        if (number.isSigned())
-            lowering.failIf(expr, MarkKind::NegativeExponent, [&] {
-                code.emit(LocalGet, operands.right);
-                pushInteger(code, number, 0);
-                emitComparison(code, number, CompareOp::Lt);
-            });
-        auto const wide = number.machine == Machine::U64 ? Machine::U64 : Machine::I64;
-        code.emit(LocalGet, operands.left);
-        emitConversion(code, number.machine, wide);
-        code.emit(LocalGet, operands.right);
-        emitConversion(code, number.machine, wide);
-        lowering.call(lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
-        emitWideResult(lowering, expr, MarkKind::Overflow, wide, number);
-    }
-
-    void emitArithmetic(Lowering& lowering, Expr const& expr, Number const& number, ArithOp op)
-    {
-        if (number.isFloat())
-            emitFloatArithmetic(lowering, number, op);
-        else if (op == ArithOp::Pow)
-            emitPower(lowering, expr, number);
-        else if (op == ArithOp::Div || op == ArithOp::Mod)
-            emitDivision(lowering, expr, number, op);
-        else
-            emitSum(lowering, expr, number, op);
-    }
-
     Lowered lowerArith(Lowering& lowering, Expr const& expr, ArithExpr const& arith)
     {
         if (isBigint(lowering, expr.type))
@@ -435,25 +402,6 @@ namespace
         }
     }
 
-    void emitConvert(Lowering& lowering, Expr const& expr, Number const& from, Number const& to)
-    {
-        auto& code = lowering.code();
-        // Only a conversion that can fail has a mark.
-        if (!expr.marks.empty() && lowering.openMark(expr, MarkKind::Narrowing))
-        {
-            auto const value = code.temporary(from.info().value);
-            code.emit(LocalSet, value);
-            lowering.failIf(expr, MarkKind::Narrowing, [&] {
-                if (from.isFloat())
-                    emitFloatDoesNotFit(code, from, value, to);
-                else
-                    emitIntegerDoesNotFit(code, from, value, to);
-            });
-            code.emit(LocalGet, value);
-        }
-        emitConversion(code, from.machine, to.machine);
-    }
-
     Lowered lowerConvert(Lowering& lowering, Expr const& expr, ConvertExpr const& /*kind*/)
     {
         auto const source = lowering.expr(expr.children.front()).type;
@@ -471,20 +419,6 @@ namespace
     }
 
     // ---- Built-ins
-
-    /// Drops the bits of the `i32` or `i64` on the stack that the integer type @p number does not have.
-    void emitTruncation(FunctionBuilder& code, Number const& number)
-    {
-        if (number.bits >= 32)
-            return;
-        if (number.isSigned())
-        {
-            code.emit(number.bits == 8 ? I32Extend8S : I32Extend16S);
-            return;
-        }
-        pushInteger(code, number, static_cast<int64_t>(number.most));
-        code.emit(I32And);
-    }
 
     /// Lowers a shift. Children: the integer, and the amount, an `i64`.
     template <std::optional<Opcode> MachineInfo::* Shift>
@@ -521,6 +455,71 @@ namespace
         rule<NotExpr, lowerNot>(),         rule<ConvertExpr, lowerConvert>(),
     };
 } // namespace
+
+Machine emitWidePower(Lowering& lowering, Expr const& expr, Number const& number)
+{
+    auto& code = lowering.code();
+    auto const operands = Operands { code, number.info().value };
+    // An unsigned exponent has the mark too, but cannot fail.
+    if (number.isSigned())
+        lowering.failIf(expr, MarkKind::NegativeExponent, [&] {
+            code.emit(LocalGet, operands.right);
+            pushInteger(code, number, 0);
+            emitComparison(code, number, CompareOp::Lt);
+        });
+    auto const wide = number.machine == Machine::U64 ? Machine::U64 : Machine::I64;
+    code.emit(LocalGet, operands.left);
+    emitConversion(code, number.machine, wide);
+    code.emit(LocalGet, operands.right);
+    emitConversion(code, number.machine, wide);
+    lowering.call(lowering.module().runtimeFunction(wide == Machine::U64 ? "pow_u64" : "pow_i64"));
+    return wide;
+}
+
+void emitArithmetic(Lowering& lowering, Expr const& expr, Number const& number, ArithOp op)
+{
+    if (number.isFloat())
+        emitFloatArithmetic(lowering, number, op);
+    else if (op == ArithOp::Pow)
+        emitWideResult(lowering, expr, MarkKind::Overflow, emitWidePower(lowering, expr, number), number);
+    else if (op == ArithOp::Div || op == ArithOp::Mod)
+        emitDivision(lowering, expr, number, op);
+    else
+        emitSum(lowering, expr, number, op);
+}
+
+void emitConvert(Lowering& lowering, Expr const& expr, Number const& from, Number const& to)
+{
+    auto& code = lowering.code();
+    // Only a conversion that can fail has a mark.
+    if ((lowering.isRedirected(MarkKind::Narrowing) || !expr.marks.empty())
+        && lowering.openMark(expr, MarkKind::Narrowing))
+    {
+        auto const value = code.temporary(from.info().value);
+        code.emit(LocalSet, value);
+        lowering.failIf(expr, MarkKind::Narrowing, [&] {
+            if (from.isFloat())
+                emitFloatDoesNotFit(code, from, value, to);
+            else
+                emitIntegerDoesNotFit(code, from, value, to);
+        });
+        code.emit(LocalGet, value);
+    }
+    emitConversion(code, from.machine, to.machine);
+}
+
+void emitTruncation(FunctionBuilder& code, Number const& number)
+{
+    if (number.bits >= 32)
+        return;
+    if (number.isSigned())
+    {
+        code.emit(number.bits == 8 ? I32Extend8S : I32Extend16S);
+        return;
+    }
+    pushInteger(code, number, static_cast<int64_t>(number.most));
+    code.emit(I32And);
+}
 
 void emitConversion(FunctionBuilder& code, Machine from, Machine to)
 {

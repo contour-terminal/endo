@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,12 +19,29 @@
 namespace endo::runtime
 {
 
+namespace natives
+{
+    class Library;
+} // namespace natives
+
 /// `(ref array)`, which every array type fits: the type of a host function cannot name one of a module.
 inline constexpr auto AnyArray = isoline::api::ValueType {
     .kind = isoline::api::ValueKind::Ref,
     .nullable = isoline::binary::Nullable::No,
     .heap = { .kind = isoline::binary::AbstractHeapType::Array },
 };
+
+/// The functions of the runtime module that host functions call. Known once it is instantiated, before any
+/// program runs.
+struct RuntimeCalls
+{
+    isoline::api::FuncAddr callDescribed = 0; ///< `call_described`.
+    isoline::api::FuncAddr obey = 0;          ///< `obey`.
+    isoline::api::FuncAddr phase = 0;         ///< `phase`.
+};
+
+/// Function values by a name, kept alive after the program that made them.
+using KeptFunctions = std::map<std::string, isoline::api::OwnedRoot, std::less<>>;
 
 /// What the host functions of a session work with. All of it outlives them.
 struct HostServices
@@ -34,6 +52,9 @@ struct HostServices
     std::string& complaint;     ///< Why a host function failed; see hostFailure().
     /// Describes a failed check by the number of its module and of its mark there: place and kind.
     std::function<std::string(int32_t module, int32_t mark)> const& describeFailure;
+    RuntimeCalls const& calls; ///< The functions to call back.
+    KeptFunctions& completers; ///< The functions that complete arguments, by command.
+    natives::Library* library; ///< The system; null if the session has none.
 };
 
 /// A function that programs import from the module `host`.

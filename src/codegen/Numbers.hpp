@@ -116,6 +116,37 @@ void pushInteger(FunctionBuilder& code, Number const& number, int64_t value);
 /// @param op How to compare them.
 void emitComparison(FunctionBuilder& code, Number const& number, typedtree::CompareOp op);
 
+/// Computes with the two numbers on the stack.
+/// @param lowering The function under construction.
+/// @param expr The node, which has the marks of the operation unless their checks are redirected.
+/// @param number The type of both operands and the result.
+/// @param op The operation.
+void emitArithmetic(Lowering& lowering,
+                    typedtree::Expr const& expr,
+                    Number const& number,
+                    typedtree::ArithOp op);
+
+/// Raises the integer below the top of the stack to the power of the one on top, in 64 bits.
+///
+/// Leaves what emitWideResult() takes. The lower bits are right also if the result does not fit.
+/// @param lowering The function under construction.
+/// @param expr The node, which has the mark NegativeExponent unless its check is redirected.
+/// @param number The type of both.
+/// @return I64 or U64: how the result is to be read.
+[[nodiscard]] Machine emitWidePower(Lowering& lowering, typedtree::Expr const& expr, Number const& number);
+
+/// Converts the number on the stack to another type.
+/// @param lowering The function under construction.
+/// @param expr The node, which has the mark Narrowing if the conversion can fail, or its check is redirected.
+/// @param from The type of the number.
+/// @param to The type it is to have.
+void emitConvert(Lowering& lowering, typedtree::Expr const& expr, Number const& from, Number const& to);
+
+/// Drops the bits of the integer on the stack that its type does not have.
+/// @param code The function under construction.
+/// @param number The type.
+void emitTruncation(FunctionBuilder& code, Number const& number);
+
 /// Converts the value on the stack, which has to fit.
 /// @param code The function under construction.
 /// @param from What computes its type.

@@ -32,7 +32,8 @@ namespace
                                              cleanupRules, controlRules, functionRules };
 
     /// The rules of all groups of built-ins.
-    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins, stringBuiltins, dataBuiltins };
+    constexpr auto BuiltinRuleGroups =
+        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 
@@ -429,11 +430,23 @@ LoopTargets const& Lowering::innermostLoop() const
 std::optional<typedtree::MarkId> Lowering::openMark(typedtree::Expr const& expr,
                                                     typedtree::MarkKind kind) const
 {
+    if (isRedirected(kind))
+        return typedtree::MarkId {};
     auto const mark = std::ranges::find(
         expr.marks, kind, [&](typedtree::MarkId id) { return _module.tree().mark(id).kind; });
     if (mark == expr.marks.end())
         throw BuilderMisuse { std::format("a node lacks its mark {}", typedtree::toString(kind)) };
     return _module.isProven(*mark) ? std::nullopt : std::optional { *mark };
+}
+
+Lowered Lowering::redirectChecks(std::span<typedtree::MarkKind const> kinds,
+                                 std::function<void()> instead,
+                                 std::function<Lowered()> const& body)
+{
+    _redirection = Redirection { .kinds = kinds, .instead = std::move(instead) };
+    auto lowered = body();
+    _redirection.reset();
+    return lowered;
 }
 
 void Lowering::fail(typedtree::MarkId mark)

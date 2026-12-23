@@ -128,6 +128,11 @@ void Files::close(Handle handle)
     _open.erase(handle);
 }
 
+void Files::closeAll()
+{
+    _open.clear();
+}
+
 std::expected<std::optional<std::string>, std::string> Files::readLine(Handle handle)
 {
     auto const found = _open.find(handle);

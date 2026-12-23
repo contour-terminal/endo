@@ -61,6 +61,7 @@ enum class ObjectKind : uint8_t
     DateTime = 5, ///< A DateTime.
     FileMode = 6, ///< A FileMode.
     Markdown = 7, ///< A Markdown.
+    Opaque = 8,   ///< A value without visible parts, such as an open file: its number in a table of the host.
 };
 
 } // namespace endo::runtime
