@@ -122,8 +122,12 @@ add_library(endo-frontend STATIC
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/PromptOperand.hpp
+    syntax/PromptOperand.cpp
     syntax/PromptStart.hpp
     syntax/PromptStart.cpp
+    syntax/PromptStartHints.hpp
+    syntax/PromptStartHints.cpp
     syntax/PromptText.hpp
     syntax/PromptText.cpp
     syntax/ShellText.hpp

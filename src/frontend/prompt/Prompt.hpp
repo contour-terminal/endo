@@ -82,6 +82,7 @@ class PromptFrontEnd
     ~PromptFrontEnd();
 
     /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing.
+    /// @param source The text without its last line break; several lines have breaks only between them.
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
 
@@ -109,9 +110,13 @@ class PromptFrontEnd
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
         std::filesystem::path const& path) const;
 
-    /// Has to be called after each part that next() gave out, before the next call of anything else.
-    /// @param counted The numbers of the exported bindings that count; nothing if the tree could not be run
-    ///                at all. Then its modules are given out again.
+    /// Has to be called after each part that next() gave out, before the next call of a function that changes
+    /// something. The const functions sourceOf(), scope() and look() can be called in between; sourceOf()
+    /// then knows the tree that just ran, also if it defined nothing.
+    /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but
+    /// nothing
+    ///                counts, as with a config that failed half way; its modules stay and are not given out
+    ///                again. Nothing: the tree could not be run at all; then its modules are given out again.
     /// @return What the engine can drop.
     [[nodiscard]] std::vector<ReleasedDefinition> finished(
         std::string_view session,
@@ -131,7 +136,9 @@ class PromptFrontEnd
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
 
-    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten.
+    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten,
+    /// which
+    ///         happens in finished() or later.
     [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
 
   private:

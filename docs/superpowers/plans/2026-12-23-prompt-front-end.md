@@ -72,15 +72,15 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` **(call: `open` is a program on macOS)** |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
-| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and names in scope, with operators between them. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
-| 9 | a string | a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all`. So is a string with a `/` in front of a redirect: `"/opt/my app/run" > a.log`. A word with `$` is a value only if `\|>`, `==`, `!=` or `?\|` follows: `$HOME \|> println`; `$EDITOR a.txt` is a command |
-| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with names of values in scope, or one and a number: an error that shows `a / b` and `./a/b` **(call)** |
+| 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and values in scope, with operators between them, if it stands alone or an expression goes on behind it. With anything else behind it, as in `gcc-13 a.c` with a value `gcc`, it is an error that shows `& gcc-13 a.c` and `gcc - 13`. With a `/` in the word, only numbers make a value. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
+| 9 | a string | an error if it stands alone and has a `/` or is only one variable, as `"/opt/my app/run"` or `"$SHELL"`: it shows `& "…"` for the program and `println "…"` for the text. The same if `*`, `..` or `-` alone or `> out.txt` follows. Otherwise a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all`. So is a string with a `/`, or of one variable, in front of a redirect: `"/opt/my app/run" > a.log`. A word with `$` is a value only if `\|>`, `==`, `!=` or `?\|` follows: `$HOME \|> println`; `$EDITOR a.txt` is a command |
+| 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with values of the user, or one and a number, as `x/2` and `2/x`: an error that shows `a / b` and `./a/b` **(call)** |
 | 11 | a name of the user that is in scope | see below |
 | 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there **(call: as today)** |
 | 12a | `ls` alone or with one folder, or `ps` alone, without a redirect, `\|` or `&` behind it | the value of the function: `ls` is `ls "."`, `ls src` is `ls "src"`, `ps` is `ps ()`. It is shown as a table, with hidden files, and an `Error` is a failed part. In front of `&&` and `\|\|` it counts as a command: it is shown, and its failure decides |
 | 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
 | 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
-| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program **(call: today's documents use it everywhere)** |
+| 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program, and with a `/` or only one variable in the string, as `env "/bin/zsh"`, it is an error that shows both. `exec` is the function only if a list follows the string; otherwise it is the error of row 16 that names `cmd; exit` **(call: today's documents use it everywhere)** |
 | 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` **(call: `sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter)**. If there is a function of this name, and the first argument is a list such as `[1; 2]` or the name of a list of the user, an error shows `(sort xs)`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …` |
 | 16 | a name from the second table in D5 | an error with the replacement |
@@ -94,7 +94,7 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | a function `unit -> T` | nothing, or `\|>` | a call with `()` |
 | a function with `...rest` | words | a call; the words are read as those of a command, see D3 |
 | another function | anything | a call, as in files |
-| a value | nothing, `.`, `[` without a blank, `?`, `,`, `\|>`, or an operator with blanks on both sides or on none | an expression |
+| a value | nothing, `.`, `[` without a blank, `?`, `,`, `\|>`, or an operator with blanks on both sides or on none | an expression. Not if `*`, `..` or `-` is the last word, or a word that is not in scope follows `>` or `<`, as in `code ..` and `x > out.txt`: then as in the next row |
 | a value | anything else, such as `-f x` or a word | an error that shows `& name …` for the program |
 | a value or function | `\|` | an error; for the text of a value it shows `cmd <<< (name)` |
 | not a function, and the word goes on with an operator and a number or another name in scope (`x-1`, `x*y`) | | an expression. With anything else the whole word is a program: `test-runner` with a value `test`. If the name is a function (`git-lfs` with a function `git`), the whole word is a program |
@@ -415,6 +415,7 @@ class PromptFrontEnd
                    std::vector<std::filesystem::path> moduleFolders);
 
     /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing.
+    /// @param source The text without its last line break; several lines have breaks only between them.
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
 
@@ -439,9 +440,12 @@ class PromptFrontEnd
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
         std::filesystem::path const& path) const;
 
-    /// Has to be called after each part that next() gave out, before the next call of anything else.
-    /// @param counted The numbers of the exported bindings that count; nothing if the tree could not be run
-    ///                at all. Then its modules are given out again.
+    /// Has to be called after each part that next() gave out, before the next call of a function that changes
+    /// something. The const functions sourceOf(), scope() and look() can be called in between; sourceOf() then
+    /// knows the tree that just ran, also if it defined nothing.
+    /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but nothing
+    ///                counts, as with a config that failed half way; its modules stay and are not given out
+    ///                again. Nothing: the tree could not be run at all; then its modules are given out again.
     /// @return What the engine can drop.
     [[nodiscard]] std::vector<ReleasedDefinition> finished(
         std::string_view session, std::optional<std::vector<typedtree::BindingId>> const& counted, PartEnd end);
@@ -458,7 +462,8 @@ class PromptFrontEnd
     /// Looks at a line while it is typed. Changes nothing.
     [[nodiscard]] PromptView look(std::string_view source) const;
 
-    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten.
+    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten, which
+    ///         happens in finished() or later.
     [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
 };
 }
@@ -577,7 +582,7 @@ while (true)
 
 **Needs:** the file of Task 17a for Step 4.
 
-**Files:** Create `src/frontend/syntax/PromptStart.{hpp,cpp}`, `PromptText.{hpp,cpp}` (small pieces of a line: words, names, numbers, the end of a part), `PromptStart_test.cpp`, `TestWordScope.hpp`. Modify `src/frontend/catalogue/BuiltinCommands.hpp`.
+**Files:** Create `src/frontend/syntax/PromptStart.{hpp,cpp}`, `PromptStartHints.{hpp,cpp}`, `PromptOperand.{hpp,cpp}` (calculations in words), `PromptText.{hpp,cpp}` (small pieces of a line: words, names, numbers, the end of a part), `PromptStart_test.cpp`, `TestWordScope.hpp`. Modify `src/frontend/catalogue/BuiltinCommands.hpp`.
 
 **Interfaces:** Produces
 
@@ -844,7 +849,8 @@ struct CheckedPart
   - `echo a; let y = (1 +)` is `Faulty`, and `next` gives nothing.
   - `let y = 1; y + 1` is `Ready`: the first check knows the names of the parts before.
   - Review Focus 3: with `x` defined, `false && let x = 2; x`: `next` gives the error of D7, and the older `x` is what later lines see.
-  - `finished` with no numbers: the names of the part are not visible. With `counted` of the first of two bindings, only that one is.
+  - `finished` without a list, or with an empty one: the names of the part are not visible. With `counted` of the first of two bindings, only that one is.
+  - `sourceOf` knows the tree of a part that just ran and defined nothing, until `finished` is called.
   - `finished` returns what `PromptScope::define` releases. A definition that the next part of the same line uses is not released.
   - Names: no two parts have the same `session`, also after a faulty line.
 - [ ] **Step 2: Run `[input]`.** Expected: FAIL, `not supported yet`.
@@ -992,6 +998,8 @@ In `DoubleQuotes`, `\` counts in front of `$`, `` ` ``, `"`, `\` and a line end;
 
 **Interfaces:** Produces `struct DroppedSyntax { std::string_view start; std::string_view message; std::string_view hint; };` `[[nodiscard]] DroppedSyntax const* findDropped(std::string_view text) noexcept;`, and in `ForeignCommands.hpp` `struct ForeignCommand { std::string_view name; std::string_view hint; };` with `[[nodiscard]] constexpr ForeignCommand const* findForeignCommand(std::string_view name) noexcept;`
 
+**From the review of Task 2:** `[ "$HOME" ]` has no option and no `=`, so the row of D5 for `[ … ]` does not catch it. It would show a list; in a shell it is a test. A `[` with a blank behind it, a single string or variable and ` ]` needs the error, too.
+
 - [ ] **Step 1: Write the failing tests** `[prompt][dropped]`: one line for each row of the first table of D5 and for each name of the second, with a part of its hint. Review Focus 4: `umask 077`, `& umask 077`, `ls | command cat` and `alias a=b` are errors; `"umask" 077` is a command; after `let alias x = x`, `alias 3` is a call. A constant in the test lists all built-in commands of bash 5 and zsh 5.9 (`compgen -b`, `print ${(k)builtins}`). Each is a command of Endo, in one of the two tables, a construct, or in a list of the test with a reason, so none is forgotten. `if [ -f a ]; then echo b; fi` gives one error, not several. `[1; 2]`, `[ x ]` and `if x then println "a"` are not affected. No message of the parser contains "only available at the prompt" for something in D5; the test goes over the tables.
 - [ ] **Step 2: Run `[dropped]`.** Expected: FAIL.
 - [ ] **Step 3: Implement.** Update the expected messages in `tests-strict/errors/` for the changed texts.
@@ -1044,7 +1052,7 @@ class SessionModules
   - `type P = { a: i64 }`, `let p = { a = 1 }`, `p.a`: the type is `(named "session:1" "P")` in all trees.
   - `type P` again: `let q: P = p` is an error with `P (defined earlier)` and without `session:`.
   - The cases of a union work in a `match` two lines later. A generic function keeps its limits.
-  - `import Text` on one line, `Text.trimAll "a"` and `open Text` on the next: the module's tree comes once, with the first part. After `finished` with no numbers it comes again.
+  - `import Text` on one line, `Text.trimAll "a"` and `open Text` on the next: the module's tree comes once, with the first part. After `finished` without a list it comes again; after `finished` with an empty list it does not.
   - `cd project; import Text`: the folder that `next` gets for the second part counts.
   - A `Text` in a module folder wins over one in the working directory. One from the working directory gives one notice with its path, and none the second time.
   - `import Text` in two folders with two files gives two modules with different names.

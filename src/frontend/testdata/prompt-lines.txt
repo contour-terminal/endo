@@ -28,8 +28,8 @@
 #   - A pattern that matches nothing is an error, as in zsh. bash passes the pattern to the program.
 #   - A mistake anywhere in the input means that nothing runs. bash runs the lines in front of it.
 #   - `let`, `match`, `try` and the other words that start a construct belong to Endo.
-#   - What reads as a value is one, such as `1+2` or `println "a"`. A shell looks for a program of that name.
-#     So a string that stands alone is a value, also if it is the path of a program.
+#   - What reads as a value is one, such as `1+2`, `println "a"` or `"hello world"`. A shell looks for a program
+#     of that name. If the text could well be a program, as `"/opt/my app/run"`, it is an error.
 #   - `ls` with at most one folder and `ps` alone show a table: they are values. With an option, or `ps` with any
 #     argument, they are the programs of the system.
 #   - `find`, `sort` and other built-in commands are those of Endo. They can lack options.
@@ -128,6 +128,9 @@
 => command
 
 > cd ~alice
+=> command
+
+> cd C:\Users
 => command
 
 > cd My\ Files
@@ -841,7 +844,25 @@
 => command
 
 > "/opt/my app/run"
+=> error: & "/opt/my app/run"
+
+> '/opt/my app/run'; echo done
+=> error: & '/opt/my app/run'
+
+> "$SHELL"
+=> error: & "$SHELL"
+
+> "/opt/my app/run" *
+=> error: & "/opt/my app/run" *
+
+> "/usr/local/bin/" + "tool"
 => value
+
+> 01/sum.py
+=> command
+
+> 2024/filter.sh --all
+=> command
 
 > "$HOME"/bin/tool --help
 => command
@@ -996,6 +1017,25 @@
 >> EOF
 => command
 
+> echo oops 1>&2
+=> command
+
+> cat <<-EOF
+>> 	one
+>> 	EOF
+=> command
+
+> cat <<"EOF"
+>> $HOME
+>> EOF
+=> command
+
+> cat <<< (1 + 2)
+=> command
+
+> git commit -m $"{1 + 1} files"
+=> command
+
 > cat <<EOF
 >> one
 >> EOF
@@ -1030,6 +1070,12 @@
 => command
 
 > export GPG_TTY=$(tty)
+=> command
+
+> agent_provider <- "a"
+=> statement
+
+> LC_ALL=C "sort" names.txt
 => command
 
 > unset FOO
@@ -1176,6 +1222,9 @@ with: type P = { name: str; size: i64 }
 => value
 
 > $? == 0
+=> value
+
+> "hello world"
 => value
 
 > $(echo 42) |> println
@@ -1444,6 +1493,34 @@ with: let name = "ada"
 > echo (name)
 => command
 
+with: let gcc = 13 ; let version = 3
+> gcc-13 --version
+=> error: & gcc-13 --version
+
+with: let gcc = 13
+> gcc-13 a.c
+=> error: & gcc-13 a.c
+
+with: let x = 1
+> x-1 > 3
+=> value
+
+with: let x = 1
+> x-1 |> println
+=> value
+
+with: let x = 6
+> 2/x
+=> error: 2 / x
+
+with: let code = 1
+> code ..
+=> error: & code ..
+
+with: let x = 1
+> x > out.txt
+=> error: & x > out.txt
+
 with: let test = 5
 > test -f a
 => error: & test -f a
@@ -1492,6 +1569,31 @@ with: let name = "ada"
 => error: str
 
 # --- What other shells write differently ---
+
+> exec "$SHELL"
+=> error: exit
+
+> exec "$SHELL" -l
+=> error: exit
+
+> env "/bin/zsh"
+=> error: & env "/bin/zsh"
+
+> echo a >&3
+=> error: channels
+
+> echo a\b
+=> error: 'a\b'
+
+> echo $(cd src && ls)
+=> error: &&
+
+with: let ll ...args = & ls -l ...args
+> ll -a > files.txt
+=> error: ls
+
+> jobs | grep make; unset A | cat
+=> error: unset
 
 > echo $((1 + 2))
 => error: (1 + 2)
