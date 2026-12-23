@@ -19,6 +19,7 @@
 #include <codegen/FunctionValues.hpp>
 #include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
+#include <codegen/Sequences.hpp>
 
 namespace endo::codegen
 {
@@ -297,15 +298,26 @@ namespace
         return {};
     }
 
+    /// Writes the body of the lambda it gets, which leaves the result.
+    using WriteLambdaBody = Lowered (*)(Lowering&, Expr const&);
+
+    /// Writes the body as it stands in the tree.
+    Lowered lowerLambdaBody(Lowering& lowering, Expr const& expr)
+    {
+        return lowering.lowerAs(expr.children.front(), lowering.result());
+    }
+
     /// Writes the generic entry of a lambda. It has no other entry, as only its value can be called.
     /// @param lowering The function the lambda stands in.
     /// @param expr The lambda.
     /// @param name Its name for debugging.
     /// @param group The lambdas of its `letRec`.
+    /// @param writeBody Writes the body, with the captured locals bound.
     std::expected<Closure, CompileError> compileLambda(Lowering& lowering,
                                                        Expr const& expr,
                                                        std::string_view name,
-                                                       std::span<RecName const> group)
+                                                       std::span<RecName const> group,
+                                                       WriteLambdaBody writeBody = lowerLambdaBody)
     {
         auto& module = lowering.module();
         auto const& lambda = std::get<LambdaExpr>(expr.kind);
@@ -326,7 +338,7 @@ namespace
                    lambda.params,
                    expr.range,
                    [&](Lowering& body) {
-                       return bindCaptures(body, closure).transform([&] { return expr.children.front(); });
+                       return bindCaptures(body, closure).and_then([&] { return writeBody(body, expr); });
                    })
             .transform([&](FunctionRef entry) {
                 closure.entry = entry;
@@ -363,23 +375,50 @@ namespace
             .transform([&](Closure const& closure) { pushClosure(lowering, closure); });
     }
 
-    /// Lowers a `lazy`: its body becomes a function without parameters.
-    Lowered lowerLazy(Lowering& lowering, Expr const& expr, LazyExpr const& lazy)
+    /// Pushes a function without parameters for something that is evaluated later.
+    /// @param lowering The function it stands in.
+    /// @param expr What is evaluated later, a `lazy` or `seq`.
+    /// @param captures What its body uses from outside.
+    /// @param name What it is, for debugging.
+    /// @param writeBody Writes the body of the function.
+    Lowered pushDeferred(Lowering& lowering,
+                         Expr const& expr,
+                         std::span<LocalId const> captures,
+                         std::string_view name,
+                         WriteLambdaBody writeBody)
     {
-        auto& module = lowering.module();
         auto const function = Expr {
-            .kind = LambdaExpr { .params = {}, .captures = lazy.captures, .notChecked = {} },
+            .kind = LambdaExpr { .params = {},
+                                 .captures = captures | std::ranges::to<std::vector>(),
+                                 .notChecked = {} },
             .type = expr.type,
             .range = expr.range,
             .children = expr.children,
             .marks = {},
         };
-        return compileLambda(lowering, function, std::format("{}#lazy", lowering.code().name()), {})
-            .transform([&](Closure const& closure) {
-                pushClosure(lowering, closure);
-                lowering.code().emit(RefNull, GenericValue);
-                lowering.code().emit(StructNew, module.runtimeType("lazy"));
-            });
+        return compileLambda(
+                   lowering, function, std::format("{}#{}", lowering.code().name(), name), {}, writeBody)
+            .transform([&](Closure const& closure) { pushClosure(lowering, closure); });
+    }
+
+    Lowered lowerLazy(Lowering& lowering, Expr const& expr, LazyExpr const& lazy)
+    {
+        return pushDeferred(lowering, expr, lazy.captures, "lazy", lowerLambdaBody).transform([&] {
+            lowering.code().emit(RefNull, GenericValue);
+            lowering.code().emit(StructNew, lowering.module().runtimeType("lazy"));
+        });
+    }
+
+    /// Lowers a `seq`: the function makes a frame for a new traversal.
+    Lowered lowerSeq(Lowering& lowering, Expr const& expr, SeqExpr const& seq)
+    {
+        auto const writeStart = [](Lowering& start, Expr const& function) {
+            return pushNewFrame(
+                start, std::get<LambdaExpr>(function.kind).captures, function.children.front());
+        };
+        return pushDeferred(lowering, expr, seq.captures, "seq", writeStart).transform([&] {
+            lowering.code().emit(StructNew, lowering.module().runtimeType("seq"));
+        });
     }
 
     Lowered lowerLetRec(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
@@ -431,6 +470,7 @@ namespace
         rule<LambdaExpr, lowerLambda>(),
         rule<LetRecExpr, lowerLetRec>(),
         rule<LazyExpr, lowerLazy>(),
+        rule<SeqExpr, lowerSeq>(),
         rule<ImportExpr, lowerImport>(),
     };
 } // namespace

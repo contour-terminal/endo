@@ -1,0 +1,52 @@
+; Every traversal runs the body from its start, also while another one is under way.
+; expect: run
+; expect: 5
+; expect: 6
+; expect: run
+; expect: run
+; expect: 55
+; expect: 56
+; expect: run
+; expect: 65
+; expect: 66
+(tree 2 "test.endo" script
+  (types
+    (0 i64)
+    (1 unit)
+    (2 (fun 0 1))
+    (3 (seq 0))
+    (4 str)
+    (5 (var 0))
+    (6 (fun 5 1)))
+  (uses
+    (builtin "println" (type 6) (arity 1) (generics ())))
+  (function 0 "twice" (type 2) (arity 1) (generics) (params (0 "k" 0)) (captures) (notChecked)
+    (block 1 @1:1-1:9 (cleanup)
+      (let 1 "s" 1 @2:1-2:9
+        (seq 3 @3:1-3:9 (captures 0)
+          (block 1 @4:1-4:9 (cleanup)
+            (callDirect (builtin "println") 1 @5:1-5:9 (typeArgs 4)
+              (string "run" 4 @6:1-6:9))
+            (yield 1 @7:1-7:9
+              (local 0 0 @8:1-8:9))
+            (yield 1 @9:1-9:9
+              (arith add 0 @10:1-10:9 (marks (0 overflow))
+                (local 0 0 @11:1-11:9)
+                (int 1 0 @12:1-12:9))))))
+      (forSeq 2 "n" 1 @13:1-13:9
+        (local 1 3 @14:1-14:9)
+        (callDirect (builtin "println") 1 @15:1-15:9 (typeArgs 0)
+          (local 2 0 @16:1-16:9)))
+      (forSeq 3 "a" 1 @17:1-17:9
+        (local 1 3 @18:1-18:9)
+        (forSeq 4 "b" 1 @19:1-19:9
+          (local 1 3 @20:1-20:9)
+          (callDirect (builtin "println") 1 @21:1-21:9 (typeArgs 0)
+            (arith add 0 @22:1-22:9 (marks (1 overflow))
+              (arith mul 0 @23:1-23:9 (marks (2 overflow))
+                (local 3 0 @24:1-24:9)
+                (int 10 0 @25:1-25:9))
+              (local 4 0 @26:1-26:9)))))))
+  (main (notChecked) (cleanup)
+    (callDirect (topLevel 0) 1 @27:1-27:9 (typeArgs)
+      (int 5 0 @28:1-28:9))))

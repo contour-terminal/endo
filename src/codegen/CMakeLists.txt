@@ -15,13 +15,16 @@ if(ENDO_TESTING)
         FunctionValues.hpp
         Linking.cpp
         Linking.hpp
+        Loops.hpp
         Lowering.cpp
         Lowering.hpp
         LoweringControl.cpp
         LoweringData.cpp
         LoweringFunctions.cpp
+        LoweringLoops.cpp
         LoweringNumbers.cpp
         LoweringPatterns.cpp
+        LoweringSequences.cpp
         LoweringStrings.cpp
         ModuleBuilder.cpp
         ModuleBuilder.hpp
@@ -33,6 +36,7 @@ if(ENDO_TESTING)
         Representation.hpp
         RuntimeTypes.cpp
         RuntimeTypes.hpp
+        Sequences.hpp
     )
     target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)

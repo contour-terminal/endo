@@ -39,6 +39,14 @@
 ;;
 ;; A `ref` is a `$ref` with its content as an `eqref`. A `lazy` is a `$lazy`, which `force` reads.
 ;;
+;; Sequences. A `seq` is a `$seq`, and `start` begins a traversal: it gives a `$frame`, which belongs to whoever
+;; asked for it. The frame holds everything that the body needs to go on where it was. To get an element, call
+;; its function `$next` with the frame itself. The result is the frame that now holds the element, to be used
+;; instead of the old one from then on, or null after the last element; then the traversal is over, and nobody
+;; may call again. It is another frame if the body ends with all elements of a second sequence: the first frame
+;; is not needed any more then, so a chain of sequences needs neither stack nor memory. A traversal that is
+;; left early is simply dropped. An element can be null, the empty list.
+;;
 ;; Functions. A function value is a `$function`: the number of its parameters, as many as its definition has, and
 ;; its generic entry. What it captured follows in fields that only the entry knows. The generic entry takes the
 ;; function value itself and then every argument as an `eqref`, also the value (), and returns an `eqref`. Up to
@@ -109,7 +117,7 @@
   (type $function (sub (struct
     (field $arity i32)
     (field $code (ref func)))))
-  ;; Its generic entry, by the number of arguments. Without any it is the body of a `lazy`.
+  ;; Its generic entry, by the number of arguments. Without any it is that of a `lazy` or `seq`.
   (type $code_0 (func (param (ref $function)) (result eqref)))
   (type $code_1 (func (param (ref $function) eqref) (result eqref)))
   (type $code_2 (func (param (ref $function) eqref eqref) (result eqref)))
@@ -127,6 +135,15 @@
     ;; as an empty list is null.
     (field $body (mut (ref null $function)))
     (field $value (mut eqref))))
+  ;; A sequence: a function without parameters that gives a new $frame, which no program can call itself.
+  (type $seq (struct (field $body (ref $function))))
+  (rec
+    (type $next (func (param (ref $frame)) (result (ref null $frame))))
+    ;; A traversal. What the body keeps follows in fields that only $next knows.
+    (type $frame (sub (struct
+      (field $next (ref $next))
+      (field $segment (mut i32)) ;; where $next goes on
+      (field $element (mut eqref))))))
   ;; A function that already has its first arguments.
   (type $partial (sub final $function (struct
     (field $arity i32)
@@ -414,6 +431,7 @@
   (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
   (global $t_unit (ref $string) (array.new_fixed $string 2 (i32.const 40) (i32.const 41))) ;; ()
   (global $t_lazy (ref $string) (array.new_fixed $string 6 (i32.const 60) (i32.const 108) (i32.const 97) (i32.const 122) (i32.const 121) (i32.const 62))) ;; <lazy>
+  (global $t_seq (ref $string) (array.new_fixed $string 5 (i32.const 60) (i32.const 115) (i32.const 101) (i32.const 113) (i32.const 62))) ;; <seq>
   (global $t_ref (ref $string) (array.new_fixed $string 4 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32))) ;; ref 
   (global $t_open_ref (ref $string) (array.new_fixed $string 7 (i32.const 114) (i32.const 101) (i32.const 102) (i32.const 32) (i32.const 226) (i32.const 128) (i32.const 166))) ;; ref …
   (global $t_function (ref $string) ;; <function>
@@ -821,7 +839,8 @@
             (i32.const 0)))))
     (if (ref.test (ref $function) (local.get $value)) (then (return (global.get $t_function))))
     (if (ref.test (ref $lazy) (local.get $value)) (then (return (global.get $t_lazy))))
-    ;; Here is the place for `<Name>` and `<seq>`.
+    (if (ref.test (ref $seq) (local.get $value)) (then (return (global.get $t_seq))))
+    ;; Here is the place for `<Name>`.
     (ref.null $string))
 
   ;; What is still to be printed, one after the other. This is the stack of $to_text: nothing here may
@@ -1432,6 +1451,15 @@
           (ref.cast (ref $code_0) (struct.get $function $code (local.get $body)))))
       (struct.set $lazy $body (local.get $lazy) (ref.null $function)))
     (struct.get $lazy $value (local.get $lazy)))
+
+  ;; Begins a traversal of $seq.
+  (func (export "start") (param $seq (ref $seq)) (result (ref $frame))
+    (local $body (ref $function))
+    (local.set $body (struct.get $seq $body (local.get $seq)))
+    (ref.cast (ref $frame)
+      (call_ref $code_0
+        (local.get $body)
+        (ref.cast (ref $code_0) (struct.get $function $code (local.get $body))))))
 
   ;; ---- For the host
 
