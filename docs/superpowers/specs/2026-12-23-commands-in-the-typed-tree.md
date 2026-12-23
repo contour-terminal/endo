@@ -137,7 +137,14 @@ These built-ins are new in the catalogue. **(call: all)**
 
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any number of
   directories and follows no symbolic links. `\` makes the next character ordinary. **(call)**
-- The arguments are the paths that match, sorted by bytes. Names that are not UTF-8 reach the command unchanged. **(call)**
+- `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
+  A `[` without a `]` that closes it is an ordinary character.
+- Not a valid pattern: a reversed range such as `[9-0]`, since `& rm [!9-0]*` would take every file; on Windows also a drive
+  behind the first part, as in `a/D:/*`. Nothing starts, and the result is an `Error` with code 1. **(call)**
+- `/` separates directories on every system. On Windows too, `\` in front of `*` makes it ordinary, so `src\*.c` matches
+  nothing; the message then says to write `/`.
+- A pattern with the code point 0 matches nothing.
+- The arguments are the paths that match, each once, sorted by bytes. Names that are not UTF-8 reach the command unchanged. **(call)**
 - If a pattern matches nothing, or a directory that it has to search cannot be read, nothing starts. The result is an
   `Error` with code 1, such as `no file matches '*.tmp'`. **(call: a pattern passed on as text is a failure that looks like an
   ordinary argument; `fish` and `zsh` do the same)** To pass the text itself, quote it.
@@ -444,7 +451,7 @@ let export VERSION = (& git describe)?
 | `& cd dir` | a `builtinCommand`. It changes the working directory of the running Endo process, for everything after it, also after the function returns. It must be the only stage of its pipeline, otherwise it is an error of the checker. **(call: it would run beside stages that use the directory)** |
 | `let export X = e` | a call of `Env.set`. Programs started later inherit the variable. |
 | `& exit`, `& export`, `& set`, `& unset`, `& source`, `& bind`, `& history`, `& dirconfig` | errors of the checker, with what to write instead where there is something **(call)** |
-| `& read` | a `builtinCommand` that passes on one line of its input. Names of variables behind it are an error. **(call)** |
+| `& read` | a `builtinCommand` that passes on one line of its input and takes no more than this line, so the next `& read` gets the next one. Names of variables behind it are an error. **(call)** |
 | `& jobs`, `& fg`, `& bg`, `& wait` | errors of the checker: only the prompt has jobs |
 
 A script changes only its own process. In a session file the process is the shell, so the changes stay.
