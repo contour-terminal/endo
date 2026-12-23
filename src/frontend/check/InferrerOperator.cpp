@@ -145,6 +145,8 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
+    if (quantityArithmetic(expr, node, info->sign, left, right, expected))
+        return;
     auto const text = primitive(Primitive::Str);
     if (_unifier.is(left, Primitive::Str) || _unifier.is(right, Primitive::Str))
     {

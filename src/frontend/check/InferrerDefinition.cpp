@@ -88,7 +88,7 @@ Inferrer::Head Inferrer::headOf(syntax::Binding const& binding)
     auto const* const target = targetOf(binding.target->id);
     auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
     if (topLevel != nullptr
-        && _file.bindings[std::to_underlying(topLevel->binding)].kind == BindingKind::Function)
+        && _file.bindings[std::to_underlying(topLevel->binding)].kind != BindingKind::Value)
         head.locals.emplace();
     swapLocals(head);
     for (auto const& parameter: binding.parameters)
@@ -133,6 +133,8 @@ void Inferrer::finish(syntax::Let const& let, syntax::Binding const& binding, He
         bind(*binding.target, _unifier.any());
         return;
     }
+    if (let.visibility == syntax::Visibility::Exported && binding.parameters.empty())
+        checkExported(*binding.target, head.type);
     auto const isGeneric = let.kind == syntax::LetKind::Plain
                            && std::holds_alternative<syntax::NamePattern>(binding.target->node)
                            && (!binding.parameters.empty() || isFunctionOrLiteral(*binding.body));
@@ -151,21 +153,25 @@ void Inferrer::finishGeneric(syntax::Pattern const& pattern, Head const& head)
              .open = {} });
 }
 
-void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
+TermId Inferrer::withoutTickNames(SourceRange range, TermId type)
 {
     auto const parts = _unifier.partsFirst(type);
     auto const ownVariable = std::ranges::find_if(parts, [&](TermId part) {
         return _unifier.kind(part) == TermKind::Rigid && _unifier.state(part).level > _level;
     });
-    if (ownVariable != parts.end())
-    {
-        _errors.report(pattern.range,
-                       std::format("only functions and literals can have the type variable '{}",
-                                   _unifier.state(*ownVariable).name),
-                       "write a type in its place, such as i64");
-        _result.reported.insert(*ownVariable);
-        type = _unifier.any();
-    }
+    if (ownVariable == parts.end())
+        return type;
+    _errors.report(range,
+                   std::format("only functions and literals can have the type variable '{}",
+                               _unifier.state(*ownVariable).name),
+                   "write a type in its place, such as i64");
+    _result.reported.insert(*ownVariable);
+    return _unifier.any();
+}
+
+void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
+{
+    type = withoutTickNames(pattern.range, type);
     _unifier.moveOut(type, _level);
     if (let.kind == syntax::LetKind::Use || let.kind == syntax::LetKind::Manual)
         checkClosable(let, pattern, type);

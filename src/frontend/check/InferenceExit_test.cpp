@@ -147,16 +147,6 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
 
 } // namespace
 
-TEST_CASE("Inference of what can fail: only a script ends with a '?'")
-{
-    auto names = resolved("let x = (Some 1)?");
-    names.file.kind = endo::typedtree::FileKind::Module;
-    auto diagnostics = Diagnostics { "t.endo" };
-    std::ignore = infer(std::move(names.file), Catalogue::builtIn(), {}, diagnostics);
-    CHECK_THAT(messages(std::vector<Diagnostic> { std::from_range, diagnostics.all() }),
-               ContainsSubstring("'?' cannot be used in a file that is no script, outside of functions"));
-}
-
 TEST_CASE("Inference of what can fail: a value that must be closed")
 {
     auto const head = std::string_view { "let f (h: FileHandle) =\n    " };

@@ -95,7 +95,7 @@ void Inferrer::propagate(syntax::Expr const& expr, syntax::Unary const& node, Te
 
 bool Inferrer::leaveWith(syntax::Expr const& expr, TermId wrapped, Exit const& exit)
 {
-    if (exit.kind == ExitKind::Script)
+    if (exit.kind == ExitKind::File)
         return true;
     auto const isOption = _unifier.kind(wrapped) == TermKind::Option;
     auto const needed = isOption ? _unifier.make(TermKind::Option, { fresh() })

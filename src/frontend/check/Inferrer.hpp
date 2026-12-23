@@ -35,7 +35,8 @@ struct InferredTypes
     std::vector<std::optional<TermId>> typeOf;
     /// What the variables stand for at each use of something generic.
     std::unordered_map<syntax::NodeId, std::vector<TermId>> typeArguments;
-    /// The type of each name that a definition gives, by the node of its NamePattern.
+    /// The type of each name that a definition gives, by the node of its NamePattern. For a property it is
+    /// the type of its value, by the nodes of `get` and `set`.
     std::unordered_map<syntax::NodeId, InferredScheme> definitions;
     /// The fields that are a function of a built-in type or of the file, by their nodes.
     std::unordered_map<syntax::NodeId, MemberUse> members;
@@ -48,11 +49,11 @@ struct InferredTypes
 ///
 /// Every expression is visited once, with the type that is expected of it. That type can be unknown; then the
 /// visit makes it known. The parts of a file are in several source files: InferrerDefinition.cpp has
-/// definitions and types as written, InferrerPattern.cpp patterns, InferrerStatement.cpp statements,
-/// InferrerExpr.cpp expressions, InferrerBranch.cpp what has several branches, InferrerOperator.cpp
-/// operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp records and fields,
-/// InferrerUnion.cpp unions and types with a condition, InferrerExit.cpp what can fail, and
-/// InferrerSequence.cpp what runs later or gives several values.
+/// definitions and types as written, InferrerProperty.cpp properties, InferrerPattern.cpp patterns,
+/// InferrerStatement.cpp statements, InferrerExpr.cpp expressions, InferrerBranch.cpp what has several
+/// branches, InferrerOperator.cpp operators, InferrerTypeDecl.cpp type declarations, InferrerRecord.cpp
+/// records and fields, InferrerUnion.cpp unions and types with a condition, InferrerExit.cpp what can fail,
+/// and InferrerSequence.cpp what runs later or gives several values.
 class Inferrer
 {
   public:
@@ -156,6 +157,13 @@ class Inferrer
     void finish(syntax::Let const& let, syntax::Binding const& binding, Head const& head);
     void finishGeneric(syntax::Pattern const& pattern, Head const& head);
     void finishValue(syntax::Let const& let, syntax::Pattern const& pattern, TermId type);
+    /// Reports type variables with a tick in the type of a value, which cannot be generic.
+    /// @return The type that the value gets.
+    [[nodiscard]] TermId withoutTickNames(SourceRange range, TermId type);
+    /// Checks that the value of a `let export` can be an environment variable.
+    void checkExported(syntax::Pattern const& pattern, TermId type);
+    /// Checks that a `get` has no parameters, and that a `set` gives no value.
+    void checkAccessor(syntax::Accessor const& accessor, Head const& head);
     [[nodiscard]] TermId parameterType(syntax::Parameter const& parameter);
     void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
     /// Checks a condition.
@@ -324,6 +332,7 @@ class Inferrer
     void checkUnused(syntax::Expr const& expr);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node);
     void visit(syntax::Stmt const& statement, syntax::Let const& let);
+    void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& property);
     void visit(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void visit(syntax::Stmt const& statement, syntax::While const& loop);
@@ -463,7 +472,7 @@ class Inferrer
         Nothing,  ///< It is an error to use it here.
         Function, ///< A function or lambda.
         Try,      ///< The body of a `try … with`.
-        Script,   ///< The whole script, which then ends.
+        File,     ///< The whole script or session file, which then ends.
     };
 
     /// Where a `?` leads to.
@@ -519,6 +528,17 @@ class Inferrer
     [[nodiscard]] bool areMixedIntegers(TermId left, TermId right) const;
     /// @return Whether an operand is a number; otherwise it has been reported.
     [[nodiscard]] bool requireNumber(syntax::Expr const& operand, TermId type, std::string_view sign);
+    /// Checks an operator if one of its operands is a size or a time.
+    /// @param sign How the operator is written.
+    /// @param left The type of the left operand.
+    /// @param right The type of the right operand.
+    /// @return Whether it is; what is wrong has been reported then.
+    [[nodiscard]] bool quantityArithmetic(syntax::Expr const& expr,
+                                          syntax::Binary const& node,
+                                          std::string_view sign,
+                                          TermId left,
+                                          TermId right,
+                                          TermId expected);
     /// Reports a wrong operand if one of the two is a text.
     void wrongTextOperator(syntax::Expr const& expr, syntax::Binary const& node, std::string_view sign);
 

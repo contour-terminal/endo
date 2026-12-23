@@ -23,7 +23,6 @@ inline constexpr auto NotSupportedNodes = std::tuple {
     // Expressions
     NotSupportedNode<syntax::CommandExpr> { "commands" },
     // Statements
-    NotSupportedNode<syntax::PropertyDecl> { "properties" },
 };
 
 /// What else is not handled yet: one use of something that is handled otherwise.

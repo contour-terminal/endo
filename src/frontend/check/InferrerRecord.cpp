@@ -58,11 +58,13 @@ namespace
     struct MemberModule
     {
         TermKind of;             ///< The type.
+        std::string_view name;   ///< The name of the type in the catalogue; empty if `of` tells enough.
         std::string_view module; ///< The module.
     };
 
     constexpr auto MemberModules = std::to_array<MemberModule>({
-        { .of = TermKind::Option, .module = "Option" },
+        { .of = TermKind::Option, .name = {}, .module = "Option" },
+        { .of = TermKind::Named, .name = "FileMode", .module = "FileMode" },
     });
 
     /// A record whose fields depend on each other, so that a program must not choose them.
@@ -401,7 +403,11 @@ std::optional<TermId> Inferrer::functionMember(syntax::Expr const& expr, std::st
                                         { .function = BuiltinRef { function->name }, .receiver = 0 },
                                         base))
             return type;
-    auto const* const module = syntax::findRow(MemberModules, _unifier.kind(base), &MemberModule::of);
+    auto const kind = _unifier.kind(base);
+    auto const isBuiltin = kind == TermKind::Named && _unifier.nameOf(base).module == BuiltinModule;
+    auto const typeName = isBuiltin ? std::string_view { _unifier.nameOf(base).name } : std::string_view {};
+    auto const* const module = syntax::findRowIf(
+        MemberModules, [&](MemberModule const& row) { return row.of == kind && row.name == typeName; });
     if (module == nullptr)
         return std::nullopt;
     auto const* const function = _catalogue.findFunction(std::format("{}.{}", module->module, name));

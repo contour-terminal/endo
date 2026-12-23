@@ -20,10 +20,9 @@ namespace
 
 InferredTypes Inferrer::run() &&
 {
-    _exits.push_back(
-        _file.kind == typedtree::FileKind::Script
-            ? Exit { .kind = ExitKind::Script, .type = _unifier.any() }
-            : Exit { .kind = ExitKind::Nothing, .name = "a file that is no script, outside of functions" });
+    _exits.push_back(_file.kind == typedtree::FileKind::Module
+                         ? Exit { .kind = ExitKind::Nothing, .name = "a module, outside of functions" }
+                         : Exit { .kind = ExitKind::File, .type = _unifier.any() });
     declareTypes();
     visitAll(_file.file.statements);
     for (auto const& [literal, type]: _numbers)
