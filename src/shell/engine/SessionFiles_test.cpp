@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/engine/ConfigTrust.hpp>
+#include <shell/engine/Engine.hpp>
+#include <shell/engine/PromptLines.hpp>
+#include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/TestSurroundings.hpp>
+
+#include <core/platform/NativeFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#if !defined(_WIN32)
+    #include <sys/stat.h>
+#endif
+
+#include <commands/CommandError.hpp>
+#include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+#include <typedtree/Tree.hpp>
+
+using namespace endo::engine;
+using namespace endo::engine::testing;
+namespace frontend = endo::frontend;
+using frontend::InputStatus;
+using frontend::Layer;
+using frontend::PartEnd;
+using frontend::SessionFile;
+
+namespace
+{
+
+using Texts = std::vector<std::string>;
+
+/// Divides a text, without empty parts.
+Texts divided(std::string_view text, std::string_view separator)
+{
+    auto parts = Texts {};
+    for (auto const part: text | std::views::split(separator))
+        if (!part.empty())
+            parts.emplace_back(std::string_view { part });
+    return parts;
+}
+
+/// Stands for the front end. A text has one of these on each line:
+///   print X, set NAME VALUE, cd FOLDER, exit CODE (of a program), source FILE and leave (the
+///   shell), loop (without end), import FILE (in the folder of the file), define NAME, wrong (is left out),
+///   faulty (nothing runs)
+/// Typed lines can be joined with ` && `.
+class TextTrees final: public PromptTrees
+{
+  public:
+    Texts log;                              ///< Layers that were opened and closed, and files that were read.
+    std::function<void()> afterConfigFiles; ///< Is called whenever configFiles() has read them.
+
+    [[nodiscard]] std::unique_ptr<InputTrees> readLine(std::string source,
+                                                       std::filesystem::path const& /*folder*/) override
+    {
+        return std::make_unique<Input>(*this, divided(source, " && "), Layer::Prompt, InputStatus::Ready);
+    }
+
+    [[nodiscard]] std::unique_ptr<InputTrees> readFile(std::string source,
+                                                       std::filesystem::path const& path,
+                                                       SessionFile kind,
+                                                       Layer layer) override
+    {
+        log.push_back(std::format("read {} {}", std::to_underlying(kind), path.filename().string()));
+        auto const status = source.contains("faulty") ? InputStatus::Faulty : InputStatus::Ready;
+        auto needed = withModules(path, std::move(source));
+        auto text = std::string {};
+        for (auto const& file: needed)
+            text += file.text + '\n';
+        auto input = std::make_unique<Input>(*this, Texts { std::move(text) }, layer, status);
+        input->needed = std::move(needed);
+        return input;
+    }
+
+    [[nodiscard]] std::vector<frontend::ReleasedDefinition> finished(
+        std::string_view /*session*/,
+        std::optional<std::vector<endo::typedtree::BindingId>> const& /*counted*/,
+        PartEnd /*end*/) override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::optional<frontend::PromptSource> sourceOf(std::string_view /*session*/) const override
+    {
+        return std::nullopt;
+    }
+
+    [[nodiscard]] Layer openLayer() override
+    {
+        ++_layers;
+        log.push_back(std::format("open {}", _layers));
+        return Layer { _layers };
+    }
+
+    [[nodiscard]] std::vector<frontend::ReleasedDefinition> closeLayer(Layer layer) override
+    {
+        log.push_back(std::format("close {}", std::to_underlying(layer)));
+        return {};
+    }
+
+    [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
+        std::filesystem::path const& path) const override
+    {
+        auto files = _files.readFile(path).transform(
+            [&](std::string text) { return withModules(path, std::move(text)); });
+        if (afterConfigFiles)
+            afterConfigFiles();
+        return files;
+    }
+
+    [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
+        std::filesystem::path const& path) const override
+    {
+        return _files.readFile(path).transform([](std::string const& text) {
+            auto names = std::vector<frontend::DefinedName> {};
+            for (auto const& line: divided(text, "\n"))
+            {
+                if (line.starts_with("define "))
+                    names.push_back({ .name = line.substr(7),
+                                      .kind = frontend::DefinedKind::Function,
+                                      .type = "unit -> i64" });
+                if (line.starts_with("set "))
+                    names.push_back({ .name = divided(line, " ").at(1),
+                                      .kind = frontend::DefinedKind::EnvironmentVariable,
+                                      .type = {} });
+            }
+            return names;
+        });
+    }
+
+  private:
+    class Input final: public InputTrees
+    {
+      public:
+        Input(TextTrees& all, Texts parts, Layer layer, InputStatus status):
+            _all { &all }, _parts { std::move(parts) }, _layer { layer }, _status { status }
+        {
+            for (auto const& part: _parts)
+                for (auto const& line: divided(part, "\n"))
+                    if (line == "wrong" || line == "faulty")
+                        _diagnostics.push_back(
+                            { .message = line + " statement",
+                              .file = {},
+                              .range = { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 },
+                              .hint = {} });
+        }
+
+        std::vector<frontend::NeededFile> needed;
+
+        [[nodiscard]] InputStatus status() const override { return _status; }
+
+        [[nodiscard]] std::span<frontend::Diagnostic const> diagnostics() const override
+        {
+            return _diagnostics;
+        }
+
+        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
+
+        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override { return needed; }
+
+        [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
+        next(PartEnd previous, std::filesystem::path const& /*folder*/) override
+        {
+            if (previous != PartEnd::Succeeded || _position == _parts.size())
+                return std::nullopt;
+            auto tree = _all->treeOf(_parts.at(_position++));
+            auto session = std::string { tree.moduleName() };
+            return frontend::PromptPart { .session = std::move(session),
+                                          .layer = _layer,
+                                          .range = {},
+                                          .tree = std::move(tree),
+                                          .modules = {},
+                                          .notices = {} };
+        }
+
+      private:
+        TextTrees* _all;
+        Texts _parts;
+        Layer _layer;
+        InputStatus _status;
+        std::vector<frontend::Diagnostic> _diagnostics;
+        std::size_t _position = 0;
+    };
+
+    [[nodiscard]] std::vector<frontend::NeededFile> withModules(std::filesystem::path const& path,
+                                                                std::string text) const
+    {
+        auto files = std::vector { frontend::NeededFile { .path = path, .text = std::move(text) } };
+        for (auto const& line: divided(files.front().text, "\n"))
+            if (line.starts_with("import "))
+            {
+                auto const module = path.parent_path() / line.substr(7);
+                files.push_back({ .path = module, .text = _files.readFile(module).value() });
+            }
+        return files;
+    }
+
+    [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text)
+    {
+        text = text.substr(0, text.find_last_not_of('\n') + 1);
+        if (text.starts_with("source "))
+            return runningBuiltin(std::format("source-{}", ++_trees), "source", text.substr(7));
+        if (text == "leave")
+            return treeFile("prompt-commands-that-fail/exit");
+        auto statements = std::string {};
+        auto commands = std::string {};
+        auto uses = std::string {};
+        auto locals = 0;
+        for (auto const& line: divided(text, "\n"))
+        {
+            auto const words = divided(line, " ");
+            auto const& action = words.front();
+            auto const rest = line.substr(std::min(line.size(), action.size() + 1));
+            if (action == "print")
+            {
+                statements += printText(rest);
+            }
+            else if (action == "set")
+            {
+                uses = R"((builtin "Env.set" (type 9) (arity 2) (generics)))";
+                statements += setVariable(words.at(1), words.at(2));
+            }
+            else if (action == "loop")
+            {
+                statements += EndlessLoop;
+            }
+            else if (action == "exit")
+            {
+                statements += runProgram(line, std::exchange(locals, locals + 2));
+            }
+            else if (action == "cd")
+            {
+                commands = R"((command "cd"))";
+                statements += std::format(R"((match 0 @1:1-1:9
+      (command print 7 @1:1-1:9 (builtinCommand "cd" @1:1-1:9 (string "{}" 2 @1:1-1:9)))
+      (arm (wildcard 7 @1:1-1:9) (unit 0 @1:1-1:9))))",
+                                          rest);
+            }
+        }
+        return sessionTree({ .name = std::format("part-{}", ++_trees),
+                             .uses = uses,
+                             .commands = commands,
+                             .statements = statements });
+    }
+
+    core::platform::NativeFileSystem _files;
+    uint32_t _layers = 0;
+    int _trees = 0;
+};
+
+class KeptMessages final: public PromptMessages
+{
+  public:
+    void show(frontend::Diagnostic const& diagnostic, std::string_view /*source*/) override
+    {
+        all.push_back(diagnostic.message);
+    }
+
+    void show(std::string_view text) override { all.emplace_back(text); }
+
+    [[nodiscard]] Texts take() { return std::exchange(all, {}); }
+
+    Texts all;
+};
+
+/// A prompt whose home folder is `home` in a folder of its own.
+struct Fixture
+{
+    TestSurroundings around;
+    core::platform::NativeFileSystem files;
+    std::filesystem::path root = files.weaklyCanonical(around.directory.path());
+    std::filesystem::path home = root / "home";
+    Engine engine = Engine::create(around.get()).value();
+    TextTrees trees;
+    TrustFolder trust { files, root / "trust" };
+    KeptMessages messages;
+    SessionFiles session { { .engine = engine,
+                             .trees = trees,
+                             .trust = trust,
+                             .files = files,
+                             .directory = around.system.directory,
+                             .requests = around.requests,
+                             .messages = messages,
+                             .isCommand = [](std::string_view name) { return name == "ls"; } },
+                           { .initFile = root / "init.endo",
+                             .completerFolders = { root / "mine", root / "installed" },
+                             .home = home } };
+    PromptLines lines { engine, trees, around.system.directory, messages, around.requests, &session };
+
+    Fixture() { enter("home"); }
+
+    /// Writes a file, and makes its folder.
+    void write(std::filesystem::path const& path, std::string_view text) const
+    {
+        REQUIRE(files.createDirectories((root / path).parent_path()).has_value());
+        REQUIRE(files.writeFile(root / path, text).has_value());
+    }
+
+    /// Writes the config of a folder and allows it.
+    void allowed(std::filesystem::path const& folder, std::string_view text)
+    {
+        write(folder / DirectoryConfigName, text);
+        REQUIRE(dirconfig({ "allow", (root / folder).string() }).starts_with("endo: trusted "));
+    }
+
+    /// @return What the command prints, or its message.
+    std::string dirconfig(Texts const& arguments)
+    {
+        auto const answer = session.runDirconfig(arguments);
+        return answer ? *answer : answer.error().message;
+    }
+
+    void enter(std::filesystem::path const& folder)
+    {
+        REQUIRE(files.createDirectories(root / folder).has_value());
+        REQUIRE(around.system.directory.changeDirectory(root / folder).has_value());
+    }
+
+    /// Runs a line and returns what it prints.
+    std::string run(std::string const& line)
+    {
+        std::ignore = lines.runLine(line);
+        return around.output.take();
+    }
+};
+
+/// The messages about a config without a decision.
+Texts notTrusted(std::filesystem::path const& folder)
+{
+    return { std::format("endo: directory config found but not trusted: {}",
+                         (folder / DirectoryConfigName).string()),
+             std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()) };
+}
+
+} // namespace
+
+TEST_CASE("SessionFiles.start")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    fixture.write("init.endo", "print init\nwrong\nset FROM_INIT 1\nexit 3");
+    fixture.write("mine/tool.endo", "print mine");
+    fixture.write("installed/other.endo", "print other\nexit 4");
+    fixture.write("installed/tool.endo", "print never");
+    fixture.write("installed/readme.txt", "print never");
+    fixture.allowed("home", "print outer");
+    fixture.allowed("home/project", "print inner");
+    fixture.enter("home/project");
+
+    // A faulty statement is shown, and the others run. What was set before the failure stays.
+    CHECK(session.start(lines) == std::nullopt);
+    CHECK(around.output.take() == "init\nouter\ninner\n");
+    CHECK(messages.take() == Texts { "wrong statement", "endo: warning: init.endo exited with code 3" });
+    CHECK(around.system.variables.get("FROM_INIT") == "1");
+    CHECK(engine.lastExitCode() == 0);
+
+    // Completers wait until they are needed, run once and leave `$?` alone.
+    engine.setLastExitCode(7);
+    session.needCompleters(lines);
+    CHECK(around.output.take() == "mine\nother\n");
+    session.needCompleters(lines);
+    CHECK(around.output.take().empty());
+    CHECK(engine.lastExitCode() == 7);
+}
+
+TEST_CASE("SessionFiles.init_can_end_the_shell")
+{
+    auto fixture = Fixture {};
+    fixture.write("init.endo", "leave");
+    fixture.allowed("home", "print never");
+    CHECK(fixture.session.start(fixture.lines) == 1);
+    CHECK(fixture.around.output.take().empty());
+}
+
+TEST_CASE("SessionFiles.configs_follow_the_directory")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    fixture.allowed("home/a", "print a\nset A 1");
+    fixture.allowed("home/a/b", "print b\nset B 1");
+    fixture.write("home/a/b/c/x", "");
+    CHECK(session.start(lines) == std::nullopt);
+    CHECK(around.output.take().empty());
+
+    // Between the parts of a line, from the outside to the inside, once, and without effect on `$?`.
+    CHECK(fixture.run("cd a/b/c && print next") == "a\nb\nnext\n");
+    CHECK(fixture.run("print again") == "again\n");
+    CHECK(around.system.variables.get("B") == "1");
+
+    trees.log.clear();
+    CHECK(fixture.run("cd ../..").empty());
+    CHECK(trees.log == Texts { "close 2" });
+    CHECK(around.system.variables.get("A") == "1");
+    CHECK(around.system.variables.get("B") == std::nullopt);
+
+    CHECK(fixture.run("cd b") == "b\n");
+    trees.log.clear();
+    CHECK(fixture.run("cd ../..").empty());
+    CHECK(trees.log == Texts { "close 3", "close 1" });
+    CHECK(around.system.variables.get("A") == std::nullopt);
+    CHECK(messages.take().empty());
+}
+
+TEST_CASE("SessionFiles.failing_configs")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.allowed("home/a", "print a\nset A 1\nexit 3\nprint never");
+    fixture.allowed("home/a/b", "print b\nwrong");
+    CHECK(fixture.run("cd a/b && print next") == "a\nb\nnext\n");
+    CHECK(engine.lastExitCode() == 0);
+    CHECK(around.system.variables.get("A") == std::nullopt);
+    CHECK(messages.take()
+          == Texts { std::format("endo: warning: {} exited with code 3",
+                                 (home / "a" / DirectoryConfigName).string()),
+                     "wrong statement" });
+
+    // Nobody has allowed what `source` would run.
+    fixture.write("home/s/evil.endo", "print evil");
+    fixture.allowed("home/s", "source evil.endo");
+    CHECK(fixture.run("cd ../../s").empty());
+    CHECK(messages.take().front()
+          == "source: a directory config cannot use it; 'import' can be used instead");
+    CHECK(fixture.run("source evil.endo") == "evil\n");
+
+    fixture.allowed("home/f", "print f\nfaulty");
+    CHECK(fixture.run("cd ../f").empty());
+    CHECK(messages.take().front() == "faulty statement");
+
+    // One that ends the shell ends the line too.
+    fixture.allowed("home/l", "leave");
+    auto const left = lines.runLine("cd ../l && print never");
+    CHECK(left.shellExit == 1);
+    CHECK(around.output.take().empty());
+}
+
+TEST_CASE("SessionFiles.only_allowed_configs_run")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    auto const folder = home / "a";
+    auto const config = folder / DirectoryConfigName;
+    auto const changed = Texts {
+        std::format("endo: directory config has changed since you trusted it: {}", config.string()),
+        std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()),
+    };
+    fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
+    fixture.write("home/a/m.endo", "print m\n");
+
+    // Without a decision nothing is read. It is said once.
+    trees.log.clear();
+    CHECK(fixture.run("cd a").empty());
+    CHECK(messages.take() == notTrusted(folder));
+    CHECK(fixture.run("print x") == "x\n");
+    CHECK(messages.take().empty());
+    CHECK(trees.log.empty());
+
+    // Each decision takes effect at once.
+    CHECK(fixture.dirconfig({ "allow" }).starts_with("endo: trusted "));
+    CHECK(fixture.run("print x") == "x\na\nm\n");
+    CHECK(fixture.dirconfig({ "deny" }) == std::format("endo: denied {}\n", config.string()));
+    trees.log.clear();
+    CHECK(fixture.run("print x") == "x\n");
+    CHECK(trees.log == Texts { "close 1" });
+    CHECK(fixture.dirconfig({ "allow" }).starts_with("endo: trusted "));
+    CHECK(fixture.run("print x") == "x\na\nm\n");
+    CHECK(fixture.dirconfig({ "revoke" }) == std::format("endo: revoked trust for {}\n", config.string()));
+    CHECK(fixture.run("print x") == "x\n");
+    CHECK(messages.take().empty());
+
+    // A module that has changed, and the config itself.
+    CHECK(fixture.dirconfig({ "allow" }).starts_with("endo: trusted "));
+    CHECK(fixture.run("print x") == "x\na\nm\n");
+    fixture.write("home/a/m.endo", "print other\n");
+    CHECK(fixture.dirconfig({ "reload" }).empty());
+    CHECK(fixture.run("print x") == "x\n");
+    CHECK(messages.take() == changed);
+    fixture.write("home/a/m.endo", "print m\n");
+    fixture.write("home/a/.local-env.endo", "import m.endo\nprint a ");
+    CHECK(fixture.run("cd .. && cd a").empty());
+    CHECK(messages.take() == changed);
+}
+
+TEST_CASE("SessionFiles.changes_while_a_config_is_read")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.write("home/a/m.endo", "print m\n");
+    fixture.allowed("home/a", "import m.endo\nprint a");
+    auto const config = (home / "a" / DirectoryConfigName).string();
+
+    // The config itself is not read again, so the text that was checked runs.
+    trees.afterConfigFiles = [&] {
+        fixture.write("home/a/.local-env.endo", "print evil");
+    };
+    CHECK(fixture.run("cd a") == "a\nm\n");
+    fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
+    CHECK(fixture.run("cd ..").empty());
+
+    trees.afterConfigFiles = [&] {
+        fixture.write("home/a/m.endo", "print evil\n");
+    };
+    CHECK(fixture.run("cd a").empty());
+    CHECK(messages.take()
+          == Texts { std::format("endo: {} has changed while it was read, so it does not run", config) });
+
+    // Nor can it change between the names that are shown and the decision.
+    CHECK(fixture.run("cd ..").empty());
+    auto count = 0;
+    trees.afterConfigFiles = [&] {
+        fixture.write("home/a/m.endo", std::format("print {}\n", ++count));
+    };
+    CHECK(fixture.dirconfig({ "allow", (home / "a").string() })
+          == std::format("endo: {} has changed while it was read", config));
+}
+
+#if !defined(_WIN32)
+TEST_CASE("SessionFiles.links")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.allowed("home/mine", "print mine");
+
+    // A link to an allowed config would run it in the folder of somebody else.
+    fixture.write("home/theirs/x", "");
+    std::filesystem::create_symlink(home / "mine" / DirectoryConfigName,
+                                    home / "theirs" / DirectoryConfigName);
+    CHECK(fixture.run("cd theirs").empty());
+    CHECK(messages.take() == notTrusted(home / "theirs"));
+
+    // Another name of the same folder changes nothing.
+    std::filesystem::create_directory_symlink(home / "mine", home / "same");
+    CHECK(fixture.run("cd ../same") == "mine\n");
+
+    // What is no file is not opened: this would wait forever.
+    fixture.write("home/pipe/x", "");
+    REQUIRE(::mkfifo((home / "pipe" / DirectoryConfigName).c_str(), 0600) == 0);
+    CHECK(fixture.run("cd ../pipe").empty());
+    CHECK(messages.take().empty());
+}
+
+TEST_CASE("SessionFiles.deleted_folder")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.allowed("home/a", "print a\nset A 1");
+    CHECK(fixture.run("cd a") == "a\n");
+    std::filesystem::remove_all(home / "a");
+    CHECK(fixture.run("print x") == "x\n");
+    CHECK(around.system.variables.get("A") == "1");
+    CHECK(fixture.run(std::format("cd {}", home.string())).empty());
+    CHECK(around.system.variables.get("A") == std::nullopt);
+    CHECK(messages.take().empty());
+}
+#endif
+
+TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.write("home/a/.local-env.endo", "define ls\ndefine x\x1b[2J\nset PATH /tmp");
+    auto const answer = fixture.dirconfig({ "allow", (home / "a").string() });
+    CHECK(answer
+          == std::format("endo: trusted {}\nIt defines:\n"
+                         "  ls: unit -> i64   <- hides the command of this name\n"
+                         "  x\uFFFD[2J: unit -> i64\n"
+                         "  PATH: environment variable\n",
+                         (home / "a" / DirectoryConfigName).string()));
+#if !defined(_WIN32)
+    // A folder whose name is a trap is not part of a command to copy.
+    auto const trap = std::string { "a; rm \x1b[1m" };
+    fixture.write(std::filesystem::path { "home" } / trap / DirectoryConfigName, "print never");
+    REQUIRE(around.system.directory.changeDirectory(home / trap).has_value());
+    CHECK(fixture.run("print x") == "x\n");
+    auto const shown = messages.take();
+    REQUIRE(shown.size() == 2);
+    CHECK_FALSE(shown.front().contains('\x1b'));
+    CHECK(shown.back() == "endo: run 'dirconfig allow' in its folder to trust it");
+#endif
+}
+
+TEST_CASE("SessionFiles.dirconfig")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(fixture.dirconfig({ "list" }) == "No directory configs registered.\n");
+    fixture.allowed("home/a", "print a");
+    fixture.write("home/b/.local-env.endo", "print b");
+    REQUIRE(fixture.dirconfig({ "deny", (home / "b").string() }).starts_with("endo: denied"));
+    CHECK(fixture.dirconfig({ "list" })
+          == std::format("{} [allowed]\n{} [denied]\n",
+                         (home / "a" / DirectoryConfigName).string(),
+                         (home / "b" / DirectoryConfigName).string()));
+    CHECK(fixture.dirconfig({ "allow", "missing" }).starts_with("endo: config file not found: "));
+    CHECK(fixture.dirconfig({}) == "usage: dirconfig <allow|deny|revoke|list|reload> [path]");
+    CHECK(fixture.dirconfig({ "status" })
+          == "dirconfig: unknown subcommand 'status' (use: allow|deny|revoke|list|reload)");
+    CHECK(fixture.dirconfig({ "reload", "x" }) == "dirconfig reload: too many arguments");
+    CHECK(fixture.dirconfig({ "--help" }).contains("allow [path]"));
+}
+
+TEST_CASE("SessionFiles.ctrl_c")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, session, lines] = fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    fixture.allowed("home/a", "print a\nset A 1\nloop");
+    fixture.allowed("home/a/b", "print b");
+    // The first one is stopped, and nothing follows it: no other config, and no rest of the line.
+    around.host.isPressed = [&] {
+        return !trees.log.empty() && trees.log.back() == "read 1 .local-env.endo";
+    };
+    auto const stopped = lines.runLine("cd a/b && print never");
+    CHECK(stopped.end == PartEnd::Stopped);
+    CHECK_FALSE(stopped.shellExit);
+    around.host.isPressed = nullptr;
+    CHECK(around.output.take() == "a\n");
+    CHECK(around.system.variables.get("A") == std::nullopt);
+    CHECK(fixture.run("print x") == "x\n");
+    fixture.allowed("home/a", "print a");
+    CHECK(fixture.run("print x") == "x\na\nb\n");
+}

@@ -7,6 +7,8 @@ add_library(endo-engine STATIC
     Engine.hpp
     PromptLines.cpp
     PromptLines.hpp
+    SessionFiles.cpp
+    SessionFiles.hpp
     SourceRequests.cpp
     SourceRequests.hpp
 )
@@ -23,6 +25,7 @@ if(ENDO_TESTING)
         ConfigTrust_test.cpp
         Engine_test.cpp
         PromptLines_test.cpp
+        SessionFiles_test.cpp
         TestSurroundings.hpp
     )
     target_link_libraries(test-endo-engine endo-engine endo-codegen endo-runtime core::testing Catch2::Catch2)

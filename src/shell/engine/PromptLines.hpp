@@ -106,6 +106,24 @@ class PromptTrees
     /// @param session The name of a tree.
     /// @return The text it was made of, if it is known.
     [[nodiscard]] virtual std::optional<frontend::PromptSource> sourceOf(std::string_view session) const = 0;
+
+    /// @return A new layer for a directory config.
+    [[nodiscard]] virtual frontend::Layer openLayer() = 0;
+
+    /// Takes the names of a layer out of scope. Engine::leave() comes first.
+    /// @param layer The layer.
+    /// @return What the engine can drop.
+    [[nodiscard]] virtual std::vector<frontend::ReleasedDefinition> closeLayer(frontend::Layer layer) = 0;
+
+    /// @param path A directory config.
+    /// @return What InputTrees::neededFiles() would give for it, so itself first; or why it cannot be read.
+    [[nodiscard]] virtual std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
+        std::filesystem::path const& path) const = 0;
+
+    /// @param path A directory config.
+    /// @return The names that it brings to the prompt; or why it cannot be read.
+    [[nodiscard]] virtual std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
+        std::filesystem::path const& path) const = 0;
 };
 
 /// @param frontEnd The front end; must outlive the result.

@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/engine/SessionFiles.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <format>
+#include <iterator>
+#include <ranges>
+#include <set>
+#include <utility>
+
+#include <commands/PromptCommands.hpp>
+#include <commands/SystemText.hpp>
+#include <commands/Table.hpp>
+#include <frontend/Diagnostic.hpp>
+#include <platform/ProgramSearch.hpp>
+
+namespace endo::engine
+{
+
+using commands::CommandError;
+using frontend::Layer;
+using frontend::PartEnd;
+using frontend::SessionFile;
+
+namespace
+{
+    /// @return A path for people.
+    [[nodiscard]] std::string shown(std::filesystem::path const& path)
+    {
+        return frontend::printable(commands::fromSystemPath(path));
+    }
+
+    [[nodiscard]] std::unexpected<CommandError> mistake(std::string text)
+    {
+        return std::unexpected { CommandError { .code = EXIT_FAILURE, .message = std::move(text) } };
+    }
+
+    /// @return The command that allows a config. The folder is named only if it can be copied as it is, since
+    /// its name can be made by somebody else.
+    [[nodiscard]] std::string howToAllow(std::filesystem::path const& config)
+    {
+        constexpr auto Harmless = std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                                                     "0123456789/._-:\\" };
+        auto const folder = shown(config.parent_path());
+        if (folder.find_first_not_of(Harmless) == std::string::npos)
+            return std::format("run 'dirconfig allow {}' to trust it", folder);
+        return "run 'dirconfig allow' in its folder to trust it";
+    }
+
+    /// What a definition is, for people.
+    struct KindText
+    {
+        frontend::DefinedKind kind;
+        std::string_view text; ///< Empty if the type says it.
+        bool canHideCommand;   ///< Whether a word at the prompt means it.
+    };
+
+    constexpr auto KindTexts = std::array {
+        KindText { .kind = frontend::DefinedKind::Function, .text = "", .canHideCommand = true },
+        KindText { .kind = frontend::DefinedKind::Value, .text = "", .canHideCommand = true },
+        KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = false },
+        KindText { .kind = frontend::DefinedKind::Type, .text = "type", .canHideCommand = false },
+        KindText { .kind = frontend::DefinedKind::Module, .text = "module", .canHideCommand = false },
+        KindText { .kind = frontend::DefinedKind::EnvironmentVariable,
+                   .text = "environment variable",
+                   .canHideCommand = false },
+    };
+
+    [[nodiscard]] KindText const& textOf(frontend::DefinedKind kind)
+    {
+        for (auto const& row: KindTexts)
+            if (row.kind == kind)
+                return row;
+        std::unreachable();
+    }
+
+    /// Sets a flag, and puts it back at the end.
+    class ScopedFlag
+    {
+      public:
+        explicit ScopedFlag(bool& flag): _flag { &flag }, _before { std::exchange(flag, true) } {}
+
+        ~ScopedFlag() { *_flag = _before; }
+
+        ScopedFlag(ScopedFlag const&) = delete;
+        ScopedFlag(ScopedFlag&&) = delete;
+        ScopedFlag& operator=(ScopedFlag const&) = delete;
+        ScopedFlag& operator=(ScopedFlag&&) = delete;
+
+      private:
+        bool* _flag;
+        bool _before;
+    };
+} // namespace
+
+bool isCommand(std::string_view name,
+               core::Environment const& environment,
+               core::platform::FileSystem const& files)
+{
+    return commands::findCommand(name) != nullptr || commands::isPromptCommand(name)
+           || !platform::searchPath(environment, files, name, platform::SearchExtent::First).empty();
+}
+
+SessionFiles::SessionFiles(Parts parts, SessionPlaces places):
+    _parts { std::move(parts) }, _places { std::move(places) }
+{
+}
+
+void SessionFiles::say(std::string_view text)
+{
+    _parts.messages.show(text);
+}
+
+void SessionFiles::keepingExitCode(std::function<void()> const& run)
+{
+    auto const before = _parts.engine.lastExitCode();
+    auto const running = ScopedFlag { _isRunningFiles };
+    run();
+    _parts.engine.setLastExitCode(before);
+}
+
+std::optional<int> SessionFiles::start(PromptLines& lines)
+{
+    auto shellExit = std::optional<int> {};
+    keepingExitCode([&] {
+        if (!_places.initFile || !_parts.files.exists(*_places.initFile))
+            return;
+        auto const result = runTrusted(lines, *_places.initFile, SessionFile::Init);
+        if (!result)
+            return;
+        shellExit = result->shellExit;
+        if (result->exitCode != EXIT_SUCCESS && !shellExit)
+            say(std::format("endo: warning: init.endo exited with code {}", result->exitCode));
+    });
+    if (shellExit)
+        return shellExit;
+    auto result = PromptLines::Result {};
+    follow(lines, result);
+    return result.shellExit;
+}
+
+void SessionFiles::needCompleters(PromptLines& lines)
+{
+    if (std::exchange(_haveCompletersRun, true))
+        return;
+    keepingExitCode([&] {
+        auto names = std::set<std::filesystem::path> {};
+        for (auto const& folder: _places.completerFolders)
+        {
+            auto entries = _parts.files.listDirectory(folder);
+            if (!entries)
+                continue;
+            std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
+            for (auto const& entry: *entries)
+            {
+                if (!entry.isRegularFile || entry.path.extension() != ".endo"
+                    || !names.insert(entry.path.filename()).second)
+                    continue;
+                auto const result = runTrusted(lines, entry.path, SessionFile::Completer);
+                // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the
+                // completer.
+                if (result && result->end == PartEnd::Stopped && !result->shellExit)
+                    return;
+            }
+        }
+    });
+}
+
+std::optional<PromptLines::Result> SessionFiles::runTrusted(PromptLines& lines,
+                                                            std::filesystem::path const& path,
+                                                            SessionFile kind)
+{
+    auto const text = _parts.files.readFile(path);
+    if (!text)
+    {
+        say(std::format("endo: warning: cannot read {}: {}", shown(path), frontend::printable(text.error())));
+        return std::nullopt;
+    }
+    return lines.runFile(*text, path, kind, Layer::Prompt);
+}
+
+// {{{ Directory configs
+
+std::vector<std::filesystem::path> SessionFiles::configsAt(std::filesystem::path const& folder) const
+{
+    if (!_places.home)
+        return {};
+    auto const& files = _parts.files;
+    auto const home = files.weaklyCanonical(*_places.home);
+    auto configs = std::vector<std::filesystem::path> {};
+    auto current = files.weaklyCanonical(folder);
+    while (true)
+    {
+        // Nothing but a file: reading a pipe would never end.
+        if (auto config = current / DirectoryConfigName; files.isRegularFile(config))
+            configs.push_back(std::move(config));
+        if (current == home || current == current.parent_path())
+            break;
+        current = current.parent_path();
+    }
+    std::ranges::reverse(configs);
+    return configs;
+}
+
+void SessionFiles::follow(PromptLines& lines, PromptLines::Result& result)
+{
+    if (_isRunningFiles || result.shellExit)
+        return;
+    auto const folder = commands::currentDirectory(_parts.directory);
+    auto const hasMoved = folder && folder != _folder;
+    if (!hasMoved && !_isReloadWanted && _redecided.empty())
+        return;
+
+    // Without a working directory the configs stay that were there, unless they are asked for again.
+    auto const before = [&] {
+        return _configs | std::views::transform(&Config::path) | std::ranges::to<std::vector>();
+    };
+    auto const wanted = folder ? configsAt(*folder) : before();
+    if (folder)
+        _folder = *folder;
+    auto const redecided = std::exchange(_redecided, {});
+    keepingExitCode([&] {
+        if (std::exchange(_isReloadWanted, false))
+            change(lines, {}, {});
+        if (auto const stopped = change(lines, wanted, redecided))
+        {
+            result.end = PartEnd::Stopped;
+            result.shellExit = stopped->shellExit;
+        }
+    });
+    if (result.shellExit)
+        result.exitCode = *result.shellExit;
+}
+
+std::optional<PromptLines::Result> SessionFiles::change(PromptLines& lines,
+                                                        std::vector<std::filesystem::path> const& wanted,
+                                                        std::span<Redecided const> redecided)
+{
+    auto const isRedecided = [&](std::filesystem::path const& path) {
+        return std::ranges::contains(redecided, path, &Redecided::path);
+    };
+    // Those inside of one that changes are entered again too, as they may hide something of it.
+    auto const firstChange =
+        std::ranges::mismatch(_configs, wanted, [&](Config const& config, auto const& path) {
+            return config.path == path && !isRedecided(path);
+        }).in1;
+    auto const kept = std::ranges::distance(_configs.begin(), firstChange);
+    for (auto const& config: _configs | std::views::drop(kept) | std::views::reverse)
+        leave(lines, config);
+    _configs.erase(firstChange, _configs.end());
+
+    // All of them count from now on, also if entering them is stopped: they are not tried at each line.
+    std::ranges::transform(wanted | std::views::drop(kept),
+                           std::back_inserter(_configs),
+                           [](auto const& path) { return Config { .path = path, .layer = std::nullopt }; });
+    for (auto& config: _configs | std::views::drop(kept))
+    {
+        auto const decision = std::ranges::find(redecided, config.path, &Redecided::path);
+        auto const mention = decision == redecided.end() ? Mention::Yes : decision->mention;
+        if (auto const result = enter(lines, config, mention); result && result->end == PartEnd::Stopped)
+            return result;
+    }
+    return std::nullopt;
+}
+
+void SessionFiles::leave(PromptLines& lines, Config const& config)
+{
+    if (!config.layer)
+        return;
+    lines.show(_parts.engine.leave(*config.layer));
+    _parts.engine.release(_parts.trees.closeLayer(*config.layer));
+}
+
+std::optional<std::string> SessionFiles::allowedText(std::filesystem::path const& config,
+                                                     ConfigHash& hash,
+                                                     Mention mention)
+{
+    auto const entry = _parts.trust.find(config);
+    if (!entry)
+    {
+        say(std::format("endo: {} does not run, since it is not known whether you trust it: {}",
+                        shown(config),
+                        frontend::printable(entry.error())));
+        return std::nullopt;
+    }
+    if (*entry)
+    {
+        auto files = _parts.trees.configFiles(config);
+        if (!files || files->empty())
+        {
+            say(std::format("endo: warning: cannot read {}{}",
+                            shown(config),
+                            files ? "" : std::format(": {}", frontend::printable(files.error()))));
+            return std::nullopt;
+        }
+        hash = (*entry)->hash;
+        if (hashOf(config.parent_path(), *files) == hash)
+        {
+            if ((*entry)->decision == TrustDecision::Denied)
+                return std::nullopt;
+            return std::move(files->front().text);
+        }
+    }
+    if (mention == Mention::Yes || *entry)
+    {
+        auto const hasChanged = *entry && (*entry)->decision == TrustDecision::Allowed;
+        say(std::format("endo: directory config {}: {}",
+                        hasChanged ? "has changed since you trusted it" : "found but not trusted",
+                        shown(config)));
+        say(std::format("endo: {}", howToAllow(config)));
+    }
+    return std::nullopt;
+}
+
+std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Config& config, Mention mention)
+{
+    auto hash = ConfigHash {};
+    auto const text = allowedText(config.path, hash, mention);
+    if (!text)
+        return std::nullopt;
+
+    auto const layer = _parts.trees.openLayer();
+    auto const forget = [&] {
+        _parts.engine.release(_parts.trees.closeLayer(layer));
+    };
+    auto const input = lines.readFile(*text, config.path, SessionFile::DirectoryConfig, layer);
+    // Its modules may have changed since allowedText(). From here on they cannot: next() gives out these
+    // texts.
+    if (input->status() == frontend::InputStatus::Ready
+        && hashOf(config.path.parent_path(), input->neededFiles()) != hash)
+    {
+        forget();
+        say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));
+        return std::nullopt;
+    }
+    // The hash does not cover what it would run, and its names would stay when the config is left.
+    _parts.requests.setRefusal("a directory config cannot use it; 'import' can be used instead");
+    auto const result = lines.runRead(*input, *text);
+    _parts.requests.setRefusal(std::nullopt);
+    if (result.end == PartEnd::Succeeded)
+    {
+        config.layer = layer;
+        return result;
+    }
+    // The engine has closed what it had opened.
+    forget();
+    if (result.end == PartEnd::Failed)
+        say(std::format("endo: warning: {} exited with code {}", shown(config.path), result.exitCode));
+    return result;
+}
+
+// }}}
+// {{{ dirconfig
+
+struct SessionFiles::Subcommand
+{
+    std::string_view name;
+    std::string_view arguments; ///< For the help.
+    std::string_view text;      ///< What it does, for the help.
+    bool takesPath;             ///< Whether a path can follow.
+    Answer (*run)(SessionFiles& self, std::filesystem::path const& config);
+};
+
+std::span<SessionFiles::Subcommand const> SessionFiles::subcommands()
+{
+    static constexpr auto All = std::array {
+        Subcommand { .name = "allow",
+                     .arguments = "[path]",
+                     .text = "Trust a directory config as it is now, and run it",
+                     .takesPath = true,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& config) { return self.allow(config); } },
+        Subcommand { .name = "deny",
+                     .arguments = "[path]",
+                     .text = "Never run a directory config as it is now",
+                     .takesPath = true,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& config) { return self.deny(config); } },
+        Subcommand { .name = "revoke",
+                     .arguments = "[path]",
+                     .text = "Forget the decision about a directory config",
+                     .takesPath = true,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& config) { return self.revoke(config); } },
+        Subcommand {
+            .name = "list",
+            .arguments = "",
+            .text = "List all decisions",
+            .takesPath = false,
+            .run = [](SessionFiles& self, std::filesystem::path const& /*config*/) { return self.list(); } },
+        Subcommand { .name = "reload",
+                     .arguments = "",
+                     .text = "Leave all directory configs and run them again",
+                     .takesPath = false,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& /*config*/) { return self.reload(); } },
+    };
+    return All;
+}
+
+SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arguments)
+{
+    auto const names = [] {
+        return subcommands() | std::views::transform(&Subcommand::name) | std::views::join_with('|')
+               | std::ranges::to<std::string>();
+    };
+    if (arguments.empty())
+        return mistake(std::format("usage: dirconfig <{}> [path]", names()));
+    auto const& name = arguments.front();
+    if (name == "-h" || name == "--help")
+    {
+        auto help = std::format("usage: dirconfig <{}> [path]\n\n", names());
+        for (auto const& subcommand: subcommands())
+            help += std::format("  {:<14} {}\n",
+                                std::format("{} {}", subcommand.name, subcommand.arguments),
+                                subcommand.text);
+        return help + std::format("\nWithout a path: {} in the working directory.\n", DirectoryConfigName);
+    }
+    auto const subcommand = std::ranges::find(subcommands(), name, &Subcommand::name);
+    if (subcommand == subcommands().end())
+        return mistake(
+            std::format("dirconfig: unknown subcommand '{}' (use: {})", frontend::printable(name), names()));
+    if (arguments.size() > (subcommand->takesPath ? 2U : 1U))
+        return mistake(std::format("dirconfig {}: too many arguments", subcommand->name));
+    if (!subcommand->takesPath)
+        return subcommand->run(*this, {});
+    return configOf(arguments.subspan(1)).and_then([&](std::filesystem::path const& config) {
+        return subcommand->run(*this, config);
+    });
+}
+
+std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
+    std::span<std::string const> argument) const
+{
+    auto path = std::filesystem::path { DirectoryConfigName };
+    if (!argument.empty())
+    {
+        auto written = commands::toSystemPath(argument.front());
+        if (!written)
+            return mistake("dirconfig: this is no path");
+        path = *std::move(written);
+    }
+    if (path.is_relative())
+    {
+        auto const folder = commands::currentDirectory(_parts.directory);
+        if (!folder)
+            return mistake(std::format("dirconfig: {}", frontend::printable(folder.error())));
+        path = *folder / path;
+    }
+    if (_parts.files.isDirectory(path))
+        path /= DirectoryConfigName;
+    return configPath(_parts.files, path);
+}
+
+std::expected<ConfigHash, CommandError> SessionFiles::hashOnDisk(std::filesystem::path const& config) const
+{
+    if (!_parts.files.isRegularFile(config))
+        return mistake(std::format("endo: config file not found: {}", shown(config)));
+    auto const files = _parts.trees.configFiles(config);
+    if (!files || files->empty())
+        return mistake(std::format("endo: error reading {}{}",
+                                   shown(config),
+                                   files ? "" : std::format(": {}", frontend::printable(files.error()))));
+    return hashOf(config.parent_path(), *files);
+}
+
+SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config)
+{
+    auto const hash = hashOnDisk(config);
+    if (!hash)
+        return std::unexpected { hash.error() };
+    auto const names = _parts.trees.definedNames(config);
+    if (!names)
+        return mistake(
+            std::format("endo: error reading {}: {}", shown(config), frontend::printable(names.error())));
+    // The names must be those of the text that is trusted.
+    if (hashOnDisk(config) != hash)
+        return mistake(std::format("endo: {} has changed while it was read", shown(config)));
+    if (auto const kept = _parts.trust.keep(config, { .hash = *hash, .decision = TrustDecision::Allowed });
+        !kept)
+        return mistake(std::format("endo: cannot keep the decision: {}", frontend::printable(kept.error())));
+    _redecided.push_back({ .path = config, .mention = Mention::Yes });
+    return std::format("endo: trusted {}\n{}", shown(config), describe(*names));
+}
+
+SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
+{
+    auto const hash = hashOnDisk(config);
+    if (!hash)
+        return std::unexpected { hash.error() };
+    if (auto const kept = _parts.trust.keep(config, { .hash = *hash, .decision = TrustDecision::Denied });
+        !kept)
+        return mistake(std::format("endo: cannot keep the decision: {}", frontend::printable(kept.error())));
+    _redecided.push_back({ .path = config, .mention = Mention::Yes });
+    return std::format("endo: denied {}\n", shown(config));
+}
+
+SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
+{
+    if (auto const forgotten = _parts.trust.forget(config); !forgotten)
+        return mistake(
+            std::format("endo: cannot forget the decision: {}", frontend::printable(forgotten.error())));
+    _redecided.push_back({ .path = config, .mention = Mention::No });
+    return std::format("endo: revoked trust for {}\n", shown(config));
+}
+
+SessionFiles::Answer SessionFiles::list() const
+{
+    auto const all = _parts.trust.list();
+    if (!all)
+        return mistake(std::format("dirconfig: {}", frontend::printable(all.error())));
+    if (all->empty())
+        return "No directory configs registered.\n";
+    auto text = std::string {};
+    for (auto const& [config, decision]: *all)
+        text += std::format("{} [{}]\n",
+                            frontend::printable(config),
+                            decision == TrustDecision::Allowed ? "allowed" : "denied");
+    return text;
+}
+
+SessionFiles::Answer SessionFiles::reload()
+{
+    _isReloadWanted = true;
+    return std::string {};
+}
+
+std::string SessionFiles::describe(std::span<frontend::DefinedName const> names) const
+{
+    if (names.empty())
+        return "It defines nothing.\n";
+    auto text = std::string { "It defines:\n" };
+    for (auto const& [name, kind, type]: names)
+    {
+        auto const& row = textOf(kind);
+        text += std::format(
+            "  {}: {}{}\n",
+            frontend::printable(name),
+            row.text.empty() ? frontend::printable(type) : std::string { row.text },
+            row.canHideCommand && _parts.isCommand(name) ? "   <- hides the command of this name" : "");
+    }
+    return text;
+}
+
+// }}}
+
+} // namespace endo::engine

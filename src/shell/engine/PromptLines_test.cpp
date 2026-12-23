@@ -115,6 +115,26 @@ class FakeTrees final: public PromptTrees
         return endo::frontend::PromptSource { .file = {}, .text = std::format("text of {}", session) };
     }
 
+    // For directory configs, which SessionFiles_test.cpp tests.
+    [[nodiscard]] Layer openLayer() override { return Layer { 1 }; }
+
+    [[nodiscard]] std::vector<endo::frontend::ReleasedDefinition> closeLayer(Layer /*layer*/) override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::expected<std::vector<endo::frontend::NeededFile>, std::string> configFiles(
+        std::filesystem::path const& /*path*/) const override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::expected<std::vector<endo::frontend::DefinedName>, std::string> definedNames(
+        std::filesystem::path const& /*path*/) const override
+    {
+        return {};
+    }
+
   private:
     class Input final: public InputTrees
     {

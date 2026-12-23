@@ -83,6 +83,25 @@ namespace
             return _frontEnd->sourceOf(session);
         }
 
+        [[nodiscard]] frontend::Layer openLayer() override { return _frontEnd->openLayer(); }
+
+        [[nodiscard]] std::vector<frontend::ReleasedDefinition> closeLayer(frontend::Layer layer) override
+        {
+            return _frontEnd->closeLayer(layer);
+        }
+
+        [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
+            std::filesystem::path const& path) const override
+        {
+            return _frontEnd->configFiles(path);
+        }
+
+        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
+            std::filesystem::path const& path) const override
+        {
+            return _frontEnd->definedNames(path);
+        }
+
       private:
         frontend::PromptFrontEnd* _frontEnd;
     };

@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <shell/engine/ConfigTrust.hpp>
+#include <shell/engine/Engine.hpp>
+#include <shell/engine/PromptLines.hpp>
+#include <shell/engine/SourceRequests.hpp>
+
+#include <core/Environment.hpp>
+#include <core/platform/FileSystem.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <commands/CommandError.hpp>
+#include <frontend/prompt/PromptTypes.hpp>
+
+/// @file SessionFiles.hpp
+/// Runs the files that belong to a prompt: `init.endo`, the completers and the directory configs.
+
+namespace endo::engine
+{
+
+/// The name of a directory config.
+constexpr std::string_view DirectoryConfigName = ".local-env.endo";
+
+/// Where the files are.
+struct SessionPlaces
+{
+    std::optional<std::filesystem::path> initFile; ///< `init.endo`; nothing if it is not wanted.
+    /// The folders of completers. Of two files with the same name, that in the earlier folder runs.
+    std::vector<std::filesystem::path> completerFolders;
+    /// The last folder in which configs are looked for on the way up; without it there are none.
+    std::optional<std::filesystem::path> home;
+};
+
+/// @param name A name.
+/// @param environment Has PATH.
+/// @param files Where to look for programs.
+/// @return Whether it is a built-in command or a program, so that a definition of this name hides one.
+[[nodiscard]] bool isCommand(std::string_view name,
+                             core::Environment const& environment,
+                             core::platform::FileSystem const& files);
+
+/// Runs the session files at their time.
+///
+/// Directory configs are those in the working directory and above. They run from the outermost to the
+/// innermost and are left in the reverse order. One runs only if the user has allowed exactly its text and
+/// the texts of the modules that come from its folder: the texts that are compared are those that run. Of a
+/// config about which there is no decision, nothing is read.
+///
+/// Everything that is shown here is free of control characters.
+class SessionFiles final: public PartFollower
+{
+  public:
+    /// What it works with; all of it must outlive this object.
+    struct Parts
+    {
+        Engine& engine;                                    ///< Runs the files.
+        PromptTrees& trees;                                ///< Reads them.
+        TrustStore& trust;                                 ///< Which configs are allowed.
+        core::platform::FileSystem const& files;           ///< Has them.
+        core::platform::WorkingDirectory const& directory; ///< Decides which configs count.
+        SourceRequests& requests;                          ///< What `source` asks for; refused in a config.
+        PromptMessages& messages;                          ///< Shows what the user has to know.
+        std::function<bool(std::string_view)> isCommand;   ///< See isCommand().
+    };
+
+    /// @param parts What it works with.
+    /// @param places Where the files are.
+    SessionFiles(Parts parts, SessionPlaces places);
+
+    /// Runs `init.endo`, and then the configs of the working directory. For the start of a prompt.
+    /// @param lines Runs them.
+    /// @return The exit code if one of them ends the shell.
+    [[nodiscard]] std::optional<int> start(PromptLines& lines);
+
+    /// Runs the completers, if they have not run yet. For the first completion of arguments. `$?` stays.
+    /// @param lines Runs them.
+    void needCompleters(PromptLines& lines);
+
+    /// Leaves and enters directory configs if the part has changed the working directory or the trust.
+    /// @param lines Runs them.
+    /// @param result That of the part. Changes only if a config is stopped or ends the shell.
+    void follow(PromptLines& lines, PromptLines::Result& result) override;
+
+    /// Does what the command `dirconfig` asks for. Runs nothing: what changes for the configs that count is
+    /// done by the next follow().
+    /// @param arguments Its arguments, without its name.
+    /// @return What it prints, with line ends; or what is wrong.
+    [[nodiscard]] std::expected<std::string, commands::CommandError> runDirconfig(
+        std::span<std::string const> arguments);
+
+  private:
+    using Answer = std::expected<std::string, commands::CommandError>;
+
+    /// Whether a config that is not allowed is mentioned.
+    enum class Mention : uint8_t
+    {
+        No,
+        Yes,
+    };
+
+    /// A directory config that counts here.
+    struct Config
+    {
+        std::filesystem::path path;           ///< See configPath().
+        std::optional<frontend::Layer> layer; ///< What it has defined; nothing if it does not run.
+    };
+
+    /// A config about which the user has decided anew.
+    struct Redecided
+    {
+        std::filesystem::path path;
+        Mention mention {};
+    };
+
+    /// A subcommand of `dirconfig`.
+    struct Subcommand;
+
+    [[nodiscard]] static std::span<Subcommand const> subcommands();
+
+    /// Calls something that runs files, and then sets `$?` again.
+    void keepingExitCode(std::function<void()> const& run);
+
+    /// @return The configs that count in a folder, the outermost first.
+    [[nodiscard]] std::vector<std::filesystem::path> configsAt(std::filesystem::path const& folder) const;
+
+    /// Leaves the configs that do not count any more, and enters the others.
+    /// @param lines Runs them.
+    /// @param wanted Those that count.
+    /// @param redecided Those that are entered again although they counted before.
+    /// @return What has stopped it, if anything did.
+    std::optional<PromptLines::Result> change(PromptLines& lines,
+                                              std::vector<std::filesystem::path> const& wanted,
+                                              std::span<Redecided const> redecided);
+
+    void leave(PromptLines& lines, Config const& config);
+
+    /// Runs a config if it is allowed.
+    /// @param lines Runs it.
+    /// @param config The config; gets its layer if it has run to its end.
+    /// @param mention Whether to say so if it is not allowed.
+    /// @return How it ended; nothing if it did not run.
+    std::optional<PromptLines::Result> enter(PromptLines& lines, Config& config, Mention mention);
+
+    /// @return The text of a config if it is allowed.
+    [[nodiscard]] std::optional<std::string> allowedText(std::filesystem::path const& config,
+                                                         ConfigHash& hash,
+                                                         Mention mention);
+
+    /// Runs a file that needs no trust.
+    /// @return How it ended; nothing if there is none, or it cannot be read.
+    std::optional<PromptLines::Result> runTrusted(PromptLines& lines,
+                                                  std::filesystem::path const& path,
+                                                  frontend::SessionFile kind);
+
+    [[nodiscard]] Answer allow(std::filesystem::path const& config);
+    [[nodiscard]] Answer deny(std::filesystem::path const& config);
+    [[nodiscard]] Answer revoke(std::filesystem::path const& config);
+    [[nodiscard]] Answer list() const;
+    [[nodiscard]] Answer reload();
+
+    /// @return The hash of a config as it is on the disk; or what is wrong.
+    [[nodiscard]] std::expected<ConfigHash, commands::CommandError> hashOnDisk(
+        std::filesystem::path const& config) const;
+
+    /// @return The config that an argument of `dirconfig` means, that of the working directory without one.
+    [[nodiscard]] std::expected<std::filesystem::path, commands::CommandError> configOf(
+        std::span<std::string const> argument) const;
+
+    /// @return The names that a config defines, a line for each.
+    [[nodiscard]] std::string describe(std::span<frontend::DefinedName const> names) const;
+
+    void say(std::string_view text);
+
+    Parts _parts;
+    SessionPlaces _places;
+    std::vector<Config> _configs;                 ///< Those that count, the outermost first.
+    std::optional<std::filesystem::path> _folder; ///< The working directory for which they were looked up.
+    std::vector<Redecided> _redecided;            ///< What the next follow() has to enter again.
+    bool _isReloadWanted = false;                 ///< Whether it has to enter all of them again.
+    bool _isRunningFiles = false;                 ///< Whether follow() was called by a file that runs here.
+    bool _haveCompletersRun = false;
+};
+
+} // namespace endo::engine
