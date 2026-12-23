@@ -212,12 +212,34 @@ namespace
         });
     }
 
+    /// The place where a top-level value gets its value.
+    std::optional<typedtree::SourceRange> initialisationOf(typedtree::Tree const& tree,
+                                                           typedtree::BindingId id)
+    {
+        auto expressions = std::views::iota(uint32_t { 0 })
+                           | std::views::transform([](uint32_t index) { return typedtree::ExprId { index }; })
+                           | std::views::take_while([&](typedtree::ExprId it) { return tree.contains(it); });
+        for (auto const it: expressions)
+        {
+            auto const* const init = std::get_if<typedtree::InitTopLevelExpr>(&tree.expr(it).kind);
+            if (init != nullptr && init->binding == id)
+                return tree.expr(it).range;
+        }
+        return std::nullopt;
+    }
+
     /// Adds a top-level value to the module, without its value.
     Lowered declareValue(ModuleContext& module, typedtree::BindingId id)
     {
-        return representationOf(module, module.tree().binding(id).type)
-            .transform(
-                [&](Representation const& representation) { module.declareValue(id, representation); });
+        auto const& tree = module.tree();
+        auto const& binding = tree.binding(id);
+        return representationOf(module, binding.type)
+            .transform([&](Representation const& representation) { module.declareValue(id, representation); })
+            .transform_error([&](CompileError error) {
+                error.message += std::format(", such as the top-level value '{}'", binding.name);
+                error.range = initialisationOf(tree, id);
+                return error;
+            });
     }
 
     /// Writes all functions of the module.
