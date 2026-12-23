@@ -50,6 +50,44 @@ struct FieldsOf
     std::optional<std::span<TypeId const>> arguments; ///< The types for the variables in them.
 };
 
+/// The module of all built-in types.
+constexpr auto BuiltinModule = std::string_view { "builtin" };
+
+/// Whether values of a built-in record can be compared with `<`, which is not so for other records.
+enum class RecordOrder : uint8_t
+{
+    None,
+    Ordered,
+};
+
+/// Where values of a built-in record can come from.
+enum class RecordSource : uint8_t
+{
+    Anywhere,     ///< Also from a `record` or `updateRecord` in the tree.
+    OnlyBuiltins, ///< Only from built-in functions, because its fields depend on each other.
+};
+
+/// A field of a built-in record.
+struct BuiltinField
+{
+    std::string_view name; ///< Its name.
+    Primitive type {};     ///< Its type.
+};
+
+/// A record type of the module `builtin` whose meaning goes beyond its fields.
+struct BuiltinRecord
+{
+    std::string_view name;                        ///< The name of the type.
+    std::span<BuiltinField const> fields;         ///< Its fields in the order of declaration.
+    RecordOrder order = RecordOrder::None;        ///< Whether it is ordered.
+    RecordSource source = RecordSource::Anywhere; ///< Where its values come from.
+};
+
+/// @param module The module of a type.
+/// @param name The name of the type.
+/// @return The built-in record with that name, or null if the type is none of them.
+[[nodiscard]] BuiltinRecord const* findBuiltinRecord(std::string_view module, std::string_view name);
+
 /// Counts something in words.
 /// @return For example `1 child` or `2 children`.
 [[nodiscard]] std::string counted(std::size_t count, std::string_view one, std::string_view many);
