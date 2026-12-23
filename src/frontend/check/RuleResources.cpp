@@ -105,7 +105,6 @@ namespace
 
         /// Checks the names in a pattern, and `_`, which loses the value.
         /// @param place Where the `let` stands; this chooses the hint.
-        ///                   answer only chooses the hint.
         void check(syntax::Pattern const& pattern, LetPlace place)
         {
             auto const* const type = typeOfNode(_input.file, pattern.id);
