@@ -123,6 +123,7 @@ no `&` there, and nobody has to write `uses`. The [shell overview](../shell/inde
 - [Files and modules](modules-and-imports.md): kinds of files, imports, and which of today's features files keep
 - [Standard library](standard-library.md): the built-in functions
 - [Lexical elements](lexical-elements.md): lines, comments, names, reserved words, literals
+- [Grammar](grammar.md): the syntax in a formal notation
 - [Checking files](check.md): `endo check`, its options and its output
 
-Pages about the grammar and about what changed from the language of today are still to be written.
+A page about what changed from the language of today is still to be written.
