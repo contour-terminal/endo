@@ -407,6 +407,11 @@ A file sees only its own names, its imports and the library. It no longer sees w
 prompt defined. An `.endo` file that you run as a command runs in a process of its own. It can no longer
 change the directory or the variables of your session. At the prompt, `source file.endo` still does that.
 
+**Interface files.** Until now, Endo compared a module `Tools.endo` with a file `Tools.endoi` beside it, if you
+had written one. It no longer reads such files. The types of what a module exports stand in the module itself.
+If there is still a `Tools.endoi`, the import gives a warning. You can delete the file. It is planned that
+`endo check --signatures` writes such files, for people who review a module; this does not exist yet.
+
 ### Completers
 
 <!-- before -->
