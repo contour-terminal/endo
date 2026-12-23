@@ -444,8 +444,8 @@ of it. Source such as `&> f` becomes two redirects with the same range.
 | 1 | Evaluate all operands in the order listed. | as for the operands of any expression |
 | 2 | Write out what `print` and `println` have buffered. | |
 | 3 | Expand all patterns, in the order listed. | Nothing starts. The result is the `Error` of the first pattern that fails, with code 1. |
-| 4 | Find the files of all external programs, as the built-in command `which` does. If a `set` names `PATH`, its value is searched. | Nothing starts. The result is the `Error` of the last program that is not found, with code 127. |
-| 5 | Open the files of all redirects, in the order listed. | Nothing starts. The result is an `Error` with code 126 for the first file that cannot be opened. Files opened before stay as they are, possibly emptied. |
+| 4 | Find the files of all external programs, as the built-in command `which` does. If a `set` names `PATH`, its value is searched. | Nothing starts. The result is the `Error` of the last program that fails here: with code 127 if it is not found, and with code 126 if the file exists but may not be executed. A file whose name ends with `.endo` needs no permission to be executed. |
+| 5 | Look for the code point 0 in all arguments, names of programs and values of `set`. Then open the files of all redirects, in the order listed. | Nothing starts. The result is an `Error` with code 126: if the code point 0 occurs, for that, and no file is opened; otherwise for the first file that cannot be opened. Files opened before stay as they are, possibly emptied. |
 | 6 | Connect the stages and start all of them. They run at the same time. | A stage that cannot start has failed with code 126. The others run on. |
 | 7 | Wait until every stage has ended. For `capture`, also read the output to its end. | |
 | 8 | Handle Ctrl-C, see [below](#ctrl-c-while-a-command-runs). | |
@@ -462,8 +462,7 @@ of it. Source such as `&> f` becomes two redirects with the same range.
   `capture`.
 - **Variables** are added to the inherited environment of every `program`, and of the program that the built-in
   command `timeout` starts. Other built-in commands do not see them. Endo's own environment does not change.
-- **Arguments** reach a stage exactly as they are. A `program` with an argument that contains the code point 0
-  cannot start, which is a failure of step 6.
+- **Arguments** reach a stage exactly as they are. None can contain the code point 0; see step 5.
 - **Endo scripts.** A `program` whose file name ends with `.endo` runs as `endo file arguments`, in a process of
   its own.
 - **Processes left behind.** A program may leave processes behind. Endo does not wait for them, except that
@@ -519,11 +518,12 @@ The messages below are examples; their wording is not fixed.
 | a stage ends with another exit code | that code | `'git' failed with exit code 128` |
 | a stage is ended by signal *n* | 128 + *n* | `'git' was ended by signal 15` |
 | a program is not found | 127 | `'gti' was not found` |
-| a stage cannot start, or the file of a redirect cannot be opened | 126 | `cannot open 'out.txt': permission denied` |
+| the file of a program may not be executed, the code point 0 occurs where step 5 looks for it, the file of a redirect cannot be opened, or a stage cannot start | 126 | `cannot open 'out.txt': permission denied` |
+| a built-in command cannot write its output, except in the cases below | its exit code, or 1 if that is 0 | `'cat' could not write its output` |
 | a stage ends because the next one stopped reading | not failed | |
 
-A stage that is not the last has ended because the next one stopped reading, and so has not failed, in exactly
-these cases:
+A stage has ended because the next one stopped reading, and so has not failed, if it is not the last, its output or
+its errors still go into the pipe after its redirects, and one of these is true:
 
 - It is a built-in command whose writing failed because the pipe was closed.
 - On Unix, signal 13 (`SIGPIPE`) ended it, or its exit code is 141. Programs are started with the default action
@@ -531,7 +531,8 @@ these cases:
 - On Windows, the next stage ended before it, whatever its exit code.
 
 With `print`, a built-in command as the last stage has not failed either if its writing failed because nobody reads
-the standard output of Endo any more.
+the standard output of Endo any more. A built-in command that cannot write for any other reason, such as a full
+disk, has failed.
 
 ### Captured output
 
