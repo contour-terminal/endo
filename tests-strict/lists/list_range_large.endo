@@ -6,9 +6,9 @@
 
 uses console
 
-let rec sumAcc acc xs =
+let rec sumAcc (acc: bigint) xs =
     match xs with
     | [] -> acc
-    | h :: t -> sumAcc (acc + h) t
+    | h :: t -> sumAcc (acc + bigint h) t
 
 print (sumAcc 0 [1..10])

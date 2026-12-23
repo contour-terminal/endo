@@ -6,4 +6,4 @@
 
 uses console
 
-print ([1; 2; 3; 4; 5] |> drop 2 |> fold 0 (fun a x -> a + x))
+print ([1; 2; 3; 4; 5] |> drop 2 |> fold 0 (fun (a: bigint) x -> a + x))

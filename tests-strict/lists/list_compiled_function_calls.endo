@@ -6,7 +6,7 @@
 
 uses console
 
-let f (x: i64): i64 = x * 2
+let f (x: bigint): bigint = x * 2
 
 let r = [f 1; f 2; f 3]
 

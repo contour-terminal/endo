@@ -6,6 +6,8 @@
 
 uses console
 
-let sumFrom0 = fold 0
+let zero: bigint = 0
 
-print (sumFrom0 (fun acc x -> acc + x) [1; 2; 3])
+let sumFrom0 = fold zero
+
+print (sumFrom0 (fun (acc: bigint) x -> acc + x) [1; 2; 3])

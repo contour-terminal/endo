@@ -6,4 +6,4 @@
 
 uses console
 
-print (fold 0 (fun acc x -> acc + x) [7])
+print (fold 0 (fun (acc: bigint) x -> acc + x) [7])

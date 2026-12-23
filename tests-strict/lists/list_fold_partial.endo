@@ -6,6 +6,6 @@
 
 uses console
 
-let sum = fold 0 (fun acc x -> acc + x)
+let sum = fold 0 (fun (acc: bigint) x -> acc + x)
 
 print (sum [1; 2; 3])

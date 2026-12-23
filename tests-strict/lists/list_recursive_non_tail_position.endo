@@ -6,7 +6,7 @@
 
 uses console
 
-let rec sum xs =
+let rec sum (xs: list<bigint>): bigint =
     match xs with
     | [] -> 0
     | h :: t -> h + (sum t)

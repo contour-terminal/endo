@@ -6,4 +6,6 @@
 
 uses console
 
-print ([1; 2; 3] |> map (_ * _) |> fold 0 (fun acc x -> acc + x))
+let numbers: list<bigint> = [1; 2; 3]
+
+print (numbers |> map (_ * _) |> fold 0 (fun (acc: bigint) x -> acc + x))

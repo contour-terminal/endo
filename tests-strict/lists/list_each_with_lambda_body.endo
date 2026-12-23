@@ -9,4 +9,6 @@
 
 uses console
 
-[10; 20; 30] |> each (fun x -> println (x * 2)) |> ignore
+let numbers: list<bigint> = [10; 20; 30]
+
+numbers |> each (fun x -> println (x * 2)) |> ignore

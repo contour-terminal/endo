@@ -6,4 +6,6 @@
 
 uses console
 
-print ([1; 2; 3] |> map (_ * 2) |> reverse)
+let numbers: list<bigint> = [1; 2; 3]
+
+print (numbers |> map (_ * 2) |> reverse)

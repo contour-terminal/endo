@@ -6,6 +6,6 @@
 
 uses console
 
-let double x = x * 2
+let double (x: bigint) = x * 2
 
 print (map double [1; 2; 3])

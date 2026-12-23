@@ -6,6 +6,8 @@
 
 uses console
 
-let doubleAll = map (_ * 2)
+let numbers: list<bigint> = [1; 2; 3]
 
-print (doubleAll [1; 2; 3])
+let doubleAll = map (fun (x: bigint) -> x * 2)
+
+print (doubleAll numbers)

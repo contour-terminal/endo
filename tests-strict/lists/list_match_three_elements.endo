@@ -6,7 +6,9 @@
 
 uses console
 
-let x = [1; 2; 3]
+let numbers: list<bigint> = [1; 2; 3]
+
+let x = numbers
 
 let r =
     match x with

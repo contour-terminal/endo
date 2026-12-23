@@ -6,6 +6,8 @@
 
 uses console
 
-let s = [for x in [1; 2; 3; 4] -> x * x]
+let numbers: list<bigint> = [1; 2; 3; 4]
+
+let s = [for x in numbers -> x * x]
 
 print s

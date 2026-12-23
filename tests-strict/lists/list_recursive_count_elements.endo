@@ -6,7 +6,7 @@
 
 uses console
 
-let rec countAbove threshold acc xs =
+let rec countAbove threshold (acc: bigint) xs =
     match xs with
     | [] -> acc
     | h :: t ->

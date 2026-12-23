@@ -6,7 +6,7 @@
 
 uses console
 
-let r = reduce (fun a b -> a + b) [42]
+let r = reduce (fun (a: bigint) b -> a + b) [42]
 
 match r with
 | Some v -> print v

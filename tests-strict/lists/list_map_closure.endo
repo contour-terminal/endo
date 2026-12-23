@@ -6,6 +6,8 @@
 
 uses console
 
-let offset = 10
+let numbers: list<bigint> = [1; 2; 3]
 
-print (map (_ + offset) [1; 2; 3])
+let offset: bigint = 10
+
+print (map (_ + offset) numbers)

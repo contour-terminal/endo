@@ -6,4 +6,6 @@
 
 uses console
 
-print (map (_ + 10) [5])
+let numbers: list<bigint> = [5]
+
+print (map (_ + 10) numbers)
