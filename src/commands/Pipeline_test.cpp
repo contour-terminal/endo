@@ -556,11 +556,13 @@ TEST_CASE("commands.Pipeline.interrupt.programUnderTimeout")
     auto fixture = Fixture {};
     auto const ready = fixture.path("ready");
     auto next = std::chrono::steady_clock::time_point {};
+    auto presses = 0;
     fixture.takeInterrupt = [&] {
         auto const now = std::chrono::steady_clock::now();
-        if (now < next || !fixture.read("ready").contains('\n'))
+        if (presses == 2 || now < next || !fixture.read("ready").contains('\n'))
             return Interrupt::None;
         next = now + std::chrono::milliseconds { 200 };
+        ++presses;
         return Interrupt::Noted;
     };
     CHECK(fixture.run({ command("timeout", { "15", ENDO_TEST_PROGRAM, "interrupts", ready }) }) == "ok: two");
