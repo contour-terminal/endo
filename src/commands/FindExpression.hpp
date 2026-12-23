@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -13,6 +14,21 @@
 
 namespace endo::find
 {
+
+/// Whether a directory has no entries. It is asked only if an expression needs it, since that reads the
+/// directory. A FindEntry cannot be made without it, so that nobody answers "not empty" by leaving it out.
+class DirectoryEmptiness
+{
+  public:
+    /// @param question Answers it for the entry at hand. No, if the directory cannot be read.
+    explicit DirectoryEmptiness(std::function<bool()> question): _question { std::move(question) } {}
+
+    /// @return The answer.
+    [[nodiscard]] bool operator()() const { return _question(); }
+
+  private:
+    std::function<bool()> _question;
+};
 
 /// Represents a single filesystem entry being tested by find predicates.
 struct FindEntry
@@ -23,7 +39,7 @@ struct FindEntry
     uintmax_t size;                        ///< File size in bytes
     std::filesystem::file_time_type mtime; ///< Last modification time
     int depth;                             ///< Depth relative to search root
-    bool isEmptyDirectory = false;         ///< A directory without entries; set if requiresEmptiness()
+    DirectoryEmptiness isEmptyDirectory;   ///< For a directory, whether it has no entries
 };
 
 /// Comparison mode for numeric predicates (-size, -mtime).
@@ -51,10 +67,6 @@ struct Expr
     /// @return Whether evaluating this expression reads the entry's mtime, so the
     ///         caller can skip the per-entry mtime stat when no predicate needs it.
     [[nodiscard]] virtual bool requiresMtime() const { return false; }
-
-    /// @return Whether evaluating this expression reads FindEntry::isEmptyDirectory, so the
-    ///         caller can skip listing each directory when no predicate needs it.
-    [[nodiscard]] virtual bool requiresEmptiness() const { return false; }
 };
 
 /// Matches filename against a glob pattern (-name, -iname).
@@ -133,8 +145,6 @@ struct EmptyExpr final: public Expr
     [[nodiscard]] bool evaluate(FindEntry const& entry) const override;
 
     [[nodiscard]] bool requiresSize() const override { return true; }
-
-    [[nodiscard]] bool requiresEmptiness() const override { return true; }
 };
 
 /// Always evaluates to true (used for -print, -print0 actions).
@@ -158,11 +168,6 @@ struct BinaryExpr: public Expr
     [[nodiscard]] bool requiresMtime() const override
     {
         return left->requiresMtime() || right->requiresMtime();
-    }
-
-    [[nodiscard]] bool requiresEmptiness() const override
-    {
-        return left->requiresEmptiness() || right->requiresEmptiness();
     }
 };
 
@@ -194,8 +199,6 @@ struct NotExpr final: public Expr
     [[nodiscard]] bool requiresSize() const override { return operand->requiresSize(); }
 
     [[nodiscard]] bool requiresMtime() const override { return operand->requiresMtime(); }
-
-    [[nodiscard]] bool requiresEmptiness() const override { return operand->requiresEmptiness(); }
 };
 
 /// Parsed global options that are not part of the expression tree.

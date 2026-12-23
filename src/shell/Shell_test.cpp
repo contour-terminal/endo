@@ -5583,3 +5583,36 @@ TEST_CASE("shell.clip.endless_input_stops_at_the_payload_limit")
     CHECK(shell.output().contains("clip: data too large"));
     CHECK(terminal.written.empty()); // nothing reached the terminal
 }
+
+TEST_CASE("shell.builtin.find_structured_empty")
+{
+    // A table of `find` asks the disk itself, so the tree has to be a real one.
+    auto const directory = core::testing::ScopedTempDir { "endo_find_structured" };
+    std::filesystem::create_directories(directory / "emptydir");
+    std::filesystem::create_directories(directory / "full");
+    std::ofstream { directory / "full" / "kept" } << "content";
+    std::ofstream { directory / "nothing" };
+    auto const root = directory.path().generic_string();
+
+    TestShell empty;
+    CHECK(empty(std::format("find {} -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(empty.output().contains("emptydir"));
+    CHECK(empty.output().contains("nothing"));
+    CHECK_FALSE(empty.output().contains("full"));
+
+    TestShell filled;
+    CHECK(filled(std::format("find {} -not -empty |> map (_.name) |> each println", root)).exitCode == 0);
+    CHECK(filled.output().contains("full"));
+    CHECK(filled.output().contains("kept"));
+    CHECK_FALSE(filled.output().contains("emptydir"));
+}
+
+TEST_CASE("shell.builtin.table_of_files_and_other_records")
+{
+    // The record at the end is shorter than a file: nothing of a file is in it.
+    TestShell shell;
+    shell("type Other = { name: string }\nlet other = { name = \"other\" }\nlet all = ls @ [other]\nall");
+    INFO(shell.output());
+    CHECK(shell.exitCode == 0);
+    CHECK(shell.output().contains("other"));
+}

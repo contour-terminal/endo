@@ -224,7 +224,8 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
             // redirect, but disabling colors or icons must not cost the user clickable names.
             config.useHyperlinks = _hyperlinks && core::platform::isTerminal(outputFd);
             config.uriHost = core::platform::cachedHostName();
-            auto const records = tableOfRecords(obj, runner);
+            auto const linksFiles = config.useHyperlinks && config.style != TableStyle::Plain;
+            auto const records = tableOfRecords(obj, runner, linksFiles ? FilePaths::Read : FilePaths::Skip);
             // Let the name column auto-grow for FileInfo records (ls output)
             if (records.hasFiles())
                 config.autoGrowColumn = 0;

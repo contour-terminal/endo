@@ -44,7 +44,7 @@ struct TableFile
 struct TableRow
 {
     std::vector<std::string> cells;               ///< One for each column.
-    std::optional<TableFile> file = std::nullopt; ///< Only in a listing of files, and there in every row.
+    std::optional<TableFile> file = std::nullopt; ///< Only in a listing of files, for its files.
 };
 
 /// A list of records as plain data.
