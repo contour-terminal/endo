@@ -207,28 +207,6 @@ namespace
             diagnostics.notSupported(entry.range, std::format("'{}' is not supported yet", entry.what));
     }
 
-    /// @param names The part, resolved.
-    /// @param imported The modules that it imports.
-    /// @return What it brings into scope.
-    [[nodiscard]] BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported)
-    {
-        auto brought = BroughtNames {};
-        for (auto const& statement: names.file.statements)
-            if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
-            {
-                auto const& name = import->module.name;
-                if (auto const module = imported.find(name); module != imported.end())
-                    brought.imports.insert(*module);
-                else
-                    brought.failedImports.push_back(name);
-            }
-            else if (std::holds_alternative<syntax::OpenStmt>(statement->node))
-            {
-                brought.opened = names.opened;
-            }
-        return brought;
-    }
-
     /// @param name A value whose definition did not run.
     [[nodiscard]] std::string noValueMessage(std::string_view name)
     {
@@ -323,6 +301,25 @@ namespace
             diagnostics.error(lost.range, notThereMessage(lost.name));
     }
 } // namespace
+
+BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported)
+{
+    auto brought = BroughtNames {};
+    for (auto const& statement: names.file.statements)
+        if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+        {
+            auto const& name = import->module.name;
+            if (auto const module = imported.find(name); module != imported.end())
+                brought.imports.insert(*module);
+            else
+                brought.failedImports.push_back(name);
+        }
+        else if (std::holds_alternative<syntax::OpenStmt>(statement->node))
+        {
+            brought.opened = names.opened;
+        }
+    return brought;
+}
 
 CheckedPart checkPart(syntax::File file,
                       std::string_view source,

@@ -19,6 +19,7 @@
 #include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
+#include <frontend/prompt/SessionFileCheck.hpp>
 #include <frontend/prompt/SessionModules.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptLine.hpp>
@@ -50,16 +51,6 @@ namespace
     [[nodiscard]] std::vector<std::string> namesOfValues(ModuleInterface const& interface)
     {
         return interface.values | std::views::keys | std::ranges::to<std::vector>();
-    }
-
-    /// @return The error that everything gets that cannot be read yet.
-    [[nodiscard]] Diagnostic notSupportedYet(std::string file)
-    {
-        return { .severity = Severity::Error,
-                 .message = std::string { NotSupportedYet },
-                 .file = std::move(file),
-                 .range = { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 },
-                 .hint = {} };
     }
 
     // {{{ Reading a line part by part
@@ -415,6 +406,7 @@ namespace
         SessionUses uses;                                 ///< What its tree holds on to.
         std::vector<std::optional<std::string>> exportedNames; ///< See typedtree::exportNamesOf().
         Layer layer {};                                        ///< Where its names belong.
+        std::optional<SessionFile> file = std::nullopt; ///< What file it is; nothing for a part of a line.
         ModuleInterface missing; ///< What it should have defined but did not, once it is finished.
     };
 
@@ -482,6 +474,18 @@ namespace
                         !std::ranges::contains(names, inside))
                         names.push_back(std::move(inside));
 
+            // What a completer defines never reaches the prompt, and a config counts as a whole or not at
+            // all.
+            auto const isKeptOut =
+                part->file == SessionFile::Completer
+                || (part->file == SessionFile::DirectoryConfig && end != PartEnd::Succeeded);
+            if (counted && isKeptOut)
+            {
+                auto const nothing =
+                    std::make_shared<ModuleInterface const>(ModuleInterface { .name = interface.name });
+                return scope.define(nothing, {}, std::move(part->uses), part->layer);
+            }
+
             part->missing = interface;
             for (auto const& name: names)
                 part->missing.values.erase(name);
@@ -502,7 +506,7 @@ namespace
                 _sources.erase(part->session);
             // Also if nothing counts: it can hold on to what others define.
             auto released = scope.define(defined, names, std::move(part->uses), part->layer, part->brought);
-            if (end != PartEnd::Succeeded)
+            if (end != PartEnd::Succeeded && !isKeptOut)
                 scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
             return released;
         }
@@ -743,6 +747,73 @@ namespace
         MissingNames _missing;                       ///< What did not run.
         bool _unknownOpen = false; ///< Whether there was an `open` among it whose names are not known.
     };
+
+    /// The run of a session file, which is one part.
+    class FileRun
+    {
+      public:
+        /// @param memory What the front end remembers; must outlive this object.
+        /// @param source The file.
+        /// @param kind What kind of file it is.
+        /// @param layer Where its names belong.
+        /// @param file The file, with its tree.
+        FileRun(PromptMemory& memory,
+                PromptSource source,
+                SessionFile kind,
+                Layer layer,
+                CheckedSessionFile file):
+            _memory { &memory },
+            _source { std::make_shared<PromptSource const>(std::move(source)) },
+            _kind { kind },
+            _layer { layer },
+            _file { std::move(file) }
+        {
+        }
+
+        /// See PromptInput::next().
+        [[nodiscard]] std::optional<PromptPart> next(PartEnd previous)
+        {
+            if (_given)
+            {
+                // Whoever does not say how it ended gets none of its names.
+                if (_memory->isRunning(*_given))
+                    std::ignore = _memory->finish(_given->session, std::nullopt, PartEnd::Failed);
+                return std::nullopt;
+            }
+            if (!_file || previous == PartEnd::Stopped)
+                return std::nullopt;
+            auto file = *std::exchange(_file, std::nullopt);
+            auto& checked = file.checked;
+            auto modules = _memory->modules.giveOut(std::move(file.loaded));
+            auto session = std::string { checked.tree->sessionName() };
+            _given = std::make_shared<GivenPart>(
+                GivenPart { .session = session,
+                            .interface = std::move(checked.interface),
+                            .brought = std::move(checked.brought),
+                            .modules = modules | std::views::transform(&typedtree::Tree::moduleName)
+                                       | std::ranges::to<std::vector<std::string>>(),
+                            .uses = std::move(checked.uses),
+                            .exportedNames = typedtree::exportNamesOf(*checked.tree),
+                            .layer = _layer,
+                            .file = _kind,
+                            .missing = {} });
+            _memory->give(_given, _source);
+            return PromptPart { .session = std::move(session),
+                                .layer = _layer,
+                                .range = file.range,
+                                .tree = *std::move(checked.tree),
+                                .modules = std::move(modules),
+                                .notices = {} };
+        }
+
+      private:
+        PromptMemory* _memory;
+        std::shared_ptr<PromptSource const> _source; ///< The file and its text.
+        SessionFile _kind;
+        Layer _layer;
+        std::optional<CheckedSessionFile> _file; ///< Nothing once it was given out.
+        std::shared_ptr<GivenPart> _given;       ///< The part, once it was given out.
+    };
 } // namespace
 
 /// What was read, and how far it has run.
@@ -753,6 +824,7 @@ struct PromptInput::Contents
     std::vector<LeftOutStatement> leftOut; ///< The statements that do not run.
     std::vector<NeededFile> neededFiles;   ///< What a session file runs.
     std::optional<LineRun> run;            ///< How far it has run; nothing if nothing of it runs.
+    std::optional<FileRun> fileRun;        ///< The same for a session file.
 };
 
 PromptInput::PromptInput(std::unique_ptr<Contents> contents): _contents { std::move(contents) }
@@ -786,6 +858,8 @@ std::span<NeededFile const> PromptInput::neededFiles() const noexcept
 std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> PromptInput::next(
     PartEnd previous, std::filesystem::path const& folder)
 {
+    if (_contents->fileRun)
+        return _contents->fileRun->next(previous);
     if (!_contents->run)
         return std::nullopt;
     return _contents->run->next(previous, folder);
@@ -843,16 +917,30 @@ PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path c
 
 PromptInput PromptFrontEnd::readFile(std::string source,
                                      std::filesystem::path const& path,
-                                     SessionFile /*kind*/,
-                                     Layer /*layer*/)
+                                     SessionFile kind,
+                                     Layer layer)
 {
     auto contents = std::make_unique<PromptInput::Contents>();
-    auto const text = std::move(source);
-    if (!isEmptyInput(text))
-    {
-        contents->status = InputStatus::Faulty;
-        contents->diagnostics.push_back(notSupportedYet(path.generic_string()));
-    }
+    if (isEmptyInput(source))
+        return PromptInput { std::move(contents) };
+
+    auto& memory = _contents->memory;
+    auto const onMistake = kind == SessionFile::Init ? OnMistake::LeaveOut : OnMistake::RunNothing;
+    auto file =
+        checkSessionFile(source, path, memory.newSession(), memory.catalogue, memory.modules, onMistake);
+    contents->diagnostics = std::move(file.checked.diagnostics);
+    contents->diagnostics.append_range(file.loaded.notices);
+    contents->leftOut = std::move(file.leftOut);
+    contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
+    // A name of the user that is missing must not become a program. A config has no such say.
+    if (kind == SessionFile::Init || kind == SessionFile::Sourced)
+        memory.scope.noteUndefined(file.undefined, UndefinedReason::Mistake, layer);
+    if (file.checked.tree)
+        contents->fileRun.emplace(memory,
+                                  PromptSource { .file = pathForMessage(path), .text = std::move(source) },
+                                  kind,
+                                  layer,
+                                  std::move(file));
     return PromptInput { std::move(contents) };
 }
 

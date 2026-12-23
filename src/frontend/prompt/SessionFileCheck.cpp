@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+#include <frontend/SourcePosition.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/ModuleCheck.hpp>
+#include <frontend/prompt/SessionFileCheck.hpp>
+#include <frontend/syntax/LostNames.hpp>
+#include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/PromptRest.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    /// Whether a statement runs.
+    enum class Verdict : uint8_t
+    {
+        Runs,
+        Faulty,      ///< It has a mistake.
+        NeedsFaulty, ///< It uses a name that a faulty one defines.
+        Swallowed,   ///< It can be a line of a text that a faulty one leaves open.
+    };
+
+    /// @return Whether a statement stays in the file although it does not run. The resolver sees then that
+    /// its
+    ///         module is missing, and counts the names that it would bring as lost.
+    [[nodiscard]] bool staysInFile(syntax::Stmt const& statement, Verdict verdict) noexcept
+    {
+        return (verdict == Verdict::Faulty && std::holds_alternative<syntax::ImportStmt>(statement.node))
+               || (verdict == Verdict::NeedsFaulty
+                   && std::holds_alternative<syntax::OpenStmt>(statement.node));
+    }
+
+    /// @param text From the start of something with a mistake.
+    /// @return Whether a here-document, a string or a block of another shell is open at its end. A missing
+    ///         bracket does not count: the next statement starts in the first column all the same.
+    [[nodiscard]] bool leavesTextOpen(std::string_view text)
+    {
+        auto const brackets = std::ranges::count_if(
+            text, [](char character) { return std::string_view { "([{" }.contains(character); });
+        auto closed = std::string { text } + '\n';
+        for ([[maybe_unused]] auto const bracket: std::views::iota(std::ptrdiff_t { 0 }, brackets))
+            closed += ")]}";
+        return syntax::isOpenAtEnd(closed);
+    }
+
+    /// Checks a file again and again, each time without the statements that turned out to be faulty.
+    class FileChecker
+    {
+      public:
+        FileChecker(std::string const& source,
+                    std::filesystem::path const& path,
+                    std::string session,
+                    Catalogue const& catalogue,
+                    SessionModules& modules):
+            _lines { source },
+            _path { path },
+            _name { pathForMessage(path) },
+            _part { .session = std::move(session) },
+            _catalogue { catalogue },
+            _modules { modules }
+        {
+            auto diagnostics = Diagnostics { _name };
+            auto const file = syntax::parse(source, _name, diagnostics);
+            _verdicts.resize(file.statements.size());
+            for (auto const& statement: file.statements)
+            {
+                _places.push_back(statement->range);
+                _names.push_back(syntax::namesDefinedBy(statement->node));
+                if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
+                    _names.back() = lost->names;
+                auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
+                _imports.push_back(import == nullptr ? std::string {} : import->module.name);
+            }
+            judgeSyntax(file, listOf(diagnostics));
+        }
+
+        [[nodiscard]] CheckedSessionFile check(OnMistake onMistake)
+        {
+            auto result = CheckedSessionFile {};
+            if (!_places.empty())
+                result.range = { .line = _places.front().line,
+                                 .column = _places.front().column,
+                                 .endLine = _places.back().endLine,
+                                 .endColumn = _places.back().endColumn };
+            // Also behind an error in the syntax, all others are worth knowing.
+            auto hasMistake = haveErrors(_diagnostics);
+            auto round = Round {};
+            do
+            {
+                round = checkOnce();
+                hasMistake = hasMistake || round.hasNewMistake;
+            } while (round.hasNewMistake && onMistake == OnMistake::LeaveOut);
+            result.loaded = std::move(round.loaded);
+            result.checked = std::move(round.checked);
+            auto const isAllOut = !_verdicts.empty() && !std::ranges::contains(_verdicts, Verdict::Runs);
+            if (isAllOut || (onMistake == OnMistake::RunNothing && hasMistake))
+                result.checked.tree.reset();
+            finish(result);
+            return result;
+        }
+
+      private:
+        /// What one pass has found.
+        struct Round
+        {
+            CheckedPart checked;
+            SessionModules::Loaded loaded;
+            bool hasNewMistake = false; ///< Whether a statement is out now that was not before.
+        };
+
+        /// A place that uses a definition of the file.
+        struct Use
+        {
+            std::size_t statement = 0; ///< Where it stands.
+            SourceRange place;
+            typedtree::BindingId binding {};
+        };
+
+        [[nodiscard]] std::size_t startOfStatement(std::size_t index) const
+        {
+            return _lines.offsetOf(startOf(_places[index]));
+        }
+
+        /// @return The statement around a place; nothing if there is none.
+        [[nodiscard]] std::optional<std::size_t> statementAt(SourceRange const& place) const
+        {
+            auto const found = std::ranges::find_if(_places, [&](SourceRange const& statement) {
+                return startOf(statement) <= startOf(place) && startOf(place) < endOf(statement);
+            });
+            if (found == _places.end())
+                return std::nullopt;
+            return static_cast<std::size_t>(std::ranges::distance(_places.begin(), found));
+        }
+
+        /// @return The last statement that starts at a place or in front of it; nothing if there is none.
+        [[nodiscard]] std::optional<std::size_t> lastStatementTo(SourcePosition place) const
+        {
+            auto const next = std::ranges::upper_bound(_places, place, {}, &startOf);
+            if (next == _places.begin())
+                return std::nullopt;
+            return static_cast<std::size_t>(std::ranges::distance(_places.begin(), next)) - 1;
+        }
+
+        /// Finds the statements that cannot be read, and what they take along.
+        void judgeSyntax(syntax::File const& file, std::vector<Diagnostic> diagnostics)
+        {
+            for (auto const& [index, statement]: std::views::enumerate(file.statements))
+            {
+                // A bracket that is missing is only noticed at the start of the next statement. Alone, each
+                // of them shows its own mistakes.
+                auto alone = Diagnostics { "" };
+                auto const start = _lines.offsetOf(startOf(statement->range));
+                auto const text =
+                    _lines.source().substr(start, _lines.offsetOf(endOf(statement->range)) - start);
+                std::ignore = syntax::parse(text, {}, alone);
+                if (alone.hasErrors() || std::holds_alternative<syntax::ErrorStmt>(statement->node))
+                    _verdicts[static_cast<std::size_t>(index)] = Verdict::Faulty;
+            }
+            auto starts = std::vector<std::size_t> {}; // Where what cannot be read starts.
+            for (auto const& diagnostic: diagnostics)
+            {
+                if (diagnostic.severity != Severity::Error)
+                    continue;
+                auto const place = startOf(diagnostic.range);
+                auto const last = lastStatementTo(place);
+                // The end of a statement is missed where the next one starts, or behind it.
+                auto const isBehind = last && endOf(_places[*last]) <= place;
+                auto const isAtNext = last && *last > 0 && place == startOf(_places[*last])
+                                      && _verdicts[*last - 1] == Verdict::Faulty;
+                if (last && !isAtNext && (!isBehind || _places[*last].endLine == place.line))
+                    _verdicts[*last] = Verdict::Faulty;
+                if (!last || (isBehind && _verdicts[*last] != Verdict::Faulty))
+                {
+                    starts.push_back(_lines.offsetOf({ .line = place.line, .column = 1 }));
+                    _unread.push_back(diagnostic.range);
+                }
+            }
+            for (auto const& [index, verdict]: std::views::enumerate(_verdicts))
+                if (verdict == Verdict::Faulty)
+                    starts.push_back(startOfStatement(static_cast<std::size_t>(index)));
+            for (auto const start: starts)
+                swallow(start);
+            for (auto const& [names, verdict]: std::views::zip(_names, _verdicts))
+                if (verdict != Verdict::Runs)
+                    _missingModules.insert_range(names);
+            _diagnostics = std::move(diagnostics);
+        }
+
+        /// Takes out the statements that can be lines of a text that is open.
+        /// @param start Where the text starts that has the mistake.
+        void swallow(std::size_t start)
+        {
+            for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
+            {
+                auto const next = startOfStatement(index);
+                if (next <= start)
+                    continue;
+                if (!leavesTextOpen(std::string_view { _lines.source() }.substr(start, next - start)))
+                    return;
+                _verdicts[index] = Verdict::Swallowed;
+            }
+        }
+
+        /// Takes a statement out.
+        /// @return Whether it was still in.
+        bool takeOut(std::size_t index, Verdict verdict)
+        {
+            if (_verdicts[index] != Verdict::Runs)
+                return false;
+            _verdicts[index] = verdict;
+            _missingModules.insert_range(_names[index]);
+            _missingModules.insert(_imports[index]);
+            return true;
+        }
+
+        /// Takes out the statements with errors, and keeps those errors.
+        /// @return Whether there is an error.
+        bool takeOutFaulty(std::span<Diagnostic const> diagnostics)
+        {
+            auto hasMistake = false;
+            auto const before = _verdicts;
+            for (auto const& diagnostic: diagnostics)
+            {
+                if (diagnostic.severity != Severity::Error)
+                    continue;
+                hasMistake = true;
+                _diagnostics.push_back(diagnostic);
+                // What is still wrong without the statement does not go away.
+                auto const index = statementAt(diagnostic.range);
+                if (!index || before[*index] != Verdict::Runs)
+                    _isUnusable = true;
+                else if (takeOut(*index, Verdict::Faulty))
+                    // Without `&`, `cat <<EOF` can be read as an expression.
+                    swallow(startOfStatement(*index));
+            }
+            return hasMistake;
+        }
+
+        /// @return The file with only those statements that run, and with what stands for the others.
+        [[nodiscard]] syntax::File remainingFile() const
+        {
+            auto ignored = Diagnostics { _name };
+            auto file = syntax::parse(_lines.source(), _name, ignored);
+            for (auto const& [index, statement]: std::views::enumerate(file.statements))
+                if (auto const at = static_cast<std::size_t>(index);
+                    _verdicts[at] != Verdict::Runs && !staysInFile(*statement, _verdicts[at]))
+                    statement->node = syntax::ErrorStmt { .names = _names[at] };
+            return file;
+        }
+
+        /// Loads what the remaining statements import.
+        [[nodiscard]] SessionModules::Loaded load() const
+        {
+            auto file = remainingFile();
+            auto runs = std::vector<syntax::StmtPtr> {};
+            for (auto const& [index, statement]: std::views::enumerate(file.statements))
+                if (_verdicts[static_cast<std::size_t>(index)] == Verdict::Runs)
+                    runs.push_back(std::move(statement));
+            file.statements = std::move(runs);
+            return _modules.load(file, _path, ImportOrigin::File);
+        }
+
+        [[nodiscard]] Round checkOnce()
+        {
+            auto round = Round {};
+            round.loaded = load();
+            if (takeOutFaulty(round.loaded.diagnostics))
+            {
+                // One import can have an error, and the others none.
+                round.hasNewMistake = !_isUnusable;
+                round.checked.interface = std::make_shared<ModuleInterface const>();
+                return round;
+            }
+            auto const& imported = round.loaded.imported;
+            auto diagnostics = Diagnostics { _name };
+            auto typed = checkFile(remainingFile(),
+                                   _lines.source(),
+                                   typedtree::FileKind::Session,
+                                   _catalogue,
+                                   imported,
+                                   diagnostics);
+            auto& checked = round.checked;
+            if (!diagnostics.hasErrors() && !takeOutNeedy(typed.resolved))
+                checked.tree = lower(typed, _catalogue, imported, diagnostics, &_part);
+            else
+                round.hasNewMistake = true;
+            if (takeOutFaulty(listOf(diagnostics)))
+            {
+                round.hasNewMistake = true;
+                checked.tree.reset();
+            }
+            checked.diagnostics = listOf(diagnostics);
+            std::erase_if(checked.diagnostics, [](Diagnostic const& diagnostic) {
+                return diagnostic.severity == Severity::Error;
+            });
+            checked.brought = broughtBy(typed.resolved, imported);
+            checked.brought.nameChangers = round.loaded.nameChangers;
+            // Whoever calls this says why the names of faulty statements are not defined.
+            checked.brought.failedImports.clear();
+            auto interface = interfaceOf(typed, _part.session, imported);
+            interface.lostNames.clear();
+            checked.interface = std::make_shared<ModuleInterface const>(std::move(interface));
+            if (checked.tree)
+            {
+                checked.uses = usesOf(*checked.tree);
+                if (std::ranges::any_of(checked.tree->usedCommands(), syntax::changesNames)
+                    || !round.loaded.nameChangers.empty())
+                    checked.uses.nameChange = syntax::NameChange::Possible;
+            }
+            // A mistake that belongs to no statement does not go away.
+            if (_isUnusable)
+            {
+                round.hasNewMistake = false;
+                checked.tree.reset();
+            }
+            return round;
+        }
+
+        /// Takes out the statements that use names of those that are out.
+        /// @return Whether there are any.
+        bool takeOutNeedy(ResolvedFile const& names)
+        {
+            auto isAny = false;
+            auto const takeOutUser = [&](SourceRange const& place, std::string_view name) {
+                auto const index = statementAt(place);
+                if (!index || !takeOut(*index, Verdict::NeedsFaulty))
+                    return;
+                isAny = true;
+                _diagnostics.push_back(
+                    { .severity = Severity::Error,
+                      .message = std::format("this does not run, since the statement that brings '{}' has a "
+                                             "mistake",
+                                             name),
+                      .file = _name,
+                      .range = place,
+                      .hint = {} });
+            };
+            for (auto const& statement: names.file.statements)
+                if (auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
+                    open != nullptr && _missingModules.contains(open->module.name))
+                    takeOutUser(open->module.range, open->module.name);
+            for (auto const& lost: names.lost)
+                takeOutUser(lost.range, lost.name);
+            for (auto const& lost: hiddenNames(names))
+                takeOutUser(lost.range, lost.name);
+            return isAny;
+        }
+
+        /// @return The uses of names behind a faulty statement that should have defined them again. The
+        /// resolver
+        ///         finds the older definition, which must not step in.
+        [[nodiscard]] std::vector<LostName> hiddenNames(ResolvedFile const& names) const
+        {
+            auto definedIn = std::map<syntax::NodeId, std::size_t> {}; // The statement of each name.
+            auto uses = std::vector<Use> {};
+            for (auto const& [index, statement]: std::views::enumerate(names.file.statements))
+            {
+                auto const visit = [&](this auto const& self, auto const& node) -> void {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Pattern>)
+                        definedIn.emplace(node.id, static_cast<std::size_t>(index));
+                    if (auto const target = names.targets.find(node.id); target != names.targets.end())
+                        if (auto const* const own = std::get_if<typedtree::TopLevelRef>(&target->second))
+                            uses.push_back({ .statement = static_cast<std::size_t>(index),
+                                             .place = node.range,
+                                             .binding = own->binding });
+                    syntax::forEachChild(node, self);
+                };
+                visit(*statement);
+            }
+            auto hidden = std::vector<LostName> {};
+            for (auto const& use: uses)
+            {
+                auto const& binding = names.bindings.at(std::to_underlying(use.binding));
+                auto const definition = definedIn.find(binding.node);
+                if (definition == definedIn.end())
+                    continue;
+                for (auto const between: std::views::iota(definition->second, use.statement))
+                    if (_verdicts[between] != Verdict::Runs
+                        && std::ranges::contains(_names[between], binding.name))
+                    {
+                        hidden.push_back({ .range = use.place, .name = binding.name });
+                        break;
+                    }
+            }
+            return hidden;
+        }
+
+        /// Tells what does not run, and puts the diagnostics in order.
+        void finish(CheckedSessionFile& result)
+        {
+            for (auto const& place: _unread)
+                result.leftOut.push_back({ .range = place, .reason = LeftOutReason::Faulty });
+            for (auto const& [index, verdict]: std::views::enumerate(_verdicts))
+            {
+                auto const at = static_cast<std::size_t>(index);
+                if (verdict == Verdict::Runs && result.checked.tree)
+                    continue;
+                result.undefined.append_range(_names[at]);
+                if (auto const& module = _imports[at]; !module.empty())
+                    result.undefined.push_back(module.substr(0, module.find('.')));
+                if (verdict == Verdict::Runs)
+                    continue;
+                if (verdict == Verdict::Swallowed && !result.leftOut.empty()
+                    && endOf(result.leftOut.back().range) <= startOf(_places[at]))
+                {
+                    // It belongs to the statement in front of it.
+                    result.leftOut.back().range.endLine = _places[at].endLine;
+                    result.leftOut.back().range.endColumn = _places[at].endColumn;
+                    noteSwallowed(result.leftOut.back().range);
+                    continue;
+                }
+                result.leftOut.push_back({ .range = _places[at],
+                                           .reason = verdict == Verdict::NeedsFaulty
+                                                         ? LeftOutReason::NeedsFaulty
+                                                         : LeftOutReason::Faulty });
+            }
+            std::ranges::sort(result.leftOut, {}, &LeftOutStatement::range);
+            // What is wrong with the lines of an open text does not matter.
+            std::erase_if(_diagnostics, [&](Diagnostic const& diagnostic) {
+                auto const index = statementAt(diagnostic.range);
+                return index && _verdicts[*index] == Verdict::Swallowed;
+            });
+            auto& diagnostics = result.checked.diagnostics;
+            diagnostics.append_range(_diagnostics);
+            diagnostics.append_range(_swallowed);
+            std::ranges::stable_sort(diagnostics, {}, &Diagnostic::range);
+        }
+
+        /// Says which lines a statement takes along.
+        void noteSwallowed(SourceRange const& range)
+        {
+            auto notice = Diagnostic {
+                .severity = Severity::Warning,
+                .message =
+                    std::format("the lines up to line {} do not run either, since they can belong to the "
+                                "text that is open here",
+                                range.endLine),
+                .file = _name,
+                .range = { .line = range.line,
+                           .column = range.column,
+                           .endLine = range.line,
+                           .endColumn = range.column + 1 },
+                .hint = {},
+            };
+            if (!_swallowed.empty() && startOf(_swallowed.back().range) == startOf(range))
+                _swallowed.pop_back();
+            _swallowed.push_back(std::move(notice));
+        }
+
+        SourceLines _lines;
+        std::filesystem::path const& _path;
+        std::string _name; ///< The name of the file in messages.
+        SessionPart _part;
+        Catalogue const& _catalogue;
+        SessionModules& _modules;
+        std::vector<SourceRange> _places;             ///< Where each statement stands.
+        std::vector<std::vector<std::string>> _names; ///< What each defines.
+        std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
+        std::vector<Verdict> _verdicts;               ///< Whether each runs.
+        std::set<std::string> _missingModules;        ///< What cannot be opened, among other names.
+        std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
+        std::vector<Diagnostic> _diagnostics;         ///< The errors.
+        std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
+        bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
+    };
+} // namespace
+
+CheckedSessionFile checkSessionFile(std::string const& source,
+                                    std::filesystem::path const& path,
+                                    std::string session,
+                                    Catalogue const& catalogue,
+                                    SessionModules& modules,
+                                    OnMistake onMistake)
+{
+    return FileChecker { source, path, std::move(session), catalogue, modules }.check(onMistake);
+}
+
+} // namespace endo::frontend

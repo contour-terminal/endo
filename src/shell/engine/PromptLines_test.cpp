@@ -4,6 +4,7 @@
 #include <shell/engine/TestSurroundings.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -209,6 +210,18 @@ struct RealPrompt
             text += message + "; ";
         return text;
     }
+
+    /// Runs `init.endo`.
+    /// @return The same as run().
+    std::string runInit(std::string source)
+    {
+        auto const result = lines.runFile(
+            std::move(source), "/home/init.endo", endo::frontend::SessionFile::Init, Layer::Prompt);
+        auto text = std::format("{} ", result.exitCode) + around.output.take();
+        for (auto const& message: messages.take())
+            text += message + "; ";
+        return text;
+    }
 };
 
 } // namespace
@@ -338,4 +351,54 @@ TEST_CASE("PromptLines.functions_with_words")
     // One that fails ends what depends on it.
     CHECK(prompt.run("let no ...args = & false ...args").starts_with("0 "));
     CHECK(prompt.run("no .a && ll b || ll .c").contains("new .c\n"));
+}
+
+TEST_CASE("PromptLines.init_file")
+{
+    auto prompt = RealPrompt {};
+    CHECK(prompt.runInit("uses process, state, env, console\n"
+                         "let private word = \"hello\"\n"
+                         "let ll ...args = & echo ll ...args\n"
+                         "let greet name = $\"{word} {name}\"\n"
+                         "let export INIT_WORD = \"set\"\n"
+                         "let mut count = 1\n"
+                         "& echo running\n")
+          == "0 running\n");
+    CHECK(prompt.run("ll .git -a") == "0 ll .git -a\n");
+    CHECK(prompt.run("println (greet \"you\")") == "0 hello you\n");
+    CHECK(prompt.run("echo $INIT_WORD") == "0 set\n");
+    CHECK(prompt.run("count <- count + 1; println count") == "0 2\n");
+    // A private name is none at the prompt, so this is a program.
+    CHECK(prompt.run("word").starts_with("127 "));
+}
+
+TEST_CASE("PromptLines.init_file_with_mistakes")
+{
+    auto const folder = core::testing::ScopedTempDir { "endo_init" };
+    auto const trace = (folder / "trace").generic_string();
+    auto const leaveTrace = std::format("& echo mark > \"{}\"\n", trace);
+    // Each stands in front of a line that must not run.
+    for (auto const* const open: { "& cat <<EOF\n",
+                                   "cat <<EOF\n",
+                                   "let text = nowhere <<'EOF'\n",
+                                   "& cat <<-EOF | nowhere (\n",
+                                   "if true; then\n",
+                                   "for x in a b; do\n" })
+    {
+        CAPTURE(open);
+        auto prompt = RealPrompt {};
+        auto const shown = prompt.runInit(
+            std::format("& echo before\n{}{}EOF\nfi\ndone\nlet after = 1\n& echo after\n", open, leaveTrace));
+        CAPTURE(shown);
+        CHECK(shown.starts_with("0 before\n"));
+        CHECK_FALSE(std::filesystem::exists(trace));
+    }
+    // The line does leave a trace if it runs.
+    auto prompt = RealPrompt {};
+    auto const shown = prompt.runInit("let a: i64 = \"x\"\nlet b = a\n" + leaveTrace + "& echo after\n");
+    CAPTURE(shown);
+    CHECK(shown.starts_with("0 after\n"));
+    CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
+    CHECK(std::filesystem::exists(trace));
+    CHECK(prompt.run("a").contains("its definition had a mistake"));
 }
