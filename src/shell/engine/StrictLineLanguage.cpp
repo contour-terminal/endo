@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/completion/CompletionAdapter.hpp>
+#include <shell/engine/StrictLineLanguage.hpp>
+#include <shell/util/ShellQuoting.hpp>
+
+#if defined(__clang__)
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wold-style-cast"
+#endif
+#include <libunicode/utf8_grapheme_segmenter.h>
+#if defined(__clang__)
+    #pragma clang diagnostic pop
+#endif
+
+#include <algorithm>
+#include <iterator>
+#include <ranges>
+#include <set>
+#include <tuple>
+#include <utility>
+
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <ide/Completion.hpp>
+#include <ide/Hover.hpp>
+
+namespace endo::engine
+{
+
+using core::tui::HighlightCategory;
+using core::tui::completer::CompletionItem;
+using frontend::HighlightKind;
+using frontend::SourceLines;
+using frontend::SourcePosition;
+using ide::CompletionPlace;
+using ide::CompletionSpot;
+using ide::WordQuotes;
+
+namespace
+{
+    /// How likely a name of the source is meant, before its rank and the word so far count.
+    constexpr auto NameScore = 100;
+    /// What each rank takes away from that.
+    constexpr auto RankScore = 5;
+    /// The same for a built-in command.
+    constexpr auto BuiltinCommandScore = 80;
+
+    [[nodiscard]] HighlightCategory colourOf(HighlightKind kind)
+    {
+        switch (kind)
+        {
+            case HighlightKind::Keyword: return HighlightCategory::Keyword;
+            case HighlightKind::Number: return HighlightCategory::Number;
+            case HighlightKind::String: return HighlightCategory::String;
+            case HighlightKind::Operator: return HighlightCategory::Operator;
+            case HighlightKind::Variable: return HighlightCategory::Variable;
+            case HighlightKind::Function:
+            case HighlightKind::Command: return HighlightCategory::Function;
+            case HighlightKind::Type: return HighlightCategory::Type;
+            case HighlightKind::Case: return HighlightCategory::Constructor;
+            case HighlightKind::Comment: return HighlightCategory::Comment;
+            case HighlightKind::Option: // the themes have no colour for it
+            case HighlightKind::Error:  // it is underlined
+                break;
+        }
+        return HighlightCategory::Default;
+    }
+
+    [[nodiscard]] MistakeSeverity severityOf(frontend::Severity severity)
+    {
+        switch (severity)
+        {
+            case frontend::Severity::Error: return MistakeSeverity::Error;
+            case frontend::Severity::Warning: return MistakeSeverity::Warning;
+            case frontend::Severity::Note: break;
+        }
+        return MistakeSeverity::Note;
+    }
+
+    /// @param position A place as the front end counts, from 1.
+    /// @return The same as the prompt counts, from 0.
+    [[nodiscard]] TextPlace placeOf(SourcePosition position)
+    {
+        return { .line = static_cast<int>(position.line) - 1,
+                 .character = static_cast<int>(position.column) - 1 };
+    }
+
+    [[nodiscard]] bool isInCommand(CompletionPlace place)
+    {
+        return place == CompletionPlace::Program || place == CompletionPlace::Argument
+               || place == CompletionPlace::Path;
+    }
+
+    /// Writes a word of a command.
+    /// @param word What it stands for; a `~` at its start is the home directory.
+    /// @param quotes Those that the user has opened.
+    /// @return The word with the quotes that it needs. Behind the name of a folder they stay open.
+    [[nodiscard]] std::string written(std::string_view word, WordQuotes quotes)
+    {
+        // In quotes, `~` is an ordinary character.
+        auto const slash = word.starts_with('~') ? word.find('/') : std::string_view::npos;
+        auto const home = word.substr(0, slash == std::string_view::npos ? 0 : slash + 1);
+        auto const rest = word.substr(home.size());
+        auto const mark = quotes == WordQuotes::Single ? '\'' : '"';
+        if (quotes == WordQuotes::None)
+            return std::string { home } + quoteCompletionValue(rest, '\0');
+        return std::string { home } + (quotes == WordQuotes::Interpolated ? "$" : "") + mark
+               + quoteCompletionValue(rest, mark);
+    }
+
+    /// Adds candidates that are not there yet.
+    void append(std::vector<CompletionItem>& items, std::vector<CompletionItem> more)
+    {
+        auto known =
+            items | std::views::transform(&CompletionItem::text) | std::ranges::to<std::set<std::string>>();
+        for (auto& item: more)
+            if (known.insert(item.text).second)
+                items.push_back(std::move(item));
+    }
+
+    /// @param candidates What the source offers, sorted by rank.
+    /// @param prefix The word so far.
+    /// @return Those that fit the word.
+    [[nodiscard]] std::vector<CompletionItem> fitting(std::vector<ide::Candidate> const& candidates,
+                                                      std::string_view prefix)
+    {
+        auto items = std::vector<CompletionItem> {};
+        for (auto const &sameRank:
+             candidates | std::views::chunk_by([](auto const& a, auto const& b) { return a.rank == b.rank; }))
+        {
+            auto shown = std::vector<CompletionCandidate> {};
+            for (auto const& each: sameRank)
+                shown.push_back({ .text = each.text,
+                                  .displayText = each.text,
+                                  .description = each.type,
+                                  .detail = {},
+                                  .kind = CompletionKind::Other });
+            append(items, applyFuzzyScoring(shown, prefix, NameScore - (RankScore * sameRank.front().rank)));
+        }
+        return items;
+    }
+
+    /// @param name A name from an earlier command.
+    /// @return Whether it can stand at a place.
+    [[nodiscard]] bool fits(CompletionPlace place, frontend::VisibleName const& name)
+    {
+        using frontend::NameKind;
+        switch (place)
+        {
+            case CompletionPlace::Value: return name.kind != NameKind::Type;
+            case CompletionPlace::Function: return name.type.contains("->");
+            case CompletionPlace::Case: return name.kind == NameKind::Case;
+            case CompletionPlace::Type: return name.kind == NameKind::Type || name.kind == NameKind::Module;
+            case CompletionPlace::Open: return name.kind == NameKind::Module;
+            case CompletionPlace::None:
+            case CompletionPlace::Program:
+            case CompletionPlace::Argument:
+            case CompletionPlace::Path:
+            case CompletionPlace::Member:
+            case CompletionPlace::Field:
+            case CompletionPlace::Import: break;
+        }
+        return false;
+    }
+
+    /// @param names The names from earlier commands.
+    /// @param spot A place.
+    /// @return Those that can stand there.
+    [[nodiscard]] std::vector<ide::Candidate> earlierNames(std::vector<frontend::VisibleName> const& names,
+                                                           CompletionSpot const& spot)
+    {
+        auto candidates = std::vector<ide::Candidate> {};
+        if (spot.base.empty())
+            for (auto const& name: names)
+                if (fits(spot.place, name))
+                    candidates.push_back({ .text = name.name,
+                                           .kind = ide::CandidateKind::Value,
+                                           .type = name.type,
+                                           .builtin = {},
+                                           .rank = 0 });
+        return candidates;
+    }
+
+    /// @param prefix The word so far.
+    /// @return The commands that Endo implements itself, as far as they fit.
+    [[nodiscard]] std::vector<CompletionItem> builtinCommands(std::string_view prefix)
+    {
+        auto shown = std::vector<CompletionCandidate> {};
+        for (auto const& builtin: frontend::BuiltinCommands)
+            shown.push_back({ .text = std::string { builtin.name },
+                              .displayText = std::string { builtin.name },
+                              .description = "built-in command",
+                              .detail = {},
+                              .kind = CompletionKind::Command });
+        return applyFuzzyScoring(shown, prefix, BuiltinCommandScore);
+    }
+} // namespace
+
+std::vector<HighlightCategory> StrictLineLanguage::coloursOf(std::string_view text)
+{
+    auto const lines = SourceLines { std::string { text } };
+    auto bytes = std::vector(text.size(), HighlightCategory::Default);
+    for (auto const& highlight: _reader.look(text).highlights)
+    {
+        auto const start = lines.offsetOf(frontend::startOf(highlight.range));
+        auto const end = lines.offsetOf(frontend::endOf(highlight.range));
+        std::ranges::fill(bytes | std::views::take(end) | std::views::drop(start), colourOf(highlight.kind));
+    }
+    auto colours = std::vector<HighlightCategory> {};
+    auto segmenter = unicode::utf8_grapheme_segmenter(text);
+    for (auto each = segmenter.begin(); each != segmenter.end(); ++each)
+        colours.push_back(bytes[static_cast<std::size_t>(each._clusterStart - text.data())]);
+    return colours;
+}
+
+std::vector<LineMistake> StrictLineLanguage::mistakesIn(std::string const& text)
+{
+    auto look = _reader.look(text);
+    auto mistakes = std::vector<LineMistake> {};
+    if (look.status == frontend::InputStatus::Incomplete)
+        return mistakes;
+    for (auto& found: look.diagnostics)
+    {
+        if (!found.file.empty())
+            continue; // it is in a module, so it has no place in the line
+        mistakes.push_back({ .start = placeOf(frontend::startOf(found.range)),
+                             .end = placeOf(frontend::endOf(found.range)),
+                             .severity = severityOf(found.severity),
+                             .message = std::move(found.message),
+                             .suggestions = {} });
+        if (!found.hint.empty())
+            mistakes.back().suggestions.push_back(std::move(found.hint));
+    }
+    return mistakes;
+}
+
+std::optional<std::string> StrictLineLanguage::describe(std::string const& text, TextPlace place)
+{
+    auto const position = SourcePosition { .line = static_cast<uint32_t>(place.line) + 1,
+                                           .column = static_cast<uint32_t>(place.character) + 1 };
+    auto const analysis = _reader.examine(text, position);
+    if (!analysis)
+        return std::nullopt;
+    return ide::hoverAt(*analysis, position).transform(ide::toMarkdown);
+}
+
+std::vector<CompletionItem> StrictLineLanguage::complete(std::string_view text, std::size_t cursor)
+{
+    auto const analysis = find(text, cursor);
+    if (!analysis)
+        return {};
+    auto const& spot = _found->spot;
+    auto const position = SourceLines { std::string { text } }.positionAt(cursor);
+
+    auto items = std::vector<CompletionItem> {};
+    auto const addNames = [&](CompletionSpot const& place) {
+        append(items, fitting(earlierNames(_reader.names(), place), spot.prefix));
+        append(items,
+               fitting(ide::candidatesAt(place,
+                                         *analysis,
+                                         _catalogue,
+                                         position,
+                                         [&](std::string_view folder) { return _reader.modulesIn(folder); }),
+                       spot.prefix));
+    };
+    if (spot.place == CompletionPlace::Program)
+    {
+        // A word that nothing is known about is read as a program, but it can become any name.
+        auto value = spot;
+        value.place = CompletionPlace::Value;
+        if (spot.quotes == WordQuotes::None)
+            addNames(value);
+        append(items, builtinCommands(spot.prefix));
+    }
+    if (isInCommand(spot.place))
+        append(items, _words.complete(spot, text, cursor));
+    else
+        addNames(spot);
+
+    std::ranges::sort(items, [](CompletionItem const& a, CompletionItem const& b) {
+        return a.score != b.score ? a.score > b.score : a.text < b.text;
+    });
+    return items;
+}
+
+std::optional<std::string> StrictLineLanguage::suggest(std::string_view text, std::size_t cursor)
+{
+    if (text.empty())
+        return std::nullopt;
+    if (auto const line = _words.earlierLine(text))
+        return line->substr(text.size());
+
+    auto const items = complete(text, cursor);
+    auto const& spot = spotAt(text, cursor);
+    if (spot.prefix.empty())
+        return std::nullopt;
+    for (auto const& item: items)
+    {
+        if (!item.text.starts_with(spot.prefix) || item.text.size() == spot.prefix.size())
+            continue;
+        // What needs quotes cannot just follow the cursor.
+        if (isInCommand(spot.place) && spot.quotes == WordQuotes::None
+            && written(item.text, WordQuotes::None) != item.text)
+            continue;
+        return item.text.substr(spot.prefix.size());
+    }
+    return std::nullopt;
+}
+
+std::string StrictLineLanguage::wordBefore(std::string_view text, std::size_t cursor)
+{
+    return spotAt(text, cursor).prefix;
+}
+
+std::string StrictLineLanguage::inserted(std::string_view text,
+                                         std::size_t cursor,
+                                         std::string_view candidate)
+{
+    auto const& spot = spotAt(text, cursor);
+    auto line = std::string { text.substr(0, cursor - spot.written.size()) };
+    line += isInCommand(spot.place) ? written(candidate, spot.quotes) : std::string { candidate };
+    auto rest = text.substr(cursor);
+    // The word was closed already.
+    if (spot.quotes != WordQuotes::None && !rest.empty() && rest.front() == line.back()
+        && !candidate.ends_with('/'))
+        rest.remove_prefix(1);
+    line += rest;
+    return line;
+}
+
+std::optional<frontend::Analysis> StrictLineLanguage::find(std::string_view text, std::size_t cursor)
+{
+    auto const lines = SourceLines { std::string { text } };
+    auto const position = lines.positionAt(cursor);
+    auto [spot, analysis] = ide::completionSpotAt(lines, position, [&](std::string withName) {
+        return _reader.examine(std::move(withName), position);
+    });
+    _found = Found { .text = std::string { text }, .cursor = cursor, .spot = std::move(spot) };
+    return std::move(analysis);
+}
+
+CompletionSpot const& StrictLineLanguage::spotAt(std::string_view text, std::size_t cursor)
+{
+    if (!_found || _found->text != text || _found->cursor != cursor)
+        std::ignore = find(text, cursor);
+    return _found->spot;
+}
+
+} // namespace endo::engine

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/engine/ShellCommandWords.hpp>
+
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <expected>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+using namespace endo;
+using namespace endo::engine;
+using ide::CompletionPlace;
+
+namespace
+{
+
+struct TestShell
+{
+    TestShell()
+    {
+        std::ignore = files.writeFile("/work/readme.md", "");
+        std::ignore = files.writeFile("/work/readings/a", "");
+    }
+
+    /// @return The texts that are offered for the last word of a line.
+    [[nodiscard]] std::vector<std::string> offered(ide::CompletionSpot const& spot, std::string_view text)
+    {
+        auto texts = std::vector<std::string> {};
+        for (auto& item: words.complete(spot, text, text.size()))
+            texts.push_back(std::move(item.text));
+        std::ranges::sort(texts);
+        return texts;
+    }
+
+    core::platform::testing::InMemoryFileSystem files;
+    core::platform::testing::TestProcessEnvironment environment;
+    core::platform::testing::TestWorkingDirectory workingDirectory;
+    InMemoryHistory history;
+    std::vector<std::string> asked; ///< What the function of the user was asked.
+    std::expected<std::vector<Completion>, std::string> answer;
+    ShellCommandWords words { environment,
+                              workingDirectory,
+                              history,
+                              files,
+                              [this](auto const& command, auto const& arguments, auto const& prefix) {
+                                  auto all = command;
+                                  for (auto const& argument: arguments)
+                                      all += " " + argument;
+                                  asked.push_back(all + " " + prefix);
+                                  return answer;
+                              } };
+};
+
+[[nodiscard]] ide::CompletionSpot argument(std::string command,
+                                           std::vector<std::string> arguments,
+                                           std::string const& prefix)
+{
+    return { .place = CompletionPlace::Argument,
+             .written = prefix,
+             .prefix = prefix,
+             .command = std::move(command),
+             .arguments = std::move(arguments) };
+}
+
+} // namespace
+
+TEST_CASE("ShellCommandWords: files", "[strict-line]")
+{
+    auto shell = TestShell {};
+    auto const expected = std::vector<std::string> { "/work/readings/", "/work/readme.md" };
+    CHECK(shell.offered(argument("cat", {}, "/work/read"), "cat /work/read") == expected);
+    auto redirect = argument("cat", {}, "/work/read");
+    redirect.place = CompletionPlace::Path;
+    CHECK(shell.offered(redirect, "cat > /work/read") == expected);
+}
+
+TEST_CASE("ShellCommandWords: options of a built-in command", "[strict-line]")
+{
+    auto shell = TestShell {};
+    CHECK(std::ranges::contains(shell.offered(argument("rm", {}, "--rec"), "rm --rec"), "--recursive"));
+}
+
+TEST_CASE("ShellCommandWords: the function of the user comes first", "[strict-line]")
+{
+    auto shell = TestShell {};
+    shell.answer = std::vector<Completion> { { .text = "release", .description = "", .detail = "" },
+                                             { .text = "debug", .description = "", .detail = "" } };
+    CHECK(shell.offered(argument("make", { "all" }, "re"), "make all re")
+          == std::vector<std::string> { "release" });
+    CHECK(shell.asked == std::vector<std::string> { "make all re" });
+
+    // While the word grows, the answer is used again.
+    std::ignore = shell.offered(argument("make", { "all" }, "rel"), "make all rel");
+    CHECK(shell.asked.size() == 1);
+    std::ignore = shell.offered(argument("make", { "all", "x" }, ""), "make all x ");
+    CHECK(shell.asked.size() == 2);
+}
+
+TEST_CASE("ShellCommandWords: a function of the user that fails", "[strict-line]")
+{
+    auto shell = TestShell {};
+    shell.answer = std::unexpected { std::string { "it failed" } };
+    CHECK(shell.offered(argument("cat", {}, "/work/readm"), "cat /work/readm")
+          == std::vector<std::string> { "/work/readme.md" });
+    CHECK(shell.words.takeErrors() == std::vector<std::string> { "it failed" });
+    CHECK(shell.words.takeErrors().empty());
+}
+
+TEST_CASE("ShellCommandWords: an earlier line", "[strict-line]")
+{
+    auto shell = TestShell {};
+    shell.history.add("git status");
+    CHECK(shell.words.earlierLine("git st") == "git status");
+    CHECK(shell.words.earlierLine("git status") == std::nullopt);
+    CHECK(shell.words.earlierLine("make") == std::nullopt);
+}
