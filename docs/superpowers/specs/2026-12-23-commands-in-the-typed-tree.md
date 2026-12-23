@@ -136,9 +136,9 @@ These built-ins are new in the catalogue. **(call: all)**
 ### Patterns
 
 - `*`, `?` and `[…]` work in every part of the path and do not match a `.` at the start of a name. `**` matches any number of
-  directories and follows no symbolic links. `\` makes the next character ordinary. **(call)**
+  directories, except those whose name starts with `.`, and follows no symbolic links. `\` makes the next character ordinary. **(call)**
 - `[!…]` matches every character that is not in the set. A `]` directly behind `[` or `[!` belongs to the set, as in POSIX.
-  A `[` without a `]` that closes it is an ordinary character.
+  A `[` without a `]` that closes it is an ordinary character. A range such as `[a-z]` goes by code point on every system.
 - Not a valid pattern: a reversed range such as `[9-0]`, since `& rm [!9-0]*` would take every file; on Windows also a drive
   behind the first part, as in `a/D:/*`. Nothing starts, and the result is an `Error` with code 1. **(call)**
 - `/` separates directories on every system. On Windows too, `\` in front of `*` makes it ordinary, so `src\*.c` matches
@@ -158,7 +158,7 @@ These built-ins are new in the catalogue. **(call: all)**
 | 2 | Write out what `print` and `println` have buffered. | |
 | 3 | Expand all patterns, in the order listed. | Nothing starts. `Error` 1 of the first that fails. |
 | 4 | Find all external programs, as `which` does. If a `set` names `PATH`, its value counts. | Nothing starts. The `Error` of the last program that fails here: 127 if it is not found, 126 if the file exists but may not be executed. A `.endo` file needs no such permission. |
-| 5 | Look for the code point 0 in arguments, names of programs and values of `set`; then open the files of all redirects, in the order listed. | Nothing starts. `Error` 126. Files opened before stay as they are, possibly emptied. |
+| 5 | Look for the code point 0 in arguments, names of programs and values of `set`; then open the files of all redirects, in the order listed. | Nothing starts. `Error` 126, for the first file that fails. Files opened before stay as they are, possibly emptied. |
 | 6 | Connect the stages and start all of them. They run at the same time. | A stage that cannot start counts as failed with 126. The others run on. |
 | 7 | Wait until every stage has ended. For `capture`, also read the output to its end. | |
 | 8 | Handle Ctrl-C, see [below](#ctrl-c-and-cleanup). | |
@@ -174,7 +174,7 @@ That nothing starts if step 3, 4 or 5 fails is a **(call)**: a pipeline that can
 - **Output.** The last stage writes to the standard output of Endo (`print`) or into the result (`capture`). Errors of all
   stages go to the standard error of Endo, also with `capture`.
 - **Variables** are added to the inherited environment of every `program`, and of the program that the built-in command
-  `timeout` starts. Other built-in commands do not see them. Endo's own environment does not change.
+  `timeout` starts. Other built-in commands do not see them. Names may differ only in case; on Windows the last of them counts. Endo's own environment does not change.
 - **Arguments** reach a program exactly as they are. One with the code point 0 cannot, see step 5. **(call)**
 - **Endo scripts.** A `program` whose file name ends with `.endo` runs as `endo file arguments`, in a process of its own.
   **(call: Windows cannot start it
@@ -274,7 +274,7 @@ on half a text)**
 | last, printed, returns anything else | an error of the checker **(call)** |
 
 - The function gets the text as `capture` gives it, without one line break at the end. `Command.endLine` gives it back,
-  because commands work on lines. **(call)**
+  because commands work on lines. The call has the range of the function stage. **(call)**
 - The function expression is evaluated when its turn comes, after the stages before it. **(call)**
 - If a function stage divides a command with variables, each value is first bound by a `let`, so that it is evaluated once,
   before anything starts. Every `command` of the pipeline gets all of the `set` forms.
