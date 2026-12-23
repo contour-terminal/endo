@@ -75,6 +75,13 @@ namespace
         }
         if (auto const* const binary = std::get_if<Binary>(&expr.node))
             return endsInCommand(*binary->right);
+        if (auto const* const conditional = std::get_if<If>(&expr.node))
+            return endsInCommand(conditional->otherwise != nullptr ? *conditional->otherwise
+                                                                   : *conditional->branches.back().body);
+        if (auto const* const local = std::get_if<LetIn>(&expr.node))
+            return endsInCommand(*local->body);
+        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
+            return endsInCommand(*lambda->body);
         return std::holds_alternative<CommandExpr>(expr.node);
     }
 
@@ -549,15 +556,22 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
     };
     if (_out.isTrying())
     {
+        // An `elif` or `else` behind a command would be one of its arguments.
         auto word = std::string_view { "if" };
+        auto isBehindCommand = false;
         for (auto const& each: node.branches)
         {
+            if (isBehindCommand)
+                _out.fail();
             branch(each, word);
             body(*each.body);
+            isBehindCommand = endsInCommand(*each.body);
             word = " elif";
         }
         if (node.otherwise)
         {
+            if (isBehindCommand)
+                _out.fail();
             _out.write(" else");
             body(*node.otherwise);
         }
