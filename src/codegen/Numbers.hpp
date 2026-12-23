@@ -116,4 +116,24 @@ void pushInteger(FunctionBuilder& code, Number const& number, int64_t value);
 /// @param op How to compare them.
 void emitComparison(FunctionBuilder& code, Number const& number, typedtree::CompareOp op);
 
+/// Converts the value on the stack, which has to fit.
+/// @param code The function under construction.
+/// @param from What computes its type.
+/// @param to What computes the type it is to have.
+void emitConversion(FunctionBuilder& code, Machine from, Machine to);
+
+/// Turns the result of a function of the runtime module, computed in 64 bits, into an integer.
+///
+/// On the stack are the `i64`, and an `i32` that is not 0 if the exact result does not fit into 64 bits.
+/// @param lowering The function under construction.
+/// @param expr The node.
+/// @param kind The kind of its mark that fails if the result does not fit into @p number.
+/// @param wide I64 or U64: how the result is to be read.
+/// @param number The integer type; `u64` exactly if @p wide is U64.
+void emitWideResult(Lowering& lowering,
+                    typedtree::Expr const& expr,
+                    typedtree::MarkKind kind,
+                    Machine wide,
+                    Number const& number);
+
 } // namespace endo::codegen

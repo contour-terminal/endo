@@ -44,6 +44,7 @@ namespace
         { .primitive = Primitive::F32, .layout = Unboxed, .number = wasm::F32, .runtimeType = "box_f32" },
         { .primitive = Primitive::F64, .layout = Unboxed, .number = wasm::F64, .runtimeType = "box_f64" },
         { .primitive = Primitive::Bool, .layout = Unboxed, .number = wasm::I32, .runtimeType = "box_bool" },
+        { .primitive = Primitive::BigInt, .layout = Object, .number = {}, .runtimeType = "bigint" },
         { .primitive = Primitive::Str, .layout = Object, .number = {}, .runtimeType = "string" },
         { .primitive = Primitive::Unit, .layout = Nothing, .number = {}, .runtimeType = {} },
     });

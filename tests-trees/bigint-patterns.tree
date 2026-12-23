@@ -1,0 +1,49 @@
+; Literals as patterns.
+; expect: 2^31
+; expect: -2^64
+; expect: other
+; expect: long
+(tree 2 "test.endo" script
+  (types
+    (0 str)
+    (1 bigint)
+    (2 (fun 1 0))
+    (3 unit)
+    (4 (var 0))
+    (5 (fun 4 3))
+    (6 (fun 4 0)))
+  (uses
+    (builtin "println" (type 5) (arity 1) (generics ()))
+    (builtin "toText" (type 6) (arity 1) (generics ())))
+  (function 0 "name" (type 2) (arity 1) (generics) (params (0 "x" 1)) (captures) (notChecked)
+    (match 0 @1:1-1:9
+      (local 0 1 @2:1-2:9)
+      (arm
+        (literal 2147483648 1 @3:1-3:9)
+        (string "2^31" 0 @4:1-4:9))
+      (arm
+        (literal -18446744073709551616 1 @5:1-5:9)
+        (string "-2^64" 0 @6:1-6:9))
+      (arm
+        (literal 12345678901234567890123456789012345678901234567890 1 @7:1-7:9)
+        (string "long" 0 @8:1-8:9))
+      (arm
+        (wildcard 1 @9:1-9:9)
+        (string "other" 0 @10:1-10:9))))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "println") 3 @11:1-11:9 (typeArgs 0)
+      (callDirect (builtin "toText") 0 @12:1-12:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @13:1-13:9 (typeArgs)
+          (int 2147483648 1 @14:1-14:9))))
+    (callDirect (builtin "println") 3 @15:1-15:9 (typeArgs 0)
+      (callDirect (builtin "toText") 0 @16:1-16:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @17:1-17:9 (typeArgs)
+          (int -18446744073709551616 1 @18:1-18:9))))
+    (callDirect (builtin "println") 3 @19:1-19:9 (typeArgs 0)
+      (callDirect (builtin "toText") 0 @20:1-20:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @21:1-21:9 (typeArgs)
+          (int 18446744073709551616 1 @22:1-22:9))))
+    (callDirect (builtin "println") 3 @23:1-23:9 (typeArgs 0)
+      (callDirect (builtin "toText") 0 @24:1-24:9 (typeArgs 0)
+        (callDirect (topLevel 0) 0 @25:1-25:9 (typeArgs)
+          (int 12345678901234567890123456789012345678901234567890 1 @26:1-26:9))))))

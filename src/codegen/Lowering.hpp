@@ -161,11 +161,12 @@ class ModuleContext
     /// @return The data segment that holds it and nothing else.
     [[nodiscard]] DataRef literalData(std::string const& text);
 
-    /// Finds the global that keeps the string of a literal once it was made, for all equal literals. It
+    /// Finds the global that keeps the object of a literal once it was made, for all equal literals. It
     /// starts as null.
+    /// @param typeName The type of the object in runtime.wat, without `$`.
     /// @param text The literal.
-    /// @return The global, a `(ref null $string)`.
-    [[nodiscard]] GlobalRef literalGlobal(std::string const& text);
+    /// @return The global, which accepts null.
+    [[nodiscard]] GlobalRef literalGlobal(std::string_view typeName, std::string const& text);
 
     /// @return The descriptors of the module.
     [[nodiscard]] Objects& objects() noexcept { return _objects; }
@@ -428,6 +429,16 @@ struct BuiltinRule
 [[nodiscard]] std::span<LoweringRule const> dataRules() noexcept;
 /// @return The rules for built-ins that build lists.
 [[nodiscard]] std::span<BuiltinRule const> dataBuiltins() noexcept;
+/// Pushes the object of a literal. It is made when it is first evaluated and then kept: it never changes, so
+/// nobody can tell, and a global costs less than to allocate and copy each time.
+/// @param lowering The function under construction.
+/// @param runtimeType The type of the object in runtime.wat, without `$`.
+/// @param text The literal; equal ones of one type share the object.
+/// @param pushNew Pushes a new object.
+void emitKeptLiteral(Lowering& lowering,
+                     std::string_view runtimeType,
+                     std::string const& text,
+                     std::function<void()> const& pushNew);
 /// Compares the two strings on the stack.
 /// @param lowering The function under construction.
 /// @param op How to compare them.

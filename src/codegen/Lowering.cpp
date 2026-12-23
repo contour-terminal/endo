@@ -236,10 +236,11 @@ DataRef ModuleContext::literalData(std::string const& text)
         _literalData, text, [&] { return _builder.addData(std::as_bytes(std::span { text })); });
 }
 
-GlobalRef ModuleContext::literalGlobal(std::string const& text)
+GlobalRef ModuleContext::literalGlobal(std::string_view typeName, std::string const& text)
 {
-    return remembered(_literalGlobals, text, [&] {
-        auto const type = refOrNullTo(runtimeType("string"));
+    // No type has a space in its name.
+    return remembered(_literalGlobals, std::format("{} {}", typeName, text), [&] {
+        auto const type = refOrNullTo(runtimeType(typeName));
         return _builder.addGlobal(wasm::GlobalType { .type = type, .mutability = wasm::Mutability::Var },
                                   [&](ExpressionBuilder& initial) { pushDefault(initial, type); });
     });

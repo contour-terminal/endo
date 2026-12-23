@@ -2,6 +2,8 @@
 # yet, so it exists only with ENDO_TESTING, like Isoline.
 if(ENDO_TESTING)
     add_library(endo-codegen STATIC
+        Bigints.cpp
+        Bigints.hpp
         Builtins.cpp
         Builtins.hpp
         CompiledModule.hpp
@@ -36,7 +38,7 @@ if(ENDO_TESTING)
     )
     target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)
-    # Only for the bytes of the runtime module.
+    # Only for the bytes of the runtime module and the literals of bigint.
     target_link_libraries(endo-codegen PRIVATE endo-runtime)
     enable_sanitizers(endo-codegen)
     enable_clang_tidy(endo-codegen)

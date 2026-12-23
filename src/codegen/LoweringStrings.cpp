@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -26,22 +28,12 @@ namespace
 
     Lowered lowerString(Lowering& lowering, Expr const& /*expr*/, StringExpr const& literal)
     {
-        // Made when it is first evaluated and then kept. Strings never change, so nobody can tell, and a
-        // global costs less than to allocate and copy each time.
-        auto& code = lowering.code();
-        auto& module = lowering.module();
-        auto const type = module.runtimeType("string");
-        auto const global = module.literalGlobal(literal.value);
-        code.block(refTo(type), [&](Label done) {
-            code.emit(GlobalGet, global);
-            code.emit(BrOnNonNull, done);
-            auto const text = code.temporary(refTo(type));
+        emitKeptLiteral(lowering, "string", literal.value, [&] {
+            auto& code = lowering.code();
+            auto& module = lowering.module();
             code.constI32(0);
             code.constI32(static_cast<int32_t>(lengthOf(literal.value)));
-            code.emit(ArrayNewData, type, module.literalData(literal.value));
-            code.emit(LocalTee, text);
-            code.emit(GlobalSet, global);
-            code.emit(LocalGet, text);
+            code.emit(ArrayNewData, module.runtimeType("string"), module.literalData(literal.value));
         });
         return {};
     }
@@ -157,6 +149,25 @@ namespace
         rule<StringExpr, lowerString>(),
     };
 } // namespace
+
+void emitKeptLiteral(Lowering& lowering,
+                     std::string_view runtimeType,
+                     std::string const& text,
+                     std::function<void()> const& pushNew)
+{
+    auto& code = lowering.code();
+    auto const type = lowering.module().runtimeType(runtimeType);
+    auto const global = lowering.module().literalGlobal(runtimeType, text);
+    code.block(refTo(type), [&](Label done) {
+        code.emit(GlobalGet, global);
+        code.emit(BrOnNonNull, done);
+        auto const value = code.temporary(refTo(type));
+        pushNew();
+        code.emit(LocalTee, value);
+        code.emit(GlobalSet, global);
+        code.emit(LocalGet, value);
+    });
+}
 
 void emitStringComparison(Lowering& lowering, CompareOp op)
 {

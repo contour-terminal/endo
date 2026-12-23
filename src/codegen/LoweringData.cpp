@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/Bigints.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
@@ -306,6 +307,10 @@ namespace
     {
         auto& module = lowering.module();
         auto const type = std::get<ListType>(module.tree().types()[expr.type]).element;
+        if (isBigint(lowering, type))
+            return lowering.lowerAll(expr.children).transform([&] {
+                lowering.call(module.runtimeFunction("range_bigint"));
+            });
         return requireInteger(lowering, type).and_then([&](Number const& number) {
             return lowering.lowerAll(expr.children).and_then([&] {
                 auto& code = lowering.code();
