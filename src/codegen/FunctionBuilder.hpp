@@ -157,6 +157,14 @@ class BlockShape
 /// catchTagRef(), catchAll() and catchAllRef().
 struct Handler
 {
+    /// @param catchKind What it catches and what it hands to the target.
+    /// @param caught The tag it catches; none if it catches everything.
+    /// @param label Where it goes, a construct around the `try_table`.
+    Handler(wasm::CatchKind catchKind, std::optional<TagRef> caught, Label label) noexcept:
+        kind { catchKind }, tag { caught }, target { label }
+    {
+    }
+
     wasm::CatchKind kind;      ///< What it catches and what it hands to the target.
     std::optional<TagRef> tag; ///< The tag it catches; none if it catches everything.
     Label target;              ///< Where it goes, a construct around the `try_table`.
@@ -168,7 +176,7 @@ struct Handler
 /// @return The handler.
 [[nodiscard]] inline Handler catchTag(TagRef tag, Label target) noexcept
 {
-    return Handler { .kind = wasm::CatchKind::Catch, .tag = tag, .target = target };
+    return Handler { wasm::CatchKind::Catch, tag, target };
 }
 
 /// Catches the exceptions of @p tag; @p target gets their payload and then the exception (`exnref`).
@@ -177,7 +185,7 @@ struct Handler
 /// @return The handler.
 [[nodiscard]] inline Handler catchTagRef(TagRef tag, Label target) noexcept
 {
-    return Handler { .kind = wasm::CatchKind::CatchRef, .tag = tag, .target = target };
+    return Handler { wasm::CatchKind::CatchRef, tag, target };
 }
 
 /// Catches every exception; @p target gets nothing.
@@ -185,7 +193,7 @@ struct Handler
 /// @return The handler.
 [[nodiscard]] inline Handler catchAll(Label target) noexcept
 {
-    return Handler { .kind = wasm::CatchKind::CatchAll, .tag = std::nullopt, .target = target };
+    return Handler { wasm::CatchKind::CatchAll, std::nullopt, target };
 }
 
 /// Catches every exception; @p target gets the exception (`exnref`).
@@ -193,7 +201,7 @@ struct Handler
 /// @return The handler.
 [[nodiscard]] inline Handler catchAllRef(Label target) noexcept
 {
-    return Handler { .kind = wasm::CatchKind::CatchAllRef, .tag = std::nullopt, .target = target };
+    return Handler { wasm::CatchKind::CatchAllRef, std::nullopt, target };
 }
 
 class ExpressionBuilder;
@@ -681,8 +689,8 @@ class FunctionBuilder: public ExpressionBuilder
     /// A construct whose body is being written.
     struct Construct
     {
-        uint32_t number;                   ///< Its number, which its Label holds.
-        uint32_t opener;                   ///< The index of its first instruction.
+        uint32_t number = 0;               ///< Its number, which its Label holds.
+        uint32_t opener = 0;               ///< The index of its first instruction.
         std::optional<uint32_t> elseIndex; ///< The index of its `else`, once there is one.
     };
 
