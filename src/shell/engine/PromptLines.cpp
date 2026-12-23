@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <commands/SystemText.hpp>
+#include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
 
 namespace endo::engine
@@ -118,7 +119,8 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
-    return runRead(*readFile(source, path, kind, layer), { .file = path.generic_string(), .text = source });
+    return runRead(*readFile(source, path, kind, layer),
+                   { .file = frontend::pathForMessage(path), .text = source });
 }
 
 std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,

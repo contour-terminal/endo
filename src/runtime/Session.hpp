@@ -251,6 +251,11 @@ class Session
     /// @param code The exit code.
     void setLastExitCode(int code) noexcept;
 
+    /// Sets what commands know about the terminal from now on, such as after its window has another size.
+    /// Must not be called while a program runs. Does nothing if the session cannot run commands.
+    /// @param terminal The terminal.
+    void setTerminal(commands::TerminalProperties terminal) noexcept;
+
     /// @param name The name of a module or prompt command.
     /// @return Whether later ones can import from it.
     [[nodiscard]] bool isLoaded(std::string_view name) const;
