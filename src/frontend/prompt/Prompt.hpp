@@ -142,10 +142,9 @@ class PromptFrontEnd
     /// @param source The text of the line, as for readLine().
     /// @param position The place, for example that of the cursor.
     /// @param folder The working directory. Imports are looked for there.
-    /// @return The part with its types and the places of the whole line, also if it or a part in front of it
-    /// has
-    ///         an error. Nothing if no part is there, as in an empty line or a comment. `modules` and
-    ///         `imported` hold only the sessions whose names the part uses and the modules that it imports.
+    /// @return The part with its types and the places of the whole line, also behind an error or with one.
+    ///         Nothing if no part is there, as in an empty line or a comment. `modules` and `imported` hold
+    ///         only the sessions whose names the part uses and the modules that it imports.
     [[nodiscard]] std::optional<ExaminedFile> examine(std::string source,
                                                       SourcePosition position,
                                                       std::filesystem::path const& folder) const;

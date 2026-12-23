@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <format>
 #include <ranges>
-#include <tuple>
 #include <utility>
 
 #include <frontend/catalogue/Catalogue.hpp>
@@ -186,7 +185,7 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
                                                     SourcePosition /*position*/,
                                                     std::filesystem::path const& /*folder*/) const
 {
-    std::ignore = std::move(source); // The result will keep it.
+    [[maybe_unused]] auto const kept = std::move(source); // The result will have it.
     return std::nullopt;
 }
 
