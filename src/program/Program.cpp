@@ -15,7 +15,6 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/NotChecked.hpp>
-#include <frontend/check/NotLowered.hpp>
 #include <program/Program.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -67,8 +66,8 @@ namespace
     [[nodiscard]] std::vector<Diagnostic> notSupportedIn(frontend::CheckResult const& file)
     {
         auto reasons = std::vector<Diagnostic> {};
-        for (auto const& [range, what]: file.notChecked)
-            if (what.starts_with(frontend::NotLoweredPrefix))
+        for (auto const& [range, what, kind]: file.notChecked)
+            if (kind == frontend::NotCheckedKind::NotSupported)
                 reasons.push_back({ .severity = Severity::Error,
                                     .message = what,
                                     .file = file.file,
