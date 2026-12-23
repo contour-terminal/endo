@@ -82,8 +82,10 @@ void Inferrer::declareImported(ModuleInterface const& module, TypeOrigin origin)
                 declared.cases.push_back(
                     { .name = each.name,
                       .parts = partsFrom(each.parts),
-                      .make = each.make ? _unifier.import(*each.make)
-                                        : InferredScheme { .type = _unifier.any(), .variables = {} } });
+                      // Whoever uses a case that holds something relies on the type of a function.
+                      .make = each.make || !each.parts.empty()
+                                  ? importPart(each.make)
+                                  : InferredScheme { .type = _unifier.any(), .variables = {} } });
             _declared.add(std::move(declared));
         }
         else

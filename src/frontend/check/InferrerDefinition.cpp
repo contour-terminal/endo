@@ -330,6 +330,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::TickType const& nod
             return _unifier.any();
         }
     }
+    if (_typeUse == TypeUse::Declare)
+        return _unifier.any(); // The type does not declare it. That is reported when it is looked at again.
     // It belongs to the whole definition, however deep in it the name stands.
     auto& names = _tickNames.back();
     return names.types.emplace(node.name, _unifier.rigid(names.level, node.name)).first->second;
