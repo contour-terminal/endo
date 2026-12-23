@@ -415,10 +415,10 @@ TEST_CASE("PromptLines.input")
     };
     CHECK(prompt.runInput(block) == 0);
     CHECK(prompt.around.output.take() == "small\n");
-    CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& false" }) == 1);
+    CHECK(prompt.runInput({ "\n", "println \"a\"\r\n", "& cd /missing/folder" }) == 1);
     CHECK(prompt.around.host.isFlushed);
     CHECK(prompt.around.output.take() == "a\n");
-    CHECK(prompt.messages.take().empty());
+    CHECK(prompt.messages.take().size() == 1);
 
     // What is not whole at the end does not run, and of a block with a mistake, no line does.
     CHECK(prompt.runInput({ "println \"a\"\n", "if true then\n" }) == 1);

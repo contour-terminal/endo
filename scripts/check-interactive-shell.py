@@ -199,6 +199,30 @@ def check_programs(endo: str, home: str) -> None:
     raise AssertionError("the stopped program is still there after a hang-up")
 
 
+def check_blocks(endo: str, home: str) -> None:
+    """A block over several lines is one command, typed or pasted: only one of its branches runs."""
+    lines = [b"if 7 > 5 then", b'    println "big"', b"else", b'    println "small"']
+    block = b"\r".join(lines)
+    ways = {
+        "typed": [line + b"\r" for line in lines],
+        "pasted": [b"\x1b[200~" + block + b"\x1b[201~", b"\r"],
+        "pasted into a terminal that does not say so": [block + b"\r"],
+    }
+    for way, keys in ways.items():
+        shell = Shell(endo, home)
+        shell.read_until(PROMPT)
+        for key in keys:
+            shell.send(key)
+            time.sleep(0.1)
+        shell.send(b"\r")  # An empty line ends the block.
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        expect(f"a block that is {way}", (b"\\big\r\n" in shown, b"small\r\n" in shown), (True, False))
+        shell.read_until(PROMPT)
+        shell.hang_up()
+        shell.has_ended()
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -294,6 +318,7 @@ def main() -> int:
             check_calls(endo, home)
             check_lines(endo, home)
             check_programs(endo, home)
+            check_blocks(endo, home)
             check_deleted_folder(endo, home)
             check_stop(endo, home)
             check_start(endo, home)
