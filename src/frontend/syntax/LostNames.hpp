@@ -32,7 +32,7 @@ void forEachName(Pattern const& pattern, Visit const& visit)
 /// of these names are no further errors.
 /// @param text The text behind the error, up to the next statement that is read.
 /// @return The names: on the first line all in front of a `=`, and everywhere those behind `let`, `and`,
-///         `type` and `module`, and capitalized ones behind a `|`. They are sorted, and each is there once.
+///         `type` and `module`, and capitalized ones behind a `|`, or behind a `=` if a `|` follows. They are sorted, and each is there once.
 [[nodiscard]] std::vector<std::string> namesDefinedIn(std::string_view text);
 
 } // namespace endo::frontend::syntax
