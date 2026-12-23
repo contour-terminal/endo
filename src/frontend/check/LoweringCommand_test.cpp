@@ -58,78 +58,76 @@ TEST_CASE("Lowering: the commands of the documentation")
 
 TEST_CASE("Lowering: the words of commands")
 {
-    CHECK(
-        missingParts({
-            { R"(let f () = & git "a b" a"b c" '' x)",
-              { R"((command print (program (string "git") (string "a b") (string "ab c") (string "") (string "x"))))" } },
-            { R"(let f (y: str) = & git --x=$"{y}"z)",
-              { R"((callDirect (builtin "concat") (typeArgs) (callDirect (builtin "concat") (typeArgs) (string "--x=") (local 0)) (string "z")))" } },
-            // Texts that touch are joined, also with those of an interpolated string.
-            { R"(let f (y: i64) = & git a$"b{y}")",
-              { R"((callDirect (builtin "concat") (typeArgs) (string "ab") (callDirect (builtin "toText") (typeArgs 0) (local 0))))" } },
-            { R"(let f (s: str) (n: i64) (b: bool) = & git (s) (n) (b))",
-              { R"((string "git") (local 0) (callDirect (builtin "toText")", R"((local 1)) (callDirect)" } },
-            { "let f (xs: list<str>) = & git ...xs ...([\"a\"])",
-              { R"((program (string "git") (local 0) (list (string "a"))))" } },
-            { "let f () = & git ~ ~bob ~/x '~'",
-              { R"((string "git") (callDirect (builtin "Command.home") (typeArgs) (string "")) (callDirect (builtin "Command.home") (typeArgs) (string "bob")) (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string "")) (string "/x")) (string "~"))" } },
-            // Which program runs depends only on how the name is written.
-            { "let f (d: str) = & $\"{d}/grep\" x | 'grep' x | grep x | ~/bin/a",
-              {
-                  R"((program (callDirect (builtin "concat") (typeArgs) (local 0) (string "/grep")) (string "x")) (program (string "grep") (string "x")) (builtinCommand "grep" (string "x")) (program (callDirect (builtin "concat")",
-              } },
-        });
+    checkParts({
+        { .source = R"(let f () = & git "a b" a"b c" '' x)",
+          .parts = { R"((command print (program (string "git") (string "a b") (string "ab c") (string "") (string "x"))))" } },
+        { .source = R"(let f (y: str) = & git --x=$"{y}"z)",
+          .parts = { R"((callDirect (builtin "concat") (typeArgs) (callDirect (builtin "concat") (typeArgs) (string "--x=") (local 0)) (string "z")))" } },
+        // Texts that touch are joined, also with those of an interpolated string.
+        { .source = R"(let f (y: i64) = & git a$"b{y}")",
+          .parts = { R"((callDirect (builtin "concat") (typeArgs) (string "ab") (callDirect (builtin "toText") (typeArgs 0) (local 0))))" } },
+        { .source = R"(let f (s: str) (n: i64) (b: bool) = & git (s) (n) (b))",
+          .parts = { R"((string "git") (local 0) (callDirect (builtin "toText")",
+                     R"((local 1)) (callDirect)" } },
+        { .source = "let f (xs: list<str>) = & git ...xs ...([\"a\"])",
+          .parts = { R"((program (string "git") (local 0) (list (string "a"))))" } },
+        { .source = "let f () = & git ~ ~bob ~/x '~'",
+          .parts = { R"((string "git") (callDirect (builtin "Command.home") (typeArgs) (string "")) (callDirect (builtin "Command.home") (typeArgs) (string "bob")) (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string "")) (string "/x")) (string "~"))" } },
+        // Which program runs depends only on how the name is written.
+        { .source = "let f (d: str) = & $\"{d}/grep\" x | 'grep' x | grep x | ~/bin/a",
+          .parts = {
+              R"((program (callDirect (builtin "concat") (typeArgs) (local 0) (string "/grep")) (string "x")) (program (string "grep") (string "x")) (builtinCommand "grep" (string "x")) (program (callDirect (builtin "concat")",
+          } },
+    });
 }
 
 TEST_CASE("Lowering: patterns for the names of files")
 {
-    CHECK(
-        missingParts({
-            { "let f () = & git *.cpp src/**/[!ab]?",
-              { R"((pattern (string "*.cpp")) (pattern (string "src/**/[!ab]?")))" } },
-            // For the tree, only '!' excludes characters.
-            { "let f () = & git [^ab]*", { R"((pattern (string "[!ab]*")))" } },
-            { R"(let f () = & git "a*[b]?\\"/*.c '*')",
-              { R"((pattern (string "a\\*\\[b\\]\\?\\\\/*.c")) (string "*"))" } },
-            { R"(let f (d: str) = & git $"{d}"/*.c)",
-              { R"((pattern (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.quote") (typeArgs) (local 0)) (string "/*.c"))))" } },
-            { "let f () = & git ~/*.c",
-              { R"((pattern (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.quote") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string ""))) (string "/*.c"))))" } },
-            // A bracket that is only a character cannot start a set together with what follows.
-            { "let f () = & git []x*", { R"((pattern (string "\\[]x*")))" } },
-            // A separator of Windows does not quote what follows it.
-            { R"(let f () = & git C:\"*a"*)", { R"((pattern (string "C:\\\\\\*a*")))" } },
-            { R"(let f () = & git C:\src\*.c)", { R"((pattern (string "C:\\src\\*.c")))" } },
-        });
+    checkParts({
+        { .source = "let f () = & git *.cpp src/**/[!ab]?",
+          .parts = { R"((pattern (string "*.cpp")) (pattern (string "src/**/[!ab]?")))" } },
+        // For the tree, only '!' excludes characters.
+        { .source = "let f () = & git [^ab]*", .parts = { R"((pattern (string "[!ab]*")))" } },
+        { .source = R"(let f () = & git "a*[b]?\\"/*.c '*')",
+          .parts = { R"((pattern (string "a\\*\\[b\\]\\?\\\\/*.c")) (string "*"))" } },
+        { .source = R"(let f (d: str) = & git $"{d}"/*.c)",
+          .parts = { R"((pattern (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.quote") (typeArgs) (local 0)) (string "/*.c"))))" } },
+        { .source = "let f () = & git ~/*.c",
+          .parts = { R"((pattern (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.quote") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string ""))) (string "/*.c"))))" } },
+        // A bracket that is only a character cannot start a set together with what follows.
+        { .source = "let f () = & git []x*", .parts = { R"((pattern (string "\\[]x*")))" } },
+        // A separator of Windows does not quote what follows it.
+        { .source = R"(let f () = & git C:\"*a"*)", .parts = { R"((pattern (string "C:\\\\\\*a*")))" } },
+        { .source = R"(let f () = & git C:\src\*.c)", .parts = { R"((pattern (string "C:\\src\\*.c")))" } },
+    });
 }
 
 TEST_CASE("Lowering: braces make several words")
 {
-    CHECK(
-        missingParts({
-            { "let f () = & git f{1,2} *.{c,h}",
-              { R"((string "f1") (string "f2") (pattern (string "*.c")) (pattern (string "*.h")))" } },
-            { "let f () = & git {a,*}x '{a,b}' {} {a}",
-              { R"((string "ax") (pattern (string "*x")) (string "{a,b}") (string "{}") (string "{a}"))" } },
-            { "let f () = & git {a,b}{1..2}",
-              { R"((string "a1") (string "a2") (string "b1") (string "b2"))" } },
-            // The value of a name can be used twice.
-            { R"(let f (d: str) = & git $"{d}"{1,2})",
-              { R"((command print (program (string "git") (callDirect (builtin "concat") (typeArgs) (local 0) (string "1")) (callDirect (builtin "concat") (typeArgs) (local 0) (string "2")))))" } },
-            // All else that is computed keeps its place before or behind the value.
-            { R"(let g (x: str) = x
+    checkParts({
+        { .source = "let f () = & git f{1,2} *.{c,h}",
+          .parts = { R"((string "f1") (string "f2") (pattern (string "*.c")) (pattern (string "*.h")))" } },
+        { .source = "let f () = & git {a,*}x '{a,b}' {} {a}",
+          .parts = { R"((string "ax") (pattern (string "*x")) (string "{a,b}") (string "{}") (string "{a}"))" } },
+        { .source = "let f () = & git {a,b}{1..2}",
+          .parts = { R"((string "a1") (string "a2") (string "b1") (string "b2"))" } },
+        // The value of a name can be used twice.
+        { .source = R"(let f (d: str) = & git $"{d}"{1,2})",
+          .parts = { R"((command print (program (string "git") (callDirect (builtin "concat") (typeArgs) (local 0) (string "1")) (callDirect (builtin "concat") (typeArgs) (local 0) (string "2")))))" } },
+        // All else that is computed keeps its place before or behind the value.
+        { .source = R"(let g (x: str) = x
 let f (d: str) = & { A = g "v" } git (g "1") $"{g d}"{1,2} k (g "2") > $"{g d}")",
-              { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "v"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 3 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (let 4 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (let 5 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (command print (set "A" (local 1)) (program (string "git") (local 2) (callDirect (builtin "concat") (typeArgs) (local 3) (string "1")) (callDirect (builtin "concat") (typeArgs) (local 3) (string "2")) (string "k") (local 4) (redirect output (local 5)))))" } },
-            // The home directory is looked up once.
-            { "let f () = & git ~/{a,b}",
-              { R"((block (cleanup) (let 1 "" (callDirect (builtin "Command.home") (typeArgs) (string ""))) (command)",
-                R"((local 1) (string "/a"))",
-                R"((local 1) (string "/b"))" } },
-            // One word needs no name for its value.
-            { R"(let g (x: str) = x
+          .parts = { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "v"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 3 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (let 4 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (let 5 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (command print (set "A" (local 1)) (program (string "git") (local 2) (callDirect (builtin "concat") (typeArgs) (local 3) (string "1")) (callDirect (builtin "concat") (typeArgs) (local 3) (string "2")) (string "k") (local 4) (redirect output (local 5)))))" } },
+        // The home directory is looked up once.
+        { .source = "let f () = & git ~/{a,b}",
+          .parts = { R"((block (cleanup) (let 1 "" (callDirect (builtin "Command.home") (typeArgs) (string ""))) (command)",
+                     R"((local 1) (string "/a"))",
+                     R"((local 1) (string "/b"))" } },
+        // One word needs no name for its value.
+        { .source = R"(let g (x: str) = x
 let f () = & git $"{g "a"}"{1..1})",
-              { R"((command print (program (string "git") (callDirect (builtin "concat") (typeArgs) (callDirect (topLevel 0))" } },
-        });
+          .parts = { R"((command print (program (string "git") (callDirect (builtin "concat") (typeArgs) (callDirect (topLevel 0))" } },
+    });
 }
 
 TEST_CASE("Lowering: braces with a mistake")
@@ -150,20 +148,19 @@ TEST_CASE("Lowering: braces with a mistake")
 
 TEST_CASE("Lowering: redirects")
 {
-    CHECK(
-        missingParts({
-            { "let f () = & git < a >> b 2>> c 2> d",
-              { R"((redirect input (string "a")) (redirect appendOutput (string "b")) (redirect appendErrors (string "c")) (redirect errors (string "d")))" } },
-            { "let f () = & git &> a | git &>> b",
-              { R"((redirect output (string "a")) (redirect errorsToOutput))",
-                R"((redirect appendOutput (string "b")) (redirect errorsToOutput))" } },
-            // They stand behind the arguments, but are computed where they are written.
-            { "let f () = & git > a b",
-              { R"((program (string "git") (string "b") (redirect output (string "a"))))" } },
-            { R"(let g (x: str) = x
+    checkParts({
+        { .source = "let f () = & git < a >> b 2>> c 2> d",
+          .parts = { R"((redirect input (string "a")) (redirect appendOutput (string "b")) (redirect appendErrors (string "c")) (redirect errors (string "d")))" } },
+        { .source = "let f () = & git &> a | git &>> b",
+          .parts = { R"((redirect output (string "a")) (redirect errorsToOutput))",
+                     R"((redirect appendOutput (string "b")) (redirect errorsToOutput))" } },
+        // They stand behind the arguments, but are computed where they are written.
+        { .source = "let f () = & git > a b",
+          .parts = { R"((program (string "git") (string "b") (redirect output (string "a"))))" } },
+        { .source = R"(let g (x: str) = x
 let f () = & git (g "1") > $"{g "2"}" (g "3"))",
-              { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (command print (program (string "git") (local 1) (callDirect (topLevel 0) (typeArgs) (string "3")) (redirect output (local 2)))))" } },
-        });
+          .parts = { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (command print (program (string "git") (local 1) (callDirect (topLevel 0) (typeArgs) (string "3")) (redirect output (local 2)))))" } },
+    });
     // Both redirects have the place of the one in the source.
     auto const both = treeOf("let f () = & git &> a");
     CHECK(both.contains("(redirect output @1:18-1:22"));
@@ -172,52 +169,53 @@ let f () = & git (g "1") > $"{g "2"}" (g "3"))",
 
 TEST_CASE("Lowering: functions between commands")
 {
-    CHECK(
-        missingParts({
-            { "let f () = (& git a | (toUpper) | git b)",
-              { R"((match (command capture (program (string "git") (string "a"))) (arm (case "Ok" (bind 1 "")) (command capture (input (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1)))) (program (string "git") (string "b")))) (arm (case "Error" (bind 2 "")) (case "Error" (local 2))))" } },
-            // At the end: what it gives is captured, printed, or nothing.
-            { "let f () = (& git a | (fun _ -> 1))", { R"((case "Ok" (callIndirect (lambda)" } },
-            { "let f () = & git a | (toUpper)",
-              { R"((case "Ok" (callDirect (builtin "print") (typeArgs 4) (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1)))))" } },
-            { "let f () = & git a | (println)",
-              { R"((case "Ok" (callDirect (builtin "println") (typeArgs 4) (local 1))))" } },
-            // Two functions next to each other.
-            { "let f () = (& git a | (toUpper) | (lines))",
-              { R"((callDirect (builtin "lines") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1))))" } },
-            // The function is computed when its turn comes.
-            { "let g (n: i64) = fun (s: str) -> s\nlet f () = (& git a | (g 1))",
-              { R"((arm (case "Ok" (bind 1 "")) (case "Ok" (callIndirect (callDirect (topLevel 0) (typeArgs) (int 1)) (local 1))))" } },
-            { "let same x = x\nlet f () = (& git a | (same) | git b)",
-              { R"((callDirect (topLevel 0) (typeArgs 3) (local 1)))" } },
-            // Variables are computed once, before anything starts, and all commands get them.
-            { "let g (x: str) = x\nlet f () = (& { A = g \"1\"; B = \"2\" } git a | (toUpper) | git b)",
-              { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (match (command capture (set "A" (local 1)) (set "B" (string "2")) (program)",
-                R"((command capture (set "A" (local 1)) (set "B" (string "2")) (input)" } },
-            // What stands behind the function is computed behind it.
-            { "let g (x: str) = x\nlet f () = (& git a | (g) | git {1,2}$\"{g \"b\"}\")",
-              { R"((block (cleanup) (let 2 "" (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (topLevel 0) (typeArgs) (local 1)))) (let 3 "" (callDirect (topLevel 0) (typeArgs) (string "b"))) (command capture (input (local 2)))" } },
-        });
+    checkParts({
+        { .source = "let f () = (& git a | (toUpper) | git b)",
+          .parts = { R"((match (command capture (program (string "git") (string "a"))) (arm (case "Ok" (bind 1 "")) (command capture (input (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1)))) (program (string "git") (string "b")))) (arm (case "Error" (bind 2 "")) (case "Error" (local 2))))" } },
+        // At the end: what it gives is captured, printed, or nothing.
+        { .source = "let f () = (& git a | (fun _ -> 1))",
+          .parts = { R"((case "Ok" (callIndirect (lambda)" } },
+        { .source = "let f () = & git a | (toUpper)",
+          .parts = { R"((case "Ok" (callDirect (builtin "print") (typeArgs 4) (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1)))))" } },
+        { .source = "let f () = & git a | (println)",
+          .parts = { R"((case "Ok" (callDirect (builtin "println") (typeArgs 4) (local 1))))" } },
+        // Two functions next to each other.
+        { .source = "let f () = (& git a | (toUpper) | (lines))",
+          .parts = { R"((callDirect (builtin "lines") (typeArgs) (callDirect (builtin "toUpper") (typeArgs) (local 1))))" } },
+        // The function is computed when its turn comes.
+        { .source = "let g (n: i64) = fun (s: str) -> s\nlet f () = (& git a | (g 1))",
+          .parts = { R"((arm (case "Ok" (bind 1 "")) (case "Ok" (callIndirect (callDirect (topLevel 0) (typeArgs) (int 1)) (local 1))))" } },
+        { .source = "let same x = x\nlet f () = (& git a | (same) | git b)",
+          .parts = { R"((callDirect (topLevel 0) (typeArgs 3) (local 1)))" } },
+        // Variables are computed once, before anything starts, and all commands get them.
+        { .source = "let g (x: str) = x\nlet f () = (& { A = g \"1\"; B = \"2\" } git a | (toUpper) | git b)",
+          .parts = { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (match (command capture (set "A" (local 1)) (set "B" (string "2")) (program)",
+                     R"((command capture (set "A" (local 1)) (set "B" (string "2")) (input)" } },
+        // What stands behind the function is computed behind it.
+        { .source = "let g (x: str) = x\nlet f () = (& git a | (g) | git {1,2}$\"{g \"b\"}\")",
+          .parts = { R"((block (cleanup) (let 2 "" (callDirect (builtin "Command.endLine") (typeArgs) (callDirect (topLevel 0) (typeArgs) (local 1)))) (let 3 "" (callDirect (topLevel 0) (typeArgs) (string "b"))) (command capture (input (local 2)))" } },
+    });
 }
 
 TEST_CASE("Lowering: where the error of a command goes")
 {
-    CHECK(
-        missingParts({
-            { "let f (): result<i64, Error> =\n    & git a\n    Ok 1",
-              { R"((block (cleanup) (match (command print (program (string "git") (string "a"))) (arm (case "Ok" (bind 1 "")) (local 1)) (arm (case "Error" (bind 2 "")) (exitWith function (case "Error" (local 2))))) (case "Ok" (int 1))))" } },
-            { "let f () =\n    try\n        & git a\n        1\n    with\n    | Error _ -> 2",
-              { "(exitWith (try 0) (case \"Error\"" } },
-            { "let f (): result<unit, Error> =\n    try\n        & git a\n    with\n    | Error _ ->\n       "
+    checkParts({
+        { .source = "let f (): result<i64, Error> =\n    & git a\n    Ok 1",
+          .parts = { R"((block (cleanup) (match (command print (program (string "git") (string "a"))) (arm (case "Ok" (bind 1 "")) (local 1)) (arm (case "Error" (bind 2 "")) (exitWith function (case "Error" (local 2))))) (case "Ok" (int 1))))" } },
+        { .source = "let f () =\n    try\n        & git a\n        1\n    with\n    | Error _ -> 2",
+          .parts = { "(exitWith (try 0) (case \"Error\"" } },
+        { .source =
+              "let f (): result<unit, Error> =\n    try\n        & git a\n    with\n    | Error _ ->\n       "
               " & git b\n    Ok ()",
-              { "(exitWith (try 0) (case \"Error\"", "(exitWith function (case \"Error\"" } },
-            { "if true then\n    & git a",
-              { "(main (notChecked) (cleanup) (if (bool true) (match (command print" } },
-            { "& git a | (toUpper) | sort",
-              { R"((main (notChecked) (cleanup) (match (match (command capture)", "(exitWith function" } },
-            { "let g (h: unit -> result<unit, Error>) = h\nlet r = g (fun () -> & git a)",
-              { "(lambda (params (0 \"\" 0)) (captures) (notChecked) (command print" } },
-        });
+          .parts = { "(exitWith (try 0) (case \"Error\"", "(exitWith function (case \"Error\"" } },
+        { .source = "if true then\n    & git a",
+          .parts = { "(main (notChecked) (cleanup) (if (bool true) (match (command print" } },
+        { .source = "& git a | (toUpper) | sort",
+          .parts = { R"((main (notChecked) (cleanup) (match (match (command capture)",
+                     "(exitWith function" } },
+        { .source = "let g (h: unit -> result<unit, Error>) = h\nlet r = g (fun () -> & git a)",
+          .parts = { "(lambda (params (0 \"\" 0)) (captures) (notChecked) (command print" } },
+    });
 }
 
 TEST_CASE("Lowering: programs with commands have valid trees")
