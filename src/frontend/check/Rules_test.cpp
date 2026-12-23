@@ -345,6 +345,45 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "'r' holds a result",
       .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet ((_, n) as p) = pair 1",
       .kind = FileKind::Module },
+    // To take apart what has a name, or a part of it, loses nothing.
+    { .wrong = "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: "
+               "i64): S = { count = x; last = Ok x }\nlet f (s: S) =\n    let { count; _ } = mk 1\n    count",
+      .message = "5:9 '_' drops the field 'last'",
+      .right =
+          "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: i64): "
+          "S = { count = x; last = Ok x }\nlet f (s: S) =\n    let { count; _ } = s\n    (count, s.last)" },
+    { .wrong = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let (_, n) = pair "
+               "1\n    n",
+      .message = "3:10 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let p = pair 1\n    "
+               "let (_, n) = p\n    (n, fst p)" },
+    { .wrong = "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: "
+               "i64): S = { count = x; last = Ok x }\nlet f (o: O) =\n    let _ = o.inner\n    1",
+      .message = "5:9 this result is not used",
+      .right =
+          "type S = { count: i64; last: result<i64, str> }\ntype O = { inner: S; n: i64 }\nlet mk (x: i64): "
+          "S = { count = x; last = Ok x }\nlet f (o: O) =\n    let { count; _ } = (o.inner)\n    count" },
+    { .wrong =
+          "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f () =\n    let _ = pair 1\n    1",
+      .message = "3:9 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f (all: list<(result<i64, str>, "
+               "i64)>) =\n    let c = ref (pair 1)\n    let (_, n) = c.value\n    n" },
+    { .wrong = "let f (r: result<i64, str>) =\n    let _ = r\n    1",
+      .message = "2:9 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet f (p: (result<i64, str>, i64)) "
+               "=\n    let ((r, n) as q) = p\n    n" },
+    { .wrong = "let f (r: result<i64, str>) =\n    let (_ as x) = r\n    1",
+      .message = "2:10 this result is not used",
+      .right = "let pair (x: i64): (result<i64, str>, i64) = (Ok x, x)\nlet p = pair 1\nlet (_, n) = "
+               "p\nprintln (n, (fst p).isOk)" },
+    // A property gives a new value each time.
+    { .wrong = "let P with\n    get (): (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = P\nprintln n",
+      .message = "3:6 this result is not used",
+      .right = "let P with\n    get (): (option<i64>, i64) = (Some 1, 2)\nlet (_, n) = P\nprintln n" },
+    { .wrong = "module M =\n    let P with\n        get (): (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) "
+               "= M.P\nprintln n",
+      .message = "4:6 this result is not used",
+      .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nprintln n" },
     // A type that is made of ever larger ones
     { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<FileHandle>) =\n    "
                "let u = t\n    1",
@@ -626,6 +665,18 @@ TEST_CASE("Rules: types of other modules in the argument of a function")
     CAPTURE(found);
     CHECK(found.contains("the type 'K' refers to itself in a function's argument") == sample.isWrong);
     CHECK(std::ranges::count(found, '\n') == (sample.isWrong ? 1 : 0));
+}
+
+TEST_CASE("Rules: a value and a property of another module are taken apart")
+{
+    auto const imported = exportsOf({ { .name = "Lib",
+                                        .source = "let pair: (result<i64, str>, i64) = (Ok 1, 2)\n"
+                                                  "let Next with\n"
+                                                  "    get (): (result<i64, str>, i64) = (Ok 1, 2)\n" } });
+    CHECK(checked("import Lib\nlet (_, n) = Lib.pair\nprintln n", FileKind::Script, imported).empty());
+    CHECK(checked("import Lib\nopen Lib\nlet (_, n) = pair\nprintln n", FileKind::Script, imported).empty());
+    CHECK(checked("import Lib\nlet (_, n) = Lib.Next\nprintln n", FileKind::Script, imported)
+              .contains("2:6 this result is not used"));
 }
 
 TEST_CASE("Rules: an error of inference causes no others")

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <optional>
@@ -9,6 +10,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -30,6 +32,7 @@ namespace
       public:
         LostResults(RuleInput const& input, Reports& reports):
             _file { input.file },
+            _imported { input.imported },
             _held { input.file,
                     input.imported,
                     [](typedtree::Type const& type) {
@@ -43,7 +46,8 @@ namespace
         {
             for (auto const& binding: let.bindings)
             {
-                if (!binding.parameters.empty())
+                // To take apart what the program still has loses nothing.
+                if (!binding.parameters.empty() || (takesApart(*binding.target) && isKept(*binding.body)))
                     continue;
                 look(*binding.target, { .let = statement.id, .visibility = let.visibility, .whole = {} });
             }
@@ -102,6 +106,52 @@ namespace
             syntax::Pattern const* pattern = nullptr;
             std::optional<std::size_t> definition; ///< Of the name, or of the innermost `as` around it.
         };
+
+        /// @return Whether a pattern looks at parts of the value, and does not only name or drop the whole.
+        [[nodiscard]] static bool takesApart(syntax::Pattern const& pattern)
+        {
+            auto const* plain = &pattern;
+            while (auto const* const named = std::get_if<syntax::AsPattern>(&plain->node))
+                plain = named->pattern.get();
+            return !std::holds_alternative<syntax::NamePattern>(plain->node)
+                   && !std::holds_alternative<syntax::WildcardPattern>(plain->node);
+        }
+
+        /// @return Whether an expression only names a value, or a field or element of one, so that the value
+        /// is
+        ///         still there afterwards. A property makes a new value each time.
+        [[nodiscard]] bool isKept(syntax::Expr const& expr) const
+        {
+            auto const* source = &expr;
+            while (true)
+            {
+                if (isProperty(source->id) || _file.members.contains(source->id))
+                    return false;
+                if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+                    source = paren->inner.get();
+                else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
+                    source = index->base.get();
+                else if (auto const* const field = std::get_if<syntax::Field>(&source->node);
+                         field != nullptr && !_file.resolved.targets.contains(source->id))
+                    source = field->base.get();
+                else // `M.x` is a name too.
+                    return field != nullptr || std::holds_alternative<syntax::Name>(source->node);
+            }
+        }
+
+        [[nodiscard]] bool isProperty(syntax::NodeId node) const
+        {
+            if (auto const* const top = targetOf<TopLevelRef>(node))
+                return _file.resolved.bindings[std::to_underlying(top->binding)].kind == BindingKind::Getter;
+            auto const* const import = targetOf<ImportRef>(node);
+            if (import == nullptr)
+                return false;
+            return std::ranges::any_of(_imported | std::views::values, [&](auto const& module) {
+                auto const value = module->values.find(import->name);
+                return module->name == import->module && value != module->values.end()
+                       && value->second.kind != ValueKind::Value;
+            });
+        }
 
         /// Looks at a pattern and what is inside.
         void look(syntax::Pattern const& pattern, Position position)
@@ -237,6 +287,7 @@ namespace
         }
 
         TypedFile const& _file;
+        ModuleExports const& _imported;
         HeldTypes _held;
         Reports& _reports;
         std::vector<Definition> _definitions;
