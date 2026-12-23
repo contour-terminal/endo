@@ -4,7 +4,7 @@
 it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
 
 ```bash
-endo --engine=isoline FILE.tree
+endo --engine=isoline FILE.tree ARGUMENTS
 ```
 
 It reads a [typed tree](typed-tree.md) in its text form, compiles it, runs it and ends with its exit code.

@@ -3,6 +3,7 @@
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/Engine.hpp>
+#include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <http/HttpClient.hpp>
 
@@ -24,10 +25,13 @@
 #include <filesystem>
 #include <memory>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
@@ -139,6 +143,13 @@ namespace
     class System
     {
       public:
+        /// @param arguments What the program was started with.
+        explicit System(std::vector<std::string> arguments): _arguments { std::move(arguments) }
+        {
+            // A new registry refuses only names that core::tui ships itself, and endo's is none of them.
+            std::ignore = _highlighters.registerLanguage(endoLanguageDefinition());
+        }
+
         /// What a session needs to run commands. It refers to this object.
         [[nodiscard]] commands::Services services()
         {
@@ -173,6 +184,7 @@ namespace
         [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
 
       private:
+        std::vector<std::string> _arguments;
         TTY& _tty = NativeTTY::instance();
         core::platform::FileSystem& _files = core::platform::NativeFileSystem::instance();
         platform::ProcessManager& _processes = NativeProcessManager::instance();
@@ -207,7 +219,7 @@ namespace
             .conventions = runtime::natives::nativeSystemConventions(),
             .colors = core::platform::isTerminal(_tty.outputFd()) ? runtime::natives::Colors::Yes
                                                                   : runtime::natives::Colors::No,
-            .arguments = {},
+            .arguments = _arguments,
         } };
     };
 
@@ -245,7 +257,7 @@ namespace
 
 } // namespace
 
-int runTreeFile(std::string_view path)
+int runTreeFile(std::string_view path, std::span<char const* const> arguments)
 {
     auto const fail = [](std::string_view message) {
         std::println(stderr, "endo: {}", message);
@@ -269,7 +281,7 @@ int runTreeFile(std::string_view path)
         return fail(module.error().message);
 
     commands::ignoreClosedPipes();
-    auto system = System {};
+    auto system = System { { arguments.begin(), arguments.end() } };
     auto options = runtime::SessionOptions {};
     options.library = &system.library();
     options.commands.emplace(system.services());

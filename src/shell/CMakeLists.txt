@@ -351,6 +351,7 @@ if(ENDO_TESTING)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
             "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
+            "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
             "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
             "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     else()
