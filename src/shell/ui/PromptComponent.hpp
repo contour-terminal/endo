@@ -2,12 +2,10 @@
 #pragma once
 
 #include <shell/ShellIntegrationSequences.hpp>
+#include <shell/ui/CoreVmLineLanguage.hpp>
+#include <shell/ui/LineLanguage.hpp>
 #include <shell/ui/PromptConfig.hpp>
 #include <shell/ui/PromptModule.hpp>
-
-#include <endo-language/ide/DiagnosticsCollector.hpp>
-#include <endo-language/ide/HoverInfo.hpp>
-#include <endo-language/lexer/TokenClassification.hpp>
 
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
@@ -111,7 +109,11 @@ class PromptComponent: public core::tui::Component
     [[nodiscard]] bool isMultiline() const noexcept { return _inputField.isMultiline(); }
 
     /// @brief Sets the completer for autocompletion.
-    void setCompleter(Completer* completer) { _completer = completer; }
+    void setCompleter(Completer* completer) { _coreVmLanguage.setCompleter(completer); }
+
+    /// @brief Sets who knows the language of the line. Without a call it is that of CoreVM.
+    /// @param language The language; must outlive its use here.
+    void setLanguage(LineLanguage& language);
 
     /// @brief Function that produces the ghost-text suggestion suffix for the given input.
     /// @param text   The current input buffer.
@@ -314,8 +316,9 @@ class PromptComponent: public core::tui::Component
     core::tui::CommandPalettePopup _commandPalette;
     core::tui::FuzzyPickerPopup _fuzzyFileFinder;
     core::tui::CommandRegistry* _commandRegistry = nullptr;
-    Completer* _completer = nullptr;
-    SuggestFn _suggestFn; ///< Optional injected ghost-text source; overrides _completer when set.
+    CoreVmLineLanguage _coreVmLanguage;         ///< The language while CoreVM runs the prompt.
+    LineLanguage* _language = &_coreVmLanguage; ///< Who knows the language of the line; never null.
+    SuggestFn _suggestFn; ///< Optional injected ghost-text source; overrides _language when set.
     PromptZoneSequenceFn _zoneSequences; ///< Source of the semantic prompt zone marks (none when empty).
     bool _newPromptPending = false;      ///< Next render marks the first prompt row `Start`.
     bool _terminalFocused = true;        ///< Terminal focus state for visual dimming.
@@ -439,8 +442,8 @@ class PromptComponent: public core::tui::Component
     std::string _lastModuleInput;                                         ///< Input at last evaluation.
 
     // Syntax highlighting cache (avoids re-tokenizing on every render)
-    std::string _highlightCacheText;               ///< Input text that _highlightCacheMap corresponds to.
-    std::vector<TokenCategory> _highlightCacheMap; ///< Cached per-grapheme highlight map.
+    std::string _highlightCacheText; ///< Input text that _highlightCacheMap corresponds to.
+    std::vector<core::tui::HighlightCategory> _highlightCacheMap; ///< Cached per-grapheme highlight map.
 
     /// @brief Text decorator that provides syntax highlighting, error underlines, and aurora backgrounds.
     ///
@@ -449,7 +452,7 @@ class PromptComponent: public core::tui::Component
     class PromptTextDecorator: public core::tui::TextDecorator
     {
       public:
-        std::vector<TokenCategory> const* highlightMap = nullptr;   ///< Per-grapheme TokenCategory.
+        std::vector<core::tui::HighlightCategory> const* highlightMap = nullptr; ///< Per grapheme.
         std::vector<bool> const* errorMap = nullptr;                ///< Per-grapheme error flags.
         std::vector<core::tui::RgbColor> const* bgColors = nullptr; ///< Aurora gradient (per display col).
         core::tui::RgbColor flatBg {};                              ///< Fallback background color.
@@ -481,9 +484,8 @@ class PromptComponent: public core::tui::Component
 
     // Diagnostics cache for parse error underlines
     std::vector<bool> _errorMap; ///< Per-grapheme error flags for current input.
-    std::vector<endo::DiagnosticMessage> _diagnostics;
-    std::string _diagnosticsContent;         ///< Input text that _diagnostics corresponds to.
-    std::set<std::string> _knownFSharpNames; ///< Persisted F# names from prior REPL prompts.
+    std::vector<LineMistake> _diagnostics;
+    std::string _diagnosticsContent; ///< Input text that _diagnostics corresponds to.
 
     // Diagnostics debounce timer
     std::optional<std::chrono::steady_clock::time_point> _diagnosticsPendingSince;
@@ -497,13 +499,13 @@ class PromptComponent: public core::tui::Component
     /// @param line The 0-based line number.
     /// @param character The 0-based character (codepoint) index.
     /// @return The diagnostic at that position, or std::nullopt.
-    [[nodiscard]] std::optional<endo::DiagnosticMessage> diagnosticAt(int line, int character) const;
+    [[nodiscard]] std::optional<LineMistake> diagnosticAt(int line, int character) const;
 
     /// @brief Converts screen coordinates to a 0-based source position.
     /// @param x The screen column (component-relative).
     /// @param y The screen row (component-relative, = line index).
     /// @return The corresponding source position, or std::nullopt if outside text.
-    [[nodiscard]] std::optional<endo::SourcePosition> screenToSourcePosition(int x, int y) const;
+    [[nodiscard]] std::optional<TextPlace> screenToSourcePosition(int x, int y) const;
 
     // Module auto-refresh deadline
     std::optional<std::chrono::steady_clock::time_point> _nextModuleRefresh;

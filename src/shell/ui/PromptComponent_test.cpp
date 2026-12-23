@@ -12,6 +12,7 @@
 #include <core/tui/Canvas.hpp>
 #include <core/tui/InputEvent.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/Tooltip.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -23,6 +24,7 @@
 #include <tuple>
 #include <vector>
 
+#include "LineLanguage.hpp"
 #include "PromptComponent.hpp"
 
 using namespace endo;
@@ -941,4 +943,176 @@ TEST_CASE("PromptComponent.click_on_chrome_snaps_to_input", "[prompt]")
     CHECK(result == core::tui::EventResult::Handled);
     CHECK(comp.inputField().cursorLine() == 0);
     CHECK(comp.inputField().cursor() == 2);
+}
+
+// ============================================================================
+// The seam between the prompt and the language of the line
+// ============================================================================
+
+namespace
+{
+
+/// A language in which `bad` is a mistake, everything is a number, and `chosen` fits everywhere.
+class TestLanguage final: public LineLanguage
+{
+  public:
+    [[nodiscard]] std::vector<core::tui::HighlightCategory> coloursOf(std::string_view text) override
+    {
+        return std::vector(text.size(), core::tui::HighlightCategory::Number);
+    }
+
+    [[nodiscard]] std::vector<LineMistake> mistakesIn(std::string const& text) override
+    {
+        auto const start = text.find("bad");
+        if (start == std::string::npos)
+            return {};
+        auto const column = static_cast<int>(start);
+        return { { .start = { .line = 0, .character = column },
+                   .end = { .line = 0, .character = column + 3 },
+                   .severity = severity,
+                   .message = "this is bad",
+                   .suggestions = { "write good" } } };
+    }
+
+    [[nodiscard]] std::optional<std::string> describe(std::string const& /*text*/, TextPlace place) override
+    {
+        return "place " + std::to_string(place.character);
+    }
+
+    [[nodiscard]] bool canComplete() const override { return true; }
+
+    [[nodiscard]] std::vector<core::tui::completer::CompletionItem> complete(std::string_view /*text*/,
+                                                                             std::size_t /*cursor*/) override
+    {
+        return { { .text = "chosen" } };
+    }
+
+    [[nodiscard]] std::optional<std::string> suggest(std::string_view /*text*/,
+                                                     std::size_t /*cursor*/) override
+    {
+        return " and more";
+    }
+
+    [[nodiscard]] std::string wordBefore(std::string_view /*text*/, std::size_t /*cursor*/) override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::string inserted(std::string_view text,
+                                       std::size_t cursor,
+                                       std::string_view candidate) override
+    {
+        return std::string { text.substr(0, cursor) } + "<" + std::string { candidate } + ">";
+    }
+
+    [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return {}; }
+
+    MistakeSeverity severity = MistakeSeverity::Error; ///< How bad `bad` is.
+};
+
+/// Draws a prompt.
+/// @param comp The prompt.
+/// @return What it looks like.
+core::tui::Buffer drawn(PromptComponent& comp)
+{
+    auto buffer = core::tui::Buffer(8, 80);
+    auto canvas = core::tui::Canvas(
+        buffer, core::tui::Rect { .x = 0, .y = 0, .width = 80, .height = 8 }, core::tui::currentTheme());
+    comp.render(canvas);
+    return buffer;
+}
+
+/// Draws a prompt until its mistakes are known, which are looked for after a pause.
+/// @param comp The prompt.
+/// @return What it looks like.
+core::tui::Buffer drawnAfterPause(PromptComponent& comp)
+{
+    (void) drawn(comp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(320));
+    return drawn(comp);
+}
+
+/// Gives a prompt an input and no info line.
+/// @param comp The prompt.
+/// @param text The input.
+void type(PromptComponent& comp, std::string_view text)
+{
+    auto config = comp.promptConfig();
+    config.layout = PromptLayoutKind::SingleLine;
+    comp.setPromptConfig(std::move(config));
+    comp.setPrompt("$ ");
+    comp.inputField().setText(text);
+}
+
+constexpr auto InputRow = 1; ///< Where type() has its input, from 0.
+
+} // namespace
+
+TEST_CASE("PromptComponent.language_colours_and_underlines_the_input", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent();
+    type(comp, "a bad b");
+    comp.setLanguage(language);
+    auto const start = comp.inputTextStartColumn();
+
+    auto const buffer = drawnAfterPause(comp);
+
+    auto const styleAt = [&](int column) {
+        auto const* const cell = buffer.cellAt({ .x = start + column, .y = InputRow });
+        REQUIRE(cell != nullptr);
+        return cell->style;
+    };
+    auto const number = core::tui::categoryColorFromIndex(
+        static_cast<int>(core::tui::HighlightCategory::Number), core::tui::currentTheme().syntaxColors);
+    CHECK(styleAt(0).fg == core::tui::Color { number });
+    CHECK(styleAt(0).underlineStyle == core::tui::UnderlineStyle::None);
+    CHECK(styleAt(2).underlineStyle == core::tui::UnderlineStyle::Curly);
+    CHECK(styleAt(4).underlineStyle == core::tui::UnderlineStyle::Curly);
+    CHECK(styleAt(5).underlineStyle == core::tui::UnderlineStyle::None);
+}
+
+TEST_CASE("PromptComponent.language_explains_what_the_mouse_is_on", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    language.severity = MistakeSeverity::Note; // not underlined, but explained
+    auto comp = PromptComponent();
+    type(comp, "a bad b");
+    comp.setLanguage(language);
+    (void) drawnAfterPause(comp);
+    auto const start = comp.inputTextStartColumn();
+
+    auto const mistake = comp.onHover(start + 3, InputRow);
+    REQUIRE(mistake.has_value());
+    CHECK(mistake->text == "this is bad\nhint: write good");
+
+    auto const other = comp.onHover(start + 6, InputRow);
+    REQUIRE(other.has_value());
+    CHECK(other->text == "place 6");
+}
+
+TEST_CASE("PromptComponent.language_inserts_the_completion", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent();
+    type(comp, "a b");
+    comp.setLanguage(language);
+
+    (void) comp.processInput(tabEvent());
+
+    CHECK(comp.text() == "a b<chosen>");
+}
+
+TEST_CASE("PromptComponent.language_of_corevm_is_there_without_a_call", "[prompt][language]")
+{
+    auto comp = PromptComponent();
+    type(comp, "let x = )");
+    (void) drawnAfterPause(comp);
+    auto const start = comp.inputTextStartColumn();
+
+    auto const mistake = comp.onHover(start + 8, InputRow);
+
+    REQUIRE(mistake.has_value());
+    CHECK(mistake->contentType == core::tui::TooltipContentType::PlainText);
+    CHECK_FALSE(mistake->text.empty());
 }

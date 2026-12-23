@@ -30,6 +30,9 @@ add_library(endo-shell STATIC
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
+    ui/LineLanguage.hpp
+    ui/CoreVmLineLanguage.hpp
+    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
     ui/PromptColorResolver.hpp
