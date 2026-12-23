@@ -14,10 +14,11 @@
 namespace endo::frontend
 {
 
-/// Where definitions belong. The front end gives out all values but Prompt.
+/// Where definitions belong. The front end gives out all values but Prompt and Limit.
 enum class Layer : uint32_t
 {
-    Prompt = 0
+    Prompt = 0,         ///< What is typed, `init.endo` and sourced files.
+    Limit = UINT32_MAX, ///< No layer has it; it says how many there can be.
 };
 
 /// The files that run in the prompt's session.
