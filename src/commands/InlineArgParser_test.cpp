@@ -478,11 +478,40 @@ TEST_CASE("InlineArgParser.findUnknownWord", "[argparser]")
         { .words = { "date", "-Iseconds" }, .unknown = "-Iseconds" },
         { .words = { "tr", "-d", "a", "-b" }, .unknown = std::nullopt },
         { .words = { "tr", "-c", "a" }, .unknown = "-c" },
+        { .words = { "cat", "-nb", "-r", "1..2" }, .unknown = std::nullopt },
+        { .words = { "cat", "-r5" }, .unknown = std::nullopt },
+        { .words = { "cat", "--range=1..2" }, .unknown = std::nullopt },
+        { .words = { "cat", "--raw=1" }, .unknown = "--raw=1" },
+        { .words = { "cat", "-nv" }, .unknown = "-nv" },
     };
     for (auto const& [words, unknown]: examples)
     {
         CAPTURE(words);
         CHECK(findUnknownWord(*findCommand(words.front()), std::span { words }.subspan(1)) == unknown);
+    }
+
+    // These two ask their own parsers.
+    struct Refused
+    {
+        std::vector<std::string> words; ///< The name of the command first.
+        bool isRefused = false;
+    };
+
+    for (auto const& [words, isRefused]: std::vector<Refused> {
+             { .words = { "grep", "-rn", "-A2", "x", "." } },
+             { .words = { "grep", "--color=never", "x" } },
+             { .words = { "grep", "-e", "--x", "--", "--y" } },
+             { .words = { "grep", "-P", "x" }, .isRefused = true },
+             { .words = { "grep", "--line-number", "x" }, .isRefused = true },
+             { .words = { "find", ".", "-name", "*.cpp", "-print0" } },
+             { .words = { "find", "--help" } },
+             { .words = { "find", ".", "-name", "x", "-delete" }, .isRefused = true },
+             { .words = { "find", ".", "-exec", "echo", "{}", ";" }, .isRefused = true },
+             { .words = { "find", ".", "-type", "s" }, .isRefused = true },
+         })
+    {
+        CAPTURE(words);
+        CHECK(wantsSystemProgram(*findCommand(words.front()), std::span { words }.subspan(1)) == isRefused);
     }
     // Who changes files or ends processes must not depend on an option.
     for (auto const* const name: { "rm", "mv", "cp", "kill", "pkill", "ln", "mkdir", "touch", "tee" })

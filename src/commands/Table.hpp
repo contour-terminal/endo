@@ -58,7 +58,7 @@ enum class Availability : std::uint8_t
 };
 
 /// Says that the program of the system with the name of a command takes over if the command does not know one
-/// of its words, and which words it knows. All its options have to be in the table.
+/// of its words, and which words it knows. All its options have to be in the table, unless it has `refuses`.
 struct SystemProgram
 {
     /// Where words that are not options can stand.
@@ -76,8 +76,20 @@ struct SystemProgram
         Unknown,
     };
 
+    /// What a value in the word of its option is to the command, as in `-r5` and `--range=5..7`.
+    enum class ValueInWord : std::uint8_t
+    {
+        Unknown,
+        Known, ///< It can still refuse it, and says why.
+    };
+
     Operands operands = Operands::Anywhere;
     ShortHelp shortHelp = ShortHelp::Known;
+    ValueInWord valueInWord = ValueInWord::Unknown;
+
+    /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
+    /// come without the name. Null for all others.
+    bool (*refuses)(std::span<std::string const> words) = nullptr;
 };
 
 /// All there is to know about a command.

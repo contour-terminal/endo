@@ -191,17 +191,20 @@ namespace
     };
 
     /// @param word A word that begins with a dash and is longer than that.
+    /// @param valueInWord Whether the command knows values in the same word.
     /// @return What it says about the next word, or std::nullopt if the command does not know it.
-    std::optional<NextWord> readOption(std::string_view word, std::span<InlineOptionDef const> options)
+    std::optional<NextWord> readOption(std::string_view word,
+                                       std::span<InlineOptionDef const> options,
+                                       SystemProgram::ValueInWord valueInWord)
     {
+        auto const knowsValues = valueInWord == SystemProgram::ValueInWord::Known;
         auto const* option = static_cast<InlineOptionDef const*>(nullptr);
         if (isShortOptions(word))
         {
             for (auto const letter: word.substr(1))
             {
-                // None of these commands takes a value in the same word, as in `-n5`.
                 if (option != nullptr && option->takesValue)
-                    return std::nullopt;
+                    return knowsValues ? std::optional { NextWord::Free } : std::nullopt;
                 option = findShortOption(letter, options);
                 if (option == nullptr)
                     return std::nullopt;
@@ -209,7 +212,10 @@ namespace
         }
         else
         {
-            option = findLongOption(word, options);
+            auto const equals = std::min(word.find('='), word.size());
+            option = findLongOption(word.substr(0, equals), options);
+            if (option != nullptr && equals < word.size())
+                return option->takesValue && knowsValues ? std::optional { NextWord::Free } : std::nullopt;
         }
         if (option == nullptr)
             return std::nullopt;
@@ -220,7 +226,7 @@ namespace
 std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
                                                 std::span<std::string const> words)
 {
-    auto const [operands, shortHelp] = command.systemProgram.value();
+    auto const& [operands, shortHelp, valueInWord, refuses] = command.systemProgram.value();
     while (!words.empty())
     {
         auto const word = takeNext(words);
@@ -238,7 +244,7 @@ std::optional<std::string_view> findUnknownWord(CommandDescription const& comman
                 return std::nullopt;
             continue;
         }
-        auto const next = readOption(word, command.options);
+        auto const next = readOption(word, command.options, valueInWord);
         if (!next)
             return word;
         if (*next == NextWord::Value && !words.empty())
@@ -266,6 +272,15 @@ std::string_view takeNext(std::span<std::string const>& rest)
 bool isShortOptions(std::string_view argument) noexcept
 {
     return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+}
+
+bool wantsSystemProgram(CommandDescription const& command, std::span<std::string const> words)
+{
+    if (!command.systemProgram)
+        return false;
+    if (command.systemProgram->refuses != nullptr)
+        return command.systemProgram->refuses(words);
+    return findUnknownWord(command, words).has_value();
 }
 
 bool isOption(std::string_view argument) noexcept

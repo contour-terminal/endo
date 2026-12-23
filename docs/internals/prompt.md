@@ -111,7 +111,8 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 17 | anything else | a command |
 
 **The program of the system takes over** from some built-in commands (rows 12c and 14) if they do not know an
-option, as in `& ls -l`, `head -20 f` or `sort -h`; from `ps` with any argument. It gets the same words, as if its
+option, as in `& ls -l`, `head -20 f` or `sort -h`; from `ps` with any argument, and from `find` with an action
+that it does not have, as `-exec` or `-delete`. It gets the same words, as if its
 name stood in quotes, and this holds in files too. The column `systemProgram` in `src/commands/Table.cpp` says for
 which commands: only for some that read. A command that changes files or ends processes never changes. If there is
 no such program, as on Windows, the built-in command reports the option.

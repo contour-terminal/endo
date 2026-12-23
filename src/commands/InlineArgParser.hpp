@@ -79,6 +79,12 @@ struct ParsedInlineArgs
 /// @return Whether it has at least one letter after a single dash.
 [[nodiscard]] bool isShortOptions(std::string_view argument) noexcept;
 
+/// @brief Tells whether the program of the system is to run instead of a command, if there is one.
+/// @param command The command.
+/// @param words Its arguments, without its name.
+/// @return Whether it can take over and the command does not know all of the words.
+[[nodiscard]] bool wantsSystemProgram(CommandDescription const& command, std::span<std::string const> words);
+
 /// @brief Tells whether a word in front of `--` is an option, known or not. A dash alone is an operand.
 /// @param argument The word.
 /// @return Whether it begins with a dash and is longer than that.

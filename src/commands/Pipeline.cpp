@@ -250,7 +250,7 @@ namespace
                 return notFound();
             // Most users mean the program of the system then, as with `ls -la`. Without one, the command says
             // what it does not know.
-            if (prepared.command->systemProgram && findUnknownWord(*prepared.command, prepared.arguments))
+            if (wantsSystemProgram(*prepared.command, prepared.arguments))
                 found = programs();
         }
         if (stage.kind == StageKind::Builtin && found.empty())
