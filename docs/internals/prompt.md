@@ -196,7 +196,7 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
-| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin` |
+| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin`; in front of a letter or digit `${X}` |
 | `xs=(a b c)` | `let xs = ["a"; "b"; "c"]` |
 | `cmd \|& cmd2` | `cmd 2>&1 \| cmd2` |
 | `> file` without a command | `true > file` |
@@ -214,7 +214,7 @@ The second, `ForeignCommands`, has the names of built-in commands of bash and zs
 | `eval` | the command itself; `source-env` for a script that prints variables |
 | `exec` with a word | `cmd; exit` |
 | `command`, `builtin`, `noglob`, `nocorrect` | `& cmd`; for `command -v x`: `which x` |
-| `type`, `whence`, `where`, `hash`, `rehash`, `unhash` | `which x`; new programs are found without help |
+| `type`, `whence`, `hash`, `rehash`, `unhash` | `which x`; new programs are found without help |
 | `pushd`, `popd`, `dirs`, `pushln` | `cd`; there is no stack of directories |
 | `umask`, `ulimit`, `limit`, `unlimit` | `sh -c "umask 077; cmd"` for one command; "not available yet" for the shell |
 | `trap`, `times` | `try … finally`, `time cmd` |

@@ -6,6 +6,8 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/PromptOperand.hpp>
 #include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/PromptStartHints.hpp>
@@ -444,6 +446,19 @@ namespace
                || std::ranges::contains(ProgramsNamedLikeFunctions, start.word);
     }
 
+    /// A command of another shell, which the parser of commands reports. `exec` is also a function: with a
+    /// list, or with a value of the user, it stays what it is.
+    [[nodiscard]] bool isForeignCommand(Start const& start)
+    {
+        if (findForeignCommand(start.word) == nullptr || start.meaning.origin == WordOrigin::User)
+            return false;
+        if (start.word != "exec")
+            return true;
+        auto const operand = wordOf(behindWord(start));
+        return !operand.empty() && !partOf(start.text).contains('[')
+               && start.scope.meaningOf(operand).origin != WordOrigin::User;
+    }
+
     /// @param text An argument of a command and what follows it.
     /// @return Whether it is a list such as `[1; 2]`; `[ab].txt` is a pattern.
     [[nodiscard]] bool startsWithList(std::string_view text)
@@ -625,6 +640,7 @@ namespace
           .hint = envHint },
         rule(isEnvOfText, StartKind::Value),
         rule(isExecWithList, StartKind::Value),
+        rule(isForeignCommand, StartKind::Command),
         { .matches = isExecOfText,
           .kind = StartKind::Ambiguous,
           .message = "'exec' does not replace the shell",
@@ -642,6 +658,13 @@ namespace
 PromptStart classifyStart(std::string_view text, WordScope const& scope)
 {
     auto const start = readStart(withoutBlanks(text), scope);
+    if (auto const* const dropped = findDropped(start.text))
+    {
+        auto const what = droppedSubject(*dropped, start.text);
+        return { .kind = StartKind::Ambiguous,
+                 .message = filled(dropped->message, what),
+                 .hint = filled(dropped->hint, what) };
+    }
     // The last rule matches everything.
     auto const& found = *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
     if (found.hint == nullptr)
