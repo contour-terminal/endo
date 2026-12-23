@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/prompt/Prompt.hpp>
+#include <frontend/syntax/Printer.hpp>
+#include <typedtree/Tree.hpp>
+
+using namespace endo::frontend;
+
+namespace
+{
+
+/// A prompt whose lines all succeed.
+class Prompt
+{
+  public:
+    /// Runs lines that have no mistake.
+    explicit Prompt(std::vector<std::string> const& lines = {})
+    {
+        for (auto const& line: lines)
+            run(line);
+    }
+
+    void run(std::string const& line)
+    {
+        INFO(line);
+        auto input = frontEnd.readLine(line, "/");
+        REQUIRE(input.status() == InputStatus::Ready);
+        while (auto const part = input.next(PartEnd::Succeeded, "/").value())
+        {
+            sessions.push_back(part->session);
+            auto counted = std::views::iota(std::size_t { 0 }, part->tree.bindings().size())
+                           | std::views::transform([](std::size_t index) {
+                                 return endo::typedtree::BindingId { static_cast<uint32_t>(index) };
+                             })
+                           | std::ranges::to<std::vector>();
+            std::ignore = frontEnd.finished(part->session, counted, PartEnd::Succeeded);
+        }
+    }
+
+    /// @param line A line with a `^` at the place.
+    [[nodiscard]] std::optional<ExaminedFile> examine(std::string_view line) const
+    {
+        auto const at = line.find('^');
+        auto text = std::string { line.substr(0, at) }.append(line.substr(at + 1));
+        auto const position = SourceLines { text }.positionAt(at);
+        return frontEnd.examine(std::move(text), position, "/");
+    }
+
+    /// @return The part around the `^`, as `column tree`; or `nothing`.
+    [[nodiscard]] std::string partAt(std::string_view line) const
+    {
+        auto const found = examine(line);
+        if (!found)
+            return "nothing";
+        auto const& file = found->typed.resolved.file;
+        return std::format("{} {}", file.statements.front()->range.column, print(file));
+    }
+
+    /// @return The sessions that the part around the `^` uses, as `1 3`.
+    [[nodiscard]] std::string sessionsOf(std::string_view line) const
+    {
+        auto const found = examine(line);
+        REQUIRE(found);
+        auto text = std::string {};
+        for (auto const& name: found->imported | std::views::keys)
+            text += (text.empty() ? "" : " ") + name.substr(name.find(':') + 1);
+        // Both say the same.
+        CHECK(std::ranges::equal(found->imported | std::views::keys,
+                                 found->modules.modules | std::views::transform(&ImportedModule::name)));
+        return text;
+    }
+
+    core::platform::testing::InMemoryFileSystem files;
+    PromptFrontEnd frontEnd { Catalogue::builtIn(), files, {} };
+    std::vector<std::string> sessions; ///< The names of the trees that ran.
+};
+
+} // namespace
+
+TEST_CASE("PromptView: the part of a line around a place", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt { { "let x = 1", "let xs = [1]", "let count = 5" } };
+
+    struct Case
+    {
+        std::string_view line;
+        std::string_view part;
+    };
+
+    for (auto const& [line, part]: std::to_array<Case>({
+             { .line = "gi^", .part = "1 (command (run gi))" },
+             { .line = "git chec^", .part = "1 (command (run git chec))" },
+             // Only the part, with the places of the whole line.
+             { .line = "echo a && l^", .part = "11 (command (run l))" },
+             { .line = "echo a^ && l", .part = "1 (command (run echo a))" },
+             { .line = "echo a;\n  ec^ho b; c", .part = "3 (command (run echo b))" },
+             { .line = "let a = (1 + \"a\") ; x^", .part = "21 x" },
+             // Also with an error in it.
+             { .line = "let y: ^", .part = "1 (let y : (error) (error))" },
+             { .line = "let y: i64^", .part = "1 (let y : i64 (error))" },
+             { .line = "import T^", .part = "1 (import T)" },
+             // A name at the place, as completion puts it there.
+             { .line = "cat \"my Finame^\"", .part = "1 (command (run cat (word \"my Finame\")))" },
+             { .line = "xsname^ |> map f", .part = "1 (|> (? (command (run xsname))) (call map f))" },
+             { .line = "countname^ <- 3", .part = "1 (<- countname 3)" },
+             { .line = "open Tname^", .part = "1 (command (run open Tname))" },
+             { .line = "sort xsname^", .part = "1 (command (run sort xsname))" },
+             // There is no part.
+             { .line = "^", .part = "nothing" },
+             { .line = "  ^ ", .part = "nothing" },
+             { .line = "# a^", .part = "nothing" },
+             { .line = "ls # a^", .part = "nothing" },
+             { .line = "# a^\nls", .part = "nothing" },
+         }))
+    {
+        CAPTURE(line);
+        CHECK(prompt.partAt(line) == part);
+    }
+    // Two readings: neither counts.
+    CHECK(prompt.partAt("x > yname^") == "1 (error)");
+    CHECK(prompt.partAt("echo $HOname^").contains("\"HOname\""));
+}
+
+TEST_CASE("PromptView: the types of a part", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt { { "let x = 1" } };
+    auto const typeOfBody = [&](std::string_view line) {
+        auto const found = prompt.examine(line);
+        REQUIRE(found);
+        auto const& let = std::get<syntax::Let>(found->typed.resolved.file.statements.front()->node);
+        auto const& types = found->typed.types;
+        return types[found->typed.typeOf.at(let.bindings.front().body->id)];
+    };
+    CHECK((typeOfBody("let y = x^") == typeOfBody("let y = 1^")));
+    CHECK((typeOfBody("let y = \"a\"; let z = y^") == typeOfBody("let y = \"a\"^")));
+    CHECK((typeOfBody("let y = \"a\"^") != typeOfBody("let y = 1^")));
+    CHECK(prompt.examine("let y: str = x^")->diagnostics.size() == 1);
+}
+
+TEST_CASE("PromptView: the earlier lines that a part uses", "[frontend][prompt][view]")
+{
+    auto prompt = Prompt { { "let f a = a", "let g a = a", "let h a = g a" } };
+    CHECK(prompt.sessionsOf("f 1^") == "1");
+    CHECK(prompt.sessionsOf("f (g 1)^") == "1 2");
+    CHECK(prompt.sessionsOf("h 1^") == "3");
+    CHECK(prompt.sessionsOf("1 + 1^").empty());
+    CHECK(prompt.sessionsOf("f 1; g 2^") == "2");
+    auto const found = prompt.examine("f 1^");
+    REQUIRE(found);
+    CHECK(found->modules.modules.front().source == "let f a = a");
+}
+
+TEST_CASE("PromptView: looking changes nothing", "[frontend][prompt][view]")
+{
+    auto prompt = Prompt { { "let f a = a" } };
+    auto const names = [&] {
+        return prompt.frontEnd.scope().names() | std::views::transform(&VisibleName::name)
+               | std::ranges::to<std::vector>();
+    };
+    auto const before = names();
+    std::ignore = prompt.examine("let y = 1; let f = y^");
+    std::ignore = prompt.frontEnd.look("let y = 1; let f = y");
+    CHECK(names() == before);
+    prompt.run("1");
+    CHECK(prompt.sessions == std::vector<std::string> { "session:1", "session:2" });
+}

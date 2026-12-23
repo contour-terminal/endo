@@ -256,6 +256,7 @@ if(ENDO_TESTING)
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
         prompt/PromptScope_test.cpp
+        prompt/PromptView_test.cpp
         prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp

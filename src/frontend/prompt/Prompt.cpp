@@ -2,6 +2,7 @@
 #include <core/platform/FileSystem.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <tuple>
 #include <utility>
 
+#include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/SessionPart.hpp>
@@ -68,10 +70,11 @@ namespace
     /// The part that a line goes on with.
     struct ReadPart
     {
-        std::optional<syntax::LinePart> part; ///< Nothing after an error, or if there is no part any more.
-        std::optional<NextPart> next;         ///< What follows it. Nothing at the end and after an error.
-        std::vector<Diagnostic> diagnostics;  ///< What is wrong or suspicious in the part.
-        bool isIncomplete = false;            ///< Whether the error is that the text ends too early.
+        std::optional<syntax::LinePart> part;   ///< Nothing after an error, or if there is no part any more.
+        std::optional<syntax::LinePart> broken; ///< After an error: what could be read of the part.
+        std::optional<NextPart> next;           ///< What follows it. Nothing at the end and after an error.
+        std::vector<Diagnostic> diagnostics;    ///< What is wrong or suspicious in the part.
+        bool isIncomplete = false;              ///< Whether the error is that the text ends too early.
     };
 
     /// Reads one part. What is wrong behind it does not count yet, since the part can define names that
@@ -88,8 +91,8 @@ namespace
         {
             result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
             result.isIncomplete = line.isIncomplete;
-            if (!line.parts.empty() && !diagnostics.hasErrors())
-                result.part = std::move(line.parts.front());
+            if (!line.parts.empty())
+                (diagnostics.hasErrors() ? result.broken : result.part) = std::move(line.parts.front());
             return result;
         }
         auto const& behind = line.parts[1];
@@ -163,6 +166,71 @@ namespace
             result.status = InputStatus::Ready;
         }
         return result;
+    }
+
+    // }}}
+    // {{{ Looking at a line
+
+    /// @param text What stands behind a part.
+    /// @return Whether a comment is the first thing in it.
+    [[nodiscard]] bool startsWithComment(std::string_view text)
+    {
+        text.remove_prefix(std::min(text.find_first_not_of(" \t\r\n"), text.size()));
+        return std::ranges::any_of(std::to_array<std::string_view>({ "#", "//", "(*" }),
+                                   [&](std::string_view start) { return text.starts_with(start); });
+    }
+
+    /// The part of a line around a place.
+    struct FoundPart
+    {
+        CheckedPart checked;                 ///< The part.
+        std::vector<Diagnostic> diagnostics; ///< What was found when it was read.
+    };
+
+    /// Reads a line up to the part around a place. Errors in the parts in front of it do not matter.
+    /// @param source The line.
+    /// @param position The place.
+    /// @param scope The names in scope; a copy, which gets those of the line.
+    /// @param catalogue The built-in functions and types.
+    /// @return The part; nothing if there is none.
+    [[nodiscard]] std::optional<FoundPart> partAt(std::string const& source,
+                                                  SourcePosition position,
+                                                  PromptScope scope,
+                                                  Catalogue const& catalogue)
+    {
+        auto const lines = SourceLines { source };
+        auto next = std::optional { NextPart { .text = source } };
+        auto count = uint32_t { 0 };
+        while (next)
+        {
+            auto read = readPart(source, *next, scope);
+            next = std::move(read.next);
+            // Behind an error in the syntax nothing is read, so the part with it is the last one.
+            auto part = std::move(read.part ? read.part : read.broken);
+            if (!part || position < startOf(part->range))
+                return std::nullopt;
+            auto const range = part->range;
+            // No tree that runs has such a name.
+            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
+                                               .role = part->role,
+                                               .deciding = part->deciding };
+            auto checked = checkPart(std::move(part->file), source, session, scope, catalogue, {});
+            auto const isLast = !next || lines.offsetOf(position) < next->text.find_first_not_of(" \t\r\n");
+            if (!isLast)
+            {
+                std::ignore =
+                    scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
+                continue;
+            }
+            auto const end = lines.offsetOf(endOf(range));
+            auto const at = lines.offsetOf(position);
+            auto const isInComment =
+                read.part && at > end && startsWithComment(std::string_view { source }.substr(end));
+            if (isInComment)
+                return std::nullopt;
+            return FoundPart { .checked = std::move(checked), .diagnostics = std::move(read.diagnostics) };
+        }
+        return std::nullopt;
     }
 
     // }}}
@@ -577,11 +645,35 @@ PromptView PromptFrontEnd::look(std::string_view source) const
 }
 
 std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
-                                                    SourcePosition /*position*/,
+                                                    SourcePosition position,
                                                     std::filesystem::path const& /*folder*/) const
 {
-    [[maybe_unused]] auto const kept = std::move(source); // The result will have it.
-    return std::nullopt;
+    auto const& memory = _contents->memory;
+    auto found = partAt(source, position, memory.scope, memory.catalogue);
+    if (!found || !found->checked.typed)
+        return std::nullopt;
+    auto& [checked, diagnostics] = *found;
+    std::ranges::move(checked.diagnostics, std::back_inserter(diagnostics));
+    // An earlier line is a module without a path. Its syntax tree is gone.
+    auto modules = ImportGraph {};
+    for (auto const& name: checked.imported | std::views::keys)
+    {
+        modules.imports.emplace(name, modules.modules.size());
+        auto const known = memory.sourceOf(name);
+        modules.modules.push_back({ .name = name,
+                                    .path = {},
+                                    .source = known ? known->text : std::string {},
+                                    .file = {},
+                                    .diagnostics = Diagnostics { "" },
+                                    .imports = {} });
+    }
+    return ExaminedFile { .name = {},
+                          .source = std::move(source),
+                          .typed = *std::move(checked.typed),
+                          .imported = std::move(checked.imported),
+                          .modules = std::move(modules),
+                          .diagnostics = std::move(diagnostics),
+                          .faultyModules = {} };
 }
 
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view session) const

@@ -215,9 +215,11 @@ CheckedPart checkPart(syntax::File file,
         result.diagnostics = notRun.all() | std::ranges::to<std::vector>();
         return result;
     }
-    auto known = scope.exportsFor(names);
+    result.imported = scope.exportsFor(names);
+    auto& known = result.imported;
     known.insert(imported.begin(), imported.end());
-    auto const typed = infer(std::move(names), catalogue, known, diagnostics);
+    result.typed = infer(std::move(names), catalogue, known, diagnostics);
+    auto const& typed = *result.typed;
     checkExhaustiveness(typed, known, diagnostics);
     checkRules(typed, catalogue, known, diagnostics, &part);
 
