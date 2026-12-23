@@ -323,6 +323,7 @@ namespace
         Extent proofs {};  ///< For duties(). They are in the tree, and not every file has one.
         Extent support {}; ///< For what is not supported yet, which is found only after all errors are gone.
         Extent text {};    ///< For the clauses and manual resources, which need text that can be parsed.
+        Extent imports {}; ///< Whether all modules that it imports were checked.
 
         /// @return How many diagnostics have the severity.
         [[nodiscard]] std::size_t count(Severity severity) const
@@ -503,16 +504,16 @@ namespace
         }
 
         /// @param isChecked Tells of the canonical path of a module whether there is a result for it.
-        /// @return How many files import a module without one: it is missing, cannot be read, or its name is
+        /// @return The files that import a module without one: it is missing, cannot be read, or its name is
         ///         taken by another one.
         template <typename Predicate>
-        [[nodiscard]] std::size_t incompleteImporters(Predicate const& isChecked) const
+        [[nodiscard]] std::set<std::filesystem::path> incompleteImporters(Predicate const& isChecked) const
         {
             auto importers = std::set<std::filesystem::path> {};
             for (auto const& [importer, module]: _imports)
                 if (!module || !isChecked(*module))
                     importers.insert(importer);
-            return importers.size();
+            return importers;
         }
 
       private:
@@ -521,16 +522,10 @@ namespace
         std::set<std::pair<std::filesystem::path, std::optional<std::filesystem::path>>> _imports;
     };
 
-    /// What came out for all files.
-    struct Results
-    {
-        /// One for each file that was asked for, in their order, followed by those on other modules.
-        std::vector<Report> reports;
-        std::size_t incompleteImporters = 0; ///< How many files import a module that was not checked.
-    };
-
     /// Checks the files and the modules that they need.
-    [[nodiscard]] Results checkFiles(frontend::ModuleSource& source, std::vector<InputFile> inputs)
+    /// @return A report on each file that was asked for, in their order, followed by those on other modules.
+    [[nodiscard]] std::vector<Report> checkFiles(frontend::ModuleSource& source,
+                                                 std::vector<InputFile> inputs)
     {
         auto modules = RecordingModuleSource { source };
 
@@ -566,9 +561,11 @@ namespace
         auto const isChecked = [&](std::filesystem::path const& module) {
             return places.contains(frontend::pathForMessage(module));
         };
-        return { .reports = files | std::views::as_rvalue | std::views::transform(reportOf)
-                            | std::ranges::to<std::vector>(),
-                 .incompleteImporters = modules.incompleteImporters(isChecked) };
+        auto reports =
+            files | std::views::as_rvalue | std::views::transform(reportOf) | std::ranges::to<std::vector>();
+        for (auto const& importer: modules.incompleteImporters(isChecked))
+            reports.at(places.at(frontend::pathForMessage(importer))).imports = Extent::Part;
+        return reports;
     }
 
     // }}}
@@ -721,25 +718,32 @@ namespace
         return { .all = text, .atLeast = text.empty() ? "unknown" : text };
     }
 
-    /// A line of the summary. It is missing only if there is nothing to say.
+    /// @return Whether everything that needs the types is known, or missing for another reason than an error.
+    [[nodiscard]] bool areTypesKnown(Report const& report)
+    {
+        return report.support == Extent::All;
+    }
+
+    /// @return Whether everything that stands in the text is known, with that of the modules it imports.
+    [[nodiscard]] bool isTextKnown(Report const& report)
+    {
+        return report.text == Extent::All && report.imports == Extent::All;
+    }
+
+    /// Something that the summary has a line about. That is missing only if there is nothing to say.
     struct SummaryLine
     {
-        std::string_view label;                          ///< What it is about.
+        std::string_view label;                          ///< What the line starts with.
+        std::string_view name;                           ///< What is counted, for a line about several.
         Known (*known)(std::span<Report const> reports); ///< What is known.
-        Extent Report::* extent;                         ///< Whether that is all for a file.
-        Words partial;                                   ///< Says of a number of files why it is not all.
-        /// Says that a number of files import a module that was not checked; empty if `partial` covers them.
-        Words incomplete;
+        bool (*isKnown)(Report const& report);           ///< Whether no error of a file hides anything.
+        /// What stands behind a number of files that lack something without an error; empty if none does.
+        Words others;
     };
-
-    constexpr auto Unparsed =
-        Words { .one = " file has text that cannot be parsed and is not counted",
-                .several = " files have text that cannot be parsed and is not counted" };
-    constexpr auto Incomplete = Words { .one = " file imports a module that was not checked",
-                                        .several = " files import a module that was not checked" };
 
     constexpr auto SummaryLines = std::to_array<SummaryLine>({
         { .label = "not verified",
+          .name = "places to prove",
           .known =
               [](std::span<Report const> reports) {
                   return numberOf(
@@ -747,16 +751,15 @@ namespace
                       { .one = " place still needs a proof", .several = " places still need a proof" },
                       [](Report const& report) { return report.duties().size(); });
               },
-          .extent = &Report::proofs,
-          .partial = { .one = " file has no tree yet", .several = " files have no tree yet" },
-          .incomplete = {} },
+          .isKnown = areTypesKnown,
+          .others = { .one = " file has no tree yet", .several = " files have no tree yet" } },
         { .label = "not supported yet",
+          .name = "kinds not supported yet",
           .known = kindsNotSupported,
-          .extent = &Report::support,
-          .partial = { .one = " file is not checked to the end",
-                       .several = " files are not checked to the end" },
-          .incomplete = {} },
+          .isKnown = areTypesKnown,
+          .others = {} },
         { .label = "not checked yet",
+          .name = "clauses",
           .known =
               [](std::span<Report const> reports) {
                   return numberOf(
@@ -765,39 +768,92 @@ namespace
                               std::ranges::count_if(report.result.notChecked, std::not_fn(isNotSupported)));
                       });
               },
-          .extent = &Report::text,
-          .partial = Unparsed,
-          .incomplete = Incomplete },
+          .isKnown = isTextKnown,
+          .others = {} },
         { .label = "manual resources",
+          .name = "manual resources",
           .known =
               [](std::span<Report const> reports) {
                   return numberOf(
                       reports, {}, [](Report const& report) { return report.result.manualResources.size(); });
               },
-          .extent = &Report::text,
-          .partial = Unparsed,
-          .incomplete = Incomplete },
+          .isKnown = isTextKnown,
+          .others = {} },
     });
 
+    /// What can be said about a SummaryLine.
+    struct Finding
+    {
+        SummaryLine line;            ///< The line.
+        Known known;                 ///< What is known.
+        std::size_t withErrors = 0;  ///< How many files have an error, if errors hide something.
+        std::size_t withoutTree = 0; ///< How many files have no tree without an error, if that matters.
+
+        /// @return Whether nothing is known, and only since there are errors.
+        [[nodiscard]] bool isHiddenByErrors() const
+        {
+            return withErrors > 0 && withoutTree == 0 && known.all.empty();
+        }
+    };
+
+    /// @return What can be said about the line.
+    [[nodiscard]] Finding findingOf(SummaryLine const& line, std::span<Report const> reports)
+    {
+        auto finding = Finding { .line = line, .known = line.known(reports) };
+        for (auto const& report: reports)
+        {
+            // A file without an error can lack a tree since a module has one: that is the file to name.
+            if (!line.isKnown(report))
+                finding.withErrors += report.count(Severity::Error) > 0 ? 1 : 0;
+            else if (!line.others.one.empty() && report.proofs == Extent::Part)
+                ++finding.withoutTree;
+        }
+        return finding;
+    }
+
     /// @return The line with its line feed; nothing if there is nothing to say.
-    [[nodiscard]] std::string textOf(SummaryLine const& line, Results const& results)
+    [[nodiscard]] std::string textOf(Finding const& finding)
     {
         auto reasons = std::string {};
-        auto const partial = std::ranges::count(results.reports, Extent::Part, line.extent);
-        if (partial > 0)
-            reasons += ", " + line.partial.with(static_cast<std::size_t>(partial));
-        if (results.incompleteImporters > 0 && !line.incomplete.one.empty())
-            reasons += ", " + line.incomplete.with(results.incompleteImporters);
+        if (finding.withErrors > 0)
+            reasons += ", errors in " + counted(finding.withErrors, " file", " files");
+        if (finding.withoutTree > 0)
+            reasons += ", " + finding.line.others.with(finding.withoutTree);
+        auto const& text = reasons.empty() ? finding.known.all : finding.known.atLeast;
+        return text.empty() ? "" : std::format("{}: {}{}\n", finding.line.label, text, reasons);
+    }
 
-        auto const known = line.known(results.reports);
-        auto const& text = reasons.empty() ? known.all : known.atLeast;
-        return text.empty() ? "" : std::format("{}: {}{}\n", line.label, text, reasons);
+    /// Prints a line for each finding, and only one for those that are hidden by the same errors.
+    void printFindings(std::ostream& out, std::span<Finding const> findings)
+    {
+        auto hidden = std::map<std::size_t, std::vector<std::string_view>> {}; // by the number of files
+        for (auto const& finding: findings)
+            if (finding.isHiddenByErrors())
+                hidden[finding.withErrors].push_back(finding.line.name);
+
+        for (auto const& finding: findings)
+        {
+            auto const group = finding.isHiddenByErrors() ? hidden.find(finding.withErrors) : hidden.end();
+            if (group == hidden.end() || group->second.size() == 1)
+            {
+                out << textOf(finding);
+                continue;
+            }
+            // The first of them stands for all.
+            if (group->second.front() != finding.line.name)
+                continue;
+            auto names = std::string {};
+            for (auto const name: group->second)
+                names += std::format("{}{}", names.empty() ? "" : ", ", name);
+            out << std::format("not counted because of errors in {}: {}\n",
+                               counted(finding.withErrors, " file", " files"),
+                               names);
+        }
     }
 
     /// Prints the summary. Modules that were only imported count too, but not as files.
-    void printSummary(std::ostream& out, Results const& results)
+    void printSummary(std::ostream& out, std::span<Report const> reports)
     {
-        auto const& reports = results.reports;
         auto const files = std::ranges::count(reports, Origin::Asked, &Report::origin);
         auto const errors = sumOf(reports, [](Report const& each) { return each.count(Severity::Error); });
         auto const warnings =
@@ -807,8 +863,10 @@ namespace
                            counted(static_cast<std::size_t>(files), " file", " files"),
                            errors == 0 ? "no errors" : counted(errors, " error", " errors"),
                            warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"));
+        auto findings = std::vector<Finding> {};
         for (auto const& line: SummaryLines)
-            out << textOf(line, results);
+            findings.push_back(findingOf(line, reports));
+        printFindings(out, findings);
     }
 
     /// Prints the tree of the first file or, if it has no error either, why there is none.
@@ -913,15 +971,18 @@ namespace
     }
 
     /// Prints all results as one object. Modules that were only imported have a list of their own.
-    void printJson(std::ostream& out, Results const& results)
+    void printJson(std::ostream& out, std::span<Report const> reports)
     {
         auto files = nlohmann::json::array();
         auto modules = nlohmann::json::array();
-        for (auto const& report: results.reports)
+        for (auto const& report: reports)
             (report.origin == Origin::Asked ? files : modules).push_back(jsonOf(report));
-        auto const object = nlohmann::json { { "files", std::move(files) },
-                                             { "modules", std::move(modules) },
-                                             { "modulesKnown", results.incompleteImporters == 0 } };
+        auto const object =
+            nlohmann::json { { "files", std::move(files) },
+                             { "modules", std::move(modules) },
+                             { "modulesKnown", std::ranges::none_of(reports, [](Report const& each) {
+                                   return each.imports == Extent::Part;
+                               }) } };
         // The name of a file need not be UTF-8.
         out << object.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     }
@@ -961,16 +1022,15 @@ namespace
         auto searchPaths = options->modulePaths;
         searchPaths.append_range(settings.modulePaths);
         auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
-        auto const results = checkFiles(modules, std::move(*inputs));
-        auto const& reports = results.reports;
+        auto const reports = checkFiles(modules, std::move(*inputs));
 
         switch (options->output())
         {
             case Output::Summary:
                 printDiagnostics(err, reports, settings.errorStyle);
-                printSummary(out, results);
+                printSummary(out, reports);
                 break;
-            case Output::Json: printJson(out, results); break;
+            case Output::Json: printJson(out, reports); break;
             case Output::Tree:
                 printDiagnostics(err, reports, settings.errorStyle);
                 printTree(out, err, reports.front(), settings.errorStyle);
