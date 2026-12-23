@@ -40,7 +40,7 @@ enum class WordExport : uint8_t
 struct WordMeaning
 {
     WordKind kind {};       ///< What it can be used for.
-    WordOrigin origin {};   ///< Who defines it.
+    WordOrigin origin {};   ///< Who defines it. No meaning for an Unknown name.
     WordExport exported {}; ///< Whether `$name` is its value.
 };
 

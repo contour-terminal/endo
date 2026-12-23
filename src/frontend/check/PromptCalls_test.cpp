@@ -97,6 +97,7 @@ TEST_CASE("PromptCalls: the types of variables and outputs", "[frontend][prompt]
         CAPTURE(text);
         CHECK_FALSE(typeOfLine(text).contains("expected"));
     }
+    CHECK_FALSE(typeOfLine("rm -rf $DIR/x \"$(pwd)/y\" $A$B/z").contains("expected"));
     // A failing command leaves the function, as `(& date)?` does.
     CHECK_THAT(typeOfLine("let f () = println \"$(date)\""), ContainsSubstring("write Ok () behind it"));
 }

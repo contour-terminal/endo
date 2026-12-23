@@ -95,10 +95,10 @@ TEST_CASE("PromptVariables: a variable in a longer word is one argument", "[fron
     constexpr auto A = std::string_view { R"((?| (call env "A") ""))" };
     constexpr auto B = std::string_view { R"((?| (call env "B") ""))" };
 
-    CHECK(typed("echo $A/bin") == std::format("(command (run echo (word (expansion {}) /bin)))", A));
+    CHECK(typed("echo $A.txt") == std::format("(command (run echo (word (expansion {}) .txt)))", A));
     CHECK(typed("echo ${A}b") == std::format("(command (run echo (word (expansion {}) b)))", A));
-    CHECK(typed("echo \"$A/bin\"")
-          == std::format("(command (run echo (word (interpolate {} \"/bin\"))))", A));
+    CHECK(typed("echo \"$A bin\"")
+          == std::format("(command (run echo (word (interpolate {} \" bin\"))))", A));
     CHECK(typed("echo \"$A\"") == std::format("(command (run echo (word (interpolate {}))))", A));
     CHECK(replacedBreaks(typed("echo $A:$B"))
           == std::format("(command (run echo (word (expansion {}) : (expansion {}))))", A, B));
@@ -127,6 +127,52 @@ TEST_CASE("PromptVariables: what an argument alone gives", "[frontend][prompt][w
           == "(command (run kill (splat (call Prompt.words (? (command (run pidof x)))))))");
     CHECK(replacedBreaks(typed("echo $?"))
           == "(command (run echo (word (expansion (interpolate Prompt.lastExitCode)))))");
+}
+
+TEST_CASE("PromptVariables: no word becomes a path from the root", "[frontend][prompt][words]")
+{
+    // In front of the `/` stands `(Command.notEmpty "message" text)?`.
+    constexpr auto Guard = std::string_view { "(? (call Command.notEmpty" };
+    constexpr auto Cases = std::to_array<Case>({
+        { .typed = "rm -rf $DIR/x", .contains = "$DIR is not set or empty, so '$DIR/x' would mean '/x'" },
+        { .typed = "rm -rf \"$DIR/x\"", .contains = "$DIR is not set or empty, so '$DIR/x' would mean '/x'" },
+        { .typed = "rm -rf \"$DIR\"/x", .contains = "$DIR is not set or empty, so '$DIR/x' would mean '/x'" },
+        { .typed = "rm -rf ${DIR}/* b",
+          .contains = "${DIR} is not set or empty, so '${DIR}/*' would mean '/*'" },
+        { .typed = "rm -rf $(pwd)/x", .contains = "$(pwd) is empty, so '$(pwd)/x' would mean '/x'" },
+        { .typed = "rm -rf \"$(ls \"/a\")/x\"", .contains = "would mean '/x'" },
+        { .typed = "rm \"$(git\nlog)/x\" b", .contains = "$(git is empty, so '$(git' would mean '/x'" },
+        { .typed = "rm $A$B/x", .contains = "$A$B is not set or empty, so '$A$B/x' would mean '/x'" },
+        { .typed = "rm \"$A\"\"$B/x\"", .contains = "$A$B is not set or empty" },
+        { .typed = "rm \"\"$A/x", .contains = "would mean '/x'" },
+        { .typed = "rm $A{/x,/y}", .contains = "would mean '{/x,/y}'" },
+        { .typed = "echo a > $DIR/x", .contains = "would mean '/x'" },
+        { .typed = "$DIR/bin/x a", .contains = "would mean '/bin/x'" },
+        { .typed = "ls $DIR/src", .contains = "would mean '/src'" },
+        { .typed = "a | b \"$DIR/x y\" c", .contains = "'$DIR/x y' would mean '/x y'" },
+        { .typed = "rm $DIR/x", .contains = R"x($\"{env \"DIR\" ?| \"\"}/…\")x" },
+    });
+    for (auto const& [text, part]: Cases)
+    {
+        CAPTURE(text);
+        auto const tree = replacedBreaks(typed(text));
+        CHECK_THAT(tree, ContainsSubstring(std::string { Guard }));
+        CHECK_THAT(tree, ContainsSubstring(std::string { part }));
+    }
+    for (auto const* const text: { "rm $DIR",
+                                   "rm $A.x/y",
+                                   "rm a$DIR/x",
+                                   "rm \"$DIR x/y\"",
+                                   "echo $?/x",
+                                   "echo \"$?/x\"",
+                                   "rm $\"{env \"DIR\" ?| \"\"}/x\"",
+                                   "println \"$DIR/x\"" })
+    {
+        CAPTURE(text);
+        auto const tree = typed(text);
+        CHECK_FALSE(tree.contains("notEmpty"));
+        CHECK_FALSE(tree.contains("error"));
+    }
 }
 
 TEST_CASE("PromptVariables: outputs", "[frontend][prompt][words]")
@@ -230,7 +276,10 @@ TEST_CASE("PromptVariables: what would silently mean something else is an error"
         { .typed = "echo $()", .contains = "expected a command after '$('" },
         { .typed = "echo $RANDOM", .contains = "(rand 0 32767)" },
         { .typed = "echo \"$UID\"", .contains = "$(id -u)" },
-        { .typed = "echo $_", .contains = "only has a value in other shells" },
+        { .typed = "echo $_", .contains = "only other shells set" },
+        { .typed = "echo $LINES", .contains = "$(tput lines)" },
+        { .typed = "kill $PPID", .contains = "write (env \"PPID\" ?| \"\") to read it all the same" },
+        { .typed = "echo $path", .contains = "$PATH" },
         { .typed = "echo $HOME\xc3\xa4", .contains = "${HOME}" },
         { .typed = "echo \"$HOME\xc3\xa4\"", .contains = "${HOME}" },
         { .typed = "echo $\xc3\xa4", .contains = "this '$' has no meaning" },

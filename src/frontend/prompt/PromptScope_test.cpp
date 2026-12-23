@@ -158,6 +158,8 @@ TEST_CASE("PromptScope: '$NAME' behind 'let export'", "[frontend][prompt][scope]
             return messages({ all.begin(), all.end() });
         return print(line.parts.at(0).file);
     };
+    CHECK_THAT(typed("kill $UID"), ContainsSubstring("$(id -u)"));
+    CHECK_THAT(typed("echo $HOME"), ContainsSubstring("(call env \"HOME\")"));
     constexpr auto IsValue = "is a value here, and no variable of the environment";
 
     sessions.add("session:1", "let export NAME = \"a\"\nlet export mut CHANGED = \"a\"\nlet name = \"a\"");

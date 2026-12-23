@@ -884,7 +884,7 @@ struct CheckedPart
 **Interfaces:** Consumes Task 3b. Produces the rows `$NAME` to `$(command)` of D3, and the rows of `ExpansionRule` for `$`. The rewriting: `$NAME` is `(env "NAME" ?| "")`, `$(cmd)` is `(& cmd)?`, `$?` is `Prompt.lastExitCode`, `$NAME` as a whole word is a splat of no or one element, `$(cmd)` as a whole word is `...(Prompt.words (& cmd)?)`; all built-in names are `BuiltinName`.
 
 - [ ] **Step 1: Write the failing tests** `[prompt][words]`:
-  - `echo $HOME/bin`, `echo "$HOME/bin"`, `echo ${A}b`, `echo $LINES:$COLUMNS`: one argument each, with the parts in order.
+  - `echo $HOME/bin`, `echo "$HOME/bin"`, `echo ${A}b`, `echo $USER:$HOME`: one argument each, with the parts in order.
   - `ls $OPTS` has an argument of type `list<str>`; `ls "$OPTS"` one of type `str`.
   - `kill $(pidof x)` uses `Prompt.words`; `echo "a $(date) b"` does not.
   - `$(git rev-parse HEAD)` alone runs and shows the text; `$(a && b)` is an error.

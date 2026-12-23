@@ -662,6 +662,8 @@ class Parser
     [[nodiscard]] bool startsExpansion() const noexcept;
     [[nodiscard]] WordPart parseExpansion();
     void divideExpansion(CommandArgument& argument, Token kind, std::string const& name);
+    void guardPath(CommandArgument& argument);
+    [[nodiscard]] std::string rootPathMessage(SourceRange const& lead) const;
     [[nodiscard]] ExprPtr parseVariable();
     [[nodiscard]] ExprPtr parseExitCode();
     [[nodiscard]] ExprPtr parseSubstitution();

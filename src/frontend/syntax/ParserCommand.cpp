@@ -463,6 +463,7 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
         argument.parts[0].text.insert(0, 1, '~');
     }
     argument.range = spanFrom(start);
+    guardPath(argument);
     checkComma(argument);
     return argument;
 }

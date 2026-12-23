@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <frontend/Utf8.hpp>
@@ -29,22 +31,29 @@ namespace
     struct ShellVariable
     {
         std::string_view name;    ///< Its name.
-        std::string_view instead; ///< What to write for its value.
+        std::string_view instead; ///< What to write for its value; empty if there is nothing.
     };
 
     constexpr auto ShellVariables = std::to_array<ShellVariable>({
         { .name = "_", .instead = "the argument itself" },
+        { .name = "COLUMNS", .instead = "$(tput cols)" },
         { .name = "EPOCHSECONDS", .instead = "$(date +%s)" },
         { .name = "EUID", .instead = "$(id -u)" },
         { .name = "HOST", .instead = "$(hostname)" },
         { .name = "HOSTNAME", .instead = "$(hostname)" },
         { .name = "HOSTTYPE", .instead = "$(uname -m)" },
+        { .name = "LINENO", .instead = "" },
+        { .name = "LINES", .instead = "$(tput lines)" },
         { .name = "MACHTYPE", .instead = "$(uname -m)" },
         { .name = "OSTYPE", .instead = "$(uname -s)" },
         { .name = "PIPESTATUS", .instead = "$?" },
+        { .name = "PPID", .instead = "" },
         { .name = "RANDOM", .instead = "(rand 0 32767)" },
         { .name = "SECONDS", .instead = "$(date +%s)" },
+        { .name = "TTY", .instead = "$(tty)" },
         { .name = "UID", .instead = "$(id -u)" },
+        { .name = "argv", .instead = "args" },
+        { .name = "path", .instead = "$PATH" },
         { .name = "pipestatus", .instead = "$?" },
         { .name = "status", .instead = "$?" },
     });
@@ -158,6 +167,118 @@ void Parser::divideExpansion(CommandArgument& argument, Token kind, std::string 
     argument.value = make<Expr>(range, If { .branches = std::move(branches), .otherwise = std::move(one) });
 }
 
+/// Makes sure that a word such as `$DIR/x` or `$(cmd)/x` never means a path from the root: if what stands in
+/// front of the `/` is empty when the line runs, the command does not start.
+/// @param argument A word.
+void Parser::guardPath(CommandArgument& argument)
+{
+    if (_failed || _dialect == Dialect::File)
+        return;
+    // What stands in front of the first text, and the string around the last of it, if there is one.
+    auto leads = std::vector<ExprPtr*> {};
+    auto* string = static_cast<Expr*>(nullptr);
+    auto next = std::string_view {};
+    // Goes on up to a text, or to something that is never empty.
+    auto const isLead = [&](ExprPtr& value, Expr* around) {
+        if (auto const* const text = std::get_if<StringLit>(&value->node))
+        {
+            next = text->value;
+            return next.empty();
+        }
+        if (std::holds_alternative<BuiltinName>(value->node))
+            return false;
+        leads.push_back(&value);
+        string = around;
+        return true;
+    };
+    auto const isLeadPart = [&](WordPart& part) {
+        if (!part.value)
+        {
+            next = part.text;
+            return false;
+        }
+        auto* const text = std::get_if<Interpolation>(&part.value->node);
+        if (text == nullptr)
+            return isLead(part.value, nullptr);
+        // The holes of a `$"…"` hold what the user means.
+        return !_cursor.restOfLine(part.range).starts_with("$\"")
+               && std::ranges::all_of(text->parts,
+                                      [&](ExprPtr& piece) { return isLead(piece, part.value.get()); });
+    };
+    static_cast<void>(std::ranges::all_of(argument.parts, isLeadPart));
+    auto const isPath = next.starts_with('/') || next.starts_with("{/") || next.contains(",/");
+    if (leads.empty() || !isPath)
+        return;
+
+    auto const range = SourceRange { .line = (*leads.front())->range.line,
+                                     .column = (*leads.front())->range.column,
+                                     .endLine = (*leads.back())->range.endLine,
+                                     .endColumn = (*leads.back())->range.endColumn };
+    auto message = make<Expr>(range, StringLit { .value = rootPathMessage(range) });
+    auto value = std::move(*leads.back());
+    if (leads.size() > 1)
+    {
+        auto pieces = std::vector<ExprPtr> {};
+        for (auto* const lead: leads | std::views::take(leads.size() - 1))
+        {
+            auto const place = (*lead)->range;
+            pieces.push_back(std::exchange(*lead, make<Expr>(place, StringLit { .value = {} })));
+        }
+        pieces.push_back(std::move(value));
+        auto const extraLevels = pieces.size();
+        value = make<Expr>(range, Interpolation { .parts = std::move(pieces) }, extraLevels);
+    }
+    auto callee = make<Expr>(range, BuiltinName { .name = "Command.notEmpty" });
+    auto arguments = std::vector<ExprPtr> {};
+    arguments.push_back(std::move(message));
+    arguments.push_back(std::move(value));
+    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+    auto& place = *leads.back();
+    place = makeResultValue(range, std::move(call));
+    if (string == nullptr)
+        return;
+    auto const levels = static_cast<uint32_t>(std::get<Interpolation>(string->node).parts.size());
+    string->height = std::max(string->height, place->height + 1 + levels);
+    if (string->height > MaxDepth)
+        failTooDeep(string->range);
+}
+
+/// @param lead Where the variables or outputs stand that a word starts with. The word ends in front of the
+///             current token.
+/// @return What to say if they are empty.
+std::string Parser::rootPathMessage(SourceRange const& lead) const
+{
+    auto const end = _cursor.previousRange();
+    auto const textFrom = [&](uint32_t line, uint32_t column) {
+        return _cursor.restOfLine({ .line = line, .column = column, .endLine = line, .endColumn = column });
+    };
+    auto const withoutQuotes = [](std::string_view text) {
+        return text | std::views::filter([](char character) { return character != '"'; })
+               | std::ranges::to<std::string>();
+    };
+    // Up to the end of the word, or of the line if the word has several.
+    auto const wordFrom = [&](uint32_t line, uint32_t column) {
+        auto const text = textFrom(line, column);
+        auto const behind = line == end.endLine ? textFrom(line, end.endColumn).size() : 0;
+        return withoutQuotes(text.substr(0, text.size() - behind));
+    };
+    auto const isOneLine = lead.line == end.endLine;
+    auto const written = wordFrom(lead.line, lead.column);
+    auto const rest = wordFrom(lead.endLine, lead.endColumn);
+    auto const start = std::string_view { written }.substr(
+        0, isOneLine ? written.size() - std::min(rest.size(), written.size()) : written.size());
+    auto const name = variableName(start.substr(start.starts_with("${") ? 2 : 1));
+    auto const isVariable = !name.empty() && start.size() <= name.size() + std::string_view { "${}" }.size();
+    return std::format(
+        "{} is {}empty, so '{}' would mean '{}'{}",
+        shownCode(start),
+        start.starts_with(SubstitutionStart) ? "" : "not set or ",
+        shownCode(written),
+        shownCode(rest),
+        isVariable ? std::format("; write $\"{{env \"{}\" ?| \"\"}}/…\" if you mean that", shownCode(name))
+                   : "");
+}
+
 /// Reads `$NAME` or `${NAME}`.
 ExprPtr Parser::parseVariable()
 {
@@ -243,7 +364,7 @@ void Parser::checkVariable(std::string_view name, SourceRange const& range)
     auto const environment = std::format("(env \"{}\" ?| \"\")", shownCode(name));
     auto const meaning = _scope->meaningOf(name);
     auto const isOwn = std::ranges::contains(_ownNames, name);
-    auto const isUser = meaning.origin == WordOrigin::User;
+    auto const isUser = meaning.kind != WordKind::Unknown && meaning.origin == WordOrigin::User;
     // What a name of the current part is has not been found out yet.
     auto const* const named = findRow(NamedValues, isOwn ? WordKind::Value : meaning.kind, &NamedValue::kind);
     if (named != nullptr && (isOwn || (isUser && meaning.exported == WordExport::No)))
@@ -260,9 +381,11 @@ void Parser::checkVariable(std::string_view name, SourceRange const& range)
     if (auto const* const other = findRow(ShellVariables, name, &ShellVariable::name);
         other != nullptr && !isUser)
     {
+        auto const instead = other->instead.empty() ? "" : std::format("{}, or ", other->instead);
         fail(range,
-             std::format("'${}' only has a value in other shells", name),
-             std::format("write {}, or {} for the environment", other->instead, environment));
+             std::format("only other shells set '${}'", name),
+             std::format(
+                 "write {}{} to read it all the same, if the environment has it", instead, environment));
         return;
     }
 
