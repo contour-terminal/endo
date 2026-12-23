@@ -198,6 +198,10 @@ class TokenCursor
     /// character becomes the current token. Does nothing for other tokens.
     void splitAngle();
 
+    /// Splits a word such as `x=1`, which is no name because of its `=`, in front of that. The name becomes
+    /// the current token. Does nothing for other tokens.
+    void splitEqual();
+
     /// Reads the current token again in the mode that is set now, if it is the first on its line and
     /// starts with a `'`. No token behind it must have been read.
     void rereadTick();
@@ -207,8 +211,8 @@ class TokenCursor
     /// @param mode How to read it.
     void setMode(ReadMode mode);
 
-    /// Reads the current token and all behind it again. It must not be the first token since the start or the
-    /// last restart.
+    /// Reads the current token and all behind it again. It must not be the first token since the last
+    /// restart.
     /// @param mode How to read them.
     void reread(ReadMode mode);
 

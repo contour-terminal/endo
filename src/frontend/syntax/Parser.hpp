@@ -17,8 +17,11 @@
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
+#include <frontend/syntax/WordScope.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -87,6 +90,10 @@ struct OperatorInfo;
 /// ParserCommand.cpp that reads an expression in a command switches to that mode and back again, so the
 /// current token of a command has always been read as one.
 ///
+/// **The prompt.** parseLine() reads the parts of a line one after the other. A line break ends a part,
+/// unless it is a construct such as `let`, or the next line begins with `|`, `|>`, `&&` or `||`. The Division
+/// in the Layout tells whether a `&&` ends the part. It stops at the first error.
+///
 /// **Depth.** make() counts the levels of the tree, and Nesting those of the recursion.
 class Parser
 {
@@ -95,6 +102,16 @@ class Parser
     /// @param fileName Its name.
     /// @param diagnostics Receives the errors; must outlive the parser.
     Parser(std::string source, std::string fileName, Diagnostics& diagnostics);
+
+    /// Makes a parser for a line of the prompt.
+    /// @param source The text of the line.
+    /// @param scope The names in scope; must outlive the parser.
+    /// @param diagnostics Receives the error; must outlive the parser.
+    Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics);
+
+    /// Reads a line of the prompt. Can be called once, instead of parseFile().
+    /// @return Its parts.
+    [[nodiscard]] ParsedLine parseLine();
 
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
@@ -142,6 +159,15 @@ class Parser
         Condition, ///< The same and `where`, in the condition of a type or loop.
     };
 
+    /// Which `&&` and `||` end a part of a line of the prompt. All others are operators on truth values.
+    enum class Division : uint8_t
+    {
+        Never,          ///< None: in files, and wherever names can stand that the line does not know, such as
+                        ///< parameters.
+        BeforeCommands, ///< Those with a command behind them.
+        Always,         ///< All, since a command stands in front of them.
+    };
+
     /// Further right than every column.
     static constexpr auto NoColumn = std::numeric_limits<uint32_t>::max();
 
@@ -160,6 +186,7 @@ class Parser
         Place place = Place::Anywhere; ///< Where in a construct this is.
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
         Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
+        Division division = Division::Never;              ///< Which `&&` and `||` end the part of the line.
         char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such.
     };
 
@@ -360,6 +387,8 @@ class Parser
     /// How the word that starts a declaration, or another statement whose word is also a name, is read,
     /// and what has to follow it.
     struct DeclarationRule;
+
+    struct PartRule;
 
     // }}}
     // {{{ Tokens (Parser.cpp)
@@ -583,9 +612,22 @@ class Parser
     [[nodiscard]] Identifier parseMemberName(std::string_view what);
 
     // }}}
+    // {{{ Lines of the prompt (ParserPrompt.cpp)
+
+    [[nodiscard]] static PartRule const& partRuleOf(StartKind kind) noexcept;
+    [[nodiscard]] LinePart parsePart(Joiner joiner);
+    [[nodiscard]] Item parseBareValue();
+    [[nodiscard]] Item parseBareCommand();
+    [[nodiscard]] bool dividesLine();
+    [[nodiscard]] bool endsPartOfLine();
+    void continueLine();
+    void checkCommandAsValue(Opening const& opening, SourceRange const& name);
+
+    // }}}
     // {{{ Commands (ParserCommand.cpp)
 
     [[nodiscard]] ExprPtr parseCommand();
+    [[nodiscard]] ExprPtr parseStages(SourceRange const& start, CommandExpr command, std::string_view opener);
     void returnToCommand();
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
@@ -622,7 +664,7 @@ class Parser
     [[nodiscard]] ExprPtr parseHead(HeadRule const& rule, Opening const& opening);
     [[nodiscard]] ExprPtr parseGuard();
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
-    [[nodiscard]] OperatorInfo const* operatorHere() const noexcept;
+    [[nodiscard]] OperatorInfo const* operatorHere();
     [[nodiscard]] std::string_view splitConstruct(Expr const& expr) const noexcept;
     [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info,
                                          SourceRange const& start,
@@ -690,10 +732,13 @@ class Parser
     TokenCursor _cursor;
     std::string _fileName;
     Diagnostics& _diagnostics;
-    SyntaxToken _end;                                ///< What peek() returns after an error.
-    bool _failed = false;                            ///< Whether the current statement has an error.
-    bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.
-    std::optional<SourceRange> _lastError;           ///< Where the last error was reported.
+    Dialect _dialect = Dialect::File;      ///< Whose rules the source follows.
+    WordScope const* _scope = nullptr;     ///< At the prompt, the names in scope.
+    bool _isIncomplete = false;            ///< Whether the first error is that the text ends too early.
+    SyntaxToken _end;                      ///< What peek() returns after an error.
+    bool _failed = false;                  ///< Whether the current statement has an error.
+    bool _hasReportedTab = false;          ///< Tabs in the indentation are reported once.
+    std::optional<SourceRange> _lastError; ///< Where the last error was reported.
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
     OpenString _openString = OpenString::None;       ///< The string that is being read.

@@ -34,6 +34,13 @@ Parser::Parser(std::string source, std::string fileName, Diagnostics& diagnostic
 {
 }
 
+Parser::Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics):
+    Parser { std::move(source), std::string {}, diagnostics }
+{
+    _dialect = Dialect::Prompt;
+    _scope = &scope;
+}
+
 File Parser::parseFile()
 {
     auto file = File { .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0 };
@@ -201,6 +208,7 @@ Parser::Layout Parser::blockLayout() const noexcept
     layout.operatorColumn = layout.column;
     layout.pipeColumn = layout.column;
     layout.place = Place::Anywhere;
+    layout.division = Division::Never;
     return layout;
 }
 
@@ -211,7 +219,10 @@ Parser::Layout Parser::bodyLayout(BodyRole role) const noexcept
     auto layout = _layout;
     layout.place = Place::Anywhere;
     // What a definition defines is a whole expression.
-    if (role == BodyRole::Value || role == BodyRole::Scope)
+    if (role == BodyRole::Value)
+        return layout;
+    layout.division = Division::Never;
+    if (role == BodyRole::Scope)
         return layout;
     auto const isWhole = role == BodyRole::Function && _layout.surrounding == Surrounding::Brackets;
     auto const& token = peek();
@@ -243,6 +254,7 @@ Parser::Layout Parser::headLayout(Place place) const noexcept
 {
     auto layout = _layout;
     layout.place = place;
+    layout.division = Division::Never;
     if (layout.surrounding == Surrounding::Statement)
     {
         layout.operatorColumn = std::min(_layout.column, _layout.operatorColumn);

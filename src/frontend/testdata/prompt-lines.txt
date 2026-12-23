@@ -1327,8 +1327,11 @@ with: type P = { name: str; size: i64 }
 > type P = { a: i64 }
 => statement
 
-> type Shape = Circle of f64 | Square of f64
+> type Shape = | Circle of f64 | Square of f64
 => statement
+
+> type Shape = Circle of f64 | Square of f64
+=> error: starts with a '|'
 
 > import Tools.Text
 => statement

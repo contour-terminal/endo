@@ -198,9 +198,9 @@ OperatorInfo const* Parser::findOperator(SyntaxToken const& token) noexcept
 }
 
 /// @return The operator that continues the current expression, or null if there is none.
-OperatorInfo const* Parser::operatorHere() const noexcept
+OperatorInfo const* Parser::operatorHere()
 {
-    return isBoundary(peek()) ? nullptr : findOperator(peek());
+    return isBoundary(peek()) || dividesLine() ? nullptr : findOperator(peek());
 }
 
 /// Reads the condition of a construct, or what stands in its place, and the word behind it. There is no
@@ -318,6 +318,7 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     if ((info.op == BinaryOp::Pipe || isInBrackets) && continuesConstruct(peek()) && !startsDefinition(peek())
         && !startsClause(peek()))
         _layout.anchor = peek().serial;
+    continueLine();
     if (!info.op)
         return parseRange(start, std::move(left));
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);

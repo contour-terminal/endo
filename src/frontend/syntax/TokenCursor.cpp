@@ -404,6 +404,19 @@ void TokenCursor::splitAngle()
     _pending.push_front(std::move(rest));
 }
 
+void TokenCursor::splitEqual()
+{
+    auto const name = _current.text.substr(0, _current.text.find('='));
+    if (_current.kind != Token::Invalid || name.size() == _current.text.size() || !isNameText(name))
+        return;
+    _current.kind = Token::Identifier;
+    _current.text = name;
+    _current.range.endColumn = _current.range.column;
+    for (auto rest = std::string_view { name }; !rest.empty(); ++_current.range.endColumn)
+        rest.remove_prefix(firstCharacterOf(rest).length);
+    readBehind(predecessorOf(_current), _mode);
+}
+
 void TokenCursor::rereadTick()
 {
     if (_mode == ReadMode::Command || !isAtLineStart() || characterAt(_current.range) != U'\''
@@ -491,7 +504,8 @@ void TokenCursor::setTickMeaning(TickMeaning meaning) noexcept
 TokenCursor::Position TokenCursor::endOfLast() noexcept
 {
     // Walk on from the last place, since a line can be long and have many tokens.
-    auto const line = _last.range.endLine;
+    // In front of the first token stands nothing.
+    auto const line = std::max(_last.range.endLine, uint32_t { 1 });
     auto const column = _last.range.endColumn;
     if (_known.line != line || _known.column > column)
         _known = { .offset = _lines[line - 1].offset, .line = line, .column = 1 };

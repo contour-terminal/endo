@@ -150,10 +150,13 @@ add_library(endo-frontend STATIC
     syntax/ParserLiteral.cpp
     syntax/ParserNatives.cpp
     syntax/ParserPattern.cpp
+    syntax/ParserPrompt.cpp
     syntax/ParserStmt.cpp
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/PromptLine.hpp
+    syntax/PromptLine.cpp
     syntax/PromptOperand.hpp
     syntax/PromptOperand.cpp
     syntax/PromptStart.hpp
@@ -238,6 +241,7 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptLine_test.cpp
         syntax/PromptStart_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)

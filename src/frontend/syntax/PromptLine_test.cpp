@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <array>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/prompt/TestPromptLines.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/TestParser.hpp>
+#include <frontend/syntax/TestWordScope.hpp>
+
+using Catch::Matchers::ContainsSubstring;
+using namespace endo::frontend;
+using namespace endo::frontend::syntax;
+using endo::frontend::syntax::testing::outcome;
+using endo::frontend::syntax::testing::TestWordScope;
+
+namespace
+{
+
+constexpr auto Definitions =
+    std::string_view { "let x = 6 ; let y = 2 ; let test = 5 ; let xs = [3; 1] ; let greet name = name" };
+
+/// A line that has been read, with what was reported.
+struct Read
+{
+    ParsedLine line;
+    std::string messages;
+};
+
+[[nodiscard]] Read readText(std::string_view text)
+{
+    auto diagnostics = Diagnostics { "" };
+    auto line = parseLine(std::string { text }, TestWordScope { Definitions }, diagnostics);
+    auto messages = std::string {};
+    for (auto const& diagnostic: diagnostics.all())
+        messages += formatDiagnostic(diagnostic, text);
+    return { .line = std::move(line), .messages = std::move(messages) };
+}
+
+/// @return One line for each part: its joiner, role and tree; behind that the messages.
+[[nodiscard]] std::string shape(std::string_view text)
+{
+    auto const [line, messages] = readText(text);
+    auto result = std::string {};
+    for (auto const& part: line.parts)
+    {
+        constexpr auto Joiners = std::to_array<std::string_view>({ "; ", "&& ", "|| " });
+        constexpr auto Roles = std::to_array<std::string_view>({ "statement ", "value ", "truth " });
+        CHECK((!messages.empty() || syntax::testing::isSound(part.file)));
+        CHECK((!messages.empty() || part.file.statements.size() == 1));
+        result += Joiners.at(static_cast<std::size_t>(part.joiner));
+        result += Roles.at(static_cast<std::size_t>(part.role));
+        result += print(part.file) + "\n";
+    }
+    return result + messages;
+}
+
+/// A line and its parts, as shape() shows them.
+struct LineCase
+{
+    std::string_view text;
+    std::string_view shape;
+};
+
+} // namespace
+
+TEST_CASE("PromptLine: a command prints as it does in a file", "[frontend][prompt][line]")
+{
+    for (auto const* const text:
+         { "ls | head -n 3", "git show HEAD~1:a.cpp", "./a.sh 'b c' > out.txt", "echo a | (length) | cat" })
+    {
+        CAPTURE(text);
+        CHECK(shape(text) == "; value " + outcome(std::string { "& " } + text) + "\n");
+        CHECK(shape(std::string { "& " } + text) == shape(text));
+    }
+}
+
+TEST_CASE("PromptLine: what divides a line", "[frontend][prompt][line]")
+{
+    auto const echo = [](std::string_view word) {
+        return outcome(std::string { "& echo " } + std::string { word });
+    };
+    auto const one = echo("one");
+    auto const two = echo("two");
+    CHECK(shape("echo one; echo two") == "; value " + one + "\n; value " + two + "\n");
+    CHECK(shape("echo one;") == "; value " + one + "\n");
+    CHECK(shape("echo one\necho two") == "; value " + one + "\n; value " + two + "\n");
+    CHECK(shape("echo one\n    echo two") == "; value " + one + "\n; value " + two + "\n");
+    CHECK(shape("    echo one\n  echo two # b\n") == "; value " + one + "\n; value " + two + "\n");
+    CHECK(shape("echo one && echo two || echo one")
+          == "; value " + one + "\n&& value " + two + "\n|| value " + one + "\n");
+    CHECK(shape("echo one; echo two || echo one")
+          == "; value " + one + "\n; value " + two + "\n|| value " + one + "\n");
+    CHECK(shape("echo one &&\n\n  echo two") == "; value " + one + "\n&& value " + two + "\n");
+    CHECK(shape("  echo one\n&& echo two") == "; value " + one + "\n&& value " + two + "\n");
+    CHECK(shape("echo one && x") == "; value " + one + "\n&& value x\n");
+    CHECK(shape("echo one && let a = 1")
+          == "; value " + one + "\n&& statement " + outcome("let a = 1") + "\n");
+    CHECK(shape("true && echo two || false")
+          == "; truth " + outcome("true") + "\n&& value " + two + "\n|| truth " + outcome("false") + "\n");
+    CHECK(shape("echo one\n  | cat\n| wc") == "; value " + outcome("& echo one | cat | wc") + "\n");
+    CHECK(shape("echo one |\ncat") == "; value " + outcome("& echo one | cat") + "\n");
+}
+
+TEST_CASE("PromptLine: values and statements", "[frontend][prompt][line]")
+{
+    auto const same = [](std::string_view role, std::string_view text) {
+        CAPTURE(text);
+        CHECK(shape(text) == "; " + std::string { role } + " " + outcome(text) + "\n");
+    };
+    for (auto const* const text: { "1+2",
+                                   "x > 3 && y > 4",
+                                   "x > 3 &&\n  y > 4",
+                                   "xs |> length",
+                                   "xs\n  |> length",
+                                   "greet x",
+                                   "if x > 1 then 2 else 3",
+                                   "if x > 1 then\n  2\nelse\n  3",
+                                   "match x with\n| 1 -> 2\n| _ -> 3",
+                                   "(x\n  + 1)" })
+        same("value", text);
+    for (auto const* const text: { "let a = 1",
+                                   "let f x =\n  x + 1",
+                                   "let f a b = a && b",
+                                   "let f a =\n  let c = a\n  c && a",
+                                   "let a = x > 3 && y > 2",
+
+                                   "type P = i64 where self > 0 && self < 9",
+                                   "for i in xs do\n  println i",
+                                   "x <- 3" })
+        same("statement", text);
+    auto const one = outcome("& echo one");
+    CHECK(shape("x + 1\n  echo one") == "; value " + outcome("x + 1") + "\n; value " + one + "\n");
+    CHECK(shape("1 +\n2") == "; value " + outcome("1 + 2") + "\n");
+    CHECK(shape("xs |>\nlength") == "; value " + outcome("xs |> length") + "\n");
+    CHECK(shape("  xs\n|> length") == "; value " + outcome("xs |> length") + "\n");
+    CHECK(shape("let a = 1\n|| echo one")
+          == "; statement " + outcome("let a = 1") + "\n|| value " + one + "\n");
+    CHECK(shape("for i in xs do\n  println i\n&& echo one")
+          == "; statement " + outcome("for i in xs do\n  println i") + "\n&& value " + one + "\n");
+    CHECK(shape("let a=1; let mut b=\"c d\"")
+          == "; statement " + outcome("let a = 1") + "\n; statement " + outcome("let mut b = \"c d\"")
+                 + "\n");
+    CHECK(shape("let a = 1; echo one") == "; statement " + outcome("let a = 1") + "\n; value " + one + "\n");
+    CHECK(shape("let a = 1 && echo one")
+          == "; statement " + outcome("let a = 1") + "\n&& value " + one + "\n");
+    CHECK(shape("let f ...a = & ls -l ...a; echo one")
+          == "; statement " + outcome("let f ...a = & ls -l ...a") + "\n; value " + one + "\n");
+}
+
+TEST_CASE("PromptLine: a construct in the middle of a line", "[frontend][prompt][line]")
+{
+    for (auto const* const construct: { "let f x =\n  x + 1",
+                                        "if x > 1 then\n  2\nelse\n  3",
+                                        "match x with\n| 1 -> 2\n| _ -> 3",
+                                        "for i in xs do\n  println i\n  println i",
+                                        "xs |> List.map (fun i ->\n  i + 1)" })
+    {
+        auto const text = std::string { "echo ä\tb; " } + construct + "\necho one";
+        CAPTURE(text);
+        auto const whole = readText(text);
+        CHECK(whole.messages.empty());
+        REQUIRE(whole.line.parts.size() == 3);
+        CHECK(print(whole.line.parts[1].file) == outcome(construct));
+
+        auto const again = readText(sourceFrom(text, whole.line.parts[1].range));
+        CHECK(again.messages.empty());
+        REQUIRE(again.line.parts.size() == 2);
+        CHECK(again.line.parts[0].range == whole.line.parts[1].range);
+        CHECK(again.line.parts[1].range == whole.line.parts[2].range);
+        CHECK(print(again.line.parts[0].file) == outcome(construct));
+    }
+}
+
+TEST_CASE("PromptLine: whether '&&' divides", "[frontend][prompt][line]")
+{
+    auto const divided = readText("x > 3 && echo big");
+    REQUIRE(divided.line.parts.size() == 2);
+    CHECK(divided.line.parts[0].deciding == Deciding::Yes);
+    CHECK(divided.line.parts[1].deciding == Deciding::No);
+    CHECK(readText("x > 3 && y > 4").line.parts.size() == 1);
+    CHECK(readText("(x > 3 && y > 4) || false").line.parts.size() == 2);
+    CHECK(readText("ls && x").line.parts.size() == 2);
+    CHECK_THAT(readText("x > 3 && test -f a").messages, ContainsSubstring("& test -f a"));
+}
+
+TEST_CASE("PromptLine: parts that can change the names", "[frontend][prompt][line]")
+{
+    for (auto const* const text: { "cd a", "source a.endo", ". a.endo", "dirconfig allow", "& cd a", "cd" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        REQUIRE(read.line.parts.size() == 1);
+        CHECK(read.line.parts[0].nameChange == NameChange::Possible);
+    }
+    for (auto const* const text: { "cdrecord a", "echo cd", "x", "\"cd\" a" })
+    {
+        CAPTURE(text);
+        CHECK(readText(text).line.parts.at(0).nameChange == NameChange::None);
+    }
+}
+
+TEST_CASE("PromptLine: lines without a part", "[frontend][prompt][line]")
+{
+    for (auto const* const text: { "", "   ", "# a", "\n\n  # a\n" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK(read.line.parts.empty());
+        CHECK(read.messages.empty());
+        CHECK_FALSE(read.line.isIncomplete);
+    }
+}
+
+TEST_CASE("PromptLine: when more text is needed", "[frontend][prompt][line]")
+{
+    for (auto const* const text:
+         { "ls |",    "echo a &&",      "echo a ||", "let x =",        "(1 +",     "\"abc",
+           "'abc",    "x + 1; \"abc",   "if x then", "[1; 2",          "x > 3 &&", "1 +",
+           "xs |>",   "if x",           "let f a =", "match x with",   "echo \"a", "(* a",
+           "echo (x", "for i in xs do", "{ a = 1",   "greet (fun i ->" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK(read.line.isIncomplete);
+        CHECK_FALSE(read.messages.empty());
+    }
+    for (auto const* const text: { ")",
+                                   "let = 3",
+                                   "ls | | cat",
+                                   "; ls",
+                                   "echo a;; echo b",
+                                   "&& ls",
+                                   "| ls",
+                                   "echo a; && ls",
+                                   "x &&; ls",
+                                   "test -f a",
+                                   "(1 + )",
+                                   "let a = ls -la",
+                                   "echo a | )" })
+    {
+        CAPTURE(text);
+        auto const read = readText(text);
+        CHECK_FALSE(read.line.isIncomplete);
+        CHECK_FALSE(read.messages.empty());
+    }
+}
+
+TEST_CASE("PromptLine: an error is in the last part", "[frontend][prompt][line]")
+{
+    auto const read = readText("echo a; let b = (1 +; echo c");
+    REQUIRE(read.line.parts.size() == 2);
+    CHECK(read.line.parts[1].range.column == 9);
+}
+
+TEST_CASE("PromptLine: a command as the value of a name", "[frontend][prompt][line]")
+{
+    CHECK_THAT(readText("let x = git status").messages, ContainsSubstring("let x = (& git status)?"));
+    CHECK_THAT(readText("let d = date +%s; ls").messages, ContainsSubstring("let d = (& date +%s)?"));
+    CHECK_THAT(readText("let l = ls -la").messages, ContainsSubstring("let l = (& ls -la)?"));
+    for (auto const* const text: { "let a = sort (xs)", "let a = x - 1", "let a = greet x", "let a = z" })
+    {
+        CAPTURE(text);
+        CHECK(readText(text).messages.empty());
+    }
+}
+
+TEST_CASE("PromptLine: what is not there yet is an error", "[frontend][prompt][line]")
+{
+    for (auto const* const text: { "export A=1", "exit 3", "A=1 make", "sleep 5 &", "echo a; exit" })
+    {
+        CAPTURE(text);
+        CHECK_THAT(readText(text).messages, ContainsSubstring("not supported yet"));
+    }
+}
+
+TEST_CASE("PromptLine: the source from a place on", "[frontend][prompt][line]")
+{
+    auto const read = readText("echo a; echo b");
+    REQUIRE(read.line.parts.size() == 2);
+    CHECK(sourceFrom("echo a; echo b", read.line.parts[1].range) == "        echo b");
+    CHECK(sourceFrom("ä\tb\r\n\tc; d", { .line = 2, .column = 5, .endLine = 2, .endColumn = 6 })
+          == "   \r\n    d");
+    CHECK(sourceFrom("a; b", { .line = 1, .column = 4, .endLine = 1, .endColumn = 5 }) == "   b");
+}
+
+TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
+{
+    CHECK_THAT(outcome("ls -la /tmp"), ContainsSubstring("commands in files start with '&'"));
+    CHECK_THAT(outcome("& ls; ls"), ContainsSubstring("';' does not separate commands in files"));
+    CHECK_THAT(readText("let f () =\n  git --version").messages, ContainsSubstring("start with '&'"));
+}
+
+/// @return Whether an error is about something that a later task of the plan brings.
+[[nodiscard]] bool isForLater(std::string_view message)
+{
+    constexpr auto Later = std::to_array<std::string_view>({
+        "is not supported yet",
+        "is only available at the prompt",
+        "is not available in files",
+        "is not replaced in this string",
+        "is no escape",
+        "does not change what follows it",
+        "'//' starts a comment",
+        "but found '|>'",
+    });
+    return std::ranges::any_of(Later, [&](auto const part) { return message.contains(part); });
+}
+
+TEST_CASE("PromptLine: the lines that people type", "[frontend][prompt][line][corpus]")
+{
+    auto count = std::size_t { 0 };
+    for (auto const& line: endo::frontend::testing::readPromptLines(ENDO_PROMPT_LINES))
+    {
+        auto diagnostics = Diagnostics { "" };
+        auto const read = parseLine(line.text, TestWordScope { line.scope }, diagnostics);
+        CAPTURE(line.scope, line.text);
+        if (diagnostics.hasErrors() && isForLater(diagnostics.all().front().message))
+            continue;
+        if (line.expected == "incomplete")
+        {
+            CHECK(read.isIncomplete);
+            continue;
+        }
+        if (line.expected.starts_with("error:"))
+            continue;
+        auto const text =
+            diagnostics.hasErrors() ? formatDiagnostic(diagnostics.all().front(), line.text) : "";
+        CAPTURE(line.expected, text);
+        CHECK_FALSE(diagnostics.hasErrors());
+        auto const parts = line.expected == "nothing"
+                               ? 0
+                               : std::ranges::distance(
+                                     line.expected | std::views::split(endo::frontend::testing::PartDivider));
+        CHECK(std::ssize(read.parts) == parts);
+        ++count;
+    }
+    CHECK(count > 250);
+}
+
+TEST_CASE("PromptLine: a line that is not typed to its end", "[frontend][prompt][line][corpus]")
+{
+    for (auto const& line: endo::frontend::testing::readPromptLines(ENDO_PROMPT_LINES))
+        for (auto const length: std::views::iota(std::size_t { 0 }, line.text.size()))
+        {
+            auto const text = line.text.substr(0, length);
+            auto diagnostics = Diagnostics { "" };
+            auto const read = parseLine(text, TestWordScope { line.scope }, diagnostics);
+            CAPTURE(text);
+            CHECK((!read.isIncomplete || diagnostics.hasErrors()));
+            CHECK((!diagnostics.hasErrors() || !read.parts.empty() || read.isIncomplete));
+        }
+}

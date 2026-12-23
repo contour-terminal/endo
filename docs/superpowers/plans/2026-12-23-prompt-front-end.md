@@ -683,7 +683,7 @@ struct ParsedLine
   - `sourceFrom("a; b", …)` of the second part is `"   b"`, and its range is the same after parsing again.
   - A command without `&` in a file is still the error it was.
 - [ ] **Step 2: Run `[line]`.** Expected: does not compile.
-- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `StructuredList`, `VariadicCall`, `Variables`, `Export`, `Exit` or `Truth`. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
+- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `StructuredList`, `VariadicCall`, `Variables`, `Export`, `Exit`, `Truth` or `Ambiguous`, which shows its error. They never do in the body of a function with parameters, a branch, a loop or brackets, since the scope of a line does not know the names there. After an error, the last part is the faulty one. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
 - [ ] **Step 4: Run `[line]`, then all of `test-endo-frontend`.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(frontend): read a line of the prompt as a list of parts`.
 
@@ -854,7 +854,7 @@ struct CheckedPart
   - `finished` returns what `PromptScope::define` releases. A definition that the next part of the same line uses is not released.
   - Names: no two parts have the same `session`, also after a faulty line.
 - [ ] **Step 2: Run `[input]`.** Expected: FAIL, `not supported yet`.
-- [ ] **Step 3: Implement.** `readLine` checks all parts with a copy of the scope to which each part's names are added as if they counted. It keeps no trees. `next` parses `sourceFrom(source, place of the next part)` again, checks and lowers it. If a name resolves to a session of this line that did not run, it gives the error.
+- [ ] **Step 3: Implement.** `readLine` goes part by part, since `parseLine` reads all parts with the names from before the line: it takes the first part, adds its names to a copy of the scope as if they counted, and reads `sourceFrom` the place of the second one. Only an error in the first part counts. It keeps no trees. `next` parses `sourceFrom(source, place of the next part)` again, checks and lowers it. If a name resolves to a session of this line that did not run, it gives the error.
 - [ ] **Step 4: Run `[input]`, then the whole target.** Expected: PASS.
 - [ ] **Step 5: See it run.** The runtime session has `--lines`: `printf 'let x = 1\nx + 1\nls | head -n 3 && echo done\n' | endo --engine=isoline --lines` prints `2`, up to three names and `done`. If it is not there yet, give it the trees of Step 1 as files and say so in the report.
 - [ ] **Step 6: Commit** `feat(frontend): run lines of the prompt`.

@@ -171,11 +171,20 @@ ExprPtr Parser::parseCommand()
         _cursor.setMode(ReadMode::Command);
         take();
     }
+    return parseStages(start, std::move(command), opener);
+}
 
+/// Reads the stages of a command, from the current token on.
+/// @param start Where the command starts.
+/// @param command What has been read of it: its variables.
+/// @param opener What stands in front of the first stage, for messages.
+ExprPtr Parser::parseStages(SourceRange const& start, CommandExpr command, std::string_view opener)
+{
     command.stages.emplace_back(parseProgramStage(opener));
     while (at(Token::Pipe) && !isBoundary(peek()))
     {
         take();
+        continueLine();
         if (at(Token::RndOpen) && !isBoundary(peek()))
             command.stages.emplace_back(parseFunctionStage());
         else
@@ -213,7 +222,7 @@ void Parser::endCommand(CommandExpr const& command)
         fail(token.range,
              std::format("{} closes nothing", describe(token)),
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
-    else
+    else if (!endsPartOfLine())
         checkCommandToken(command);
     if (_failed)
         return;
