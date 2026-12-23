@@ -1051,6 +1051,11 @@ TEST_CASE("Resolver: only a script has a 'uses' line", "[frontend][resolver]")
     CHECK_THAT(
         testing::messages(resolved(Source, {}, typedtree::FileKind::Module).diagnostics),
         Equals("1:1 a module has no 'uses' line -> delete it; each function states its own effects\n"));
+    constexpr auto Export = "let export X = 1";
+    CHECK_THAT(errorsIn(Export), Equals(""));
+    CHECK_THAT(testing::messages(resolved(Export, {}, typedtree::FileKind::Module).diagnostics),
+               Equals("1:12 a module has no 'let export' -> only a script or a session file changes the "
+                      "environment; write 'let'\n"));
 }
 
 TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver]")

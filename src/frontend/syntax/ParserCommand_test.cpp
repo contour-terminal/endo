@@ -48,6 +48,13 @@ std::string shownRange(SourceRange const& range)
 
 } // namespace
 
+TEST_CASE("A '//' alone on a line of a command is a comment", "[frontend][parser][command]")
+{
+    auto const source = GENERATE("& git status\n    //\n    -s", "& git status\n    //  \r\n    -s");
+    CAPTURE(source);
+    CHECK(parsed(source).diagnostics.empty());
+}
+
 TEST_CASE("Words of a command are read as they are written", "[frontend][parser][command]")
 {
     checkSample(GENERATE(values<Sample>({

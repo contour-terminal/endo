@@ -13,6 +13,9 @@ namespace endo::frontend
 /// What the names of files with Endo source end with.
 inline constexpr auto EndoExtension = std::string_view { ".endo" };
 
+/// What the names of files end with that describe a module.
+inline constexpr auto InterfaceExtension = std::string_view { ".endoi" };
+
 /// @param module The name of a module, `Tools.Text`.
 /// @return Its file for a message, `Tools/Text.endo`.
 [[nodiscard]] std::string fileOfModule(std::string_view module);

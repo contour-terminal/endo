@@ -33,7 +33,7 @@ struct Sample
         { .name = "Math",
           .source = "let square (x: i64): i64 = x * x\nlet twice x = (x, x)\nlet same a b = a == b\n"
                     "let join (first: str) ...rest = first :: rest\nlet keep f x = f x\nlet empty = []\n"
-                    "let export Depth = 3\n" },
+                    "let Depth = 3\n" },
         { .name = "Geo",
           .source = "type Point = { x: i64; y: i64 }\ntype Box<'a> = { item: 'a }\n"
                     "type Shape =\n    | Circle of f64\n    | Named of (str, Point)\n    | Dot\n"
