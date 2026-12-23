@@ -23,6 +23,11 @@ std::filesystem::path KeptModules::canonical(std::filesystem::path const& path) 
     return _source.canonical(path);
 }
 
+std::vector<std::string> KeptModules::namesIn(std::string_view folder, std::filesystem::path const& importer)
+{
+    return _source.namesIn(folder, importer);
+}
+
 void KeptModules::filesChanged()
 {
     _kept.clear();

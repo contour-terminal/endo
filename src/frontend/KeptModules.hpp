@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <frontend/check/Modules.hpp>
 
@@ -25,6 +26,8 @@ class KeptModules final: public ModuleSource
     [[nodiscard]] std::expected<LoadedModule, ImportError> load(
         std::string_view moduleName, std::filesystem::path const& importer) override;
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+    [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
+                                                   std::filesystem::path const& importer) override;
     void filesChanged() override;
 
     /// Says that only some files have changed.

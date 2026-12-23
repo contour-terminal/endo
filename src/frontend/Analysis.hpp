@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -110,6 +111,9 @@ class Analysis
     /// @return The path that was given to Analyzer::analyze().
     [[nodiscard]] std::filesystem::path const& path() const noexcept;
 
+    /// @return Its text, with the ways to count places in it.
+    [[nodiscard]] SourceLines const& lines() const noexcept;
+
     /// @return The errors and warnings in this file, in the order in which the steps report them; a note
     ///         belongs to the one in front of it. The errors of an imported module are in modules(), but not
     ///         those of the rules and of patterns.
@@ -195,6 +199,13 @@ class Analyzer
     /// @param source Its text, which can be newer than the file.
     /// @return What is known about the source. It does not need this object any more.
     [[nodiscard]] Analysis analyze(std::filesystem::path path, std::string source);
+
+    /// @return The names that an import can have, see ModuleSource::namesIn().
+    [[nodiscard]] std::vector<std::string> modulesIn(std::string_view folder,
+                                                     std::filesystem::path const& importer)
+    {
+        return _modules.namesIn(folder, importer);
+    }
 
     /// Says that any files and folders can have changed.
     void filesChanged() { _modules.filesChanged(); }

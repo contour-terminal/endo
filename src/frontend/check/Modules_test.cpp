@@ -386,3 +386,16 @@ TEST_CASE("Modules: a search path under two names is searched once", "[frontend]
     auto source = FileModuleSource { files, { "lib", "/p/x/../lib" } };
     CHECK(outcomeOf(source, "A", "/a.endo") == "there is no module 'A' [/A.endo] [/p/lib/A.endo]");
 }
+
+TEST_CASE("Modules: what an import could name", "[frontend][modules]")
+{
+    auto const files = InMemoryFileSystem {
+        { .path = "/p/Tools.endo", .content = "" },  { .path = "/p/Tools/Text.endo", .content = "" },
+        { .path = "/p/script.endo", .content = "" }, { .path = "/p/Notes.txt", .content = "" },
+        { .path = "/lib/Math.endo", .content = "" }, { .path = "/lib/Tools/List.endo", .content = "" }
+    };
+    auto source = FileModuleSource { files, { "/lib", "/nowhere" } };
+    CHECK(source.namesIn("", "/p/script.endo") == std::vector<std::string> { "Math", "Tools" });
+    CHECK(source.namesIn("Tools", "/p/script.endo") == std::vector<std::string> { "List", "Text" });
+    CHECK(source.namesIn("Other", "/p/script.endo").empty());
+}

@@ -28,6 +28,7 @@ namespace endo::frontend
 
 struct Analysis::Data
 {
+    SourceLines lines;
     AnalysedFile file;
     std::vector<Diagnostic> diagnostics;
     AnalysedNames names;
@@ -314,6 +315,11 @@ std::filesystem::path const& Analysis::path() const noexcept
     return _data->file.path;
 }
 
+SourceLines const& Analysis::lines() const noexcept
+{
+    return _data->lines;
+}
+
 std::span<Diagnostic const> Analysis::diagnostics() const noexcept
 {
     return _data->diagnostics;
@@ -451,11 +457,16 @@ AnalysedFile Analyzer::check(std::filesystem::path path, std::string source, Dia
 Analysis Analyzer::analyze(std::filesystem::path path, std::string source)
 {
     auto diagnostics = Diagnostics { pathForMessage(path) };
+    auto lines = SourceLines { source };
     auto file = check(std::move(path), std::move(source), diagnostics);
     auto names = namesIn(file, _catalogue);
     auto const all = diagnostics.all();
     return Analysis { std::make_unique<Analysis::Data const>(
-        std::move(file), std::vector<Diagnostic> { all.begin(), all.end() }, std::move(names), _catalogue) };
+        std::move(lines),
+        std::move(file),
+        std::vector<Diagnostic> { all.begin(), all.end() },
+        std::move(names),
+        _catalogue) };
 }
 
 } // namespace endo::frontend
