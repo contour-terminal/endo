@@ -20,6 +20,7 @@
     #include <iterator>
     #include <limits>
     #include <mutex>
+    #include <optional>
     #include <ranges>
     #include <string>
     #include <system_error>
@@ -73,6 +74,34 @@ namespace
             return std::unexpected(PlatformError::PipeCreationFailed);
         return report;
     }
+
+    /// Holds back all signals for this thread, and for a child that it forks, as long as this lives.
+    ///
+    /// A child starts with the handlers of its parent. A Ctrl-C that reaches only the child, since that owns
+    /// the terminal already, would run such a handler and be lost.
+    class SignalsHeldBack
+    {
+      public:
+        SignalsHeldBack() noexcept
+        {
+            auto all = sigset_t {};
+            sigfillset(&all);
+            pthread_sigmask(SIG_SETMASK, &all, &_before);
+        }
+
+        ~SignalsHeldBack() { pthread_sigmask(SIG_SETMASK, &_before, nullptr); }
+
+        SignalsHeldBack(SignalsHeldBack const&) = delete;
+        SignalsHeldBack(SignalsHeldBack&&) = delete;
+        SignalsHeldBack& operator=(SignalsHeldBack const&) = delete;
+        SignalsHeldBack& operator=(SignalsHeldBack&&) = delete;
+
+        /// @return The signals that were held back before.
+        [[nodiscard]] sigset_t const& before() const noexcept { return _before; }
+
+      private:
+        sigset_t _before {};
+    };
 
     /// Whether the user has stopped @p pid.
     bool isStopped(core::platform::ProcessId pid)
@@ -237,28 +266,19 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     }
     auto const reportFd = report.writer.get();
 
+    auto heldBack = std::optional<SignalsHeldBack> { std::in_place };
     core::platform::ProcessId const pid = [] {
         auto const lock = std::scoped_lock { descriptorInheritanceMutex() };
         return fork();
     }();
+    if (pid != 0)
+        heldBack.reset();
     if (pid == -1)
         return std::unexpected(core::platform::PlatformError::ForkFailed);
 
     if (pid == 0)
     {
         // Child process
-
-        // Unblock signals that the shell blocked for signalfd.
-        // Child processes need to receive job control signals (e.g., SIGTSTP from Ctrl+Z)
-        // and SIGINT (Ctrl+C). The signal mask is inherited across fork() and preserved across exec().
-        sigset_t mask {};
-        sigemptyset(&mask);
-        sigaddset(&mask, SIGCHLD);
-        sigaddset(&mask, SIGTSTP);
-        sigaddset(&mask, SIGCONT);
-        sigaddset(&mask, SIGINT);
-        sigaddset(&mask, SIGPIPE);
-        sigprocmask(SIG_UNBLOCK, &mask, nullptr);
 
         // Reset signals to default behavior.
         // SIGINT: Interrupt (Ctrl+C) - child should be interruptible
@@ -271,6 +291,14 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         signal(SIGTTIN, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
+
+        // Only now, so that a signal that has come in the meantime does what it does to the program.
+        // Some of them the shell blocked for signalfd. Child processes need to receive job control signals
+        // (e.g., SIGTSTP from Ctrl+Z) and SIGINT (Ctrl+C). The signal mask is preserved across exec().
+        auto mask = heldBack->before();
+        for (auto const each: { SIGCHLD, SIGTSTP, SIGCONT, SIGINT, SIGPIPE })
+            sigdelset(&mask, each);
+        sigprocmask(SIG_SETMASK, &mask, nullptr);
 
         if (config.processGroup.has_value())
             setpgid(0, config.processGroup.value());
