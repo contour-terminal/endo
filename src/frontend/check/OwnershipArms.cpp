@@ -285,7 +285,20 @@ void OwnershipAnalysis::addValues(syntax::Pattern const& pattern,
             addPart(*part, *value, std::to_string(index), found);
         return;
     }
-    // The same holds for `match Some a with` and `match [a; b] with`.
+    // The same holds for the fields of a record that is written there.
+    auto const* const fields = std::get_if<syntax::RecordPattern>(&pattern.node);
+    auto const* const written = std::get_if<syntax::Record>(&subject.node);
+    if (fields != nullptr && written != nullptr)
+    {
+        for (auto const& field: fields->fields)
+        {
+            auto const value = std::ranges::find(written->fields, field.name, &syntax::FieldInit::name);
+            if (value != written->fields.end())
+                addPart(*field.pattern, *value->value, field.name, found);
+        }
+        return;
+    }
+    // It also holds for `match Some a with` and `match [a; b] with`.
     if (auto const* const part = std::get_if<syntax::ConstructorPattern>(&pattern.node);
         part != nullptr && part->argument)
         if (auto const* const callee = calleeOf(_file, subject))

@@ -787,6 +787,12 @@ TEST_CASE("Ownership: code beside a value counts as its user")
           .arms = "20: gives h\n"
                   "24: File.close h\n" },
         // Two values that have nothing to do with each other.
+        { .source = "type Both = { file: result<FileHandle, str>; next: str -> FileHandle }\n"
+                    "let f (p: str) (one: str -> FileHandle): str -> FileHandle =\n    match { file = make "
+                    "p; next = one } with\n"
+                    "    | { file = Ok h; next = n } -> n\n    | { file = _; next = n } -> n\n",
+          .text = "",
+          .arms = "21: File.close h\n" },
         { .source = "let f (p: str) (read: unit -> bool): unit -> bool =\n"
                     "    match (make p, read) with\n"
                     "    | (Ok h, next) -> next\n"
