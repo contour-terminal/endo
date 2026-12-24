@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A computed argument of kill is a process, never a signal; behind -s it is the signal
+# expect: exit 1
+# expect: kill: '-9' is no process
+# expect: sent
+# mode: check
+# only-on: posix
+# skip: until the commands know data words
+
+uses console, process, fs.read, fs.write
+
+let show (result: result<str, Error>) =
+    match result with
+    | Ok _ -> println "sent"
+    | Error e -> println $"exit {e.code}"
+
+// No system has a process with this number.
+let nobody = 999999999
+let signal = "-9"
+show (& kill (signal) (nobody) 2> errors)
+println (head (lines (File.readAll "errors" ?| "")) ?| "")
+
+// A process of this test.
+let pid = (& sh -c 'sleep 20 > /dev/null 2>&1 & echo $!') ?| ""
+let name = "TERM"
+show (& kill -s (name) (trim pid))

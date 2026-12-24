@@ -100,12 +100,35 @@ let options = ["-n"; "5"]
 
 - Without parentheses, a name is only a word: `& echo file` prints `file`.
 - A value is never split at spaces and never read as a pattern.
-- A value that starts with `-` can still be taken for an option by the command that gets it, as in `& rm (file)`.
-  With `--` in front, as in `& rm -- (file)`, most commands take nothing behind it as an option.
+- **A value is never an option of a built-in command.** See [below](#values-and-options).
 - `$NAME`, `${…}`, `$(…)` and backticks are errors whose text shows what to write, for example
   `(env "HOME" ?| "default")`.
 - One argument can become at most 10,000 words by its braces.
 - A command goes on in the next lines if they are indented. There is no `\` at the end of a line.
+
+### Values and Options
+
+To a built-in command, an argument that starts with a value is data: `(file)`, also `("-rf")`, `$"{name}.txt"` and
+`~/x`. It is never an option, never `--`, and never the `-` that stands for the standard input. So `& rm (file)` removes
+the file `-rf` if `file` is `"-rf"`, and nothing else.
+
+- What starts with text of the program can be an option: `-n`, `"-n"`, `$"--color={mode}"`, and the `-` in `{-,a}`.
+- **A list passes options along**, as each element counts as a written word: `& ls ...options` with
+  `let options = ["-l"]`. A list of file names that come from elsewhere goes behind a `--`: `& rm -- ...files`.
+- Behind an option that takes a value, a word is that value: `& head -n (count) (file)`.
+- At the prompt, the words of `$NAME` and `$(…)` are data too. `rm $(ls)` removes files, whatever their names are. To
+  pass options from a command, write `ls ...(split " " $(…))`.
+- `& ls ("-l")` looks for a file `-l`. Where the text is known, `endo check` and the editor warn about that. If the
+  command fails, it says that the word comes from a value.
+- Some built-in commands run the program of the system for an option that only that one knows, as `& grep -P (p) f`. It
+  cannot tell a value from an option, so a value that it would take for something else, such as `-r`, is refused with
+  exit code 2 before anything has run: write `./-r` for a file, and `...(["-r"])` for an option.
+- For `ps` that holds for every value, and for `date` for every one that would set the clock.
+- A function with `...args` gets a plain list. `ll (name)` with `let ll ...args = & ls -l ...args` can pass an option.
+
+**A program from outside gets each value as it is.** With `& git log (file)`, a `file` such as `--output=/etc/x` is an
+option to `git`, and that is a risk if the value comes from elsewhere. Write `--` in front of it if the program knows
+that: `& git log -- (file)`.
 
 ### Comments
 
