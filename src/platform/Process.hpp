@@ -160,6 +160,23 @@ class ProcessManager
     [[nodiscard]] virtual std::expected<void, core::platform::PlatformError> sendSignal(
         core::platform::ProcessId pid, int signal) = 0;
 
+    /// Sends a signal to all processes of a group.
+    ///
+    /// For the leaders 0 and 1, kill() would reach the group of endo itself or every process of the user. No
+    /// job has such a leader, so nobody gets the signal then.
+    /// @param leader The process whose number is that of the group.
+    /// @param signal Signal number to send
+    /// @return Success or an error, which is SignalFailed for such a leader.
+    [[nodiscard]] std::expected<void, core::platform::PlatformError> signalGroup(
+        core::platform::ProcessId leader, int signal)
+    {
+        // Windows has unsigned numbers of processes.
+        auto const number = static_cast<std::int64_t>(leader);
+        if (number <= 1)
+            return std::unexpected(core::platform::PlatformError::SignalFailed);
+        return sendSignal(static_cast<core::platform::ProcessId>(-number), signal);
+    }
+
     /// With which Ctrl-C a user ends a program by force that gets them from endo and not from the terminal.
     ///
     /// On POSIX with none: SIGINT always arrives, and what comes of it is up to the program. On Windows with
