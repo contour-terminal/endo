@@ -118,9 +118,9 @@ the repository declares a type that does (searched for `ref<`; there is one such
   and plain counting on it. The optimisations are therefore not optional, and those numbers are not ours.
 - Freeing a long list takes time in proportion to its length, at the point where its last user is done. "Known point"
   does not mean "short". It has to work without recursion, or a list of a million elements overflows the stack.
-- Space: on Isoline, an element of a `list<i64>` takes 40 bytes today (a cell of 24, a box of 16; computed from the layouts). With
-  4-byte pointers and typed cells it would be 24. A copying collector also needs room for a second copy, and
-  counting does not.
+- Space: on Isoline, an element of a `list<i64>` takes 40 bytes today (a cell of 24, a box of 16; computed from the
+  layouts). With 4-byte pointers and typed cells it would be 24. A copying collector also needs room for a second
+  copy, and counting does not.
 - A value lives as long as it is reachable, not as long as it is useful. A forgotten entry in a list is still a leak.
 
 ## Level 2: values with one owner
@@ -456,8 +456,8 @@ promises this, not the operator: every function of the library that gives an `f6
 
 ## Raw memory
 
-Endo needs it for device registers, C functions, and its own `Buffer`, but not before there is native code: inside of
-WebAssembly there is no address to reach. Then, in modules only:
+Endo needs it for device registers and C functions, but not before there is native code: inside of WebAssembly there
+is no address to reach. Then, in modules only:
 
 <!-- endo-no-check -->
 ```endo
@@ -508,7 +508,7 @@ with the conversion of the files at the switch or right after it, so that nothin
 | E1 | `gc` on types that can form a circle, although all is still collected; the effect `gc` | nobody in the repository |
 | E2 | Holding counts as using | functions that hold a `ref` and do not say `state` |
 | E3 | `f64` without not-a-number, `ieee64` | two tests, `list_sort_nan` and `max_min_abs` |
-| E4 | An open file has one owner: `(h, h)`, `[h; h]` and a lambda that outlives the file's name are errors. Task 3 of 1.2 accepts `Some (h, h)` | probably nobody; not counted |
+| E4 | An open file has one owner: `(h, h)`, `[h; h]` and a lambda that outlives the file's name are errors. Task 3 of 1.2 accepts `Some (h, h)` | nobody: six files in the tests and examples open a file, and none does this |
 | E5 | Reserved words, each only in its position where possible: `own`, `gc`, `change`, `crosses`, `unsafe`, `extern`, `ieee32`, `ieee64` | nobody: no name in the strict tests, the examples and the library |
 | E6 | `process` implies neither `state` nor `gc`, `threads`, `shared` | functions with `process` that also use a `ref` or property and rely on the one word |
 | E7 | No operation tells whether two values are the same object, or when one is freed | true today; stays so |
@@ -530,13 +530,13 @@ arms stays as it is.
 | | Part | Needs | Can be left out at first |
 |---|---|---|---|
 | A | The early rules, the page on trust | 1.2 | |
-| B | `own`, `change`, `closed by`, `Buffer` | A. **No change of memory:** it works on today's collected objects | `own 'a` in user functions, paths with `[i]` |
+| B | `own`, `change`, `closed by`, `Buffer` | A, and the engine's part for `change` parameters and `Buffer`. **No change of memory:** it works on today's collected objects | `own 'a` in user functions, paths with `[i]` |
 | C | Level 1 and 2 in linear memory, the collector for `gc` | A, and a trial | reuse in place beyond the simple cases |
 | D | Threads, locks, atomics | B, C, limits on effects | `Thread.scope`, channels, computed levels |
 | E | Proofs for floats, indices of buffers, levels, `old` | 1.3 and the verifier | |
 | F | `unsafe`, `extern` | Isoline makes native code | |
 
-B is useful alone, and independent of the engine. C is the risk. If its trial fails, B stays, and D has to be thought
+B is useful alone. C is the risk. If its trial fails, B stays, and D has to be thought
 over: without shared values, threads could only copy.
 
 ## What this does not give
@@ -544,8 +544,7 @@ over: without shared values, threads could only copy.
 - No proof that programs are free of races in a wider sense: two correct locked steps with a gap in between are still
   a mistake in logic. No fairness, and no promise about time.
 - No protection from running out of memory or stack; no graph structures without `gc`, indices or names; no returned
-  places; no owned value
-  in a stored function.
+  places; no owned value in a stored function.
 - No survival of a failed check in one handler of a server. Proving the checks away is the answer.
 - The checker itself is trusted. Its rules are argued here, not proven, and each refused example becomes a test.
 
