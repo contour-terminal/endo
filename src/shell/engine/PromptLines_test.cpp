@@ -407,7 +407,8 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
         { { "ls |> cat {}" }, Here::Refuses },
         { { "if true then cat {}" }, Here::Refuses },
         { { "let x = {}" }, Here::Refuses },
-        { { "nosuch( {}" }, Here::Refuses },
+        // A mistake in front of the operator.
+        { { "echo ) {}" }, Here::Refuses },
         { { "let f () = cat {}" }, Here::Refuses },
         { { "let f () =", "    cat {}" }, Here::Refuses },
         { { "# see cat {}" }, Here::Nothing },
