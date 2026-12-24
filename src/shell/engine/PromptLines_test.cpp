@@ -206,7 +206,7 @@ class KeptMessages final: public PromptMessages
   public:
     void show(Diagnostic const& diagnostic, std::string_view source) override
     {
-        all.push_back(std::format("{} HINT {} in '{}'", diagnostic.message, diagnostic.hint, source));
+        all.push_back(std::format("{} in '{}'", diagnostic.message, source));
     }
 
     void show(std::string_view text) override { all.emplace_back(text); }
