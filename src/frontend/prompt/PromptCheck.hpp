@@ -62,4 +62,9 @@ struct CheckedPart
                                     Catalogue const& catalogue,
                                     ModuleExports const& imported);
 
+/// @param names A part or session file, resolved.
+/// @param imported The modules that it imports.
+/// @return What it brings into scope.
+[[nodiscard]] BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported);
+
 } // namespace endo::frontend

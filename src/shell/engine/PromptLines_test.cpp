@@ -6,6 +6,7 @@
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 #include <core/platform/WorkingDirectory.hpp>
+#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -275,6 +276,19 @@ struct RealPrompt
             },
             feed,
             around.host);
+    }
+
+    /// Runs a session file.
+    /// @return The same as run().
+    std::string runFile(std::string source,
+                        endo::frontend::SessionFile kind = endo::frontend::SessionFile::Init,
+                        Layer layer = Layer::Prompt)
+    {
+        auto const result = lines.runFile(std::move(source), "/home/init.endo", kind, layer);
+        auto text = std::format("{} ", result.exitCode) + around.output.take();
+        for (auto const& message: messages.take())
+            text += message + "; ";
+        return text;
     }
 };
 
@@ -702,4 +716,80 @@ TEST_CASE("PromptLines.functions_with_words")
     // One that fails ends what depends on it.
     CHECK(prompt.run("let no ...args = & false ...args").starts_with("0 "));
     CHECK(prompt.run("no .a && ll b || ll .c").contains("new .c\n"));
+}
+
+TEST_CASE("PromptLines.init_file")
+{
+    auto prompt = RealPrompt {};
+    CHECK(prompt.runFile("uses process, state, env, console\n"
+                         "let private word = \"hello\"\n"
+                         "let ll ...args = & echo ll ...args\n"
+                         "let greet name = $\"{word} {name}\"\n"
+                         "let export INIT_WORD = \"set\"\n"
+                         "let mut count = 1\n"
+                         "& echo running\n")
+          == "0 running\n");
+    CHECK(prompt.run("ll .git -a") == "0 ll .git -a\n");
+    CHECK(prompt.run("println (greet \"you\")") == "0 hello you\n");
+    CHECK(prompt.run("echo $INIT_WORD") == "0 set\n");
+    CHECK(prompt.run("count <- count + 1; println count") == "0 2\n");
+    // A private name is none at the prompt, so this is a program.
+    CHECK(prompt.run("word").starts_with("127 "));
+}
+
+TEST_CASE("PromptLines.init_file_with_mistakes")
+{
+    auto const folder = core::testing::ScopedTempDir { "endo_init" };
+    auto const trace = (folder / "trace").generic_string();
+    auto const leaveTrace = std::format("& echo mark > \"{}\"\n", trace);
+    // Each stands in front of a line that must not run.
+    for (auto const* const open: { "& cat <<EOF\n",
+                                   "cat <<EOF\n",
+                                   "let text = nowhere <<'EOF'\n",
+                                   "& cat <<-EOF | nowhere (\n",
+                                   "if true; then\n",
+                                   "for x in a b; do\n",
+                                   "let list = [\n",
+                                   "nowhere (1,\n" })
+    {
+        CAPTURE(open);
+        auto prompt = RealPrompt {};
+        auto const shown = prompt.runFile(
+            std::format("& echo before\n{}{}EOF\nfi\ndone\nlet after = 1\n& echo after\n", open, leaveTrace));
+        CAPTURE(shown);
+        CHECK(shown.starts_with("0 before\n"));
+        CHECK_FALSE(std::filesystem::exists(trace));
+    }
+    // The line does leave a trace if it runs.
+    auto prompt = RealPrompt {};
+    auto const shown = prompt.runFile("let a: i64 = \"x\"\nlet b = a\n" + leaveTrace + "& echo after\n");
+    CAPTURE(shown);
+    CHECK(shown.starts_with("0 after\n"));
+    CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
+    CHECK(std::filesystem::exists(trace));
+    CHECK(prompt.run("a").contains("its definition had a mistake"));
+}
+
+TEST_CASE("PromptLines.names_of_session_files")
+{
+    using endo::frontend::SessionFile;
+    auto prompt = RealPrompt {};
+    CHECK(prompt.runFile("module M =\n"
+                         "    let next (x: i64): i64 = x + 1\n"
+                         "open M\n"
+                         "let mut n = 0\n"
+                         "let p with get () = n and set (v: i64) = n <- v\n"
+                         "let p with get () = n * 10 and set (v: i64) = n <- v + 1\n")
+          == "0 ");
+    CHECK(prompt.run("println (next 1 + M.next 2)") == "0 5\n");
+    CHECK(prompt.run("p <- 5; println p") == "0 60\n");
+
+    // A config belongs to its layer, and one that fails brings nothing.
+    auto const layer = prompt.frontEnd.openLayer();
+    CHECK(prompt.runFile("let hello ...a = & echo config ...a\n", SessionFile::DirectoryConfig, layer)
+          == "0 ");
+    CHECK(prompt.run("hello .a") == "0 config .a\n");
+    CHECK(prompt.runFile("let next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
+              .starts_with("127 "));
+    CHECK(prompt.run("println (next 1)") == "0 2\n");
 }

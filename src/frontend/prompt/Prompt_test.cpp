@@ -56,16 +56,6 @@ TEST_CASE("Prompt: an input without content", "[frontend][prompt][interface]")
     }
 }
 
-TEST_CASE("Prompt: a file cannot be read yet", "[frontend][prompt][interface]")
-{
-    auto test = TestFrontEnd {};
-    auto const file = test.frontEnd.readFile("x", "/a.endo", SessionFile::Init, Layer::Prompt);
-    CHECK(file.status() == InputStatus::Faulty);
-    REQUIRE(file.diagnostics().size() == 1);
-    CHECK(file.diagnostics().front().message == "not supported yet");
-    CHECK(file.diagnostics().front().file == "/a.endo");
-}
-
 TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
 {
     auto const test = TestFrontEnd {};

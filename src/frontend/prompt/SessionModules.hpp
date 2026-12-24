@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -64,6 +65,9 @@ class SessionModules
         std::string source;                               ///< Its text.
         std::shared_ptr<ModuleInterface const> interface; ///< What it offers. Never null.
         std::vector<Need> needs;                          ///< The modules that it imports.
+        /// Whether it was found in one of the module folders, or below it. What counts is where its name was
+        /// found, not where a link there leads.
+        bool isFromModuleFolder = false;
         bool canChangeNames = false; ///< Whether it has a function that can change the names in scope.
     };
 
@@ -78,7 +82,9 @@ class SessionModules
     struct Loaded
     {
         ModuleExports imported; ///< The modules, by the names in the import lines. Also those with errors.
-        std::vector<NeededFile> files;       ///< All modules that it needs, directly or not.
+        /// The modules that it needs, directly or not, sorted by path, with the texts that are used. Without
+        /// those that were found in the module folders.
+        std::vector<NeededFile> files;
         std::vector<Diagnostic> diagnostics; ///< What is wrong in the import lines and in the modules.
         std::vector<Diagnostic> notices;     ///< Where a module was found; that a file is different now.
         /// The modules that giveOut() has to give out, dependencies first; none after an error.
@@ -94,9 +100,15 @@ class SessionModules
     /// @param file The file.
     /// @param place For Typed the working directory; for File the path of the file.
     /// @param origin What the file is.
+    /// @param texts If given, the only modules outside of the module folders: their files are not read, and
+    ///              others count as missing.
     [[nodiscard]] Loaded load(syntax::File const& file,
                               std::filesystem::path const& place,
-                              ImportOrigin origin);
+                              ImportOrigin origin,
+                              std::optional<std::span<NeededFile const>> texts = std::nullopt);
+
+    /// @return The one path by which a file is told apart from others.
+    [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const;
 
     /// Gives out the trees that a part needs and that were not given out before, dependencies first. From now
     /// on, these modules are kept as they are.
@@ -130,6 +142,7 @@ class SessionModules
     [[nodiscard]] bool isAsBefore(Module const& former) const;
     [[nodiscard]] bool dropOtherImports(ImportGraph const& graph);
     void noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded);
+    void addFilesOf(Module const& module, std::map<std::filesystem::path, std::string>& texts) const;
 
     Catalogue const* _catalogue;
     core::platform::FileSystem const* _files;
