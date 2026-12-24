@@ -40,7 +40,8 @@ enum class EffectPlace : uint8_t
 enum class ImportedModules : uint8_t
 {
     Right,
-    Faulty, ///< What they declare can be wrong, so nothing is said about effects that seem to be unused.
+    Faulty,     ///< What they declare can be wrong, so nothing is said about effects that seem to be unused.
+    Unreadable, ///< One is no text at all, so nothing is known about what it offers, nor about who uses it.
 };
 
 /// Reports what a file and its functions do without saying so.
