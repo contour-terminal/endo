@@ -330,6 +330,21 @@ TEST_CASE("Session files: what stands in an init.endo of the former language", "
              Row { .source = "source ./a.endo",
                    .message = "commands in files start with '&'",
                    .hint = "write & in front" },
+             Row { .source = "Prompt.indicator <- \"$ \"",
+                   .message = "expected unit -> str",
+                   .hint = R"(write fun () -> "\$ ")" },
+             Row { .source = "Prompt.indicator <- \"$\"",
+                   .message = "expected unit -> str",
+                   .hint = R"(write fun () -> "\$ ")" },
+             Row { .source = "Prompt.layout <- SingleLine",
+                   .message = "unknown name",
+                   .hint = "write Prompt.Layout.SingleLine" },
+             Row { .source = "for x in *.txt do & echo (x)",
+                   .message = "a pattern is no list",
+                   .hint = "write (& ls -d *.txt | (lines))?" },
+             Row { .source = "for x in (& ls) do & echo (x)",
+                   .message = "expected list",
+                   .hint = "write (& cmd | (lines))?" },
              Row { .source = "make install",
                    .message = "unknown name 'make'",
                    .hint = "to run a program, write & in front of it" },
@@ -626,6 +641,10 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
           == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
+    // The hint repeats what a stranger has written, which steers no terminal and adds no line of its own.
+    CHECK(errorOf("export A='\x1b[2J'\n")
+          == "/work/.local-env.endo:1:1: 'export' is not available in files\n"
+             "fix: write let export A = '\uFFFD[2J'");
 
     // What it opens can hide a command, too.
     test.files.addFile(TestConfig::Config, "import Tools\nopen Tools\nlet z = limit\n");

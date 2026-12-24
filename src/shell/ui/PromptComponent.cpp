@@ -1093,6 +1093,12 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
     if (std::holds_alternative<core::tui::MouseEvent>(event))
         return Action::None;
 
+    // The Enter of the keypad, which a terminal with the Kitty keyboard protocol tells from the other one.
+    if (auto const* const key = std::get_if<core::tui::KeyEvent>(&event);
+        key != nullptr && key->key == core::tui::KeyCode::KpEnter)
+        return processInput(
+            core::tui::KeyEvent { .key = core::tui::KeyCode::Enter, .modifiers = key->modifiers });
+
     // Ctrl+C first closes what is open, as Escape does, and then gives up the line.
     if (givesUp(event))
     {

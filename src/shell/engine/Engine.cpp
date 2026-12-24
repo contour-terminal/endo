@@ -24,6 +24,7 @@
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Scheme.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
@@ -51,9 +52,12 @@ namespace
     std::string explainFunction(std::string_view name)
     {
         auto const* const function = frontend::Catalogue::builtIn().findFunction(name);
-        return function == nullptr || function->arity == 0
-                   ? std::string {}
-                   : std::format(", but it is a function: write | ({})", name);
+        if (function == nullptr || function->arity == 0)
+            return {};
+        // `time sleep 1`: it takes what it runs, and nothing from a pipe.
+        if (frontend::toString(function->type).starts_with("(unit -> "))
+            return std::format(", but there is a function of this name: write ({} (fun () -> …))", name);
+        return std::format(", but it is a function: write | ({})", name);
     }
 
     /// The outcome of what could not run, or not go on.
