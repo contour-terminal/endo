@@ -138,9 +138,18 @@ TEST_CASE("Rename: a use that is not known", "[ide][rename]")
           == "refused: /p/t.endo:3: it is not known whether this `a` is the same");
     // A mistake elsewhere is in nobody's way.
     CHECK(renamed("let ^a = 1\nlet b = a\nlet = 2", "c") == "let c = 1\nlet b = c\nlet = 2");
-    // Fields in conditions are not looked at.
-    CHECK_THAT(renamed("type P = { ^x: i64 }\nlet f (p: P) : i64\n    requires p.x > 0\n    = p.x", "n"),
-               ContainsSubstring("it is not known"));
+}
+
+TEST_CASE("Rename: in conditions", "[ide][rename]")
+{
+    CHECK(renamed("type P = { ^x: i64 }\nlet f (p: P) : i64\n    requires p.x > 0\n    = p.x", "n")
+          == "type P = { n: i64 }\nlet f (p: P) : i64\n    requires p.n > 0\n    = p.n");
+    CHECK(renamed("type P = { ^x: i64 } where self.x > 0\nlet p = { x = 1 }", "n")
+          == "type P = { n: i64 } where self.n > 0\nlet p = { n = 1 }");
+    // `self` is no name of the parameter.
+    CHECK(renamed("let f (^a: i64 where self > 0) : i64 = a", "b")
+          == "let f (b: i64 where self > 0) : i64 = b");
+    CHECK(renamed("let f (^a: i64 where a > 0) : i64 = a", "b") == "let f (b: i64 where b > 0) : i64 = b");
 }
 
 TEST_CASE("Rename: other files", "[ide][rename]")
