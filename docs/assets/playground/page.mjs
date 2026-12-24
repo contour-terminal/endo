@@ -16,8 +16,15 @@ const Examples = ['hello', 'functions', 'matching', 'recursion', 'pipelines', 'r
 
 const SeverityNames = ['error', 'warning', 'note'];
 
+const Loading = 'Loading …';
+
 /// How the part of an address begins that holds a program. It stays in the browser: no server gets to see it.
 const SharedPrefix = '#program=';
+
+/// How many letters of an address are unpacked, and how many bytes a program from there can have. A few letters can stand
+/// for a huge text, which would freeze the page of whoever opens the address.
+const MostLetters = 100_000;
+const MostBytes = 256 * 1024;
 
 /// Sends bytes through a stream that packs or unpacks them.
 const through = (bytes, stream) => new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer();
@@ -29,11 +36,25 @@ async function pack(text) {
     return btoa(letters).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 
-/// The reverse of pack(). Throws if the part is damaged.
+/// The reverse of pack(). Throws if the part is damaged or stands for too much.
 async function unpack(part) {
+    if (part.length > MostLetters) throw new RangeError('the program is too long');
     const letters = atob(part.replaceAll('-', '+').replaceAll('_', '/'));
     const bytes = Uint8Array.from(letters, (letter) => letter.charCodeAt(0));
-    return new TextDecoder().decode(await through(bytes, new DecompressionStream('deflate-raw')));
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let size = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        size += value.length;
+        if (size > MostBytes) {
+            await reader.cancel();
+            throw new RangeError('the program is too long');
+        }
+        text += decoder.decode(value, { stream: true });
+    }
 }
 
 const element = (name, properties = {}, children = []) => {
@@ -83,6 +104,7 @@ class Page {
         this.#share.addEventListener('click', () => this.#makeAddress());
         this.#source.addEventListener('keydown', (event) => this.#key(event));
         this.#showFirst();
+        this.#status.textContent = Loading;
         this.#load();
     }
 
@@ -96,14 +118,21 @@ class Page {
         if (!location.hash.startsWith(SharedPrefix)) return this.#show(Examples[0]);
         try {
             this.#source.value = await unpack(location.hash.slice(SharedPrefix.length));
-        } catch {
-            this.#print('The program in this address is damaged.\n', 'playground-error');
+        } catch (error) {
+            const reason = error instanceof RangeError ? 'too long' : 'damaged';
+            this.#print(`The program in this address is ${reason}.\n`, 'playground-error');
         }
     }
 
     async #makeAddress() {
+        const source = this.#source.value;
+        const part = await pack(source);
+        if (part.length > MostLetters || new TextEncoder().encode(source).length > MostBytes) {
+            this.#status.textContent = 'The program is too long for an address';
+            return;
+        }
         const address = new URL(location.href);
-        address.hash = SharedPrefix + await pack(this.#source.value);
+        address.hash = SharedPrefix + part;
         history.replaceState(history.state, '', address);
         try {
             await navigator.clipboard.writeText(address.href);
@@ -120,20 +149,28 @@ class Page {
         this.#source.value = (await response.text()).replace(/^(#.*\n)+/, '');
     }
 
+    /// Starts a worker in place of the one before.
     #load() {
+        this.#worker?.terminate();
         this.#isReady = false;
-        this.#status.textContent = 'Loading …';
-        this.#worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
-        this.#worker.onmessage = ({ data }) => this.#receive(data);
-        this.#worker.onerror = () => this.#receive({ type: 'broken', message: 'it cannot be loaded' });
+        const worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
+        this.#worker = worker;
+        // What an earlier worker had sent can still arrive.
+        const receive = (message) => {
+            if (this.#worker === worker) this.#receive(message);
+        };
+        worker.onmessage = ({ data }) => receive(data);
+        worker.onerror = () => receive({ type: 'broken', message: 'it cannot be loaded' });
     }
 
     #start() {
         this.#output.replaceChildren();
         this.#isRunning = true;
         this.#run.textContent = 'Stop';
+        if (this.#worker === null) this.#load();
         this.#isWaiting = !this.#isReady;
         if (this.#isReady) this.#send();
+        else this.#status.textContent = Loading;
     }
 
     #send() {
@@ -142,9 +179,8 @@ class Page {
     }
 
     #stop() {
-        this.#worker.terminate();
-        this.#finish('Stopped');
         this.#load();
+        this.#finish('Stopped');
     }
 
     #finish(status) {
@@ -158,22 +194,27 @@ class Page {
         switch (message.type) {
             case 'ready':
                 this.#isReady = true;
-                this.#status.textContent = '';
+                if (this.#status.textContent === Loading) this.#status.textContent = '';
                 if (this.#isWaiting) this.#send();
                 this.#isWaiting = false;
                 break;
             case 'compiled':
-                for (const each of message.diagnostics) this.#diagnose(each);
+                this.#diagnoseAll(message.diagnostics);
                 break;
             case 'output':
                 for (const { stream, text } of message.parts)
                     this.#print(text, stream === 0 ? '' : 'playground-error');
                 break;
             case 'done':
+                // What a stopped program leaves in the memory of the compiler is not known.
+                if (message.stopped) this.#load();
                 this.#finish(message.code === 0 ? '' : `Exit code ${message.code}`);
                 break;
             case 'broken':
                 this.#print(`The playground has failed: ${message.message}\n`, 'playground-error');
+                // The next run tries it again with a new one.
+                this.#worker.terminate();
+                this.#worker = null;
                 this.#finish('');
                 break;
         }
@@ -181,6 +222,13 @@ class Page {
 
     #print(text, className) {
         this.#output.append(element('span', { className, textContent: text }));
+    }
+
+    #diagnoseAll(diagnostics) {
+        const shown = diagnostics.filter(({ text }) => text !== '');
+        for (const each of shown) this.#diagnose(each);
+        const rest = diagnostics.length - shown.length;
+        if (rest > 0) this.#print(`(${rest} more are not shown)\n`, 'playground-note');
     }
 
     /// Shows a mistake as the terminal does, with its line. A click selects it in the source.

@@ -10,6 +10,8 @@ const decoder = new TextDecoder();
 const Done = 0;
 const OutOfMemory = 1;
 
+const NoMemoryToCompile = 'there is not enough memory to compile the program';
+
 /// Values of the running program for the compiler module, which knows them only by numbers.
 class Values {
     #opener;
@@ -107,6 +109,7 @@ export class Playground {
     #forms;
     #functions; ///< The host functions, by name.
     #write = () => {};
+    #poll = () => {};
     #file = ''; ///< The name of the program, for messages.
     #reason = ''; ///< Why a host function has stopped the program.
 
@@ -135,23 +138,30 @@ export class Playground {
     compile(source, file = 'playground.endo') {
         this.#file = file;
         const compiler = this.#compiler;
-        const texts = [source, file].map((text) => compiler.stringToNewUTF8(text));
+        // With its length, as a text can hold U+0000.
+        const bytes = encoder.encode(source);
+        const places = [compiler._malloc(bytes.length + 1), compiler.stringToNewUTF8(file)];
         try {
-            const result = JSON.parse(compiler.UTF8ToString(compiler._endo_compile(...texts)));
+            if (places.includes(0)) throw new Error(NoMemoryToCompile);
+            compiler.HEAPU8.set(bytes, places[0]);
+            const answer = compiler._endo_compile(places[0], bytes.length, places[1]);
+            if (answer === 0) throw new Error(NoMemoryToCompile);
+            const result = JSON.parse(compiler.UTF8ToString(answer));
             for (const module of result.modules) module.bytes = this.#bytesAt(module.bytes).slice();
             return result;
         } finally {
-            texts.forEach((text) => compiler._free(text));
+            places.forEach((place) => compiler._free(place));
         }
     }
 
     /// Runs the program that compile() has compiled last.
     /// @param modules Its modules.
     /// @param write Gets what it prints: the number of the stream, 0 for the output and 1 for errors, and a text.
-    /// @return `{ code, message, unavailable }`: the exit code; what `endo` would say last, without a line end; and the
+    /// @param poll Called again and again while the program runs, also if it prints nothing.
+    /// @return `{ code, message, stopped, unavailable }`: the exit code; what `endo` would say last, without a line end; and the
     ///         names of what the program uses and the playground does not have, `&` for commands. If there are any, it
-    ///         did not run.
-    async run(modules, write) {
+    ///         did not run. `stopped` tells that it was ended on the spot, so that the exit code says nothing.
+    async run(modules, write, poll = () => {}) {
         const compiled = await Promise.all(modules.map(({ bytes }) => WebAssembly.compile(bytes)));
         const unavailable = compiled
             .flatMap((module) => WebAssembly.Module.imports(module))
@@ -159,9 +169,10 @@ export class Playground {
                 (module === 'host' && !(name in this.#functions)) || (module === 'runtime' && name === 'run_command'))
             .map(({ name }) => name === 'run_command' ? '&' : name);
         if (unavailable.length > 0)
-            return { code: 1, message: '', unavailable: [...new Set(unavailable)] };
+            return { code: 1, message: '', stopped: false, unavailable: [...new Set(unavailable)] };
 
         this.#write = write;
+        this.#poll = poll;
         this.#reason = '';
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
@@ -176,7 +187,7 @@ export class Playground {
                 if (name !== '') instances[name] = instance.exports;
             }
         } catch (error) {
-            return { code: 1, message: `${this.#file}: ${this.#describe(error)}`, unavailable: [] };
+            return { code: 1, message: `${this.#file}: ${this.#describe(error)}`, stopped: true, unavailable: [] };
         }
         const words = runtime.take_last_words();
         if (words !== null) write(1, this.#values.textOf(words));
@@ -229,13 +240,20 @@ export class Playground {
         return result;
     }
 
+    /// @return Where the compiler module has room for so many bytes.
+    #space(size) {
+        const at = this.#compiler._endo_space(size);
+        if (at === 0) this.#stop('out of memory');
+        return at;
+    }
+
     /// Writes bigints where the compiler module can read them.
     /// @param numbers For each, whether it is negative, and its digits.
     /// @return The arguments for its functions.
     #passNumbers(...numbers) {
         const compiler = this.#compiler;
         const digits = numbers.map(([, number]) => this.#values.digitsOf(number).slice());
-        let at = compiler._endo_space(digits.reduce((sum, { length }) => sum + length, 0));
+        let at = this.#space(digits.reduce((sum, { length }) => sum + length, 0));
         return numbers.flatMap(([negative], index) => {
             const start = at;
             compiler.HEAPU8.set(digits[index], start);
@@ -258,7 +276,10 @@ export class Playground {
 
         const functions = {
             // Nobody asks the program to stop: the page ends the worker that it runs in.
-            poll: () => 0,
+            poll: () => {
+                this.#poll();
+                return 0;
+            },
             write: (stream, text) => this.#write(stream, values.textOf(text)),
             report_failure: (module, mark) =>
                 this.#write(1, compiler.UTF8ToString(compiler._endo_cleanup_failure(module, mark))),
@@ -289,7 +310,7 @@ export class Playground {
             functions[name] = (...given) => values.during(() => {
                 const cells = given.map((value, position) =>
                     ['bool', 'integer'].includes(parameters[position]) ? BigInt(value) : values.hold(value));
-                const at = compiler._endo_space(8 * cells.length);
+                const at = this.#space(8 * cells.length);
                 new BigInt64Array(compiler.HEAPU8.buffer, at, cells.length).set(cells);
                 const returned = this.#finish(name, compiler._endo_call(index, at));
                 switch (result) {

@@ -43,8 +43,12 @@ namespace
 
         static void forEach(Cell list, std::function<void(Cell const&)> const& function)
         {
-            for (auto cell = list; cell != 0; cell = field(cell, 1))
+            auto cell = list;
+            while (cell != 0)
+            {
                 function(field(cell, 0));
+                cell = field(cell, 1);
+            }
         }
     };
 

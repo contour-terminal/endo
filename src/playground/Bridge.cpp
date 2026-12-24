@@ -61,10 +61,15 @@ struct Result
     int64_t size = 0;   ///< How many.
 };
 
+/// For how many mistakes endo_compile() writes what a terminal shows. Each of them looks for its line from
+/// the start of the source, and nobody reads more.
+constexpr auto MostTexts = std::size_t { 100 };
+
 /// What stays until the next call, since JavaScript reads it. The modules stay until the next program.
 struct State
 {
     playground::Compilation compilation;
+    std::string file; ///< The name of the program.
     std::vector<int64_t> space;
     std::string text;
     Bigint number;
@@ -154,37 +159,6 @@ runtime::bigint::Continuation goOn()
     return runtime::bigint::Continuation::GoOn;
 }
 
-/// An operation on two bigints.
-struct Operation
-{
-    std::string_view name; ///< The name of its host function.
-    /// Computes it.
-    std::expected<Bigint, runtime::bigint::Error> (*compute)(BigintView left, BigintView right);
-};
-
-constexpr auto Operations = std::to_array<Operation>({
-    { .name = "bigint_add",
-      .compute = [](BigintView left, BigintView right) -> std::expected<Bigint, runtime::bigint::Error> {
-          return runtime::bigint::add(left, right);
-      } },
-    { .name = "bigint_subtract",
-      .compute = [](BigintView left, BigintView right) -> std::expected<Bigint, runtime::bigint::Error> {
-          return runtime::bigint::subtract(left, right);
-      } },
-    { .name = "bigint_multiply",
-      .compute = [](BigintView left,
-                    BigintView right) { return runtime::bigint::multiply(left, right, goOn); } },
-    { .name = "bigint_divide",
-      .compute = [](BigintView left,
-                    BigintView right) { return runtime::bigint::divide(left, right, goOn); } },
-    { .name = "bigint_remainder",
-      .compute = [](BigintView left,
-                    BigintView right) { return runtime::bigint::remainder(left, right, goOn); } },
-    { .name = "bigint_power",
-      .compute = [](BigintView left,
-                    BigintView right) { return runtime::bigint::power(left, right, goOn); } },
-});
-
 BigintView viewOf(int32_t negative, uint32_t const* digits, uint32_t count)
 {
     return BigintView { std::span { digits, count },
@@ -203,7 +177,7 @@ std::string placeOf(codegen::CompiledModule const& module, typedtree::Mark const
 std::string describeFailure(int32_t module, int32_t mark, std::string_view what)
 {
     if (auto const check = runtime::describeRuntimeCheck(module, mark))
-        return std::format("{}: {}", what, *check);
+        return std::format("{}: {}: {}", state().file, what, *check);
     auto const& modules = state().compilation.modules;
     if (!std::cmp_less(module, modules.size()) || module < 0)
         return std::string { what };
@@ -255,7 +229,7 @@ extern "C"
         for (auto const& native: playground::natives())
             natives.push_back(describe(native));
         auto operations = Json::array();
-        for (auto const& operation: Operations)
+        for (auto const& operation: runtime::bigint::Operations)
             operations.push_back(operation.name);
         return answer(Json { { "runtime", describe(runtime::runtimeModule()) },
                              { "forms", std::move(forms) },
@@ -265,35 +239,48 @@ extern "C"
 
     /// Compiles a program.
     /// @param source Its text.
+    /// @param size How many bytes that has.
     /// @param file Its name, for messages.
     /// @return `{ modules: [{ name, bytes: { at, size } }], diagnostics: [{ severity, message, text, hint,
-    /// file, range }] }`. `text` is what a terminal shows, with the line. Without modules, the program has a
-    /// mistake.
-    EMSCRIPTEN_KEEPALIVE char const* endo_compile(char const* source, char const* file)
+    /// file, range }] }`,
+    ///         or null if memory runs out. `text` is what a terminal shows, with the line; only the first
+    ///         MostTexts have one. Without modules, the program has a mistake.
+    EMSCRIPTEN_KEEPALIVE char const* endo_compile(char const* source, uint32_t size, char const* file)
     {
-        auto& compilation = state().compilation;
-        compilation = playground::compile(source, file);
-        auto modules = Json::array();
-        for (auto const& module: compilation.modules)
-            modules.push_back({ { "name", module.name }, { "bytes", describe(std::span { module.bytes }) } });
-        auto diagnostics = Json::array();
-        for (auto const& each: compilation.diagnostics)
-            diagnostics.push_back({ { "severity", std::to_underlying(each.severity) },
-                                    { "message", each.message },
-                                    { "text", frontend::formatDiagnostic(each, source) },
-                                    { "hint", each.hint },
-                                    { "file", each.file },
-                                    { "range", describe(each.range) } });
-        return answer(Json { { "modules", std::move(modules) }, { "diagnostics", std::move(diagnostics) } });
+        char const* result = nullptr;
+        auto const status = guarded([&] {
+            auto const text = std::string { source, size };
+            auto& kept = state();
+            kept.file = file;
+            kept.compilation = playground::compile(text, kept.file);
+            auto modules = Json::array();
+            for (auto const& module: kept.compilation.modules)
+                modules.push_back(
+                    { { "name", module.name }, { "bytes", describe(std::span { module.bytes }) } });
+            auto diagnostics = Json::array();
+            for (auto const& each: kept.compilation.diagnostics)
+                diagnostics.push_back(
+                    { { "severity", std::to_underlying(each.severity) },
+                      { "message", each.message },
+                      { "text",
+                        diagnostics.size() < MostTexts ? frontend::formatDiagnostic(each, text)
+                                                       : std::string {} },
+                      { "hint", each.hint },
+                      { "file", each.file },
+                      { "range", describe(each.range) } });
+            result =
+                answer(Json { { "modules", std::move(modules) }, { "diagnostics", std::move(diagnostics) } });
+        });
+        return status == Status::Done ? result : nullptr;
     }
 
     /// Says how a program ended.
     /// @param kind What `enter` of the runtime module returned, with the two numbers.
-    /// @return `{ code, message }`, with an empty message if there is nothing to say.
+    /// @return `{ code, message, stopped }`, as run() of run.mjs gives them.
     EMSCRIPTEN_KEEPALIVE char const* endo_ending(int32_t kind, int32_t first, int32_t second)
     {
-        auto const ended = [](int32_t code, std::string const& message) {
-            return answer(Json { { "code", code }, { "message", message } });
+        auto const ended = [](int32_t code, std::string const& message, bool isStopped = false) {
+            return answer(Json { { "code", code }, { "message", message }, { "stopped", isStopped } });
         };
         switch (static_cast<runtime::EndingKind>(kind))
         {
@@ -305,7 +292,7 @@ extern "C"
             case runtime::EndingKind::Cancelled:
             case runtime::EndingKind::Foreign: break;
         }
-        return ended(EXIT_FAILURE, "the program threw an exception of its own");
+        return ended(EXIT_FAILURE, state().file + ": the program threw an exception of its own", true);
     }
 
     /// @return What to print about a check that failed during cleanup.
@@ -320,12 +307,13 @@ extern "C"
         return &state().result;
     }
 
-    /// @return Room for @p size bytes, aligned for numbers of 64 bits.
+    /// @return Room for @p size bytes, aligned for numbers of 64 bits; null if there is none.
     EMSCRIPTEN_KEEPALIVE void* endo_space(uint32_t size)
     {
         auto& space = state().space;
-        space.resize(std::max(space.size(), std::size_t { size } / sizeof(int64_t) + 1));
-        return space.data();
+        auto const status = guarded(
+            [&] { space.resize(std::max(space.size(), std::size_t { size } / sizeof(int64_t) + 1)); });
+        return status == Status::Done ? space.data() : nullptr;
     }
 
     /// Calls a function of the library.
@@ -351,8 +339,8 @@ extern "C"
                                             uint32_t rightCount)
     {
         return guarded([&] {
-            auto computed = Operations.at(operation).compute(viewOf(leftNegative, left, leftCount),
-                                                             viewOf(rightNegative, right, rightCount));
+            auto computed = runtime::bigint::Operations.at(operation).compute(
+                viewOf(leftNegative, left, leftCount), viewOf(rightNegative, right, rightCount), goOn);
             if (!computed && computed.error() == runtime::bigint::Error::TooLarge)
                 throw std::bad_alloc {};
             // Generated code checks that before.

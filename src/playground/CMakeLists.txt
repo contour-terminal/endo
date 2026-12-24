@@ -10,13 +10,13 @@ target_link_options(endo-playground PRIVATE
     # The parser and the checker call themselves for each level of a program.
     -sSTACK_SIZE=4MB
     -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToNewUTF8,HEAPU8
-    -sEXPORTED_FUNCTIONS=_free
+    -sEXPORTED_FUNCTIONS=_malloc,_free
     --no-entry
 )
 set_target_properties(endo-playground PROPERTIES SUFFIX ".mjs")
 endo_assemble_wat("${CMAKE_CURRENT_SOURCE_DIR}/values.wat" "${CMAKE_CURRENT_BINARY_DIR}/values.wasm")
 add_custom_target(endo-playground-values ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/values.wasm")
 add_dependencies(endo-playground endo-playground-values)
-foreach(script IN ITEMS run.mjs node.mjs test.mjs)
+foreach(script IN ITEMS run.mjs node.mjs test.mjs run_test.mjs)
     configure_file("${script}" "${CMAKE_CURRENT_BINARY_DIR}/${script}" COPYONLY)
 endforeach()

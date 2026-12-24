@@ -30,8 +30,8 @@ namespace endo::runtime
 /// The table of the built-in functions that only compute. It does not know the engine, so endo and the
 /// playground have the same ones; each makes host functions of them in its own way, by the types of their
 /// parameters and results. Those have a Crossing, see Descriptions.hpp.
-/// @param each Called with each name in the catalogue (library/Natives.endoi), in the order there, and the
-///             pointer to its function.
+/// @param each Called with each name in the catalogue (library/Natives.endoi), and the pointer to its
+///             function.
 template <typename Each>
 void forEachPureFunction(Each const& each)
 {

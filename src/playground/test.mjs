@@ -70,14 +70,16 @@ async function runTest(playground, path, text) {
         return unexpected ? { failed: `unexpected error: ${unexpected.message}` } : {};
     }
     if (errors.length > 0) return { failed: `not compiled: ${lines}` };
+    if (modules.length === 0) return { failed: 'neither a program nor an error' };
 
     const output = ['', ''];
-    const { code, message, unavailable } = await playground.run(modules, (stream, part) => (output[stream] += part));
+    const { code, message, stopped, unavailable } = await playground.run(modules, (stream, part) => (output[stream] += part));
     if (unavailable.length > 0) {
         const unknown = unavailable.filter((name) => !needsSystem(name));
         return unknown.length > 0 ? { failed: `not available: ${unknown}` } : { skipped: `needs ${unavailable[0]}` };
     }
     const details = `; errors: ${JSON.stringify(output[1] + message)}`;
+    if (stopped) return { failed: `the program was stopped: ${message}${details}` };
     const expectedCode = Number(directives['expect-exit']?.[0] ?? 0);
     if (code !== expectedCode) return { failed: `exit code ${code} instead of ${expectedCode}${details}` };
     if (directives['expect-nonempty'] && output[0] === '') return { failed: `no output${details}` };

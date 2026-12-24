@@ -118,6 +118,9 @@ Compilation compile(std::string source, std::string const& file)
         for (auto const& entry: checked.notChecked)
             if (entry.kind == frontend::NotCheckedKind::NotSupported)
                 diagnostics.push_back(errorAt(entry.what, file, entry.range));
+        // Without modules there has to be an error, also if that is a defect.
+        if (!std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity))
+            diagnostics.push_back(errorAt("the front end gives neither a tree nor a reason", file, {}));
         return compilation;
     }
     auto module = codegen::compile(*checked.tree, {});

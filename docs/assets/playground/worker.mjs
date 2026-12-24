@@ -11,6 +11,9 @@ const MostOutput = 200_000;
 /// How many characters are sent to the page at once.
 const Piece = 4_000;
 
+/// How many milliseconds output waits at most to be sent, while the program runs.
+const LongestWait = 100;
+
 /// What a browser could give a program, but the playground does not have yet.
 const Later = ['rand', 'sleep', 'time', 'DateTime.now'];
 
@@ -34,29 +37,43 @@ loaded.then(
     (error) => postMessage({ type: 'broken', message: String(error?.message ?? error) }),
 );
 
-/// Sends texts to the page in large pieces.
+/// Sends texts to the page: the first one at once, later ones in large pieces, or after a while.
 class Output {
     #parts = [];
     #size = 0;
     #total = 0;
+    #sent = -Infinity; ///< When the last piece went.
 
     write(stream, text) {
-        if (this.#total >= MostOutput) return;
-        this.#total += text.length;
-        this.#size += text.length;
+        const room = MostOutput - this.#total;
+        if (room <= 0) return;
+        const shown = text.slice(0, room);
+        this.#total += shown.length;
+        this.#size += shown.length;
         const last = this.#parts.at(-1);
-        if (last?.stream === stream) last.text += text;
-        else this.#parts.push({ stream, text });
+        if (last?.stream === stream) last.text += shown;
+        else this.#parts.push({ stream, text: shown });
         if (this.#total >= MostOutput) this.#parts.push({ stream: 1, text: '\n(the rest of the output is not shown)\n' });
         if (this.#size >= Piece || this.#total >= MostOutput) this.flush();
+        else this.flushIfDue();
+    }
+
+    /// Lets the page show what a program has printed that goes on without printing more.
+    flushIfDue() {
+        if (this.#parts.length > 0 && performance.now() - this.#sent >= LongestWait) this.flush();
     }
 
     flush() {
-        if (this.#parts.length > 0) postMessage({ type: 'output', parts: this.#parts });
+        if (this.#parts.length === 0) return;
+        postMessage({ type: 'output', parts: this.#parts });
         this.#parts = [];
         this.#size = 0;
+        this.#sent = performance.now();
     }
 }
+
+/// Says something after the output, also if that was too long.
+const say = (text) => postMessage({ type: 'output', parts: [{ stream: 1, text }] });
 
 onmessage = async ({ data: source }) => {
     const playground = await loaded;
@@ -68,12 +85,12 @@ onmessage = async ({ data: source }) => {
             postMessage({ type: 'done', code: 1 });
             return;
         }
-        const { code, message, unavailable } = await playground.run(modules, (stream, text) => output.write(stream, text));
-        for (const name of unavailable)
-            output.write(1, describeMissing(name));
-        if (message !== '') output.write(1, `${message}\n`);
+        const { code, message, stopped, unavailable } = await playground.run(
+            modules, (stream, text) => output.write(stream, text), () => output.flushIfDue());
         output.flush();
-        postMessage({ type: 'done', code });
+        for (const name of unavailable) say(describeMissing(name));
+        if (message !== '') say(`${message}\n`);
+        postMessage({ type: 'done', code, stopped });
     } catch (error) {
         output.flush();
         postMessage({ type: 'broken', message: String(error?.message ?? error) });

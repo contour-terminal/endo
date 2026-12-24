@@ -238,7 +238,7 @@ cmake --build --preset emscripten-release --target endo-playground
 ```
 
 Then, in `build/emscripten-release/src/playground`, `node node.mjs FILE.endo` runs a program as the page does, and
-`node test.mjs ../../../../tests` runs all tests that need no system. The page itself is in `docs/assets/playground`. To
+`node test.mjs ../../../../tests` runs all tests that need no system; `node --test run_test.mjs` tests the rest. The page itself is in `docs/assets/playground`. To
 see it, copy `endo-playground.mjs`, `endo-playground.wasm`, `run.mjs` and `values.wasm` there and call `mkdocs serve`.
 
 ## Roadmap Reference
