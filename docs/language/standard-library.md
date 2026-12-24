@@ -219,7 +219,7 @@ the prompt shows on a terminal is [local time](../shell/prompt.md). A `DateTime`
 | `Process.kill pid`, `Process.signal signal pid` | a `result`; asks a process to end, sends it a signal |
 
 `uses process` for `exec`, `Process.kill` and `Process.signal`; `uses env` for `env`, `Env.set`, `which` and `ps`;
-`which` also needs `fs.read`. A `ProcessInfo` has the fields `pid`, `ppid`, `user`, `cpu`, `mem` and `command`.
+`which` also needs `fs.read`, and `Env.set` also `state`, since all parts of a program share the environment. A `ProcessInfo` has the fields `pid`, `ppid`, `user`, `cpu`, `mem` and `command`.
 
 Mostly, a [command](command-execution.md) is the shorter way to run a program.
 
