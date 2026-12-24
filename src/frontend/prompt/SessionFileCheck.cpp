@@ -351,7 +351,10 @@ namespace
             for (auto const& diagnostic: _hidden)
                 if (auto const index = lastStatementTo(startOf(diagnostic.range));
                     !index || std::ranges::none_of(diagnostics, [&](Diagnostic const& each) {
-                        return each.severity == Severity::Error && statementAt(each.range) == index;
+                        // The `<<` can stand behind the end of what could be read of its statement.
+                        return each.severity == Severity::Error
+                               && (statementAt(each.range) == index
+                                   || startOf(each.range) == startOf(diagnostic.range));
                     }))
                     diagnostics.push_back(diagnostic);
             takeAlong(starts);

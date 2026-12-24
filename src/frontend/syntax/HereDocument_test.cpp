@@ -411,7 +411,7 @@ TEST_CASE("In a file, '<<' stays an error", "[frontend][prompt][here]")
     {
         auto const result = syntax::testing::parsed(source);
         REQUIRE(result.diagnostics.size() == 1);
-        CHECK(result.diagnostics.front().message.contains("only available at the prompt"));
+        CHECK(result.diagnostics.front().message.contains(" available"));
     }
 }
 

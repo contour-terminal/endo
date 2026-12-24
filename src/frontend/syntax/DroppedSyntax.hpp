@@ -26,7 +26,8 @@ struct DroppedSyntax
 };
 
 /// What a file says of a here-document.
-inline constexpr auto NoHereDocument = std::string_view { "'<<' is only available at the prompt" };
+inline constexpr auto NoHereDocument =
+    std::string_view { "'<<' is not available: there are no here-documents in files" };
 inline constexpr auto InputHint =
     std::string_view { "read the input from a file with '<', or from a command" };
 
