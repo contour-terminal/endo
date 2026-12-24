@@ -1114,6 +1114,14 @@ can treat both functions as ones that return their argument. Behind the runtime,
 `& find (dir) -name (p)`, `& head -n (n)`, `& grep -e (p)`, `& kill -s (name) (pid)`. The value itself is checked as
 today.
 
+**When a command hands over to the system's program** (found by the engine's session, decided 24 December). A built-in
+command that does not know a *written* option runs the system's program of that name, such as `grep -P`, `ls` with a
+rare option, or `find`. That program cannot see which words are data. So nothing is handed over if a data word would
+mean something else than itself there: one that starts with `-`, also `-` alone; one that starts with `+` for `sort`,
+`tail` and `head`; and `!`, `(`, `)`, `,` for `find`. The command fails with exit code 2 before anything has run, and
+says that the word comes from a value, and the two ways out: `./-r` for a file, `...[x]` for an option. All other data
+words are handed over unchanged. `& grep -P (p) f` with `p = "-r"` and with `p = "a+"` are rows of the tests.
+
 **One border.** A function with `...rest` takes its words as a `list<str>`, which carries no marks. So `ll $(echo -a)`
 with `let ll ...args = & ls -l ...args` passes `-a` as an option: its author wrote `...args`. A pattern is safe there
 too, since `Prompt.expand` gives `./-a`.
