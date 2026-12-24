@@ -354,6 +354,46 @@ TEST_CASE("mkdir creates directories", "[commands]")
     CHECK(help.output.contains("--parents"));
 }
 
+TEST_CASE("Commands that change files refuse unknown options", "[commands]")
+{
+    // `touch`, `ln` and `tee` work with the real files.
+    auto const directory = core::testing::ScopedTempDir { "endo_options" };
+    auto const workingDirectory = core::testing::ScopedWorkingDirectory { directory.path() };
+    auto files = core::platform::NativeFileSystem {};
+    REQUIRE(files.writeFile("a", "text").has_value());
+    auto services = Services {};
+    services.fileSystem = &files;
+
+    for (auto const& arguments: std::vector<Arguments> {
+             { "mkdir", "-m", "700", "made" },
+             { "touch", "-t", "202601010000", "stamped" },
+             { "cp", "-p", "a", "b" },
+             { "ln", "-sfT", "a", "b" },
+             { "ln", "--force", "a", "b" },
+             { "mv", "a", "b", "--backup" },
+             { "rm", "a", "-P" },
+             { "rm", "-fq", "a" },
+             { "tee", "-i", "b" },
+             { "mktemp", "-t", "b" },
+         })
+    {
+        CAPTURE(arguments);
+        auto const refused = runWith(services, arguments);
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.errors.contains(": unknown option '-"));
+        CHECK(refused.errors.contains("write \"" + arguments.front() + "\" in quotes"));
+        auto const left = std::filesystem::directory_iterator { "." };
+        CHECK(std::ranges::distance(left) == 1);
+        CHECK(files.readFile("a") == "text");
+    }
+
+    // Behind `--` everything is a name.
+    CHECK(runWith(services, { "touch", "--", "-t" }) == Outcome {});
+    CHECK(files.exists("-t"));
+    CHECK(runWith(services, { "rm", "--", "-t" }) == Outcome {});
+    CHECK_FALSE(files.exists("-t"));
+}
+
 TEST_CASE("cp copies files and refuses what it cannot", "[commands]")
 {
     auto services = Services {};

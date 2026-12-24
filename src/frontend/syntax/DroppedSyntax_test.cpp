@@ -25,7 +25,7 @@ struct DroppedCase
 {
     std::string_view text;
     std::string_view expected;
-    std::string_view scope = {};
+    std::string_view scope;
 };
 
 /// @return Every message and hint of a typed line, one after the other; empty if there is no error.
@@ -228,7 +228,7 @@ TEST_CASE("Dropped syntax leaves right lines alone", "[frontend][prompt][dropped
                                    "echo a!b",
                                    "grep -v '|&' f",
                                    "ls > out.txt",
-                                   "exec \"ls\" [\"-l\"]",
+                                   R"(exec "ls" ["-l"])",
                                    "where python",
                                    "open-webui serve --a as b",
                                    "{ println \"a\"; x; }",

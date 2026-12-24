@@ -91,7 +91,8 @@ namespace
             {
                 case CompletionPlace::None:
                 case CompletionPlace::Argument:
-                case CompletionPlace::Path: break;
+                case CompletionPlace::Path:
+                case CompletionPlace::Variable: break;
                 case CompletionPlace::Program: addCommands(); break;
                 case CompletionPlace::Value:
                     if (_spot.fieldNames == FieldNames::Possible)

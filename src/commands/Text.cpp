@@ -540,7 +540,7 @@ namespace
     {
         bool help = false;              ///< Show help.
         bool follow = false;            ///< `-f`, only for `tail`.
-        std::size_t count = 10;         ///< `-n`. A negative number means all lines.
+        std::size_t count = 10;         ///< `-n`.
         std::vector<std::string> files; ///< The files to read.
     };
 
@@ -573,13 +573,13 @@ namespace
                     return std::nullopt;
                 }
                 auto const text = takeNext(rest);
-                auto const count = parseNumber(text);
+                auto const count = parseLineCount(text);
                 if (!count)
                 {
                     context.error(std::format("{}: invalid number of lines: '{}'", command, text));
                     return std::nullopt;
                 }
-                result.count = static_cast<std::size_t>(*count);
+                result.count = *count;
             }
             else if (acceptsFollow && argument == "-f")
             {
@@ -855,11 +855,13 @@ int runSort(Context& context, std::span<std::string const> arguments)
                         return 1;
                     }
                     auto const text = takeNext(rest);
-                    if (std::from_chars(text.data(), text.data() + text.size(), keyField).ec != std::errc {})
+                    auto const key = parseSortKey(text);
+                    if (!key)
                     {
                         context.error(std::format("sort: invalid key: '{}'", text));
                         return 1;
                     }
+                    keyField = *key;
                     break;
                 }
                 default: context.error(std::format("sort: invalid option -- '{}'", option)); return 1;
@@ -1310,9 +1312,18 @@ int runTee(Context& context, std::span<std::string const> arguments)
         if (argument == "-h" || argument == "--help")
             return renderHelp(context, TeeHelp);
         if (argument == "-a" || argument == "--append")
+        {
             mode = core::platform::WriteMode::Append;
+        }
+        else if (isOption(argument))
+        {
+            context.error(unknownWordMessage("tee", argument));
+            return 1;
+        }
         else
+        {
             files.emplace_back(argument);
+        }
     }
 
     auto targets = std::vector<CopyTarget> {};

@@ -207,6 +207,19 @@ TEST_CASE("commands.Jobs.stopAndContinue")
     terminal.run("fg", "1: there is no job");
 }
 
+TEST_CASE("commands.Jobs.systemProgram")
+{
+    // The command does not know the word, so this is a program, which can be stopped.
+    auto const directory = core::testing::ScopedTempDir { "endo_jobs" };
+    std::filesystem::copy_file(ENDO_TEST_PROGRAM, directory / "ps");
+    auto terminal = Terminal { { { "PATH", directory.string() } } };
+    terminal.type("ps suspend\n");
+    terminal.expect("=> " + stopped("ps suspend"));
+    terminal.type("fg\n");
+    terminal.expect("continued");
+    terminal.expect("=> ok: ");
+}
+
 TEST_CASE("commands.Jobs.commandsOfThePrompt")
 {
     auto terminal = Terminal {};

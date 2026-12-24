@@ -54,6 +54,11 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The name of a variable that a text starts with; empty if it starts with none.
 [[nodiscard]] std::string_view variableName(std::string_view text) noexcept;
 
+/// @param name The name of a variable.
+/// @return Whether other shells set it themselves. `$NAME` is a mistake for it, even if the environment has
+/// it.
+[[nodiscard]] bool isVariableOfOtherShells(std::string_view name) noexcept;
+
 /// @return The length of the `$(…)` that a text starts with; nothing if there is none, or if it is not
 ///         closed.
 [[nodiscard]] std::optional<std::size_t> substitutionLength(std::string_view text);

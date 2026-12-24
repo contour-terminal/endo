@@ -287,7 +287,7 @@ TEST_CASE("Prompt: parts behind one that can change the names", "[frontend][prom
         CAPTURE(first);
         for (std::string const joiner: { "; ", "\n", " && " })
         {
-            auto const text = test.run(first + joiner + "echo b" + joiner + "println nosuch; echo c");
+            auto const text = test.run(std::format("{0}{1}echo b{1}println nosuch; echo c", first, joiner));
             CHECK(text.ends_with(", unknown name 'nosuch'"));
             CHECK_FALSE(text.contains("line: "));
         }
@@ -463,20 +463,22 @@ TEST_CASE("Prompt: a name whose definition failed is no program", "[frontend][pr
     };
 
     for (auto const& [line, ends, message]: {
-             Attempt { "let ok = 10 / 0", { Failed }, Failure },
-             Attempt { "let ok = 10 / 0", { Stopped }, Failure },
-             Attempt { "let ok = 1", { { .end = PartEnd::Failed, .counted = {}, .isLost = true } }, Failure },
-             Attempt { "let (a, ok) = (1, 2)", { Failed }, Failure },
-             Attempt { "let ok = nosuch", {}, Mistake },
-             Attempt { "let ok dir = 1 + \"a\"", {}, Mistake },
-             Attempt { "let ok = )", {}, Mistake },
-             Attempt { "let ok = (1 +\n", {}, Mistake },
-             Attempt { "echo a; let ok = )", {}, Mistake },
-             Attempt { "let ok = 1; println nosuch", {}, LineMistake },
-             Attempt { "println nosuch; let ok = 1", {}, LineMistake },
-             Attempt { "echo ); let ok = 1", {}, LineMistake },
-             Attempt { "cd /; let ok = nosuch", {}, Mistake },
-             Attempt { "cd /; println nosuch; let ok = 1", {}, LineMistake },
+             Attempt { .line = "let ok = 10 / 0", .ends = { Failed }, .message = Failure },
+             Attempt { .line = "let ok = 10 / 0", .ends = { Stopped }, .message = Failure },
+             Attempt { .line = "let ok = 1",
+                       .ends = { { .end = PartEnd::Failed, .counted = {}, .isLost = true } },
+                       .message = Failure },
+             Attempt { .line = "let (a, ok) = (1, 2)", .ends = { Failed }, .message = Failure },
+             Attempt { .line = "let ok = nosuch", .ends = {}, .message = Mistake },
+             Attempt { .line = "let ok dir = 1 + \"a\"", .ends = {}, .message = Mistake },
+             Attempt { .line = "let ok = )", .ends = {}, .message = Mistake },
+             Attempt { .line = "let ok = (1 +\n", .ends = {}, .message = Mistake },
+             Attempt { .line = "echo a; let ok = )", .ends = {}, .message = Mistake },
+             Attempt { .line = "let ok = 1; println nosuch", .ends = {}, .message = LineMistake },
+             Attempt { .line = "println nosuch; let ok = 1", .ends = {}, .message = LineMistake },
+             Attempt { .line = "echo ); let ok = 1", .ends = {}, .message = LineMistake },
+             Attempt { .line = "cd /; let ok = nosuch", .ends = {}, .message = Mistake },
+             Attempt { .line = "cd /; println nosuch; let ok = 1", .ends = {}, .message = LineMistake },
          })
     {
         CAPTURE(line);
@@ -632,7 +634,7 @@ TEST_CASE("Prompt: a 'let rec' whose partner is in the next line", "[frontend][p
     CHECK(test.run("even 4") == "1-7");
     // These are mistakes, whatever follows.
     for (std::string const& line: { even + "\n",
-                                    std::string { "let rec f (n: i64): i64 = nosuch + \"a\" + (1 + \"b\")" },
+                                    std::string { R"(let rec f (n: i64): i64 = nosuch + "a" + (1 + "b"))" },
                                     std::string { "let f (n: i64): i64 = nosuch n" },
                                     std::string { "println nosuch; let rec f (n: i64): i64 = other n" } })
     {
@@ -719,14 +721,14 @@ TEST_CASE("Prompt: what is one value stays one", "[frontend][prompt][input]")
     };
 
     for (auto const& [line, hints]: {
-             Mistake { "b && println \"x\"", { "if b then println \"x\"" } },
-             Mistake { "b || println \"x\"", { "if not (b) then println \"x\"" } },
-             Mistake { "b && f ()", { "if b then (f ())?" } },
-             Mistake { "b && f () && println \"x\"", { "if b then (f ())?", "" } },
-             Mistake { "a && println \"x\"", { "", "" } },
-             Mistake { "let d = f () && b", { "" } },
-             Mistake { "(f () && b)", { "" } },
-             Mistake { "(f () && b) && b", { "" } },
+             Mistake { .line = "b && println \"x\"", .hints = { "if b then println \"x\"" } },
+             Mistake { .line = "b || println \"x\"", .hints = { "if not (b) then println \"x\"" } },
+             Mistake { .line = "b && f ()", .hints = { "if b then (f ())?" } },
+             Mistake { .line = "b && f () && println \"x\"", .hints = { "if b then (f ())?", "" } },
+             Mistake { .line = "a && println \"x\"", .hints = { "", "" } },
+             Mistake { .line = "let d = f () && b", .hints = { "" } },
+             Mistake { .line = "(f () && b)", .hints = { "" } },
+             Mistake { .line = "(f () && b) && b", .hints = { "" } },
          })
     {
         CAPTURE(line);
@@ -745,13 +747,13 @@ TEST_CASE("Prompt: '&&' behind the function of a '|>'", "[frontend][prompt][inpu
     auto test = TestFrontEnd {};
     REQUIRE_FALSE(test.run("let ok = true").contains("line: "));
     for (auto const& [line, message, hint]: std::to_array<std::array<std::string, 3>>({
-             { "\"a\" |> println && println \"b\"",
-               "'&&' belongs to what stands behind the '|>' here: \"a\" would go to println && println \"b\"",
-               "write (\"a\" |> println) && println \"b\"" },
-             { "\"a\" |> println || println \"b\" && ok",
+             { R"("a" |> println && println "b")",
+               R"('&&' belongs to what stands behind the '|>' here: "a" would go to println && println "b")",
+               R"(write ("a" |> println) && println "b")" },
+             { R"("a" |> println || println "b" && ok)",
                "'||' belongs to what stands behind the '|>' here: \"a\" would go to println || println \"b\" "
                "&& ok",
-               "write (\"a\" |> println) || println \"b\" && ok" },
+               R"(write ("a" |> println) || println "b" && ok)" },
          }))
     {
         CAPTURE(line);

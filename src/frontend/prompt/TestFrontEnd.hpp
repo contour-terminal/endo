@@ -32,8 +32,8 @@ struct End
     PartEnd end = PartEnd::Succeeded; ///< How it ends.
     /// Which of its exported names count; nothing for all of them if it succeeds, and none otherwise.
     std::optional<std::vector<std::string>> counted;
-    bool isLost = false;     ///< Whether the tree could not run at all.
-    std::string folder = {}; ///< The working directory from then on, if it succeeds; empty if it stays.
+    bool isLost = false; ///< Whether the tree could not run at all.
+    std::string folder;  ///< The working directory from then on, if it succeeds; empty if it stays.
 };
 
 /// A front end over a file system in memory.

@@ -428,6 +428,8 @@ def check_line_help(endo: str, home: str) -> None:
         (b"point.fs\t", b"point.fst"),
         (b"cal --ye\t", b"cal --year"),
         (b"cat number\t", b"cat number_one.txt"),
+        (b'let export MY_LONG_NAME = "x"', b'let export MY_LONG_NAME = "x"'),
+        (b"echo $MY_LO\t", b"echo $MY_LONG_NAME"),
         # Nothing fits: the line stays as it is.
         (b"cat nothing\t", b"cat nothing"),
     ):

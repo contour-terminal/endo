@@ -36,16 +36,6 @@ namespace endo::commands
 
 namespace
 {
-    /// What a command that has a namesake among the programs of the system says about an argument it does not
-    /// know. Most users mean the program then.
-    [[nodiscard]] std::string refusal(std::string_view command, std::string_view argument)
-    {
-        return std::format("{0}: unknown {1} '{2}'; to run the {0} of the system, write \"{0}\" in quotes",
-                           command,
-                           argument.starts_with('-') ? "option" : "argument",
-                           argument);
-    }
-
     /// Outputs the help text that the table describes.
     [[nodiscard]] int showHelp(Context& context, std::string_view command)
     {
@@ -76,7 +66,7 @@ int runLs(Context& context, std::span<std::string const> arguments)
     auto operands = parseOperands(arguments);
     if (!operands)
     {
-        context.error(refusal("ls", operands.error()));
+        context.error(unknownWordMessage("ls", operands.error()));
         return 1;
     }
     if (!*operands)
@@ -164,7 +154,7 @@ int runPs(Context& context, std::span<std::string const> arguments)
         return showHelp(context, "ps");
     if (!operands || !(*operands)->empty())
     {
-        context.error(refusal("ps", operands ? (*operands)->front() : operands.error()));
+        context.error(unknownWordMessage("ps", operands ? (*operands)->front() : operands.error()));
         return 1;
     }
 
@@ -228,7 +218,7 @@ int runWhich(Context& context, std::span<std::string const> arguments)
         std::ranges::find_if(beforeMarker, [](std::string const& name) { return name.starts_with('-'); });
     if (unknown != beforeMarker.end())
     {
-        context.error(refusal("which", *unknown));
+        context.error(unknownWordMessage("which", *unknown));
         return 1;
     }
     if (parsed.helpRequested || names.empty())
