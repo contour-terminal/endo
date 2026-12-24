@@ -1225,9 +1225,9 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
     };
     auto const before = read(std::string { source });
-    // What belongs to a refused line never runs, whatever it is refused for.
-    if (before.status == InputStatus::Faulty
-        && syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope))
+    // The text of a here-document never runs, whatever its line is refused for.
+    if (before.status == InputStatus::Faulty && source.contains("<<")
+        && syntax::isOpenAtEnd(source, &memory.scope))
         return true;
     if (before.end == LineEnd::Broken)
         return syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
