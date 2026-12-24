@@ -217,7 +217,7 @@ always called `.local-env.endo`.
 
 ## At the prompt
 
-Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `$(…)`, `$?` and
+Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-strings (`<<<`), `$NAME`, `$(…)`, `$?` and
 `export NAME=value` stay. These things are different:
 
 - **The whole line is checked before it runs.** With a mistake anywhere in it, nothing of it runs.
@@ -264,6 +264,7 @@ Endo does not have these forms of other shells, and says what to write:
 | `$1`, `$@` | parameters of a function; `args` with `endo -c` |
 | `source setup.sh` | `source-env setup.sh` |
 | `<(cmd)` | a file; there is no replacement yet |
+| `cmd <<EOF` | `cmd <<< "text"`, or a pipe into the command; here-documents come with a later version |
 
 ## Same text, another result
 
@@ -368,7 +369,7 @@ let files = (& git ls-files | (lines))?
 println $"{branch}: {length files} files"
 ```
 
-`&&`, `||`, `;`, here-documents, `$?`, `$(…)` and background jobs exist only at the prompt. In a file:
+`&&`, `||`, `;`, `<<<`, `$?`, `$(…)` and background jobs exist only at the prompt. In a file:
 
 | Before | After |
 |---|---|
@@ -377,6 +378,7 @@ println $"{branch}: {length files} files"
 | `$(cmd)` | `(& cmd)?` |
 | `cmd $x` | `& cmd (x)` for a value, `& cmd (env "X" ?\| "")` for a variable of the environment |
 | `<(cmd)` | a file, or a pipeline |
+| `cmd <<EOF`, `cmd <<< "text"` | `& cmd < file`, or a pipe from another command |
 
 - A pattern such as `*.txt` that matches nothing is an error and ends the script. Before, the command got the
   pattern itself.
@@ -696,6 +698,7 @@ written, it stays as it was.
 - **`requires`, `ensures` and other conditions.** `endo check` reads them, but looks only at the names in them. A
   program with one is refused when you run it.
 - **`<(…)` and `>(…)`.**
+- **Here-documents (`<<EOF`).** They come with a later version.
 
 `endo --check` and `--unused-detection` are replaced by `endo check FILE`.
 
