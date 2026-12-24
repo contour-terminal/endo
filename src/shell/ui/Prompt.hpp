@@ -139,10 +139,6 @@ class Prompt
     /// @param question The question.
     void setHangUpQuestion(std::function<bool()> question) { _hasHungUp = std::move(question); }
 
-    /// @brief Lets the next read() ignore the keys and pastes that have been read from the terminal already.
-    ///        It says so above the prompt, unless they were only Enter.
-    void dropTypedAhead() noexcept { _dropsTypedAhead = true; }
-
     /// @brief Sets what is asked on each idle wake during read(), after the callback of setOnIdle().
     /// @param source Returns lines to show above the prompt, without their ends; empty for none.
     void setNewsSource(std::function<std::vector<std::string>()> source);
@@ -294,7 +290,8 @@ class Prompt
     };
 
   private:
-    core::tui::Terminal _terminal;
+    /// Keys that nobody has read stay for the next line, or for the program that a line starts.
+    core::tui::Terminal _terminal { core::tui::TypedAhead::Kept };
     std::unique_ptr<core::tui::Screen> _screen;
     std::unique_ptr<PromptComponent> _promptComponent;
     std::unique_ptr<CommandResolver> _commandResolver;
@@ -314,7 +311,6 @@ class Prompt
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
     std::chrono::milliseconds _longestWait { 60'000 };     ///< See setLongestWait().
-    bool _dropsTypedAhead = false;                         ///< See dropTypedAhead().
     std::function<bool()> _hasHungUp;                      ///< See setHangUpQuestion().
     std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
     std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).
@@ -345,5 +341,11 @@ class Prompt
 /// @param handle Native handle to write to (typically standardOutput()).
 /// @param cursorColumn Current cursor column (1-based). No-op if <= 1.
 void emitPartialLineIndicator(core::platform::NativeHandle handle, int cursorColumn);
+
+/// @brief The same without knowing the column: starts a fresh line below a partial one, with the mark, and
+/// does nothing to an empty line.
+/// @param handle Native handle to write to (typically standardOutput()).
+/// @param columns The width of the terminal.
+void startFreshLine(core::platform::NativeHandle handle, int columns);
 
 } // namespace endo

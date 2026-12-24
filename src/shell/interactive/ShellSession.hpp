@@ -29,6 +29,13 @@ enum class LineFitness : uint8_t
     Refused, ///< It has a mistake or is incomplete, so nothing of it ran.
 };
 
+/// Whether a key has ended a line before its time.
+enum class LineEnding : uint8_t
+{
+    Own,
+    ByKey, ///< Ctrl-C has ended it, or Ctrl-Z has stopped its program.
+};
+
 /// What became of a line.
 struct LineResult
 {
@@ -36,6 +43,7 @@ struct LineResult
     std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
     LineMemory memory = LineMemory::Forgotten;   ///< Whether the user can get it back.
     LineFitness fitness = LineFitness::Fit;      ///< Whether it ran at all.
+    LineEnding ending = LineEnding::Own;         ///< Whether it came to its own end.
 };
 
 /// Whether the user can leave the shell now.
