@@ -487,7 +487,9 @@ namespace
             std::erase_if(variables, [&](std::size_t variable) { return !others.contains(variable); });
         }
 
-        /// @return Whether a part of a loop has a `continue` for it, and not for a loop further inside.
+        /// @return Whether a part of a loop has a `continue` for it, and not for a loop further inside. Only
+        /// the
+        ///         body of a loop is inside of it: its condition or source belongs to the loop around.
         template <typename Part>
         [[nodiscard]] static bool hasContinue(Part const& part)
         {
@@ -496,9 +498,10 @@ namespace
                 if constexpr (std::is_same_v<Node, syntax::Stmt>)
                 {
                     found = found || std::holds_alternative<syntax::Continue>(node.node);
-                    if (std::holds_alternative<syntax::While>(node.node)
-                        || std::holds_alternative<syntax::For>(node.node))
-                        return;
+                    if (auto const* const loop = std::get_if<syntax::While>(&node.node))
+                        return self(*loop->condition);
+                    if (auto const* const loop = std::get_if<syntax::For>(&node.node))
+                        return self(*loop->source);
                 }
                 syntax::forEachChild(node, self);
             };

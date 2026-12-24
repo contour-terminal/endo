@@ -565,6 +565,20 @@ TEST_CASE("Endings: any other loop is not known to end")
         { "let mut x = 9\nwhile x > 0 do x <- x / 2", "while NotShown (x)" },
         { "let mut i = 0\nwhile i < 5 do\n    if i != 3 then i <- i + 1", "while NotShown" },
         { "let mut i = 0\nwhile i < 5 do\n    if i == 3 then continue\n    i <- i + 1", "while NotShown" },
+        // The head of a loop further inside belongs to the outer one.
+        { "let mut i = 0\nwhile i < 9 do\n    for k in (if i == 3 then { continue; [1] } else [1]) do ()\n"
+          "    i <- i + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    while (if i == 3 then { continue; false } else false) do ()\n"
+          "    i <- i + 1",
+          "while NotShown, while NotShown" },
+        // The condition of an `if` can go on with the next round, too.
+        { "let mut i = 0\nwhile i < 9 do\n    if (if i == 3 then { continue; true } else true) then i <- i + "
+          "1 "
+          "else i <- i + 2",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    match i with\n    | 3 -> i <- i + 1\n    | _ -> println i",
+          "while NotShown" },
         // One branch does not count, or it counts something else, or in the other direction.
         { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 elif i == 4 then i <- i + 2",
           "while NotShown" },
