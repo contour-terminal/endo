@@ -3,7 +3,7 @@
 # description: An environment block applies to every branch of && and || in its command
 # expect: 1
 # expect: <unset>
-# expect: endo-surely-missing-program-xyz: program not found
+# expect: 'endo-surely-missing-program-xyz' was not found
 # expect: <unset>
 # mode: prompt
 
