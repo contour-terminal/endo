@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <set>
@@ -324,6 +325,51 @@ Variance EffectShapes::varianceIn(typedtree::Type const& type, std::size_t part)
 {
     auto const* const named = std::get_if<typedtree::NamedType>(&type);
     return varianceOf(kindOf(type), named == nullptr ? nullptr : variancesOf(nameOf(*named)), part);
+}
+
+template <typename Whole, typename PartOf>
+void EffectShapes::findArguments(TypeName const& name,
+                                 Whole whole,
+                                 PartOf const& partOf,
+                                 std::function<void(std::size_t, Whole)> const& visit) const
+{
+    auto const* const parts = partsOf(name);
+    auto const* const conversion =
+        parts == nullptr ? nullptr : std::get_if<ConversionParts>(&parts->definition);
+    if (conversion == nullptr || !conversion->base)
+        return;
+    auto const& types = conversion->base->types;
+    auto const& [own, base] = std::get<typedtree::FunctionType>(types[conversion->base->type]);
+    auto const* const named = std::get_if<typedtree::NamedType>(&types[own]);
+    if (named == nullptr)
+        return;
+    auto left = std::vector { std::pair { base, whole } };
+    while (!left.empty())
+    {
+        auto const [type, place] = left.back();
+        left.pop_back();
+        if (isPlain(measure(types, type)))
+            continue;
+        if (auto const argument = std::ranges::find(named->arguments, type);
+            argument != named->arguments.end())
+        {
+            visit(static_cast<std::size_t>(std::ranges::distance(named->arguments.begin(), argument)), place);
+            continue;
+        }
+        auto const inner = typedtree::partsOf(types[type]);
+        auto const* const other = std::get_if<typedtree::NamedType>(&types[type]);
+        auto const* const otherParts = other == nullptr ? nullptr : partsOf(nameOf(*other));
+        if (otherParts != nullptr && std::holds_alternative<ConversionParts>(otherParts->definition))
+        {
+            findArguments<Whole>(nameOf(*other), place, partOf, [&](std::size_t index, Whole part) {
+                left.emplace_back(inner.at(index), part);
+            });
+            continue;
+        }
+        for (auto const index: std::views::iota(std::size_t { 0 }, inner.size()))
+            if (auto const part = partOf(place, kindOf(types[type]), index))
+                left.emplace_back(inner[index], *part);
+    }
 }
 
 bool EffectShapes::isResolved(typedtree::NamedType const& type) const
@@ -887,25 +933,30 @@ ShapeId EffectShapes::written(syntax::TypeExpr const& written,
     auto const typeName = TypeName { .module = name->module, .name = name->name };
     auto const* const declared = partsOf(typeName);
     auto const isBase = declared != nullptr && std::holds_alternative<ConversionParts>(declared->definition);
+    auto const writtenArguments = typeArgumentsOf(declared, named->arguments);
     auto arguments = std::vector<ShapeId> {};
-    for (auto const* const argument: typeArgumentsOf(declared, named->arguments))
-        arguments.push_back(
-            this->written(*argument, isBase ? std::nullopt : partId(arguments.size()), limit));
     if (isBase)
     {
+        // The type of the file is the base, in which the arguments stand somewhere.
+        auto types = std::vector<std::optional<TypeId>>(writtenArguments.size());
+        auto const partOf = [&](TypeId whole, ShapeKind kind, std::size_t index) {
+            auto const& known = _file.types[whole];
+            return kindOf(known) == kind ? std::optional { typedtree::partsOf(known).at(index) }
+                                         : std::nullopt;
+        };
+        if (type)
+            findArguments<TypeId>(
+                typeName, *type, partOf, [&](std::size_t index, TypeId part) { types.at(index) = part; });
+        for (auto const& [argument, part]: std::views::zip(writtenArguments, types))
+            // No value has anything of one that the base does not use.
+            arguments.push_back(type && !part ? PlainShape : this->written(*argument, part, limit));
         auto const shape = base(typeName, arguments, limit);
-        if (!shape)
-            return fresh(type);
-        if (arguments.empty())
-            return *shape;
-        // What the arguments are is only known where they are used.
-        auto const known = fresh(type);
-        flow(known, *shape, written.range);
-        flow(*shape, known, written.range);
-        return known;
+        return shape ? *shape : unknownShape();
     }
+    for (auto const* const argument: writtenArguments)
+        arguments.push_back(this->written(*argument, partId(arguments.size()), limit));
     if (!type)
-        return PlainShape;
+        return unknownShape();
     auto const kind = kindOf(_file.types[*type]);
     return arguments.size() == partIds.size()
                ? make(kind,
@@ -1147,6 +1198,13 @@ class EffectShapes::Reader
   private:
     void add(ShapeId shape, ArrowPosition position)
     {
+        auto const kind = _shapes[shape].kind;
+        if (kind != ShapeKind::Function && kind != ShapeKind::Mixed)
+        {
+            auto const all = _shapes.notKnown();
+            _arrows.push_back({ .declared = all, .real = all, .ofParameters = {}, .written = {} });
+            return;
+        }
         auto const node = _shapes[shape].arrow;
         auto const& value = _shapes._graph.value(node);
         auto const* const limit = _shapes.limitOf(node);
@@ -1170,17 +1228,52 @@ class EffectShapes::Reader
         auto const kind = kindOf(known);
         if (kind == ShapeKind::Function)
             add(shape, position);
-        // One that stands for another type has the effects of its declaration.
         auto const* const named = std::get_if<typedtree::NamedType>(&known);
         auto const* const parts = named == nullptr ? nullptr : _shapes.partsOf(nameOf(*named));
         auto const isBase = parts != nullptr && std::holds_alternative<ConversionParts>(parts->definition);
+        // The shape of one that stands for another type is that of its base, where an argument can stand in
+        // several places.
+        auto places = std::vector<std::vector<ShapeId>>(typedtree::partsOf(known).size());
+        if (isBase)
+            _shapes.findArguments<ShapeId>(
+                nameOf(*named),
+                shape,
+                [&](ShapeId whole, ShapeKind /*kind*/, std::size_t index) {
+                    return std::optional { _shapes.part(whole, index) };
+                },
+                [&](std::size_t index, ShapeId part) { places.at(index).push_back(part); });
+        else
+            for (auto const index: std::views::iota(std::size_t { 0 }, places.size()))
+                places[index].push_back(_shapes.part(shape, index));
         auto index = std::size_t { 0 };
         for (auto const part: typedtree::partsOf(known))
         {
-            read(isBase ? PlainShape : _shapes.part(shape, index),
-                 part,
-                 positionOf(position, _shapes.varianceIn(known, index)));
+            readAll(places[index], part, positionOf(position, _shapes.varianceIn(known, index)));
             ++index;
+        }
+    }
+
+    /// Reads a type that several shapes have, whose effects are added.
+    void readAll(std::span<ShapeId const> shapes, TypeId type, ArrowPosition position)
+    {
+        auto const start = _arrows.size();
+        // One that is used nowhere is not known.
+        read(shapes.empty() ? PlainShape : shapes.front(), type, position);
+        for (auto const shape: shapes | std::views::drop(1))
+        {
+            auto const end = _arrows.size();
+            read(shape, type, position);
+            for (auto const index: std::views::iota(std::size_t { 0 }, end - start))
+            {
+                auto& all = _arrows[start + index];
+                auto const& more = _arrows[end + index];
+                all.declared = all.declared | more.declared;
+                all.real = all.real | more.real;
+                auto numbers = std::vector<uint32_t> {};
+                std::ranges::set_union(all.ofParameters, more.ofParameters, std::back_inserter(numbers));
+                all.ofParameters = std::move(numbers);
+            }
+            _arrows.resize(end);
         }
     }
 

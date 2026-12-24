@@ -329,6 +329,20 @@ class EffectShapes
 
     [[nodiscard]] static bool isTooLarge(Measure const& measure);
     [[nodiscard]] ShapeId variable(uint32_t number);
+    /// Finds the type arguments of a type that stands for another one in something that is made like that
+    /// one.
+    /// @param name The type.
+    /// @param whole What is made like its base type: a type of the file, or a shape.
+    /// @param partOf Gives a part of such a thing, by the kind of the whole and its number; nothing if the
+    /// whole
+    ///               is of another kind.
+    /// @param visit Gets the number of an argument and what stands in its place, for each place.
+    template <typename Whole, typename PartOf>
+    void findArguments(TypeName const& name,
+                       Whole whole,
+                       PartOf const& partOf,
+                       std::function<void(std::size_t, Whole)> const& visit) const;
+
     /// Finds out from the declaration of a type how it uses its type arguments.
     /// @return One entry for each argument; null if the type is not known.
     [[nodiscard]] std::vector<Variance> const* variancesOf(TypeName const& name);

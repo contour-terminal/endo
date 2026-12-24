@@ -346,6 +346,114 @@ TEST_CASE("EffectInference: functions in records and unions with type parameters
     CHECK(toString(real.effects.bodies.at(nodeOf(real, "f")).complete) == "console");
 }
 
+TEST_CASE("EffectInference: a type that stands for another one, with parameters", "[frontend][effects]")
+{
+    constexpr auto Types = std::string_view { "type W<'a> = (list<'a>) where true\n"
+                                              "type O<'a> = (option<'a>) where true\n"
+                                              "type Two<'a, 'b> = (W<('a, 'b)>) where true\n"
+                                              "type Twice<'a> = (('a, 'a)) where true\n"
+                                              "let say (s: str) = (let _ = println s in s)\n" };
+    auto const fileWith = [&](std::string_view rest) {
+        auto file = analysed(std::format("{}{}", Types, rest));
+        CHECK(file.effects.notKnown.empty());
+        return file;
+    };
+    auto const good = [&](std::string_view rest, std::string_view arrows) {
+        INFO(rest);
+        auto const file = fileWith(rest);
+        CHECK(arrowsOf(file, "f") == arrows);
+        CHECK(mismatchesOf(file).empty());
+    };
+    good("let f: W<(str -> str uses console)> = W [say]\n", "console");
+    good("let f: W<list<(str -> str uses console)>> = W [[say]]\n", "console");
+    good("let f: Two<i64, (str -> str uses console)> = Two (W [(1, say)])\n", "console");
+    good("let f: Twice<(str -> str uses console)> = Twice (trim, say)\n", "console");
+    good("let f = Twice (trim, say)\n", "console");
+    good("let f (h: O<(str -> str)>) = 1\n", "none; none");
+    good("let f (h: O<(str -> str uses console)>) = 1\n", "none; console");
+    good("let f (h: O<(str -> str uses none)>) = 1\nignore (f (O (Some trim)))\n", "none; none");
+    good("let f (h: W<(str -> str uses console)>) =\n    for g in h do ignore (g \"a\")\n",
+         "console; console");
+
+    CHECK(mismatchesOf(fileWith("let hs: O<list<(str -> str)>> = O (Some [say])\n"))
+          == "6:33 Written given console allowed none taker hs\n");
+    CHECK(mismatchesOf(fileWith("let f (h: O<(str -> str)>) = 1\nignore (f (O (Some say)))\n"))
+          == "7:11 Argument given console allowed none taker f\n");
+    CHECK(
+        mainOf(fileWith("let hs: W<(str -> str uses console)> = W [say]\nfor h in hs do ignore (h \"a\")\n"))
+        == "console");
+
+    // The same from another module.
+    auto exports = exportsOf({ { .name = "Tools",
+                                 .source = "type W<'a> = (list<'a>) where true\n"
+                                           "let hs: W<(str -> str uses console)> = W []\n" } });
+    auto const tools = analysed("type W<'a> = (list<'a>) where true\n"
+                                "let hs: W<(str -> str uses console)> = W []\n",
+                                {},
+                                endo::typedtree::FileKind::Module);
+    auto interface = *exports.at("Tools");
+    interface.values.at("hs").effects =
+        ValueEffects { .type = tools.effects.definitions.at(nodeOf(tools, "hs")), .get = {}, .set = {} };
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    CHECK(mainOf(analysed("import Tools\nfor h in Tools.hs do ignore (h \"a\")\n", exports)) == "console");
+}
+
+TEST_CASE("EffectInference: every part of an expression counts", "[frontend][effects]")
+{
+    checkMain({
+        { "(println >> ignore) \"a\"\n", "console" },
+        { "(ignore << println) \"a\"\n", "console" },
+        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\ngo (fun a b -> println b)\n", "console" },
+        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\n"
+          "let first (a: str) =\n    println a\n    fun (b: str) -> ()\ngo first\n",
+          "console" },
+        { "match 1 with\n| n when env \"A\" == None -> ()\n| _ -> ()\n", "env" },
+        { "ignore [for n in [1] when env \"A\" == None -> n]\n", "env" },
+        { "try () finally println 1\n", "console" },
+        { "while env \"A\" == None do ()\n", "env, diverge" },
+        { "ignore (true && env \"A\" == None)\n", "env" },
+        { "ignore (true || env \"A\" == None)\n", "env" },
+        { "ignore (None == env \"A\")\n", "env" },
+        { "ignore (1 + rand 1 2)\n", "random" },
+        { "ignore ([1; 2][rand 0 1])\n", "random" },
+        { "ignore (& echo (toText (rand 0 1)))\n", "random" },
+        { "ignore ((Some (fun () -> println 1)).map (fun g -> g ()))\n", "console" },
+        { "let f (r: result<i64, (unit -> unit uses console)>) =\n"
+          "    try\n        ignore (r?)\n        Ok 1\n    with\n    | Error g ->\n        g ()\n        1\n"
+          "ignore (f (Ok 1))\n",
+          "console" },
+    });
+    // What a function in a returned list may be given stays there.
+    CHECK(mismatchesOf(analysed("let hs () = [fun (g: unit -> unit uses net) -> g ()]\n"
+                                "for h in hs () do h (fun () -> println 1)\n"))
+          == "2:21 Argument given console allowed net taker hs\n");
+}
+
+TEST_CASE("EffectInference: the catalogue says something about every function", "[frontend][effects]")
+{
+    auto const& catalogue = Catalogue::builtIn();
+    for (auto const& function: catalogue.functions())
+    {
+        INFO(function.name);
+        CHECK(function.effects.arrows.size() == countArrows(function.type.types, function.type.type));
+    }
+    // The inference takes it for granted that no type of the catalogue holds a function.
+    for (auto const& type: catalogue.types())
+    {
+        INFO(type.name);
+        auto hasFunction = false;
+        auto const visit = [&](this auto const& self, auto const& node) -> void {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::TypeExpr>)
+                hasFunction = hasFunction || std::holds_alternative<syntax::FunctionType>(node.node);
+            syntax::forEachChild(node, self);
+        };
+        if (type.declaration != nullptr)
+            std::visit([&](auto const& definition) { syntax::forEachChild(definition, visit); },
+                       type.declaration->definition);
+        CHECK_FALSE(hasFunction);
+    }
+}
+
 TEST_CASE("EffectInference: the order of a group does not matter", "[frontend][effects]")
 {
     checkMain({
