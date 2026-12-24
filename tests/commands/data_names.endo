@@ -3,7 +3,7 @@
 # description: cd, mkdir and ls take a computed argument for a name, and say why it was no option
 # expect: true
 # expect: true
-# expect: cd: true
+# expect: cd: 1
 # expect: ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])
 # expect: exit 2, not passed on
 # mode: check
@@ -20,9 +20,11 @@ ignore (File.writeAll "-/inside" "")
 & cd (dash)
 println (File.exists "inside")
 & cd ..
-match (& cd ("no-such-folder")) with
+// Not back to where it was, as with a `-` that is written.
+& rm -r ./-
+match (& cd (dash)) with
 | Ok _ -> println "changed"
-| Error e -> println $"cd: {contains "no-such-folder" e.message}"
+| Error e -> println $"cd: {e.code}"
 
 let errors () = (File.readAll "errors" ?| "") |> lines
 

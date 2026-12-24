@@ -25,6 +25,7 @@ uses console, process, fs.read
 
 let dash = "-"
 & echo b | cat (dash)
+println ""
 & echo b | cat -
 
 let e = "-e"
