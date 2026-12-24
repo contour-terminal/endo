@@ -6,7 +6,7 @@
 #include <system_error>
 #include <utility>
 
-#include <curl/curl.h>
+#include "CurlLibrary.hpp"
 
 namespace endo::http
 {
@@ -20,15 +20,15 @@ namespace
         static void acquire()
         {
             std::scoped_lock lock { mutex };
-            if (refCount++ == 0)
-                curl_global_init(CURL_GLOBAL_DEFAULT);
+            if (refCount++ == 0 && curlLibrary() != nullptr)
+                curlLibrary()->globalInit(CURL_GLOBAL_DEFAULT);
         }
 
         static void release()
         {
             std::scoped_lock lock { mutex };
-            if (--refCount == 0)
-                curl_global_cleanup();
+            if (--refCount == 0 && curlLibrary() != nullptr)
+                curlLibrary()->globalCleanup();
         }
 
       private:
@@ -81,7 +81,7 @@ namespace
     /// Maps a CURLcode to an HttpError.
     HttpError makeError(CURLcode code)
     {
-        return HttpError { .curlCode = static_cast<int>(code), .message = curl_easy_strerror(code) };
+        return HttpError { .curlCode = static_cast<int>(code), .message = curlLibrary()->easyStrerror(code) };
     }
 
     /// Maps a CURLE_WRITE_ERROR with max-size context to a friendlier message.
@@ -216,14 +216,15 @@ namespace
 HttpClient::HttpClient()
 {
     CurlGlobalGuard::acquire();
-    _handle = curl_easy_init();
+    // Without the library, each request fails with a message.
+    _handle = curlLibrary() == nullptr ? nullptr : curlLibrary()->easyInit();
 }
 
 HttpClient::~HttpClient()
 {
     if (_handle)
     {
-        curl_easy_cleanup(static_cast<CURL*>(_handle));
+        curlLibrary()->easyCleanup(static_cast<CURL*>(_handle));
         _handle = nullptr;
     }
     CurlGlobalGuard::release();
@@ -239,7 +240,7 @@ HttpClient& HttpClient::operator=(HttpClient&& other) noexcept
     if (this != &other)
     {
         if (_handle)
-            curl_easy_cleanup(static_cast<CURL*>(_handle));
+            curlLibrary()->easyCleanup(static_cast<CURL*>(_handle));
         _handle = std::exchange(other._handle, nullptr);
         // No need to adjust global ref count: both objects already hold one
     }
@@ -252,81 +253,82 @@ void HttpClient::setupRequest(void* curlHandle, HttpRequest const& request, void
     auto* headerList = static_cast<curl_slist*>(slist);
 
     // URL
-    curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
+    curlLibrary()->easySetopt(curl, CURLOPT_URL, request.url.c_str());
 
     // Method
     switch (request.method)
     {
         case HttpMethod::Get: break; // Default
-        case HttpMethod::Post: curl_easy_setopt(curl, CURLOPT_POST, 1L); break;
-        case HttpMethod::Put: curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT"); break;
-        case HttpMethod::Delete: curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE"); break;
-        case HttpMethod::Head: curl_easy_setopt(curl, CURLOPT_NOBODY, 1L); break;
-        case HttpMethod::Patch: curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PATCH"); break;
+        case HttpMethod::Post: curlLibrary()->easySetopt(curl, CURLOPT_POST, 1L); break;
+        case HttpMethod::Put: curlLibrary()->easySetopt(curl, CURLOPT_CUSTOMREQUEST, "PUT"); break;
+        case HttpMethod::Delete: curlLibrary()->easySetopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE"); break;
+        case HttpMethod::Head: curlLibrary()->easySetopt(curl, CURLOPT_NOBODY, 1L); break;
+        case HttpMethod::Patch: curlLibrary()->easySetopt(curl, CURLOPT_CUSTOMREQUEST, "PATCH"); break;
     }
 
     // Request body (POST/PUT/PATCH)
     if (!request.body.empty())
     {
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, request.body.c_str());
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(request.body.size()));
+        curlLibrary()->easySetopt(curl, CURLOPT_POSTFIELDS, request.body.c_str());
+        curlLibrary()->easySetopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(request.body.size()));
     }
 
     // Request headers
     if (headerList)
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);
+        curlLibrary()->easySetopt(curl, CURLOPT_HTTPHEADER, headerList);
 
     // Redirects
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, request.followRedirects ? 1L : 0L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, request.maxRedirects);
+    curlLibrary()->easySetopt(curl, CURLOPT_FOLLOWLOCATION, request.followRedirects ? 1L : 0L);
+    curlLibrary()->easySetopt(curl, CURLOPT_MAXREDIRS, request.maxRedirects);
 
     // Timeout
     if (request.timeout.has_value())
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(request.timeout->count()));
+        curlLibrary()->easySetopt(curl, CURLOPT_TIMEOUT, static_cast<long>(request.timeout->count()));
 }
 
 std::expected<HttpResponse, HttpError> HttpClient::execute(HttpRequest const& request) const
 {
     if (!_handle)
-        return std::unexpected(HttpError { .curlCode = -1, .message = "CURL handle not initialized" });
+        return std::unexpected(
+            HttpError { .curlCode = -1, .message = "libcurl cannot be used on this system" });
 
     auto* curl = static_cast<CURL*>(_handle);
 
     // Reset handle state from any prior request
-    curl_easy_reset(curl);
+    curlLibrary()->easyReset(curl);
 
     // Build request header list
     curl_slist* headerList = nullptr;
     for (auto const& h: request.headers)
-        headerList = curl_slist_append(headerList, h.c_str());
+        headerList = curlLibrary()->slistAppend(headerList, h.c_str());
 
     setupRequest(curl, request, headerList);
 
     // Write callback for response body
     HttpResponse response {};
     auto writeContext = std::make_pair(&response.body, request.maxResponseSize);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeContext);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEDATA, &writeContext);
 
     // Header callback for response headers
-    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response.headers);
+    curlLibrary()->easySetopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
+    curlLibrary()->easySetopt(curl, CURLOPT_HEADERDATA, &response.headers);
 
     // Progress callback
     auto progressCb = request.progressCallback; // Copy for stable address
     if (progressCb)
     {
-        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallbackWrapper);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progressCb);
+        curlLibrary()->easySetopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curlLibrary()->easySetopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallbackWrapper);
+        curlLibrary()->easySetopt(curl, CURLOPT_XFERINFODATA, &progressCb);
     }
 
     // Perform the request
-    auto const result = curl_easy_perform(curl);
+    auto const result = curlLibrary()->easyPerform(curl);
 
     // Clean up request headers
     if (headerList)
-        curl_slist_free_all(headerList);
+        curlLibrary()->slistFreeAll(headerList);
 
     if (result != CURLE_OK)
     {
@@ -336,7 +338,7 @@ std::expected<HttpResponse, HttpError> HttpClient::execute(HttpRequest const& re
     }
 
     // Get status code
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
+    curlLibrary()->easyGetinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
 
     return response;
 }
@@ -355,12 +357,13 @@ std::expected<HttpResponse, HttpError> HttpClient::download(HttpRequest const& r
                                                             std::filesystem::path const& outputPath) const
 {
     if (!_handle)
-        return std::unexpected(HttpError { .curlCode = -1, .message = "CURL handle not initialized" });
+        return std::unexpected(
+            HttpError { .curlCode = -1, .message = "libcurl cannot be used on this system" });
 
     auto* curl = static_cast<CURL*>(_handle);
 
     // Reset handle state from any prior request
-    curl_easy_reset(curl);
+    curlLibrary()->easyReset(curl);
 
     // Open output file
     std::ofstream file(outputPath, std::ios::binary);
@@ -371,34 +374,34 @@ std::expected<HttpResponse, HttpError> HttpClient::download(HttpRequest const& r
     // Build request header list
     curl_slist* headerList = nullptr;
     for (auto const& h: request.headers)
-        headerList = curl_slist_append(headerList, h.c_str());
+        headerList = curlLibrary()->slistAppend(headerList, h.c_str());
 
     setupRequest(curl, request, headerList);
 
     // File write callback (streams directly to disk)
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, fileWriteCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &file);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEFUNCTION, fileWriteCallback);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEDATA, &file);
 
     // Header callback for response headers
     HttpResponse response {};
-    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response.headers);
+    curlLibrary()->easySetopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
+    curlLibrary()->easySetopt(curl, CURLOPT_HEADERDATA, &response.headers);
 
     // Progress callback
     auto progressCb = request.progressCallback; // Copy for stable address
     if (progressCb)
     {
-        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallbackWrapper);
-        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progressCb);
+        curlLibrary()->easySetopt(curl, CURLOPT_NOPROGRESS, 0L);
+        curlLibrary()->easySetopt(curl, CURLOPT_XFERINFOFUNCTION, progressCallbackWrapper);
+        curlLibrary()->easySetopt(curl, CURLOPT_XFERINFODATA, &progressCb);
     }
 
     // Perform the request
-    auto const result = curl_easy_perform(curl);
+    auto const result = curlLibrary()->easyPerform(curl);
 
     // Clean up request headers
     if (headerList)
-        curl_slist_free_all(headerList);
+        curlLibrary()->slistFreeAll(headerList);
 
     // Close file before any error handling that may delete it
     file.close();
@@ -412,7 +415,7 @@ std::expected<HttpResponse, HttpError> HttpClient::download(HttpRequest const& r
     }
 
     // Get status code
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
+    curlLibrary()->easyGetinfo(curl, CURLINFO_RESPONSE_CODE, &response.statusCode);
 
     return response;
 }
@@ -422,17 +425,18 @@ std::expected<long, HttpError> HttpClient::executeStreaming(HttpRequest const& r
                                                             std::string* errorBody) const
 {
     if (!_handle)
-        return std::unexpected(HttpError { .curlCode = -1, .message = "CURL handle not initialized" });
+        return std::unexpected(
+            HttpError { .curlCode = -1, .message = "libcurl cannot be used on this system" });
 
     auto* curl = static_cast<CURL*>(_handle);
 
     // Reset handle state from any prior request
-    curl_easy_reset(curl);
+    curlLibrary()->easyReset(curl);
 
     // Build request header list
     curl_slist* headerList = nullptr;
     for (auto const& h: request.headers)
-        headerList = curl_slist_append(headerList, h.c_str());
+        headerList = curlLibrary()->slistAppend(headerList, h.c_str());
 
     setupRequest(curl, request, headerList);
 
@@ -441,15 +445,15 @@ std::expected<long, HttpError> HttpClient::executeStreaming(HttpRequest const& r
     parserState.callback = &callback;
     if (errorBody)
         parserState.rawCapture = errorBody;
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, sseWriteCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &parserState);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEFUNCTION, sseWriteCallback);
+    curlLibrary()->easySetopt(curl, CURLOPT_WRITEDATA, &parserState);
 
     // Perform the request
-    auto const result = curl_easy_perform(curl);
+    auto const result = curlLibrary()->easyPerform(curl);
 
     // Clean up request headers
     if (headerList)
-        curl_slist_free_all(headerList);
+        curlLibrary()->slistFreeAll(headerList);
 
     // If the callback aborted, curl returns CURLE_WRITE_ERROR — that's expected
     if (result != CURLE_OK && !(result == CURLE_WRITE_ERROR && parserState.aborted))
@@ -457,7 +461,7 @@ std::expected<long, HttpError> HttpClient::executeStreaming(HttpRequest const& r
 
     // Get status code
     long statusCode = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &statusCode);
+    curlLibrary()->easyGetinfo(curl, CURLINFO_RESPONSE_CODE, &statusCode);
 
     // On success, clear any captured raw data (only needed for error responses).
     if (statusCode == 200 && errorBody)
