@@ -23,6 +23,7 @@ enum class Surrounding : uint8_t
     Seq,       ///< The body of a `seq`.
     Loop,      ///< The body of a loop.
     Finally,   ///< What stands behind `finally`.
+    Module,    ///< The definitions of a `module M =`.
     Condition, ///< A clause, `where`, `assert` or `assume`.
 };
 
@@ -119,6 +120,12 @@ class RuleWalk
     void visitParts(this Self& self, syntax::Seq const& node)
     {
         self.visitInside(Surrounding::Seq, node);
+    }
+
+    template <typename Self>
+    void visitParts(this Self& self, syntax::ModuleDecl const& node)
+    {
+        self.visitInside(Surrounding::Module, node);
     }
 
     template <typename Self>

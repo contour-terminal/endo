@@ -464,7 +464,9 @@ ExprPtr Parser::parseApplication()
     // It is about the arguments of this function, not about what stands in them.
     auto const stage = std::exchange(_placeholders.stage, PlaceholderBinder::Parentheses);
     auto expr = parsePostfix();
-    if (startsArgument())
+    if (isBehindValueOfPart())
+        failBackgroundValue();
+    else if (startsArgument())
         expr = parseArguments(start, std::move(expr), stage);
     _placeholders.stage = stage;
     if (at(Token::QuestionPipe) && !isBoundary(peek()))
@@ -485,6 +487,8 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, Placeho
         if (_layout.place == Place::Head && peek().isFirstOnLine && !_headLine)
             _headLine = _cursor.previousRange();
         arguments.push_back(parseArgument(stage));
+        if (isBehindValueOfPart())
+            failBackgroundValue();
     }
     auto const* const name = std::get_if<Name>(&callee->node);
     auto const maybeCommand =
