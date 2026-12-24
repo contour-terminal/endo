@@ -83,10 +83,10 @@ TypeVariable = "'" Name ;
 TypeDef     = "type" Name [ "<" TypeParam { "," TypeParam } ">" ] "=" TypeBody [ "where" Condition ] ;
 TypeParam   = TypeVariable [ ":" Type ] ;
 TypeBody    = "{" Field { ";" Field } [ ";" ] "}"
-            | Case { Case }
+            | [ "|" ] Case { "|" Case }
             | PlainType ;
 Field       = Name ":" Type ;
-Case        = "|" Name [ "of" Part { "*" Part } ] ;
+Case        = Name [ "of" Part { "*" Part } ] ;
 Part        = [ Name ":" ] TypeAtom ;
 ```
 

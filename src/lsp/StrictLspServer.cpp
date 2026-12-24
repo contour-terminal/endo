@@ -268,11 +268,13 @@ StrictLspServer::StrictLspServer(std::istream& input,
                                  std::ostream& output,
                                  core::platform::FileSystem const& files,
                                  std::vector<std::filesystem::path> searchPaths,
+                                 std::string_view version,
                                  EffectChecks effects):
     _input { input },
     _output { output },
     _catalogue { Catalogue::builtIn() },
     _files { files, std::move(searchPaths) },
+    _version { version },
     _modules { _files },
     _analyzer { _catalogue, _modules, effects }
 {
@@ -409,7 +411,7 @@ Json StrictLspServer::initialize(Json const& params)
               { "completionProvider",
                 Json { { "triggerCharacters", Json::array({ ".", " " }) }, { "resolveProvider", true } } },
           } },
-        { "serverInfo", Json { { "name", "endo-lsp" }, { "version", "0.2.0" } } },
+        { "serverInfo", Json { { "name", "endo-lsp" }, { "version", _version } } },
     };
 }
 

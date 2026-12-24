@@ -33,9 +33,13 @@ Path.separator: none
 Path.temporary_directory: env
 Process.kill: process
 Process.signal: process
+Prompt.expand: fs.read
 Prompt.get: state
+Prompt.lastExitCode: none
 Prompt.set: state
 Prompt.setFunction: state
+Prompt.show: console
+Prompt.words: none
 Shell.bind: state
 Shell.loadEnvironment: fs.read, process, env, state
 Shell.setUserVariable: console

@@ -117,7 +117,9 @@ bool Inferrer::reportEnd(syntax::Expr const& expr, TermId expected, TermId actua
     if (_unifier.is(actual, Primitive::Unit))
         hint = std::format("write {} () behind it, on a line of its own", wrapper);
     else if (actualKind != TermKind::Option && actualKind != TermKind::Result)
-        hint = std::format("end with {} (…)", wrapper);
+        hint = std::format("end with {} (…){}",
+                           wrapper,
+                           isOption ? ", or write ?| and another value in place of the '?'" : "");
     auto write = TermWriter { _unifier };
     _errors.report(
         valueOf(expr).range, write.format("expected {}, got {}", expected, actual), std::move(hint));

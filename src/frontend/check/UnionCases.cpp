@@ -61,7 +61,8 @@ UnionCases::UnionCases(ResolvedFile const& file, Catalogue const& catalogue, Mod
                 cases.push_back({ .name = each.name, .content = contentOf(each.parts.size()) });
             unions.emplace_back(TypeRef { .module = module->name, .name = typeName }, std::move(cases));
         }
-        add(std::move(unions), name + ".");
+        // The names of earlier commands stand alone.
+        add(std::move(unions), isSession(name) ? std::string {} : name + ".");
     }
 
     // Nothing but the type can stand in front of these cases, see CaseScope::InType. So their names never

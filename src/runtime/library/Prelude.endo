@@ -333,6 +333,14 @@ module Option =
         | None -> fallback
         | Some content -> content
 
+# --- Commands ---
+
+module Command =
+    /// Lets nothing start with a text that must not be empty, such as the folder of `$DIR/x` at the prompt.
+    /// @return The text, or an `Error` with the code 1 and the message if it is empty.
+    let notEmpty (message: str) (text: str): result<str, Error> =
+        if text == "" then Error { code = 1; message = message } else Ok text
+
 # --- Permissions of a file ---
 
 module FileMode =

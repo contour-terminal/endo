@@ -147,6 +147,21 @@ val Command.home : str -> str uses env
 /// The text with a line feed at its end. Unchanged if it is empty or already ends with one.
 val Command.endLine : str -> str
 
+/// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
+/// it.
+val Prompt.show : 'a -> unit uses console
+
+/// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
+val Prompt.lastExitCode : i64
+
+/// The words of a text, divided at blanks, tabs and line breaks; no word is empty. Only the prompt has it, for
+/// `$(command)` alone.
+val Prompt.words : str -> list<str>
+
+/// The paths that a pattern for file names matches, or an `Error` if there are none. Only the prompt has it, for the
+/// words of functions with `...rest`.
+val Prompt.expand : str -> result<list<str>, Error> uses fs.read
+
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.
@@ -458,6 +473,8 @@ val Path.temporary_directory : unit -> str uses env
 /// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
 /// On Windows, no separator is added behind a drive alone: `C:` with `b` is `C:b`, and with an empty path it
 /// stays `C:`, since `C:\` is another directory. A second path such as `\b` keeps the share of the first.
+/// In front of a second path that begins with `*` or `?`, the separator on Windows is `/`, so that the
+/// result is a pattern: a `\` there would make the character ordinary.
 val Path.join : str -> str -> str
 
 /// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,

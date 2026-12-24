@@ -29,7 +29,7 @@ let rc = httpServe 8080 handler
 
 TEST_CASE("httpServe.bare_statement_generates_ir", "[fsharp][builtin][net][http]")
 {
-    // httpServe is registered as a statement-level builtin (compilerBuiltins), so the natural
+    // httpServe is registered as a statement-level builtin (CompilerBuiltins), so the natural
     // bare-statement form parses as an F# application and lowers through the builtin-call codegen
     // — rather than being routed to external-command dispatch (the historical "program not found").
     CHECK(generatesIRSuccessfully(R"(

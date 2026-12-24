@@ -43,7 +43,7 @@ struct CheckSettings
     std::function<std::uintmax_t(std::filesystem::path const&)> namesOf;
 };
 
-/// @param environment Read for `HOME`, which has the user's modules, and for `NO_COLOR`.
+/// @param environment Read for the folder of the user's modules, see moduleFolders(), and for `NO_COLOR`.
 /// @param target Where the error stream goes.
 /// @return The settings for the command as the user runs it.
 [[nodiscard]] CheckSettings checkSettingsFor(core::Environment const& environment, ErrorTarget target);

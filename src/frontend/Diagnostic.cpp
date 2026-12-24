@@ -53,6 +53,12 @@ namespace
         return (character < 0x20 && character != U'\t') || (character >= 0x7F && character <= 0x9F);
     }
 
+    /// @return Whether the character is one of Unicode that ends a line or a paragraph.
+    [[nodiscard]] constexpr bool isLineSeparator(char32_t character) noexcept
+    {
+        return character == 0x2028 || character == 0x2029;
+    }
+
     /// Builds the line that goes under a source line: it indents as far as the range starts and then
     /// has a caret for each terminal column of the range.
     /// @param line The source line.
@@ -200,7 +206,7 @@ void Diagnostics::add(Severity severity, SourceRange range, std::string message,
                                         .hint = std::move(hint) });
 }
 
-std::string printable(std::string_view text)
+std::string printable(std::string_view text, Tabs tabs)
 {
     auto result = std::string {};
     result.reserve(text.size());
@@ -208,6 +214,7 @@ std::string printable(std::string_view text)
     {
         auto const [character, length] = firstCharacterOf(text);
         auto const isShown = character != ReplacementCharacter && !isControl(character)
+                             && !isLineSeparator(character) && (character != U'\t' || tabs == Tabs::Keep)
                              && lookOf(character) != CharacterLook::DirectionChange;
         result += isShown ? text.substr(0, length) : Placeholder;
         text.remove_prefix(length);
@@ -258,14 +265,16 @@ std::optional<Excerpt> excerptOf(SourceRange const& range, std::string_view sour
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
-    auto text = std::format("{}: {}\n  --> {}",
+    auto text = std::format("{}: {}\n  --> {}{}",
                             nameOf(diagnostic.severity),
                             printable(diagnostic.message),
-                            printable(diagnostic.file));
+                            printable(diagnostic.file, Tabs::Replace),
+                            // A typed line has no name.
+                            diagnostic.file.empty() || range.line == 0 ? "" : ":");
 
     if (auto const excerpt = excerptOf(range, source))
         text +=
-            std::format(":{}:{}\n  | {}\n    {}\n", range.line, range.column, excerpt->line, excerpt->marks);
+            std::format("{}:{}\n  | {}\n    {}\n", range.line, range.column, excerpt->line, excerpt->marks);
     else
         text += '\n';
 

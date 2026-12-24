@@ -77,7 +77,7 @@ namespace
                                isSession ? SessionVersion : Version,
                                quote(_tree.fileName()),
                                wordOf(_tree.kind()),
-                               isSession ? " " + quote(_tree.sessionName()) : std::string {},
+                               hasOwnName() ? " " + quote(_tree.moduleName()) : std::string {},
                                _out,
                                uses,
                                declarations,
@@ -88,6 +88,13 @@ namespace
         [[nodiscard]] std::span<MarkId const> marks() const noexcept { return _marks; }
 
       private:
+        /// @return Whether the name of the tree does not follow from that of its file.
+        [[nodiscard]] bool hasOwnName() const
+        {
+            return _tree.kind() == FileKind::Session
+                   || _tree.moduleName() != Tree { _tree.fileName(), _tree.kind() }.moduleName();
+        }
+
         // {{{ layout
 
         /// Writes one token, with a space before it unless it starts a line or a form. A line was started

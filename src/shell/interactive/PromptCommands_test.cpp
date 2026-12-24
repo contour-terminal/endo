@@ -4,6 +4,7 @@
 #include <core/platform/SystemInfo.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
 #include <format>
@@ -16,6 +17,18 @@
 
 using namespace endo::interactive::testing;
 using namespace std::string_view_literals;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+/// Whether the terminal of TestPrompt is one. On Windows it is two pipes (WindowsTestPTY), so what is only
+/// written for a terminal is not there: variables of the terminal, links, colors and rendered markdown.
+#if defined(_WIN32)
+constexpr auto HasTerminal = false;
+#else
+constexpr auto HasTerminal = true;
+#endif
+} // namespace
 
 TEST_CASE("prompt.unset")
 {
@@ -25,11 +38,11 @@ TEST_CASE("prompt.unset")
     CHECK(prompt("unset MYVAR").exitCode == 0);
     CHECK_FALSE(prompt.env.get("MYVAR").has_value());
     CHECK(prompt("unset NOT_DEFINED").exitCode == 0);
-    CHECK(prompt.take().empty());
+    CHECK(prompt.take() == "");
 
     // shell.builtin.unset_refused_name_is_reported
     CHECK(prompt(R"(unset "A=B")").exitCode == 1);
-    CHECK(prompt.take().contains("cannot unset 'A=B'"));
+    CHECK_THAT(prompt.take(), ContainsSubstring("cannot unset 'A=B'"));
 }
 
 TEST_CASE("prompt.jobs_that_do_not_exist")
@@ -44,8 +57,17 @@ TEST_CASE("prompt.jobs_that_do_not_exist")
     {
         CAPTURE(line);
         CHECK(prompt(line).exitCode != 0);
-        CHECK(prompt.take().contains(message));
+        CHECK_THAT(prompt.take(), ContainsSubstring(message));
     }
+}
+
+TEST_CASE("prompt.did_you_mean")
+{
+    auto prompt = TestPrompt {};
+    CHECK(prompt("ecoh hi").exitCode == 127);
+    CHECK_THAT(prompt.take(), ContainsSubstring("'ecoh' was not found, did you mean 'echo'?"));
+    std::ignore = prompt("zzz_unlikely");
+    CHECK_FALSE(prompt.take().contains("did you mean"));
 }
 
 TEST_CASE("prompt.set_user_var")
@@ -55,7 +77,8 @@ TEST_CASE("prompt.set_user_var")
     for (auto const* const name: { "FOO", "my_app.tab-1" })
     {
         CHECK(prompt(std::format("set-user-var {} bar", name)).exitCode == 0);
-        CHECK(prompt.take() == std::format("\033]1337;SetUserVar={}=YmFy\033\\", name));
+        auto const sent = std::format("\033]1337;SetUserVar={}=YmFy\033\\", name);
+        CHECK(prompt.take() == (HasTerminal ? sent : std::string {}));
     }
 }
 
@@ -67,7 +90,7 @@ TEST_CASE("prompt.function_with_rest")
     CHECK(prompt("greet a b").exitCode == 0);
     CHECK(prompt.take() == "hello a b\n");
     CHECK(prompt("greet a | cat").exitCode == 1);
-    CHECK_FALSE(prompt.take().contains("hello a"));
+    CHECK(prompt.take().starts_with("error: 'greet' is a function"));
 }
 
 #if !defined(_WIN32)
@@ -90,8 +113,9 @@ TEST_CASE("prompt.cat.binary_file")
     // shell.builtin.cat_binary_file_refuses_output
     auto prompt = TestPrompt {};
     auto const file = prompt.write("binary.dat", "hello\0world"sv);
-    CHECK(prompt(std::format("cat {}", file.generic_string())).exitCode == 1);
-    CHECK_FALSE(prompt.output().contains("world"));
+    // Only a terminal is kept from the bytes of a binary file.
+    CHECK(prompt(std::format("cat {}", file.generic_string())).exitCode == (HasTerminal ? 1 : 0));
+    CHECK(prompt.output().contains("world") == !HasTerminal);
 }
 
 TEST_CASE("prompt.cat.markdown")
@@ -101,25 +125,35 @@ TEST_CASE("prompt.cat.markdown")
         prompt.write("page.md", "# Title\n\nSee [Docs](https://endo-lang.org/).\n").generic_string();
     auto const text = prompt.write("text.md", "Hello\n").generic_string();
 
-    // shell.builtin.cat_markdown_renders_on_tty: a link, and a title of double height.
-    CHECK(prompt(std::format("cat {}", page)).exitCode == 0);
-    auto const shown = prompt.take();
-    for (auto const part:
-         { "\033]8;;https://endo-lang.org/\033\\"sv, "\033#3"sv, "\033#4"sv, "Title"sv, "Docs"sv })
+    if constexpr (HasTerminal)
     {
-        CAPTURE(part);
-        CHECK(shown.contains(part));
-    }
-    CHECK_FALSE(shown.contains("# Title"));
-    CHECK_FALSE(shown.contains("[Docs]("));
+        // shell.builtin.cat_markdown_renders_on_tty: a link, and a title of double height.
+        CHECK(prompt(std::format("cat {}", page)).exitCode == 0);
+        auto const shown = prompt.take();
+        for (auto const part:
+             { "\033]8;;https://endo-lang.org/\033\\"sv, "\033#3"sv, "\033#4"sv, "Title"sv, "Docs"sv })
+        {
+            CAPTURE(part);
+            CHECK(shown.contains(part));
+        }
+        CHECK_FALSE(shown.contains("# Title"));
+        CHECK_FALSE(shown.contains("[Docs]("));
 
-    // shell.builtin.cat_markdown_is_indented_by_default, .._indent_flag_overrides_the_default
-    CHECK(prompt(std::format("cat {}", text)).take().contains(" Hello"));
-    CHECK(prompt(std::format("cat --indent 5 {}", text)).take().contains("     Hello"));
-    // shell.builtin.cat_markdown_indent_zero_hugs_the_left_edge
-    auto const atTheEdge = prompt(std::format("cat --indent=0 {}", text)).take();
-    CHECK(atTheEdge.contains("Hello"));
-    CHECK_FALSE(atTheEdge.contains(" Hello"));
+        // shell.builtin.cat_markdown_is_indented_by_default, .._indent_flag_overrides_the_default
+        CHECK(prompt(std::format("cat {}", text)).take().contains(" Hello"));
+        CHECK(prompt(std::format("cat --indent 5 {}", text)).take().contains("     Hello"));
+        // shell.builtin.cat_markdown_indent_zero_hugs_the_left_edge
+        auto const atTheEdge = prompt(std::format("cat --indent=0 {}", text)).take();
+        CHECK(atTheEdge.contains("Hello"));
+        CHECK_FALSE(atTheEdge.contains(" Hello"));
+    }
+    else
+    {
+        // The files as they are.
+        CHECK(prompt(std::format("cat {}", page)).exitCode == 0);
+        CHECK(prompt.take().contains("# Title"));
+        CHECK(prompt(std::format("cat {}", text)).take().contains("Hello"));
+    }
 }
 
 TEST_CASE("prompt.ls.links")
@@ -137,12 +171,14 @@ TEST_CASE("prompt.ls.links")
 
     auto const listing = prompt(std::format("(ls \"{}\")?", folder)).take();
     CHECK(prompt.exitCode == 0);
-    CHECK(listing.contains(linkTo("plain.txt")));
-    CHECK(listing.contains(linkTo("with%20space.txt")));
-    CHECK(listing.contains("\033]8;;\033\\"));
+    CHECK(listing.contains("plain.txt"));
+    CHECK(listing.contains(linkTo("plain.txt")) == HasTerminal);
+    CHECK(listing.contains(linkTo("with%20space.txt")) == HasTerminal);
+    CHECK(listing.contains("\033]8;;\033\\") == HasTerminal);
 
     auto const folders = prompt(std::format("ls {} |> filter _.isDir", folder)).take();
-    CHECK(folders.contains(linkTo("subdir")));
+    CHECK(folders.contains("subdir"));
+    CHECK(folders.contains(linkTo("subdir")) == HasTerminal);
     CHECK_FALSE(folders.contains("plain.txt"));
 
     std::ignore = prompt("Shell.hyperlinks <- false");
@@ -150,5 +186,5 @@ TEST_CASE("prompt.ls.links")
     CHECK(withoutLinks.contains("plain.txt"));
     CHECK_FALSE(withoutLinks.contains("]8;;file://"));
     // It still has its colors.
-    CHECK(withoutLinks.contains("\033["));
+    CHECK(withoutLinks.contains("\033[") == HasTerminal);
 }

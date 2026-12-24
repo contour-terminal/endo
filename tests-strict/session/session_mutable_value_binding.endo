@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Mutable binding persists across prompts (initial value preserved)
+# expect: 0
+# session-separator: ---
+# mode: prompt
+
+let mut x = 0
+
+# ---
+print x

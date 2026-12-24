@@ -89,6 +89,7 @@ add_library(endo-frontend-objects OBJECT
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
+    check/PromptOnlyCommands.hpp
     check/InferrerBranch.cpp
     check/InferrerCommand.cpp
     check/InferrerDefinition.cpp
@@ -126,6 +127,8 @@ add_library(endo-frontend-objects OBJECT
     check/LowererWrapped.cpp
     check/Lowering.hpp
     check/Lowering.cpp
+    check/ModuleCheck.hpp
+    check/ModuleCheck.cpp
     check/Modules.hpp
     check/Modules.cpp
     check/NameErrors.hpp
@@ -193,24 +196,41 @@ add_library(endo-frontend-objects OBJECT
     check/UnionCases.cpp
     prompt/Prompt.hpp
     prompt/Prompt.cpp
+    prompt/PromptCheck.hpp
+    prompt/PromptCheck.cpp
+    prompt/PromptFeed.hpp
+    prompt/PromptFeed.cpp
     prompt/PromptScope.hpp
     prompt/PromptScope.cpp
+    prompt/PromptHighlights.hpp
+    prompt/PromptHighlights.cpp
     prompt/PromptTypes.hpp
     prompt/PromptView.hpp
     prompt/PromptView.cpp
     prompt/PromptViewContents.hpp
+    prompt/SessionFileCheck.hpp
+    prompt/SessionFileCheck.cpp
+    prompt/SessionModules.hpp
+    prompt/SessionModules.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
+    syntax/DroppedSyntax.cpp
+    syntax/DroppedSyntax.hpp
     syntax/LostNames.hpp
+    syntax/Dialect.hpp
+    syntax/HereDocument.cpp
+    syntax/HereDocument.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
+    syntax/Dialect.hpp
     syntax/Parser.hpp
     syntax/Parser.cpp
     syntax/ParserCommand.cpp
     syntax/ParserCommandError.cpp
     syntax/ParserControl.cpp
     syntax/ParserDecl.cpp
+    syntax/ParserEnvironment.cpp
     syntax/ParserError.cpp
     syntax/ParserExpr.cpp
     syntax/ParserLet.cpp
@@ -222,16 +242,21 @@ add_library(endo-frontend-objects OBJECT
     syntax/ParserType.cpp
     syntax/Printer.hpp
     syntax/Printer.cpp
+    syntax/PromptBlock.hpp
+    syntax/PromptBlock.cpp
     syntax/PromptLine.hpp
     syntax/PromptLine.cpp
     syntax/PromptOperand.hpp
     syntax/PromptOperand.cpp
+    syntax/PromptRest.hpp
+    syntax/PromptRest.cpp
     syntax/PromptStart.hpp
     syntax/PromptStart.cpp
     syntax/PromptStartHints.hpp
     syntax/PromptStartHints.cpp
     syntax/PromptText.hpp
     syntax/PromptText.cpp
+    syntax/PromptVariables.cpp
     syntax/PromptWords.hpp
     syntax/PromptWords.cpp
     syntax/ShellText.hpp
@@ -357,8 +382,22 @@ if(ENDO_TESTING)
         check/Signatures_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
+        prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
+        prompt/PromptCheck_test.cpp
+        prompt/PromptEffects_test.cpp
+        prompt/PromptCommands_test.cpp
+        prompt/PromptFeed_test.cpp
+        prompt/PromptScope_test.cpp
+        prompt/PromptView_test.cpp
+        prompt/PromptTypes_test.cpp
+        prompt/SessionFile_test.cpp
+        prompt/TestFrontEnd.hpp
+        prompt/TestPrompt.hpp
+        prompt/TestRefusedLines.hpp
         syntax/Corpus_test.cpp
+        syntax/DroppedSyntax_test.cpp
+        syntax/HereDocument_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserComment_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -369,8 +408,11 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptEscape_test.cpp
         syntax/PromptLine_test.cpp
+        syntax/PromptRest_test.cpp
         syntax/PromptStart_test.cpp
+        syntax/PromptVariables_test.cpp
         syntax/PromptWords_test.cpp
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)

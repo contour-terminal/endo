@@ -12,7 +12,6 @@
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <chrono>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <string>
@@ -23,13 +22,20 @@
 namespace endo::engine
 {
 
-/// Asks the function that the user has registered for a command, see Engine::complete().
-/// @return The suggestions, none if there is no such function; or why it failed.
-using RegisteredCompletion = std::function<std::expected<std::vector<Completion>, std::string>(
+/// What a function that is registered for a command offers.
+struct RegisteredAnswer
+{
+    std::vector<Completion> suggestions; ///< None if there is no such function, or if it failed.
+    std::vector<std::string> errors;     ///< What went wrong, also in the files that register functions.
+};
+
+/// Asks the function that is registered for a command, see Engine::complete().
+using RegisteredCompletion = std::function<RegisteredAnswer(
     std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)>;
 
 /// Offers what today's completers know about commands: programs, files, options and earlier lines. It tells
-/// them what the place is, so they do not read the line for that.
+/// them what the place is, so they do not read the line for that. It also knows the variables of the
+/// environment.
 class ShellCommandWords final: public CommandWords
 {
   public:
@@ -53,6 +59,12 @@ class ShellCommandWords final: public CommandWords
 
     [[nodiscard]] std::vector<std::string> takeErrors() override { return std::exchange(_errors, {}); }
 
+    /// Finds what somebody probably meant, by the measure that the front end has for names. If the search
+    /// path has very many files and completion has not read it yet, only built-in commands count.
+    /// @param name A command that does not exist.
+    /// @return The closest built-in command or program; empty if none is close.
+    [[nodiscard]] std::string closestCommand(std::string_view name) const;
+
   private:
     /// What a function of the user has offered.
     struct Offered
@@ -70,6 +82,10 @@ class ShellCommandWords final: public CommandWords
     /// @return Files, written so that none is an option or the home directory.
     [[nodiscard]] std::vector<CompletionItem> filesFor(CompletionContext const& context);
 
+    /// @return The variables of the environment, with their values unless one looks like a secret.
+    [[nodiscard]] std::vector<CompletionItem> variablesFor(ide::CompletionSpot const& spot) const;
+
+    core::platform::ProcessEnvironment const& _environment;
     std::unique_ptr<ProcessProvider> _processes;                 ///< For the names of running programs.
     PathCommandIndex _programs;                                  ///< The programs in the search path.
     std::vector<std::unique_ptr<CompletionProvider>> _providers; ///< In the order in which they are asked.

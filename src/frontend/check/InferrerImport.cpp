@@ -53,6 +53,7 @@ void Inferrer::declareImported(ModuleInterface const& module, TypeOrigin origin)
                })
                | std::ranges::to<std::vector>();
     };
+    _declared.addFile(module.name, module.file);
     for (auto const& [name, type]: module.types)
     {
         if (!type.parts)
@@ -112,7 +113,8 @@ void Inferrer::defineImports()
         auto const& value = modules.at(import->module)->values.at(import->name);
         if (!value.type)
             continue; // Its definition has an error, which has been reported there.
-        auto const canBeSet = value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;
+        auto const canBeSet =
+            value.isMutable || value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;
         _importedValues.emplace(*import,
                                 Definition { .scheme = _unifier.import(*value.type),
                                              .mutability = canBeSet ? Mutability::Mutable : Mutability::Fixed,

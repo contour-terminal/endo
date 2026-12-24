@@ -19,12 +19,14 @@
 #include <vector>
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/check/LocalNames.hpp>
 #include <frontend/check/NameErrors.hpp>
 #include <frontend/check/NameLookup.hpp>
 #include <frontend/check/NameReporter.hpp>
 #include <frontend/check/NameTable.hpp>
+#include <frontend/check/PromptOnlyCommands.hpp>
 #include <frontend/check/RepeatedNames.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -100,15 +102,17 @@ namespace
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
+        /// @param earlier The names of earlier commands, or null.
         Resolver(ResolvedFile& result,
                  Catalogue const& catalogue,
                  PropertyAccess access,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 NameTable const* earlier):
             _result { result },
-            _lookup { builtins, names, _laterLocals },
+            _lookup { builtins, names, _laterLocals, earlier },
             _errors { errors },
             _diagnostics { diagnostics },
             _reporter { _lookup, _locals, catalogue, access, errors }
@@ -127,6 +131,9 @@ namespace
             _locals.leave();
             _result.mainLocalCount = _localCount;
             findUnused();
+            _result.lost.assign_range(_reporter.lostNames());
+            if (_result.kind == typedtree::FileKind::Session)
+                _result.opened = std::make_shared<NameTable const>(_lookup.openedNames());
         }
 
       private:
@@ -201,13 +208,90 @@ namespace
                 }
         }
 
+        /// @return Whether an expression can only be meant as a command: an unknown name with words behind
+        ///         it that are unknown too.
+        [[nodiscard]] bool isCommandWithWords(syntax::Expr const& expr) const
+        {
+            auto const unknownName = [this](syntax::Expr const& each) {
+                auto const* const name = std::get_if<syntax::Name>(&each.node);
+                return name != nullptr && isUnknown(name->name) ? name : nullptr;
+            };
+            auto const* const call = std::get_if<syntax::Call>(&expr.node);
+            auto const* const name = call == nullptr ? nullptr : unknownName(*call->callee);
+            return name != nullptr && findBuiltinCommand(name->name) == nullptr
+                   && findForeignCommand(name->name) == nullptr && _reporter.canBeProgram(name->name)
+                   && std::ranges::all_of(call->arguments, [&](syntax::ExprPtr const& argument) {
+                          return unknownName(*argument) != nullptr;
+                      });
+        }
+
+        /// Reports a statement that is a command without its `&`, or a chain of such commands. That is known
+        /// for certain only here, where nobody uses a value.
+        /// @return Whether it did. Then there is nothing else to say about the statement.
+        bool reportCommandLine(syntax::Stmt const& statement)
+        {
+            auto const* const line = std::get_if<syntax::ExprStmt>(&statement.node);
+            if (line == nullptr)
+                return false;
+            // The first part of the chain, and the operator behind it.
+            auto const* first = line->expr.get();
+            auto chain = std::optional<syntax::BinaryOp> {};
+            while (auto const* const binary = std::get_if<syntax::Binary>(&first->node))
+            {
+                if (binary->op != syntax::BinaryOp::And && binary->op != syntax::BinaryOp::Or)
+                    break;
+                chain = binary->op;
+                first = binary->left.get();
+            }
+            auto const* const alone = std::get_if<syntax::Name>(&first->node);
+            auto const isUnknownAlone = alone != nullptr && isUnknown(alone->name);
+            if (isUnknownAlone && !chain && reportBuiltinCommand(first->range, alone->name))
+                return true;
+            if (!isCommandWithWords(*first) && !(isUnknownAlone && _reporter.canBeProgram(alone->name)))
+                return false;
+            auto const* const call = std::get_if<syntax::Call>(&first->node);
+            auto const* const name = call == nullptr ? alone : std::get_if<syntax::Name>(&call->callee->node);
+            if (name == nullptr)
+                return false;
+            auto const& range = call == nullptr ? first->range : call->callee->range;
+            // visit(Call) has more to say, unless a known name is close to this one.
+            if (!chain && call != nullptr && _reporter.isLikelyProgram(name->name))
+                return false;
+            constexpr auto Alone = std::string_view { "to run a program, write & in front of it" };
+            constexpr auto WithAnd = std::string_view { "to run programs, write each on a line of its own "
+                                                        "with & in front; one that fails ends the rest" };
+            constexpr auto WithOr = std::string_view {
+                "to run a program, write & in front of it; for '||', handle the error with 'try … with'"
+            };
+            auto hint = Alone;
+            if (chain)
+                hint = *chain == syntax::BinaryOp::And ? WithAnd : WithOr;
+            _errors.add(range, name->name, std::format("unknown name '{}'", name->name), hint);
+            return true;
+        }
+
+        /// Reports an unknown name if it is that of a built-in command.
+        /// @return Whether it is.
+        bool reportBuiltinCommand(SourceRange const& range, std::string_view name)
+        {
+            // A sourced file has rules of its own.
+            if (findBuiltinCommand(name) == nullptr || name == "source")
+                return false;
+            if (auto const text = promptOnlyText(name))
+                _errors.add(range, name, text->message, text->hint);
+            else
+                _errors.add(range, name, std::string { StartsLikeCommand }, "write & in front of it");
+            return true;
+        }
+
         void visitAll(std::span<syntax::StmtPtr const> statements)
         {
             for (auto const& statement: statements)
             {
                 forEachDefinedName(*statement,
                                    [&](std::string_view name) { _lookup.current().later().remove(name); });
-                std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
+                if (!reportCommandLine(*statement))
+                    std::visit([&](auto const& node) { visitTop(*statement, node); }, statement->node);
                 if (_errors.isMuted())
                     _result.misread.push_back(statement->range);
                 _errors.unmute();
@@ -411,6 +495,7 @@ namespace
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
                 _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
+                _result.bindings.back().isMutable = let.kind == syntax::LetKind::Mutable;
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -885,12 +970,28 @@ namespace
             {
                 if (_reporter.reportModuleWord(call))
                     return;
+                if (auto const* const foreign = findForeignCommand(name->name);
+                    foreign != nullptr && call.maybeCommand && _reporter.isLikelyProgram(name->name))
+                {
+                    auto const* const argument =
+                        call.arguments.empty() ? nullptr
+                                               : std::get_if<syntax::Name>(&call.arguments.front()->node);
+                    _errors.add(call.callee->range,
+                                name->name,
+                                syntax::filled(ForeignCommandMessage, name->name),
+                                syntax::filled(foreign->hintInFile,
+                                               argument == nullptr ? std::string_view { "cmd" }
+                                                                   : std::string_view { argument->name }));
+                    return;
+                }
                 if (call.maybeCommand && _reporter.isLikelyProgram(name->name))
                 {
                     // `git status` has a word that means nothing in a file; `failwith "a"` does not.
                     auto const isUnknownWord = [this](syntax::ExprPtr const& argument) {
                         return isUnknownOption(*argument);
                     };
+                    if (reportBuiltinCommand(call.callee->range, name->name))
+                        return;
                     if (findBuiltinCommand(name->name) != nullptr
                         || std::ranges::any_of(call.arguments, isUnknownWord))
                     {
@@ -917,6 +1018,14 @@ namespace
         {
             if (auto const program = commandWithOptions(binary))
             {
+                if (auto const* const foreign = findForeignCommand(*program))
+                {
+                    _errors.add(expr.range,
+                                *program,
+                                syntax::filled(ForeignCommandMessage, *program),
+                                syntax::filled(foreign->hintInFile, "cmd"));
+                    return;
+                }
                 _errors.add(expr.range,
                             *program,
                             std::string { StartsLikeCommand },
@@ -1070,7 +1179,9 @@ namespace
             for (auto const& statement: block.statements)
             {
                 forEachDefinedName(*statement, [&](std::string_view name) { later.remove(name); });
-                walk(statement);
+                // The last one can be a result.
+                if (statement == block.statements.back() || !reportCommandLine(*statement))
+                    walk(statement);
             }
             _laterLocals.pop_back();
             _locals.leave();
@@ -1261,11 +1372,13 @@ ResolvedFile resolve(syntax::File file,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
                      Diagnostics& diagnostics,
-                     PropertyAccess access)
+                     PropertyAccess access,
+                     NameTable const* earlier)
 {
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
                                  .kind = kind,
+                                 .sources = {},
                                  .targets = {},
                                  .withoutEffect = {},
                                  .imports = std::move(imports),
@@ -1278,7 +1391,7 @@ ResolvedFile resolve(syntax::File file,
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
     auto const ownAccess = kind == typedtree::FileKind::Session ? access : PropertyAccess::None;
-    Resolver { result, catalogue, ownAccess, builtins, names, errors, others }.run();
+    Resolver { result, catalogue, ownAccess, builtins, names, errors, others, earlier }.run();
     errors.report(others, diagnostics);
     return result;
 }
@@ -1293,24 +1406,92 @@ namespace
             { ValueKind::Value, ValueKind::Value, ValueKind::ReadOnly, ValueKind::WriteOnly });
         return std::span { Kinds }[static_cast<std::size_t>(kind)];
     }
+
+    /// @param binding A definition.
+    /// @return What the function runs, without its words; empty if it is no such function.
+    [[nodiscard]] std::string commandOf(syntax::Binding const& binding)
+    {
+        auto const* const command = std::get_if<syntax::CommandExpr>(&binding.body->node);
+        if (binding.parameters.size() != 1
+            || binding.parameters.front().kind != syntax::ParameterKind::Variadic || command == nullptr
+            || !command->env.empty() || command->stages.size() != 1)
+            return {};
+        auto const* const stage = std::get_if<syntax::ProgramStage>(&command->stages.front());
+        auto const* const rest = std::get_if<syntax::NamePattern>(&binding.parameters.front().pattern->node);
+        if (stage == nullptr || rest == nullptr || !stage->redirects.empty() || stage->arguments.empty())
+            return {};
+        auto const& last = stage->arguments.back();
+        auto const* const words =
+            last.kind == syntax::ArgumentKind::Splat ? std::get_if<syntax::Name>(&last.value->node) : nullptr;
+        if (words == nullptr || words->name != rest->name)
+            return {};
+
+        auto text = std::string { "&" };
+        auto const add = [&](syntax::CommandArgument const& word) {
+            auto const isPlain =
+                word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Text;
+            if (isPlain)
+                text += " " + word.parts.front().text;
+            return isPlain;
+        };
+        auto const fixed = std::span { stage->arguments }.first(stage->arguments.size() - 1);
+        return add(stage->program) && std::ranges::all_of(fixed, add) ? text : std::string {};
+    }
 } // namespace
+
+std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
+{
+    auto names = std::vector<std::optional<std::string>> {};
+    // The halves of a property are counted for themselves, as they have different names in the tree.
+    auto counts = std::map<std::pair<std::string_view, bool>, uint32_t> {};
+    for (auto const& binding: file.bindings)
+    {
+        if (file.kind != typedtree::FileKind::Session)
+        {
+            names.emplace_back(binding.name);
+            continue;
+        }
+        if (binding.visibility == syntax::Visibility::Private || binding.name.empty())
+        {
+            names.emplace_back();
+            continue;
+        }
+        auto const count = ++counts[{ binding.name, binding.kind == BindingKind::Setter }];
+        names.emplace_back(count == 1 ? binding.name
+                                      : std::format("{}{}{}", binding.name, SessionMark, count));
+    }
+    return names;
+}
 
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
-    for (auto const& binding: file.bindings)
+    auto commands = std::unordered_map<syntax::NodeId, std::string> {};
+    for (auto const& statement: file.file.statements)
+        if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+            for (auto const& binding: let->bindings)
+                commands.emplace(binding.target->id, commandOf(binding));
+    auto const commandAt = [&](syntax::NodeId node) {
+        auto const found = commands.find(node);
+        return found == commands.end() ? std::string {} : found->second;
+    };
+    for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
-        // A module defines each name once, so a second binding is the other half of a property.
-        auto const isNew = !interface.values.contains(binding.name);
+        if (!valueName)
+            continue;
+        // Each name is there once, so a second binding is the other half of a property.
+        auto const isNew = !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
-            binding.name,
+            *valueName,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
-                          .type = {} });
+                          .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
+                          .type = {},
+                          .command = commandAt(binding.node) });
     }
     addTypesTo(file.file.statements, interface);
     return interface;

@@ -391,29 +391,6 @@ namespace
     constexpr auto TestedEndo = std::string_view {};
 #endif
 
-    /// Makes the folder whose `endo` runs a script with the endo of this build, not with one that happens to
-    /// be installed.
-    /// @return The folder, or why it cannot be made.
-    [[nodiscard]] std::expected<fs::path, std::string> makeEndoFolder(Workspace const& workspace)
-    {
-        auto& files = core::platform::NativeFileSystem::instance();
-        auto folder = workspace.folder / "bin";
-        auto const script = folder / "endo";
-        // Quoted for the shell: a `'` ends the quoted text, stands for itself, and starts the next.
-        auto path = std::string {};
-        for (auto const character: TestedEndo)
-            path += character == '\'' ? std::string { "'\\''" } : std::string { character };
-        return files.createDirectories(folder)
-            .and_then([&] {
-                return files.writeFile(script,
-                                       std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
-            })
-            .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
-            .transform([&] { return std::move(folder); })
-            .transform_error(
-                [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
-    }
-
     /// The variables that name the home directory, on one system or another.
     constexpr auto HomeVariables = std::array<std::string_view, 2> { "HOME", "USERPROFILE" };
 
@@ -479,7 +456,7 @@ namespace
         auto namesForPrograms = variablesForPrograms(test);
         if (test.needsEndo)
         {
-            auto const folder = makeEndoFolder(workspace);
+            auto const folder = makeEndoFolder(workspace.folder.path());
             if (!folder)
                 return std::unexpected { folder.error() };
             variables["PATH"] = std::format("{}:{}", frontend::pathForMessage(*folder), variables["PATH"]);
@@ -692,7 +669,7 @@ namespace
         }
 
         // Which builds can run it differs, as which systems do: it is in no list of skipped tests.
-        if (test.needsEndo && TestedEndo.empty())
+        if (test.needsEndo && !hasTestedEndo())
             return { .outcome = TestOutcome::Skip,
                      .skipReasons = { "this build cannot give a script its endo" },
                      .isForOtherSystem = true };
@@ -720,6 +697,31 @@ namespace
     }
 
 } // namespace
+
+bool hasTestedEndo() noexcept
+{
+    return !TestedEndo.empty();
+}
+
+std::expected<fs::path, std::string> makeEndoFolder(fs::path const& parent)
+{
+    auto& files = core::platform::NativeFileSystem::instance();
+    auto folder = parent / "bin";
+    auto const script = folder / "endo";
+    // Quoted for the shell: a `'` ends the quoted text, stands for itself, and starts the next.
+    auto path = std::string {};
+    for (auto const character: TestedEndo)
+        path += character == '\'' ? std::string { "'\\''" } : std::string { character };
+    return files.createDirectories(folder)
+        .and_then([&] {
+            return files.writeFile(script,
+                                   std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
+        })
+        .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
+        .transform([&] { return std::move(folder); })
+        .transform_error(
+            [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
+}
 
 TestResult runOnIsoline(TestFile const& testFile, frontend::EffectChecks effects)
 {

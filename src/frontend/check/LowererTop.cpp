@@ -93,6 +93,11 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::ExprStmt const& node)
 {
     if (_file.resolved.withoutEffect.contains(node.expr->id))
         return;
+    if (_part != nullptr && _part->role != syntax::PartRole::Statement)
+    {
+        lowerBareValue(*node.expr);
+        return;
+    }
     auto const value = lower(*node.expr);
     auto const type = _tree.expr(value).type;
     if (type == _unit)
@@ -240,11 +245,14 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
 
 ExprId Lowerer::setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position)
 {
-    auto const text =
-        add(typedtree::StringExpr { _topLevel.at(std::to_underlying(target.binding)).exportedAs },
-            primitive(typedtree::Primitive::Str),
-            range);
     auto const value = add(typedtree::TopLevelExpr { .target = target, .typeArguments = {} }, type, range);
+    return setVariable(_topLevel.at(std::to_underlying(target.binding)).exportedAs, value, range, position);
+}
+
+ExprId Lowerer::setVariable(std::string name, ExprId value, SourceRange range, Position position)
+{
+    auto const text =
+        add(typedtree::StringExpr { std::move(name) }, primitive(typedtree::Primitive::Str), range);
     // The environment has only texts; the name itself keeps its type.
     auto const content = toText(value, range, Position::Inner);
     return callBuiltin("Env.set", {}, { text, content }, _unit, range, position);

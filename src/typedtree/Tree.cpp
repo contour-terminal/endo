@@ -158,8 +158,11 @@ std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree)
     return names;
 }
 
-Tree::Tree(std::string fileName, FileKind kind, std::string sessionName):
-    _fileName { std::move(fileName) }, _kind { kind }, _sessionName { std::move(sessionName) }
+Tree::Tree(std::string fileName, FileKind kind, std::string sessionName, std::string moduleName):
+    _fileName { std::move(fileName) },
+    _kind { kind },
+    _sessionName { std::move(sessionName) },
+    _moduleName { std::move(moduleName) }
 {
 }
 
@@ -167,6 +170,8 @@ std::string_view Tree::moduleName() const noexcept
 {
     if (_kind != FileKind::Module)
         return _sessionName;
+    if (!_moduleName.empty())
+        return _moduleName;
     auto name = std::string_view { _fileName };
     name.remove_prefix(name.find_last_of("/\\") + 1);
     constexpr auto Extension = std::string_view { ".endo" };

@@ -52,7 +52,7 @@ One of type `list<str>` is one argument for each element, so possibly none. A `p
 
 **Ranges.** A `command` ranges from the `&` to the end of its last stage, without parentheses around it. If a function
 stage divides a pipeline, each further `command` ranges from its first stage to its last. A `set` ranges over
-`NAME = value`, a redirect from its operator to its target, an `input` over the function stage in front of it.
+`NAME = value`, a redirect from its operator to its target, an `input` over the function stage in front of it, or over the here operator and its word.
 
 **`uses`** has a new entry for each built-in command that occurs, `(command "name")`. These entries form a new last group,
 after the imports, sorted by name. `Error` is listed as a type whenever a `command` occurs.

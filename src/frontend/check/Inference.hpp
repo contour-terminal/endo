@@ -5,7 +5,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -21,6 +23,9 @@
 
 namespace endo::frontend
 {
+
+/// How the message about a type begins that nothing in the file decides.
+inline constexpr auto UnknownTypeMessage = std::string_view { "the type of this is not known" };
 
 /// The type variables of a generic function or value.
 struct Generics
@@ -79,10 +84,14 @@ struct TypedFile
 /// @param catalogue The built-in functions and types.
 /// @param imported The modules that the file imports.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param shown Of the types of earlier commands, those in scope: only they are found by the names of their
+///              fields. Null for a file, which sees none of them. If they are there and the file has no name,
+///              it is a part of a typed line, and a bare value can have an open type, as `None` and `[]` do.
 /// @return The file with its types.
 [[nodiscard]] TypedFile infer(ResolvedFile file,
                               Catalogue const& catalogue,
                               ModuleExports const& imported,
-                              Diagnostics& diagnostics);
+                              Diagnostics& diagnostics,
+                              std::set<TypeName> const* shown = nullptr);
 
 } // namespace endo::frontend

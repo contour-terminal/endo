@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <istream>
 #include <iterator>
 #include <memory>
@@ -66,7 +67,8 @@ struct Fixture
     /// The names that `ls` finds for a path in the directory.
     [[nodiscard]] std::vector<std::string> names(std::string_view name) const
     {
-        auto const list = files.list(path(name));
+        // With `/` in front of the name: on Windows, a `\` in front of `*` or `?` makes it ordinary.
+        auto const list = files.list(std::format("{}/{}", natives::fromSystemPath(directory.path()), name));
         REQUIRE(list);
         auto result = std::vector<std::string> {};
         std::ranges::transform(*list, std::back_inserter(result), &natives::FileInfo::name);

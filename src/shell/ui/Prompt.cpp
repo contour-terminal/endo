@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <ranges>
 #include <span>
+#include <utility>
+#include <variant>
 
 #include "PromptComponent.hpp"
 
@@ -167,9 +169,19 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         _screen->draw();
     _displayDrewCurrentState = false;
 
+    auto isDropping = std::exchange(_dropsTypedAhead, false);
+    auto hasDropped = false;
+
     // Event loop — driven by the coroutine runtime instead of terminal.poll().
     while (ready())
     {
+        if (isDropping && !runtime->hasBufferedInput())
+        {
+            isDropping = false;
+            if (hasDropped)
+                showAbove({ "endo: the line above was refused, so what was typed behind it does not run" });
+        }
+
         // When unfocused, use a long poll timeout and skip deferred updates
         auto const wasFocused = _terminal.isFocused();
 
@@ -197,8 +209,8 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         // resume on non-input activity (focus change, a finished background job),
         // which arrives as a std::nullopt wake; nextEvent() cannot represent "no
         // event", so use nextEventFor with a long sentinel for the blocking case.
-        constexpr auto IdleSentinel = std::chrono::milliseconds { 60'000 };
-        auto const waitFor = (timeout < 0) ? IdleSentinel : std::chrono::milliseconds { timeout };
+        auto const waitFor =
+            (timeout < 0) ? _longestWait : std::min(_longestWait, std::chrono::milliseconds { timeout });
         auto event = std::optional<core::tui::InputEvent> {};
         try
         {
@@ -230,6 +242,13 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         {
             if (_onIdle)
                 _onIdle();
+            if (_hasHungUp && _hasHungUp())
+            {
+                _aborted = true;
+                _terminalGone = true;
+                _lastAction = PromptComponent::Action::Eof;
+                co_return {};
+            }
             if (_newsSource)
                 if (auto const news = _newsSource(); !news.empty())
                 {
@@ -254,6 +273,17 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
 
         auto needsRedraw = false;
         auto const& ev = *event;
+
+        if (isDropping)
+        {
+            auto const* const key = std::get_if<core::tui::KeyEvent>(&ev);
+            if (key != nullptr || std::holds_alternative<core::tui::PasteEvent>(ev))
+            {
+                // Nobody misses an Enter alone.
+                hasDropped = hasDropped || key == nullptr || key->key != core::tui::KeyCode::Enter;
+                continue;
+            }
+        }
 
         // Handle resize events
         if (std::holds_alternative<core::tui::ResizeEvent>(ev))
@@ -597,23 +627,20 @@ void Prompt::resetKeyBindings()
         _promptComponent->inputField().setKeyBindings(core::tui::KeyBindings::defaults());
 }
 
+void Prompt::setKeyBindings(core::tui::KeyBindings bindings)
+{
+    initialize();
+    if (_promptComponent)
+        _promptComponent->inputField().setKeyBindings(std::move(bindings));
+}
+
 core::tui::KeyBindings const& Prompt::keyBindings() const
 {
-    // This const version needs to handle the case where promptComponent isn't initialized yet
-    // Return a static default bindings as fallback
+    // Without a terminal, or before the first prompt, there is no component.
     static auto const defaultBindings = core::tui::KeyBindings::defaults();
     if (_promptComponent)
         return _promptComponent->inputField().keyBindings();
     return defaultBindings;
-}
-
-core::tui::KeyBindings& Prompt::keyBindings()
-{
-    // Initialize to ensure _promptComponent exists
-    const_cast<Prompt*>(this)->initialize();
-    // This will crash if initialization failed (_aborted), but that's acceptable
-    // since the shell can't work without a functional terminal anyway
-    return _promptComponent->inputField().keyBindings();
 }
 
 /// @brief Writes a line of the input in its colours.

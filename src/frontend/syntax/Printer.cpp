@@ -39,7 +39,7 @@ namespace
 
     /// The spelling of each RedirectKind, in its order.
     constexpr auto RedirectNames =
-        std::to_array<std::string_view>({ "<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1" });
+        std::to_array<std::string_view>({ "<", ">", ">>", "2>", "2>>", "&>", "&>>", "2>&1", ">&2" });
 
     /// What a stage is called for each ProgramKind, in its order.
     constexpr auto ProgramKindNames = std::to_array<std::string_view>({ "run", "run-path", "run-quoted" });
@@ -283,15 +283,22 @@ namespace
 
         void write(CommandExpr const& command)
         {
-            write("(command");
+            write(command.placement == JobPlacement::Background ? "(command background" : "(command");
             if (!command.env.empty())
             {
                 write(" ");
                 list("env", command.env);
             }
+            if (command.input)
+            {
+                write(" ");
+                list("input", command.input);
+            }
             sequenceBehind(command.stages);
             write(")");
         }
+
+        void write(WordList const& list) { this->list("words", list.words); }
 
         void write(Stage const& stage)
         {

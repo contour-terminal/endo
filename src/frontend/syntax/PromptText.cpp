@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -37,6 +39,15 @@ std::string_view withoutBlanks(std::string_view text) noexcept
 {
     text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
     return text;
+}
+
+uint32_t widthOfIndentation(std::string_view line) noexcept
+{
+    constexpr auto TabWidth = uint32_t { 4 };
+    auto width = uint32_t { 0 };
+    for (auto const character: line.substr(0, line.find_first_not_of(" \t")))
+        width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
+    return width;
 }
 
 std::string_view withoutBlanksBehind(std::string_view text) noexcept
@@ -74,6 +85,37 @@ std::string_view wordOf(std::string_view text) noexcept
     return text.substr(0, text.find_first_of(WordEnds));
 }
 
+std::string_view replacedAtStart(std::string_view text) noexcept
+{
+    if (text.starts_with('`'))
+        return text.substr(0, 1);
+    if (!text.starts_with('$') || text.size() == 1)
+        return {};
+    if (auto const name = simpleName(text.substr(1)); !name.empty())
+        return text.substr(0, name.size() + 1);
+    auto const isSpecial = std::string_view { "{(?@*#!$-0123456789" }.contains(text[1]);
+    return text.substr(0, isSpecial ? 2 : 0);
+}
+
+std::string_view variableName(std::string_view text) noexcept
+{
+    if (text.empty() || isDigit(text.front()))
+        return {};
+    return text.substr(0, countStart(text, [](char character) {
+                           return isLetter(character) || isDigit(character) || character == '_';
+                       }));
+}
+
+std::optional<std::size_t> substitutionLength(std::string_view text)
+{
+    constexpr auto Start = std::string_view { "$(" };
+    if (!text.starts_with(Start))
+        return std::nullopt;
+    auto const inside = text.substr(Start.size());
+    auto const length = findOutside(inside, [](std::string_view rest) { return rest.starts_with(')'); });
+    return length < inside.size() ? std::optional { Start.size() + length + 1 } : std::nullopt;
+}
+
 std::string_view operatorOf(std::string_view text) noexcept
 {
     auto const* const row =
@@ -85,6 +127,14 @@ std::string_view operatorBeforeBlank(std::string_view text) noexcept
 {
     auto const found = operatorOf(text);
     return startsWithBlank(text.substr(found.size())) ? found : std::string_view {};
+}
+
+bool isContinuedBelow(std::string_view text) noexcept
+{
+    auto const count = text.size() - (text.find_last_not_of('\\') + 1);
+    auto const blank = text.find_last_of(Blanks);
+    auto const word = text.substr(blank == std::string_view::npos ? 0 : blank + 1);
+    return count % 2 == 1 && !isDriveValue(word) && hasEscapes(word, WordPosition::Start, Dialect::Prompt);
 }
 
 bool startsLineComment(std::string_view text) noexcept
@@ -115,10 +165,35 @@ std::optional<std::size_t> quotedLength(std::string_view text)
     // What closes the strings and parentheses that are open.
     auto closers = std::string { '"' };
     auto position = std::size_t { 0 };
+    // Of the here-documents of the line in a `$(…)`: their lines are text, whatever stands in them.
+    auto delimiters = std::vector<HereDelimiter> {};
     while (position < text.size())
     {
         auto const character = text[position];
         auto const closer = closers.back();
+        if (character == '\n' && !delimiters.empty())
+        {
+            auto const length = hereTextsLength(text.substr(position + 1), delimiters);
+            if (!length)
+                return std::nullopt;
+            delimiters.clear();
+            position += 1 + *length;
+            continue;
+        }
+        if (closer == ')' && text.substr(position).starts_with("<<"))
+        {
+            auto const operation = text.substr(position);
+            if (operation.starts_with("<<<"))
+            {
+                position += 3;
+                continue;
+            }
+            auto read = readHereOperator(operation);
+            position += read.length;
+            if (read.delimiter)
+                delimiters.push_back(std::move(*read.delimiter));
+            continue;
+        }
         if (character == closer)
         {
             closers.pop_back();

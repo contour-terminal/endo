@@ -106,8 +106,8 @@ Hover the mouse over a token to see contextual information:
 Endo ships with 10 built-in prompt presets and a modular prompt system:
 
 ```endo
-set_prompt_preset "endo-signature"
-set_prompt_layout "two-line"
+shell_prompt_preset <- "endo-signature"
+shell_prompt_layout <- "two-line"
 ```
 
 See [Configuration](configuration.md) for full prompt customization options.

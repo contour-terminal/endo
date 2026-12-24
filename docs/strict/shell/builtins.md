@@ -1371,7 +1371,18 @@ At the prompt you type `source file.endo`. In `init.endo` and in a file that you
 `& source "file.endo"`; without the `&` it is an error that shows this form. Both `source` and `.`
 work in top-level code only, also inside an `if`, `match`, `for` or `try`, and not in a function.
 A directory configuration cannot use `source`, and neither can a script or module: share code with
-`import`. A file with a mistake does not run at all.
+`import`. A file with a mistake does not run at all. The file runs right after the line you typed. In
+`init.endo` and in a sourced file it runs right after the statement with the `source`, so what stands
+below can use its names, and can override what it sets:
+
+```endo-prompt
+& source "base.endo"
+Prompt.preset <- Prompt.Preset.MinimalArrow
+```
+
+If a sourced file has a mistake, `init.endo` leaves out that line and what needs the names of the file,
+and goes on; any other file stops there. If a sourced file fails while it runs, the file that asked for
+it stops as well. A file that runs itself, also by way of others, is an error.
 
 !!! note
     A `.endo` file run by its path, such as `./script.endo`, runs in a process of its own and does
@@ -1429,9 +1440,11 @@ require explicit trust approval. The `dirconfig` command manages this trust data
 
 If no path is given, defaults to `.local-env.endo` in the current directory.
 
-`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, with
-those that hide a command at the end, and asks `y/N`; without a terminal it needs `--yes`. The
-approval ends if the file changes, or a module that it imports. More is on the page
+`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, first the
+environment variables and what hides a command or an earlier name, and asks `y/N`; without a terminal
+it needs `--yes`. The names do not tell all that the file does, so read it first. The approval ends if
+the file changes, or a module that it imports. If a module has changed since the shell read it,
+`allow` refuses: start a new shell, and allow it there. More is on the page
 [Moving to the New Language](../migration.md#directory-configurations).
 
 **Subcommands:**
@@ -1442,6 +1455,7 @@ approval ends if the file changes, or a module that it imports. More is on the p
 | `deny [path]` | Deny a directory config |
 | `revoke [path]` | Remove the trust entry for a directory config |
 | `list` | List all registered directory config trust entries |
+| `status` | Tell which directory configs count here, and whether they are active |
 | `reload` | Reload all directory configs |
 
 **Options:**

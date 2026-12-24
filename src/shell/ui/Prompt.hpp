@@ -12,6 +12,7 @@
 #include <core/tui/Terminal.hpp>
 #include <core/tui/runtime/TuiRuntime.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <set>
@@ -124,6 +125,19 @@ class Prompt
     /// work (e.g. report completed jobs) without the prompt knowing about it.
     /// @param callback The idle callback, or an empty function to clear it.
     void setOnIdle(std::function<void()> callback);
+
+    /// @brief Sets how long read() waits at most until the next idle wake; 60 seconds without a call.
+    /// @param wait How long.
+    void setLongestWait(std::chrono::milliseconds wait) noexcept { _longestWait = wait; }
+
+    /// @brief Sets what is asked on each idle wake during read(): whether the terminal is gone although its
+    ///        input has not ended. Then read() ends and terminalGone() is true.
+    /// @param question The question.
+    void setHangUpQuestion(std::function<bool()> question) { _hasHungUp = std::move(question); }
+
+    /// @brief Lets the next read() ignore the keys and pastes that have been read from the terminal already.
+    ///        It says so above the prompt, unless they were only Enter.
+    void dropTypedAhead() noexcept { _dropsTypedAhead = true; }
 
     /// @brief Sets what is asked on each idle wake during read(), after the callback of setOnIdle().
     /// @param source Returns lines to show above the prompt, without their ends; empty for none.
@@ -246,11 +260,14 @@ class Prompt
     /// @brief Resets all keybindings to defaults.
     void resetKeyBindings();
 
-    /// @brief Returns the current keybindings (const).
-    [[nodiscard]] core::tui::KeyBindings const& keyBindings() const;
+    /// @brief Replaces all keybindings.
+    /// @param bindings The new ones.
+    void setKeyBindings(core::tui::KeyBindings bindings);
 
-    /// @brief Returns the current keybindings (mutable).
-    [[nodiscard]] core::tui::KeyBindings& keyBindings();
+    /// @brief Returns the current keybindings, which are the defaults as long as nothing was bound.
+    ///
+    /// Needs no terminal, so a script can list them too.
+    [[nodiscard]] core::tui::KeyBindings const& keyBindings() const;
 
     /// @brief RAII helper for suspend/resume scoping.
     ///
@@ -292,6 +309,9 @@ class Prompt
     PromptComponent::Action _lastAction = PromptComponent::Action::None; ///< Action from last read() call.
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
+    std::chrono::milliseconds _longestWait { 60'000 };     ///< See setLongestWait().
+    bool _dropsTypedAhead = false;                         ///< See dropTypedAhead().
+    std::function<bool()> _hasHungUp;                      ///< See setHangUpQuestion().
     std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
     std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).
 

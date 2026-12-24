@@ -313,8 +313,11 @@ std::vector<Member> membersOfValue(Analysis const& analysis, Catalogue const& ca
         named != nullptr && named->module == BuiltinModule)
         if (auto const* const builtin = catalogue.findType(named->name); builtin && builtin->declaration)
             if (auto const* const record = std::get_if<syntax::RecordDecl>(&builtin->declaration->definition))
-                for (auto const& field: record->fields)
-                    list.add({ .name = field.name, .kind = MemberKind::Field, .type = {}, .builtin = {} });
+                for (auto const& [field, fieldType]: std::views::zip(record->fields, builtin->fields))
+                    list.add({ .name = field.name,
+                               .kind = MemberKind::Field,
+                               .type = Scheme { .types = builtin->types, .type = fieldType, .variables = {} },
+                               .builtin = {} });
 
     auto const& plainType = plain.types[plain.type];
     auto const owner = ownerOf(plainType);

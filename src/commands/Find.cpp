@@ -2,6 +2,7 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/PathUtils.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <span>
@@ -105,11 +106,25 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    /// @param words The arguments of `find`, without its name.
+    [[nodiscard]] bool wantsHelp(std::span<std::string const> words)
+    {
+        return std::ranges::any_of(words,
+                                   [](std::string const& word) { return word == "--help" || word == "-h"; });
+    }
+} // namespace
+
+bool refusesFind(std::span<std::string const> words)
+{
+    return !wantsHelp(words) && !find::parseFindArgs(words);
+}
+
 int runFind(Context& context, std::span<std::string const> arguments)
 {
-    for (auto const& argument: arguments.subspan(1))
-        if (argument == "--help" || argument == "-h")
-            return renderHelp(context, FindHelp);
+    if (wantsHelp(arguments.subspan(1)))
+        return renderHelp(context, FindHelp);
 
     auto const parsed = find::parseFindArgs(arguments.subspan(1));
     if (!parsed)

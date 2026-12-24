@@ -179,7 +179,8 @@ println words
 They count from left to right: `> all.txt 2>&1` puts both into the file. The target stands on the same line as the
 sign. It is one text, such as `> (path)` or `> $"{name}.log"`, and no pattern.
 
-`<<`, `<<<`, `<(…)` and `>(…)` are only available at the prompt.
+`<<<` is only available at the prompt. Here-documents (`<<`) and `<(…)` and `>(…)` are not available for now, neither
+in files nor at the prompt. Read the input from a file, or from a command in front of a `|`.
 
 ## Variables for a Command
 
@@ -287,6 +288,6 @@ println (has "two" "one two", has "four" "one two")
 
 ## Only at the Prompt
 
-`&&`, `||`, `;` between commands, `cmd &`, `$?`, here-documents and jobs are not available in files. In a file, each
+`&&`, `||`, `;` between commands, `cmd &`, `$?`, `<<<` and jobs are not available in files. In a file, each
 command stands on a line of its own, and one that fails ends the rest, like `&&`. For `||`, use `try … with` or
 `match`.

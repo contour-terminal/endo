@@ -15,7 +15,8 @@ namespace endo::frontend
 namespace
 {
     /// The files with any path that run in the session of the user.
-    constexpr auto SessionFiles = std::to_array<std::string_view>({ "init.endo", ".local-env.endo" });
+    constexpr auto InitFile = std::string_view { "init.endo" };
+    constexpr auto SessionFiles = std::to_array<std::string_view>({ InitFile, ".local-env.endo" });
 
     /// The folder of the files that complete the arguments of commands.
     constexpr auto CompletersFolder = std::string_view { "completers" };
@@ -51,6 +52,13 @@ PropertyAccess propertyAccessOf(std::filesystem::path const& path)
     auto const name = core::pathToUtf8(path.lexically_normal().filename());
     return std::ranges::contains(SessionFiles, std::string_view { name }) ? PropertyAccess::Full
                                                                           : PropertyAccess::ReadOnly;
+}
+
+FileAccess fileAccessOf(std::filesystem::path const& path)
+{
+    auto const isInit = core::pathToUtf8(path.lexically_normal().filename()) == InitFile;
+    return { .properties = propertyAccessOf(path),
+             .sources = isInit ? SourceAccess::Allowed : SourceAccess::Refused };
 }
 
 } // namespace endo::frontend

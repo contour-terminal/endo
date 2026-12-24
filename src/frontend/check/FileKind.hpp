@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -34,5 +35,23 @@ inline constexpr auto InterfaceExtension = std::string_view { ".endoi" };
 /// @param path The path of the file, see fileKindOf().
 /// @return ReadOnly for a completer, Full for the other session files, and None for all others.
 [[nodiscard]] PropertyAccess propertyAccessOf(std::filesystem::path const& path);
+
+/// Whether a file can run others with `source` and `.`, in its top-level code.
+enum class SourceAccess : uint8_t
+{
+    Refused, ///< A directory config, a completer, and everything that is no session file.
+    Allowed, ///< `init.endo`, and a file that `source` runs.
+};
+
+/// What a file can do with the shell.
+struct FileAccess
+{
+    PropertyAccess properties {}; ///< What it can do with the properties.
+    SourceAccess sources {};      ///< Whether it can run other files.
+};
+
+/// Tells from the name of a file what it can do with the shell. Whoever runs it can know better: `source`
+/// runs a file of any name.
+[[nodiscard]] FileAccess fileAccessOf(std::filesystem::path const& path);
 
 } // namespace endo::frontend

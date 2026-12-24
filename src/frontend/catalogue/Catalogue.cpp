@@ -291,6 +291,10 @@ class Catalogue::Loader
         [[nodiscard]] std::vector<std::string> const& variables() const noexcept { return _variables; }
 
         /// Ends the conversion.
+        /// @return The table that the converted types are in.
+        [[nodiscard]] typedtree::TypeTable types() && { return std::move(_types); }
+
+        /// Ends the conversion.
         /// @param type The type of the function or value.
         /// @param limits The limits of each variable.
         /// @return Both, with the parts of the type.
@@ -461,12 +465,21 @@ class Catalogue::Loader
                     declaration->name.range,
                     "a type in a library file is a record or a union, without a condition");
             checkNames(source->diagnostics, *declaration);
-            auto const check = [&](auto const& node) {
+            auto parts = std::vector<TypeId> {};
+            auto const convert = [&](auto const& node) {
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::TypeExpr>)
-                    std::ignore = signature.convert(node);
+                    parts.push_back(signature.convert(node));
             };
-            std::visit([&](auto const& definition) { syntax::forEachChild(definition, check); },
+            std::visit([&](auto const& definition) { syntax::forEachChild(definition, convert); },
                        declaration->definition);
+            if (!std::holds_alternative<syntax::RecordDecl>(declaration->definition))
+                continue;
+            // It is not there if it has the name of a type of the language, which was reported.
+            auto const type = _catalogue._types.find(declaration->name.name);
+            if (type == _catalogue._types.end())
+                continue;
+            type->second.types = std::move(signature).types();
+            type->second.fields = std::move(parts);
         }
         _pending.clear();
     }

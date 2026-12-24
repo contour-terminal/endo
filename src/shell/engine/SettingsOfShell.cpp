@@ -234,6 +234,20 @@ namespace
         return all;
     }();
 
+    /// The names of those with a value that can be set. The preset, which changes others, is the first.
+    constexpr auto SettableNames = [] {
+        constexpr auto IsSettable = [](PropertyRow const& row) {
+            return row.description.use == PropertyUse::Plain;
+        };
+        auto all = std::array<std::string_view, std::ranges::count_if(ValueRows, IsSettable)> {};
+        std::ranges::copy(
+            ValueRows | std::views::filter(IsSettable)
+                | std::views::transform([](PropertyRow const& row) { return row.description.name; }),
+            all.begin());
+        return all;
+    }();
+    static_assert(SettableNames.front() == "Prompt.preset");
+
     PropertyRow const* findRow(std::string_view name) noexcept
     {
         auto const rows = std::span { Rows };
@@ -285,6 +299,11 @@ std::optional<PropertyValue> SettingsOfShell::get(std::string_view name) noexcep
     {
         return std::nullopt;
     }
+}
+
+std::span<std::string_view const> SettingsOfShell::names() const noexcept
+{
+    return SettableNames;
 }
 
 void SettingsOfShell::setColorScheme(core::tui::ColorScheme scheme)

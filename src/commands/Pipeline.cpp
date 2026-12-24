@@ -24,6 +24,7 @@
 
 #include <commands/BuiltinProcess.hpp>
 #include <commands/Endings.hpp>
+#include <commands/InlineArgParser.hpp>
 #include <commands/JobPlan.hpp>
 #include <commands/Jobs.hpp>
 #include <commands/Opening.hpp>
@@ -232,14 +233,31 @@ namespace
                                                  Services const& services)
     {
         auto const notFound = [&] {
-            return std::unexpected(
-                CommandError { .code = NotFound, .message = std::format("'{}' was not found", stage.name) });
+            return std::unexpected(CommandError {
+                .code = NotFound,
+                .message = std::format("'{}' was not found{}",
+                                       stage.name,
+                                       services.explainMissing ? services.explainMissing(stage.name) : "") });
         };
+        auto rules = services.programRules;
+        rules.scripts = platform::ScriptRule::RunByEndo;
+        auto const programs = [&] {
+            return platform::locatePrograms(
+                stage.name, environment, services.files, rules, platform::SearchExtent::First);
+        };
+        auto found = std::vector<std::filesystem::path> {};
         if (stage.kind == StageKind::Builtin)
         {
             prepared.command = findCommand(stage.name);
             if (prepared.command == nullptr || prepared.command->run == nullptr)
                 return notFound();
+            // Most users mean the program of the system then, as with `ls -la`. Without one, the command says
+            // what it does not know.
+            if (wantsSystemProgram(*prepared.command, prepared.arguments))
+                found = programs();
+        }
+        if (stage.kind == StageKind::Builtin && found.empty())
+        {
             if (prepared.command->changesProcess && placement == Placement::Background)
                 return std::unexpected(
                     CommandError { .code = NotStarted,
@@ -247,10 +265,9 @@ namespace
             return {};
         }
 
-        auto rules = services.programRules;
-        rules.scripts = platform::ScriptRule::RunByEndo;
-        auto found = platform::locatePrograms(
-            stage.name, environment, services.files, rules, platform::SearchExtent::First);
+        prepared.command = nullptr;
+        if (found.empty())
+            found = programs();
         if (found.empty())
         {
             auto const path = toSystemPath(stage.name);
@@ -375,17 +392,15 @@ namespace
     };
 
     /// Whether a pipeline becomes a job.
-    bool isJob(Pipeline const& pipeline, Services const& services)
+    /// @param stages Its stages, for which it is known what runs them.
+    bool isJob(Pipeline const& pipeline, std::span<PreparedStage const> stages, Services const& services)
     {
         if (services.jobs == nullptr || pipeline.mode == OutputMode::Capture)
             return false;
         if (pipeline.placement == Placement::Background)
             return true;
-        return services.jobs->canStop() && std::ranges::any_of(pipeline.stages, [](Stage const& stage) {
-                   if (stage.kind == StageKind::Program)
-                       return true;
-                   auto const* const command = findCommand(stage.name);
-                   return command != nullptr && command->spawnsChild;
+        return services.jobs->canStop() && std::ranges::any_of(stages, [](PreparedStage const& stage) {
+                   return stage.command == nullptr || stage.command->spawnsChild;
                });
     }
 
@@ -416,7 +431,7 @@ namespace
                                                     Plan& plan)
     {
         auto next = borrow(services.standard.input);
-        if (pipeline.input && isJob(pipeline, services))
+        if (pipeline.input && isJob(pipeline, plan.stages, services))
         {
             auto stored = storeInput(*pipeline.input, services, plan);
             if (!stored)
@@ -608,6 +623,7 @@ namespace
             return unknownEnding(stage.name);
         auto ending = endingOfProgram(stage.summary(), *result, state.closedPipeRule);
         ending.wasInterrupted = wasInterrupted(*result);
+        ending.wasSignaled = result->signaled;
         ending.exitTime = result->exitTime;
         return ending;
     }
@@ -791,7 +807,11 @@ namespace
         }();
         if (lacksReader && _services->readerIsGone)
             _services->readerIsGone();
-        return stopped ? *std::move(stopped) : result();
+        if (stopped)
+            return *std::move(stopped);
+        if (_services->jobs != nullptr && _pipeline->mode != OutputMode::Capture)
+            _services->jobs->noteEnd(_state->endings);
+        return result();
     }
 
     std::expected<void, CommandError> Run::start()
@@ -1188,7 +1208,7 @@ namespace
     /// Runs a pipeline for which everything is prepared.
     PipelineResult runPrepared(Pipeline const& pipeline, Services& services, Plan plan)
     {
-        if (isJob(pipeline, services))
+        if (isJob(pipeline, plan.stages, services))
             return runJob(pipeline, services, std::move(plan));
         return Run { pipeline, services, std::move(plan) }.execute();
     }
@@ -1263,7 +1283,7 @@ namespace
         if (text == nullptr)
             return result;
         rest.input = std::move(*text);
-        if (isJob(rest, services))
+        if (isJob(rest, plan->stages, services))
             if (auto const filled = fillStoredInput(*plan, *rest.input, services); !filled)
                 return filled.error();
         return runPrepared(rest, services, *std::move(plan));

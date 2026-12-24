@@ -6,16 +6,10 @@
 #include <string_view>
 #include <tuple>
 
-#include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
-#include <frontend/check/EffectInference.hpp>
 #include <frontend/check/EffectRules.hpp>
-#include <frontend/check/Endings.hpp>
-#include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
-#include <frontend/check/Lowering.hpp>
-#include <frontend/check/Resolver.hpp>
-#include <frontend/check/Rules.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
@@ -23,45 +17,6 @@ namespace endo::frontend
 
 namespace
 {
-    /// @param source The text of a file.
-    /// @return The place of the first byte that is no UTF-8; nothing if there is none.
-    [[nodiscard]] std::optional<SourceRange> findWrongByte(std::string_view source)
-    {
-        auto rest = source;
-        if (rest.starts_with(ByteOrderMark))
-            rest.remove_prefix(ByteOrderMark.size());
-        auto line = uint32_t { 1 };
-        auto column = uint32_t { 1 };
-        while (!rest.empty())
-        {
-            auto const character = firstCharacterOf(rest);
-            if (character.value == ReplacementCharacter && character.length == 1)
-                return SourceRange {
-                    .line = line, .column = column, .endLine = line, .endColumn = column + 1
-                };
-            rest.remove_prefix(character.length);
-            ++column;
-            if (character.value == U'\n')
-            {
-                ++line;
-                column = 1;
-            }
-        }
-        return std::nullopt;
-    }
-
-    /// @return A copy of what was reported.
-    [[nodiscard]] std::vector<Diagnostic> listOf(Diagnostics const& diagnostics)
-    {
-        return diagnostics.all() | std::ranges::to<std::vector>();
-    }
-
-    /// @return Whether there is an error among diagnostics.
-    [[nodiscard]] bool haveErrors(std::vector<Diagnostic> const& diagnostics)
-    {
-        return std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity);
-    }
-
     /// @return Whether two lists of diagnostics are equal.
     [[nodiscard]] bool areEqual(std::vector<Diagnostic> const& left, std::vector<Diagnostic> const& right)
     {
@@ -93,11 +48,6 @@ namespace
                  .unlimitedEffects = {} };
     }
 } // namespace
-
-bool CheckResult::isCorrect() const
-{
-    return faultyModules.empty() && !haveErrors(diagnostics);
-}
 
 Checker::Checker(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):
     _catalogue { catalogue }, _modules { modules }, _effects { effects }
@@ -145,14 +95,17 @@ void Checker::forgetOldTexts(std::filesystem::path const& path, std::string_view
     release(std::move(released));
 }
 
-std::vector<CheckResult> Checker::check(std::string source, std::filesystem::path const& path)
+std::vector<CheckResult> Checker::check(std::string source,
+                                        std::filesystem::path const& path,
+                                        std::string session)
 {
     auto results = std::vector<CheckResult> {};
     auto file = examineWith(std::move(source), path, &results);
     auto result = resultFor(std::move(file.name), {}, std::move(file.source));
     result.diagnostics = std::move(file.diagnostics);
     result.faultyModules = std::move(file.faultyModules);
-    complete(result, file.typed, file.imported);
+    auto const part = SessionPart { .session = std::move(session) };
+    completeResult(result, file.typed, _catalogue, file.imported, &part);
     results.insert(results.begin(), std::move(result));
     return results;
 }
@@ -178,13 +131,14 @@ ExaminedFile Checker::examineWith(std::string source,
         modules.push_back(std::move(checked));
     }
     auto imports = importsOf(graph.imports, modules);
-    auto typed = runSteps(std::move(file),
-                          source,
-                          fileKindOf(path),
-                          propertyAccessOf(path),
-                          path.empty() ? EffectPlace::TypedLine : EffectPlace::File,
-                          imports,
-                          diagnostics);
+    auto typed = checkFile(std::move(file),
+                           source,
+                           fileKindOf(path),
+                           fileAccessOf(path),
+                           _catalogue,
+                           imports.exports,
+                           diagnostics,
+                           effectStepFor(path.empty() ? EffectPlace::TypedLine : EffectPlace::File, imports));
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
@@ -209,92 +163,11 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
     return imports;
 }
 
-TypedFile Checker::runSteps(syntax::File file,
-                            std::string_view source,
-                            typedtree::FileKind kind,
-                            PropertyAccess access,
-                            EffectPlace place,
-                            Imports const& imports,
-                            Diagnostics& diagnostics) const
+EffectStep Checker::effectStepFor(EffectPlace place, Imports const& imports) const
 {
-    auto const& imported = imports.exports;
-    auto const name = file.name;
-    auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics, access);
-    auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, _catalogue, imported, diagnostics);
-    checkRules(typed, _catalogue, imported, diagnostics);
-    if (auto const wrongByte = findWrongByte(source))
-    {
-        // Nothing else is worth reporting, since the file can be of any kind.
-        diagnostics = Diagnostics { name };
-        diagnostics.error(*wrongByte, "this is not valid UTF-8", "save the file as UTF-8");
-    }
-    // What has the wrong type can seem to have any effects, or none.
-    if (_effects == EffectChecks::On && !diagnostics.hasErrors())
-        examineEffects(typed, place, imports, diagnostics);
-    // A mistake can be the reason why nothing uses a name.
-    if (!diagnostics.hasErrors())
-        for (auto const& unused: typed.resolved.unused)
-            diagnostics.warning(unused.range,
-                                std::format("'{}' is never used", unused.name),
-                                "remove it, or let its name begin with '_'");
-    return typed;
-}
-
-void Checker::examineEffects(TypedFile& file,
-                             EffectPlace place,
-                             Imports const& imports,
-                             Diagnostics& diagnostics) const
-{
-    // A module with an error in its types tells nothing about its effects. That is reported there. Without an
-    // error anywhere, what a module does not tell counts as if it could do anything.
-    if (!imports.faulty.empty()
-        && !std::ranges::all_of(imports.exports | std::views::values,
-                                [](auto const& module) { return knowsEffects(*module); }))
-        return;
-    auto reports = Reports {};
-    file.endings = findEndings(file, _catalogue, imports.exports, reports);
-    file.effects = inferEffects(file, file.endings, _catalogue, imports.exports);
-    checkEffects({ .file = file, .catalogue = _catalogue, .imported = imports.exports },
-                 *file.effects,
-                 file.endings,
-                 place,
-                 imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty,
-                 reports);
-    std::move(reports).moveTo(diagnostics);
-}
-
-void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const
-{
-    // What such a file seems to contain is not worth listing either, see runSteps().
-    if (findWrongByte(result.source))
-        return;
-    auto const& source = file.resolved.file;
-    if (file.effects)
-    {
-        auto const& main = file.effects->main;
-        result.effects = main.effects.own | main.complete;
-        result.waiting = findWaiting(source, file.resolved.kind, file.endings);
-    }
-    else
-        result.waiting = findClauses(source);
-    result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, file.effects);
-    result.manualResources = findManualResources(source);
-    if (!result.isCorrect())
-        return;
-
-    auto diagnostics = Diagnostics { result.file };
-    auto tree = lower(file, _catalogue, imported, diagnostics);
-    for (auto const& diagnostic: diagnostics.all())
-    {
-        if (diagnostic.cause == DiagnosticCause::NotSupported)
-            result.notSupported.push_back({ .what = diagnostic.message, .range = diagnostic.range });
-        else
-            result.diagnostics.push_back(diagnostic);
-    }
-    std::ranges::stable_sort(result.notSupported, {}, &NotSupported::range);
-    if (tree && !haveErrors(result.diagnostics))
-        result.tree = std::make_shared<typedtree::Tree const>(*std::move(tree));
+    return { .checks = _effects,
+             .place = place,
+             .modules = imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty };
 }
 
 Checker::ProgramModule Checker::checkModule(ImportedModule& module,
@@ -326,27 +199,19 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         return programModule(*known);
     }
 
-    auto typed = runSteps(std::move(module.file),
-                          module.source,
-                          typedtree::FileKind::Module,
-                          PropertyAccess::None,
-                          EffectPlace::File,
-                          imports,
-                          module.diagnostics);
+    auto typed =
+        checkModuleFile(module, _catalogue, imports.exports, effectStepFor(EffectPlace::File, imports));
     ++_checkedModules;
     if (known == variants.end())
     {
-        auto const readable = findWrongByte(module.source) ? Readable::No : Readable::Yes;
-        auto interface = std::make_shared<ModuleInterface const>(
-            readable == Readable::Yes ? interfaceOf(typed, module.name, imports.exports)
-                                      : ModuleInterface {});
+        auto interface = sharedInterfaceOf(typed, module, imports.exports);
         _interfaces.push_back({ .interface = interface, .needs = imports.needs });
         variants.push_back({ .name = module.name,
                              .source = module.source,
                              .loading = std::move(loading),
                              .needs = imports.needs,
                              .interface = std::move(interface),
-                             .readable = readable,
+                             .readable = readabilityOf(module.source),
                              .diagnostics = module.diagnostics,
                              .result = {} });
         known = std::prev(variants.end());
@@ -356,7 +221,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         auto result = resultFor(typed.resolved.file.name, module.name, module.source);
         result.diagnostics = listOf(module.diagnostics);
         result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
-        complete(result, typed, imports.exports);
+        completeResult(result, typed, _catalogue, imports.exports, nullptr);
         results->push_back(result);
         known->result = std::move(result);
     }

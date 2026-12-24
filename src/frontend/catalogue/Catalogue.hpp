@@ -44,6 +44,9 @@ struct CatalogueType
     std::string name;                       ///< The name.
     syntax::TypeDecl const* declaration {}; ///< What it is made of; null if it has no visible parts.
     std::string closedBy;                   ///< The function that closes a value; empty: not disposable.
+    typedtree::TypeTable types = {};        ///< What `fields` refers to.
+    /// The types of the fields of a record, in the order of its declaration; empty for any other type.
+    std::vector<typedtree::TypeId> fields;
 };
 
 /// A property of the shell with its type.

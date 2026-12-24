@@ -57,11 +57,13 @@ class StrictLspServer
     /// @param output Where the answers go; must outlive this object.
     /// @param files The file system with the modules; must outlive this object.
     /// @param searchPaths The folders where modules are looked for besides that of the importing file.
+    /// @param version The version of Endo, which the editor is told.
     /// @param effects Whether effects and endings are checked.
     StrictLspServer(std::istream& input,
                     std::ostream& output,
                     core::platform::FileSystem const& files,
                     std::vector<std::filesystem::path> searchPaths,
+                    std::string_view version,
                     frontend::EffectChecks effects = frontend::DefaultEffectChecks);
 
     /// Answers messages until the editor ends the connection.
@@ -132,6 +134,7 @@ class StrictLspServer
     std::ostream& _output;
     frontend::Catalogue const& _catalogue;
     frontend::FileModuleSource _files;
+    std::string _version;
     OpenModules _modules;
     frontend::Analyzer _analyzer;
     std::map<std::string, Document> _documents; ///< By the URI.

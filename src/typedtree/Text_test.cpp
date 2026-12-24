@@ -585,6 +585,20 @@ TEST_CASE("Text.flags_of_bindings")
     CHECK(toText(read(written)) == written);
 }
 
+TEST_CASE("Text.name_of_a_module")
+{
+    auto t = TestTree { FileKind::Module, "/work/Tools/Text.endo" };
+    CHECK(toText(t.tree).starts_with("(tree 3 \"/work/Tools/Text.endo\" module\n"));
+
+    t.tree = Tree { "/work/Tools/Text.endo", FileKind::Module, {}, "Tools.Text" };
+    t.main({});
+    auto const written = toText(t.tree);
+    CHECK(written.starts_with("(tree 3 \"/work/Tools/Text.endo\" module \"Tools.Text\"\n"));
+    auto const same = read(written);
+    CHECK(same.moduleName() == "Tools.Text");
+    CHECK(toText(same) == written);
+}
+
 TEST_CASE("Text.literals")
 {
     auto t = TestTree {};

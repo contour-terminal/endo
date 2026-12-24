@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -19,6 +20,10 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 
 /// @return A text without the blanks at its start.
 [[nodiscard]] std::string_view withoutBlanks(std::string_view text) noexcept;
+
+/// @param line The text of a line.
+/// @return How far its first other character is indented. A tab goes to the next multiple of four.
+[[nodiscard]] uint32_t widthOfIndentation(std::string_view line) noexcept;
 
 /// @return A text without the blanks at its end.
 [[nodiscard]] std::string_view withoutBlanksBehind(std::string_view text) noexcept;
@@ -42,11 +47,32 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The word of a command that a text starts with.
 [[nodiscard]] std::string_view wordOf(std::string_view text) noexcept;
 
+/// @return What a shell would replace at the start of a text: a variable, `$(`, a backtick and the like.
+///         Empty if there is nothing, as for the `$` of `5 $`.
+[[nodiscard]] std::string_view replacedAtStart(std::string_view text) noexcept;
+
+/// @return The name of a variable that a text starts with; empty if it starts with none.
+[[nodiscard]] std::string_view variableName(std::string_view text) noexcept;
+
+/// @param name The name of a variable.
+/// @return Whether other shells set it themselves. `$NAME` is a mistake for it, even if the environment has
+/// it.
+[[nodiscard]] bool isVariableOfOtherShells(std::string_view name) noexcept;
+
+/// @return The length of the `$(…)` that a text starts with; nothing if there is none, or if it is not
+///         closed.
+[[nodiscard]] std::optional<std::size_t> substitutionLength(std::string_view text);
+
 /// @return The operator that a text starts with; empty if there is none.
 [[nodiscard]] std::string_view operatorOf(std::string_view text) noexcept;
 
 /// @return The operator that a text starts with, if a blank or the end of the line follows it.
 [[nodiscard]] std::string_view operatorBeforeBlank(std::string_view text) noexcept;
+
+/// @param text The text of a line, up to its end.
+/// @return Whether a `\` at the end continues a command in the next line. In a path from a drive, such as
+///         `C:\Users\`, it does not.
+[[nodiscard]] bool isContinuedBelow(std::string_view text) noexcept;
 
 /// @param text The text of a line.
 /// @return Whether the line is a comment: `#`, or `//` with a blank behind it. In the words of a command,

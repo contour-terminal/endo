@@ -9,8 +9,10 @@
 #include <unordered_set>
 #include <variant>
 
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
@@ -45,7 +47,7 @@ namespace
           .hint = "write the loop inside of a function, and call that" },
     });
 
-    /// Where `exit` cannot stand, not even in a script.
+    /// Where `exit` cannot stand, not even in a script, and neither can commands for top-level code.
     constexpr auto NoExit = std::to_array<Surrounding>(
         { Surrounding::Function, Surrounding::Lazy, Surrounding::Seq, Surrounding::Condition });
 
@@ -70,8 +72,9 @@ namespace
         // }}}
         // {{{ Commands
 
-        void found(syntax::Expr const& expr, syntax::CommandExpr const& /*node*/)
+        void found(syntax::Expr const& expr, syntax::CommandExpr const& node)
         {
+            checkScope(node);
             if (std::ranges::contains(around(), Surrounding::Condition))
                 _reports.error(expr.range, "a command cannot run in a condition", "run it in a function");
         }
@@ -116,17 +119,60 @@ namespace
         // }}}
 
       private:
+        /// @return Whether the code around the place can run at another time than the line or file.
+        [[nodiscard]] bool isInFunction() const
+        {
+            return std::ranges::any_of(
+                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
+        }
+
+        /// @return What is around the place that a command for top-level code cannot stand in; empty if
+        ///         nothing is.
+        [[nodiscard]] std::string_view borderOfTopLevel() const
+        {
+            if (isInFunction())
+                return "a function";
+            return std::ranges::contains(around(), Surrounding::Module) ? "a module" : std::string_view {};
+        }
+
+        /// Reports a command of the prompt that is only for top-level code.
+        void checkScope(syntax::CommandExpr const& node)
+        {
+            auto const border = borderOfTopLevel();
+            auto const isTyped = _input.part != nullptr;
+            if (border.empty() || (!isTyped && _input.file.resolved.sources == SourceAccess::Refused))
+                return;
+            // All others have been reported in a file.
+            auto const isMeant = [&](CommandScope scope) {
+                return isTyped ? scope != CommandScope::Everywhere : scope == CommandScope::TopLevel;
+            };
+            for (auto const& stage: node.stages)
+            {
+                auto const* const program = std::get_if<syntax::ProgramStage>(&stage);
+                auto const* const builtin = program == nullptr ? nullptr : builtinCommandOf(*program);
+                if (builtin != nullptr && isMeant(builtin->scope))
+                    _reports.error(program->program.range,
+                                   std::format("'{}' cannot run in {}", builtin->name, border),
+                                   builtin->scope == CommandScope::TopLevel
+                                       ? "write 'import' to use the definitions of another file"
+                                       : "write it on a line of its own");
+            }
+        }
+
         /// Reports an `exit` if its place is wrong.
         /// @return Whether it is.
         [[nodiscard]] bool refuseExit(syntax::Expr const& expr)
         {
-            auto const isInside = std::ranges::any_of(
-                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
-            if (!isInside && _input.file.resolved.kind == typedtree::FileKind::Script)
+            if (!isInFunction()
+                && (_input.part != nullptr || _input.file.resolved.kind == typedtree::FileKind::Script))
                 return false;
-            _reports.error(expr.range,
-                           "'exit' is only allowed at the top level of a script",
-                           "return a result, and call 'exit' where it is used");
+            if (_input.part == nullptr && _input.file.resolved.kind == typedtree::FileKind::Session)
+                _reports.error(
+                    expr.range, std::string { NoExitInSessionFile }, std::string { InsteadOfExit });
+            else
+                _reports.error(expr.range,
+                               "'exit' is only allowed at the top level of a script",
+                               "return a result, and call 'exit' where it is used");
             return true;
         }
 

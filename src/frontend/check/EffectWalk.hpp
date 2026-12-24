@@ -379,6 +379,7 @@ class EffectWalk
     // {{{ Commands and properties (EffectWalkCommand.cpp)
 
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::CommandExpr const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::WordList const& node);
     void walkArgument(syntax::CommandArgument const& argument);
 
     /// @return What the program itself does.
