@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: let export with function parameters is disallowed
-# expect-error: 'let export' cannot be used with function definitions
+# expect-parse-error: functions cannot be exported to the environment
+# mode: check
+
+uses env
 
 let export f x = x + 1
 
-f 1
+ignore (f 1)

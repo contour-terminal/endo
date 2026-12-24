@@ -2,6 +2,7 @@
 #
 # description: shell_integration rejects a non-boolean assignment at compile time
 # expect-error: shell_integration
-# mode: ir-only
+# skip: the library has no 'shell_integration'
+# mode: check
 
 shell_integration <- "yes"

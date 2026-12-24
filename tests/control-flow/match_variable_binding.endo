@@ -3,6 +3,9 @@
 # description: Match with variable binding
 # expect: 14
 # expect:
+# mode: check
+
+uses console
 
 let r =
     match 7 with

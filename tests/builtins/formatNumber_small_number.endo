@@ -2,5 +2,8 @@
 #
 # description: Numbers < 1000 need no separator
 # expect: 42
+# mode: check
+
+uses console
 
 print (formatNumber "," 42)

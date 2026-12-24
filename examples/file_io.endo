@@ -1,9 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# File I/O Example
-# Demonstrates the File module for reading and writing files.
+// Read and write files with the File module
 
-let path = "/tmp/endo_example_file_io.txt"
+uses console, fs.read, fs.write, diverge
+
+let path = "endo_example_file_io.txt"
 
 # --- Write a file ---
 match File.writeAll path "Hello from Endo!\nLine 2\nLine 3" with
@@ -23,17 +22,21 @@ match File.readAll path with
 | Error e -> println e
 
 # --- Read line by line ---
+# Nothing says that a file has an end, so this function declares that it may not finish.
+let rec printLines (file: FileHandle): unit
+    uses console, fs.read, diverge
+  =
+    match File.readLine file with
+    | Ok (Some line) ->
+        println line
+        printLines file
+    | Ok None -> ()
+    | Error e -> println e
+
+# The file is closed at the end of the arm.
 match File.open path "r" with
-| Ok fd ->
-    let rec readLines () =
-        match File.readLine fd with
-        | Some line ->
-            println line
-            readLines ()
-        | None ->
-            let _ = File.close fd
-    readLines ()
+| Ok file -> printLines file
 | Error e -> println e
 
 # --- Cleanup ---
-let _ = File.delete path
+File.delete path |> ignore

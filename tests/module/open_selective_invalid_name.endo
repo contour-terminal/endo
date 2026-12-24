@@ -1,7 +1,8 @@
 # description: Selective open with nonexistent name reports error
-# expect-error:
-module Math =
-    let square (x: int): int = x * x
+# expect-error: the module 'Math' has no 'nonexistent'
+# mode: check
 
+module Math =
+    let square (x: bigint): bigint = x * x
 
 open Math with (nonexistent)

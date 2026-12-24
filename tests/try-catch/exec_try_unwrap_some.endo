@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ? operator unwraps Some value - function returns unwrapped value
+# mode: check
 
-let unwrap opt = opt?
+let unwrap (opt: option<i64>) = Some (opt?)
 
 let r = unwrap (Some 42)

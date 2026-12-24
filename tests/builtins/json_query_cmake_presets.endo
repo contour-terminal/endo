@@ -4,9 +4,12 @@
 # expect: clang-debug
 # expect: clang-release
 # expect:
+# mode: check
+
+uses console
 
 let json = "{\"configurePresets\":[{\"name\":\"clang-debug\"},{\"name\":\"clang-release\"}]}"
-
 let r = Json.query ".configurePresets[].name" json
-
-r |> each println
+match r with
+| Ok found -> found |> each println
+| Error e -> println e

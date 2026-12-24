@@ -2,6 +2,9 @@
 #
 # description: Stmt for simple variable
 # expect: 123
+# mode: check
+
+uses console
 
 for x in [1; 2; 3] do
     print x

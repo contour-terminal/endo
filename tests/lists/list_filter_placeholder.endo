@@ -2,5 +2,8 @@
 #
 # description: List filter placeholder
 # expect: [3; 4; 5]
+# mode: check
+
+uses console
 
 print (filter (_ > 2) [1; 2; 3; 4; 5])

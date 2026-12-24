@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Placeholder ps filter string eq
-# mode: structured
-# expect: [firefox]
+# expect: ["firefox"]
+# mock-system: structured
+# mode: check
 
-let cmds = ps |> filter (_.user == "alice") |> map _.command
+uses console, env
+
+let cmds = ps () |> filter (_.user == "alice") |> map _.command
 
 print cmds

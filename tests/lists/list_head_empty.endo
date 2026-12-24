@@ -2,6 +2,9 @@
 #
 # description: head [] → None
 # expect: 0
+# mode: check
+
+uses console
 
 let r =
     match head [] with

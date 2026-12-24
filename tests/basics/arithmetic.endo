@@ -3,6 +3,9 @@
 # description: Basic arithmetic operations
 # expect: 52
 # expect:
+# mode: check
+
+uses console
 
 let x = 42
 

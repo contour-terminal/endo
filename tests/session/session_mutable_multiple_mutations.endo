@@ -3,6 +3,7 @@
 # description: Multiple mutations across prompts: last value wins
 # expect: 2
 # session-separator: ---
+# mode: prompt
 
 let mut x = 0
 

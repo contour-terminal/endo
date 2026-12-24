@@ -2,6 +2,9 @@
 #
 # description: List last single
 # expect: 42
+# mode: check
+
+uses console
 
 let r =
     match last [42] with

@@ -2,5 +2,8 @@
 #
 # description: FormatNumber de locale
 # expect: 1.234.567
+# mode: check
+
+uses console
 
 print (formatNumber "." 1234567)

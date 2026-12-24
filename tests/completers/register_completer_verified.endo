@@ -2,8 +2,11 @@
 #
 # description: Completion.register with compile-time function verification
 # expect: ok
+# mode: check
 
-let my_complete args prefix = ["--help"; "--version"]
+uses console, state
+
+let my_complete args prefix = [Completion.entry "--help"; Completion.entry "--version"]
 
 Completion.register "mytest" my_complete
 print "ok"

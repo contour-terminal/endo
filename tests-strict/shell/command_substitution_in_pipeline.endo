@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Command substitution as pipeline source
-# expect: 2
-# mode: prompt
-
-$(echo 42) |> grapheme_length |> print

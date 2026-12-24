@@ -1,7 +1,9 @@
 // Pattern matching with literals, wildcards, guards, and or-patterns
 
+uses console
+
 // Matching on literal values
-let describe n =
+let describe (n: i64) =
     match n with
     | 0 -> "zero"
     | 1 -> "one"
@@ -20,14 +22,14 @@ let always_ten x =
 println (always_ten 999)
 
 // Binding the matched value
-let doubled x =
+let doubled (x: bigint) =
     match x with
     | n -> n * 2
 
 println (doubled 7)
 
 // Guards refine pattern matches with conditions
-let classify n =
+let classify (n: i64) =
     match n with
     | x when x > 0 -> "positive"
     | x when x < 0 -> "negative"
@@ -38,7 +40,7 @@ println (classify (0 - 3))
 println (classify 0)
 
 // Chained guards for ranges
-let grade score =
+let grade (score: i64) =
     match score with
     | s when s >= 90 -> "A"
     | s when s >= 80 -> "B"
@@ -50,7 +52,7 @@ println (grade 85)
 println (grade 60)
 
 // Or-patterns: multiple values sharing one arm
-let is_weekend day =
+let is_weekend (day: i64) =
     match day with
     | 6 | 7 -> "weekend"
     | _ -> "weekday"
@@ -58,7 +60,7 @@ let is_weekend day =
 println (is_weekend 6)
 println (is_weekend 3)
 
-let small_or_big n =
+let small_or_big (n: i64) =
     match n with
     | 1 | 2 | 3 -> "small"
     | _ -> "big"

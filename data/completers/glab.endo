@@ -1,4 +1,8 @@
-let glab_complete args prefix =
+// Completer for glab
+
+uses state
+
+let glab_complete (args: list<str>) (prefix: str) =
     let commands = [
         Completion.described "alias" "Manage aliases";
         Completion.described "api" "Make API requests";
@@ -35,22 +39,26 @@ let glab_complete args prefix =
         Completion.described "delete" "Delete an MR";
         Completion.described "diff" "View MR diff";
         Completion.described "for" "Create MR for issue";
-        Completion.described "issues" "List MR issues"; Completion.described "list" "List MRs";
-        Completion.described "merge" "Merge an MR"; Completion.described "note" "Add a note";
+        Completion.described "issues" "List MR issues";
+        Completion.described "list" "List MRs";
+        Completion.described "merge" "Merge an MR";
+        Completion.described "note" "Add a note";
         Completion.described "rebase" "Rebase an MR";
         Completion.described "reopen" "Reopen an MR";
         Completion.described "revoke" "Revoke MR approval";
         Completion.described "subscribe" "Subscribe to MR";
         Completion.described "todo" "Add MR to todos";
         Completion.described "unsubscribe" "Unsubscribe from MR";
-        Completion.described "update" "Update an MR"; Completion.described "view" "View an MR"
+        Completion.described "update" "Update an MR";
+        Completion.described "view" "View an MR"
     ]
     let issue_subcommands = [
         Completion.described "board" "View issue board";
         Completion.described "close" "Close an issue";
         Completion.described "create" "Create an issue";
         Completion.described "delete" "Delete an issue";
-        Completion.described "list" "List issues"; Completion.described "note" "Add a note";
+        Completion.described "list" "List issues";
+        Completion.described "note" "Add a note";
         Completion.described "reopen" "Reopen an issue";
         Completion.described "subscribe" "Subscribe to issue";
         Completion.described "unsubscribe" "Unsubscribe from issue";
@@ -76,7 +84,8 @@ let glab_complete args prefix =
         Completion.described "contributors" "List contributors";
         Completion.described "create" "Create a repo";
         Completion.described "delete" "Delete a repo";
-        Completion.described "fork" "Fork a repo"; Completion.described "list" "List repos";
+        Completion.described "fork" "Fork a repo";
+        Completion.described "list" "List repos";
         Completion.described "mirror" "Mirror a repo";
         Completion.described "search" "Search repos";
         Completion.described "transfer" "Transfer a repo";
@@ -92,7 +101,8 @@ let glab_complete args prefix =
         Completion.described "view" "View a release"
     ]
     let auth_subcommands = [
-        Completion.described "login" "Log in"; Completion.described "logout" "Log out";
+        Completion.described "login" "Log in";
+        Completion.described "logout" "Log out";
         Completion.described "status" "Show auth status"
     ]
     let config_subcommands = [
@@ -101,7 +111,8 @@ let glab_complete args prefix =
     ]
     let alias_subcommands = [
         Completion.described "delete" "Delete an alias";
-        Completion.described "list" "List aliases"; Completion.described "set" "Set an alias"
+        Completion.described "list" "List aliases";
+        Completion.described "set" "Set an alias"
     ]
     let snippet_subcommands = [
         Completion.described "create" "Create a snippet";

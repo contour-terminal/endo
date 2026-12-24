@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: IR generation succeeds for top-level ? on Some
-# mode: check
-
-let x = (Some 42)?

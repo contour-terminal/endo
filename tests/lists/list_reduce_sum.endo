@@ -2,8 +2,11 @@
 #
 # description: List reduce sum
 # expect: 10
+# mode: check
 
-let r = reduce (fun a b -> a + b) [1; 2; 3; 4]
+uses console
+
+let r = reduce (fun (a: bigint) b -> a + b) [1; 2; 3; 4]
 
 match r with
 | Some v -> print v

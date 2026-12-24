@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Option and result types for safe value handling
+# expect: Some 42 -> 42
+# expect: None -> 0
+# expect: Ok 100 -> 100
+# expect: Error 404 -> 404
+# expect: same_option (Some 42) = Some 42
+# expect: same_option None = None
+# expect: same_result (Ok 100) = Ok 100
+# expect: same_result (Error 404) = Error 404
+# expect: try Ok 42 = 42
+# expect: try Error 99 = 99
+# expect: Error 1 matched = 10
+# expect: Error 2 matched = 20
+# expect: Error 99 fallback = 0
+# expect: Error 5 (>3 guard) = 100
+# expect: try Some 42 = 42
+# expect: try None = 99
+# expect:
+# source-file: examples/options_and_results.endo
+# mode: check

@@ -3,6 +3,9 @@
 # description: Use env inside a user-defined function
 # mock-env: X=42
 # expect: found
+# mode: check
+
+uses console, env
 
 let getEnv key = env key
 

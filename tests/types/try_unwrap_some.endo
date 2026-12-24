@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Try operator (?) unwraps Option values
-# mode: ir-only
+# description: The operator ? unwraps an option and passes None on to the caller
+# expect: Some 43
+# expect: None
+# expect:
+# mode: check
 
-let unwrap opt = opt?
+uses console
 
-let r = unwrap (Some 42)
+let next (opt: option<i64>): option<i64> = checkedAdd opt? 1
+
+println (next (Some 42))
+println (next None)

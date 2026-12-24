@@ -2,13 +2,17 @@
 #
 # description: Both getter and setter have multi-line bodies
 # expect: 99
+# mode: check
+
+uses console
 
 let mut _val = 0
 
-let Val with get () = 
-    let r = _val
-    r
-and set (v) = _val <- v
+let Val
+    with get () =
+        let r = _val
+        r
+    and set (v) = _val <- v
 
 Val <- 99
 print Val

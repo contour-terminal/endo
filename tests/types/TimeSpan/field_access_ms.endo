@@ -2,6 +2,9 @@
 #
 # description: TimeSpan field access milliseconds
 # expect: 5000
+# mode: check
+
+uses console
 
 let t = 5s
 

@@ -246,8 +246,8 @@ namespace
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
             "\n"
-            "Checks programs in the strict language without running them. Only --fix changes them, and\n"
-            "only those that are given: a module that they import is named instead.\n"
+            "Checks programs without running them. Only --fix changes them, and only those that are\n"
+            "given: a module that they import is named instead.\n"
             "FILE can be a folder: then every .endo file in it and below is checked, except in hidden\n"
             "folders and in those named build or node_modules.\n"
             "\n"

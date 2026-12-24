@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Filter files by mtime year and count
-# mode: structured
 # expect: 3
+# mock-system: structured
+# mode: check
 
-let count = ls |> filter (_.mtime.year == 2023) |> length
+uses console, fs.read
+
+let count = (ls ".")? |> filter (_.mtime.year == 2023) |> length
 
 print count

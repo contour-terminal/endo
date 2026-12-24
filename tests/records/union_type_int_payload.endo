@@ -2,10 +2,13 @@
 #
 # description: int payloads
 # expect: 7
+# mode: check
+
+uses console
 
 type Expr =
-    | Num of int
-    | Neg of int
+    | Num of i64
+    | Neg of i64
 
 let e = Num 7
 

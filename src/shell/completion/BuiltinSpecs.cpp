@@ -61,23 +61,19 @@ CommandSpec specOf(commands::CommandDescription const& command)
     return spec;
 }
 
-std::vector<CommandSpec> createBuiltinSpecs(commands::Availability language)
+std::vector<CommandSpec> createBuiltinSpecs()
 {
     auto specs = std::vector<CommandSpec> {};
     for (auto const table: { commands::commandTable(), commands::promptCommandTable() })
         for (auto const& command: table)
-            // The parser of CoreVM's language runs `which` itself, but with the same options.
-            if (command.availability == commands::Availability::Everywhere
-                || language == commands::Availability::StrictLanguage || command.name == "which")
-                specs.push_back(specOf(command));
+            specs.push_back(specOf(command));
     return specs;
 }
 
 std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
     ProcessProvider& processProvider,
     PathCommandIndex const& pathCommands,
-    core::platform::ProcessEnvironment const& env,
-    commands::Availability language)
+    core::platform::ProcessEnvironment const& env)
 {
     // Git command spec completer (cmake/ssh/scp/ctest moved to scripted completers)
     auto specCompleter = std::make_unique<CommandSpecCompleter>();
@@ -93,7 +89,7 @@ std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
         return std::make_unique<CompositeQueryProvider>(std::move(providers));
     };
 
-    for (auto& spec: createBuiltinSpecs(language))
+    for (auto& spec: createBuiltinSpecs())
     {
         auto queryProvider = std::unique_ptr<CommandQueryProvider> {};
         if (std::ranges::any_of(spec.positionalArgs,
@@ -102,7 +98,7 @@ std::unique_ptr<CommandSpecCompleter> createCommandSpecCompleter(
         specCompleter->registerCommand(std::move(spec), std::move(queryProvider));
     }
     // Behind the others, whose entries for these commands have no subcommands.
-    specCompleter->registerCommand(createDirconfigSpec(language), nullptr);
+    specCompleter->registerCommand(createDirconfigSpec(), nullptr);
     specCompleter->registerCommand(createHistorySpec(), nullptr);
     return specCompleter;
 }

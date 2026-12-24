@@ -2,8 +2,11 @@
 #
 # description: String field access via dot notation
 # expect: Alice
+# mode: check
 
-type Person = { name: string; age: int }
+uses console
+
+type Person = { name: str; age: i64 }
 
 let p = { name = "Alice"; age = 30 }
 

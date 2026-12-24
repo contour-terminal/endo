@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Display formatted Size values from ls
-# mode: structured
 # expect: [4 KB; 42 B; 256 B]
+# mock-system: structured
+# mode: check
 
-print (ls |> map (_.size))
+uses console, fs.read
+
+print ((ls ".")? |> map (_.size))

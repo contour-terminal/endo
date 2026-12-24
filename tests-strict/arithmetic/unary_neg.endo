@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Unary neg
-# mode: check
-
-uses console
-
-let x = -42

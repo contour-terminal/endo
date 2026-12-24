@@ -2,5 +2,8 @@
 #
 # description: Fstring basic
 # expect: Hello, World
+# mode: check
+
+uses console
 
 print $"Hello, World"

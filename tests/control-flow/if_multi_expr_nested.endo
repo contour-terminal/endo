@@ -2,6 +2,9 @@
 #
 # description: Nested if-then-else inside outer else branch
 # expect: 42
+# mode: check
+
+uses console
 
 let r =
     if false then

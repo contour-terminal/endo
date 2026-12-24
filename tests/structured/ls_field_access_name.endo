@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Extract name from first element via head + match
-# mode: structured
 # expect: docs
+# mock-system: structured
+# mode: check
 
-match head ls with
+uses console, fs.read
+
+match head (ls ".")? with
 | Some f -> print f.name
 | None -> print "empty"

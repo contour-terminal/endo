@@ -2,6 +2,9 @@
 #
 # description: byte_length with combining characters
 # expect: 6
+# mode: check
+
+uses console
 
 let s = "noël"
 

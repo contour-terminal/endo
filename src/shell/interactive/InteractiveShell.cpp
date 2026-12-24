@@ -79,7 +79,14 @@ ShellEnd InteractiveShell::run()
         if (std::holds_alternative<EndOfInput>(entered))
         {
             input.giveTerminal();
-            return finish(EXIT_SUCCESS, TerminalState::Present);
+            if (session.askToLeave() == Leaving::Allowed)
+                return finish(EXIT_SUCCESS, session.terminal());
+            input.takeTerminal();
+        }
+        if (std::holds_alternative<InterruptedLine>(entered))
+        {
+            session.interruptLine();
+            _lastDuration = {};
         }
         if (auto const* const line = std::get_if<EnteredLine>(&entered))
             if (auto const code = runLine(line->text, look))

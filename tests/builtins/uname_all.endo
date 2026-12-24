@@ -2,5 +2,8 @@
 #
 # description: uname -a prints all system info
 # expect-nonempty
+# mode: check
 
-uname -a
+uses console, process
+
+& uname -a

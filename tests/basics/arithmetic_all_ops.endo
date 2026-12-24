@@ -8,6 +8,9 @@
 # expect: 1
 # expect: 1024
 # expect:
+# mode: check
+
+uses console
 
 println (5 + 3)
 println (5 - 3)

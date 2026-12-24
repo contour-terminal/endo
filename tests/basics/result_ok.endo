@@ -2,6 +2,11 @@
 #
 # description: Result ok
 # expect: Ok 5
-# expect: 
+# expect:
+# mode: check
 
-Ok 5
+uses console
+
+let success: result<i64, str> = Ok 5
+
+println success

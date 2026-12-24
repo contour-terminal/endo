@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Variable captured by closure is considered used
-# unused-detection: true
 # expect: 43
+# mode: check
 
-let x = 42
+uses console
 
-let f (y: int): int = x + y
+let x: bigint = 42
+
+let f (y: bigint): bigint = x + y
 
 print (f 1)

@@ -2,5 +2,10 @@
 #
 # description: List sort empty
 # expect: []
+# mode: check
 
-print (sort [])
+uses console
+
+let empty: list<i64> = []
+
+print (sort empty)

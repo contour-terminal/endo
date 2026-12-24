@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Path.normalize collapses '..' segments (basename is separator-agnostic)
-# expect: c
-# mode: check
-
-uses console
-
-println (Path.basename (Path.normalize "a/b/../c"))

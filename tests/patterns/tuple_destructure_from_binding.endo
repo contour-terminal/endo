@@ -2,6 +2,9 @@
 #
 # description: Tuple destructure from binding
 # expect: 7
+# mode: check
+
+uses console
 
 let t = (3, 4)
 

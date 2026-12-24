@@ -2,12 +2,17 @@
 #
 # description: try-finally with ? error propagation: finally runs before error propagates
 # expect: cleanup99
+# mode: check
+
+uses console
 
 let inner x = Error 99
 
 let outer x =
-    try (inner x)?
-    finally print "cleanup"
+    try
+        (inner x)?
+    finally
+        print "cleanup"
 
 let r =
     match outer 0 with

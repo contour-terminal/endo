@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "PromptRunner.hpp"
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
 
     #include <shell/ShellIntegration.hpp>
     #include <shell/TTY.hpp>
@@ -189,20 +188,3 @@ TestResult runAtPrompt(TestFile const& testFile)
 
 } // namespace endo::test
 
-#else
-
-namespace endo::test
-{
-
-TestResult runAtPrompt(TestFile const& testFile)
-{
-    // Which builds can run it differs, as which systems do: it is in no list of skipped tests.
-    return { .testFile = &testFile,
-             .outcome = TestOutcome::Skip,
-             .skipReasons = { "this build of endo has no prompt on Isoline" },
-             .isForOtherSystem = true };
-}
-
-} // namespace endo::test
-
-#endif

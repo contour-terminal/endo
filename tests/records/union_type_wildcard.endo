@@ -2,6 +2,9 @@
 #
 # description: Match with wildcard fallback
 # expect: 0
+# mode: check
+
+uses console
 
 type Color =
     | Red

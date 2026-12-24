@@ -2,6 +2,9 @@
 #
 # description: Multiple handlers - first pattern matches
 # expect: 10
+# mode: check
+
+uses console
 
 let getErr x = Error x
 

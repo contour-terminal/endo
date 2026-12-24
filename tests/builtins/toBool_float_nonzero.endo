@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: non-zero float is truthy (1.5 != 0.0)
-# expect: yes
-
-if 1.5 then print "yes"
-else print "no"

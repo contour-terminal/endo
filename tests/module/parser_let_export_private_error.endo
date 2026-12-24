@@ -1,4 +1,5 @@
 # description: let export private is a parser error
-# mode: parse-only
-# expect-error:
+# expect-parse-error: 'private' cannot follow the words before it
+# mode: check
+
 let export private x = 1

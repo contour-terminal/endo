@@ -22,9 +22,6 @@ env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
-  # Whether the packages are built with Isoline (ENDO_ISOLINE_SHELL). OFF until endo switches to it: no release
-  # offers both engines. build.yml already makes every package with it.
-  ISOLINE_SHELL: "OFF"
 
 jobs:
   create-release:
@@ -75,7 +72,6 @@ jobs:
           -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
       - name: Build
         run: cmake --build --preset clang-release-static
@@ -112,7 +108,7 @@ jobs:
           fetch-depth: 0
 
       - name: Build & install-test .deb in Docker
-        run: ENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }} ./scripts/package-deb.sh dist
+        run: ./scripts/package-deb.sh dist
 
       - name: Upload to release
         env:
@@ -146,7 +142,7 @@ jobs:
         uses: ssrobins/install-cmake@v1
 
       - name: Configure
-        run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+        run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON
 
       - name: Build
         run: cmake --build --preset clang-release
@@ -214,7 +210,7 @@ jobs:
           if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
       - name: Configure
-        run: cmake --preset clangcl-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+        run: cmake --preset clangcl-release
 
       - name: Build
         run: cmake --build --preset clangcl-release

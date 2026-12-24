@@ -2,6 +2,9 @@
 #
 # description: Fstring concatenation
 # expect: ab
+# mode: check
+
+uses console
 
 let a = $"a"
 

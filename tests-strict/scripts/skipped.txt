@@ -1,2 +1,0 @@
-nested_execution.endo  until the switch, a script starts others with the old engine
-positional_params_restored.endo  until the switch, a script starts others with the old engine

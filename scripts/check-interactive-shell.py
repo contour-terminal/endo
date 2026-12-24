@@ -64,7 +64,7 @@ class Shell:
             if hold:
                 self.hold()
             environment = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "C.UTF-8"}
-            os.execve(endo, [endo, "--engine=isoline"], environment)
+            os.execve(endo, [endo], environment)
 
     def hold(self) -> None:
         """Goes on as the child in a process group of its own; the parent watches and ends as that does."""
@@ -152,10 +152,20 @@ def check_lines(endo: str, home: str) -> None:
         raise AssertionError(f"no mistake in {shown!r}")
     shell.read_until(PROMPT)
 
-    # At the prompt it is a key, which ends nothing.
-    shell.send(b"let\x03 = 2\r")
-    shell.read_until(FINISHED)
-    shell.read_until(PROMPT)
+    # Ctrl-C leaves the line on the screen and gives an empty prompt. What was typed is nowhere else.
+    # The word must not be in the path of a temporary folder, as `old` is in `/var/folders`.
+    for typed in (b"echo given-up", b"", b'echo "abc\rdef'):
+        shell.send(typed + b"\x03")
+        # Each drawing of the line ends the prompt anew.
+        shown = shell.read_until(b"^C") + shell.read_until(PROMPT)
+        expect(f"Ctrl-C behind {typed!r} runs something", FINISHED in shown, False)
+        shell.send(b"echo $?\r")
+        shown = shell.read_until(FINISHED)
+        expect(f"$? after Ctrl-C behind {typed!r}", (b"\\130\r\n" in shown, b"given-up" in shown), (True, False))
+        shell.read_until(PROMPT)
+    with open(os.path.join(home, ".local", "state", "endo", "history.yml"), encoding="utf-8") as file:
+        kept = file.read()
+    expect("the history", ("$?" in kept, "given-up" in kept, "abc" in kept), (True, False, False))
 
     # The first press only asks whether to leave. The second has to come within a second.
     shell.send(b"\x04")
@@ -304,6 +314,54 @@ def check_jobs(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_leaving(endo: str, home: str) -> None:
+    """Whoever leaves although a job is stopped is told so once. A second time right behind it ends the shell."""
+    waiting = b"sh -c 'echo $$ > number; echo ready; read line'"
+    warning = b"there are stopped jobs"
+    for way in ("exit", "Ctrl-D", "first exit, then Ctrl-D", "a job in the background"):
+        shell = Shell(endo, home)
+        shell.read_until(PROMPT)
+
+        def leave(key: str) -> None:
+            if key == "exit":
+                shell.send(b"exit 7\r")
+                return
+            # The first press only asks. The second has to come within a second.
+            shell.send(b"\x04")
+            time.sleep(0.1)
+            shell.send(b"\x04")
+
+        if way == "a job in the background":
+            shell.send(b"sleep 20 &\r")
+            shell.read_until(FINISHED)
+            shell.read_until(PROMPT)
+            leave("exit")
+            expect(way, (shell.has_ended(), warning in shell.output), ("exit 7", False))
+            shell.hang_up()
+            continue
+
+        shell.send(waiting + b"\r")
+        shell.read_until(b"\\ready\r\n")
+        shell.send(b"\x1a")
+        shell.read_until(FINISHED + b"148")
+        shell.read_until(PROMPT)
+        first, second = ("exit", "Ctrl-D") if way.startswith("first") else (way, way)
+        leave(first)
+        shell.read_until(warning)
+        expect(f"{way}: the job in the message", b"read line" in shell.read_until(PROMPT), True)
+        # What comes between makes it the first time again.
+        shell.send(b"echo $?\r")
+        shown = shell.read_until(FINISHED)
+        expect(f"{way}: $?", b"\\1\r\n" in shown, first == "exit")
+        shell.read_until(PROMPT)
+        leave(first)
+        shell.read_until(warning)
+        shell.read_until(PROMPT)
+        leave(second)
+        expect(f"{way}: the second time", shell.has_ended(), "exit 7" if second == "exit" else "exit 0")
+        shell.hang_up()
+
+
 def check_init(endo: str, home: str) -> None:
     """init.endo runs at the start, with a module from the user's folder. What is wrong in it is told, and the
     rest of it counts. A line can import from that folder too."""
@@ -344,19 +402,34 @@ def check_init(endo: str, home: str) -> None:
 
 
 def check_idle_prompt(endo: str, home: str) -> None:
-    """A prompt that nobody uses is not drawn again and again, whatever its layout."""
-    shell = Shell(endo, home)
+    """A prompt that nobody uses writes nothing, and with a clock that is on the screen one frame a second."""
+    seconds = 3
+    frame = b"\x1b[?2026h"  # The start of one.
+    # A folder with a short path, which leaves room for the clock.
+    shell = Shell(endo, home, folder="/")
     shell.read_until(PROMPT)
-    for layout in (b"SingleLine", b"TwoLine"):
-        shell.send(b"Prompt.layout <- Prompt.Layout." + layout + b"\r")
+    for setting, least, most in (
+        (b"Prompt.layout <- Prompt.Layout.SingleLine", 0, 0),  # No line for the clock.
+        (b"Prompt.layout <- Prompt.Layout.TwoLine", seconds - 1, seconds + 1),
+        (b"Prompt.preset <- Prompt.Preset.LambdaClean", 0, 0),
+        (b"Prompt.preset <- Prompt.Preset.MinimalArrow", 0, 0),
+    ):
+        shell.send(setting + b"\r")
         shell.read_until(FINISHED)
         shell.read_until(PROMPT)
-        end = time.monotonic() + 1
+        # What waits for a pause in the typing comes first.
+        settled = time.monotonic() + 1.5
+        while time.monotonic() < settled:
+            shell.read()
+        shell.output = b""
+        end = time.monotonic() + seconds
         while time.monotonic() < end:
             shell.read()
-        redraws = shell.output.count(b"\x1b[?2026h")
-        if redraws > 20:
-            raise AssertionError(f"{layout!r}: drawn {redraws} times in an idle second")
+        redraws = shell.output.count(frame)
+        if not least <= redraws <= most or (most == 0 and shell.output):
+            raise AssertionError(
+                f"{setting!r}: {redraws} frames and {len(shell.output)} bytes in {seconds} idle seconds"
+            )
         shell.output = b""
     shell.hang_up()
     shell.has_ended()
@@ -496,7 +569,7 @@ def check_calls(endo: str, home: str) -> None:
         (["-x"], "", 1, "Unknown option"),
     ):
         result = subprocess.run(
-            [endo, "--engine=isoline", *arguments],
+            [endo, *arguments],
             input=given,
             capture_output=True,
             text=True,
@@ -568,7 +641,7 @@ def check_hang_up(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--endo-path", required=True, help="the program, built with ENDO_ISOLINE_SHELL")
+    parser.add_argument("--endo-path", required=True, help="the program")
     endo = os.path.abspath(parser.parse_args().endo_path)
     with tempfile.TemporaryDirectory() as home:
         try:
@@ -579,6 +652,7 @@ def main() -> int:
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
+            check_leaving(endo, home)
             check_blocks(endo, home)
             check_refused(endo, home)
             check_deleted_folder(endo, home)

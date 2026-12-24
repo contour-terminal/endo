@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Structured jobs filter state
-# mode: structured
-# expect: [1]
-
-let ids = jobs |> filter (_.state == "Running") |> map (_.id)
-
-print ids

@@ -2,7 +2,10 @@
 #
 # description: (_ - 3)
 # expect: 7
+# mode: check
 
-let f = (_ - 3)
+uses console
+
+let f: bigint -> bigint = (_ - 3)
 
 print (f 10)

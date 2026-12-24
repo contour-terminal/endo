@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: let export with list is disallowed (requires scalar)
-# expect-error: an exported value must be a text, a truth value or a number, got list<i64>
-# mode: check
-
-let export X = [1; 2; 3]

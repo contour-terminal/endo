@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find streams every entry in the tree (sorted for a stable order)
-# mode: shell
-# expect: /test
-# expect: /test/a.txt
-# expect: /test/sub
-# expect: /test/sub/b.txt
+# expect: .
+# expect: ./a.txt
+# expect: ./sub
+# expect: ./sub/b.txt
+# mode: check
+
 # aux-file: a.txt
 alpha
 # aux-file: sub/b.txt
 beta
 # main-file:
-find /test | sort
+uses console, process, fs.read
+
+& find . | sort

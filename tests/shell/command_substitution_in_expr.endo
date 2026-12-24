@@ -2,5 +2,6 @@
 #
 # description: Basic command substitution in F# expression context
 # expect: hello
+# mode: prompt
 
 print $(echo hello)

@@ -1,11 +1,11 @@
 # Debug Adapter Protocol (DAP) Roadmap
 
-> Implementation roadmap for full [DAP](https://microsoft.github.io/debug-adapter-protocol/) support in Endo,
-> enabling script debugging from VS Code, Neovim, and any DAP-compatible editor.
+> There is no debugger now. The one of the versions up to 0.2.0 (`endo --dap`, `src/dap/`) worked on CoreVM and was removed with
+> it. A new one is planned, see [endo#207](https://github.com/contour-terminal/endo/issues/207). This document describes the old one, and is not updated any more.
 
-## Existing Infrastructure
+## Infrastructure of the old debugger
 
-Endo already has strong foundations for DAP integration:
+It was built on:
 
 | Component | Status | Location |
 |-----------|--------|----------|

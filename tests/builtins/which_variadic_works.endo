@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: which accepts multiple program names via the variadic overload
-# mode: shell
-# expect: /test/bin/ls
-# expect: /test/bin/cat
+# expect: bin/ls
+# expect: bin/cat
+# mode: check
+# only-on: posix
+
 # aux-file: bin/ls
 #!/bin/sh
 # aux-file: bin/cat
 #!/bin/sh
 # main-file:
-# Resolve two absolute paths in one call to exercise the variadic overload. Using
-# paths (not bare names) keeps the test deterministic: which resolves a path
-# argument against the injected (in-memory) filesystem rather than the host PATH,
-# so it does not depend on ls/cat actually being installed on the test machine.
-which /test/bin/ls /test/bin/cat
+uses console, process, fs.read, env
+
+# Two paths in one call. A path is not looked for in PATH, so it does not matter which programs there are.
+& chmod +x bin/ls bin/cat
+& which bin/ls bin/cat

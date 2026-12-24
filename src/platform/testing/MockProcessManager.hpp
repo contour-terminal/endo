@@ -28,11 +28,18 @@ class MockProcessManager final: public ProcessManager
     using WaitHandler = std::function<std::expected<WaitResult, core::platform::PlatformError>(
         core::platform::ProcessId, WaitFlags)>;
 
+    /// Callback type for custom signal behavior.
+    using SignalHandler = std::function<std::expected<void, core::platform::PlatformError>(
+        core::platform::ProcessId, int signal)>;
+
     /// Sets a custom spawn handler.
     void onSpawn(SpawnHandler handler) { _spawnHandler = std::move(handler); }
 
     /// Sets a custom wait handler.
     void onWait(WaitHandler handler) { _waitHandler = std::move(handler); }
+
+    /// Sets a custom signal handler. Each signal is noted before it is asked.
+    void onSignal(SignalHandler handler) { _signalHandler = std::move(handler); }
 
     /// Returns the list of spawned configs (for test assertions).
     [[nodiscard]] std::vector<SpawnConfig> const& spawnedConfigs() const noexcept { return _spawnedConfigs; }
@@ -71,9 +78,12 @@ class MockProcessManager final: public ProcessManager
     [[nodiscard]] std::expected<void, core::platform::PlatformError> sendSignal(core::platform::ProcessId pid,
                                                                                 int signal) override
     {
-        auto const lock = std::scoped_lock { _mutex };
-        _sentSignals.emplace_back(pid, signal);
-        return {};
+        {
+            auto const lock = std::scoped_lock { _mutex };
+            _sentSignals.emplace_back(pid, signal);
+        }
+        return _signalHandler ? _signalHandler(pid, signal)
+                              : std::expected<void, core::platform::PlatformError> {};
     }
 
     [[nodiscard]] std::expected<core::platform::ProcessId, core::platform::PlatformError> getForegroundPgrp(
@@ -125,6 +135,7 @@ class MockProcessManager final: public ProcessManager
     std::optional<int> _forcingInterrupt;
     SpawnHandler _spawnHandler;
     WaitHandler _waitHandler;
+    SignalHandler _signalHandler;
     std::mutex _mutex; ///< Programs of a pipeline are started by several threads.
     std::vector<SpawnConfig> _spawnedConfigs;
     std::vector<std::pair<core::platform::ProcessId, int>> _sentSignals;

@@ -3,6 +3,7 @@
 # description: Tail-recursive fibonacci across prompts
 # expect: 55
 # session-separator: ---
+# mode: prompt
 
 let rec fib n a b =
     match n with

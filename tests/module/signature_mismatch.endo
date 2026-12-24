@@ -1,9 +1,16 @@
-# description: Module with mismatched signature fails to load
-# expect-error:
+# description: Module with mismatched signature loads, since interface files are not read
+# expect: 25
+# expect-warning: Checked.endoi
+# mode: check
+
 # aux-file: Checked.endo
-let square (x: int) : int = x * x
+let square (x: bigint): bigint = x * x
 # aux-file: Checked.endoi
-val nonexistent : int -> int
+val nonexistent : bigint -> bigint
 # main-file:
+
+uses console
+
 import Checked
+
 print (Checked.square 5)

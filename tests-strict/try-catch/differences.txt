@@ -1,1 +1,0 @@
-try_toplevel_none_ir: the old test only made code and never ran it; run, `None?` at the top level ends the script with 1

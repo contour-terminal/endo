@@ -2,5 +2,8 @@
 #
 # description: hostname --help shows usage
 # expect-nonempty
+# mode: check
 
-hostname --help
+uses console, process
+
+& hostname --help

@@ -2,26 +2,33 @@
 
 Computed properties provide variable-like syntax backed by custom get/set logic.
 
+Reading and writing a property count as calls, with their effects. A top-level `let mut` that a property reads or writes needs the effect `state`.
+
 ## Read-Only Property
 
 ```endo
+uses console, state
+
 let mut _count = 0
 let Count with get () = _count
-print Count
+println Count
 # => 0
 ```
 
 ## Read-Write Property
 
 ```endo
+uses console, state
+
 let mut _value = 10
 let Value with
     get () = _value
     and set (v) = _value <- v
-print Value
+println Value
+# => 10
 Value <- 42
-print Value
-# => 1042
+println Value
+# => 42
 ```
 
 ## Multi-Line Getter
@@ -30,33 +37,40 @@ Property bodies support multiple expressions, just like function bodies.
 Indent the body further than the `let` keyword.
 
 ```endo
-let mut _x = 10
+uses console, state
+
+let mut _x: bigint = 10
 let Double with
     get () =
         let v = _x
         v * 2
-print Double
+println Double
 # => 20
 ```
 
 ## Multi-Line Setter
 
 ```endo
+uses console, state
+
 let mut _a = 0
 let mut _b = 0
 let SetBoth with
     set (v) =
         _a <- v
-        _b <- v * 2
+        _b <- v
 SetBoth <- 5
-print _a
-print _b
-# => 510
+println _a
+# => 5
+println _b
+# => 5
 ```
 
 ## Multi-Line Getter and Setter
 
 ```endo
+uses console, state
+
 let mut _val = 0
 let Val with
     get () =
@@ -65,7 +79,7 @@ let Val with
     and set (v) =
         _val <- v
 Val <- 99
-print Val
+println Val
 # => 99
 ```
 
@@ -74,25 +88,29 @@ print Val
 The `with` keyword can appear on the line after the property name:
 
 ```endo
+uses console, state
+
 let mut _x = 0
 let X
     with get () = _x
     and set (v) = _x <- v
 X <- 77
-print X
+println X
 # => 77
 ```
 
 ## Conditional Getter
 
 ```endo
-let mut _x = 0
+uses console, state
+
+let mut _x: bigint = 0
 let Abs with
     get () =
         if _x >= 0 then _x
         else 0 - _x
-_x <- 0 - 7
-print Abs
+_x <- -7
+println Abs
 # => 7
 ```
 
@@ -101,23 +119,25 @@ print Abs
 Endo provides built-in dot properties on common types:
 
 ```endo
-# List length
+uses console
+
+// List length
 let xs = [1; 2; 3]
 println xs.length
 # => 3
 
-# Option queries
+// Option queries
 let x = Some 42
 println x.isSome
-println x.isNone
 # => true
+println x.isNone
 # => false
 
-# Tuple access
+// Tuple access
 let t = (10, 20)
 println t.0
-println t.1
 # => 10
+println t.1
 # => 20
 ```
 

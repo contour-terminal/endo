@@ -2,12 +2,15 @@
 #
 # description: Generic union with unit constructor match
 # expect: empty
+# mode: check
+
+uses console
 
 type Box<'a> =
     | Wrap of 'a
     | Empty
 
-let b = Empty
+let b: Box<i64> = Empty
 
 match b with
 | Wrap _ -> print "wrapped"

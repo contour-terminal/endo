@@ -2,7 +2,10 @@
 #
 # description: Bare call multi arg
 # expect: 7
+# mode: check
 
-let add x y = print (x + y)
+uses console
+
+let add (x: bigint) (y: bigint) = print (x + y)
 
 add 3 4

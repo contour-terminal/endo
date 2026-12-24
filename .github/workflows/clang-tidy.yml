@@ -40,9 +40,6 @@ jobs:
         sudo ./llvm.sh ${{ env.LLVM_VERSION }}
         sudo apt-get install -y clang-tidy-${{ env.LLVM_VERSION }}
 
-    - name: Install binaryen (WASM backend headers)
-      run: sudo apt-get install -y binaryen
-
     - name: Setup clang-tidy problem matcher
       run: echo "::add-matcher::.github/clang-tidy-matcher.json"
 
@@ -52,7 +49,6 @@ jobs:
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=RelWithDebInfo
-        -DENDO_ISOLINE_SHELL=ON
         -GNinja
         -S ${{ github.workspace }}
 
@@ -66,15 +62,6 @@ jobs:
           echo "::error::clang-tidy-diff.py not found"
           exit 1
         fi
-        # The WASM backend is optional: when the runner's binaryen is missing
-        # or too old, its sources are not in the compile database and would be
-        # mis-analyzed against the wrong headers — exclude them (they are
-        # tidied by any build whose binaryen enables the backend).
-        WASM_EXCLUDES=()
-        if ! grep -sq "CoreVM/wasm/WasmCodeGenerator.cpp" build/compile_commands.json; then
-          echo "WASM backend disabled at configure time; skipping src/CoreVM/wasm in clang-tidy"
-          WASM_EXCLUDES=(':!src/CoreVM/wasm/*' ':!src/endo-language/CompileToWasm.hpp')
-        fi
         # CrashHandler_test.cpp is only compiled when the built-in crash dumper is
         # disabled (src/shell/CMakeLists.txt), so with the default ON it is absent
         # from the compile database and would be analyzed without its include paths.
@@ -86,9 +73,9 @@ jobs:
         # The AI agent features are experimental and off by default, so their sources are not
         # in the compile database.
         AGENT_EXCLUDES=()
-        if ! grep -sq "shell/AgentModeSession.cpp" build/compile_commands.json; then
+        if ! grep -sq "src/agent/RunCommand.cpp" build/compile_commands.json; then
           echo "AI agent features disabled at configure time; skipping them in clang-tidy"
-          AGENT_EXCLUDES=(':!src/agent/*' ':!src/shell/Agent*')
+          AGENT_EXCLUDES=(':!src/agent/*')
         fi
         # Headers for tests have no command of their own in the compile database, and the one guessed for
         # them does not know Catch2. The build with clang-tidy checks them through the tests.
@@ -97,8 +84,6 @@ jobs:
             ':!src/shell/platform/Windows*' \
             ':!src/*/windows/*' \
             ':!src/*/Test*.hpp' \
-            ':!src/endo-language/wasm_bridge.cpp' \
-            "${WASM_EXCLUDES[@]}" \
             "${CRASH_EXCLUDES[@]}" \
             "${AGENT_EXCLUDES[@]}" \
           | python3 "$CLANG_TIDY_DIFF" \

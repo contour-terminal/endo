@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: httpServe rejects a non-function handler with a clear diagnostic
-# mode: ir-only
-# expect-error: httpServe handler argument must be a function
+# expect-error: expected str -> str, got str
+# mode: check
 
-httpServe 8080 "not a function"
+uses net
+
+ignore (httpServe 8080 "not a function")

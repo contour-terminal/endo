@@ -2,9 +2,12 @@
 #
 # description: Multi-field named variant with tuple-style construction
 # expect: 12
+# mode: check
+
+uses console
 
 type Shape =
-    | Rect of w: int * h: int
+    | Rect of w: i64 * h: i64
     | Point
 
 let s = Rect (3, 4)

@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Store ps result, then pipeline
-# mode: structured
 # expect: [42; 100]
+# mock-system: structured
+# mode: check
 
-let procs = ps
+uses console, env
+
+let procs = ps ()
 
 let highPid = procs |> filter (_.pid > 1) |> map (_.pid)
 

@@ -4,8 +4,10 @@
 # expect: ok
 # expect: size: 5
 # expect:
+# mode: check
 
-let path = $"{Path.temporary_directory}/endo_test_fstring_fsize.txt"
+uses console, env, fs.read, fs.write
+let path = $"{Path.temporary_directory ()}/endo_test_fstring_fsize.txt"
 
 match File.writeAll path "hello" with
 | Ok _ -> println "ok"

@@ -2,6 +2,9 @@
 #
 # description: Functions without type annotations fall back to AST inlining but still work
 # expect: 42
+# mode: check
+
+uses console
 
 let id x = x
 

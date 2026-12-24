@@ -4,6 +4,9 @@
 add_library(endo-ide STATIC
     Completion.hpp
     Completion.cpp
+    CompletionContext.hpp
+    CompletionContext.cpp
+    CompletionItem.hpp
     CompletionSpot.hpp
     CompletionSpot.cpp
     Definition.hpp
@@ -11,6 +14,7 @@ add_library(endo-ide STATIC
     Documentation.hpp
     Documentation.cpp
     Hover.hpp
+    HoverInfo.hpp
     Hover.cpp
     Members.hpp
     Members.cpp
@@ -29,11 +33,12 @@ if(ENDO_TESTING)
     add_executable(test-endo-ide
         test_main.cpp
         Completion_test.cpp
+        CompletionContext_test.cpp
         CompletionSpot_test.cpp
         Hover_test.cpp
     )
     target_link_libraries(test-endo-ide endo-ide core::testing Catch2::Catch2)
-    target_compile_definitions(test-endo-ide PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests-strict")
+    target_compile_definitions(test-endo-ide PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests")
     add_test(NAME test-endo-ide COMMAND test-endo-ide)
     enable_sanitizers(test-endo-ide)
     enable_clang_tidy(test-endo-ide)

@@ -2,6 +2,9 @@
 #
 # description: Compare two DateTime values via epoch field
 # expect: true
+# mode: check
+
+uses console
 
 let a = DateTime.fromEpoch 1700000000
 

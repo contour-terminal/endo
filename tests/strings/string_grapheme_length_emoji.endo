@@ -2,6 +2,9 @@
 #
 # description: ZWJ emoji family is 1 grapheme cluster
 # expect: 1
+# mode: check
+
+uses console
 
 let s = "👨‍👩‍👧"
 

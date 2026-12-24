@@ -2,5 +2,8 @@
 #
 # description: Path.delimiter is a single-character platform PATH-list separator
 # expect: 1
+# mode: check
 
-println (string_length Path.delimiter)
+uses console
+
+println (grapheme_length Path.delimiter)

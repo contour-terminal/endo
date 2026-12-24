@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Bare range as let binding
-# mode: check
-
-let xs = [1..5]

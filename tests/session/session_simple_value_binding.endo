@@ -3,6 +3,7 @@
 # description: Session simple value binding
 # expect: 42
 # session-separator: ---
+# mode: prompt
 
 let x = 42
 

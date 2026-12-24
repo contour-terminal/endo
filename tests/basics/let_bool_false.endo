@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Let bool false
-# mode: ir-only
+# mode: check
+
+uses console
 
 let flag = false

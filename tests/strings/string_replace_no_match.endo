@@ -2,5 +2,8 @@
 #
 # description: String replace no match
 # expect: hello
+# mode: check
+
+uses console
 
 print (replace "x" "y" "hello")

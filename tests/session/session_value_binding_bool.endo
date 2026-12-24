@@ -3,6 +3,7 @@
 # description: Session value binding bool
 # expect: true
 # session-separator: ---
+# mode: prompt
 
 let flag = true
 

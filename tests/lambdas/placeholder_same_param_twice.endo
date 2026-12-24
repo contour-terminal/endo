@@ -2,7 +2,10 @@
 #
 # description: (_ + _) desugars to fun __x -> __x + __x — same parameter used twice
 # expect: 14
+# mode: check
 
-let f = (_ + _)
+uses console
+
+let f: bigint -> bigint = (_ + _)
 
 print (f 7)

@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -37,6 +38,38 @@ TEST_CASE("ShellVariables.level")
     REQUIRE(variables.set("ENDO_SHLVL", "not_a_number"));
     setShellVariables(variables, "/test");
     CHECK(variables.get("ENDO_SHLVL") == "0");
+}
+
+TEST_CASE("ShellVariables.home")
+{
+    struct Row
+    {
+        SystemHome system {};
+        std::optional<std::string> home;
+        std::optional<std::string> profile;
+        std::optional<std::string> expected;
+    };
+
+    for (auto const& [system, home, profile, expected]: {
+             Row { .system = SystemHome::InUserProfile, .profile = "/users/a", .expected = "/users/a" },
+             Row { .system = SystemHome::InUserProfile,
+                   .home = "",
+                   .profile = "/users/a",
+                   .expected = "/users/a" },
+             Row {
+                 .system = SystemHome::InUserProfile, .home = "/b", .profile = "/users/a", .expected = "/b" },
+             Row { .system = SystemHome::InUserProfile },
+             Row { .system = SystemHome::InHome, .profile = "/users/a" },
+         })
+    {
+        auto variables = TestProcessEnvironment {};
+        if (home)
+            REQUIRE(variables.set("HOME", *home));
+        if (profile)
+            REQUIRE(variables.set("USERPROFILE", *profile));
+        setShellVariables(variables, "/test", system);
+        CHECK(variables.get("HOME") == expected);
+    }
 }
 
 TEST_CASE("ShellVariables.size")

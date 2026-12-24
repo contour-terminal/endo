@@ -2,6 +2,9 @@
 #
 # description: Or pattern: first alternative matches
 # expect: 10
+# mode: check
+
+uses console
 
 let x = 1
 

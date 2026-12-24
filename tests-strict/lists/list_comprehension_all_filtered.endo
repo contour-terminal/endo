@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List comprehension all filtered
-# expect: []
-# mode: check
-
-uses console
-
-print [for x in [1; 2; 3] when x > 10 -> x]

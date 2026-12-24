@@ -3,6 +3,9 @@
 # description: Let export mut multiple mutations
 # expect: 3
 # expect-env: Z=3
+# mode: check
+
+uses console, env
 
 let export mut Z = 1
 

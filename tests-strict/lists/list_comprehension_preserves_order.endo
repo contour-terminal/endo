@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List comprehension preserves order
-# expect: [5; 4; 3; 2; 1]
-# mode: check
-
-uses console
-
-print [for x in [5; 4; 3; 2; 1] -> x]

@@ -17,6 +17,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <platform/Streams.hpp>
+#include <platform/SystemInformation.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/ValueDisplay.hpp>
 
@@ -31,11 +32,14 @@ class TerminalDisplay final: public runtime::ValueDisplay
     /// @param tty Where to write to; must outlive this object.
     /// @param highlighters The languages of code in Markdown; must outlive this object.
     /// @param settings Asked for each table, since programs can change what it returns. Must not throw.
+    /// @param system Knows the time zone; must outlive this object.
     TerminalDisplay(TTY const& tty,
                     core::tui::SyntaxHighlighterRegistry const& highlighters,
-                    std::function<ListingSettings()> settings);
+                    std::function<ListingSettings()> settings,
+                    platform::SystemInformation const& system = platform::nativeSystemInformation());
 
     [[nodiscard]] platform::WriteResult table(runtime::Table const& table) noexcept override;
+    [[nodiscard]] int64_t zoneOffset(int64_t epoch) noexcept override;
     [[nodiscard]] platform::WriteResult markdown(std::string_view content) noexcept override;
     [[nodiscard]] platform::WriteResult text(std::string_view text) noexcept override;
 
@@ -43,6 +47,7 @@ class TerminalDisplay final: public runtime::ValueDisplay
     TTY const* _tty;                                           ///< Never null.
     core::tui::SyntaxHighlighterRegistry const* _highlighters; ///< Never null.
     std::function<ListingSettings()> _settings;
+    platform::SystemInformation const* _system; ///< Never null.
 };
 
 /// Shows mistakes with the line of the source and a mark.

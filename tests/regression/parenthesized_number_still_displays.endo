@@ -3,5 +3,8 @@
 # description: Parenthesized number still displays
 # expect: 8
 # expect: 
+# mode: check
 
-(5 + 3)
+uses console
+
+println (5 + 3)

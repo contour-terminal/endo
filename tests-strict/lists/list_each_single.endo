@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List each single
-# expect: 42
-# mode: check
-
-uses console
-
-[42] |> each print |> ignore

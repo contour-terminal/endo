@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Pipeline: value |> Option.map f |> Option.defaultValue def
-# expect: 42
+# expect: 42.0
+# mode: check
 
-print (Some 21 |> Option.map (_ * 2) |> Option.defaultValue 0)
+uses console
+
+print (Some 21.0 |> Option.map (_ * 2.0) |> Option.defaultValue 0.0)

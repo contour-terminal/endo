@@ -2,6 +2,9 @@
 #
 # description: String dot graphemes property returns grapheme list
 # expect: 4
+# mode: check
+
+uses console
 
 let s = "café"
 

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <map>
 #include <ranges>
 #include <set>
 #include <string>
@@ -197,6 +198,50 @@ class NameCollector
 }
 
 // }}}
+
+/// Commands with the same effects.
+struct SameEffects
+{
+    std::string_view effects;
+    std::vector<std::string_view> commands;
+};
+
+/// What each command does with any of its options, as its implementation says. A new command has to be added.
+[[nodiscard]] std::vector<SameEffects> effectsOfCommands()
+{
+    return {
+        { .effects = "none", .commands = { "basename", "dirname", "echo", "exit", "tr" } },
+        { .effects = "console", .commands = { "clip", "read", "set-user-var" } },
+        { .effects = "console, fs.write", .commands = { "rm" } },
+        { .effects = "console, fs.read, fs.write", .commands = { "cp", "mv" } },
+        { .effects = "fs.read",
+          .commands = { "cat", "cut", "grep", "head", "ls", "realpath", "sort", "uniq", "wc" } },
+        { .effects = "fs.read, clock", .commands = { "find" } },
+        { .effects = "fs.read, diverge", .commands = { "tail" } },
+        { .effects = "fs.read, fs.write, env, state", .commands = { "history" } },
+        { .effects = "fs.read, env", .commands = { "which" } },
+        { .effects = "fs.write", .commands = { "ln", "mkdir", "tee", "touch" } },
+        { .effects = "fs.write, env, random", .commands = { "mktemp" } },
+        { .effects = "process", .commands = { "pkill", "timeout" } },
+        { .effects = "process, state",
+          .commands = { ".", "bg", "dirconfig", "fg", "jobs", "kill", "source", "source-env", "wait" } },
+        { .effects = "env",
+          .commands = { "cd",
+                        "export",
+                        "hostname",
+                        "nproc",
+                        "pgrep",
+                        "pidof",
+                        "ps",
+                        "pwd",
+                        "set",
+                        "uname",
+                        "unset",
+                        "whoami" } },
+        { .effects = "clock", .commands = { "cal", "date", "sleep" } },
+        { .effects = "state", .commands = { "bind" } },
+    };
+}
 
 } // namespace
 
@@ -1028,4 +1073,21 @@ TEST_CASE("Catalogue: it has the functions that the language itself calls", "[fr
         INFO(name);
         CHECK(Catalogue::builtIn().findFunction(name) != nullptr);
     }
+}
+
+TEST_CASE("Catalogue: the effects of all built-in commands", "[frontend][catalogue][effects]")
+{
+    auto expected = std::map<std::string_view, std::string_view> {};
+    for (auto const& [effects, commands]: effectsOfCommands())
+        for (auto const command: commands)
+            CHECK(expected.emplace(command, effects).second);
+
+    for (auto const& command: BuiltinCommands)
+    {
+        INFO(command.name);
+        auto const known = expected.extract(command.name);
+        REQUIRE_FALSE(known.empty());
+        CHECK(toString(command.effects) == known.mapped());
+    }
+    CHECK(expected.empty());
 }

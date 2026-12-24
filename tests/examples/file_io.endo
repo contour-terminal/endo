@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Read and write files with the File module
+# expect: File written successfully
+# expect: true
+# expect: The file size is 30 B
+# expect: Hello from Endo!
+# expect: Line 2
+# expect: Line 3
+# expect: Hello from Endo!
+# expect: Line 2
+# expect: Line 3
+# expect:
+# source-file: examples/file_io.endo
+# mode: check

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: list concat @ operator on single line
-# expect: ["a"; "b"; "c"; "d"]
-# mode: check
-
-uses console
-
-print (toText (["a"; "b"] @ ["c"; "d"]))

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GLab completer: issue options
-# source-file: data/completers/glab.endo
 # expect: --help
 # expect: --version
 # expect: -R
 # expect: --repo
 # expect:
+# source-file: data/completers/glab.endo
+# mode: check
 
-let _ = glab_complete ["issue"] "-" |> each println
+uses console
+
+glab_complete ["issue"] "-" |> each (println _.text)

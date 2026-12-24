@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Pattern matching with literals, wildcards, guards, and or-patterns
+# expect: zero
+# expect: one
+# expect: many
+# expect: 10
+# expect: 14
+# expect: positive
+# expect: negative
+# expect: zero
+# expect: A
+# expect: B
+# expect: F
+# expect: weekend
+# expect: weekday
+# expect: small
+# expect: big
+# expect: 42
+# expect: 1
+# expect: 0
+# expect:
+# source-file: examples/pattern_matching.endo
+# mode: check

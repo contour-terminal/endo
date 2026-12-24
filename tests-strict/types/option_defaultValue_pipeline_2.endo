@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Pipeline: value |> Option.defaultValue def
-# expect: 99
-# mode: check
-
-uses console
-
-print (None |> Option.defaultValue 99)

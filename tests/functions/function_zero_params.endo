@@ -2,6 +2,9 @@
 #
 # description: Zero-parameter function compiles as function
 # expect: 42
+# mode: check
+
+uses console
 
 let answer = 42
 

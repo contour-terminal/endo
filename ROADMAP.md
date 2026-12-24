@@ -15,7 +15,7 @@ the primary project; Endo development follows as resources permit.
 - **Modern UX**: Rich text editing, mouse support, LSP-like completions, and syntax highlighting
 - **AI-Powered**: Natural language command generation with provider abstraction (local LLMs and cloud APIs)
 - **Cross-Platform**: First-class Windows support alongside Linux/macOS
-- **Developer-Friendly**: Debug Adapter Protocol (DAP) integration for script debugging
+- **Developer-Friendly**: Debug Adapter Protocol (DAP) integration for script debugging; not there now, see [endo#207](https://github.com/contour-terminal/endo/issues/207)
 
 ---
 
@@ -35,10 +35,10 @@ combining F# functional programming with bash shell scripting. Key features incl
 
 The specification serves as the design document for Phase 1.8 implementation.
 
-A strict, statically typed language is to replace it for `.endo` files, together with
-[Isoline](https://github.com/contour-terminal/isoline), a WebAssembly runtime, in place of CoreVM. Its programs can be
-checked with `endo check`, but not run yet. The state is in
-[ROADMAP-Language.md](ROADMAP-Language.md#the-strict-language).
+Since version 0.3.0, the language is strict and statically typed, and
+[Isoline](https://github.com/contour-terminal/isoline), a WebAssembly runtime, runs it. The state is in
+[ROADMAP-Language.md](ROADMAP-Language.md#the-language-of-endo). What this page says about CoreVM, its bytecode and
+its IR describes the versions up to 0.2.0, which ran on that virtual machine.
 
 ### Fully Implemented
 
@@ -47,7 +47,7 @@ checked with `endo check`, but not run yet. The state is in
 | Lexer with shell syntax tokens (incl. `..` as shell identifier) | ✅ |
 | Parser (if/while, pipes, commands, redirects) | ✅ |
 | AST with visitor pattern | ✅ |
-| IR generation to CoreVM bytecode | ✅ |
+| Compilation to WebAssembly modules, run by Isoline | ✅ |
 | Process execution (fork/exec) | ✅ |
 | Multi-process pipes | ✅ |
 | Builtins: `exit`, `true`, `false`, `read` (-p/-r/-s/-n/-t/-d, IFS splitting), `cd` (incl. `cd -`), `pwd`, `set`, `unset`, `export`, `bind`, `echo`, `which`, `cat` (-n/-b/-s/-E/-T/-A/-r/--range/-c/--columns/-R/--rows/--raw, markdown document rendering with tables, OSC-8 links, double-width/height titles, centered HTML blocks and inline Sixel images; standalone image rendering via Sixel; binary data detection), `sleep`, `fetch`, `rm` (-r/-R/-f/-d/-v/-i/--recursive/--force/--dir/--verbose/--help/--), `mkdir` (-p/-v/--parents/--verbose/--help/--), `cp` (-r/-R/-f/-n/-v/--recursive/--force/--no-clobber/--verbose/--help/--), `whoami`, `hostname`, `date` (--epoch/--iso/--utc/+FORMAT/-d), `cal` (-3/-y/-m/-s/--no-color, month/year and year-only forms, colorized today/weekend highlighting), `uname` (-s/-n/-r/-m/-a), `basename`, `dirname`, `realpath`, `touch` (-c), `ln` (-s/-f/-v), `mktemp` (-d/-p), `head` (-n), `tail` (-n/-f), `wc` (-l/-w/-c), `sort` (-r/-n/-u/-k), `uniq` (-c/-d/-i), `cut` (-d/-f/-c), `tr` (-d/-s), `tee` (-a), `clip` (-t/-p; OSC 5522 with OSC 52 fallback, via the controlling terminal), `set-user-var` (OSC 1337 SetUserVar), `pgrep` (-f/-x/-i/-v/-c/-l/-n/-o/-u/-d), `pidof` (-s/-q/-S/-d/-o) | ✅ |
@@ -55,7 +55,7 @@ checked with `endo check`, but not run yet. The state is in
 | Variable substitution (`$VAR`, `${VAR}`, `$?`, `$$`, `$!`, `$0-$9`) | ✅ |
 | String interpolation in double-quoted strings (`"hello $USER"`) | ✅ |
 | Command substitution (`$(cmd)`, `` `cmd` ``) | ✅ |
-| Process substitution (`<(cmd)`, `>(cmd)`) | ✅ |
+| Process substitution (`<(cmd)`, `>(cmd)`) | not since 0.3.0 |
 | Logical operators (`&&`, `||`) | ✅ |
 | Redirects (`>`, `>>`, `<`, `2>&1`, `<<<`) | ✅ |
 | If-then-elif-else expressions (else optional, multi-expression branches) | ✅ |
@@ -290,7 +290,7 @@ bash-style syntax.
 - Error propagation with `?` operator
 
 **Project Structure Reorganization (Completed):**
-The codebase has been reorganized for better separation of concerns:
+The codebase was reorganized for better separation of concerns. This was the structure of the versions up to 0.2.0:
 
 ```
 src/
@@ -1486,9 +1486,10 @@ to perform syntax/semantic validation without executing code.
 
 **Dependency:** Milestone 1 (complete language), Phase 1.6 (functions)
 
-See `ROADMAP-DAP.md` for the detailed phase breakdown.
+**Status:** Removed in version 0.3.0, as it worked on CoreVM. A new one is planned, see [endo#207](https://github.com/contour-terminal/endo/issues/207).
+`ROADMAP-DAP.md` describes the old one.
 
-**Tasks:**
+**Tasks of the old one:**
 - [x] Implement DAP server protocol handling, accessible via CLI `endo --dap`
 - [x] Implement breakpoint support
 - [x] Implement step execution (into, over, out)
@@ -1509,6 +1510,9 @@ See `ROADMAP-DAP.md` for the detailed phase breakdown.
 - [ ] Add profiling tests
 
 ### Phase 5.3: Language Server Protocol (LSP)
+
+**Status:** Since version 0.3.0, the server has diagnostics, hover, completion, definitions and formatting. The tasks
+below are those of the versions up to 0.2.0.
 
 **Dependency:** Milestone 1 (complete language), Phase 2.4 (syntax highlighting can share tokenizer)
 
@@ -1540,23 +1544,16 @@ to deliver rich language intelligence outside the interactive shell.
 - Diagnostics should include structured error context from Milestone 0.3's error hierarchy
 - Completion provider should share the abstraction from Phase 2.3 where possible
 - Semantic tokens map to the same token categories as Phase 2.4's syntax highlighting
-- The LSP server runs as a separate process (`endo --lsp`), similar to the DAP server (`endo --dap`)
+- The LSP server runs as a separate process (`endo --lsp`)
 - Consider using JSON-RPC library or implementing a lightweight handler on top of `std::iostream`
 - The LSP's hover, completion, and diagnostics capabilities can be consumed internally by the
   interactive shell (Phase 2.5 Tooltips, Phase 2.3 Completion) via in-process API calls, avoiding
   the need for duplicate logic between the interactive editor and external editor support
 
-### Phase 5.6: WebAssembly Compilation Backend (first iteration) ✅
+### Phase 5.6: WebAssembly Compilation Backend
 
-**Status:** Core complete — see `ROADMAP-WASM.md` for details and remaining gaps
-
-`endo -o script.wasm script.endo` compiles scripts to self-contained WASI
-command modules that run under wasmtime with VM-identical output and exit
-codes for the supported subset (arithmetic, strings, floats, functions with
-tail calls, Option/Result/tuples/lists, pattern matching, HOF pipelines).
-Built on the system binaryen library; unsupported constructs (shell
-execution, file I/O, regex, closures, lazy) fail with located compile-time
-errors. User docs: `docs/shell/wasm-compilation.md`.
+**Status:** Removed in version 0.3.0, as it compiled the code of CoreVM. `endo -o script.wasm script.endo` is planned
+again, see [endo#206](https://github.com/contour-terminal/endo/issues/206).
 
 ---
 
@@ -1597,7 +1594,7 @@ Milestone 4: Windows Support                               │
 │       └── 4.3 Windows-Specific Features
 
 Milestone 5: Developer Tools
-├── 5.1 DAP Server
+├── 5.1 DAP Server (endo#207)
 ├── 5.2 Profiling
 └── 5.3 LSP Server ◄──── reuses Lexer/Parser/AST
     └── feeds into 2.5 Tooltips, 2.3 Completion (in-process API)
@@ -1612,7 +1609,7 @@ Milestone 5: Developer Tools
 | Risk | Mitigation |
 |------|------------|
 | Platform abstraction complexity | Start abstraction design early; test both platforms continuously |
-| CoreVM limitations for shell semantics | Document limitations; consider VM extensions if needed |
+| Isoline is young and has no release yet | Pin it to a commit; fix defects there, not around them |
 | AI provider API changes | Abstract providers well; version lock API clients |
 
 ### Medium Risk
@@ -1639,7 +1636,7 @@ Milestone 5: Developer Tools
 - [ ] Milestone 3 Phase 3.1 and 3.2 complete (basic AI integration)
 - [ ] Passes comprehensive test suite on Linux and Windows
 - [x] Documentation complete (user guide, configuration reference) — MkDocs site in `docs/`
-- [x] Browser playground (WASM-compiled interpreter, xterm.js terminal, endo-signature prompt)
+- [ ] Browser playground; the one of the versions up to 0.2.0 is gone
 - [ ] Performance acceptable for interactive use (< 50ms prompt latency)
 - [ ] No critical or high-severity bugs
 

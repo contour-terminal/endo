@@ -2,5 +2,8 @@
 #
 # description: FileMode.fromBits creates a FileMode from raw bits
 # expect: rwxr-xr-x
+# mode: check
+
+uses console
 
 print (FileMode.fromBits 493)

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Builtin string of int
-# expect: 42
-# mode: check
-
-uses console
-
-print (toText 42)

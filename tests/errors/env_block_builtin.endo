@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: An environment block on an inline builtin is rejected at compile time
-# expect-error: environment block applies only to external programs; 'rm' runs inside the shell
+# expect-error: no command here can see 'A', since all are built in
+# mode: check
 
 & { A = "1" } rm foo

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: fetch with a non-string URL argument should be a type error
-# expect-error: fetch url argument must be a string
+# expect-error: expected str, got i64
+# mode: check
+
+uses net
 
 let r = fetch 42
+
+ignore r

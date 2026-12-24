@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <map>
 #include <string>
 #include <vector>
 
+#include <lexer/Lexer.hpp>
 #include <nlohmann/json.hpp>
 
 namespace endo::editor_protocol

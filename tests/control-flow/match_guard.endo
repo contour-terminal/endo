@@ -3,6 +3,9 @@
 # description: Match with when guard
 # expect: 1
 # expect:
+# mode: check
+
+uses console
 
 let r =
     match 10 with

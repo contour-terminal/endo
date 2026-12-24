@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: permission mode completions
-# source-file: data/completers/claude.endo
 # expect: default
 # expect: plan
 # expect: auto
 # expect: bypassPermissions
 # expect:
+# source-file: data/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["--permission-mode"] "" |> each println
+uses console
+
+claude_complete ["--permission-mode"] "" |> each (println _.text)

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Use bound variable in body expression
-# mode: ir-only
+# mode: check
+
+uses console
 
 let r =
     match 7 with

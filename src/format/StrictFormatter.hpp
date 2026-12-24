@@ -8,8 +8,7 @@
 #include <format/FormatConfig.hpp>
 #include <format/Formatted.hpp>
 
-/// The formatter of the strict language. It works on the syntax tree of src/frontend and does not depend on
-/// CoreVM.
+/// The formatter of the strict language. It works on the syntax tree of src/frontend.
 namespace endo::format
 {
 

@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation return type only
 # expect: 10
+# mode: check
 
-let double x: int = x * 2
+uses console
+
+let double x: bigint = x * 2
 
 print (double 5)

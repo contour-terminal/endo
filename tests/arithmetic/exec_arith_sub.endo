@@ -2,6 +2,9 @@
 #
 # description: Exec arith sub
 # expect: 7
+# mode: check
+
+uses console
 
 let x = 10 - 3
 

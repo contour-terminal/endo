@@ -2,7 +2,10 @@
 #
 # description: Result dot isError
 # expect: true
+# mode: check
 
-let x = Error 1
+uses console
+
+let x: result<str, i64> = Error 1
 
 print x.isError

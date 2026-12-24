@@ -2,5 +2,8 @@
 #
 # description: whoami --help shows usage
 # expect-nonempty
+# mode: check
 
-whoami --help
+uses console, process
+
+& whoami --help

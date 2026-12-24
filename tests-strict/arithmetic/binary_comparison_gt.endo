@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Binary comparison gt
-# mode: check
-
-uses console
-
-let x = 5 > 3

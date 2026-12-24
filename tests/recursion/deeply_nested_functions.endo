@@ -2,10 +2,13 @@
 #
 # description: Function inside function inside function
 # expect: 111
+# mode: check
 
-let a (x: int) =
-    let b (y: int) =
-        let c (z: int) = z + y + x
+uses console
+
+let a (x: bigint) =
+    let b (y: bigint) =
+        let c (z: bigint) = z + y + x
         c 1
     print (b 10)
 

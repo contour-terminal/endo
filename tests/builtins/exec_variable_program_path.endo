@@ -3,7 +3,10 @@
 # description: Variable program path
 # expect: hi
 # expect: 
+# mode: check
+# only-on: posix
+
+uses process
 
 let p = "/bin/echo"
-
-exec p "hi"
+(exec p ["hi"])?

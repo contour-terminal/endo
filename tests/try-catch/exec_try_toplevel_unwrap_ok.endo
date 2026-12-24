@@ -2,7 +2,11 @@
 #
 # description: Top-level ? unwraps Ok value
 # expect: 100
+# mode: check
 
-let x = (Ok 100)?
+uses console
+
+let ok: result<i64, str> = Ok 100
+let x = ok?
 
 print x

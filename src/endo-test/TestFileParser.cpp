@@ -182,22 +182,10 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             if (auto val = parseDirective(line, "mode"))
             {
                 auto modeStr = *val;
-                if (modeStr == "ir-only")
-                    result.mode = TestMode::IROnly;
-                else if (modeStr == "parse-only")
-                    result.mode = TestMode::ParseOnly;
-                else if (modeStr == "structured")
-                    result.mode = TestMode::Structured;
-                else if (modeStr == "shell")
-                    result.mode = TestMode::Shell;
-                else if (modeStr == "prompt")
+                if (modeStr == "prompt")
                     result.mode = TestMode::Prompt;
-                else if (modeStr == "wasm")
-                    result.mode = TestMode::Wasm;
-                else if (modeStr == "isoline" || modeStr == "check") // The files of tests-strict say `check`.
-                    result.mode = TestMode::Isoline;
-                else
-                    result.mode = TestMode::Execute;
+                else if (modeStr != "check" && modeStr != "isoline") // The files of tests say `check`.
+                    result.unknownMode = std::string(modeStr);
                 continue;
             }
             if (auto val = parseDirective(line, "skip"))

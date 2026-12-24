@@ -1,1 +1,0 @@
-if_number_truthiness: a number as a condition is removed; a condition is a bool

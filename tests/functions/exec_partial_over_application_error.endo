@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Over-application should fail
-# expect-error: expects 2 arguments, got 3
+# expect-error: this argument is too much: the function takes 2
+# mode: check
+
+uses console
 
 let add x y = x + y
 

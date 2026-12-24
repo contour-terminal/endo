@@ -2,8 +2,10 @@
 #
 # description: Block scope basic
 # expect: 15
+# mode: check
 
-let r =
-    { let x = 10; x + 5 }
+uses console
+
+let r = { let x = 10; x + 5 }
 
 print r

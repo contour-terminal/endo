@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: The motivating use case: which + match + exec
-# mode: ir-only
+# expect: found it
+# mode: check
+# only-on: posix
+
+uses console, process, fs.read, env
 
 match which "echo" with
-| Some p -> (exec p "found it")
+| Some p -> (exec p ["found it"])?
 | None -> println "not found"

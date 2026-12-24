@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Values through a chain of functions
+# expect: QUICK-BROWN
+# expect: 8
+# expect:
+# mode: check
+
+# Left as written, since it shows a chain of functions over several lines.
+# endo format off
+uses console
+
+let words = " the quick brown fox " |> trim |> split " "
+
+words
+    |> filter (fun word -> byte_length word > 3)
+    |> map toUpper
+    |> join "-"
+    |> println
+# => QUICK-BROWN
+
+println (words |> length |> (_ * 2))
+# => 8

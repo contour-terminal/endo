@@ -2,12 +2,15 @@
 #
 # description: Pattern match on ?-returning function with Ok value
 # expect: 42
+# mode: check
 
-let f x = x?
+uses console
+
+let f (x: result<i64, str>) = Ok (x?)
 
 let r =
     match (f (Ok 42)) with
     | Ok n -> n
-    | Error e -> 0
+    | Error _ -> 0
 
 print r

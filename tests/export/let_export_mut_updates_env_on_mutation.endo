@@ -3,6 +3,9 @@
 # description: Let export mut updates env on mutation
 # expect: 100
 # expect-env: X=100
+# mode: check
+
+uses console, env
 
 let export mut X = 10
 

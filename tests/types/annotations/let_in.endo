@@ -2,7 +2,11 @@
 #
 # description: TypeAnnotation let in
 # expect: 15
+# mode: check
 
-let result = let x: int = 10 in x + 5
+uses console
+
+let result =
+    let x: i64 = 10 in x + 5
 
 print result

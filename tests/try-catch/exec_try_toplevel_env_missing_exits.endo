@@ -2,5 +2,6 @@
 #
 # description: Top-level ? with env builtin for missing variable exits with code 1
 # expect-exit: 1
+# mode: check
 
 let x = (env "NONEXISTENT_VAR_12345")?

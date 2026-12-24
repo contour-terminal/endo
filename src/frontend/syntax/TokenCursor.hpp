@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -19,6 +17,7 @@
 #include <frontend/syntax/Dialect.hpp>
 #include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Syntax.hpp>
+#include <lexer/Lexer.hpp>
 
 namespace endo::frontend::syntax
 {

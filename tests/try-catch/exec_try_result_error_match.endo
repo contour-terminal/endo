@@ -2,8 +2,11 @@
 #
 # description: Pattern match on ?-returning function with Error value (error propagation)
 # expect: 99
+# mode: check
 
-let f x = x?
+uses console
+
+let f (x: result<i64, i64>) = Ok (x?)
 
 let r =
     match (f (Error 99)) with

@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: captured function implicitly returns string
+# description: A function that captures the output of a command
 # expect: hello
+# mode: check
 
-let f () = & echo hello
+uses console
 
-print (f ())
+let f () = (& echo hello)
+
+print (f ())?

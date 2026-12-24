@@ -2,6 +2,9 @@
 #
 # description: DateTime.fromEpoch access month field
 # expect: 11
+# mode: check
+
+uses console
 
 let d = DateTime.fromEpoch 1700000000
 

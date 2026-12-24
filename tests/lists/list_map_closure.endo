@@ -2,7 +2,12 @@
 #
 # description: List map closure
 # expect: [11; 12; 13]
+# mode: check
 
-let offset = 10
+uses console
 
-print (map (_ + offset) [1; 2; 3])
+let numbers: list<bigint> = [1; 2; 3]
+
+let offset: bigint = 10
+
+print (map (_ + offset) numbers)

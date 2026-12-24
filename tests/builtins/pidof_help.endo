@@ -2,5 +2,8 @@
 #
 # description: pidof --help shows usage
 # expect-nonempty
+# mode: check
 
-pidof --help
+uses console, process
+
+& pidof --help

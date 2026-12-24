@@ -2,5 +2,8 @@
 #
 # description: 0777 = 511 decimal → "rwxrwxrwx"
 # expect: rwxrwxrwx
+# mode: check
 
-print (formatMode 511)
+uses console
+
+print (formatMode (FileMode.fromBits 511))

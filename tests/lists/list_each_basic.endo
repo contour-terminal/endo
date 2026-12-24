@@ -2,5 +2,8 @@
 #
 # description: List each basic
 # expect: 123
+# mode: check
+
+uses console
 
 each (print _) [1; 2; 3]

@@ -2,5 +2,8 @@
 #
 # description: Inline top-level ? (result used directly in function argument)
 # expect: 42
+# mode: check
+
+uses console
 
 print (Some 42)?

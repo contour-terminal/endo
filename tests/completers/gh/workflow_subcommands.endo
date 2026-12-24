@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: workflow subcommands
-# source-file: data/completers/gh.endo
 # expect: disable
 # expect: enable
 # expect: list
 # expect: run
 # expect: view
 # expect:
+# source-file: data/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["workflow"] "" |> each println
+uses console
+
+gh_complete ["workflow"] "" |> each (println _.text)

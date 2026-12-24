@@ -2,7 +2,10 @@
 #
 # description: HOF with lambda argument
 # expect: 10
+# mode: check
 
-let apply f x = f x
+uses console
+
+let apply f (x: bigint) = f x
 
 print (apply (_ * 2) 5)

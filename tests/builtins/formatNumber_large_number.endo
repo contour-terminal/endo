@@ -2,5 +2,8 @@
 #
 # description: FormatNumber large number
 # expect: 1,000,000,000
+# mode: check
+
+uses console
 
 print (formatNumber "," 1000000000)

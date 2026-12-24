@@ -2,5 +2,8 @@
 #
 # description: pkill --help shows usage
 # expect-nonempty
+# mode: check
 
-pkill --help
+uses console, process
+
+& pkill --help

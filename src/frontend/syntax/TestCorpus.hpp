@@ -14,7 +14,7 @@
 
 #include <frontend/syntax/Table.hpp>
 
-/// The programs in tests-strict.
+/// The programs in tests.
 namespace endo::frontend::syntax::testing
 {
 
@@ -44,7 +44,7 @@ struct Program
         [&](std::string_view directive) { return source.contains(directive); });
 }
 
-/// @param folder The folder tests-strict; the build passes it to the tests as ENDO_STRICT_TESTS_DIR.
+/// @param folder The folder tests; the build passes it to the tests as ENDO_STRICT_TESTS_DIR.
 /// @return Every program in it and below that is a file of its own, ordered by name; see isOnlyForEndoTest().
 [[nodiscard]] inline std::vector<Program> corpus(std::string_view folder)
 {

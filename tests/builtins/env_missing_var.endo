@@ -2,6 +2,9 @@
 #
 # description: env returns None when var is missing
 # expect: none
+# mode: check
+
+uses console, env
 
 let r =
     match env "NONEXISTENT" with

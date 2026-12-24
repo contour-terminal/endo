@@ -2,6 +2,9 @@
 #
 # description: Match on Option value and verify correct arm is taken
 # expect: 42
+# mode: check
+
+uses console
 
 let x = Some 42
 

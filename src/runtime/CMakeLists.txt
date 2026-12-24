@@ -1,7 +1,7 @@
-# Endo's future runtime on Isoline, which will replace CoreVM.
+# Endo's runtime on Isoline.
 #
 # The runtime module, which every compiled program is linked against, and sessions, which link and run such
-# programs. endo itself links it only with ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
+# programs. See ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 
 ## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
 ## stays in the build folder, to @p target.
@@ -22,7 +22,7 @@ function(endo_embed_wat target wat)
                 "Cross-compiling endo needs the build tool endo-assemble-wat, built for this machine, but "
                 "ENDO_HOST_TOOLS_DIR (\"${ENDO_HOST_TOOLS_DIR}\") does not name a folder that holds it. "
                 "Build it first, without the toolchain file:\n"
-                "  cmake -S \"${CMAKE_SOURCE_DIR}\" -B <host-build> -DENDO_ISOLINE_SHELL=ON\n"
+                "  cmake -S \"${CMAKE_SOURCE_DIR}\" -B <host-build>\n"
                 "  cmake --build <host-build> --target endo-assemble-wat\n"
                 "Then configure again with -DENDO_HOST_TOOLS_DIR=<host-build>/src/runtime")
         endif()

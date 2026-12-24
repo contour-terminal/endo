@@ -2,5 +2,8 @@
 #
 # description: String join basic
 # expect: a-b-c
+# mode: check
+
+uses console
 
 print (join "-" (split "," "a,b,c"))

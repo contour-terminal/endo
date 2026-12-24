@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Let export result error
-# expect-error: an exported value must be a text, a truth value or a number
-# mode: check
-
-uses env
-
-let export X = Ok 42

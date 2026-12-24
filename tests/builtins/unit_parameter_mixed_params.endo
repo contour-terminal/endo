@@ -2,7 +2,10 @@
 #
 # description: Unit parameter mixed params
 # expect: 6
+# mode: check
 
-let f () (x: int) = x + 1
+uses console
+
+let f () (x: bigint) = x + 1
 
 print (f () 5)

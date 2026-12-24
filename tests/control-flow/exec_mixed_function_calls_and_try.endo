@@ -2,6 +2,9 @@
 #
 # description: Combination of match, function calls, and error handling.
 # expect: 42 99
+# mode: check
+
+uses console
 
 let id x = x
 

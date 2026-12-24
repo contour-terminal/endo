@@ -16,6 +16,7 @@ functional programming.
   LLMs and cloud APIs)
 - **Cross-Platform** -- Linux, macOS, and Windows support
 - **Developer-Friendly** -- Debug Adapter Protocol (DAP) integration for script debugging
+  (not there now, see [endo#207](https://github.com/contour-terminal/endo/issues/207))
 
 ## Status Overview
 
@@ -26,18 +27,17 @@ functional programming.
 | Terminal UX (Milestone 2) | Largely complete | Rich editor, mouse, completions, highlighting, prompt customization |
 | AI Integration (Milestone 3) | Not started | Provider abstraction, NL commands, intelligent assistance |
 | Windows Support (Milestone 4) | Stubs in place | Platform abstraction designed; Windows backends pending |
-| Developer Tools (Milestone 5) | Partial | LSP server complete; DAP and profiling pending |
-| Structured Data (Milestone 6) | Largely complete | Structured builtins, output recognition, pipeline integration |
-| [Language Features](language-features.md) | ~95% complete | F# expressions, pattern matching, records, unions, lists, type inference |
-| [Structured Data](structured-data.md) | Largely complete | ps/ls/jobs builtins, output recognition files, table rendering |
-| [WebAssembly](wasm.md) | Not started | WASM compilation backend planned |
+| Developer Tools (Milestone 5) | Partial | LSP server with the main features; debugger and profiling pending |
+| Structured Data (Milestone 6) | Largely complete | Structured builtins, pipeline integration |
+| [Language Features](language-features.md) | Not updated | The language of the versions up to 0.2.0 |
+| [Structured Data](structured-data.md) | Not updated | Structured data in the versions up to 0.2.0 |
 
 ## Milestone Summary
 
 ### Milestone 0: Foundation -- Complete
 
 UTF-8 support, platform abstraction layer (Linux complete, Windows stubs), error handling
-with `std::expected`, code deduplication, and CoreVM cleanup.
+with `std::expected`, and code deduplication.
 
 ### Milestone 1: Core Language -- ~95% Complete
 
@@ -63,14 +63,15 @@ stubs (CreateProcess, ConPTY, pipes) await implementation.
 
 ### Milestone 5: Developer Tools -- Partial
 
-The LSP server is operational with diagnostics, hover, completion, go-to-definition,
-references, rename, semantic tokens, and signature help. DAP server and profiling tools
-are planned.
+The LSP server has diagnostics, hover, completion, go-to-definition and formatting. The debugger was removed in
+version 0.3.0 together with the virtual machine CoreVM; a new one is planned, see
+[endo#207](https://github.com/contour-terminal/endo/issues/207). Compiling to WebAssembly (`endo -o`) is planned
+again, too, see [endo#206](https://github.com/contour-terminal/endo/issues/206). Profiling tools are planned.
 
 ### Milestone 6: Structured Data -- Largely Complete
 
-Built-in structured commands (`ps`, `ls`, `jobs`) return typed records. Output recognition
-files enable structured parsing of external commands. Table rendering for record lists.
+Built-in structured commands (`ps`, `ls`, `jobs`) return typed records. Tables
+from the output of external commands are not available now. Table rendering for record lists.
 Pipeline integration with all HOF operations.
 
 ## Success Criteria for 1.0
@@ -84,6 +85,5 @@ Pipeline integration with all HOF operations.
 
 ## Detailed Roadmaps
 
-- [Language Features](language-features.md) -- F# feature implementation status
+- [Language Features](language-features.md) -- implementation status of the old language
 - [Structured Data](structured-data.md) -- Structured data and system interaction
-- [WebAssembly](wasm.md) -- WASM compilation backend

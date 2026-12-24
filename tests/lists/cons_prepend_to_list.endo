@@ -2,5 +2,8 @@
 #
 # description: Cons prepend to list
 # expect: [0; 1; 2; 3]
+# mode: check
+
+uses console
 
 print (0 :: [1; 2; 3])

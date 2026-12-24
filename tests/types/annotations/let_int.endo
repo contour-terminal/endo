@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation let int
 # expect: 42
+# mode: check
 
-let x: int = 42
+uses console
+
+let x: i64 = 42
 
 print x

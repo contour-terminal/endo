@@ -1,71 +1,92 @@
 # Union Fields
 
-Demonstrates Endo's named union fields: defining variants with `of name: type` syntax, constructing values, dot-notation field access, pretty printing, and backward compatibility with unnamed fields.
+Demonstrates Endo's named union fields: defining variants with `of name: type` syntax, constructing values, dot-notation field access, and printing.
 
 ```endo
-// Discriminated unions with named fields and dot-access
+uses console
 
-// --- Basic named field ---
+// --- Named fields ---
+// Dot-access works for a field that every case has. For others, use match.
 
 type Shape =
-    | Circle of radius: int
-    | Point
+    | Circle of radius: i64
+    | Ring of radius: i64 * width: i64
 
 let c = Circle 42
-print "c = "; println c
-print "c.radius = "; println c.radius
 
-let p = Point
-print "p = "; println p
+print "c = "
+println c
+print "c.radius = "
+println c.radius
+
+let ring = Ring (10, 2)
+
+print "ring = "
+println ring
+print "ring.radius = "
+println ring.radius
 
 // --- Multi-field variant ---
 
 type Rect =
-    | Rect of w: int * h: int
+    | Rect of w: i64 * h: i64
 
 let r = Rect (10, 20)
-print "r = "; println r
-print "r.w = "; println r.w
-print "r.h = "; println r.h
+
+print "r = "
+println r
+print "r.w = "
+println r.w
+print "r.h = "
+println r.h
 
 // --- Mixed variants (named, unnamed, and unit) ---
 
 type Foo =
-    | A of x: int
-    | B of int
+    | A of x: i64
+    | B of i64
     | C
 
 let a = A 10
+
 let b = B 99
+
 let fc = C
 
-print "a = "; println a
-print "b = "; println b
-print "fc = "; println fc
+print "a = "
+println a
+print "b = "
+println b
+print "fc = "
+println fc
 
 // --- Dot-access in expressions ---
 
 let area = r.w * r.h
-print "area = "; println area
+
+print "area = "
+println area
 
 let doubled = Circle (c.radius * 2)
-print "doubled.radius = "; println doubled.radius
 
-// --- Pattern matching still works ---
+print "doubled.radius = "
+println doubled.radius
+
+// --- Pattern matching ---
 
 let describe_shape s =
     match s with
     | Circle radius -> $"circle with radius {radius}"
-    | Point -> "a point"
+    | Ring (radius, width) -> $"ring with radius {radius} and width {width}"
 
 println (describe_shape c)
-println (describe_shape p)
+println (describe_shape ring)
 
 // --- Practical example: area computation ---
 
 type Figure =
-    | Sq of side: int
-    | Tri of base: int * height: int
+    | Sq of side: i64
+    | Tri of base: i64 * height: i64
 
 let fig_area f =
     match f with
@@ -73,24 +94,23 @@ let fig_area f =
     | Tri (b, h) -> b * h / 2
 
 let sq = Sq 5
-let tri = Tri (6, 4)
-print "sq area = "; println (fig_area sq)
-print "tri area = "; println (fig_area tri)
 
-// Dot-access for readability
-print "sq.side = "; println sq.side
-print "tri.base = "; println tri.base
-print "tri.height = "; println tri.height
+let tri = Tri (6, 4)
+
+print "sq area = "
+println (fig_area sq)
+print "tri area = "
+println (fig_area tri)
 ```
 
 ## Key Techniques
 
 - **Named field syntax** uses `| Constructor of name: type` to give fields descriptive names within union variants.
 - **Multi-field variants** combine named fields with tuple syntax: `| Rect of w: int * h: int`.
-- **Dot-notation access** (`value.field`) reads individual fields directly, without pattern matching.
-- **Pretty printing** distinguishes named fields (`Circle(radius: 42)`), unnamed fields (`Circle 42`), and unit variants (`Point`).
+- **Dot-notation access** (`value.field`) reads a field without pattern matching, if every case of the union has that field. Otherwise use `match`.
+- **Printing** shows the case and its values, such as `Circle 42` and `Rect (10, 20)`.
 - **Mixed variants** allow named, unnamed, and unit variants in the same union type.
-- **Backward compatibility** is preserved: pattern matching and unnamed fields work exactly as before.
+- **Pattern matching** takes the values of a case apart, whether its fields have names or not.
 
 ## See Also
 

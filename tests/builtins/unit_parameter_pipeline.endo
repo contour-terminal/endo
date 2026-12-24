@@ -2,6 +2,9 @@
 #
 # description: Unit parameter pipeline
 # expect: 42
+# mode: check
+
+uses console
 
 let f () = 42
 

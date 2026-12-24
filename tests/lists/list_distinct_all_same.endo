@@ -2,5 +2,8 @@
 #
 # description: List distinct all same
 # expect: [5]
+# mode: check
+
+uses console
 
 print (distinct [5; 5; 5; 5])

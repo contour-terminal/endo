@@ -1,24 +1,17 @@
 # The runtime on Isoline
 
-[Isoline](https://github.com/contour-terminal/isoline) is to replace CoreVM. Until then `endo` contains it only if
-it is configured with `-DENDO_ISOLINE_SHELL=ON`; the default is `OFF`. Such a build has one hidden command more:
-
-```bash
-endo --engine=isoline FILE ARGUMENTS
-```
-
-It reads a program in the strict language, checks it, compiles it, runs it and ends with its exit code. Errors go to
+[Isoline](https://github.com/contour-terminal/isoline) runs all programs of Endo. `endo FILE ARGUMENTS` reads a program, checks it, compiles it, runs it and ends with its exit code. Errors go to
 standard error, one in each line, as `file:line:column: message`. A file whose name ends with `.tree` has a
 [typed tree](typed-tree.md) in its text form instead.
 
-Not every program in the strict language can be compiled yet. Such a program does not run; the message says which part of
+Not every program can be compiled yet. Such a program does not run; the message says which part of
 the language is "not supported yet". `src/program` joins the steps: `compile()` makes a program of a source file and the
 modules it imports, and `run()` runs it in a session.
 
 The program gets the environment variables, the working directory and the standard streams of `endo`, so a variable that
 it sets with `Env.set` reaches the programs it starts. Ctrl-C stops it as the [typed tree](typed-tree.md#meaning)
 describes: its cleanup runs, and `endo` ends with exit code 130. If `endo` was started with `SIGINT` ignored, as by
-`endo --engine=isoline FILE &` in `sh`, it stays so.
+`endo FILE &` in `sh`, it stays so.
 
 ## The runtime module as machine code
 
@@ -67,7 +60,7 @@ process share the modules and their machine code.
 What that saves, measured on 2026-12-23 on the Apple M1 Max from below, with a load average between 80 and 100, as the
 smallest of 300 runs that took turns:
 
-| `endo --engine=isoline` with | Library embedded | Library compiled at the start |
+| `endo` with | Library embedded | Library compiled at the start |
 |---|---|---|
 | `println 1` | 26.3 ms | 25.9 ms |
 | `println ([1; 2; 3] \|> map (fun x -> x + 1))` | 28.5 ms | 44.3 ms |
@@ -79,10 +72,10 @@ the declarations. A mistake in the library, or a function whose limits are not k
 
 ## Tests
 
-`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:
+`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests/`:
 
 ```bash
-endo-test --dir tests-strict
+endo-test --dir tests
 ```
 
 A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.
@@ -102,7 +95,7 @@ Some directives mean something else here, or are only here:
 | `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
 | `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
 | `# expect-follow-on-error: TEXT` | As `# expect-error:`, for one that only follows from another error. |
-| `# expect-expr: EXPR` | In the strict language, for example `(parseI64 _ ?\| 0) > 0`. |
+| `# expect-expr: EXPR` | For example `(parseI64 _ ?\| 0) > 0`. |
 
 ## What it costs
 
@@ -127,8 +120,8 @@ The smallest of 600 runs:
 |---|---|---|
 | `/usr/bin/true`, for comparison | 2.7 ms | |
 | `endo -c ""`, without Isoline | 16.9 ms | |
-| `endo --engine=isoline` with an empty tree | 18.2 ms | 45.2 ms |
-| `endo --engine=isoline` with `& echo hello \| cat` | 19.7 ms | 48.6 ms |
+| `endo` with an empty tree | 18.2 ms | 45.2 ms |
+| `endo` with `& echo hello \| cat` | 19.7 ms | 48.6 ms |
 
 - Standard input was not a terminal. Then `endo -c ""` starts the shell, says that interactive mode needs a terminal,
   and ends with exit code 1.
@@ -138,7 +131,7 @@ The smallest of 600 runs:
 - `endo --builtin echo hello`, which runs a built-in command in a process of its own, takes 16.3 ms with Isoline. That was
   measured later, on a busier machine (load average about 120), where `endo -c ""` took 17.1 ms. There is no built-in
   command `true`.
-- `endo --engine=isoline` does not create today's shell object, which `endo -c ""` does.
+- `endo` does not create today's shell object, which `endo -c ""` does.
 
 ### The steps
 
@@ -160,7 +153,7 @@ Without machine code in endo, the first step took 29.3 ms with the compiled engi
 
 How fast programs run on either engine is not part of these numbers.
 
-To repeat them, configure with `-DENDO_ISOLINE_SHELL=ON`, build the target `endo-startup-benchmark` and run it often:
+To repeat them, build the target `endo-startup-benchmark` and run it often:
 
 ```bash
 endo-startup-benchmark compiled src/codegen/benchmark/empty.tree

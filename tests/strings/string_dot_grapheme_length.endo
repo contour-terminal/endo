@@ -2,6 +2,9 @@
 #
 # description: String dot grapheme_length property
 # expect: 4
+# mode: check
+
+uses console
 
 let s = "café"
 

@@ -1,4 +1,8 @@
-let gh_complete args prefix =
+// Completer for gh
+
+uses state
+
+let gh_complete (args: list<str>) (prefix: str) =
     let commands = [
         Completion.described "auth" "Authenticate with GitHub";
         Completion.described "browse" "Open repo in browser";
@@ -41,12 +45,15 @@ let gh_complete args prefix =
         Completion.described "close" "Close a PR";
         Completion.described "comment" "Comment on a PR";
         Completion.described "create" "Create a PR";
-        Completion.described "diff" "View PR diff"; Completion.described "edit" "Edit a PR";
-        Completion.described "list" "List PRs"; Completion.described "merge" "Merge a PR";
+        Completion.described "diff" "View PR diff";
+        Completion.described "edit" "Edit a PR";
+        Completion.described "list" "List PRs";
+        Completion.described "merge" "Merge a PR";
         Completion.described "ready" "Mark PR as ready";
         Completion.described "reopen" "Reopen a PR";
         Completion.described "review" "Review a PR";
-        Completion.described "status" "Show PR status"; Completion.described "view" "View a PR"
+        Completion.described "status" "Show PR status";
+        Completion.described "view" "View a PR"
     ]
     let issue_subcommands = [
         Completion.described "close" "Close an issue";
@@ -54,8 +61,10 @@ let gh_complete args prefix =
         Completion.described "create" "Create an issue";
         Completion.described "delete" "Delete an issue";
         Completion.described "develop" "Develop an issue";
-        Completion.described "edit" "Edit an issue"; Completion.described "list" "List issues";
-        Completion.described "lock" "Lock an issue"; Completion.described "pin" "Pin an issue";
+        Completion.described "edit" "Edit an issue";
+        Completion.described "list" "List issues";
+        Completion.described "lock" "Lock an issue";
+        Completion.described "pin" "Pin an issue";
         Completion.described "reopen" "Reopen an issue";
         Completion.described "status" "Show issue status";
         Completion.described "transfer" "Transfer an issue";
@@ -69,7 +78,8 @@ let gh_complete args prefix =
         Completion.described "create" "Create a repo";
         Completion.described "delete" "Delete a repo";
         Completion.described "deploy-key" "Manage deploy keys";
-        Completion.described "edit" "Edit a repo"; Completion.described "fork" "Fork a repo";
+        Completion.described "edit" "Edit a repo";
+        Completion.described "fork" "Fork a repo";
         Completion.described "list" "List repos";
         Completion.described "rename" "Rename a repo";
         Completion.described "set-default" "Set default repo";
@@ -98,19 +108,23 @@ let gh_complete args prefix =
         Completion.described "cancel" "Cancel a run";
         Completion.described "delete" "Delete a run";
         Completion.described "download" "Download run artifacts";
-        Completion.described "list" "List runs"; Completion.described "rerun" "Rerun a run";
-        Completion.described "view" "View a run"; Completion.described "watch" "Watch a run"
+        Completion.described "list" "List runs";
+        Completion.described "rerun" "Rerun a run";
+        Completion.described "view" "View a run";
+        Completion.described "watch" "Watch a run"
     ]
     let gist_subcommands = [
         Completion.described "clone" "Clone a gist";
         Completion.described "create" "Create a gist";
         Completion.described "delete" "Delete a gist";
-        Completion.described "edit" "Edit a gist"; Completion.described "list" "List gists";
+        Completion.described "edit" "Edit a gist";
+        Completion.described "list" "List gists";
         Completion.described "rename" "Rename a gist";
         Completion.described "view" "View a gist"
     ]
     let codespace_subcommands = [
-        Completion.described "code" "Open in VS Code"; Completion.described "cp" "Copy files";
+        Completion.described "code" "Open in VS Code";
+        Completion.described "cp" "Copy files";
         Completion.described "create" "Create a codespace";
         Completion.described "delete" "Delete a codespace";
         Completion.described "edit" "Edit a codespace";
@@ -124,7 +138,8 @@ let gh_complete args prefix =
         Completion.described "view" "View a codespace"
     ]
     let auth_subcommands = [
-        Completion.described "login" "Log in"; Completion.described "logout" "Log out";
+        Completion.described "login" "Log in";
+        Completion.described "logout" "Log out";
         Completion.described "refresh" "Refresh credentials";
         Completion.described "setup-git" "Configure git";
         Completion.described "status" "Show auth status";
@@ -140,7 +155,8 @@ let gh_complete args prefix =
     let search_subcommands = [
         Completion.described "code" "Search code";
         Completion.described "commits" "Search commits";
-        Completion.described "issues" "Search issues"; Completion.described "prs" "Search PRs";
+        Completion.described "issues" "Search issues";
+        Completion.described "prs" "Search PRs";
         Completion.described "repos" "Search repos"
     ]
     let cache_subcommands = [
@@ -149,7 +165,8 @@ let gh_complete args prefix =
     ]
     let secret_subcommands = [
         Completion.described "delete" "Delete a secret";
-        Completion.described "list" "List secrets"; Completion.described "set" "Set a secret"
+        Completion.described "list" "List secrets";
+        Completion.described "set" "Set a secret"
     ]
     let variable_subcommands = [
         Completion.described "delete" "Delete a variable";
@@ -158,7 +175,8 @@ let gh_complete args prefix =
         Completion.described "set" "Set a variable"
     ]
     let pr_create_options = [
-        Completion.described "--title" "PR title"; Completion.described "--body" "PR body";
+        Completion.described "--title" "PR title";
+        Completion.described "--body" "PR body";
         Completion.described "--base" "Base branch";
         Completion.described "--head" "Head branch";
         Completion.described "--draft" "Create as draft";
@@ -185,7 +203,8 @@ let gh_complete args prefix =
     ]
     let issue_create_options = [
         Completion.described "--title" "Issue title";
-        Completion.described "--body" "Issue body"; Completion.described "--label" "Add label";
+        Completion.described "--body" "Issue body";
+        Completion.described "--label" "Add label";
         Completion.described "--assignee" "Assign user";
         Completion.described "--milestone" "Set milestone";
         Completion.described "--project" "Add to project";

@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: not("hello"): toBool("hello") = true (truthy), BNot(true) = false
-# expect: false
-
-print (not "hello")

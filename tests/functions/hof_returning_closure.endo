@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: HOF returning closure that captures function ref
+# description: A function that returns a closure over a function it was given
 # expect: 10
+# mode: check
 
-let double x = x * 2
+uses console
 
-let make_caller f = f _
+let double (x: bigint) = x * 2
+
+let make_caller (f: bigint -> bigint uses none) = f _
 
 let g = make_caller double
 

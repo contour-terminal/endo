@@ -2,10 +2,13 @@
 #
 # description: Mix of named and unnamed variants in the same union (different variants can differ)
 # expect: 10
+# mode: check
+
+uses console
 
 type Foo =
-    | A of x: int
-    | B of int
+    | A of x: i64
+    | B of i64
     | C
 
 let a = A 10

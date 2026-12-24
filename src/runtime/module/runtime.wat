@@ -195,6 +195,9 @@
   (import "host" "prompt_show_text" (func $show_text (param $text (ref array))))
   ;; A float as a cell of a table has it: with one digit behind the point.
   (import "host" "prompt_format_cell" (func $format_cell (param f64) (result (ref array))))
+  ;; The seconds to add to a time so that its calendar is that of whoever reads what the prompt shows; 0 if
+  ;; that is no person. Parameter: seconds since 1970-01-01 00:00:00 UTC.
+  (import "host" "prompt_zone_offset" (func $zone_offset (param $epoch i64) (result i64)))
   ;; Whether somebody shows tables: 1 or 0.
   (import "host" "prompt_shows_tables" (func $shows_tables (result i32)))
   ;; Shows a table by the numbers of the module and of the table there. $files is null, or the list if it is one
@@ -274,6 +277,8 @@
   ;; 1 while a cleanup is running, and after it for as long as an exception is under way: a press is then no
   ;; longer one that came before all cleanup. 0 while the program runs normally.
   (global $cleanup_started (mut i32) (i32.const 0))
+  ;; 1 while a value that the prompt shows is turned into text: a DateTime is then in the reader's time.
+  (global $for_reader (mut i32) (i32.const 0))
 
   ;; Asks the host in the phase $phase and does what it answers. Throws `cancelled` only while Running.
   (func $ask (param $phase i32)
@@ -1217,7 +1222,7 @@
               (return (call $size_text (call $number_in (local.get $object) (i32.const 0)))))
             (return (call $time_span_text (call $number_in (local.get $object) (i32.const 0)))))
           ;; Its field `epoch`.
-          (return (call $date_time_text (call $number_in (local.get $object) (i32.const 6)))))
+          (return (call $date_time_text (call $read_epoch (call $number_in (local.get $object) (i32.const 6))))))
         (return (call $file_mode_text (call $number_in (local.get $object) (i32.const 0)))))
       (return
         (ref.cast (ref $string)
@@ -1438,10 +1443,40 @@
 
   ;; Shows any value as text: as println, but a string in quotes.
   (func $show (export "show") (param $value eqref)
-    (call $show_text
-      (if (result (ref $string)) (ref.test (ref $string) (local.get $value))
-        (then (call $quoted (ref.cast (ref $string) (local.get $value))))
-        (else (call $to_text (local.get $value))))))
+    (call $show_text (call $shown_text (local.get $value))))
+  ;; The text of a value that the prompt shows. $for_reader is 0 again also if Ctrl-C ends the making of it.
+  (func $shown_text (param $value eqref) (result (ref $string))
+    (local $exception exnref) (local $text (ref null $string))
+    (if (ref.test (ref $string) (local.get $value))
+      (then (return (call $quoted (ref.cast (ref $string) (local.get $value))))))
+    (local.set $exception
+      (block $failed (result exnref)
+        (try_table (catch_all_ref $failed)
+          (global.set $for_reader (i32.const 1))
+          (local.set $text (call $to_text (local.get $value)))
+          (global.set $for_reader (i32.const 0))
+          (return (ref.as_non_null (local.get $text))))
+        (unreachable)))
+    (global.set $for_reader (i32.const 0))
+    (throw_ref (local.get $exception)))
+  ;; The same for the cells of a table, see $table_cells.
+  (func $shown_cells (param $list (ref null $cell)) (param $columns i32) (result (ref $arguments))
+    (local $exception exnref) (local $cells (ref null $arguments))
+    (local.set $exception
+      (block $failed (result exnref)
+        (try_table (catch_all_ref $failed)
+          (global.set $for_reader (i32.const 1))
+          (local.set $cells (call $table_cells (local.get $list) (local.get $columns)))
+          (global.set $for_reader (i32.const 0))
+          (return (ref.as_non_null (local.get $cells))))
+        (unreachable)))
+    (global.set $for_reader (i32.const 0))
+    (throw_ref (local.get $exception)))
+  ;; The epoch whose calendar a DateTime of $epoch is printed with.
+  (func $read_epoch (param $epoch i64) (result i64)
+    (if (global.get $for_reader)
+      (then (return (i64.add (local.get $epoch) (call $zone_offset (local.get $epoch))))))
+    (local.get $epoch))
   ;; A value as a cell of a table.
   (func $cell_text (param $value eqref) (result (ref $string))
     (if (ref.test (ref $box_f64) (local.get $value))
@@ -1496,7 +1531,7 @@
     (call $obey
       (call $host_show_table
         (local.get $module) (local.get $table)
-        (call $table_cells (local.get $list) (local.get $columns))
+        (call $shown_cells (local.get $list) (local.get $columns))
         (select (result (ref null $cell)) (local.get $list) (ref.null $cell) (local.get $has_files))
         (local.get $phase))
       (local.get $phase)))

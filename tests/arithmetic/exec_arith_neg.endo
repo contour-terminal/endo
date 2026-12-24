@@ -2,6 +2,9 @@
 #
 # description: Exec arith neg
 # expect: -10
+# mode: check
+
+uses console
 
 let x = 10
 

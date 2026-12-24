@@ -2,6 +2,9 @@
 #
 # description: For in simple variable
 # expect: 102030
+# mode: check
+
+uses console
 
 for (x, _) in [(10, 0); (20, 0); (30, 0)] do
     print x

@@ -6,7 +6,9 @@
 #include <core/tui/Theme.hpp>
 
 #include <array>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -21,26 +23,41 @@ namespace endo
 namespace
 {
 
-    /// @brief Default query implementation: runs `git status` directly, with no shell between.
-    ///
-    /// Through @c platform::captureOutput, so the directory is an argument rather than text a shell
-    /// parses -- a space, `&` or `$(...)` in its name is only a name -- `git` is the one on PATH rather
-    /// than one in that directory, and on Windows the child does not attach to this shell's console,
-    /// which a child cannot start on once the console's host has gone.
-    [[nodiscard]] auto defaultQueryGitInfo(std::string const& cwd) -> GitInfo
+    /// What was in PATH at one moment. Reads nothing that belongs to the process.
+    class PathOnly final: public core::Environment
     {
+      public:
+        explicit PathOnly(std::optional<std::string> path): _path { std::move(path) } {}
+
+        [[nodiscard]] std::optional<std::string> get(std::string_view name) const override
+        {
+            return name == "PATH" ? _path : std::nullopt;
+        }
+
+      private:
+        std::optional<std::string> _path;
+    };
+
+} // namespace
+
+// Through @c platform::captureOutput, so the directory is an argument rather than text a shell
+// parses -- a space, `&` or `$(...)` in its name is only a name -- `git` is the one on PATH rather
+// than one in that directory, and on Windows the child does not attach to this shell's console,
+// which a child cannot start on once the console's host has gone.
+std::function<GitInfo()> gitStatusQuery(std::string cwd, core::Environment const& environment)
+{
+    return [directory = std::move(cwd), path = environment.get("PATH")] {
         auto const arguments =
-            std::array<std::string, 5> { "-C", cwd, "status", "--porcelain=v2", "--branch" };
+            std::array<std::string, 5> { "-C", directory, "status", "--porcelain=v2", "--branch" };
         // The output alone decides: git writes the porcelain only where it succeeds, and the exit
         // status may be missing, reaped by the shell's own SIGCHLD handler first.
-        return platform::captureOutput("git", arguments, core::LiveEnvironment {})
+        return platform::captureOutput("git", arguments, PathOnly { path })
             .transform([](platform::CapturedOutput const& captured) {
                 return parseGitStatus(captured.standardOutput);
             })
             .value_or(GitInfo {});
-    }
-
-} // namespace
+    };
+}
 
 GitInfo parseGitStatus(std::string_view porcelainV2)
 {
@@ -80,8 +97,7 @@ GitInfo parseGitStatus(std::string_view porcelainV2)
     return info;
 }
 
-GitModule::GitModule(QueryFn queryFn):
-    _queryFn(queryFn ? std::move(queryFn) : QueryFn { &defaultQueryGitInfo })
+GitModule::GitModule(QueryFn queryFn): _queryFn(std::move(queryFn))
 {
 }
 
@@ -112,9 +128,12 @@ void GitModule::launchFetch(std::string const& cwd) const
 
     // The worker owns its own shared_ptr to `slot`, so the slot outlives the
     // GitModule if the main thread clears `_pending` (e.g., cwd changed) or
-    // the module is destroyed while the worker is still running.
-    std::thread([slot, cwd, query = _queryFn]() mutable {
-        slot->result = query(cwd);
+    // the module is destroyed while the worker is still running. It can even run while the process
+    // ends, so it must not read anything static.
+    auto query = _queryFn ? std::function<GitInfo()> { std::bind_front(_queryFn, cwd) }
+                          : gitStatusQuery(cwd, core::LiveEnvironment {});
+    std::thread([slot, run = std::move(query)] {
+        slot->result = run();
         slot->ready.store(true, std::memory_order_release);
     }).detach();
 }

@@ -2,8 +2,11 @@
 #
 # description: String field via let destructuring
 # expect: Bob
+# mode: check
 
-type Person = { name: string; age: int }
+uses console
+
+type Person = { name: str; age: i64 }
 
 let p = { name = "Bob"; age = 25 }
 

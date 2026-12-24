@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Flatpak completer: fallback returns empty
-# source-file: data/completers/flatpak.endo
 # expect-exit: 0
 # expect:
+# source-file: data/completers/flatpak.endo
+# mode: check
 
-let _ = flatpak_complete ["search"] "" |> each println
+uses console
+
+flatpak_complete ["search"] "" |> each (println _.text)

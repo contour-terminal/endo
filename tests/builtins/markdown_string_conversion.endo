@@ -2,7 +2,10 @@
 #
 # description: string conversion of markdown returns raw content
 # expect: # Hello
+# mode: check
+
+uses console
 
 let md = markdown "# Hello"
 
-print (string md)
+print (toText md)

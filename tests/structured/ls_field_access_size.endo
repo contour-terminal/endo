@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Map to extract sizes from all files
-# mode: structured
 # expect: [4 KB; 42 B; 256 B]
+# mock-system: structured
+# mode: check
 
-let sizes = ls |> map (_.size)
+uses console, fs.read
+
+let sizes = (ls ".")? |> map (_.size)
 
 print sizes

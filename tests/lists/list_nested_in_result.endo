@@ -2,8 +2,11 @@
 #
 # description: List inside Ok/Error
 # expect: [10; 20]
+# mode: check
 
-let x = Ok [10; 20]
+uses console
+
+let x: result<list<i64>, str> = Ok [10; 20]
 
 match x with
 | Ok xs -> print xs

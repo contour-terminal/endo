@@ -2,6 +2,9 @@
 #
 # description: Access second tuple element
 # expect: 24
+# mode: check
+
+uses console
 
 for (_, y) in [(1, 2); (3, 4)] do
     print y

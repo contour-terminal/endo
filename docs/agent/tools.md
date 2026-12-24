@@ -5,6 +5,9 @@ description: Built-in agent tools, MCP tools, slash commands, and plan mode.
 
 # Tools & Commands
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 The AI agent has a set of built-in tools it can invoke autonomously, plus any tools
 contributed by [MCP servers](configuration.md#mcp-server-configuration).
 

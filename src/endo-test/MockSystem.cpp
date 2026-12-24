@@ -21,7 +21,7 @@ namespace
         Directory,
     };
 
-    /// An entry. The data are those of the mode `structured`, see mockStructuredLs() in TestHelper.cpp.
+    /// An entry. The data are those of the mode `structured` of the tests before the switch.
     struct MockEntry
     {
         std::string_view name;
@@ -52,7 +52,7 @@ MockSystem::MockSystem()
                            static_cast<fs::perms>(entry.mode));
     }
     _files.setCurrentPath(Folder);
-    // As mockStructuredPs() in TestHelper.cpp.
+    // The same processes as in the tests before the switch.
     _processes.setProcesses({
         { .pid = 1, .ppid = 0, .user = "root", .cpuPercent = 0.1, .memKb = 1024, .command = "/sbin/init" },
         { .pid = 42, .ppid = 1, .user = "alice", .cpuPercent = 15.5, .memKb = 4096, .command = "firefox" },

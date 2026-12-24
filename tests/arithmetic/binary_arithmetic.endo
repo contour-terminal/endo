@@ -2,5 +2,8 @@
 #
 # description: Binary arithmetic
 # expect: 7
+# mode: check
+
+uses console
 
 print (0b1000 - 1)

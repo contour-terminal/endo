@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: cut extracts characters
-# skip: inline builtin not available in test runtime
 # expect: hel
 # expect: foo
+# mode: check
 
-echo "hello\nfoobar" | cut -c 1-3
+uses console, process
+
+& echo "hello\nfoobar" | cut -c 1-3

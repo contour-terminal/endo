@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Structured jobs exists
-# mode: structured
-# expect: true
-
-let r = jobs |> exists (_.state == "Stopped")
-
-print r

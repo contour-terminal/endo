@@ -2,10 +2,15 @@
 #
 # description: Match bare tuple or pattern
 # expect: miss
+# mode: check
+
+uses console
+
+let first: option<i64> = None
 
 let r =
-    match (None, Some 5) with
+    match (first, Some 5) with
     | (None, _) | (_, None) -> "miss"
-    | (Some a, Some b) -> "hit"
+    | (Some _, Some _) -> "hit"
 
 print r

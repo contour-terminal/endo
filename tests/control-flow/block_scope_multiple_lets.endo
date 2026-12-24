@@ -2,8 +2,10 @@
 #
 # description: Block scope multiple lets
 # expect: 3
+# mode: check
 
-let r =
-    { let x = 1; let y = 2; x + y }
+uses console
+
+let r = { let x = 1; let y = 2; x + y }
 
 print r

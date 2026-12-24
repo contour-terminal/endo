@@ -2,5 +2,8 @@
 #
 # description: Builtin string passthrough
 # expect: hello
+# mode: check
 
-print (string "hello")
+uses console
+
+print (toText "hello")

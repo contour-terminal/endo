@@ -2,5 +2,8 @@
 #
 # description: Float negation
 # expect: -3.14
+# mode: check
+
+uses console
 
 print (-3.14)

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Store ls result, then pipeline
-# mode: structured
-# expect: [docs; script.sh]
+# expect: ["docs"; "script.sh"]
+# mock-system: structured
+# mode: check
 
-let files = ls
+uses console, fs.read
 
-let bigFiles = files |> filter (_.size > 100) |> map (_.name)
+let files = (ls ".")?
+
+let bigFiles = files |> filter (_.size > 100B) |> map (_.name)
 
 print bigFiles

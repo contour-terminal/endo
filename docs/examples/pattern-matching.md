@@ -3,10 +3,10 @@
 Demonstrates Endo's pattern matching with literal patterns, wildcards, variable bindings, guards, or-patterns, as-patterns, and boolean patterns.
 
 ```endo
-// Pattern matching with literals, wildcards, guards, and or-patterns
+uses console
 
 // Matching on literal values
-let describe n =
+let describe (n: i64) =
     match n with
     | 0 -> "zero"
     | 1 -> "one"
@@ -21,16 +21,18 @@ println (describe 42)
 let always_ten x =
     match x with
     | _ -> 10
+
 println (always_ten 999)
 
 // Binding the matched value
-let doubled x =
+let doubled (x: bigint) =
     match x with
     | n -> n * 2
+
 println (doubled 7)
 
 // Guards refine pattern matches with conditions
-let classify n =
+let classify (n: i64) =
     match n with
     | x when x > 0 -> "positive"
     | x when x < 0 -> "negative"
@@ -41,7 +43,7 @@ println (classify (0 - 3))
 println (classify 0)
 
 // Chained guards for ranges
-let grade score =
+let grade (score: i64) =
     match score with
     | s when s >= 90 -> "A"
     | s when s >= 80 -> "B"
@@ -53,7 +55,7 @@ println (grade 85)
 println (grade 60)
 
 // Or-patterns: multiple values sharing one arm
-let is_weekend day =
+let is_weekend (day: i64) =
     match day with
     | 6 | 7 -> "weekend"
     | _ -> "weekday"
@@ -61,7 +63,7 @@ let is_weekend day =
 println (is_weekend 6)
 println (is_weekend 3)
 
-let small_or_big n =
+let small_or_big (n: i64) =
     match n with
     | 1 | 2 | 3 -> "small"
     | _ -> "big"
@@ -73,6 +75,7 @@ println (small_or_big 99)
 let echo x =
     match x with
     | n as val -> val
+
 println (echo 42)
 
 // Boolean patterns
@@ -94,7 +97,7 @@ println (bool_to_int false)
 - **Or-patterns** (`| 6 | 7 ->`) let multiple values share the same arm body, reducing repetition.
 - **As-patterns** (`n as val`) bind the matched value to a name while simultaneously matching a sub-pattern.
 - **Boolean patterns** match `true` and `false` directly, which is useful for converting booleans into other types.
-- Match expressions are **exhaustive by convention** -- always include a wildcard or catch-all arm to handle unexpected values.
+- Match expressions must be **exhaustive**: a `match` that leaves a value out is an error.
 
 ## See Also
 

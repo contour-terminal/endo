@@ -3,7 +3,10 @@
 # description: Alias with a string argument passed through splat
 # expect: hello world
 # expect: 
+# mode: check
+
+uses console
 
 let greet ...args = & echo hello ...args
 
-greet "world"
+(greet "world")?

@@ -1,40 +1,42 @@
-// Tuples: fixed-size collections with pattern matching
+// Fixed-size collections with pattern matching
+
+uses console
 
 // Utility functions (user-defined via pattern matching)
-let fst t =
+let first t =
     match t with
     | (a, _) -> a
 
-let snd t =
+let second t =
     match t with
     | (_, b) -> b
 
 let pair = (1, 2)
 
 print "pair = ("
-print (fst pair)
+print (first pair)
 print ", "
-print (snd pair)
+print (second pair)
 println ")"
 
-print "fst (10, 20) = "
-println (fst (10, 20))
-print "snd (10, 20) = "
-println (snd (10, 20))
+print "first (10, 20) = "
+println (first (10, 20))
+print "second (10, 20) = "
+println (second (10, 20))
 
 // Destructure with pattern matching
-let sum_pair t =
+let sum_pair (t: (bigint, bigint)) =
     match t with
     | (a, b) -> a + b
 
 print "(3 + 4) = "
 println (sum_pair (3, 4))
 
-// 3-element tuple (fst still gets the first element)
+// 3-element tuple: a type of its own, which first does not accept
 let triple = (10, 20, 30)
 
-print "fst triple = "
-println (fst triple)
+print "triple.fst = "
+println triple.fst
 
 // Swap via pattern matching and reconstruction
 let swap t =
@@ -43,14 +45,11 @@ let swap t =
 
 let swapped = swap (1, 2)
 
-print "swap (1,2) = ("
-print (fst swapped)
-print ", "
-print (snd swapped)
-println ")"
+print "swap (1, 2) = "
+println swapped
 
-// Pipeline through a function that uses fst
-let get_first t = fst t
+// Pipeline through a function that uses first
+let get_first t = first t
 
-print "(5, 10) |> fst = "
+print "(5, 10) |> get_first = "
 println ((5, 10) |> get_first)

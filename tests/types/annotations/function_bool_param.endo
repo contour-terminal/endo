@@ -2,6 +2,9 @@
 #
 # description: Function with bool parameter
 # expect: false
+# mode: check
+
+uses console
 
 let f (b: bool) = !b
 

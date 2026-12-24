@@ -2,6 +2,9 @@
 #
 # description: List exists partial
 # expect: false
+# mode: check
+
+uses console
 
 let hasBig = exists (_ > 10)
 

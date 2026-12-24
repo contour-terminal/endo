@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A boolean field returned bare from a filter predicate keeps the matching rows
-# mode: structured
-# expect: [docs]
+# expect: ["docs"]
+# mock-system: structured
+# mode: check
 
-print (ls |> filter (_.isDir) |> map (_.name))
+uses console, fs.read
+
+print ((ls ".")? |> filter (_.isDir) |> map (_.name))

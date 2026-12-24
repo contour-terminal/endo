@@ -2,7 +2,10 @@
 #
 # description: Functions without type annotations fall back to AST inlining but still work
 # expect: 7
+# mode: check
 
-let add x y = x + y
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
 
 print (add 3 4)

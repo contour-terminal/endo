@@ -1,4 +1,22 @@
-let cmake_complete args prefix =
+// Completer for cmake, with the presets of the current folder
+
+uses process, state
+
+/// @return The names of the configure presets. Empty if cmake fails, as in a folder without presets.
+let preset_names () =
+    let output =
+        try (& cmake --list-presets=configure | (lines)) with
+        | Error _ -> []
+    output
+        |> filter (contains "\"" _)
+        |> map (fun line ->
+            match split "\"" (trim line) with
+            | _ :: name :: _ -> name
+            | _ -> "")
+        |> filter (_ != "")
+        |> map Completion.entry
+
+let cmake_complete (args: list<str>) (prefix: str) =
     let options = [
         Completion.described "--preset" "Use a configure preset";
         Completion.described "--list-presets" "List available presets";
@@ -21,20 +39,12 @@ let cmake_complete args prefix =
     ]
     let generators = ["Ninja"; "Ninja Multi-Config"; "Unix Makefiles"; "Watcom WMake"]
     let configs = ["Debug"; "Release"; "RelWithDebInfo"; "MinSizeRel"]
-    let parse_presets raw =
-        raw |> split "\n"
-            |> filter (contains "\"" _)
-            |> map (fun line ->
-                match split "\"" (trim line) with
-                | _ :: name :: _ -> name
-                | _ -> "")
-            |> filter (_ != "")
     match args with
     | [] when startsWith "-" prefix -> options
-    | ["--build"; "--preset"] -> parse_presets $(cmake --list-presets=configure)
-    | ["--preset"] | [_; "--preset"] -> parse_presets $(cmake --list-presets=configure)
-    | ["-G"] -> generators
-    | ["--config"] | [_; "--config"] -> configs
+    | ["--build"; "--preset"] -> preset_names ()
+    | ["--preset"] | [_; "--preset"] -> preset_names ()
+    | ["-G"] -> generators |> map Completion.entry
+    | ["--config"] | [_; "--config"] -> configs |> map Completion.entry
     | _ when startsWith "-" prefix -> options
     | _ -> []
 

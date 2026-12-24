@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: pidof exits 1 when no process matches
-# mode: shell
 # expect-exit: 1
+# mode: check
 
-pidof no-such-program-xyzzy-12345
+uses console, process
+
+& pidof no-such-program-xyzzy-12345

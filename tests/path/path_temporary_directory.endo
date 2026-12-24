@@ -2,5 +2,8 @@
 #
 # description: Path.temporary_directory returns a non-empty string
 # expect-nonempty
+# mode: check
 
-println Path.temporary_directory
+uses console, env
+
+println (Path.temporary_directory ())

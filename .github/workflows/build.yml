@@ -17,9 +17,6 @@ env:
   LLVM_VERSION: "22"
   # Full LLVM release for the Windows clang-cl jobs (Chocolatey package version).
   LLVM_WINDOWS_VERSION: "22.1.8"
-  # Whether endo is built with Isoline (ENDO_ISOLINE_SHELL): everywhere but for tags, so that every platform and
-  # package is seen before endo switches to it. release.yml has its own setting.
-  ISOLINE_SHELL: ${{ startsWith(github.ref, 'refs/tags/') && 'OFF' || 'ON' }}
 
 jobs:
   build:
@@ -81,11 +78,10 @@ jobs:
         cmake --preset clang-release
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
-        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+      run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON
 
     # ── Build & Test ──
 
@@ -94,13 +90,7 @@ jobs:
 
     - name: Check endo formatting
       if: runner.os == 'Linux'
-      run: |
-        find . -name '*.endo' -not -path './tmp/*' -not -path './build/*' \
-          -not -path './src/typedtree/testdata/*' \
-          -not -path './tests-strict/*' -not -path './data/strict/*' \
-          -not -path './src/runtime/library/*' \
-          -not -path './scripts/speed/*' \
-          | xargs ${{ matrix.build_dir }}/src/shell/endo format --check
+      run: python3 scripts/check-endo-format.py --endo-path ${{ matrix.build_dir }}/src/shell/endo
       timeout-minutes: 2
 
     - name: Test
@@ -191,7 +181,6 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
-        -DENDO_ISOLINE_SHELL=ON
         ${{ matrix.options }}
 
     - name: Build
@@ -249,7 +238,6 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=Release
         -DENABLE_STATIC_LINKING=ON
-        -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
         -GNinja
         -S ${{ github.workspace }}
 
@@ -320,7 +308,7 @@ jobs:
         if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
     - name: Configure CMake
-      run: cmake --preset clangcl-release -DENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }}
+      run: cmake --preset clangcl-release
 
     # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build
@@ -384,7 +372,7 @@ jobs:
         fetch-depth: 0  # full history + tags so the package version is derived correctly
 
     - name: Build & install-test .deb in Docker
-      run: ENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }} ./scripts/package-deb.sh dist
+      run: ./scripts/package-deb.sh dist
 
     - name: Package size
       run: ls -l dist

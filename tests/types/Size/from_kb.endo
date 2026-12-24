@@ -2,5 +2,8 @@
 #
 # description: Size.fromKB constructor
 # expect: 1 KB
+# mode: check
+
+uses console
 
 print (Size.fromKB 1)

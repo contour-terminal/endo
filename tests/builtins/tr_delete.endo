@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: tr -d deletes characters
-# skip: inline builtin not available in test runtime
 # expect: hll wrld
+# mode: check
 
-echo "hello world" | tr -d "eo"
+uses console, process
+
+& echo "hello world" | tr -d "eo"

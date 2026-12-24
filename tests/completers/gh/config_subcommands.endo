@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: config subcommands
-# source-file: data/completers/gh.endo
 # expect: get
 # expect: list
 # expect: set
 # expect: clear-cache
 # expect:
+# source-file: data/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["config"] "" |> each println
+uses console
+
+gh_complete ["config"] "" |> each (println _.text)

@@ -1,9 +1,25 @@
 # description: Missing positional argument expands to empty string
-# mode: shell
 # expect: [only_one]
 # expect: []
+# mode: check
+# needs-endo:
+
 # aux-file: check.endo
-echo "[$1]"
-echo "[$2]"
+uses console
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+let second =
+    match args with
+    | _ :: b :: _ -> b
+    | _ -> ""
+
+println $"[{first}]"
+println $"[{second}]"
 # main-file:
-./check.endo only_one
+uses process
+
+& ./check.endo only_one

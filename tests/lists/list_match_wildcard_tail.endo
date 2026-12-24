@@ -2,6 +2,9 @@
 #
 # description: Wildcard in tail position
 # expect: 1
+# mode: check
+
+uses console
 
 let x = [1; 2; 3]
 

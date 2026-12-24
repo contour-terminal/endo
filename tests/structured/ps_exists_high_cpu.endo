@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Check if any process has cpu > 10
-# mode: structured
 # expect: true
+# mock-system: structured
+# mode: check
 
-let r = ps |> exists (_.pid > 50)
+uses console, env
+
+let r = ps () |> exists (_.pid > 50)
 
 print r

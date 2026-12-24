@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Using unwrapped Option with ? should compile without type errors (IR generation succeeds)
-# mode: check
-
-uses env
-
-let r = (env "HOME")? + "/.local/bin"

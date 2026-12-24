@@ -2,9 +2,12 @@
 #
 # description: Json.query returns empty list for invalid JSON
 # expect-exit: 0
+# mode: check
+
+uses console
 
 let json = "not valid json {{"
-
 let r = Json.query ".name" json
-
-r |> each println
+match r with
+| Ok found -> found |> each println
+| Error _ -> ()

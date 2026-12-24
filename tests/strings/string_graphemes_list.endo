@@ -2,5 +2,8 @@
 #
 # description: graphemes returns list of grapheme cluster strings
 # expect: ["c"; "a"; "f"; "é"]
+# mode: check
+
+uses console
 
 print (graphemes "café")

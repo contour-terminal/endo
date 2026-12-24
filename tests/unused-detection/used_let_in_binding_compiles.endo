@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Used let-in binding inside function compiles successfully
-# unused-detection: true
 # expect: 6
+# mode: check
 
-let f (x: int): int = let y = 5 in (x + y)
+uses console
+
+let f (x: bigint): bigint =
+    let y: bigint = 5 in (x + y)
 
 print (f 1)

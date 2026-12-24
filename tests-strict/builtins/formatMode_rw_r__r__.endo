@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: 0644 = 420 decimal → "rw-r--r--"
-# expect: rw-r--r--
-# mode: check
-
-uses console
-
-print (formatMode (FileMode.fromBits 420))

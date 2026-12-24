@@ -1,13 +1,8 @@
-# expect: Basic: 42
-# expect: Selected fibonacci: 610
-# expect: First force:  55
-# expect: Second force: 55
-# expect: Same result:  true
-# expect: 42
-# expect:
-// Lazy Evaluation
-// Defer expensive computations until their results are actually needed.
-// Once forced, the result is cached — subsequent forces return instantly.
+// Defer expensive computations until their results are needed
+
+uses console
+
+// Once forced, the result is cached, so later forces return it without computing it again.
 
 // --- Basic lazy values ---
 
@@ -19,8 +14,8 @@ println (force x)
 // --- Conditional computation ---
 // Only compute what's actually needed based on a runtime condition.
 
-let rec fibonacci n =
-    if n <= 1 then n
+let rec fibonacci (n: i64): bigint =
+    if n <= 1 then bigint n
     else fibonacci (n - 1) + fibonacci (n - 2)
 
 let smallAnswer = lazy (fibonacci 5)
@@ -30,12 +25,12 @@ let largeAnswer = lazy (fibonacci 15)
 // Only the selected branch is ever computed.
 let needsLarge = true
 
-let result =
+let selected =
     if needsLarge then force largeAnswer
     else force smallAnswer
 
 print "Selected fibonacci: "
-println result
+println selected
 
 // --- Memoization ---
 // The expensive computation runs only once, even if forced many times.

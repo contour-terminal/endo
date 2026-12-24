@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ssh-copy-id completer: dash prefix still returns full list (fuzzy filters in UI)
-# session-separator: ---
-# source-file: data/completers/ssh-copy-id.endo
 # expect: -F
 # expect: -f
 # expect: -h
@@ -17,8 +15,15 @@
 # expect: server2
 # expect: gateway
 # expect:
+# source-file: data/completers/ssh-copy-id.endo
+# mock-env: HOME=.
+# mode: check
+# aux-file: .ssh/config
+Host server1
+Host server2
+Host gateway
+# main-file:
 
-let ssh_hosts _ = ["server1"; "server2"; "gateway"]
+uses console
 
-# ---
-let _ = ssh_copy_id_complete [] "-" |> each println
+ssh_copy_id_complete [] "-" |> each (println _.text)

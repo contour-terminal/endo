@@ -2,9 +2,12 @@
 #
 # description: If expr recursive factorial
 # expect: 120
+# mode: check
 
-let rec fact n acc =
+uses console
+
+let rec fact (n: i64) (acc: bigint): bigint =
     if n <= 1 then acc
-    else fact (n - 1) (acc * n)
+    else fact (n - 1) (acc * bigint n)
 
 print (fact 5 1)

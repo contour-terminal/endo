@@ -5,6 +5,9 @@ description: Run the Endo AI agent entirely offline using local GGUF models via 
 
 # Local LLM Inference
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 Endo can run AI agent inference entirely on your machine using
 [llama.cpp](https://github.com/ggml-org/llama.cpp). No API key, no internet connection,
 and no data ever leaves your system. This is ideal for air-gapped environments,

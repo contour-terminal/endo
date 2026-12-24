@@ -4,6 +4,9 @@
 # mock-env: HOME=/home/user
 # mock-env: PATH=/usr/bin
 # expect: (Some "/home/user", Some "/usr/bin")
+# mode: check
+
+uses console
 
 let t = ((env "HOME"), (env "PATH"))
 

@@ -2,7 +2,10 @@
 #
 # description: .length returns grapheme count for Unicode strings
 # expect: 4
+# mode: check
+
+uses console
 
 let s = "café"
 
-print s.length
+print s.grapheme_length

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Docker ps each
-# mode: structured
-# expect: web-serverdb-maincache
-
-docker ps |> each (print _.names)

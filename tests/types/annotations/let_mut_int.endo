@@ -2,8 +2,11 @@
 #
 # description: Mutable binding with type annotation
 # expect: 42
+# mode: check
 
-let mut x: int = 0
+uses console
+
+let mut x: i64 = 0
 
 x <- 42
 print x

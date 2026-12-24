@@ -8,6 +8,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -16,13 +17,23 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/ProcessEnding.hpp>
 #include <platform/Streams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+
+#if !defined(_WIN32)
+    #include <sys/resource.h>
+
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
 
 #if defined(_WIN32)
     #include <memory>
@@ -81,6 +92,29 @@ TEST_CASE("MockProcessManager.sendSignal", "[platform][mock]")
     CHECK(pm.sentSignals().size() == 1);
     CHECK(pm.sentSignals()[0].first == 1000);
     CHECK(pm.sentSignals()[0].second == SIGTERM);
+}
+
+TEST_CASE("takeEnded.ends_who_was_just_being_created", "[platform][mock]")
+{
+    // On macOS a signal for a group misses such a process, and says of a group in which all have ended that
+    // it may not be signalled. Elsewhere one signal is enough.
+    auto group = testing::MockProcessManager {};
+    group.onSignal([&](auto, auto) -> std::expected<void, core::platform::PlatformError> {
+        if (group.sentSignals().size() <= 2)
+            return {};
+        return std::unexpected(core::platform::PlatformError::SignalFailed);
+    });
+
+#if defined(__APPLE__)
+    constexpr auto Expected = std::size_t { 3 };
+#else
+    constexpr auto Expected = std::size_t { 1 };
+#endif
+    CHECK(takeEnded(group, 1000, SignalReach::Group, GroupRest::Ends).has_value());
+    CHECK(group.sentSignals().size() == Expected);
+    CHECK(takeEnded(group, 1000, SignalReach::Group, GroupRest::GoesOn).has_value());
+    CHECK(takeEnded(group, 1000, SignalReach::Process, GroupRest::Ends).has_value());
+    CHECK(group.sentSignals().size() == Expected);
 }
 
 TEST_CASE("MockProcessProvider.basic", "[platform][mock]")
@@ -206,6 +240,51 @@ TEST_CASE("PosixProcessManager.spawn_restores_SIGPIPE", "[platform]")
     std::signal(SIGPIPE, previous);
     CHECK(result.signaled);
     CHECK(result.signal == SIGPIPE);
+}
+
+TEST_CASE("PosixProcessManager.child_gets_only_its_handles", "[platform]")
+{
+    // The last number that is allowed is one of them, and there are more than the system lists at once.
+    constexpr auto Limit = 1000;
+    auto before = rlimit {};
+    REQUIRE(getrlimit(RLIMIT_NOFILE, &before) == 0);
+    auto lower = before;
+    lower.rlim_cur = Limit;
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &lower) == 0);
+
+    auto const directory = core::testing::ScopedTempDir { "endo_handles" };
+    auto& manager = PosixProcessManager::instance();
+    auto const output = manager.openFile(directory / "output", O_WRONLY | O_CREAT);
+    REQUIRE(output.has_value());
+    auto handles = std::vector<int> {};
+    for ([[maybe_unused]] auto const each: std::views::iota(0, 600))
+        handles.push_back(dup(*output));
+    for (auto const number: { Limit - 2, Limit - 1 })
+        handles.push_back(fcntl(*output, F_DUPFD, number));
+    CHECK(handles.back() == Limit - 1);
+
+    // All that is open in the program, as far as the test knows of it.
+    auto script = std::string { "for fd in" };
+    for (auto const handle: handles)
+        script += std::format(" {}", handle);
+    script += "; do if [ -e /dev/fd/$fd ]; then echo $fd; fi; done";
+    auto const openWith = [&](std::vector<core::platform::NativeHandle> keepOpen) {
+        auto config = SpawnConfig {};
+        config.stdoutFd = *output;
+        config.keepOpenFds = std::move(keepOpen);
+        REQUIRE(ftruncate(*output, 0) == 0);
+        REQUIRE(lseek(*output, 0, SEEK_SET) == 0);
+        CHECK(runShell(script, config).exitCode == 0);
+        return contentOf(directory / "output");
+    };
+    CHECK(openWith({}).empty());
+    CHECK(openWith({ handles[0], handles[500], Limit - 2 })
+          == std::format("{}\n{}\n{}\n", handles[0], handles[500], Limit - 2));
+
+    for (auto const handle: handles)
+        manager.closeHandle(handle);
+    manager.closeHandle(*output);
+    CHECK(setrlimit(RLIMIT_NOFILE, &before) == 0);
 }
 
 TEST_CASE("PosixProcessManager.spawn_redirects_errors_to_the_old_output", "[platform]")

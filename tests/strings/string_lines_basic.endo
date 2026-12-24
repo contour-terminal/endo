@@ -2,5 +2,8 @@
 #
 # description: lines splits text by newlines
 # expect: 3
+# mode: check
+
+uses console
 
 print (lines "a\nb\nc" |> length)

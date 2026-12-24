@@ -2,5 +2,8 @@
 #
 # description: Octal literal
 # expect: 493
+# mode: check
+
+uses console
 
 print 0o755

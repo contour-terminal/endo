@@ -2,6 +2,11 @@
 #
 # description: Nested let-in expressions
 # expect: 3
+# mode: check
+
+# Left as written, since one `let … in` is nested in another on lines of their own.
+# endo format off
+uses console
 
 let r =
     let a = 1 in

@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: SCP completer: host completion with no args
-# session-separator: ---
-# source-file: data/completers/scp.endo
 # expect: server1
 # expect: server2
 # expect: gateway
 # expect:
+# source-file: data/completers/scp.endo
+# mock-env: HOME=.
+# mode: check
+# aux-file: .ssh/config
+Host server1
+Host server2
+Host gateway
+# main-file:
 
-let ssh_hosts _ = ["server1"; "server2"; "gateway"]
+uses console
 
-# ---
-let _ = scp_complete [] "" |> each println
+scp_complete [] "" |> each (println _.text)

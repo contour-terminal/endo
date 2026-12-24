@@ -1,312 +1,212 @@
+---
+title: Functions
+description: Definitions, parameters, functions as values, placeholders, recursion and calls behind a dot.
+---
+
 # Functions
 
-### 5.1 Named Functions (Curried)
+## Definitions
 
-Functions in endo are curried by default, meaning multi-parameter functions are actually chains of single-parameter functions.
+<!-- tests/docs/functions.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let area (width: f64) (height: f64): f64 = width * height
+
+println (area 2.0 3.5)
+# => 7.0
+
+let greeting () = "hello"
+
+println (greeting ())
+# => hello
+
+let hypotenuseSquared a b =
+    let square x = x * x
+    square a + square b
+
+println (hypotenuseSquared 3 4)
+# => 25
+```
+
+- The parameters stand behind the name, separated by spaces. So do the arguments of a call: `area 2.0 3.5`. An
+  argument that is itself a call needs parentheses: `println (area 2.0 3.5)`.
+- The last expression is the result. There is no `return`.
+- `let f () = …` defines a function without parameters, and `f ()` calls it. In a file, `f` alone is an error, or
+  the function itself where a value is expected.
+- Types can be left out where the body tells them, except for the [exported functions of a
+  module](modules-and-imports.md#modules). An operator whose operands stay open uses `i64`, so `hypotenuseSquared`
+  works on `i64`.
+- A parameter can be a pattern that always fits, as in `let sum (a, b) = a + b`, or `_` if it is not needed.
+- There are no default values for parameters.
+- A function can be defined inside of another one, and uses the names around it. A `let mut` around it is the
+  exception, see [Variables and bindings](variables-and-bindings.md#names-that-change).
+
+A function without an annotation that works for any type can be used with several, see [Type
+parameters](type-system.md#type-parameters).
+
+What a function does outside of itself, and what it demands and promises, stands between its signature and the `=`:
+`uses`, `requires`, `ensures`, `decreases`, in this order. `endo check` reads these clauses, but does not check yet
+whether they hold; see [What is checked](index.md#what-is-checked).
+
+## Functions as Values
+
+<!-- tests/docs/function_values.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
+let double (x: bigint) = x * 2
+let addFive = add 5
+
+println (addFive 1)
+# => 6
+
+println (3 |> addFive |> double)
+# => 16
+
+let both = addFive >> double
+
+println (both 3)
+# => 16
+
+println ([1; 2; 3] |> map (fun x -> x * x))
+# => [1; 4; 9]
+
+let isLong (limit: i64) = fun (word: str) -> byte_length word > limit
+
+println (["tree"; "cat"] |> filter (isLong 3))
+# => ["tree"]
+```
+
+- `fun x -> …` is a function without a name. `fun (x: i64) (y: i64) -> …` has two parameters with types.
+- A call with fewer arguments than parameters gives a function that takes the rest. One with too many is an error.
+- `x |> f` is `f x`, and `x |> f a` is `f a x`. So functions take the value that usually comes from a pipe last.
+- `f >> g` is the function that calls `f` first and then `g`. `f << g` calls `g` first.
+- This sample uses `bigint`, since nothing limits what the functions are called with. With `i64` it would do the
+  same, and `endo check` would count more places that need a proof.
+
+A block of code that is passed to a function is written with `fun () ->`:
 
 <!-- endo-no-check -->
 ```endo
-# Simple single-parameter function
-let double x = x * 2
-let greet name = println $"Hello, {name}"
+uses console, clock
 
-# Multi-parameter functions (curried)
-let add x y = x + y
-let multiply x y z = x * y * z
+let elapsed = time fun () ->
+    println "working"
 
-# Call with all arguments
-let sum = add 3 5             # 8
-let product = multiply 2 3 4  # 24
-
-# With type annotations
-let add (x: int) (y: int): int = x + y
-let format (template: str) (value: int): str = $"{template}: {value}"
-
-# Partial application (supply fewer arguments)
-let add5 = add 5              # add5: int -> int
-let result = add5 10          # 15
-
-let greetFormal = format "Dear"
-let msg = greetFormal 42      # "Dear: 42"
-
-# Partial application is powerful for pipelines
-let multiplyBy n = multiply n
-let times10 = multiplyBy 10
-
-[1; 2; 3] |> map (add 1)      # [2; 3; 4]
-[1; 2; 3] |> map times10      # [10; 20; 30]
+println (elapsed >= 0ms)
+# => true
 ```
 
-### 5.1.1 Unit Parameter
+The form `time { … }` of the old language does not exist any more.
 
-Functions that take no meaningful input use the unit parameter `()` to indicate they are called for their side effects.
+## Placeholders
 
+<!-- tests/docs/placeholders.endo -->
+<!-- endo-no-check -->
 ```endo
-# Side-effecting function with unit parameter
-let greet () = print "hello"
-greet ()
+uses console
+
+type Person = { name: str; age: i64 }
+
+let people = [{ name = "Alice"; age = 30 }; { name = "Bob"; age = 12 }]
+
+println (people |> filter (_.age >= 18) |> map _.name)
+# => ["Alice"]
+
+let square: f64 -> f64 = _ * _
+
+println (square 3.0)
+# => 9.0
 ```
 
+- In `_ + 1`, the `_` stands for the parameter, so it means `fun x -> x + 1`. `_.name` reads a field.
+- Every `_` of one such function is the same parameter: `_ * _` is a square, and not a function with two parameters.
+- The function reaches to the nearest parentheses or argument around the `_`. So `filter (_.age >= 18)` needs
+  parentheses, and `map _.name` does not.
+
+## Recursion
+
+<!-- tests/docs/recursion.endo -->
+<!-- endo-no-check -->
 ```endo
-# Unit parameter with return type annotation
-let answer (): int = 42
-print (answer ())
+uses console
+
+let rec sumTo (n: i64): i64 = if n <= 0 then 0 else n + sumTo (n - 1)
+
+println (sumTo 10)
+# => 55
+
+let rec isEven (n: i64): bool = if n == 0 then true else isOdd (n - 1)
+and isOdd (n: i64): bool = if n == 0 then false else isEven (n - 1)
+
+println (isEven 10)
+# => true
 ```
 
-```endo
-# Unit parameter with closures
-let x = 10
-let getX () = x
-print (getX ())
-```
+- A function that calls itself needs `let rec`. Without it, `endo check` proposes that.
+- Functions that call each other are joined with `and`.
+- `let rec` is only for functions, not for other values.
 
-```endo
-# Unit parameter in lambdas
-let f = fun () -> 42
-print (f ())
-```
-
-Unit parameters can be mixed with regular parameters — the `()` simply occupies one parameter position:
+A call that is not finished takes space on the stack. `sumTo` still has to add when the inner call returns, so it
+works for some thousand steps only: in a trial for 5,000, but no more for 10,000. Then the program stops with
+`out of stack`, and [no cleanup runs](error-handling.md#when-a-program-stops). If the call is the last thing that
+the function does, as in `isEven`, there is no such limit. A call inside of `try`, in a block with `let use`, or
+with a `?` behind it is not the last thing. For a sum, pass the total on as a parameter:
 
 <!-- endo-no-check -->
 ```endo
-let greetAndAdd () (x: int) = x + 1
-let result = greetAndAdd () 5     # 6
+uses console
+
+let rec sumTo (total: i64) (n: i64): i64 = if n <= 0 then total else sumTo (total + n) (n - 1)
+
+println (sumTo 0 100000)
+# => 5000050000
 ```
 
-### 5.2 Multi-line Functions
+It is planned that a recursive function must be shown to end, or say `uses diverge`. Today one that never ends is
+not reported.
+
+## Any Number of Arguments
+
+`...name` as the last parameter takes all further arguments as a list:
 
 <!-- endo-no-check -->
 ```endo
-# Indentation-based body
-let factorial n =
-    match n with
-    | 0 -> 1
-    | 1 -> 1
-    | n -> n * factorial (n - 1)
+uses console
 
-# Brace-based body
-let fibonacci n = {
-    let mut a = 0
-    let mut b = 1
-    for _ in 1..n do
-        let temp = a
-        a <- b
-        b <- temp + b
-    end
-    a
-}
+let joined (separator: str) ...words = join separator words
 
-# Mixed shell and functional
-let findLargeFiles dir minSize =
-    find $dir -size +$"{minSize}M"
-    |> lines
-    |> filter (fun f -> test -f $f)
-    |> map (fun f -> { path = f; size = stat -c%s $f })
+println (joined ", " "a" "b" "c")
+# => a, b, c
 
-# Multiple statements in function body
-let processAndLog input =
-    let processed = transform input
-    log $"Processed: {processed}"
-    let validated = validate processed
-    log $"Validated: {validated}"
-    validated
+println $"[{joined ", "}]"
+# => []
 ```
 
-### 5.3 Lambda Expressions
+- A call with only the arguments in front gives an empty list for the rest, and no function.
+- If `...name` is the only parameter, `f ()` calls the function with an empty list.
+- With fewer than the arguments in front, it gives a function, like any other call.
+- A list cannot be spread over the arguments of a function. `...list` exists only in a
+  [command](command-execution.md#arguments).
 
-Anonymous functions for inline use.
+## Behind a Dot
 
+<!-- tests/docs/dot_calls.endo -->
 <!-- endo-no-check -->
 ```endo
-# Basic lambda syntax: fun params -> body
-let double = fun x -> x * 2
-let add = fun x y -> x + y
+uses console
 
-# Lambdas in higher-order functions
-[1; 2; 3] |> map (fun x -> x * 2)              # [2; 4; 6]
-[1; 2; 3; 4] |> filter (fun x -> x % 2 == 0)   # [2; 4]
-[1; 2; 3] |> fold 0 (fun acc x -> acc + x)     # 6
+let double (x: i64): i64 = x * 2
 
-# Multi-line lambda with braces
-let process = fun x -> {
-    let temp = x * 2
-    let adjusted = temp + 1
-    adjusted
-}
+let width = 21
 
-# Type-annotated lambda
-let typedFn: (int -> int) = fun x -> x * 2
-let annotatedLambda = fun (x: int) (y: int) -> x + y
-
-# Lambdas capturing outer scope
-let multiplier = 10
-let scale = fun x -> x * multiplier    # Captures 'multiplier'
-
-# Nested lambdas (currying manually)
-let curriedAdd = fun x -> fun y -> x + y
-let add5 = curriedAdd 5
+println (width.double, " a ".trim, [1; 2; 3].length)
+# => (42, "a", 3)
 ```
 
-### 5.4 Placeholder Lambda Sugar (`_`)
-
-The `_` token in expression position (not pattern position) creates an implicit single-parameter lambda. This is purely a parser-level desugaring — no changes to IR or runtime.
-
-<!-- endo-no-check -->
-```endo
-# Field accessor
-_.pid                         # -> fun __x -> __x.pid
-
-# Predicate
-_.name == "endo"              # -> fun __x -> __x.name == "endo"
-
-# Comparison
-_.cpu > 50.0                  # -> fun __x -> __x.cpu > 50.0
-
-# Arithmetic
-_ + 1                         # -> fun __x -> __x + 1
-
-# In pipelines (most common use)
-ps |> filter (_.name == "endo") |> map _.pid
-ps |> sortBy _.cpu |> groupBy _.user
-
-# Multiple _ refers to the same parameter
-_ + _                         # -> fun __x -> __x + __x
-```
-
-**Rule:** Any expression containing `_` in expression position (outside of pattern context such as `match` arms or `let` destructuring) creates an implicit lambda. The `_` becomes the single parameter. This sugar works anywhere a function value is expected.
-
-### 5.5 Recursive Functions
-
-<!-- endo-no-check -->
-```endo
-# The 'rec' keyword enables recursion
-let rec gcd a b =
-    match b with
-    | 0 -> a
-    | _ -> gcd b (a % b)
-
-let rec sumList acc lst =
-    match lst with
-    | [] -> acc
-    | head :: tail -> sumList (acc + head) tail
-
-# Mutual recursion with 'and'
-let rec isEven n =
-    match n with
-    | 0 -> true
-    | n -> isOdd (n - 1)
-and isOdd n =
-    match n with
-    | 0 -> false
-    | n -> isEven (n - 1)
-
-# Tail-recursive with accumulator (efficient)
-let factorial n =
-    let rec loop acc n =
-        match n with
-        | 0 -> acc
-        | n -> loop (acc * n) (n - 1)
-    loop 1 n
-
-# Tree traversal
-type Tree<T> =
-    | Leaf of T
-    | Node of Tree<T> * Tree<T>
-
-let rec sumTree tree =
-    match tree with
-    | Leaf n -> n
-    | Node (left, right) -> sumTree left + sumTree right
-```
-
-> **Note:** Endo supports both tail-recursive and non-tail-recursive functions.
-> Non-tail calls like `n * factorial (n - 1)` work correctly — the compiler
-> uses type inference to determine parameter types and compiles recursive
-> functions with proper call stack support.
-
-### 5.6 Function Composition
-
-<!-- endo-no-check -->
-```endo
-# Forward composition operator >>
-let doubleAndAdd1 = double >> (add 1)
-let result = doubleAndAdd1 5           # (5*2)+1 = 11
-
-# Backward composition operator <<
-let add1AndDouble = (add 1) << double
-let result = add1AndDouble 5           # (5+1)*2 = 12
-
-# Building pipelines with composition
-let processNumbers =
-    filter isPositive
-    >> map double
-    >> fold 0 add
-
-let result = processNumbers [(-1); 2; (-3); 4; 5]    # 22
-
-# Point-free style
-let normalizeAndCount =
-    trim
-    >> toLower
-    >> words
-    >> length
-
-let wordCount = normalizeAndCount "  Hello World  "  # 2
-```
-
-### 5.7 Function-as-Method Dot Access
-
-When `obj.name` doesn't match a built-in field or property, the language looks for a user-defined function whose first parameter type matches and calls it with `obj` as the argument. Built-in fields always take priority.
-
-<!-- endo-no-check -->
-```endo
-type Point = { x: int; y: int }
-
-let magnitude (p: Point) = p.x + p.y
-
-let p = { x = 3; y = 4 }
-print (p.magnitude)                   # 7
-
-# Field names always take priority over function names
-print p.x                             # 3 (field access, not function call)
-```
-
-### 5.8 Computation Expressions
-
-A block expression `{ ... }` passed as a function argument is automatically
-wrapped as a thunk (zero-argument function). This enables patterns where
-functions control when and how often the block executes.
-
-#### The `time` Builtin
-
-`time` measures the wall-clock execution time of a block:
-
-<!-- endo-no-check -->
-```endo
-time { sleep (TimeSpan.fromSeconds 1) }
-# Auto-displays: 1s 0ms
-
-let elapsed = time {
-    let data = [1; 2; 3; 4; 5]
-    map (fun x -> x * 2) data
-}
-print elapsed.milliseconds
-```
-
-#### User-Defined Functions with Computation Expressions
-
-Any function accepting a `unit -> 'a` parameter can receive a block argument:
-
-<!-- endo-no-check -->
-```endo
-let measure (label: str) (f: unit -> unit) =
-    print $"{label}: "
-    let t = time { f () }
-    println (formatTimeSpan t)
-
-measure "sort" { sort [5; 3; 1; 4; 2] }
-```
-
----
-**See also:** [Variables & Bindings](variables-and-bindings.md) | [Operators & Pipelines](operators-and-pipelines.md) | [Pattern Matching](pattern-matching.md)
+`x.f` is `f x`, if the type of `x` is known and has no field of that name. It works for functions of the file and
+built-in ones whose first parameter fits. `map` and `filter` take the list last, so they are written with `|>`.

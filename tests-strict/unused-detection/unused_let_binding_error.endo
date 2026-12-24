@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: A value of a script that nothing uses is a warning
-# expect-warning: 'x' is never used
-# mode: check
-
-let x = 42

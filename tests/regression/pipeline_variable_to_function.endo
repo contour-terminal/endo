@@ -3,6 +3,9 @@
 # description: Variable binding piped into a function: x |> println
 # expect: world
 # expect: 
+# mode: check
+
+uses console
 
 let x = 'world'
 

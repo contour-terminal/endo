@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Filter files where mode is executable
-# mode: structured
-# expect: [docs; script.sh]
+# expect: ["docs"; "script.sh"]
+# mock-system: structured
+# mode: check
 
-print (ls |> filter (isExecutable _.mode) |> map (_.name))
+uses console, fs.read
+
+print ((ls ".")? |> filter (isExecutable _.mode) |> map (_.name))

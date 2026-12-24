@@ -2,5 +2,8 @@
 #
 # description: Cons single
 # expect: [1]
+# mode: check
+
+uses console
 
 print (1 :: [])

@@ -2,5 +2,8 @@
 #
 # description: List zip unequal right
 # expect: [(1, 4); (2, 5)]
+# mode: check
+
+uses console
 
 print (zip [1; 2; 3] [4; 5])

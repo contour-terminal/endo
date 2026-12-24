@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Reference a previously bound identifier
-# mode: ir-only
+# mode: check
+
+uses console
 
 let x = 42
 

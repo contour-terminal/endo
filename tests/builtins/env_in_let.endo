@@ -3,6 +3,9 @@
 # description: Bind env result to a variable, then match
 # mock-env: HOME=/home/user
 # expect: found
+# mode: check
+
+uses console, env
 
 let home = env "HOME"
 

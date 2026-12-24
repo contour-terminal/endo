@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Classic FizzBuzz using let-in bindings and guarded match arms
+# expect: 1
+# expect: 2
+# expect: Fizz
+# expect: 4
+# expect: Buzz
+# expect: Fizz
+# expect: 7
+# expect: Buzz
+# expect: FizzBuzz
+# expect: FizzBuzz
+# expect:
+# source-file: examples/fizzbuzz.endo
+# mode: check

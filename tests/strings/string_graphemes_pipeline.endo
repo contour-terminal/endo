@@ -2,6 +2,9 @@
 #
 # description: graphemes piped to length gives grapheme count
 # expect: 4
+# mode: check
+
+uses console
 
 let s = "café"
 

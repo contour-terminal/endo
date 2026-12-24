@@ -2,9 +2,12 @@
 #
 # description: HOF indirect dispatch — map with function parameter via IUCALL
 # expect: [2; 4; 6]
+# mode: check
 
-let double (x: int) = x * 2
+uses console
 
-let mymap (f: int -> int) (xs: list<int>) = map f xs
+let double (x: bigint) = x * 2
+
+let mymap (f: bigint -> bigint) (xs: list<bigint>) = map f xs
 
 print (mymap double [1; 2; 3])

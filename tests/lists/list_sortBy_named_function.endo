@@ -2,6 +2,9 @@
 #
 # description: List sortBy named function
 # expect: [3; 2; 1]
+# mode: check
+
+uses console
 
 let negate x = 0 - x
 

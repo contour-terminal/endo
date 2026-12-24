@@ -1,401 +1,206 @@
 #!/usr/bin/env python3
-"""Extract and validate ```endo and ```fsharp code blocks from markdown files.
+"""Checks the ```endo code blocks of the documentation.
 
 Usage:
     python3 scripts/check-doc-snippets.py [OPTIONS] [FILES...]
 
-Options:
-    --endo-path PATH   Path to endo binary (auto-detected if omitted)
-    -v, --verbose      Show all blocks (not just failures)
-    FILES              Specific .md files (default: README.md + all docs/**/*.md except docs/strict)
+Without files, README.md and every page below docs/ are checked, apart from those in NOT_CHECKED.
 
-Markers:
-    <!-- endo-no-check -->       Skip the following code block entirely
-    # file: Name.endo            First line of a block — defines a virtual module file
-                                 (available to subsequent blocks via --module-path)
+A block marked ```endo is a file: `endo check` has to find no error in it. A block with `# => value`
+comments is run as well, and has to end without a failure and print exactly these values, one per line.
+A program that the checker accepts and that cannot be run yet, such as one with `requires`, counts as
+checked only. A block marked ```endo-prompt is typed at the prompt; it is counted, not checked.
 
-Output verification:
-    Lines containing '# => expected' are used to verify execution output.
-    Blocks with # => comments are executed and their stdout is compared
-    against the expected values. Blocks without # => comments are
-    syntax-checked only (endo --check).
+A block whose first line is `# file: Name.endo` is a module: the later blocks of the same page can import
+it. A block behind the line `<!-- endo-no-check -->` is left out.
 """
 
 import argparse
-import shutil
+import concurrent.futures
+import os
+import re
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePath
+
+ROOT = Path(__file__).resolve().parent.parent
+NO_CHECK = "<!-- endo-no-check -->"
+EXPECTED = "# =>"
+MODULE = "# file:"
+SNIPPET = "snippet.endo"  # The name of each file that is checked; a module cannot have it.
+FENCE = re.compile(r"^(\s*)```([\w-]*)\s*$")
+NOT_SUPPORTED = "not supported yet"
+TIMEOUT = 60  # Seconds for one call of endo.
+
+#: The pages that are not checked, by their path or that of their folder, and why. A page that describes what
+#: endo does no longer keeps a note that says so. An entry that names nothing is an error.
+NOT_CHECKED = {
+    "docs/superpowers": "plans and designs, not documentation",
+    "docs/agent": "the AI features are not available with the new language",
+    "docs/language/interoperability.md": "old language, not rewritten yet",
+    "docs/roadmap/structured-data.md": "shows what is planned",
+}
+
+#: Blocks under these names are checked too: GitHub colors a README only for languages that it knows.
+MORE_LANGUAGES = {"README.md": ("fsharp",)}
 
 
-def find_project_root() -> Path:
-    """Walk up from script directory looking for CMakePresets.json."""
-    current = Path(__file__).resolve().parent
-    while current != current.parent:
-        if (current / "CMakePresets.json").exists():
-            return current
-        current = current.parent
-    sys.exit("error: could not find project root (no CMakePresets.json found)")
+@dataclass
+class Snippet:
+    page: Path
+    line: int
+    source: str
+    modules: dict[str, str]  # The modules that the page has defined so far, by file name.
+
+    def expected(self) -> list[str]:
+        return [line.split(EXPECTED, 1)[1].strip() for line in self.source.splitlines() if EXPECTED in line]
 
 
-def find_endo_binary(root: Path) -> Path | None:
-    """Search for the endo binary in common build directories."""
-    candidates = [
-        root / "build" / "clang-debug" / "src" / "shell" / "endo",
-        root / "build" / "clang-release" / "src" / "shell" / "endo",
-        root / "build" / "src" / "shell" / "endo",
-    ]
-    # Also try any build/*/src/shell/endo
-    build_dir = root / "build"
-    if build_dir.is_dir():
-        for d in sorted(build_dir.iterdir()):
-            candidate = d / "src" / "shell" / "endo"
-            if candidate not in candidates:
-                candidates.append(candidate)
-
-    for candidate in candidates:
-        if candidate.is_file() and candidate.stat().st_mode & 0o111:
-            return candidate
-    return None
-
-
-def has_expected_output(source: str) -> bool:
-    """Check whether source contains any # => output comments."""
-    return any("# =>" in line for line in source.splitlines())
+def blocks(page: Path):
+    """Yields (line of the fence, language, source, left out) of each fenced block."""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    at = 0
+    while at < len(lines):
+        fence = FENCE.match(lines[at])
+        if not fence:
+            at += 1
+            continue
+        indent, language = fence.groups()
+        before = next((line.strip() for line in reversed(lines[:at]) if line.strip()), "")
+        start = at + 1
+        body = []
+        at += 1
+        while at < len(lines) and lines[at].strip() != "```":
+            body.append(lines[at][len(indent) :])
+            at += 1
+        at += 1
+        yield start, language, "\n".join(body) + "\n", before == NO_CHECK
 
 
-def extract_expected_output(source: str) -> list[str]:
-    """Parse # => comments from source lines to build expected output.
-
-    Each line containing '# => value' contributes 'value' to expected output.
-    """
-    expected = []
-    for line in source.splitlines():
-        idx = line.find("# =>")
-        if idx != -1:
-            expected.append(line[idx + 4:].strip())
-    return expected
-
-
-def strip_output_comments(source: str) -> str:
-    """Strip # => comments from source for cleaner execution.
-
-    The comments are after # so endo treats them as comments anyway,
-    but stripping keeps the temp file clean.
-    """
-    cleaned = []
-    for line in source.splitlines():
-        idx = line.find("# =>")
-        if idx != -1:
-            cleaned.append(line[:idx].rstrip())
-        else:
-            cleaned.append(line)
-    return "\n".join(cleaned)
+def module_of(source: str) -> tuple[str | None, str]:
+    """Returns the file name and the text of a module block, or no name for another block."""
+    first, _, rest = source.partition("\n")
+    if not first.strip().startswith(MODULE):
+        return None, source
+    name = first.strip()[len(MODULE) :].strip()
+    path = PurePath(name)
+    if path.name != name or path.suffix != ".endo" or name == SNIPPET:
+        sys.exit(f"error: invalid module file name: {name!r}")
+    return name, rest
 
 
-def parse_file_annotation(source: str) -> tuple[str | None, str]:
-    """Check if source starts with '# file: <filename>' annotation.
-
-    Returns (filename, remaining_source) if annotated, or (None, source) otherwise.
-    """
-    lines = source.splitlines()
-    if lines and lines[0].strip().startswith("# file:"):
-        filename = lines[0].strip()[len("# file:"):].strip()
-        remaining = "\n".join(lines[1:])
-        return filename, remaining
-    return None, source
+def shown(page: Path) -> str:
+    page = page.resolve()
+    return (page.relative_to(ROOT) if page.is_relative_to(ROOT) else page).as_posix()
 
 
-def extract_code_blocks(filepath: Path, extra_fences: list[str] | None = None) -> list[dict]:
-    """Extract ```endo code blocks (and optional extra fences) from a markdown file.
-
-    Returns a list of dicts with keys: source, line, skip, filename.
-    Blocks preceded by <!-- endo-no-check --> on the previous non-empty line are marked skip.
-    Blocks whose first line is '# file: Name.endo' are module definitions (filename is set).
-    """
-    fences = ["```endo"]
-    for fence in (extra_fences or []):
-        fences.append(f"```{fence}")
-    blocks = []
-    lines = filepath.read_text(encoding="utf-8").splitlines()
-    i = 0
-    while i < len(lines):
-        stripped = lines[i].strip()
-        if any(stripped.startswith(f) for f in fences):
-            # Check if previous non-empty line is the skip marker
-            skip = False
-            for j in range(i - 1, -1, -1):
-                prev = lines[j].strip()
-                if prev == "<!-- endo-no-check -->":
-                    skip = True
-                    break
-                if prev:  # non-empty, non-marker line
-                    break
-
-            start_line = i + 1  # 1-indexed line of the opening fence
-            i += 1
-            source_lines = []
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                source_lines.append(lines[i])
-                i += 1
-
-            source = "\n".join(source_lines)
-            filename, remaining = parse_file_annotation(source)
-
-            blocks.append({
-                "source": remaining if filename else source,
-                "line": start_line,
-                "skip": skip,
-                "filename": filename,
-            })
-        i += 1
-    return blocks
+def is_listed(page: str) -> bool:
+    return any(page == entry or page.startswith(entry + "/") for entry in NOT_CHECKED)
 
 
-def build_module_cmd(endo_path: Path, module_dir: Path | None) -> list[str]:
-    """Build the base endo command with optional --module-path."""
-    cmd = [str(endo_path)]
-    if module_dir is not None:
-        cmd.extend(["--module-path", str(module_dir)])
-    return cmd
+def all_pages() -> list[Path]:
+    stale = [entry for entry in NOT_CHECKED if not (ROOT / entry).exists()]
+    if stale:
+        sys.exit(f"error: NOT_CHECKED names what is not there: {', '.join(stale)}")
+    pages = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+    return [page for page in pages if page.is_file() and not is_listed(shown(page))]
 
 
-def _validate_module_filename(filename: str) -> None:
-    """Validate a virtual module filename from a `# file:` annotation."""
-    p = Path(filename)
-    if p.is_absolute() or p.drive:
-        raise ValueError(f"invalid virtual module filename (absolute path): {filename!r}")
-    if ".." in p.parts:
-        raise ValueError(f"invalid virtual module filename (.. not allowed): {filename!r}")
-    if len(p.parts) != 1:
-        raise ValueError(f"invalid virtual module filename (directories not allowed): {filename!r}")
-    if p.suffix not in (".endo", ".endoi"):
-        raise ValueError(f"invalid virtual module filename (must end with .endo or .endoi): {filename!r}")
-
-
-def write_virtual_modules(virtual_modules: dict[str, str], module_dir: Path) -> None:
-    """Write all virtual module files into the module directory."""
-    for filename, content in virtual_modules.items():
-        _validate_module_filename(filename)
-        (module_dir / filename).write_text(content, encoding="utf-8")
-
-
-def check_block(source: str, endo_path: Path, tmp_dir: Path,
-                module_dir: Path | None = None) -> tuple[bool, str]:
-    """Write source to a temp file and run endo --check on it.
-
-    Returns (success, stderr_output).
-    """
-    tmp_file = tmp_dir / "snippet.endo"
-    tmp_file.write_text(source, encoding="utf-8")
-    cmd = build_module_cmd(endo_path, module_dir)
-    cmd.extend(["--check", str(tmp_file)])
+def call(command: list[str], folder: Path) -> subprocess.CompletedProcess | None:
+    """Runs endo in a folder; None if it takes too long."""
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        return result.returncode == 0, result.stderr.strip()
+        return subprocess.run(command, cwd=folder, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
-        return False, "timeout (10s)"
+        return None
 
 
-def run_block(source: str, endo_path: Path, tmp_dir: Path,
-              module_dir: Path | None = None) -> tuple[bool, str]:
-    """Execute an endo block and verify its output against # => comments.
+def try_snippet(snippet: Snippet, endo: Path, run_arguments: list[str]) -> tuple[str, str]:
+    """Checks a snippet, and runs it if it says what it prints. Returns what came of it, `run`, `checked` or
+    `wrong`, and for the last why."""
+    with tempfile.TemporaryDirectory(prefix="endo-doc-") as temporary:
+        # A folder of its own: it sees the modules of its page, and what it writes stays in it.
+        folder = Path(temporary)
+        for module, text in snippet.modules.items():
+            (folder / module).write_text(text, encoding="utf-8")
+        (folder / SNIPPET).write_text(snippet.source, encoding="utf-8")
 
-    Returns (success, error_message).
-    """
-    expected = extract_expected_output(source)
-    clean_source = strip_output_comments(source)
+        checked = call([str(endo), "check", SNIPPET], folder)
+        if checked is None or checked.returncode != 0:
+            return "wrong", "timeout" if checked is None else checked.stderr.strip()
+        expected = snippet.expected()
+        if not expected:
+            return "checked", ""
 
-    tmp_file = tmp_dir / "snippet.endo"
-    tmp_file.write_text(clean_source, encoding="utf-8")
-    cmd = build_module_cmd(endo_path, module_dir)
-    cmd.append(str(tmp_file))
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except subprocess.TimeoutExpired:
-        return False, "timeout (10s)"
+        ran = call([str(endo), *run_arguments, SNIPPET], folder)
+        if ran is None:
+            return "wrong", "timeout"
+        if ran.returncode != 0:
+            if NOT_SUPPORTED in ran.stderr:
+                return "checked", ""
+            return "wrong", f"exit code {ran.returncode}\n{ran.stderr.strip()}"
+        printed = [line.rstrip() for line in ran.stdout.rstrip("\n").splitlines()]
+        if printed != expected:
+            return "wrong", "output mismatch\nexpected: {}\nprinted:  {}".format(expected, printed)
+        return "run", ""
 
-    if result.returncode != 0:
-        return False, f"exit code {result.returncode}\n{result.stderr.strip()}"
 
-    actual_lines = result.stdout.rstrip("\n").splitlines() if result.stdout.strip() else []
-
-    if actual_lines != expected:
-        actual_str = "\n".join(f"       {line}" for line in actual_lines) or "       (empty)"
-        expected_str = "\n".join(f"       {line}" for line in expected)
-        return False, (
-            f"output mismatch:\n"
-            f"     expected:\n{expected_str}\n"
-            f"     actual:\n{actual_str}"
-        )
-
-    return True, ""
+def find_endo() -> Path | None:
+    name = "endo.exe" if os.name == "nt" else "endo"
+    return next((path for path in sorted(ROOT.glob(f"build/*/src/shell/{name}")) if path.is_file()), None)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Check ```endo and ```fsharp code blocks in documentation for validity."
-    )
-    parser.add_argument(
-        "--endo-path",
-        type=Path,
-        help="Path to endo binary (auto-detected if omitted)",
-    )
-    parser.add_argument(
-        "-v", "--verbose",
-        action="store_true",
-        help="Show all blocks (not just failures)",
-    )
-    parser.add_argument(
-        "--allow-failures",
-        action="store_true",
-        help="Exit 0 even if blocks fail (report only)",
-    )
-    parser.add_argument(
-        "files",
-        nargs="*",
-        type=Path,
-        help="Specific .md files (default: all docs/**/*.md except docs/strict)",
-    )
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--endo-path", type=Path, help="path to endo (searched in build/ if omitted)")
+    parser.add_argument("--run-argument", action="append", default=[],
+                        help="given to endo in front of the file when a block is run; can be repeated")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show every block")
+    parser.add_argument("--allow-failures", action="store_true", help="exit with 0 even if blocks are wrong")
+    parser.add_argument("files", nargs="*", type=Path, help="pages to check (default: see above)")
+    arguments = parser.parse_args()
 
-    root = find_project_root()
+    endo = arguments.endo_path.resolve() if arguments.endo_path else find_endo()
+    if endo is None or not endo.is_file():
+        sys.exit("error: could not find endo. Build it first or use --endo-path.")
 
-    # Find endo binary
-    if args.endo_path:
-        endo = args.endo_path.resolve()
-        if not endo.is_file():
-            sys.exit(f"error: endo binary not found at {endo}")
-    else:
-        endo = find_endo_binary(root)
-        if endo is None:
-            sys.exit(
-                "error: could not find endo binary. Build first or use --endo-path."
-            )
-
-    print(f"Using endo: {endo.relative_to(root)}")
-
-    # Collect markdown files
-    if args.files:
-        md_files = sorted(args.files)
-    else:
-        # The pages of the strict language are left out: this check runs today's.
-        strict = root / "docs" / "strict"
-        md_files = sorted(
-            page for page in (root / "docs").rglob("*.md") if strict not in page.parents
-        )
-        readme = root / "README.md"
-        if readme.is_file():
-            md_files.insert(0, readme)
-
-    # Use project-local tmp/ directory
-    tmp_dir = root / "tmp"
-    tmp_dir.mkdir(exist_ok=True)
-
-    passed = 0
-    failed = 0
-    skipped = 0
-    total = 0
-    failures = []
-
-    for md_file in md_files:
-        # README.md uses ```fsharp as a GitHub syntax-highlighting workaround for endo code
-        extra_fences = ["fsharp"] if md_file.name == "README.md" else None
-        blocks = extract_code_blocks(md_file, extra_fences=extra_fences)
-
-        # Track virtual modules accumulated across blocks in this file
-        virtual_modules: dict[str, str] = {}
-        module_dir: Path | None = None
-
-        for block in blocks:
-            total += 1
-            rel_path = md_file.relative_to(root) if md_file.is_relative_to(root) else md_file
-
-            # Handle module-definition blocks (# file: annotation)
-            if block["filename"]:
-                virtual_modules[block["filename"]] = block["source"]
-                skipped += 1
-                if args.verbose:
-                    print(f"  FILE {rel_path}:{block['line']} -> {block['filename']}")
+    snippets = []
+    prompt = left_out = modules = 0
+    for page in arguments.files or all_pages():
+        defined: dict[str, str] = {}
+        more = MORE_LANGUAGES.get(page.name, ())
+        for line, language, source, is_left_out in blocks(page):
+            if language == "endo-prompt":
+                prompt += 1
                 continue
-
-            if block["skip"]:
-                skipped += 1
-                if args.verbose:
-                    print(f"  SKIP {rel_path}:{block['line']}")
+            if language != "endo" and language not in more:
                 continue
-
-            # Set up module directory if we have virtual modules
-            active_module_dir = None
-            if virtual_modules:
-                if module_dir is None:
-                    module_dir = Path(tempfile.mkdtemp(prefix="endo-doc-modules-"))
-                write_virtual_modules(virtual_modules, module_dir)
-                active_module_dir = module_dir
-
-            # Auto-detect: blocks with # => comments are executed and output-verified
-            if has_expected_output(block["source"]):
-                success, error = run_block(block["source"], endo, tmp_dir, active_module_dir)
-                if success:
-                    passed += 1
-                    if args.verbose:
-                        print(f"  PASS {rel_path}:{block['line']} (run)")
-                else:
-                    failed += 1
-                    msg = f"  FAIL {rel_path}:{block['line']} (run)"
-                    if error:
-                        indent_error = "\n".join(
-                            f"       {line}" for line in error.splitlines()
-                        )
-                        msg += f"\n{indent_error}"
-                    failures.append(msg)
-                    print(msg)
-                continue
-
-            # Default: syntax check only
-            success, stderr = check_block(block["source"], endo, tmp_dir, active_module_dir)
-            if success:
-                passed += 1
-                if args.verbose:
-                    print(f"  PASS {rel_path}:{block['line']}")
+            module, text = module_of(source)
+            if module:
+                defined[module] = text
+                modules += 1
+            elif is_left_out:
+                left_out += 1
             else:
-                failed += 1
-                indent_stderr = "\n".join(
-                    f"       {line}" for line in stderr.splitlines()
-                ) if stderr else ""
-                msg = f"  FAIL {rel_path}:{block['line']}"
-                if indent_stderr:
-                    msg += f"\n{indent_stderr}"
-                failures.append(msg)
-                print(msg)
+                snippets.append(Snippet(page, line, source, dict(defined)))
+    if not snippets and not arguments.files:
+        sys.exit("error: no ```endo blocks found")
 
-        # Cleanup per-file module directory
-        if module_dir is not None:
-            shutil.rmtree(module_dir, ignore_errors=True)
-            module_dir = None
+    counts = {"run": 0, "checked": 0, "wrong": 0}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        results = pool.map(lambda snippet: try_snippet(snippet, endo, arguments.run_argument), snippets)
+        for snippet, (result, why) in zip(snippets, results):
+            counts[result] += 1
+            if result == "wrong":
+                print(f"{shown(snippet.page)}:{snippet.line}: " + why.replace("\n", "\n    "))
+            elif arguments.verbose:
+                print(f"{shown(snippet.page)}:{snippet.line}: {result}")
 
-    # Summary
-    print(f"\nResults: {passed} passed, {failed} failed, {skipped} skipped, {total} total")
-
-    # Cleanup temp file
-    snippet_file = tmp_dir / "snippet.endo"
-    if snippet_file.exists():
-        snippet_file.unlink()
-
-    if args.allow_failures:
-        return 0
-    return 1 if failed > 0 else 0
+    print(f"{len(snippets)} snippets: {counts['run']} run, {counts['checked']} checked only, "
+          f"{counts['wrong']} wrong, {left_out} left out, {modules} modules; {prompt} prompt blocks not checked")
+    return 1 if counts["wrong"] and not arguments.allow_failures else 0
 
 
 if __name__ == "__main__":

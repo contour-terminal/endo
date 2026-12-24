@@ -2,6 +2,9 @@
 #
 # description: List last pipeline
 # expect: 3
+# mode: check
+
+uses console
 
 let r =
     match [1; 2; 3] |> last with

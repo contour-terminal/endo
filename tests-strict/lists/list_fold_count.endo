@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List fold count
-# expect: 3
-# mode: check
-
-uses console
-
-print (fold 0 (fun (acc: bigint) x -> acc + 1) [10; 20; 30])

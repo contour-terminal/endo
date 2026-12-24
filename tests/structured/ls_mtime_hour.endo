@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Map to extract mtime hour values
-# mode: structured
 # expect: [22; 22; 22]
+# mock-system: structured
+# mode: check
 
-let hours = ls |> map (_.mtime.hour)
+uses console, fs.read
+
+let hours = (ls ".")? |> map (_.mtime.hour)
 
 print hours

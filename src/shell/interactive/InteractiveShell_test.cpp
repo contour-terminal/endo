@@ -158,6 +158,7 @@ class PreparedSession final: public ShellSession
     std::map<std::string, LineResult, std::less<>> results; ///< By the lines; others succeed.
     std::vector<std::vector<std::string>> news;             ///< For each question.
     std::string lineThatLosesTheTerminal;                   ///< While it runs, the terminal goes away.
+    int refusals = 0;                                       ///< How often the user cannot leave with Ctrl-D.
     bool isLostWhileLooking = false;                        ///< It goes away in a function of the prompt.
     std::optional<TerminalState> ended;                     ///< What end() was told.
 
@@ -183,6 +184,18 @@ class PreparedSession final: public ShellSession
     }
 
     void expectLine() override { _events->emplace_back("expect"); }
+
+    void interruptLine() override
+    {
+        _events->emplace_back("interrupt");
+        _lastExitCode = 130;
+    }
+
+    [[nodiscard]] Leaving askToLeave() override
+    {
+        _events->emplace_back("ask");
+        return refusals-- > 0 ? Leaving::Refused : Leaving::Allowed;
+    }
 
     [[nodiscard]] LineResult run(std::string const& line) override
     {
@@ -263,7 +276,7 @@ TEST_CASE("InteractiveShell.order")
                                      "look",        "Ctrl-C off",  "title /home",
                                      "prompt",      "Ctrl-C on",   "look",
                                      "Ctrl-C off",  "title /home", "prompt",
-                                     "give",        "end" });
+                                     "give",        "ask",         "end" });
     CHECK(fixture.session.ended == TerminalState::Present);
 
     // The prompt shows how the line before it ended, also after one that was given up.
@@ -276,6 +289,22 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
+}
+
+TEST_CASE("InteractiveShell.interrupted_line")
+{
+    auto fixture = Fixture {};
+    fixture.input.inputs = { EnteredLine { "ls" }, InterruptedLine {}, EnteredLine { "pwd" } };
+    CHECK(fixture.shell.run().exitCode == 0);
+    // It does not run, and nobody remembers it.
+    CHECK(std::ranges::count(fixture.events, "interrupt") == 1);
+    CHECK(std::ranges::count(fixture.events, "started") == 2);
+    auto const& looks = fixture.input.looks;
+    REQUIRE(looks.size() == 4);
+    CHECK(looks[1].lastDuration == 1500ms);
+    CHECK(looks[2].lastExitCode == 130);
+    CHECK(looks[2].lastDuration == 0ms);
+    CHECK(looks[3].lastExitCode == 0);
 }
 
 TEST_CASE("InteractiveShell.refused_line")
@@ -309,6 +338,32 @@ TEST_CASE("InteractiveShell.exit")
     CHECK(fixture.input.looks.size() == 1);
     CHECK(fixture.session.ended == TerminalState::Present);
     CHECK(fixture.session.newScheme == core::tui::ColorScheme::Light);
+}
+
+TEST_CASE("InteractiveShell.refused_to_leave")
+{
+    auto fixture = Fixture {};
+    fixture.session.refusals = 1;
+    CHECK(fixture.shell.run() == ShellEnd { .exitCode = 0, .terminal = TerminalState::Present });
+    CHECK(fixture.events
+          == Events { "start",
+                      "take",
+                      "Ctrl-C on",
+                      "look",
+                      "Ctrl-C off",
+                      "title /home",
+                      "prompt",
+                      "give",
+                      "ask",
+                      "take",
+                      "Ctrl-C on",
+                      "look",
+                      "Ctrl-C off",
+                      "title /home",
+                      "prompt",
+                      "give",
+                      "ask",
+                      "end" });
 }
 
 TEST_CASE("InteractiveShell.exit_at_the_start")

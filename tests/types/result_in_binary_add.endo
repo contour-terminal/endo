@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Using Result directly in + should produce a type error
-# expect-error: must be unwrapped first
+# expect-error: '+' needs numbers, got result<i64, str>
+# mode: check
 
-let r = (Ok 42) + 1
+let answer: result<i64, str> = Ok 42
+let r = answer + 1

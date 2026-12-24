@@ -2,6 +2,9 @@
 #
 # description: DateTime.fromEpoch epoch field roundtrip
 # expect: 1700000000
+# mode: check
+
+uses console
 
 let d = DateTime.fromEpoch 1700000000
 

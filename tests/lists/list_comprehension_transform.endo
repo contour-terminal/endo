@@ -2,5 +2,10 @@
 #
 # description: List comprehension transform
 # expect: [2; 4; 6]
+# mode: check
 
-print [for x in [1; 2; 3] -> x * 2]
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print [for x in numbers -> x * 2]

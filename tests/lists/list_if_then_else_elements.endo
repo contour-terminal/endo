@@ -2,6 +2,11 @@
 #
 # description: if-then-else creates blocks; same pattern as env
 # expect: [1; 4]
+# mode: check
+
+# Left as written, since an `else` begins a line inside a list.
+# endo format off
+uses console
 
 let r = [if true then 1
 else 2; if false then 3

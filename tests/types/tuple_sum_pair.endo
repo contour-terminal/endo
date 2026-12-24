@@ -2,8 +2,11 @@
 #
 # description: Tuple sum pair
 # expect: 7
+# mode: check
 
-let sum_pair t =
+uses console
+
+let sum_pair (t: (bigint, bigint)) =
     match t with
     | (a, b) -> a + b
 

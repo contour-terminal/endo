@@ -7,7 +7,9 @@
 #   which captures `banner`, but `dispatch` never references `banner` itself.
 # expect: [banner] a
 # expect: [banner] b
-# mode: shell
+# mode: check
+
+uses console
 
 let banner = "[banner]"
 

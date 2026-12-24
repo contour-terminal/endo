@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: try-with with Some value - should extract inner value
+# mode: check
 
 let getOpt x = Some x
 

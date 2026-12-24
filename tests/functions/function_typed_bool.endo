@@ -2,6 +2,9 @@
 #
 # description: Boolean parameter with type annotation
 # expect: yes
+# mode: check
+
+uses console
 
 let show (b: bool) =
     if b then "yes"

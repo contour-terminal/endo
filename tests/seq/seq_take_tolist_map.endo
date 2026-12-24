@@ -3,6 +3,9 @@
 # description: Take from seq then toList then map
 # expect: [2; 4; 6]
 # expect:
+# mode: check
+
+uses console, diverge
 
 let s = seq {
     yield 1
@@ -12,4 +15,4 @@ let s = seq {
     yield 5
 }
 
-s |> take 3 |> toList |> map (_ * 2) |> println
+s |> Seq.take 3 |> map (_ * 2) |> println

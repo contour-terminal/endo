@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Result dot isOk
+# description: Properties of a result
 # expect: true
+# expect: false
+# expect:
+# mode: check
 
-let x = Ok 42
+uses console
 
-print x.isOk
+let x: result<i64, str> = Ok 42
+
+println x.isOk
+println x.isError

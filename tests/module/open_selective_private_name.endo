@@ -1,8 +1,9 @@
 # description: Selective open of private name reports error
-# expect-error:
-module Math =
-    let private helper (x: int): int = x + 1
-    let square (x: int): int = x * x
+# expect-error: 'helper' is private
+# mode: check
 
+module Math =
+    let private helper (x: bigint): bigint = x + 1
+    let square (x: bigint): bigint = x * x
 
 open Math with (helper)

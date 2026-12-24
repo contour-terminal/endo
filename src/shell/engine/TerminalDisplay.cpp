@@ -2,7 +2,12 @@
 #include <shell/engine/TerminalDisplay.hpp>
 #include <shell/output/MarkdownOutput.hpp>
 
+#include <core/platform/Types.hpp>
+
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <ctime>
 #include <exception>
 #include <format>
 #include <tuple>
@@ -47,7 +52,7 @@ namespace
         // There is no line 0: it is about the file as a whole.
         if (range.line == 0)
             return frontend::printable(diagnostic.file);
-        // A typed line has no file. Today's shell calls it by this name.
+        // A typed line has no file.
         auto const file = diagnostic.file.empty() ? "stdin" : frontend::printable(diagnostic.file);
         return std::format("{}:{}:{}", file, range.line, range.column);
     }
@@ -55,9 +60,26 @@ namespace
 
 TerminalDisplay::TerminalDisplay(TTY const& tty,
                                  core::tui::SyntaxHighlighterRegistry const& highlighters,
-                                 std::function<ListingSettings()> settings):
-    _tty { &tty }, _highlighters { &highlighters }, _settings { std::move(settings) }
+                                 std::function<ListingSettings()> settings,
+                                 platform::SystemInformation const& system):
+    _tty { &tty }, _highlighters { &highlighters }, _settings { std::move(settings) }, _system { &system }
 {
+}
+
+int64_t TerminalDisplay::zoneOffset(int64_t epoch) noexcept
+{
+    // Beyond these years a calendar of the system gives nothing, and no file has such a time.
+    constexpr auto Farthest = int64_t { 1 } << 40U;
+    if (!core::platform::isTerminal(_tty->outputFd()) || epoch < -Farthest || epoch > Farthest)
+        return 0;
+    auto const time = _system->localTime(static_cast<std::time_t>(epoch));
+    auto const day = std::chrono::sys_days { std::chrono::year { time.tm_year + 1900 }
+                                             / std::chrono::month { static_cast<unsigned>(time.tm_mon + 1) }
+                                             / std::chrono::day { static_cast<unsigned>(time.tm_mday) } };
+    auto const local = std::chrono::sys_seconds { day } + std::chrono::hours { time.tm_hour }
+                       + std::chrono::minutes { time.tm_min } + std::chrono::seconds { time.tm_sec };
+    // A system that cannot tell gives a calendar of all zeros.
+    return time.tm_mday == 0 ? 0 : local.time_since_epoch().count() - epoch;
 }
 
 platform::WriteResult TerminalDisplay::table(runtime::Table const& table) noexcept

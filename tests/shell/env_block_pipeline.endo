@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: An environment block applies to every external stage of a pipeline; builtin stages are accepted
-# mode: shell
 # expect: 1
 # expect: 1
+# mode: check
 
-let v = & { A = "1" } "$ENDO_TEST_PRINTENV" A | "$ENDO_TEST_PRINTENV" A
+uses console, env, process
+
+let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
+
+let v = (& { A = "1" } $"{printenv}" A | $"{printenv}" A)?
 
 println v
 
-let w = & { A = "1" } "$ENDO_TEST_PRINTENV" A | head -n 1
+let w = (& { A = "1" } $"{printenv}" A | head -n 1)?
 
 println w

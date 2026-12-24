@@ -2,11 +2,14 @@
 #
 # description: Closure captures multiple variables
 # expect: 20
+# mode: check
 
-let a = 3
+uses console
 
-let b = 7
+let a: bigint = 3
 
-let f (x: int) = a + b + x
+let b: bigint = 7
+
+let f (x: bigint) = a + b + x
 
 print (f 10)

@@ -2,9 +2,12 @@
 #
 # description: Closure captures a string from enclosing scope (type annotation is `str` not `string`)
 # expect: hello world
+# mode: check
+
+uses console
 
 let prefix = "hello "
 
-let greet (name: string) = prefix + name
+let greet (name: str) = prefix + name
 
 print (greet "world")

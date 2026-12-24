@@ -3,6 +3,9 @@
 # description: Ref cell value used in arithmetic
 # expect: 84
 # expect:
+# mode: check
+
+uses console
 
 let r = ref 42
 

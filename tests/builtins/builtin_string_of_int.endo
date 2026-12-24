@@ -2,5 +2,8 @@
 #
 # description: Builtin string of int
 # expect: 42
+# mode: check
 
-print (string_of_int 42)
+uses console
+
+print (toText 42)

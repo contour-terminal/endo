@@ -28,13 +28,11 @@
 #include "modules/ClockModule.hpp"
 #include "modules/DurationModule.hpp"
 #include "modules/ExitStatusModule.hpp"
-#include "modules/FSharpModeModule.hpp"
 #include "modules/GitModule.hpp"
 #include "modules/HostnameModule.hpp"
 #include "modules/IndicatorModule.hpp"
 #include "modules/PathModule.hpp"
 #include "modules/ShellLevelModule.hpp"
-#include "modules/StructuredOutputModule.hpp"
 #include "modules/ToolchainModule.hpp"
 #include <platform/ProjectFileTree.hpp>
 
@@ -127,11 +125,21 @@ void PromptComponent::initializeModules()
     add(std::make_unique<HostnameModule>());
     add(std::make_unique<ClockModule>());
     add(std::make_unique<BatteryModule>());
-    add(std::make_unique<FSharpModeModule>());
     add(std::make_unique<ShellLevelModule>());
-    add(std::make_unique<StructuredOutputModule>());
     add(std::make_unique<ToolchainModule>());
     add(std::make_unique<IndicatorModule>(_config.indicator));
+}
+
+int PromptComponent::widthOf(std::vector<PromptSegments> const& modules)
+{
+    auto width = 0;
+    for (auto const& module: modules)
+    {
+        for (auto const& segment: module)
+            width += displayWidth(segment.text);
+        ++width; // space between modules
+    }
+    return std::max(0, width - 1); // without the last space
 }
 
 void PromptComponent::updateModuleCache(std::vector<std::string> const& moduleNames,
@@ -180,7 +188,7 @@ std::vector<PromptSegments> PromptComponent::buildModuleVector(
             return &rc.clock;
         if (name == "shell_level" || name == "battery")
             return &rc.badge;
-        // git, fsharp_mode, structured_output, toolchain: no single color mapping
+        // git, toolchain: no single color mapping
         return nullptr;
     };
 
@@ -238,6 +246,7 @@ std::vector<PromptSegments> PromptComponent::buildModuleVector(
 
 void PromptComponent::setPromptConfig(PromptConfig config)
 {
+    _isStale = true;
     // Dropping the entire cache is the simplest correct response to a config update:
     // if the user changed any dynamic-resolver assignment (e.g. `shell_prompt_indicator <- newFn`
     // or reassigned a color function), cached outputs from the previous function are stale.
@@ -264,6 +273,7 @@ void PromptComponent::setPromptConfig(PromptConfig config)
 
 void PromptComponent::setPromptContext(PromptContext context)
 {
+    _isStale = true;
     // Invalidate sixel fade cache if cell pixel dimensions changed
     if (context.cellPixelWidth != _context.cellPixelWidth
         || context.cellPixelHeight != _context.cellPixelHeight)
@@ -318,6 +328,7 @@ void PromptComponent::setTerminalFocused(bool focused) noexcept
 
 void PromptComponent::render(core::tui::Canvas& canvas)
 {
+    _isStale = false;
     // Resolve dynamic prompt fields before module evaluation. Each configured
     // `*Fn` names a user F# function; the installed resolver runs it and returns
     // the string to use for this render. nullopt falls back to the static field.
@@ -501,14 +512,7 @@ void PromptComponent::render(core::tui::Canvas& canvas)
         auto const timerExpired =
             _nextModuleRefresh && std::chrono::steady_clock::now() >= *_nextModuleRefresh;
         if (_pendingChanges != ModuleSensitivity::None || timerExpired)
-        {
-            updateModuleCache(_config.infoLineModules, _pendingChanges, timerExpired);
-            updateModuleCache(_config.rightPromptModules, _pendingChanges, timerExpired);
-            _cachedInfoModules = buildModuleVector(_config.infoLineModules);
-            _cachedRightModules = buildModuleVector(_config.rightPromptModules);
-            _pendingChanges = ModuleSensitivity::None;
-            _nextModuleRefresh = computeModuleRefreshDeadline();
-        }
+            refreshModules(timerExpired);
         auto const& infoModules = _cachedInfoModules;
         auto const& rightModules = _cachedRightModules;
 
@@ -626,22 +630,14 @@ void PromptComponent::render(core::tui::Canvas& canvas)
             col += renderSegments(infoLineRow, col, infoModules[i]);
         }
 
-        // Right-aligned modules on info line
+        // Right-aligned modules on info line, with at least 2 columns between them and those on the left.
+        _rightRoom = canvasWidth - HorizontalMargin - (col + 2);
         if (!rightModules.empty())
         {
-            auto rightWidth = 0;
-            for (auto const& mod: rightModules)
+            auto const rightWidth = widthOf(rightModules);
+            if (rightWidth < _rightRoom)
             {
-                for (auto const& seg: mod)
-                    rightWidth += displayWidth(seg.text);
-                rightWidth += 1; // space between modules
-            }
-            if (rightWidth > 0)
-                --rightWidth; // Remove trailing space
-
-            auto rightCol = canvasWidth - HorizontalMargin - rightWidth;
-            if (rightCol > col + 2) // Ensure at least 2 chars gap
-            {
+                auto rightCol = canvasWidth - HorizontalMargin - rightWidth;
                 rightPromptColumn = rightCol;
                 for (std::size_t i = 0; i < rightModules.size(); ++i)
                 {
@@ -1080,11 +1076,34 @@ core::tui::InputFieldAction PromptComponent::handleMouseEvent(core::tui::MouseEv
     return _inputField.handleMouse(mouse.type, clampedLine, graphemeIndex, mouse.modifiers);
 }
 
+bool PromptComponent::givesUp(core::tui::InputEvent const& event) const
+{
+    auto const* const key = std::get_if<core::tui::KeyEvent>(&event);
+    if (key == nullptr || key->codepoint != 'c'
+        || core::tui::withoutLockKeys(key->modifiers) != core::tui::Modifier::Ctrl)
+        return false;
+    // The field copies the selection with it. Without one it is free, unless the user has bound it.
+    return !_inputField.hasSelection()
+           && _inputField.keyBindings().lookup(*key) == core::tui::EditAction::Copy;
+}
+
 PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent const& event)
 {
     // Mouse events are handled by onEvent/handleMouseEvent, not here.
     if (std::holds_alternative<core::tui::MouseEvent>(event))
         return Action::None;
+
+    // Ctrl+C first closes what is open, as Escape does, and then gives up the line.
+    if (givesUp(event))
+    {
+        if (_commandPalette.visible() || _fuzzyFileFinder.visible() || _completionPopup.visible())
+            return processInput(core::tui::KeyEvent { .key = core::tui::KeyCode::Escape,
+                                                      .modifiers = core::tui::Modifier::None });
+        _inputField.clearGhostText();
+        resetHistoryCycling();
+        _exitHintVisible = false;
+        return Action::Abort;
+    }
 
     // Handle command palette events first (takes priority over everything)
     if (_commandPalette.visible())
@@ -1285,13 +1304,6 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
                 return Action::Changed;
             }
         }
-
-#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-        // '#' on empty input enters agent mode
-        if (key->codepoint == '#' && core::tui::withoutLockKeys(key->modifiers) == core::tui::Modifier::None
-            && _inputField.text().empty())
-            return Action::AgentMode;
-#endif
     }
 
     // Process through InputField
@@ -1350,11 +1362,6 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             _inputField.setGhostText("Press Ctrl+D again to exit, or Ctrl+L to clear");
             return Action::Changed;
         }
-        case core::tui::InputFieldAction::AgentMode:
-            _inputField.clearGhostText();
-            dismissPopup();
-            resetHistoryCycling();
-            return Action::AgentMode;
         case core::tui::InputFieldAction::CommandPalette:
             _inputField.clearGhostText();
             dismissPopup();
@@ -1368,6 +1375,7 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             resetHistoryCycling();
             triggerFuzzyFileFinder();
             return Action::Changed;
+        case core::tui::InputFieldAction::AgentMode:
         case core::tui::InputFieldAction::CycleAgentMode:
         case core::tui::InputFieldAction::CycleThinkingMode:
         case core::tui::InputFieldAction::CycleModel:
@@ -1648,6 +1656,48 @@ void PromptComponent::updateHistorySearchPopup()
     _completionPopup.updateItems(std::move(items));
 }
 
+void PromptComponent::refreshModules(bool timerExpired)
+{
+    updateModuleCache(_config.infoLineModules, _pendingChanges, timerExpired);
+    updateModuleCache(_config.rightPromptModules, _pendingChanges, timerExpired);
+    _cachedInfoModules = buildModuleVector(_config.infoLineModules);
+    _cachedRightModules = buildModuleVector(_config.rightPromptModules);
+    _pendingChanges = ModuleSensitivity::None;
+    _nextModuleRefresh = computeModuleRefreshDeadline();
+}
+
+PromptSegments PromptComponent::shownModules() const
+{
+    auto result = PromptSegments {};
+    for (auto const& module: _cachedInfoModules)
+        result.append_range(module);
+    if (widthOf(_cachedRightModules) < _rightRoom)
+        for (auto const& module: _cachedRightModules)
+            result.append_range(module);
+    return result;
+}
+
+bool PromptComponent::updateWhileWaiting()
+{
+    auto const hadGhostText = _ghostTextDirty;
+    auto const hadPopup = _completionPopupDirty;
+    auto const hadExitHint = _exitHintVisible;
+    flushDeferredUpdates();
+    // render() finds the mistakes of the line once its time has come.
+    auto changed = std::exchange(_isStale, false) || (hadGhostText && !_ghostTextDirty)
+                   || (hadPopup && !_completionPopupDirty) || (hadExitHint && !_exitHintVisible)
+                   || diagnosticsTimeoutMs() == 0;
+
+    // Without the line of the modules, their time does not matter.
+    if (chromeHeight() > 0 && _nextModuleRefresh && std::chrono::steady_clock::now() >= *_nextModuleRefresh)
+    {
+        auto const before = shownModules();
+        refreshModules(true);
+        changed = changed || shownModules() != before;
+    }
+    return changed;
+}
+
 void PromptComponent::flushDeferredUpdates()
 {
     if (_ghostTextDirty)
@@ -1834,6 +1884,7 @@ std::optional<std::string> PromptComponent::getCommandAtColumn(int screenColumn)
 
 void PromptComponent::languageChanged()
 {
+    _isStale = true;
     _highlightCacheText.clear();
     _highlightCacheMap.clear();
     _diagnosticsContent.clear();

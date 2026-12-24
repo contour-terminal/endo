@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation let str
 # expect: hello
+# mode: check
 
-let s: string = "hello"
+uses console
+
+let s: str = "hello"
 
 print s

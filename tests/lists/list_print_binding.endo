@@ -2,6 +2,9 @@
 #
 # description: List print binding
 # expect: [10; 20; 30]
+# mode: check
+
+uses console
 
 let x = [10; 20; 30]
 

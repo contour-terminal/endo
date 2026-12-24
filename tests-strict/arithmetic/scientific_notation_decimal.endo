@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Scientific notation decimal
-# expect: 250.0
-# mode: check
-
-uses console
-
-print 2.5e2

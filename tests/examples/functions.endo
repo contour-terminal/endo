@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Functions, lambdas, closures, partial application, and pipelines
+# expect: 10
+# expect: 7
+# expect: 14
+# expect: 15
+# expect: 7
+# expect: 70
+# expect: 105
+# expect: 15
+# expect: 24
+# expect: 10
+# expect: 11
+# expect: 15
+# expect: 11
+# expect: 21
+# expect: 3
+# expect: 7
+# expect:
+# source-file: examples/functions.endo
+# mode: check

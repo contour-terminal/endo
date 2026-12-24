@@ -2,7 +2,10 @@
 #
 # description: Fstring function application
 # expect: result: 10
+# mode: check
 
-let f x = x * 2
+uses console
+
+let f (x: bigint) = x * 2
 
 print $"result: {f 5}"
