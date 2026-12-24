@@ -8,6 +8,7 @@
 
 #include <core/Environment.hpp>
 #include <core/platform/FileSystem.hpp>
+#include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <cstdint>
@@ -70,13 +71,15 @@ class SessionFiles final: public PartFollower
     /// What it works with; all of it must outlive this object.
     struct Parts
     {
-        Engine& engine;                                    ///< Runs the files.
-        PromptTrees& trees;                                ///< Reads them.
-        TrustStore& trust;                                 ///< Which configs are allowed.
-        core::platform::FileSystem const& files;           ///< Has them.
-        core::platform::WorkingDirectory const& directory; ///< Decides which configs count.
-        SourceRequests& requests;                          ///< What `source` asks for; refused in a config.
-        PromptMessages& messages;                          ///< Shows what the user has to know.
+        Engine& engine;                          ///< Runs the files.
+        PromptTrees& trees;                      ///< Reads them.
+        TrustStore& trust;                       ///< Which configs are allowed.
+        core::platform::FileSystem const& files; ///< Has them.
+        /// Decides which configs count. Changes only to undo a change by a config.
+        core::platform::WorkingDirectory& directory;
+        core::platform::ProcessEnvironment& variables; ///< Has `PWD` and `OLDPWD`, which belong to that.
+        SourceRequests& requests;                      ///< What `source` asks for; refused in a config.
+        PromptMessages& messages;                      ///< Shows what the user has to know.
         /// Whether a word at the prompt means something that a definition would hide: see isCommand().
         std::function<bool(std::string_view)> isTaken;
         /// Whether a name of any kind is defined in the library, at the prompt, in init.endo or in a config,
@@ -168,6 +171,10 @@ class SessionFiles final: public PartFollower
                                               std::span<Redecided const> redecided);
 
     void leave(PromptLines& lines, Config const& config);
+
+    /// Calls something that runs code of a config. If that changes the working directory, goes back and says
+    /// so: the user would be somewhere else than they asked for, and the config would be left at once.
+    void keepingFolder(Config const& config, std::function<void()> const& run);
 
     /// Runs a config if it is allowed.
     /// @param lines Runs it.

@@ -356,6 +356,7 @@ struct Fixture
                              .trust = trust,
                              .files = files,
                              .directory = around.system.directory,
+                             .variables = around.system.variables,
                              .requests = around.requests,
                              .messages = messages,
                              .isTaken = [](std::string_view name) { return name == "ls"; },
@@ -564,11 +565,41 @@ TEST_CASE("SessionFiles.a_folder_is_left_in_the_middle_of_a_line")
     CHECK(fixture.lines.runLine("cd a && cd .. && exit 3").exitCode == 3);
     CHECK(variables.get("PATH") == ofUser);
     CHECK(variables.get("A") == std::nullopt);
+}
 
-    // Where the user is does not belong to a config, also if that has changed it.
-    fixture.allowed("home/b", "cd /\nset A 1\nexit 3");
-    fixture.run("cd b");
-    CHECK(variables.get("PWD") == endo::commands::currentDirectory(fixture.around.system.directory).value());
+TEST_CASE("SessionFiles.a_config_that_changes_the_folder")
+{
+    auto fixture = Fixture {};
+    auto& system = fixture.around.system;
+    CHECK(fixture.session.start(fixture.lines) == std::nullopt);
+    auto const elsewhere = fixture.root / "elsewhere";
+    REQUIRE(fixture.files.createDirectories(elsewhere).has_value());
+    auto const changing = std::format("set A 1\ncd {}", elsewhere.generic_string());
+    auto const back = [&](std::filesystem::path const& folder, std::filesystem::path const& current) {
+        return std::format("endo: '{}' changed the folder; you are in '{}' again",
+                           (fixture.home / folder / DirectoryConfigName).string(),
+                           endo::commands::fromSystemPath(fixture.home / current));
+    };
+
+    // The user is where they wanted to go, and the config stays, also those further inside.
+    fixture.allowed("home/a", changing);
+    fixture.allowed("home/a/b", "print b");
+    CHECK(fixture.run("cd a/b && print next") == "b\nnext\n");
+    CHECK(fixture.messages.take() == Texts { back("a", "a/b") });
+    CHECK(system.variables.get("A") == "1");
+    CHECK(system.variables.get("PWD") == endo::commands::fromSystemPath(fixture.home / "a" / "b"));
+    CHECK(system.variables.get("OLDPWD") == endo::commands::fromSystemPath(fixture.home));
+    CHECK(fixture.run("print again") == "again\n");
+    CHECK(fixture.run("cd -").empty());
+    CHECK(system.variables.get("A") == std::nullopt);
+    CHECK(fixture.messages.take().empty());
+
+    // The same if it fails behind that.
+    fixture.allowed("home/c", changing + "\nexit 3");
+    CHECK(fixture.run("cd c").empty());
+    CHECK(fixture.messages.take().front() == back("c", "c"));
+    CHECK(system.directory.currentDirectory() == fixture.home / "c");
+    CHECK(system.variables.get("PWD") == endo::commands::fromSystemPath(fixture.home / "c"));
 }
 
 TEST_CASE("SessionFiles.failing_configs")
@@ -1043,6 +1074,7 @@ TEST_CASE("SessionFiles.without_directory_configs")
                          .trust = trust,
                          .files = files,
                          .directory = around.system.directory,
+                         .variables = around.system.variables,
                          .requests = around.requests,
                          .messages = messages,
                          .isTaken = [](std::string_view) { return false; },

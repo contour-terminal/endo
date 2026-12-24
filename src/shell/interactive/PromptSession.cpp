@@ -350,6 +350,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
             .trust = state->trust,
             .files = state->services.files,
             .directory = parts.workingDirectory,
+            .variables = *state->variables,
             .requests = state->requests,
             .messages = state->messages,
             .isTaken =
