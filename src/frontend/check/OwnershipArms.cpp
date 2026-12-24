@@ -20,7 +20,10 @@ namespace endo::frontend
 
 using typedtree::LocalId;
 
-ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place)
+ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm,
+                                syntax::Expr const& subject,
+                                ArmPlace place,
+                                Stays inGuards)
 {
     auto const& body = *arm.body;
     auto found = ArmValues { .isTry = place == ArmPlace::Try };
@@ -56,7 +59,10 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
                 if (auto const each = keptIn(body, value); kept == Kept::Never || each == Kept::Unsure)
                     kept = each;
             }
-        switch (outcomeOf(body, values, code, kept, *finished.kind))
+        auto outcome = outcomeOf(body, values, code, kept, *finished.kind);
+        if (outcome == Outcome::Finished && inGuards != Stays::Never)
+            outcome = Outcome::NotSure;
+        switch (outcome)
         {
             case Outcome::Finished: result.finishes.push_back(std::move(finished)); break;
             case Outcome::GivenOn:
@@ -71,7 +77,7 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
                 auto const& name = value.names.at(value.locals.front()).text;
                 if (!isFinishedIn(body, values))
                     warnOfUnknown(value.pattern->id, value.pattern->range, name, *finished.kind, true);
-                else if (!isLentOnly(body, value))
+                else if (inGuards == Stays::Possibly || !isLentOnly(body, value))
                     warn(value.pattern->id,
                          value.pattern->range,
                          std::format("'{}' is {} in this arm, which may give it out",

@@ -67,6 +67,16 @@ Stays ValueSources::staysAfter(syntax::Expr const& expr, std::span<LocalId const
     return result;
 }
 
+Stays ValueSources::staysAfter(syntax::Expr const& expr, syntax::Pattern const& pattern)
+{
+    auto locals = std::vector<LocalId> {};
+    syntax::forEachName(pattern, [&](syntax::Pattern const& name) {
+        if (auto const* const local = _values.localOf(name.id))
+            locals.push_back(*local);
+    });
+    return staysAfter(expr, locals);
+}
+
 // {{{ Sets of names
 
 bool ValueSources::Stored::add(Stored const& other)

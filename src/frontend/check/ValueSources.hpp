@@ -41,6 +41,7 @@ struct Origin
 
 /// Whether something can still use a value when an expression has run, besides its result: because a function
 /// in it, or an assignment, put the value or code that uses it into a `ref`, a property or the runtime.
+/// Of two answers, the greater one holds for both together.
 enum class Stays : uint8_t
 {
     Never,
@@ -76,6 +77,8 @@ class ValueSources
     /// @return Whether one of these, or code that uses it, can be somewhere outside when the expression has
     /// run.
     [[nodiscard]] Stays staysAfter(syntax::Expr const& expr, std::span<typedtree::LocalId const> locals);
+    /// @param pattern Its names count, for a value that it takes apart.
+    [[nodiscard]] Stays staysAfter(syntax::Expr const& expr, syntax::Pattern const& pattern);
 
     /// @return The arguments of a call that are in its result exactly once for sure. Those for a function
     /// that
@@ -239,8 +242,10 @@ class ValueSources
     [[nodiscard]] Held ofName(syntax::Expr const& name, Target const* target);
     [[nodiscard]] Held ofCall(syntax::Expr const& call);
     [[nodiscard]] Held ofMatch(syntax::Match const& match);
-    [[nodiscard]] Held ofBlock(std::span<syntax::StmtPtr const> statements, syntax::Expr const* last);
-    [[nodiscard]] Held ofElements(syntax::Comprehension const& list);
+    [[nodiscard]] Held ofBlock(syntax::Expr const& whole,
+                               std::span<syntax::StmtPtr const> statements,
+                               syntax::Expr const* last);
+    [[nodiscard]] Held ofElements(syntax::Expr const& whole, syntax::Comprehension const& list);
     [[nodiscard]] Held all(std::span<syntax::ExprPtr const> parts);
     [[nodiscard]] Held all(std::span<syntax::FieldInit const> fields);
     /// @return Whether a field is the only part of its record or tuple that can hold a value.
@@ -316,6 +321,8 @@ class ValueSources
     /// @return How often what a pattern takes apart is in a result.
     /// @param held The result, from which the names of the pattern are not taken out.
     [[nodiscard]] Kept keptBy(syntax::Pattern const& pattern, Held const& held);
+    /// @return The same, but no new value in it is sure to be new if something else can have it now.
+    [[nodiscard]] static Held unsureIf(Held held, bool canBeStored);
     /// Takes the names of a pattern out, whose values are now those of what it takes apart.
     void forget(syntax::Pattern const& pattern, Held& held) const;
     /// @return What of a value is in something that holds it so often.

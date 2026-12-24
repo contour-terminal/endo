@@ -497,7 +497,7 @@ ValueSources::Held ValueSources::find(syntax::Expr const& expr)
             [&](syntax::Update const& node) {
                 return both(partOf(*node.base, Kept::Unsure), all(node.fields));
             },
-            [&](syntax::Comprehension const& node) { return ofElements(node); },
+            [&](syntax::Comprehension const& node) { return ofElements(expr, node); },
             // It gives the same value each time.
             [&](syntax::Lazy const& node) { return heldIn(*node.body); },
             [&](syntax::Unary const& node) {
@@ -534,9 +534,9 @@ ValueSources::Held ValueSources::find(syntax::Expr const& expr)
             },
             [&](syntax::TryFinally const& node) { return heldIn(*node.body); },
             [&](syntax::LetIn const& node) {
-                return ofBlock(std::span { &node.definition, 1 }, node.body.get());
+                return ofBlock(expr, std::span { &node.definition, 1 }, node.body.get());
             },
-            [&](syntax::Block const& node) { return ofBlock(node.statements, nullptr); },
+            [&](syntax::Block const& node) { return ofBlock(expr, node.statements, nullptr); },
             [](syntax::Unreachable const& /*node*/) { return Held {}; },
             [&](auto const& /*node*/) { return unknown(); },
         },
@@ -600,6 +600,10 @@ ValueSources::Held ValueSources::ofMatch(syntax::Match const& match)
         parts = tuple->elements | std::views::transform(&syntax::ExprPtr::get)
                 | std::ranges::to<std::vector<syntax::Expr const*>>();
     auto kept = std::vector<Kept>(parts.size(), Kept::Nothing);
+    // Whether something else can have what an arm gives, because of its body, its guard or one in front of
+    // it.
+    auto canBeStored = std::vector<bool>(parts.size(), false);
+    auto isInGuard = std::vector<bool>(parts.size(), false);
     auto result = std::optional<Held> {};
     for (auto const& arm: match.arms)
     {
@@ -608,18 +612,28 @@ ValueSources::Held ValueSources::ofMatch(syntax::Match const& match)
         for (auto const& [index, each]: std::views::zip(std::views::iota(std::size_t { 0 }), kept))
         {
             auto const isSplit = tuple != nullptr && patterns != nullptr && index < patterns->elements.size();
-            each = eitherOf(each, keptBy(isSplit ? *patterns->elements[index] : *arm.pattern, given));
+            auto const& pattern = isSplit ? *patterns->elements[index] : *arm.pattern;
+            auto const inArm = keptBy(pattern, given);
+            each = eitherOf(each, inArm);
+            if (!heldIn(*parts[index]).hasNew)
+                continue;
+            isInGuard[index] =
+                isInGuard[index] || (arm.guard && staysAfter(*arm.guard, pattern) != Stays::Never);
+            canBeStored[index] =
+                canBeStored[index]
+                || (isThere(inArm) && (isInGuard[index] || staysAfter(*arm.body, pattern) != Stays::Never));
         }
         forget(*arm.pattern, given);
         result = result ? either(std::move(*result), given) : std::move(given);
     }
     auto held = result.value_or(Held {});
-    for (auto const& [part, often]: std::views::zip(parts, kept))
-        held = both(std::move(held), named(heldIn(*part), often));
+    for (auto const& [part, often, isStored]: std::views::zip(parts, kept, canBeStored))
+        held = both(std::move(held), unsureIf(named(heldIn(*part), often), isStored));
     return held;
 }
 
-ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statements,
+ValueSources::Held ValueSources::ofBlock(syntax::Expr const& whole,
+                                         std::span<syntax::StmtPtr const> statements,
                                          syntax::Expr const* last)
 {
     if (last == nullptr && !statements.empty())
@@ -647,7 +661,11 @@ ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statem
                 for (auto const& each: statements)
                     held = both(std::move(held), unknownIn(*each));
             else if (!isFunction)
-                held = both(std::move(held), named(heldIn(*binding.body), kept));
+            {
+                auto value = named(heldIn(*binding.body), kept);
+                auto const canBeStored = value.hasNew && staysAfter(whole, *binding.target) != Stays::Never;
+                held = both(std::move(held), unsureIf(std::move(value), canBeStored));
+            }
             else if (isThere(kept)) // Something holds the function, which can be called there.
                 held = both(std::move(held), unknownIn(*binding.body));
         }
@@ -655,7 +673,7 @@ ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statem
     return held;
 }
 
-ValueSources::Held ValueSources::ofElements(syntax::Comprehension const& list)
+ValueSources::Held ValueSources::ofElements(syntax::Expr const& whole, syntax::Comprehension const& list)
 {
     auto held = heldIn(*list.body);
     auto sources = std::vector<Held> {};
@@ -667,7 +685,9 @@ ValueSources::Held ValueSources::ofElements(syntax::Comprehension const& list)
         // its elements.
         if ((generator.guard || isRepeated) && isThere(kept))
             kept = Kept::Unsure;
-        sources.push_back(named(heldIn(*generator.source), kept));
+        auto source = named(heldIn(*generator.source), kept);
+        auto const canBeStored = source.hasNew && staysAfter(whole, *generator.pattern) != Stays::Never;
+        sources.push_back(unsureIf(std::move(source), canBeStored));
         isRepeated = true;
     }
     for (auto const& generator: list.generators)
@@ -879,6 +899,7 @@ ValueSources::Function ValueSources::functionIn(syntax::Expr const& expr)
     {
         auto first = functionIn(isForward ? *both->left : *both->right);
         auto second = functionIn(isForward ? *both->right : *both->left);
+        first.given = unsureIf(std::move(first.given), storedAs(second, 0, {}) != Stored {});
         first.storage = storageOfBoth(std::move(first.storage), second);
         auto kept = second.parameters.empty() ? Kept::Unsure : second.parameters.front();
         if (kept == Kept::ByFunction)
@@ -945,6 +966,10 @@ ValueSources::Function ValueSources::apply(Application const& application)
     for (auto const& argument: application.arguments)
     {
         auto const kept = keptAs(function, argument, byFunctions);
+        // The function can put a new value somewhere, and still give it.
+        auto const isStored = [&](Held const& held) {
+            return held.hasNew && storedAs(function, argument.parameter, application.arguments) != Stored {};
+        };
         // The function that the call gives gets an argument, too, and nobody has looked at that one.
         if (kept == Kept::Unsure && argument.parameter >= function.parameters.size())
             given.isUnsure = true;
@@ -954,7 +979,8 @@ ValueSources::Function ValueSources::apply(Application const& application)
             if (kept == Kept::ByFunction || isOfCaller)
                 for (auto& local: held.locals | std::views::values)
                     local.isByCaller = true;
-            given = both(std::move(given), held);
+            auto const canBeStored = isStored(held);
+            given = both(std::move(given), unsureIf(std::move(held), canBeStored));
             continue;
         }
         if (!isThere(kept))
@@ -963,7 +989,8 @@ ValueSources::Function ValueSources::apply(Application const& application)
         auto results = functionIn(*argument.value).given;
         for (auto& local: results.locals | std::views::values)
             local.kept = within(Kept::Unsure, local.kept);
-        given = both(std::move(given), results);
+        auto const canBeStored = isStored(results);
+        given = both(std::move(given), unsureIf(std::move(results), canBeStored));
     }
     return { .given = std::move(given),
              .parameters = std::move(left),
@@ -1022,6 +1049,12 @@ ValueSources::Held ValueSources::scaled(Held held, Kept kept)
                  .locals = kept == Kept::Nothing ? std::move(held.locals) : std::map<Name, Held::Local> {} };
     if (kept != Kept::Partly && std::exchange(held.hasNew, false))
         held.isUnsure = true;
+    return held;
+}
+
+ValueSources::Held ValueSources::unsureIf(Held held, bool canBeStored)
+{
+    held.isUnsure = held.isUnsure || (canBeStored && held.hasNew);
     return held;
 }
 

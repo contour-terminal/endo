@@ -120,12 +120,16 @@ void OwnershipAnalysis::visitArms(std::span<syntax::Arm const> arms,
 {
     visit(subject);
     auto place = whole == ArmsOf::Try ? ArmPlace::Try : ArmPlace::First;
+    auto inGuards = Stays::Never;
     for (auto const& arm: arms)
     {
         visit(*arm.pattern);
         if (arm.guard)
+        {
             visit(*arm.guard);
-        auto end = endOf(arm, subject, place);
+            inGuards = std::max(inGuards, _sources.staysAfter(*arm.guard, *arm.pattern));
+        }
+        auto end = endOf(arm, subject, place, inGuards);
         if (place == ArmPlace::First && !arm.guard && takesValue(*arm.pattern))
             place = ArmPlace::Later;
         visit(*arm.body);

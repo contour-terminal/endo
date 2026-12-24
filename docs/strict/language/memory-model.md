@@ -108,7 +108,8 @@ while it is in use loses data. The warning comes for
   after the arm;
 - a file that a function may keep: `let save cell file = cell.value <- seq { yield (File.readLine file) }` puts code
   that reads it into a `ref`, `Completion.register` keeps the function that it gets, and nobody knows what a function
-  does that is a parameter, as in `| Ok file -> work file`;
+  does that is a parameter, as in `| Ok file -> work file`. That also holds for a function that keeps a file and gives
+  it back, and for a guard: `| Ok file when test file -> …`;
 - a file that a function may leave out or give several times, such as `filter`, `head`, `xs[0]` and `replicate`;
 - a name for one of several files, as in `let manual k = if wanted then a else b`, if it is given on;
 - a file that a function which is passed on gives, as in `map (fun n -> (n, file)) [1; 2]`;
