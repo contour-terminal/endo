@@ -339,6 +339,7 @@ if(ENDO_TESTING)
         prompt/SessionFile_test.cpp
         prompt/TestFrontEnd.hpp
         prompt/TestPrompt.hpp
+        prompt/TestRefusedLines.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp
         syntax/ParserCommand_test.cpp

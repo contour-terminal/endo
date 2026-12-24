@@ -1212,6 +1212,8 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
     };
     auto const before = read(std::string { source });
+    if (before.status == InputStatus::Faulty && syntax::isInShellBlock(source, line))
+        return true;
     if (before.end == LineEnd::Broken)
         return syntax::seemsToGoOn(source, before.lastPart, line);
     // Behind another mistake, the end of the text can still be missing.
