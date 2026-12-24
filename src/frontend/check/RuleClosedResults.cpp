@@ -30,7 +30,13 @@ namespace
                      .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
                      .canHoldCode = [this](syntax::NodeId node) { return _values.canHoldCode(node); },
                      .isClosing =
-                         [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
+                         [this](syntax::Expr const& function) { return _values.isFinishing(function); },
+                     // What a function of the caller does with the value can be anything, but a `let use`
+                     // says that it does not keep it.
+                     .canStay =
+                         [this](syntax::Expr const& expr, std::span<typedtree::LocalId const> locals) {
+                             return _sources.staysAfter(expr, locals) == Stays::Possibly;
+                         } }
         {
         }
 

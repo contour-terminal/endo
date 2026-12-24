@@ -25,10 +25,11 @@ inline constexpr auto SignatureHeader =
 /// Writes the types of a module, and then its functions, values and properties, each in the order of the
 /// source and with the `///` lines above it. What the language of these files cannot say yet, such as a
 /// `requires`, stands in comments. What is private is left out. The same file always gives the same text.
+/// Whether a function gives something new or keeps an argument is not written yet: `gives new` and `keeps`.
 ///
-/// It never says less than the module does. A condition that it cannot name, a `let mut`, what a property
-/// can, and an ending that waits for a proof have a comment. Effects that are not known are written as
-/// `process, state`, with a comment that says so.
+/// Of the rest, it never says less than the module does. A condition that it cannot name, a `let mut`, what a
+/// property can, and an ending that waits for a proof have a comment. Effects that are not known are written
+/// as `process, state`, with a comment that says so.
 /// @param file A module without errors, with its effects.
 /// @param imported The modules that it imports.
 /// @param source Its text.

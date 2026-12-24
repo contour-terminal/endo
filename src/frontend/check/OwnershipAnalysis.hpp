@@ -146,7 +146,11 @@ class OwnershipAnalysis: public RuleWalk
 
     /// Finds out what an arm finishes, and reports what is wrong with that. A value that it only gives on is
     /// not finished; if that is possible, but not sure, it is an error.
-    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
+    /// @param inGuards What its guard, and those of the arms in front of it, may have done with the values.
+    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm,
+                               syntax::Expr const& subject,
+                               ArmPlace place,
+                               Stays inGuards);
     /// Notes a name of a pattern if what it stands for can have code in it.
     void addCode(syntax::Pattern const& name, syntax::Expr const& subject, ArmValues& found);
     /// Adds the values in a pattern that must be finished.

@@ -487,6 +487,10 @@ bool canBeUsedLater(TypedFile const& file,
                     std::span<typedtree::LocalId const> code,
                     ValueTests const& tests)
 {
+    auto locals = closed | std::views::keys | std::ranges::to<std::vector>();
+    locals.append_range(code);
+    if (tests.canStay(expr, locals))
+        return true;
     // Whether code can leave the expression, as its result or by an assignment.
     auto const canLeave = [&](NodeTest const& isCode) {
         return isCode(expr.id) || anyIn(expr, [&]<typename Part>(Part const& part) {

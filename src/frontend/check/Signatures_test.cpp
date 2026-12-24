@@ -419,8 +419,20 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
         for (auto const& library: embeddedLibraryFiles())
             if (library.name.ends_with(InterfaceExtension))
                 natives += library.content;
-        auto const loaded = Catalogue::load(std::vector<LibraryFile> {
-            { .name = "Natives.endoi", .content = natives }, { .name = "Tools.endoi", .content = text } });
+        auto const load = [&](std::string const& tools) {
+            return Catalogue::load(std::vector<LibraryFile> { { .name = "Natives.endoi", .content = natives },
+                                                              { .name = "Tools.endoi", .content = tools } });
+        };
+        auto loaded = load(text);
+        if (!loaded)
+        {
+            // Signatures do not say yet which functions keep what they get. The catalogue wants to know.
+            auto lines = text | std::views::split('\n') | std::ranges::to<std::vector<std::string>>();
+            for (auto const& each: loaded.error())
+                if (each.message.contains("takes code that it could keep"))
+                    lines.at(each.range.line - 1) += " keeps";
+            loaded = load(lines | std::views::join_with('\n') | std::ranges::to<std::string>());
+        }
         if (!loaded)
         {
             for (auto const& each: loaded.error())

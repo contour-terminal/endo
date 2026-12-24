@@ -803,6 +803,575 @@ TEST_CASE("Ownership: code beside a value counts as its user")
     }));
 }
 
+TEST_CASE("Ownership: a function can keep code that uses a value")
+{
+    checkOwners(std::to_array<OwnerRow>({
+        // A function of the file, whose own arms are none.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> save r h\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<lazy<bool>>) (h: FileHandle): unit = r.value <- lazy (look h)\n"
+                    "let f (p: str) (r: ref<lazy<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> save r h\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<'a>) (x: 'a): unit = r.value <- x\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> save r (seq { yield (look h) })\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    let save (h: FileHandle) = r.value <- seq { yield (look h) }\n"
+                    "    match make p with\n"
+                    "    | Ok h -> save h\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        let save () = r.value <- seq { yield (look h) }\n"
+                    "        save ()\n"
+                    "    | Error _ -> ()\n",
+          .text = "20:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        // A loop, a `let use`, and one that is closed by hand.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    for h in openAll [p] do save r h\n",
+          .text = "20:9 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): result<unit, str> =\n"
+                    "    let use h = (make p)?\n"
+                    "    save r h\n"
+                    "    Ok ()\n",
+          .text = "20:5 'h' is closed at the end of this block, which may give it out -> write 'let manual', "
+                  "and close it in the caller\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        save r h\n"
+                    "        File.close h\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 'h' is closed in this arm, which may give it out -> close it in the caller\n",
+          .arms = "" },
+        // Code beside the file.
+        { .source = "let openLines (p: str): option<(FileHandle, seq<bool>)> =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> Some (h, seq { yield (look h) })\n"
+                    "    | Error _ -> None\n"
+                    "let save (r: ref<seq<bool>>) (s: seq<bool>): unit = r.value <- s\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match openLines \"a\" with\n"
+                    "    | Some (h, lines) -> save r lines\n"
+                    "    | None -> ()\n",
+          .text = "25:13 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "20: gives h\n" },
+        // Functions that call each other, and other names.
+        { .source = "type Cell = { last: ref<seq<bool>> }\n"
+                    "let rec keep (c: Cell) (h: FileHandle) (n: i64): unit =\n"
+                    "    if n > 0 then keep c h (n - 1) else store c (linesOf h)\n"
+                    "and linesOf (h: FileHandle): seq<bool> = seq { yield (look h) }\n"
+                    "and store (c: Cell) (s: seq<bool>): unit =\n"
+                    "    let t = s\n"
+                    "    c.last.value <- t\n"
+                    "let f (p: str) (c: Cell): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> keep c h 2\n"
+                    "    | Error _ -> ()\n",
+          .text = "27:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        // By way of a function that calls another one.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let apply (f: 'a -> unit) (x: 'a): unit = f x\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> apply (save r) h\n"
+                    "    | Error _ -> ()\n",
+          .text = "22:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let apply (f: 'a -> unit) (x: 'a): unit = f x\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> [h] |> each (fun k -> apply (save r) k)\n"
+                    "    | Error _ -> ()\n",
+          .text = "22:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let into (r: ref<'a>) (f: unit -> 'a): unit = r.value <- f ()\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> into r (fun () -> seq { yield (look h) })\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let swapped (x: 'a) (f: 'a -> unit): unit = f x\n"
+                    "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        let later = swapped h\n"
+                    "        later (save r)\n"
+                    "    | Error _ -> ()\n",
+          .text = "22:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        // Nobody knows what a function of the caller does.
+        { .source = "let f (p: str) (use1: FileHandle -> unit): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> use1 h\n"
+                    "    | Error _ -> ()\n",
+          .text = "20:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let f (p: str) (all: list<(FileHandle -> unit)>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> all |> each (fun use1 -> use1 h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "20:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        // The runtime keeps the function.
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> Completion.register \"x\" (fun _ _ -> if look h then [] else "
+                    "[Completion.entry \"a\"])\n"
+                    "    | Error _ -> ()\n",
+          .text = "20:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+    }));
+}
+
+TEST_CASE("Ownership: a function that keeps nothing leaves a value to its arm")
+{
+    checkOwners(std::to_array<OwnerRow>({
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println (File.readLine h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        { .source = "let work (h: FileHandle): unit = println (look h)\n"
+                    "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> work h\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "21: File.close h\n" },
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> [1; 2] |> each (fun _ -> println (look h))\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println ([1; 2] |> map (fun _ -> look h))\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println (time (fun () -> look h))\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> seq { yield (look h) } |> Seq.each println\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        { .source = "let visit (f: 'a -> unit) (xs: list<'a>): unit = xs |> each (fun x -> f x)\n"
+                    "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> visit (fun k -> println (look k)) [h]\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "21: File.close h\n" },
+        { .source = "let rec count (h: FileHandle) (n: i64): i64 = if look h then count h n else n\n"
+                    "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println (count h 0)\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "21: File.close h\n" },
+        // What was read from it is no code.
+        { .source = "let f (p: str) (n: ref<bool>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> n.value <- look h\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n" },
+        // Whoever writes `let use` says that the caller does not keep it.
+        { .source = "let f (p: str) (use1: FileHandle -> unit): result<unit, str> =\n"
+                    "    let use h = (make p)?\n"
+                    "    use1 h\n"
+                    "    Ok ()\n",
+          .text = "",
+          .arms = "" },
+        { .source = "let f (p: str) (readers: list<(FileHandle -> 'a)>): list<'a> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        match readers |> map (fun read -> read h) with\n"
+                    "        | all ->\n"
+                    "            File.close h\n"
+                    "            all\n"
+                    "    | Error _ -> []\n",
+          .text = "",
+          .arms = "" },
+        // A field of a parameter is a function of the caller, too.
+        { .source = "type Reader<'a> = { read: FileHandle -> 'a }\n"
+                    "let f (p: str) (reader: Reader<'a>): option<'a> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        match reader.read h with\n"
+                    "        | r ->\n"
+                    "            File.close h\n"
+                    "            Some r\n"
+                    "    | Error _ -> None\n",
+          .text = "",
+          .arms = "" },
+        { .source = "type Reader<'a> = { read: FileHandle -> 'a }\n"
+                    "let f (p: str) (reader: Reader<'a>): result<'a, str> =\n"
+                    "    let use h = (make p)?\n"
+                    "    Ok (reader.read h)\n",
+          .text = "",
+          .arms = "" },
+        { .source = "type Reader<'a> = { read: FileHandle -> 'a }\n"
+                    "let f (p: str) (x: 'a): result<'a, str> =\n"
+                    "    let reader = { read = fun _ -> x }\n"
+                    "    let use h = (make p)?\n"
+                    "    Ok (reader.read h)\n",
+          .text = "20:5 'h' is closed at the end of this block, which may give it out -> write 'let manual', "
+                  "and close it in the caller\n",
+          .arms = "" },
+    }));
+}
+
+TEST_CASE("Ownership: a new value that something keeps is not sure to be new")
+{
+    checkOwners(std::to_array<OwnerRow>({
+        // A function gives a file that it has kept, too.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let openIt (r: ref<seq<bool>>) (p: str): result<FileHandle, str> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        save r h\n"
+                    "        Ok h\n"
+                    "    | Error e -> Error e\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match openIt r \"a\" with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "27:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "21: gives h\n" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let openIt (r: ref<seq<bool>>) (p: str): result<FileHandle, str> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        r.value <- seq { yield (look h) }\n"
+                    "        Ok h\n"
+                    "    | Error e -> Error e\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match openIt r \"a\" with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "27:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "21: gives h\n" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let openIt (r: ref<seq<bool>>) (p: str): result<FileHandle, str> =\n"
+                    "    let manual h = (make p)?\n"
+                    "    save r h\n"
+                    "    Ok h\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match openIt r \"a\" with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "" },
+        // The argument of a call, a pipe, and what a function that is passed along gives.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let giving (r: ref<seq<bool>>) (h: result<FileHandle, str>): result<FileHandle, str> =\n"
+                    "    match h with\n"
+                    "    | Ok k -> save r k\n"
+                    "    | Error _ -> ()\n"
+                    "    h\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match giving r (make \"a\") with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "26:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let giving (r: ref<seq<bool>>) (h: result<FileHandle, str>): result<FileHandle, str> =\n"
+                    "    match h with\n"
+                    "    | Ok k -> save r k\n"
+                    "    | Error _ -> ()\n"
+                    "    h\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match \"a\" |> (make >> giving r) with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "26:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let calling (r: ref<seq<bool>>) (open1: unit -> result<FileHandle, str>): "
+                    "result<FileHandle, str> =\n"
+                    "    match open1 () with\n"
+                    "    | Ok k ->\n"
+                    "        save r k\n"
+                    "        Ok k\n"
+                    "    | Error e -> Error e\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match calling r (fun () -> make \"a\") with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "27:10 nobody is known to close 'h' -> if it is yours, close it\n",
+          .arms = "" },
+        // A `match` as the subject of another one.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match (match make \"a\" with\n"
+                    "           | Ok h ->\n"
+                    "               save r h\n"
+                    "               Some h\n"
+                    "           | Error _ -> None) with\n"
+                    "    | Some k -> println (look k)\n"
+                    "    | None -> ()\n",
+          .text = "25:12 nobody is known to close 'k' -> if it is yours, close it\n",
+          .arms = "21: gives h\n" },
+        // A comprehension.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    for k in [for p in [\"a\"] -> (match make p with | Ok h -> { save r h; h } | Error "
+                    "_ -> unreachable)] do\n"
+                    "        println (look k)\n",
+          .text = "20:9 nobody is known to close 'k' -> if it is yours, close it\n",
+          .arms = "20: gives h\n" },
+        // Guards, also those of the arms in front.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match make \"a\" with\n"
+                    "    | Ok h when test r h -> println (look h)\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "24:10 nobody is known to close 'h' -> close it when nobody uses it any more\n"
+                  "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match make \"a\" with\n"
+                    "    | Ok h when test r h -> File.close h\n"
+                    "    | _ -> ()\n",
+          .text = "24:10 'h' is closed in this arm, which may give it out -> close it in the caller\n"
+                  "25:7 nothing closes this value -> take it apart: an arm closes what it names\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match (match make \"a\" with\n"
+                    "           | Ok h when test r h -> None\n"
+                    "           | Ok h -> Some h\n"
+                    "           | Error _ -> None) with\n"
+                    "    | Some k -> println (look k)\n"
+                    "    | None -> ()\n",
+          .text = "24:17 nobody is known to close 'h' -> close it when nobody uses it any more\n"
+                  "27:12 nobody is known to close 'k' -> if it is yours, close it\n",
+          .arms = "25: gives h\n" },
+        // Everything that runs in the body of an arm.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println { file = test r h; other = 1 }\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println $\"{test r h}\"\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> (try println 1 finally save r h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> if test r h then println 1\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println [test r h]\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println (look h && test r h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> ignore (let _x = test r h in 1)\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> while test r h do println 1\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> (match 1 with | n when test r h -> println n | _ -> ())\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let test (r: ref<seq<bool>>) (h: FileHandle): bool =\n"
+                    "    save r h\n"
+                    "    true\n"
+                    "type Pair = { file: bool; other: i64 }\n"
+                    "let f (p: str) (r: ref<seq<bool>>): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> println [for n in [1] when test r h -> n]\n"
+                    "    | Error _ -> ()\n",
+          .text = "25:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        // The setter of a property, directly and by way of a function.
+        { .source = "let last: ref<seq<bool>> = ref (seq {})\n"
+                    "let lines with get () = last.value and set (s: seq<bool>) = last.value <- s\n"
+                    "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> lines <- seq { yield (look h) }\n"
+                    "    | Error _ -> ()\n",
+          .text = "22:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+        { .source = "let last: ref<seq<bool>> = ref (seq {})\n"
+                    "let lines with get () = last.value and set (s: seq<bool>) = last.value <- s\n"
+                    "let put (h: FileHandle): unit = lines <- seq { yield (look h) }\n"
+                    "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h -> put h\n"
+                    "    | Error _ -> ()\n",
+          .text = "23:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "" },
+    }));
+}
+
+TEST_CASE("Ownership: a new value that is only looked at stays new")
+{
+    checkOwners(std::to_array<OwnerRow>({
+        { .source = "let openRead (p: str): result<FileHandle, str> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        println (look h)\n"
+                    "        Ok h\n"
+                    "    | Error e -> Error e\n"
+                    "let f (): unit =\n"
+                    "    match openRead \"a\" with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: gives h\n"
+                  "26: File.close h\n" },
+        { .source = "let f (p: str): unit =\n"
+                    "    match make p with\n"
+                    "    | Ok h when File.exists p -> println (look h)\n"
+                    "    | Ok h when look h -> println 1\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "",
+          .arms = "20: File.close h\n"
+                  "21: File.close h\n"
+                  "22: File.close h\n" },
+        // What one arm keeps, another one does not give.
+        { .source = "let save (r: ref<seq<bool>>) (h: FileHandle): unit = r.value <- seq { yield (look h) }\n"
+                    "let openIt (r: ref<seq<bool>>) (p: str) (c: bool): result<FileHandle, str> =\n"
+                    "    match make p with\n"
+                    "    | Ok h when c ->\n"
+                    "        save r h\n"
+                    "        Error \"kept\"\n"
+                    "    | Ok h -> Ok h\n"
+                    "    | Error e -> Error e\n"
+                    "let f (r: ref<seq<bool>>): unit =\n"
+                    "    match openIt r \"a\" true with\n"
+                    "    | Ok h -> println (look h)\n"
+                    "    | Error _ -> ()\n",
+          .text = "21:10 nobody is known to close 'h' -> close it when nobody uses it any more\n",
+          .arms = "24: gives h\n"
+                  "28: File.close h\n" },
+    }));
+}
+
 TEST_CASE("Ownership: nobody warns of a value that the program closes itself")
 {
     checkOwners(std::to_array<OwnerRow>({
@@ -812,6 +1381,7 @@ TEST_CASE("Ownership: nobody warns of a value that the program closes itself")
                     "    Ok (use1 h)\n",
           .text = "",
           .arms = "" },
+        // The `let use` closes it, so the arm need not.
         { .source = "let f (p: str) (use1: FileHandle -> 'a): option<'a> =\n"
                     "    match make p with\n"
                     "    | Ok h ->\n"
@@ -819,7 +1389,7 @@ TEST_CASE("Ownership: nobody warns of a value that the program closes itself")
                     "        Some (use1 k)\n"
                     "    | Error _ -> None\n",
           .text = "",
-          .arms = "20: File.close h\n" },
+          .arms = "" },
         { .source = "let f (p: str) (use1: FileHandle -> 'a): option<'a> =\n"
                     "    match make p with\n"
                     "    | Ok h ->\n"

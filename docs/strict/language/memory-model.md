@@ -106,6 +106,10 @@ while it is in use loses data. The warning comes for
 - a file that such a function in a record, list or tuple can give out;
 - a file next to code that may use it, as in `| Some (file, lines) -> lines` for a `seq` of its lines: they are read
   after the arm;
+- a file that a function may keep: `let save cell file = cell.value <- seq { yield (File.readLine file) }` puts code
+  that reads it into a `ref`, `Completion.register` keeps the function that it gets, and nobody knows what a function
+  does that is a parameter, as in `| Ok file -> work file`. That also holds for a function that keeps a file and gives
+  it back, and for a guard: `| Ok file when test file -> …`;
 - a file that a function may leave out or give several times, such as `filter`, `head`, `xs[0]` and `replicate`;
 - a name for one of several files, as in `let manual k = if wanted then a else b`, if it is given on;
 - a file that a function which is passed on gives, as in `map (fun n -> (n, file)) [1; 2]`;
@@ -130,7 +134,8 @@ let withFile (path: str) (work: FileHandle -> 'a): result<'a, str> =
 ```
 
 There is no warning for this, nor if `File.close file` stands on each way through the body. But nobody checks what `work`
-gives back: `withFile path (fun file -> file)` gives a file that is closed.
+does with the file: `withFile path (fun file -> file)` gives a file that is closed, and one that `work` keeps is closed,
+too.
 
 **`let manual`** says that the program closes the value itself, with `File.close`. `endo check` does not test
 whether it does. It counts these places in the line `manual resources`, so that they can be looked at.
@@ -163,8 +168,9 @@ All this also holds for another name of the file, as `log` in `match file with |
 only passes on, as `id file` does.
 
 `endo check` knows from the body of a function which of its arguments it gives back. So in `match checked file with
-| Ok log -> …`, `log` is another name of `file` if `checked` gives back the file that it takes. It does not know whether
-a function closes a file that it takes as an argument.
+| Ok log -> …`, `log` is another name of `file` if `checked` gives back the file that it takes. It also knows whether a
+function may keep one of them, or code that uses it. It does not know whether a function closes a file that
+it takes as an argument.
 
 For reading or writing a whole file at once, `File.readAll`, `File.writeAll` and `File.appendAll` need none of this.
 See [Files](standard-library.md#files).

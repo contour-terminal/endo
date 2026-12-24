@@ -186,6 +186,7 @@ add_library(endo-frontend-objects OBJECT
     check/Scheme.cpp
     check/Signatures.hpp
     check/Signatures.cpp
+    check/StoredValues.cpp
     check/Target.hpp
     check/TreeDeclarations.hpp
     check/TreeDeclarations.cpp

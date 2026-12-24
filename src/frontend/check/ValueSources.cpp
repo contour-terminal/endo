@@ -30,18 +30,6 @@ namespace
     /// More rounds than any recursive function needs, since each one makes at least one answer less sure.
     constexpr auto MaxRounds = 1000;
 
-    constexpr auto PlaceholderBit = uint64_t { 1 } << 32;
-
-    [[nodiscard]] uint64_t nameOf(LocalId local)
-    {
-        return std::to_underlying(local);
-    }
-
-    [[nodiscard]] uint64_t nameOf(syntax::Expr const& placeholder)
-    {
-        return PlaceholderBit | std::to_underlying(placeholder.id);
-    }
-
     /// @return How often a value is in a result of which one path or another one is taken.
     [[nodiscard]] Kept eitherOf(Kept left, Kept right)
     {
@@ -155,6 +143,7 @@ ValueSources::ValueSources(TypedFile const& file, OwnedValues& values): _file { 
         examine(functions);
     }
     _held.clear();
+    _flows.clear();
 }
 
 Origin ValueSources::originOf(syntax::Expr const& expr)
@@ -223,11 +212,18 @@ std::map<std::string, ResultSources, std::less<>> ValueSources::functions() cons
         auto const known = _functions.find(binding.node);
         if (!name || known == _functions.end() || binding.kind == BindingKind::Setter)
             continue;
-        auto const& [given, parameters] = known->second;
+        auto const& [given, parameters, storage] = known->second;
         auto const isUnsure = given.isUnsure || given.isCircle || !given.locals.empty();
-        auto sources = ResultSources {
-            .hasNew = given.hasNew, .isUnsure = isUnsure, .owner = given.owner, .parameters = parameters
-        };
+        auto sources = ResultSources { .hasNew = given.hasNew,
+                                       .isUnsure = isUnsure,
+                                       .owner = given.owner,
+                                       .parameters = parameters,
+                                       .stored = {} };
+        // Nobody can look into the functions around it, so a parameter without an entry is not sure.
+        sources.stored.assign(parameters.size(), { .canBeStored = true });
+        for (auto const& [stored, parameter]: std::views::zip(sources.stored, storage.parameters))
+            stored = { .canBeStored = parameter.argument.canBeStored || !parameter.lentTo.empty(),
+                       .lentTo = parameter.argument.lentTo };
         for (auto& kept: sources.parameters)
             if (given.isCircle)
                 kept = Kept::Unsure;
@@ -287,6 +283,15 @@ void ValueSources::noteValues(syntax::Pattern const& pattern, syntax::Expr const
                pattern.node);
 }
 
+void ValueSources::noteParameters(std::span<syntax::Parameter const> parameters)
+{
+    for (auto const& parameter: parameters)
+        syntax::forEachName(*parameter.pattern, [&](syntax::Pattern const& name) {
+            if (auto const* const local = _values.localOf(name.id))
+                _parameters.insert(nameOf(*local));
+        });
+}
+
 template <typename Part>
 void ValueSources::collect(Part const& part, std::vector<Source>& found)
 {
@@ -300,6 +305,8 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
         if (auto const* const local = _values.localOf(part.id))
             if (auto const known = _locals.find(*local); known != _locals.end())
                 _definitions.insert_or_assign(part.id, known->second);
+        if (auto const* const lambda = std::get_if<syntax::Lambda>(&part.node))
+            noteParameters(lambda->parameters);
         if (auto const* const match = std::get_if<syntax::Match>(&part.node))
             for (auto const& arm: match->arms)
                 noteValues(*arm.pattern, *match->subject);
@@ -332,6 +339,7 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
                     syntax::forEachChild(binding, inside);
                     continue;
                 }
+                noteParameters(binding.parameters);
                 for (auto const& parameter: binding.parameters)
                     collect(*parameter.pattern, found);
                 collect(*binding.body, found);
@@ -342,6 +350,7 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
         if (auto const* const property = std::get_if<syntax::PropertyDecl>(&part.node))
             for (auto const& accessor: property->accessors)
             {
+                noteParameters(accessor.function.parameters);
                 for (auto const& parameter: accessor.function.parameters)
                     collect(*parameter.pattern, found);
                 collect(*accessor.function.body, found);
@@ -356,10 +365,13 @@ void ValueSources::examine(std::span<Source const> functions)
     auto const isNone =
         Held { .hasNew = false, .isUnsure = false, .isCircle = true, .owner = {}, .locals = {} };
     for (auto const& each: functions)
-        _functions.insert_or_assign(each.name, Function { .given = isNone, .parameters = {} });
+        _functions.insert_or_assign(
+            each.name,
+            Function { .given = isNone, .parameters = {}, .storage = { .parameters = {}, .others = {} } });
     for ([[maybe_unused]] auto const round: std::views::iota(0, MaxRounds))
     {
         _held.clear();
+        _flows.clear();
         auto isSame = true;
         for (auto const& each: functions)
         {
@@ -372,7 +384,11 @@ void ValueSources::examine(std::span<Source const> functions)
             return;
     }
     for (auto const& each: functions)
-        _functions.at(each.name).given.isUnsure = true;
+    {
+        auto& known = _functions.at(each.name);
+        known.given.isUnsure = true;
+        known.storage = {};
+    }
 }
 
 ValueSources::Function ValueSources::functionOf(syntax::Binding const& binding)
@@ -392,7 +408,8 @@ ValueSources::Function ValueSources::functionOf(syntax::Binding const& binding)
 ValueSources::Function ValueSources::functionOf(std::span<syntax::Pattern const* const> parameters,
                                                 syntax::Expr const& body)
 {
-    auto result = Function { .given = heldIn(body), .parameters = {} };
+    auto result =
+        Function { .given = heldIn(body), .parameters = {}, .storage = storageOf(parameters, body) };
     for (auto const* const parameter: parameters)
         result.parameters.push_back(withoutPaths(keptBy(*parameter, result.given)));
     if (isUnreachable(body))
@@ -482,7 +499,7 @@ ValueSources::Held ValueSources::find(syntax::Expr const& expr)
             [&](syntax::Update const& node) {
                 return both(partOf(*node.base, Kept::Unsure), all(node.fields));
             },
-            [&](syntax::Comprehension const& node) { return ofElements(node); },
+            [&](syntax::Comprehension const& node) { return ofElements(expr, node); },
             // It gives the same value each time.
             [&](syntax::Lazy const& node) { return heldIn(*node.body); },
             [&](syntax::Unary const& node) {
@@ -519,9 +536,9 @@ ValueSources::Held ValueSources::find(syntax::Expr const& expr)
             },
             [&](syntax::TryFinally const& node) { return heldIn(*node.body); },
             [&](syntax::LetIn const& node) {
-                return ofBlock(std::span { &node.definition, 1 }, node.body.get());
+                return ofBlock(expr, std::span { &node.definition, 1 }, node.body.get());
             },
-            [&](syntax::Block const& node) { return ofBlock(node.statements, nullptr); },
+            [&](syntax::Block const& node) { return ofBlock(expr, node.statements, nullptr); },
             [](syntax::Unreachable const& /*node*/) { return Held {}; },
             [&](auto const& /*node*/) { return unknown(); },
         },
@@ -585,6 +602,10 @@ ValueSources::Held ValueSources::ofMatch(syntax::Match const& match)
         parts = tuple->elements | std::views::transform(&syntax::ExprPtr::get)
                 | std::ranges::to<std::vector<syntax::Expr const*>>();
     auto kept = std::vector<Kept>(parts.size(), Kept::Nothing);
+    // Whether something else can have what an arm gives, because of its body, its guard or one in front of
+    // it.
+    auto canBeStored = std::vector<bool>(parts.size(), false);
+    auto isInGuard = std::vector<bool>(parts.size(), false);
     auto result = std::optional<Held> {};
     for (auto const& arm: match.arms)
     {
@@ -593,18 +614,28 @@ ValueSources::Held ValueSources::ofMatch(syntax::Match const& match)
         for (auto const& [index, each]: std::views::zip(std::views::iota(std::size_t { 0 }), kept))
         {
             auto const isSplit = tuple != nullptr && patterns != nullptr && index < patterns->elements.size();
-            each = eitherOf(each, keptBy(isSplit ? *patterns->elements[index] : *arm.pattern, given));
+            auto const& pattern = isSplit ? *patterns->elements[index] : *arm.pattern;
+            auto const inArm = keptBy(pattern, given);
+            each = eitherOf(each, inArm);
+            if (!heldIn(*parts[index]).hasNew)
+                continue;
+            isInGuard[index] =
+                isInGuard[index] || (arm.guard && staysAfter(*arm.guard, pattern) != Stays::Never);
+            canBeStored[index] =
+                canBeStored[index]
+                || (isThere(inArm) && (isInGuard[index] || staysAfter(*arm.body, pattern) != Stays::Never));
         }
         forget(*arm.pattern, given);
         result = result ? either(std::move(*result), given) : std::move(given);
     }
     auto held = result.value_or(Held {});
-    for (auto const& [part, often]: std::views::zip(parts, kept))
-        held = both(std::move(held), named(heldIn(*part), often));
+    for (auto const& [part, often, isStored]: std::views::zip(parts, kept, canBeStored))
+        held = both(std::move(held), unsureIf(named(heldIn(*part), often), isStored));
     return held;
 }
 
-ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statements,
+ValueSources::Held ValueSources::ofBlock(syntax::Expr const& whole,
+                                         std::span<syntax::StmtPtr const> statements,
                                          syntax::Expr const* last)
 {
     if (last == nullptr && !statements.empty())
@@ -632,7 +663,11 @@ ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statem
                 for (auto const& each: statements)
                     held = both(std::move(held), unknownIn(*each));
             else if (!isFunction)
-                held = both(std::move(held), named(heldIn(*binding.body), kept));
+            {
+                auto value = named(heldIn(*binding.body), kept);
+                auto const canBeStored = value.hasNew && staysAfter(whole, *binding.target) != Stays::Never;
+                held = both(std::move(held), unsureIf(std::move(value), canBeStored));
+            }
             else if (isThere(kept)) // Something holds the function, which can be called there.
                 held = both(std::move(held), unknownIn(*binding.body));
         }
@@ -640,7 +675,7 @@ ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statem
     return held;
 }
 
-ValueSources::Held ValueSources::ofElements(syntax::Comprehension const& list)
+ValueSources::Held ValueSources::ofElements(syntax::Expr const& whole, syntax::Comprehension const& list)
 {
     auto held = heldIn(*list.body);
     auto sources = std::vector<Held> {};
@@ -652,7 +687,9 @@ ValueSources::Held ValueSources::ofElements(syntax::Comprehension const& list)
         // its elements.
         if ((generator.guard || isRepeated) && isThere(kept))
             kept = Kept::Unsure;
-        sources.push_back(named(heldIn(*generator.source), kept));
+        auto source = named(heldIn(*generator.source), kept);
+        auto const canBeStored = source.hasNew && staysAfter(whole, *generator.pattern) != Stays::Never;
+        sources.push_back(unsureIf(std::move(source), canBeStored));
         isRepeated = true;
     }
     for (auto const& generator: list.generators)
@@ -757,12 +794,18 @@ ValueSources::Held ValueSources::ofCall(syntax::Expr const& call)
 ValueSources::Function ValueSources::namedFunction(syntax::Expr const& name)
 {
     auto const fromOutside = [](ResultSources const& sources) {
-        return Function { .given = { .hasNew = sources.hasNew,
-                                     .isUnsure = sources.isUnsure,
-                                     .isCircle = false,
-                                     .owner = sources.owner,
-                                     .locals = {} },
-                          .parameters = sources.parameters };
+        return Function {
+            .given = { .hasNew = sources.hasNew,
+                       .isUnsure = sources.isUnsure,
+                       .isCircle = false,
+                       .owner = sources.owner,
+                       .locals = {} },
+            .parameters = sources.parameters,
+            .storage = { .parameters = sources.stored | std::views::transform([](StoredArgument argument) {
+                                           return StoredParameter { .argument = argument, .lentTo = {} };
+                                       })
+                                       | std::ranges::to<std::vector>() }
+        };
     };
     auto const ofFile = [&](syntax::NodeId node) {
         auto const known = _functions.find(node);
@@ -787,6 +830,7 @@ ValueSources::Function ValueSources::namedFunction(syntax::Expr const& name)
                 result.given.locals.emplace(
                     nameOf(local.local),
                     Held::Local { .kept = Kept::Once, .text = text, .isFunction = true });
+                result.storage.others = { .isSure = false, .lentTo = { nameOf(local.local) } };
                 return result;
             },
             [&](TopLevelRef const& own) {
@@ -798,7 +842,9 @@ ValueSources::Function ValueSources::namedFunction(syntax::Expr const& name)
             },
             [&](BuiltinRef const& builtin) {
                 if (handsOut(builtin))
-                    return Function { .given = {}, .parameters = { Kept::Once } };
+                    return Function { .given = {},
+                                      .parameters = { Kept::Once },
+                                      .storage = { .parameters = { StoredParameter {} } } };
                 auto const* const known = _values.catalogue().findFunction(builtin.name);
                 return fromOutside(known == nullptr ? ResultSources {} : known->sources);
             },
@@ -809,6 +855,7 @@ ValueSources::Function ValueSources::namedFunction(syntax::Expr const& name)
                 while (type != nullptr && std::holds_alternative<typedtree::FunctionType>(*type))
                 {
                     result.parameters.push_back(Kept::Once);
+                    result.storage.parameters.emplace_back();
                     type = &_file.types[std::get<typedtree::FunctionType>(*type).result];
                 }
                 return result;
@@ -837,6 +884,10 @@ ValueSources::Function ValueSources::functionIn(syntax::Expr const& expr)
         auto placeholders = std::vector<syntax::Expr const*> {};
         addPlaceholders(*lambda->body, placeholders);
         auto result = functionOf({}, *lambda->body);
+        auto numbers = std::map<Name, std::size_t> {};
+        for (auto const& [number, each]: std::views::zip(std::views::iota(std::size_t { 0 }), placeholders))
+            numbers.emplace(nameOf(*each), number);
+        result.storage = storageOf(numbers, placeholders.size(), *lambda->body);
         for (auto const* const each: placeholders)
         {
             auto const known = result.given.locals.extract(nameOf(*each));
@@ -850,6 +901,8 @@ ValueSources::Function ValueSources::functionIn(syntax::Expr const& expr)
     {
         auto first = functionIn(isForward ? *both->left : *both->right);
         auto second = functionIn(isForward ? *both->right : *both->left);
+        first.given = unsureIf(std::move(first.given), storedAs(second, 0, {}) != Stored {});
+        first.storage = storageOfBoth(std::move(first.storage), second);
         auto kept = second.parameters.empty() ? Kept::Unsure : second.parameters.front();
         if (kept == Kept::ByFunction)
             kept = Kept::Unsure;
@@ -858,7 +911,16 @@ ValueSources::Function ValueSources::functionIn(syntax::Expr const& expr)
         first.given = ValueSources::both(std::move(second.given), scaled(std::move(first.given), kept));
         return first;
     }
-    return { .given = unknownIn(function), .parameters = {} };
+    auto result = Function { .given = unknownIn(function), .parameters = {} };
+    if (auto const* const local = rootLocalOf(_file, function))
+        result.storage.others = { .isSure = false, .lentTo = { nameOf(local->local) } };
+    return result;
+}
+
+bool ValueSources::isInParameter(syntax::Expr const& function) const
+{
+    auto const* const local = rootLocalOf(_file, function);
+    return local != nullptr && _parameters.contains(nameOf(local->local));
 }
 
 Kept ValueSources::keptByFunctions(Application const& application)
@@ -897,6 +959,7 @@ ValueSources::Function ValueSources::apply(Application const& application)
 {
     auto const function = rootFunction(*application.function);
     auto const byFunctions = keptByFunctions(application);
+    auto const isOfCaller = isInParameter(*application.function);
     auto given = function.given;
     auto left = std::vector<Kept> {};
     for (auto const& [index, kept]: std::views::zip(std::views::iota(std::size_t { 0 }), function.parameters))
@@ -905,16 +968,21 @@ ValueSources::Function ValueSources::apply(Application const& application)
     for (auto const& argument: application.arguments)
     {
         auto const kept = keptAs(function, argument, byFunctions);
+        // The function can put a new value somewhere, and still give it.
+        auto const isStored = [&](Held const& held) {
+            return held.hasNew && storedAs(function, argument.parameter, application.arguments) != Stored {};
+        };
         // The function that the call gives gets an argument, too, and nobody has looked at that one.
         if (kept == Kept::Unsure && argument.parameter >= function.parameters.size())
             given.isUnsure = true;
         if (!_values.isFunction(argument.value->id))
         {
             auto held = scaled(heldIn(*argument.value), kept);
-            if (kept == Kept::ByFunction)
+            if (kept == Kept::ByFunction || isOfCaller)
                 for (auto& local: held.locals | std::views::values)
                     local.isByCaller = true;
-            given = both(std::move(given), held);
+            auto const canBeStored = isStored(held);
+            given = both(std::move(given), unsureIf(std::move(held), canBeStored));
             continue;
         }
         if (!isThere(kept))
@@ -923,9 +991,12 @@ ValueSources::Function ValueSources::apply(Application const& application)
         auto results = functionIn(*argument.value).given;
         for (auto& local: results.locals | std::views::values)
             local.kept = within(Kept::Unsure, local.kept);
-        given = both(std::move(given), results);
+        auto const canBeStored = isStored(results);
+        given = both(std::move(given), unsureIf(std::move(results), canBeStored));
     }
-    return { .given = std::move(given), .parameters = std::move(left) };
+    return { .given = std::move(given),
+             .parameters = std::move(left),
+             .storage = storageOfRest(function, application.arguments) };
 }
 
 // }}}
@@ -980,6 +1051,12 @@ ValueSources::Held ValueSources::scaled(Held held, Kept kept)
                  .locals = kept == Kept::Nothing ? std::move(held.locals) : std::map<Name, Held::Local> {} };
     if (kept != Kept::Partly && std::exchange(held.hasNew, false))
         held.isUnsure = true;
+    return held;
+}
+
+ValueSources::Held ValueSources::unsureIf(Held held, bool canBeStored)
+{
+    held.isUnsure = held.isUnsure || (canBeStored && held.hasNew);
     return held;
 }
 
