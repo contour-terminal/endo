@@ -43,7 +43,8 @@ Thread.serve 8 (fun () -> accept listener) (fun (connection: own Connection) ->
 ```
 
 No use after closing, no change behind somebody's back, no data race and no circle of locks: errors when compiling. A
-script that uses none of these words looks as it does today.
+script that uses none of these words looks as it does today. **The price of this simplicity: a reference cannot be kept
+or returned.**
 
 **What it costs.** The runtime module and the data part of the code generator are written anew, since values move from
 WebAssembly's collected objects to linear memory. Afterwards a mistake of *our compiler* can corrupt the memory of the
@@ -67,13 +68,15 @@ on. This is the method of Koka (Perceus) and Lean 4. The type tells whether coun
 Immutable values hold only older values, so only a `ref` can close a circle. A `ref` cannot hold functions (the spec).
 What could break the invariant is a function, `lazy` or `seq`, because its type does not show what it holds. So:
 
-- **Holding counts as using.** Such a value holds the outer names in its body and the arguments that it was given. If
-  the type of one shows a `ref` or `state`, a function has `state` too, even if it only passes the value along. A `lazy`
-  or `seq` must be pure, so there it is an error. A `ref` that stays local keeps its exception (D9).
-- **In generic code, the body decides.** What has the type `'a` may hold a `ref`. If a `lazy` or `seq` holds such a
-  value, or a function does that leaves the body, then `'a` gets the limit `crosses`: no `ref`, no `gc`, no `state` in
-  it. It is inferred for private functions and written for exported ones, like `ordered`. For a function parameter that
-  is held, the effects of the parameter count (D2); a `lazy` or `seq` can hold it only if its type states them.
+- **Holding counts as using.** Such a value holds the outer names in its body, also those of the top level, and the
+  arguments that it was given. If the type of one shows a `ref` or `state`, a function has `state` too, even if it only
+  passes the value along. A `lazy` or `seq` must be pure, so there it is an error. A `ref` that stays local keeps its
+  exception (D9).
+- **In generic code, the body decides.** A value whose type contains `'a` may hold a `ref`. If a `lazy` or `seq` holds
+  such a value, or a function does that leaves the body, then `'a` gets the limit `crosses`: no `ref`, no `gc`, no
+  `state` in it. It is inferred for private functions and written for exported ones, like `ordered`. For a function
+  parameter that is held, the effects of the parameter count (D2); a `lazy` or `seq` can hold it only if its type states
+  them.
 
 <!-- endo-no-check -->
 ```endo
@@ -111,7 +114,9 @@ also not through a local function. These places always keep their count while a 
 Then the count is at least 2, and `map` copies. No analysis across functions is needed: whoever finds the count 1 is the
 last one who can read the value. The new value is complete before it is written into the place, and only then the old
 one is released. For the same reason a function that "only looks" gets its own count when the value comes from a place
-that can be written meanwhile: a top-level `let mut` or a `ref`.
+that can be written meanwhile: a top-level `let mut`, a `ref`, or a `let mut`, `mut` parameter or field that a function
+given to the same call changes. So `xs |> each (fun x -> xs <- [])` is fine, and `each` walks through the old list: a
+level 1 argument is read before the call, and is a value of its own, not a loan.
 
 The price: `state <- update state` at the top level, or on a `ref`, copies what it changes. That is the most common way
 to write it. A loop over a local `let mut` in a function reuses. Who needs changes in place for sure takes a `Buffer`.
@@ -143,8 +148,8 @@ call or a use. **Endo takes Hylo's rules for parameters**:
 
 1. **One owner.** An owned value belongs to one name, field or element.
 2. **Lending ends with the call.** A lent value can be read, matched and passed on, not stored, returned or kept.
-3. **Many readers or one changer.** While a value is lent for changing, nobody else can use it or a part of it. While it
-   is lent for reading, nobody can change it.
+3. **Many readers or one changer.** While a name is lent for changing, nobody else can use it or a part of it. While an
+   owned value is lent for reading, nobody can change it.
 4. **Handed over is gone.** The old name cannot be used afterwards.
 
 | | Endo | Hylo | Rust |
@@ -158,7 +163,8 @@ It costs less than it seems, because most of what one wants to return is level 1
 out a `str` without a copy. A parser keeps its input as `str`, and a position. So: **no returned places**. Subscripts
 like Hylo's can be added later, as syntax for "pass a function".
 
-- What is written: `own` and `mut` at a parameter, `mut` at the call. If a word is missing, the error has the line.
+- What is written: `own` and `mut` at a parameter, `mut` at the call. If a word is missing, the error has the line. The
+  word is `mut` and not `change`, because it is reserved already and known from `let mut`.
 - Only a `let mut` or a `mut` parameter can be lent for changing. This works for every type, also `mut i64`, and
   replaces many uses of `ref`. The type has to be the same: a `Port` cannot be lent as `mut i64`, which could write
   70000 into it.
@@ -216,6 +222,8 @@ let collect = each (fun line -> append (mut long) line)
 - **It lends what it uses, for the whole call:** for reading what it reads, for changing what it changes. Two functions
   given to one call lend at the same time, since one may run inside or beside the other. This also refuses the harmless
   `choose flag (fun () -> n <- 1) (fun () -> n <- 2)`.
+- It cannot hand over an outer name, since it may run twice. The value goes along as an argument, as in the pool
+  [below](#locks).
 - One that changes an outer name cannot have a parameter that contains a function, `lazy` or `seq`: through it, the
   lambda could be entered again in the middle of its change. Swift has a rule for the same hole (SE-0176). It is also
   not pure.
@@ -234,7 +242,7 @@ with an owned field has to say `own type`. A `ref`, `lazy`, `seq` or `gc` type c
 |---|---|---|
 | `'a` | levels 1 and 3 | may copy it, keep it or drop it |
 | `'a: lent` | all levels | only looks: it never copies, keeps, returns or drops an `'a`. For `length`, `each`, `exists`, `fold`, `isSome` |
-| `own 'a` at a parameter | all levels | takes it over and hands it on: constructors, `Option.map`, `Buffer` |
+| `own 'a` at a parameter | all levels | is checked as for an owned type, so `(x, x)` is an error: constructors, `Option.map`, `Buffer` |
 
 `lent` is inferred like the other limits, and written in exported signatures. So `length connections` and
 `connections |> each (fun c -> ping c)` work. `filter` and `sort` do not: they would need a second owner.
@@ -256,7 +264,7 @@ so a collected `Node` could never release the text that it holds.
 | `lazy`, `seq` | counted | error | error, a `gc` value has a `ref` |
 | `own` | counted, released with the owner | finished with it, last field first | counted |
 | `gc` | counted | error: nobody knows when it ends | the normal case |
-| `Lock` | without `ref`, function, `lazy`, `seq` | only without `closed by` | error |
+| `Lock` | without `ref`, function, `lazy`, `seq` | fine; with `closed by` in it, the lock is owned too | error |
 
 ## Threads
 
@@ -272,7 +280,7 @@ let (users, orders) = Thread.both (fun () -> loadUsers ()) (fun () -> loadOrders
 ```
 
 - `Thread.serve count next handle` calls `next` in the calling thread until it gives `None`, while `count` threads
-  handle the values. The three kinds above cover servers and parallel work on data.
+  handle the values.
 - What this cannot say: start here, await there. `Thread.scope` with handles can follow later. It needs one more rule:
   what a thread borrows stays lent until the *scope* ends.
 - Results come in the order of the input. Starting threads has the effect `threads`. Jobs at the prompt are processes,
@@ -285,10 +293,10 @@ The limit `crosses` stands at a type variable or a function parameter:
 
 | Value | Crosses? |
 |---|---|
-| Level 1 without a `ref`; `Lock`, `Atomic` | yes, shared without a copy |
+| Level 1 without a `ref`; `Lock`, `Atomic` | yes, shared without a copy. An owned lock is lent |
 | `ref`, `gc`, and whatever contains one | no; the hint names `Lock` |
 | A function | if it has no `state`; by the invariant it then holds no `ref` |
-| Owned, handed over | yes, if its parts cross |
+| Owned, handed over | yes, if its parts cross and its closing function has no `state` |
 | Owned, lent for reading | yes, if its parts cross. **A type without visible parts, such as `FileHandle`, does not**, unless its declaration says so: reading a file moves its position |
 | Owned, lent for changing | no |
 
@@ -306,12 +314,12 @@ one working directory and one environment, so `cd` and `Env.set` should have `st
 Counting with atomic operations is slow, so an object is counted that way only after it was **marked** as shared, as in
 Lean and Koka. Every way to a second thread has to mark; each of these four is a test:
 
-1. **Crossing.** The value and all it holds are marked before the thread starts, also if it is only lent: a thread that
-   takes a `str` out of a lent `Buffer<str>` counts that `str`.
+1. **Crossing.** The value and all it holds are marked before a thread gets it, handed over or only lent, also while
+   threads run, as in `Thread.serve`: a thread that takes a `str` out of a lent `Buffer<str>` counts that `str`.
 2. **Into a `Lock`.** What a change put into the content is marked before the lock is released.
 3. **A `lazy` that was marked.** One thread takes the body out with one atomic exchange and computes; others wait. The
    value is marked before it is stored. If the body fails a check, it goes back, and the program stops. The wait cannot
-   be part of a circle: a `lazy` holds only older ones, and its body is pure, so it takes no lock, and ends.
+   be part of a circle, see appendix C.
 4. **What a thread reaches without crossing.** Each thread has its own copy of the top-level *names*; the objects are
    the same. They are marked when a thread is started, those that are new since the last time. Constants in the code and
    the library's data are never counted.
@@ -352,13 +360,34 @@ Lock.read journal (fun j -> sell (last j))
 
 - While a lock is held, three things are refused: `threads`, `diverge` (and so `process`), and calling a function whose
   effects are not stated.
-- **The content cannot contain a type that is `closed by` a function.** Such a value would end with the last user of the
-  lock, which is no place in the program, and its closing function could want a lower lock. So a pool of open
-  connections in a lock cannot be written; give each thread its own.
+- **A lock whose content has a `closed by` type is owned itself.** It has one owner, is lent to the threads, and ends
+  with its content at the owner's end. There, closing is checked as a call like any other. Without this rule, it would
+  end with its last user, which is no place in the program. The price: such a lock cannot be inside of a level 1 value.
+- A value that ends inside of `Lock.change` is closed with the lock held. So its closing function may only take locks of
+  higher levels, and must not have `threads` or `diverge`.
 - The checker alone handles levels that are written as numbers. Computed ones, such as a lock for each account, need Z3;
   until then a check at run time compares them and stops with a message instead of hanging. They can come later, as can
   `Lock.changeBoth a b f` for two locks of one level.
 - [Appendix C](#c-why-levels-are-enough) shows why this is enough.
+
+A pool of connections, as every server needs it:
+
+<!-- endo-no-check -->
+```endo
+let pool = Lock.at 10 (openAll 8)                 // Lock<Buffer<Connection>, 10>: owned by the script
+
+let answer (query: str): result<str, Error> uses net, shared 10 =
+    match Lock.change pool (fun free -> Buffer.pop (mut free)) with
+    | Some connection ->                          // ours now: no lock is held while we ask
+        let reply = ask connection query
+        Lock.changeWith pool connection (fun free c -> Buffer.push (mut free) c)        // 'c' is handed over
+        reply
+    | None -> Error noneLeft
+
+let replies = queries |> Thread.map answer        // lends 'pool' to all threads; it ends with the script
+```
+
+If a check fails in `ask`, the thread is the owner and closes its connection.
 
 **Not covered:** waiting for a socket, pipe, process, file lock or person. Two threads that talk through a socket can
 still wait for each other. Channels are left out at first; receiving from one would have the effect `diverge`.
@@ -423,8 +452,8 @@ Nothing here was measured for Endo. A trial has to compare time, size and start 
   pool of threads that stay ready.
 - Counting itself, and a branch at each count. The Koka paper reports a tree benchmark within 10 % of C++'s `std::map`,
   but through a C compiler and a tuned allocator; here all goes through Isoline's compiler.
-- Freeing a long list takes time in proportion to its length, where its last user is done, and must not recurse.
-- An element of a `list<i64>` takes 40 bytes on Isoline today, and would take 24 (computed from the layouts).
+- Freeing a long list takes time in proportion to its length, where its last user is done, and must not recurse. In
+  return, an element of a `list<i64>` would take 24 bytes instead of 40 (computed from the layouts).
 
 ## Rules that come early
 
@@ -438,7 +467,6 @@ So that no program is written that has to change later:
 | E4 | `Some (h, h)` is an error, `'h' is given on twice` | Task 3 of 1.2, which accepts it today | nobody |
 | E5 | Reserved: `own`, `gc`, `crosses`, `lent`, `unsafe`, `extern`, where each can stand | with the switch | nobody |
 | E6 | `process` implies everything except `state` | **in 1.2 now** (R153) | few: a file that uses both |
-| E7 | Nothing tells whether two values are one object, or when one is freed | true today | nobody |
 | E8 | `cd`, `Env.set`, `let export`, `set`, `unset` have `state` beside `env` | 1.2, if question 3 says yes | scripts that change the folder |
 
 A function that closes its argument cannot say so before `own` exists. Such programs do change later; `--fix` can add
@@ -475,9 +503,13 @@ page of the documentation, started now.
 2. **Does a failed check in one handler end the whole server, until proofs exist?** Recommended: yes for now, knowingly,
    and as the first thing to look at again. If only this handler failed, it could leave broken locks that others need.
 3. **Do `cd` and `Env.set` count as `state`?** Recommended: yes, since all threads share both. It changes the approved
-   table of effects, and scripts that use them say one more word.
-4. **Is the word for "may change it" `mut` or `change`?** Recommended: `mut`, as in this text. It is reserved already,
-   and known from `let mut`. `change` is a likely name in programs, and would have to be reserved everywhere.
+   table of effects, and has a price: a script with `& cd build` then needs `uses env, state`.
+4. **Is it acceptable that references cannot be kept or returned, and that threads exist only as calls that wait for
+   them?** Recommended: yes. In C++ words, there is no `Connection& find(…)`, no iterator or `span` as a member, no
+   `lock_guard`, no `std::thread` that is joined elsewhere. Instead: an index or a function, a position, `Lock.change`,
+   `Thread.both`. Both can be loosened later without breaking programs: stored references as new types with lifetimes,
+   for which checker and prover grow a lot, and `Thread.scope` as a new call. Only threads without any scope cannot be
+   added so: they would break the argument about locks.
 5. **Does infinity stay a value of `f64`?** Recommended: yes. Without it, each `+` and `*` could fail by overflow. With
    it, some proofs need `isFinite`.
 
@@ -495,9 +527,9 @@ Thread.serve 8 next (fun (c: own Connection) ->
 let inFolder (dir: str) = (& cd (dir); ignore (File.readAll "notes.txt"))
 dirs |> Thread.each inFolder
 
-// 4. Recommended: the first.
-append (mut numbers) 5
-append (change numbers) 5
+// 4. Not 'Connection& busiest(…)', but its index. Not a thread and a join, but one call.
+ping connections[busiest connections]
+let (table, _) = Thread.both (fun () -> loadTable ()) (fun () -> warmUp ())
 
 // 5. Recommended: (inf, inf). Else a failed check, as for whole numbers.
 println (1.0 / 0.0, 1e308 * 10.0)
@@ -537,14 +569,18 @@ the parts of each new object, in every program.
 ### C. Why levels are enough
 
 Suppose some threads wait in a circle. A thread waits for threads that it started, for a lock, or for a `lazy` that
-another one computes. The last cannot be part of a circle, see above. Whoever waits for its threads holds no lock,
-because `threads` is refused while one is held. So only the thread that started *it* can wait for it, and that one holds
-no lock either; this leads up the tree of calls and never back. What is left are threads that wait for locks, each for a
-higher level than all it holds, and that is no circle.
+another one computes. The last needs no level, even while a lock is held: the body of a `lazy` is pure, so whoever
+computes it takes no lock and starts no thread, and waits at most for a `lazy` that is older. This rests on the
+invariant of level 1. If the body has a measure that is not proven yet, it may run forever, and those who wait for it
+hang, too; that is no circle, but it hangs. Whoever waits for its threads holds no lock, because `threads` is refused
+while one is held. So only the thread that started *it* can wait for it, and that one holds no lock either; this leads
+up the tree of calls and never back. What is left are threads that wait for locks, each for a higher level than all it
+holds, and that is no circle.
 
 This needs that the checker sees every place that takes a lock, also the closing functions that nobody wrote a call for.
-Hence "each end is a call", and no `closed by` in a lock. One duty for the runtime: if all threads of the pool are busy,
-a thread that waits for its own runs them itself.
+Hence "each end is a call", and an owner for each lock with `closed by` in it. When that owner ends, no thread uses the
+lock any more, since threads end with their call. One duty for the runtime: if all threads of the pool are busy, a
+thread that waits for its own runs them itself.
 
 ### D. More programs that are refused
 
