@@ -195,6 +195,11 @@ class ModuleBuilder
     /// @return Its index, imported functions counted.
     [[nodiscard]] uint32_t indexOf(FunctionRef function) const;
 
+    /// The index of @p global in the module. Known only after finish().
+    /// @param global The global.
+    /// @return Its index, imported globals counted.
+    [[nodiscard]] uint32_t indexOf(GlobalRef global) const;
+
     /// The functions added, in the order of their indices, for their source ranges and names.
     /// @return The functions.
     [[nodiscard]] std::deque<FunctionBuilder> const& functions() const noexcept { return _functions; }

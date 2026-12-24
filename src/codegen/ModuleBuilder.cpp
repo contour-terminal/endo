@@ -259,6 +259,13 @@ uint32_t ModuleBuilder::indexOf(FunctionRef function) const
     return _functionSpace.indexOf(std::to_underlying(function));
 }
 
+uint32_t ModuleBuilder::indexOf(GlobalRef global) const
+{
+    if (_stage == Stage::Open)
+        throw BuilderMisuse { "the index of a global is known only after finish()" };
+    return _globalSpace.indexOf(std::to_underlying(global));
+}
+
 ModuleBuilder::IndexSpace const& ModuleBuilder::spaceOf(wasm::ExternKind kind) const
 {
     switch (kind)

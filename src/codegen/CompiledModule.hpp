@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <codegen/DebugTables.hpp>
 #include <runtime/ValueDisplay.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -124,6 +125,7 @@ struct CompiledModule
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
     std::vector<TableDescription> tables;     ///< By the number that a program shows them with.
     std::optional<SessionParts> session;      ///< Nothing for all but a session with a name.
+    DebugTables debug = {};                   ///< The variables, for a debugger. The library has none.
 };
 
 /// Whose fault an error of the compiler is. None is that of the user, whose program was checked before.

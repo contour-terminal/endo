@@ -236,6 +236,17 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
     _values.insert_or_assign(binding, LocalStorage { place, representation });
 }
 
+void ModuleContext::noteLocal(typedtree::LocalId local,
+                              FunctionBuilder const& code,
+                              LocalStorage const& storage)
+{
+    _boundLocals.push_back({ .owner = _owner,
+                             .local = local,
+                             .function = code.ref(),
+                             .place = storage.placeIn(code),
+                             .runtimeType = storage.representation().runtimeType });
+}
+
 LocalStorage const& ModuleContext::value(typedtree::BindingId binding) const
 {
     return _values.at(binding);
@@ -272,6 +283,19 @@ wasm::ValueType LocalStorage::slotType(Representation const& representation) noe
     if (type.kind == wasm::ValueKind::Ref)
         type.nullable = wasm::Nullable::Yes;
     return type;
+}
+
+VariablePlace LocalStorage::placeIn(FunctionBuilder const& code) const
+{
+    return std::visit(
+        core::Overloaded {
+            [&](Local local) -> VariablePlace { return InLocal { .local = code.indexOf(local) }; },
+            [&](FrameSlot const& slot) -> VariablePlace {
+                return InFrame { .local = code.indexOf(slot.frame), .field = slot.field };
+            },
+            [](auto const&) -> VariablePlace { return std::monostate {}; },
+        },
+        _place);
 }
 
 std::optional<GlobalRef> LocalStorage::global() const noexcept
@@ -393,6 +417,7 @@ Lowered Lowering::lowerAs(typedtree::ExprId id, Representation const& wanted)
 void Lowering::bind(typedtree::LocalId local, LocalStorage const& storage)
 {
     _locals.insert_or_assign(local, storage);
+    _module.noteLocal(local, _code, storage);
 }
 
 LocalStorage const& Lowering::declareLocal(typedtree::LocalId local,

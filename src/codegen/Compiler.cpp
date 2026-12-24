@@ -7,6 +7,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <map>
 #include <new>
 #include <optional>
 #include <ranges>
@@ -20,6 +21,7 @@
 
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
+#include <codegen/DebugScopes.hpp>
 #include <codegen/FunctionValues.hpp>
 #include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
@@ -133,6 +135,7 @@ namespace
     Lowered defineFunction(ModuleContext& module, PendingFunction const& pending)
     {
         auto& code = *pending.code;
+        module.startOwner(pending.id);
         auto lowering = Lowering { module, code, pending.target.result };
         auto position = uint32_t { 0 };
         for (auto const& [param, representation]:
@@ -180,6 +183,7 @@ namespace
         auto const& all = module.tree().main().statements;
         auto const range = all.empty() ? typedtree::SourceRange {} : module.tree().expr(all.back()).range;
         code.at(range);
+        module.startOwner(std::nullopt);
         auto lowering = Lowering { module, code, Representation {}, BodyKind::Main };
         // A value can get its value deep in a statement, so each scope starts at the first one and asks at
         // its end whether there is something to close. The last value is closed first.
@@ -368,6 +372,56 @@ namespace
         return parts;
     }
 
+    /// The variables of the module, for a debugger.
+    DebugTables debugTablesOf(ModuleContext& module)
+    {
+        auto const& tree = module.tree();
+        auto& builder = module.builder();
+        auto tables = DebugTables { .types = tree.types(), .variables = {}, .values = {} };
+
+        // The code of an owner is written in one go.
+        auto known = std::map<typedtree::LocalId, SourceLocal> {};
+        auto home = std::map<typedtree::LocalId, uint32_t> {};
+        auto const isSameOwner = [](auto const& left, auto const& right) {
+            return left.owner == right.owner;
+        };
+        for (auto const& ofOwner: module.boundLocals() | std::views::chunk_by(isSameOwner))
+        {
+            known = localsOf(tree, ofOwner.front().owner);
+            home.clear();
+            for (auto const& bound: ofOwner)
+            {
+                auto const source = known.find(bound.local);
+                if (source == known.end() || source->second.name.empty())
+                    continue;
+                // The function that binds a local is the first one, since a lambda copies its value.
+                auto const function = builder.indexOf(bound.function);
+                auto const isHome = home.try_emplace(bound.local, function).first->second == function;
+                tables.variables.push_back({ .function = function,
+                                             .name = source->second.name,
+                                             .kind = isHome ? source->second.kind : VariableKind::Captured,
+                                             .place = bound.place,
+                                             .type = source->second.type,
+                                             .runtimeType = std::string { bound.runtimeType },
+                                             .visible = source->second.visible });
+            }
+        }
+        std::ranges::stable_sort(tables.variables, {}, &DebugVariable::function);
+
+        for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+        {
+            if (!std::holds_alternative<typedtree::Value>(binding.definition) || binding.name.empty())
+                continue;
+            auto const& storage = module.value(typedtree::BindingId { static_cast<uint32_t>(index) });
+            tables.values.push_back(
+                { .name = binding.name,
+                  .global = storage.global().transform([&](GlobalRef it) { return builder.indexOf(it); }),
+                  .type = binding.type,
+                  .runtimeType = std::string { storage.representation().runtimeType } });
+        }
+        return tables;
+    }
+
     /// Assembles the module and what the session needs to know about it.
     CompiledModule assemble(ModuleContext& module)
     {
@@ -385,6 +439,7 @@ namespace
             .commands = module.takeCommands(),
             .tables = module.takeTables(),
             .session = std::move(session),
+            .debug = debugTablesOf(module),
         };
         for (auto const& function: builder.functions())
         {
