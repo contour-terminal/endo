@@ -28,7 +28,7 @@ namespace
     {
         std::string text;   ///< What it says, without white space at its end.
         std::size_t before; ///< The characters of code in front of it, besides white space, `;` and `,`,
-                            ///< which a line break can replace.
+                            ///< which a line break can replace, and parentheses, which a type can lose.
 
         bool operator==(PlacedComment const&) const = default;
     };
@@ -45,7 +45,7 @@ namespace
             auto const start = lines.offsetOf(frontend::startOf(comment.range));
             code +=
                 static_cast<std::size_t>(std::ranges::count_if(source.substr(at, start - at), [](char byte) {
-                    return !std::string_view { " \t\r\n;," }.contains(byte);
+                    return !std::string_view { " \t\r\n;,()" }.contains(byte);
                 }));
             auto text = comment.text;
             text.erase(text.find_last_not_of(" \t\r\n") + 1);

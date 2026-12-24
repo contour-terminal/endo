@@ -593,7 +593,8 @@ namespace
 }
 
 /// @return For each comment of a file, how many characters of code stand in front of it. White space and the
-///         separators `;` and `,`, which a line break can replace, do not count.
+///         separators `;` and `,`, which a line break can replace, do not count, nor do parentheses, which a
+///         type can lose.
 [[nodiscard]] std::vector<std::size_t> commentPlaces(std::string const& source,
                                                      frontend::syntax::File const& file)
 {
@@ -606,7 +607,7 @@ namespace
         auto const start = lines.offsetOf(frontend::startOf(comment.range));
         auto const written = std::string_view { source }.substr(at, start - at);
         code += static_cast<std::size_t>(std::ranges::count_if(
-            written, [](char byte) { return !std::string_view { " \t\r\n;," }.contains(byte); }));
+            written, [](char byte) { return !std::string_view { " \t\r\n;,()" }.contains(byte); }));
         places.push_back(code);
         at = lines.offsetOf(frontend::endOf(comment.range));
     }
