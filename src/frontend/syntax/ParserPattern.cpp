@@ -129,8 +129,14 @@ PatternPtr Parser::parseConsPatternRest(SourceRange const& start, PatternPtr fir
 PatternPtr Parser::parseAsPatternRest(SourceRange const& start, PatternPtr pattern)
 {
     take();
-    if (!peek().isName() || isBoundary(peek()))
-        failExpected("a name after 'as'");
+    auto const isWord = peek().isName() && !isBoundary(peek());
+    // `_` is no name, so it would name nothing.
+    auto const isIgnored = isWord && peek().text == "_";
+    if (!isWord || isIgnored)
+    {
+        failExpected("a name after 'as'", isIgnored ? "leave out 'as _'" : "");
+        return pattern;
+    }
     auto name = parseNamePattern();
     return make<Pattern>(spanFrom(start),
                          AsPattern { .pattern = std::move(pattern), .name = std::move(name) });

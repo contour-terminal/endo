@@ -553,6 +553,7 @@ namespace
             auto const ownDiverge = isOwn ? EffectSet { Effect::Diverge } : EffectSet {};
             auto const missing = typedtree::shortest(missingIn(main, allowedBy(_syntax.uses))) | ownDiverge;
             auto const reasons = reasonsFor(main.causes, missing);
+            auto const causeRange = reasons.empty() ? SourceRange {} : reasons.front().cause.range;
             declare(
                 { .body = main,
                   .uses = _syntax.uses,
@@ -561,9 +562,7 @@ namespace
                   .who = std::string { _file.resolved.kind == typedtree::FileKind::Session ? "this file"
                                                                                            : "this script" },
                   .place = " before the first statement",
-                  .range = _syntax.uses      ? _syntax.uses->range
-                           : reasons.empty() ? SourceRange {}
-                                             : reasons.front().cause.range,
+                  .range = _syntax.uses ? _syntax.uses->range : causeRange,
                   .definition = std::nullopt,
                   .missing = missing });
         }
@@ -670,19 +669,21 @@ namespace
                 }
             if (declaration.definition)
                 _mistakes.at(*declaration.definition).finding = _found.size();
-            _found.push_back(
-                { .diagnostic = { .severity = severity,
-                                  .message =
-                                      isCircle ? circleMessage(declaration.who, namesOf(others->second))
-                                      : reasons.empty() ? std::format("{} uses {}, but does not say so",
-                                                                      declaration.who,
-                                                                      inWords(declaration.missing))
-                                                        : messageOf(declaration.who, reasons.front()),
-                                  .file = {},
-                                  .range = declaration.range,
-                                  .hint = hintFor(declaration, reasons),
-                                  .fix = std::move(fix) },
-                  .notes = std::move(notes) });
+            auto const message = [&] {
+                if (isCircle)
+                    return circleMessage(declaration.who, namesOf(others->second));
+                if (reasons.empty())
+                    return std::format(
+                        "{} uses {}, but does not say so", declaration.who, inWords(declaration.missing));
+                return messageOf(declaration.who, reasons.front());
+            };
+            _found.push_back({ .diagnostic = { .severity = severity,
+                                               .message = message(),
+                                               .file = {},
+                                               .range = declaration.range,
+                                               .hint = hintFor(declaration, reasons),
+                                               .fix = std::move(fix) },
+                               .notes = std::move(notes) });
         }
 
         /// @return Why some code has its effects. Of a loop in it, that is the loop, also if another function
@@ -958,9 +959,9 @@ namespace
                 return allowed.empty()
                            ? std::format("{} accepts only functions without effects here", name)
                            : std::format("{} takes one that uses only {}", name, inWords(allowed));
-            auto const place = mismatch.taker.empty()          ? std::string { "the type of its place" }
-                               : isCapitalized(mismatch.taker) ? "the type of " + name
-                                                               : "the type of the field " + name;
+            auto place = std::string { "the type of its place" };
+            if (!mismatch.taker.empty())
+                place = (isCapitalized(mismatch.taker) ? "the type of " : "the type of the field ") + name;
             return std::format(
                 "{} allows {}", place, allowed.empty() ? "no effects" : "only " + inWords(allowed));
         }
@@ -982,7 +983,7 @@ namespace
             auto const tooMuch = tooMuchIn(mismatch);
             if (mismatch.kind == Kind::Lazy || mismatch.kind == Kind::Seq)
             {
-                auto const word = mismatch.kind == Kind::Lazy ? "a 'lazy'" : "a 'seq'";
+                auto const* const word = mismatch.kind == Kind::Lazy ? "a 'lazy'" : "a 'seq'";
                 if (mismatch.reason == Reason::Ref)
                     return std::format("{} has to be pure, but this uses the ref '{}'", word, mismatch.what);
                 if (mismatch.reason == Reason::Parameter)
@@ -1001,12 +1002,14 @@ namespace
                                    mismatch.what);
             auto const name = _places.nameAt(mismatch.range);
             auto const who = name.empty() ? std::string { "this function" } : std::format("'{}'", name);
-            auto const what = mismatch.reason != Reason::Effects
-                                  ? std::format("the effects of '{}' are not known", mismatch.what)
-                              : tooMuch == EffectSet { Effect::Diverge }
-                                  ? std::format("{} may never finish", who)
-                                  : std::format("{} uses {}", who, inWords(tooMuch));
-            return std::format("{}, but {}", what, takerOf(mismatch));
+            auto const what = [&] {
+                if (mismatch.reason != Reason::Effects)
+                    return std::format("the effects of '{}' are not known", mismatch.what);
+                if (tooMuch == EffectSet { Effect::Diverge })
+                    return std::format("{} may never finish", who);
+                return std::format("{} uses {}", who, inWords(tooMuch));
+            };
+            return std::format("{}, but {}", what(), takerOf(mismatch));
         }
 
         /// @param written The type that would have to change; null if it is not in this file.
