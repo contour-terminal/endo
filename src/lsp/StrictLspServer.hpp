@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <istream>
 #include <map>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -73,6 +74,7 @@ class StrictLspServer
     {
         std::filesystem::path path;  ///< Its file; empty if it has none.
         frontend::Analysis analysis; ///< What is known about its present text.
+        std::optional<int> version; ///< That of the text, as the editor counts; nothing if it did not say it.
     };
 
     using Json = nlohmann::json;
@@ -111,10 +113,15 @@ class StrictLspServer
     void didChangeWatchedFiles(Json const& params);
 
     /// Analyses a document with a new text, and those that import it.
-    void update(std::string const& uri, std::string text);
+    void update(std::string const& uri, std::string text, std::optional<int> version);
     /// Analyses all open documents again, after files have changed.
     void updateAll();
-    void analyse(std::string const& uri, std::filesystem::path const& path, std::string text);
+    void analyse(std::string const& uri,
+                 std::filesystem::path const& path,
+                 std::string text,
+                 std::optional<int> version);
+    /// @return Changes of one document as the editor takes them, with its version if possible.
+    [[nodiscard]] Json editOf(std::string const& uri, Document const& document, Json edits) const;
     void publish(std::string const& uri, Json diagnostics);
     /// @return The document that a request is about; null if it is not open.
     [[nodiscard]] Document const* documentOf(Json const& params) const;
@@ -130,6 +137,7 @@ class StrictLspServer
     std::map<std::string, Document> _documents; ///< By the URI.
     Stage _stage = Stage::Connected;
     bool _canWatchFiles = false; ///< Whether the editor can tell which files have changed.
+    bool _takesVersions = false; ///< Whether a change can say for which version of a document it is.
 };
 
 } // namespace endo::lsp

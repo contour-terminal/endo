@@ -176,10 +176,12 @@ namespace
     [[nodiscard]] bool wantsCorrections(Json const& params)
     {
         auto const only = Json::json_pointer { "/context/only" };
-        return !params.contains(only) || std::ranges::any_of(params.at(only), [](Json const& kind) {
-            auto const name = kind.get<std::string>();
-            return name.empty() || name == QuickFix;
-        });
+        // Some editors write what they leave out as null.
+        return !params.contains(only) || params.at(only).is_null()
+               || std::ranges::any_of(params.at(only), [](Json const& kind) {
+                      auto const name = kind.get<std::string>();
+                      return name.empty() || name == QuickFix;
+                  });
     }
 
     /// @return Whether two ranges have a place in common, if only where one ends and the other starts.
@@ -392,6 +394,8 @@ Json StrictLspServer::initialize(Json const& params)
     auto const watching =
         Json::json_pointer { "/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration" };
     _canWatchFiles = params.is_object() && params.value(watching, false);
+    auto const versions = Json::json_pointer { "/capabilities/workspace/workspaceEdit/documentChanges" };
+    _takesVersions = params.is_object() && params.value(versions, false);
     constexpr auto WholeText = 1;
     return Json {
         { "capabilities",
@@ -466,25 +470,29 @@ void StrictLspServer::exit(Json const& /*params*/)
 // }}}
 // {{{ Documents
 
-void StrictLspServer::analyse(std::string const& uri, std::filesystem::path const& path, std::string text)
+void StrictLspServer::analyse(std::string const& uri,
+                              std::filesystem::path const& path,
+                              std::string text,
+                              std::optional<int> version)
 {
-    auto document = Document { .path = path, .analysis = _analyzer.analyze(path, std::move(text)) };
+    auto document =
+        Document { .path = path, .analysis = _analyzer.analyze(path, std::move(text)), .version = version };
     publish(uri, diagnosticsIn(uri, document.analysis));
     _documents.insert_or_assign(uri, std::move(document));
 }
 
-void StrictLspServer::update(std::string const& uri, std::string text)
+void StrictLspServer::update(std::string const& uri, std::string text, std::optional<int> version)
 {
     auto const path = pathFromUri(uri);
     if (path.empty())
     {
-        analyse(uri, path, std::move(text));
+        analyse(uri, path, std::move(text), version);
         return;
     }
     auto const file = _modules.canonical(path);
     _modules.set(path, text);
     _analyzer.textChanged(file);
-    analyse(uri, path, std::move(text));
+    analyse(uri, path, std::move(text), version);
 
     auto importers = std::vector<std::string> {};
     for (auto const& [other, document]: _documents)
@@ -494,7 +502,10 @@ void StrictLspServer::update(std::string const& uri, std::string text)
     for (auto const& importer: importers)
     {
         auto const& document = _documents.at(importer);
-        analyse(importer, std::filesystem::path { document.path }, document.analysis.lines().source());
+        analyse(importer,
+                std::filesystem::path { document.path },
+                document.analysis.lines().source(),
+                document.version);
     }
 }
 
@@ -504,14 +515,17 @@ void StrictLspServer::updateAll()
     for (auto const& uri: uris)
     {
         auto const& document = _documents.at(uri);
-        analyse(uri, std::filesystem::path { document.path }, document.analysis.lines().source());
+        analyse(uri,
+                std::filesystem::path { document.path },
+                document.analysis.lines().source(),
+                document.version);
     }
 }
 
 void StrictLspServer::didOpen(Json const& params)
 {
     auto const document = params.at("textDocument").get<TextDocumentItem>();
-    update(document.uri, document.text);
+    update(document.uri, document.text, document.version);
 }
 
 void StrictLspServer::didChange(Json const& params)
@@ -520,8 +534,14 @@ void StrictLspServer::didChange(Json const& params)
         return;
     auto const& changes = params.at("contentChanges");
     // Each one has the whole text, so only the last one counts.
-    if (!changes.empty())
-        update(uriIn(params), changes.back().at("text").get<std::string>());
+    if (changes.empty())
+        return;
+    auto const& document = params.at("textDocument");
+    auto const version = document.find("version");
+    update(uriIn(params),
+           changes.back().at("text").get<std::string>(),
+           version != document.end() && version->is_number_integer() ? std::optional { version->get<int>() }
+                                                                     : std::nullopt);
 }
 
 void StrictLspServer::didSave(Json const& /*params*/)
@@ -592,6 +612,17 @@ Json StrictLspServer::hover(Json const& params)
                         .range = toProtocol(lines, found->range) };
 }
 
+Json StrictLspServer::editOf(std::string const& uri, Document const& document, Json edits) const
+{
+    if (!_takesVersions)
+        return Json { { "changes", Json { { uri, std::move(edits) } } } };
+    // With its version, the editor can refuse changes of a text that is no longer there.
+    auto const version = document.version ? Json(*document.version) : Json(nullptr);
+    return Json { { "documentChanges",
+                    Json::array({ Json { { "textDocument", Json { { "uri", uri }, { "version", version } } },
+                                         { "edits", std::move(edits) } } }) } };
+}
+
 Json StrictLspServer::codeAction(Json const& params)
 {
     auto const* const document = documentOf(params);
@@ -606,15 +637,16 @@ Json StrictLspServer::codeAction(Json const& params)
         // Without a certain correction there is only the hint in the message.
         if (diagnostic->fix.empty() || !touch(toProtocol(lines, diagnostic->range), range))
             continue;
-        auto action = Json(CodeAction {
-            .title = diagnostic->hint.empty() ? "correct: " + diagnostic->message : diagnostic->hint,
-            .kind = std::string { QuickFix },
-            .edit = WorkspaceEdit { .changes = { { uri, correctionOf(lines, *diagnostic) } } },
-            .diagnostics = {},
-            .isPreferred = true,
-            .data = {} });
+        auto action = Json(CodeAction { .title = diagnostic->hint.empty() ? "correct: " + diagnostic->message
+                                                                          : diagnostic->hint,
+                                        .kind = std::string { QuickFix },
+                                        .edit = {},
+                                        .diagnostics = {},
+                                        .isPreferred = true,
+                                        .data = {} });
         // As it was sent, so that the editor knows which one is meant.
         action["diagnostics"] = Json::array({ json });
+        action["edit"] = editOf(uri, *document, correctionOf(lines, *diagnostic));
         actions.push_back(std::move(action));
     }
     return actions;

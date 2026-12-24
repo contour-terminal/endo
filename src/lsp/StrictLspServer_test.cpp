@@ -538,10 +538,39 @@ TEST_CASE("Server: which corrections are asked for", "[lsp][actions]")
     };
     CHECK(answer(only("quickfix")).size() == 1);
     CHECK(answer(only("")).size() == 1);
+    // Some editors write what they leave out as null.
+    CHECK(answer(askedForActions({}, WholeFile, Json { { "only", nullptr } })).size() == 1);
     CHECK(answer(only("refactor")) == Json::array());
     CHECK(answer(askedForActions({}, WholeFile), EffectChecks::Off) == Json::array());
     // A document that is not open has none.
     CHECK(run({ askedForActions({}, WholeFile) }, {}, EffectChecks::On).resultOf(2) == Json::array());
+}
+
+TEST_CASE("Server: a correction says for which version it is", "[lsp][actions]")
+{
+    auto const answer = [](Json const& capabilities) {
+        auto const params = Json { { "capabilities", capabilities } };
+        return runRaw({ sendRequest("initialize", params, 1),
+                        opened("println 1"),
+                        changed("println 2"),
+                        askedForActions({}, WholeFile) },
+                      {},
+                      EffectChecks::On)
+            .resultOf(2);
+    };
+    auto const withVersion =
+        answer(Json::parse(R"({"workspace":{"workspaceEdit":{"documentChanges":true}}})"));
+    REQUIRE(withVersion.size() == 1);
+    auto const& edit = withVersion[0]["edit"];
+    CHECK_FALSE(edit.contains("changes"));
+    REQUIRE(edit["documentChanges"].size() == 1);
+    CHECK(edit["documentChanges"][0]["textDocument"] == Json { { "uri", Uri }, { "version", 2 } });
+    CHECK(edit["documentChanges"][0]["edits"][0]["newText"] == "uses console\n\n");
+    // An editor that does not know that gets the plain form.
+    auto const plain = answer(Json::object());
+    REQUIRE(plain.size() == 1);
+    CHECK_FALSE(plain[0]["edit"].contains("documentChanges"));
+    CHECK(plain[0]["edit"]["changes"][std::string { Uri }].size() == 1);
 }
 
 TEST_CASE("Server: hover shows effects if they are checked", "[lsp][hover]")
