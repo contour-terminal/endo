@@ -10,7 +10,9 @@
 uses console, state
 
 let steps (n: i64): i64 =
-    let mut left: i64 where self >= 0 = if n > 0 then n else 0
+    let mut left: i64 where self >= 0 =
+        if n > 0 then n
+        else 0
     let mut done = 0
     while left > 0 do
         decreases left

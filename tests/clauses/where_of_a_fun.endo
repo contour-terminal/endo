@@ -10,7 +10,7 @@
 
 uses console
 
-let twice = fun (x: i64 where self >= 0 && self < 1000): (i64 where self >= x) -> x * 2
+let twice = fun (x: i64 where self >= 0 && self < 1000): i64 where self >= x -> x * 2
 
 println (twice 4)
 println (map (fun (x: i64 where self > 0) -> 10 / x) [1; 2])
