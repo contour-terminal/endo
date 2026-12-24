@@ -442,11 +442,15 @@ let loadConfig (path: str): result<Config, Error>
   including everything it calls, in a `uses` line before its first statement.
 - `process` implies every other effect except `state`, and so also `diverge`: a program outside can do anything and
   may never finish, but it cannot reach the refs and properties of this one. What runs a program and changes shared
-  data declares `uses process, state`.
+  data declares `uses process, state`. It covers `diverge` only for what is called: a loop or recursion of one's own
+  that is not shown to end needs `diverge` or a `decreases` also beside `process`. **(call)**
 - `state` covers reading or writing a `ref` the function did not create itself, any top-level
   `let mut`, and shell properties such as the prompt preset. A `ref` that never leaves the function that
   created it is local, also when a lambda inside uses it. So is a script's top-level `let mut` that only
-  its top-level code uses. **(call)**
+  its top-level code uses. What changes with each command, as `$?`, is `state` too. **(call)**
+- Making a text of a `ref`, as `println r` does, reads it and has the effect `state`. A generic function that makes a
+  text of a value of type `'a` cannot be given a type that holds a `ref` for it; that is found from its body, checked
+  at each call, and written `'a: refFree` in a signature. **(call)**
 - **Functions as arguments. (call)** A parameter such as `f: 'a -> 'b` without `uses` accepts any
   function. The effects of the function passed in are added at the call, without extra syntax; `map`
   works this way. In return, `f` may only be called, or passed on in the same way, also from a lambda
