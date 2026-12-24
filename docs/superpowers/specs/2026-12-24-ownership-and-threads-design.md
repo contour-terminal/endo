@@ -591,8 +591,9 @@ even when it is empty, since it can be filled later, by code that does not know 
 the parts of each new object, in every program.
 
 **It can come last.** Until (e), Isoline's collector frees circles. From (e) on, the collection at the prompt walks
-through everything between two commands, when no function runs, and frees circles as well. So only a long script that
-makes many needs a second collector; before (f) its circles stay until it ends. Trial deletion must not run where counts
+through everything between two commands, when no function runs, and frees circles as well; for that, it also has to run
+now and then without a failure. So only a long script that makes many circles needs a second collector; before (f) they
+stay until it ends. Trial deletion must not run where counts
 were lost: not in the cleanup after a failed check, and at the prompt only after the counts were made anew.
 
 ### C. Why levels are enough
