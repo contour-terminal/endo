@@ -157,12 +157,18 @@ void EffectWalk::countEnding(std::unordered_map<syntax::NodeId, EndingOf> const&
                  known->second.measure.empty() ? EffectCount::Both : EffectCount::Declared);
 }
 
-void EffectWalk::countRecursion(syntax::NodeId function, std::string name, SourceRange range)
+void EffectWalk::countRecursion(syntax::NodeId function, SourceRange range)
 {
-    if (_endings.functions.contains(function))
-        countEnding(_endings.functions, function, CauseKind::Recursion, std::move(name));
+    if (auto const known = _endings.functions.find(function); known != _endings.functions.end())
+    {
+        auto const& callee = known->second.callee;
+        countEnding(_endings.functions,
+                    function,
+                    CauseKind::Recursion,
+                    callee && *callee != function ? _recursive[*callee] : std::string {});
+    }
     else if (_recursive.contains(function) && !_endings.straight.contains(function))
-        countEffects({ Effect::Diverge }, CauseKind::Recursion, std::move(name), range);
+        countEffects({ Effect::Diverge }, CauseKind::Recursion, {}, range);
 }
 
 ShapeId EffectWalk::join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values)
@@ -495,7 +501,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
             _shapes.flow(value, head.result, binding.body->range);
         else
             head.result = value;
-        countRecursion(head.pattern, head.name, binding.target->range);
+        countRecursion(head.pattern, binding.target->range);
         return head.result;
     });
     swapLocals(head);
@@ -617,7 +623,7 @@ void EffectWalk::define(syntax::Let const& let, Level level)
     if (isRecursive)
     {
         for (auto const& binding: let.bindings)
-            _recursive.insert(binding.target->id);
+            _recursive.emplace(binding.target->id, nameIn(*binding.target));
         for (auto const& [binding, head]: heads)
             shareFunction(*binding, head, functionShape(head));
         for (auto const& binding: let.bindings)
@@ -750,7 +756,26 @@ EffectCause EffectWalk::causeOf(EffectEdgeId edge, Effect effect) const
         if (!next)
             cause.through = _shapes.usedDefinition(each.from);
     }
+    if (effect == Effect::Diverge && cause.kind == CauseKind::Call && !cause.through
+        && takesSequence(cause.name))
+        cause.kind = CauseKind::Sequence;
     return cause;
+}
+
+bool EffectWalk::takesSequence(std::string const& name) const
+{
+    auto const* const function = _catalogue.findFunction(name);
+    if (function == nullptr)
+        return false;
+    auto const& type = function->type;
+    auto next = type.type;
+    while (auto const* const arrow = std::get_if<typedtree::FunctionType>(&type.types[next]))
+    {
+        if (std::holds_alternative<typedtree::SeqType>(type.types[arrow->parameter]))
+            return true;
+        next = arrow->result;
+    }
+    return false;
 }
 
 bool EffectWalk::comesFrom(EffectNode body, EffectEdgeId edge, Effect effect) const

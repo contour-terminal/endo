@@ -207,7 +207,7 @@ class EffectWalk
 
     /// A function of a `let rec` may never end. If nothing is known about that, it may.
     /// @param range Its name.
-    void countRecursion(syntax::NodeId function, std::string name, SourceRange range);
+    void countRecursion(syntax::NodeId function, SourceRange range);
 
     /// @return The shape of an expression whose value is one of several.
     [[nodiscard]] ShapeId join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values);
@@ -497,6 +497,8 @@ class EffectWalk
     /// @param edges The edges to the body.
     [[nodiscard]] std::optional<EffectCause> ownRepetition(EffectNode body,
                                                            std::span<EffectEdgeId const> edges) const;
+    /// @return Whether a function that is built in takes a `seq`. Those end as soon as it does.
+    [[nodiscard]] bool takesSequence(std::string const& name) const;
     [[nodiscard]] bool comesFrom(EffectNode body, EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] EffectCause causeOf(EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] std::vector<EffectMismatch> mismatches() const;
@@ -542,7 +544,8 @@ class EffectWalk
     std::optional<std::pair<syntax::NodeId, std::string>> _lambdaName; ///< The name of the next lambda.
     std::vector<std::pair<syntax::Pattern const*, ShapeId>> _names;    ///< Names at the top level to finish.
 
-    std::unordered_set<syntax::NodeId> _recursive; ///< The functions of each `let rec` so far.
+    std::unordered_map<syntax::NodeId, std::string>
+        _recursive; ///< The functions of each `let rec` so far, and their names.
 
     std::vector<Body> _bodies;
     std::unordered_map<EffectNode, syntax::NodeId> _sharedArrows; ///< The definitions with these sets.

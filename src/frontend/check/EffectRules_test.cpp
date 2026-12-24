@@ -864,8 +864,8 @@ TEST_CASE("EffectRules: a circle is one mistake", "[frontend][effects]")
               "note 2:5 'pong' calls itself through the others too\n",
               "" },
             { "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64 = ping n\n",
-              "3:5 'pong' may never finish, since it calls itself in line 3 and nothing shows that this ends "
-              "| write 'decreases …' with what gets smaller, or: uses diverge\n",
+              "3:5 'pong' may never finish, since it calls 'ping', which leads back to it, in line 3 and "
+              "nothing shows that this ends | write 'decreases …' with what gets smaller, or: uses diverge\n",
               "" },
         });
 }
@@ -896,4 +896,135 @@ TEST_CASE("EffectRules: a function that gives itself a function", "[frontend][ef
             "    | _ -> f (x - 1) (fun () -> ())\n    fun g -> g ()\nlet go (): unit = f 3 (fun () -> ())\n",
             "",
             "" } });
+}
+
+TEST_CASE("EffectRules: reading what another file can change", "[frontend][effects]")
+{
+    auto const modules = std::vector<FileEntry> {
+        { .path = "/Tools.endo",
+          .content = "let mut n: i64 = 1\n"
+                     "let mut maybe: option<i64> = None\n"
+                     "let cell: ref<i64> = ref 1\n"
+                     "type Box = { content: ref<i64> }\n"
+                     "let box: Box = { content = cell }\n"
+                     "let cells: list<ref<i64>> = [cell]\n"
+                     "let level with get (): i64 uses state = n and set (v: i64) uses state = n <- v\n"
+                     "let size with get (): i64 = 1\n"
+                     "module Inner =\n    let mut m: i64 = 1\n    let fixed: i64 = 2\n"
+                     "let one: i64 = 1\n"
+                     "let act: unit -> i64 uses state = fun () -> n\n"
+                     "let pure: unit -> i64 = fun () -> 1\n"
+                     "let bump (): unit\n    uses state\n  = n <- n + 1\n" },
+        { .path = "/Same.endo",
+          .content = "import Tools\nlet cell: ref<i64> = Tools.cell\nlet pass (): i64\n"
+                     "    uses state\n  = Tools.n\n" },
+    };
+    auto const usesOf = [&](std::string_view head, std::string_view body) {
+        auto const source =
+            std::format("import Tools\nimport Same\n{}let peek ()\n    uses none\n  = ignore ({})\npeek ()\n",
+                        head,
+                        body);
+        INFO(source);
+        auto const results = resultsOf(source, Script, modules);
+        for (auto const& module: results | std::views::drop(1))
+            CHECK(reportsOf(module.diagnostics) == "");
+        auto const& peek = results.front();
+        INFO(reportsOf(peek.diagnostics));
+        CHECK(peek.effects.has_value());
+        return !peek.isCorrect() && reportsOf(peek.diagnostics).contains("'peek' uses state");
+    };
+    for (auto const* const changing: { "Tools.n",
+                                       "Tools.maybe",
+                                       "$\"{Tools.n}\"",
+                                       "(fun () -> Tools.n) ()",
+                                       "Tools.cell.value",
+                                       "Same.cell.value",
+                                       "Same.pass ()",
+                                       "Tools.box.content.value",
+                                       "map (fun (c: ref<i64>) -> c.value) Tools.cells",
+                                       "Tools.level",
+                                       "Tools.level <- 2",
+                                       "Tools.cell <- 2",
+                                       "Tools.Inner.m",
+                                       "Tools.act ()",
+                                       "Tools.bump ()" })
+        CHECK(usesOf("", changing));
+    for (auto const* const fixed: { "Tools.one",
+                                    "Tools.size",
+                                    "Tools.Inner.fixed",
+                                    "Tools.pure ()",
+                                    "Tools.bump",
+                                    "Tools.act",
+                                    "Tools.cell" })
+        CHECK_FALSE(usesOf("", fixed));
+    CHECK(usesOf("open Tools\n", "n"));
+    CHECK(usesOf("open Tools with (n)\n", "n"));
+    CHECK(usesOf("let alias = Tools.cell\n", "alias.value"));
+
+    // Nobody else can write a variable.
+    CHECK(reportsOf(resultsOf("import Tools\nTools.n <- 2\n", Script, modules).front().diagnostics)
+              .contains("another file cannot change this"));
+    auto const lazy = resultsOf("import Tools\nignore (lazy Tools.n)\n", Script, modules).front();
+    CHECK(reportsOf(lazy.diagnostics).contains("a 'lazy' has to be pure, but this uses state"));
+    // The message names it.
+    auto const get = resultsOf("import Tools\nlet get (): i64 = Tools.n\n", Module, modules).front();
+    CHECK(reportsOf(get.diagnostics)
+          == "2:5 'get' uses state, since it uses the variable 'n' in line 2 | write: uses state\n");
+}
+
+TEST_CASE("EffectRules: a loop belongs to the function whose body has it", "[frontend][effects]")
+{
+    constexpr auto Given =
+        std::string_view { "let f (): (unit -> unit uses diverge) =\n"
+                           "    let g: unit -> unit uses diverge = fun () -> while true do ()\n"
+                           "    g\n" };
+    check(Module, { { Given, "", "" } });
+    check(Script, { { Given, "", "" } });
+    // Who calls it may never finish.
+    check(
+        Module,
+        { { "let f (): unit =\n    let g: unit -> unit uses diverge = fun () -> while true do ()\n    g ()\n",
+            "1:5 'f' may never finish, since it calls 'g' in line 3, and nothing shows that 'g' ends | "
+            "write: uses diverge\n",
+            "let f (): unit\n    uses diverge\n  =\n    let g: unit -> unit uses diverge = fun () -> while "
+            "true "
+            "do ()\n    g ()\n" } });
+}
+
+TEST_CASE("EffectRules: a typed line may run for ever", "[frontend][effects]")
+{
+    for (auto const* const line:
+         { "let rec f x = f x\n",
+           "let rec gcd a b = if b == 0 then a else gcd b (a % b)\nignore (gcd 1 2)\n",
+           "let f () = while true do ()\nlet g () = f ()\ng ()\n",
+           "let rec f (n: i64): i64 = g n\nand g (n: i64): i64 = f n\n" })
+    {
+        INFO(line);
+        auto const result = resultsOf(line, "").front();
+        CHECK(reportsOf(result.diagnostics).empty());
+    }
+    CHECK(resultsOf("while true do ()\n", "").front().effects == EffectSet { Effect::Diverge });
+    // What is written has to be right.
+    CHECK(reportsOf(resultsOf("let f ()\n    uses none\n  = while true do ()\n", "").front().diagnostics)
+              .starts_with("1:5 'f' may never finish"));
+}
+
+TEST_CASE("EffectRules: messages about endings name what does not end", "[frontend][effects]")
+{
+    check(Module,
+          {
+              { "let f (xs: seq<i64>): list<i64> = Seq.toList xs\n",
+                "1:5 'f' may never finish, since it goes through a seq with 'Seq.toList' in line 1, and "
+                "nothing "
+                "shows that the seq ends | write: uses diverge\n",
+                "let f (xs: seq<i64>): list<i64>\n    uses diverge = Seq.toList xs\n" },
+              { "let watch (): unit\n    uses console, diverge\n  = while true do println 1\n"
+                "let f (): unit = watch ()\n",
+                "4:5 'f' uses console and diverge, since it calls 'watch' in line 4 | write: uses console, "
+                "diverge\n"
+                "note 4:18 diverge: it may never finish\n"
+                "note 3:5 'watch' may never finish, since nothing shows that the loop in line 3 ends\n",
+                "let watch (): unit\n    uses console, diverge\n  = while true do println 1\nlet f (): unit\n"
+                "    uses console, diverge = watch ()\n" },
+          });
 }

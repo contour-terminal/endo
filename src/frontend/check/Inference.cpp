@@ -16,6 +16,7 @@
 #include <frontend/check/TypeErrors.hpp>
 #include <frontend/check/TypeOutput.hpp>
 #include <frontend/check/Unifier.hpp>
+#include <frontend/syntax/LostNames.hpp>
 
 namespace endo::frontend
 {
@@ -113,7 +114,7 @@ namespace
         /// @param interface Has the types already; must outlive this object.
         explicit EffectFiller(ModuleInterface& interface): _interface { interface } {}
 
-        /// The effects in declared types, and those of properties. They stand in the source.
+        /// The effects in declared types, and those of using a name. They stand in the source.
         void fillWritten(std::span<syntax::StmtPtr const> statements,
                          TypedFile const& file,
                          std::string const& prefix = {}) const
@@ -127,6 +128,8 @@ namespace
                     if (file.effects)
                         fill(*property, prefix);
                 }
+                else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+                    fill(*let, prefix);
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
@@ -148,6 +151,21 @@ namespace
         }
 
       private:
+        /// Another file sees each change of a `let mut`. Reading any other name does nothing.
+        void fill(syntax::Let const& let, std::string const& prefix) const
+        {
+            auto const reading = let.kind == syntax::LetKind::Mutable
+                                     ? typedtree::EffectSet { typedtree::Effect::State }
+                                     : typedtree::EffectSet {};
+            for (auto const& binding: let.bindings)
+                syntax::forEachName(*binding.target, [&](syntax::Pattern const& each) {
+                    auto const& name = std::get<syntax::NamePattern>(each.node).name;
+                    auto const value = _interface.values.find(prefix + name);
+                    if (value != _interface.values.end() && value->second.effects)
+                        value->second.effects->get = LatentEffects { .own = reading, .ofParameters = {} };
+                });
+        }
+
         void fill(syntax::PropertyDecl const& property, std::string const& prefix) const
         {
             auto effects = ValueEffects {};

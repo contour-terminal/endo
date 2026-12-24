@@ -21,10 +21,10 @@ namespace
     struct CausePhrase
     {
         CauseKind kind {};
-        std::string_view before;            ///< Stands in front of the name.
-        std::string_view behind;            ///< Stands behind it.
-        std::string_view unnamed;           ///< The whole, if there is no name.
-        std::string_view ending { "this" }; ///< What may never finish, if there is no name.
+        std::string_view before;    ///< Stands in front of the name.
+        std::string_view behind;    ///< Stands behind it.
+        std::string_view unnamed;   ///< The whole, if there is no name.
+        std::string_view ending {}; ///< What may never finish; if empty, that is the name.
     };
 
     constexpr auto CausePhrases = std::to_array<CausePhrase>({
@@ -50,11 +50,14 @@ namespace
           .unnamed = "uses a variable" },
         { .kind = CauseKind::Loop, .before = {}, .behind = {}, .unnamed = "has a loop" },
         { .kind = CauseKind::Sequence,
-          .before = {},
-          .behind = {},
+          .before = "goes through a seq with '",
+          .behind = "'",
           .unnamed = "goes through a seq",
           .ending = "the seq" },
-        { .kind = CauseKind::Recursion, .before = {}, .behind = {}, .unnamed = "calls itself" },
+        { .kind = CauseKind::Recursion,
+          .before = "calls '",
+          .behind = "', which leads back to it,",
+          .unnamed = "calls itself" },
     });
 
     [[nodiscard]] std::string phraseOf(EffectCause const& cause)
@@ -80,8 +83,9 @@ namespace
         return std::format("{} never finish, since {}, and nothing shows that {} ends",
                            who,
                            toString(cause),
-                           cause.name.empty() ? std::string { phrase.ending }
-                                              : std::format("'{}'", cause.name));
+                           !phrase.ending.empty() ? std::string { phrase.ending }
+                           : cause.name.empty()   ? std::string { "this" }
+                                                  : std::format("'{}'", cause.name));
     }
 
     [[nodiscard]] std::size_t countOf(EffectSet effects)
@@ -199,6 +203,12 @@ std::vector<Diagnostic> notesFor(std::span<EffectReason const> reasons,
     auto notes = std::vector<Diagnostic> {};
     if (reasons.empty())
         return notes;
+    // Where the others are named too, no sentence explains this one.
+    auto const isListed = [](EffectReason const& reason) {
+        return reason.effects.contains(Effect::Diverge) && !reason.isAboutEnding();
+    };
+    if (auto const listed = std::ranges::find_if(reasons, isListed); listed != reasons.end())
+        notes.push_back(noteAt(listed->cause.range, "diverge: it may never finish"));
     follow(reasons.front(), effects, places, notes);
     for (auto const& reason: reasons | std::views::drop(1))
     {

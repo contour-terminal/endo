@@ -193,7 +193,7 @@ namespace
                         id,
                         Mistake { .missing = typedtree::withImplied(NotKnownEffects) - _declared.at(id),
                                   .finding = {} });
-                if (mustEnd(definition))
+                if (findBody(definition) != nullptr)
                     _byStart.emplace(startOf(definition.binding->range), &definition);
             }
             for (auto const& body: _effects.bodies | std::views::values)
@@ -214,8 +214,10 @@ namespace
         [[nodiscard]] bool mustEnd(EffectDefinition const& definition) const
         {
             auto const& binding = *definition.binding;
-            return findBody(definition) != nullptr
-                   && (!binding.parameters.empty() || (!binding.type && definition.reach != Reach::Exported));
+            // A typed line declares nothing, but what it declares has to be right.
+            if (_place == EffectPlace::TypedLine)
+                return binding.clauses.uses.has_value();
+            return !binding.parameters.empty() || (!binding.type && definition.reach != Reach::Exported);
         }
 
         /// @return The loop or recursion because of which a body itself may never end; null if it is another
@@ -237,7 +239,7 @@ namespace
             for (auto const* const each: std::ranges::subrange { _byStart.begin(), behind }
                                              | std::views::reverse | std::views::values)
                 if (isWithin(repetition, each->binding->range))
-                    return each;
+                    return mustEnd(*each) ? each : nullptr;
             return nullptr;
         }
 
@@ -1040,8 +1042,8 @@ namespace
         std::unordered_map<syntax::NodeId, Mistake> _mistakes;   ///< By the functions.
         /// The functions that may never end and do not say so, each with the one where that is reported.
         std::unordered_map<syntax::NodeId, syntax::NodeId> _endless;
-        std::unordered_map<syntax::NodeId, EffectCause> _repetitions; ///< Why these may never end.
-        std::map<SourcePosition, EffectDefinition const*> _byStart;   ///< Those for which mustEnd() holds.
+        std::unordered_map<syntax::NodeId, EffectCause> _repetitions;            ///< Why these may never end.
+        std::map<SourcePosition, EffectDefinition const*> _byStart;              ///< All functions.
         std::unordered_map<syntax::NodeId, std::vector<syntax::NodeId>> _others; ///< The rest of a circle.
     };
 } // namespace

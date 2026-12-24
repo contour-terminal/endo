@@ -254,6 +254,10 @@ EffectWalk::Value EffectWalk::useImport(syntax::NodeId node, ImportRef const& im
 {
     if (isProperty(import))
         return readImportedProperty(node, import, range);
+    auto const* const value = valueOf(import);
+    auto const isKnown = value != nullptr && value->effects && value->effects->get;
+    countEffects(
+        isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, import.name, range);
     auto const* const known = importedName(import);
     if (known == nullptr)
         return unknownValue();
@@ -484,7 +488,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
     inBody(body, [&] {
         result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
         if (name)
-            countRecursion(name->first, name->second, expr.range);
+            countRecursion(name->first, expr.range);
         return result;
     });
     if (node.type)

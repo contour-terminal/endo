@@ -42,9 +42,10 @@ enum class ValueKind : uint8_t
 struct ValueEffects
 {
     EffectScheme type; ///< Those in its type.
-    /// For a property, what reading it does. Nothing counts as NotKnownEffects.
+    /// What reading it does: for a property its `get`, for a `let mut` the effect `state`, and nothing for
+    /// any other name. A missing one counts as NotKnownEffects.
     std::optional<LatentEffects> get;
-    std::optional<LatentEffects> set; ///< The same for writing it.
+    std::optional<LatentEffects> set; ///< For a property, the same for writing it.
 };
 
 /// A function or value of a module.
