@@ -186,6 +186,16 @@ namespace
         return {};
     }
 
+    Outcome zoneOffset(HostServices const& services,
+                       std::span<api::Value const> args,
+                       std::span<api::Value> results)
+    {
+        auto const epoch = static_cast<int64_t>(std::get<api::I64>(args[0]).bits);
+        auto const offset = services.display != nullptr ? services.display->zoneOffset(epoch) : 0;
+        results[0] = api::I64 { static_cast<uint64_t>(offset) };
+        return {};
+    }
+
     Outcome showMarkdown(HostServices const& services,
                          std::span<api::Value const> args,
                          std::span<api::Value> /*results*/)
@@ -327,6 +337,7 @@ std::vector<HostFunction> promptFunctions()
                 setFunction,
                 Handles::Kept),
         guarded("prompt_show_text", { .params = { AnyArray }, .results = {} }, showText),
+        guarded("prompt_zone_offset", { .params = { I64 }, .results = { I64 } }, zoneOffset),
         guarded("prompt_show_markdown", { .params = { AnyArray }, .results = {} }, showMarkdown),
         guarded("prompt_shows_tables", { .params = {}, .results = { I32 } }, showsTables),
         guarded(
