@@ -377,9 +377,11 @@ namespace
                 if (next <= start)
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
+                // The end of the last line would count as an empty line, which ends what is open.
+                auto const lines = text.substr(0, text.find_last_not_of(" \t\r\n") + 1);
                 // `& a &&` and `[` take the next command along, but no definition.
                 auto const isElement =
-                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(text);
+                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(lines);
                 if (!isElement && !leavesTextOpen(text))
                     return;
                 _verdicts[index] = Verdict::Swallowed;
