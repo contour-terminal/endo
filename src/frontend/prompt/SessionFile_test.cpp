@@ -282,6 +282,22 @@ TEST_CASE("Session files: only init.endo runs in part", "[frontend][prompt][file
     CHECK(test.typeOf("ok") == "i64");
 }
 
+TEST_CASE("Session files: only a completer cannot change the shell", "[frontend][prompt][files]")
+{
+    // Tab runs it, while the user types a line.
+    auto const source = std::string { "uses state\nPrompt.layout <- Prompt.Layout.TwoLine\n" };
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced, SessionFile::DirectoryConfig })
+    {
+        auto test = TestFiles {};
+        auto const result = test.runFile(source, kind);
+        CAPTURE(test.messages);
+        CHECK(result.empty());
+    }
+    auto test = TestFiles {};
+    CHECK(test.runFile(source, SessionFile::Completer).starts_with("nothing runs: "));
+    CHECK_FALSE(test.messages.empty());
+}
+
 TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][files]")
 {
     auto const half = End { .end = PartEnd::Failed, .counted = { { "a" } } };
@@ -688,6 +704,9 @@ TEST_CASE("Session files: a '&' that is first on its line starts a command", "[f
     CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
     CHECK(test.runFile("let a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
     CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    // An empty line ends a loop with a command behind its `do`.
+    CHECK(test.runFile("for x in a; do & echo mark\n\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runs("free"));
     // Below a definition with a mistake that leaves nothing open, too.
     CHECK(test.runFile("let a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
     CHECK(test.typeOf("ok") == "i64");

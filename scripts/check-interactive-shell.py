@@ -256,20 +256,26 @@ def check_jobs(endo: str, home: str) -> None:
         shell.read_until(PROMPT)
         return shown, code
 
+    def bring_back() -> None:
+        """Types `fg`, and waits until the job has the terminal: an earlier key would not be for the job."""
+        shell.send(b"fg\r")
+        shell.read_until(b"\x1b]133;C")
+        end = time.monotonic() + WAIT_SECONDS
+        while os.tcgetpgrp(shell.terminal) == shell.pid:
+            if time.monotonic() > end:
+                raise AssertionError("fg does not give the terminal to the job")
+            time.sleep(0.01)
+
     expect("$? of a job in the background", run(b"sleep 30 &")[1], b"0")
     shown, _ = run(b"jobs")
     if b"Running" not in shown or b"sleep 30" not in shown:
         raise AssertionError(f"no job in {shown!r}")
-    shell.send(b"fg\r")
-    shell.read_until(b"\x1b]133;C")
-    time.sleep(0.5)
+    bring_back()
     shell.send(b"\x1a")
     shell.read_until(FINISHED + b"148")
     shell.read_until(PROMPT)
     expect("a stopped job", b"Stopped" in run(b"jobs")[0], True)
-    shell.send(b"fg\r")
-    shell.read_until(b"\x1b]133;C")
-    time.sleep(0.5)
+    bring_back()
     shell.send(b"\x03")
     shell.read_until(FINISHED + b"130")
     shell.read_until(PROMPT)
