@@ -35,6 +35,22 @@ namespace
         return known != endings.end() && known->second.ending == Ending::WaitsForProof;
     }
 
+    /// @return Whether a value can hold code that runs later: a function, or what a `lazy` or `seq` still
+    /// does.
+    [[nodiscard]] bool canHoldCode(typedtree::TypeTable const& types, typedtree::TypeId type)
+    {
+        auto const& known = types[type];
+        auto const* const named = std::get_if<typedtree::NamedType>(&known);
+        if (std::holds_alternative<typedtree::FunctionType>(known)
+            || std::holds_alternative<typedtree::LazyType>(known)
+            || std::holds_alternative<typedtree::SeqType>(known)
+            || std::holds_alternative<typedtree::TypeVariable>(known)
+            || (named != nullptr && named->module != BuiltinModule))
+            return true;
+        return std::ranges::any_of(partsOf(known),
+                                   [&](typedtree::TypeId part) { return canHoldCode(types, part); });
+    }
+
     [[nodiscard]] bool isLimited(syntax::TypePtr const& type)
     {
         return type && hasCondition(*type);
@@ -190,15 +206,15 @@ namespace
         {
             visitAll(_file.resolved.file.statements);
             // Who uses something that waits, waits too.
-            spread(_waiting, _users);
+            spread(_waiting, _users, {});
             // What a declaration lacks belongs to its name. Who uses that does more than what is seen there.
             for (auto const& [definition, undeclared]: _undeclared)
                 if (!undeclared.empty())
                     for (auto const user: _users[definition])
-                        if (user != definition)
+                        if (user != definition && !_plain.contains(user))
                             _further.insert(user);
-            spread(_further, _users);
-            spread(_unknown, _users);
+            spread(_further, _users, _plain);
+            spread(_unknown, _users, _plain);
             for (auto open = std::vector<std::size_t> { _conditioned.begin(), _conditioned.end() };
                  !open.empty();)
             {
@@ -253,7 +269,8 @@ namespace
         }
 
         /// Adds all that use something of a set, also through others.
-        static void spread(Definitions& definitions, Uses& users)
+        /// @param without Those that are never added.
+        static void spread(Definitions& definitions, Uses& users, Definitions const& without)
         {
             for (auto open = std::vector<std::size_t> { definitions.begin(), definitions.end() };
                  !open.empty();)
@@ -261,7 +278,7 @@ namespace
                 auto const definition = open.back();
                 open.pop_back();
                 for (auto const user: users[definition])
-                    if (definitions.insert(user).second)
+                    if (!without.contains(user) && definitions.insert(user).second)
                         open.push_back(user);
             }
         }
@@ -334,9 +351,9 @@ namespace
         {
             if (walk.waitsForProof)
                 _waiting.insert(definition);
-            if (walk.hasFurtherEffects)
+            if (walk.hasFurtherEffects && !_plain.contains(definition))
                 _further.insert(definition);
-            if (walk.hasUnknownEffects)
+            if (walk.hasUnknownEffects && !_plain.contains(definition))
                 _unknown.insert(definition);
             for (auto const used: walk.uses)
                 _users[keyOf(used)].insert(definition);
@@ -359,11 +376,17 @@ namespace
                 _waiting.insert(key);
             if (isConditioned(binding))
                 _conditioned.insert(key);
-            if (hasWrongEffects(_file, binding))
-                _unknown.insert(key);
 
             auto const* const lambda = wholeLambdaOf(binding);
             auto const& code = lambda == nullptr ? *binding.body : *lambda->body;
+            auto const value = _file.typeOf.find(code.id);
+            // What its code has done counts there, and nothing of it runs again when somebody reads the
+            // value.
+            if (_file.resolved.bindings[key].kind == BindingKind::Value && value != _file.typeOf.end()
+                && !canHoldCode(_file.types, value->second))
+                _plain.insert(key);
+            else if (hasWrongEffects(_file, binding))
+                _unknown.insert(key);
             auto walk = BodyWalk { _file, _imported };
             walk.visit(code);
             addUses(key, walk);
@@ -428,6 +451,7 @@ namespace
         Definitions _waiting;     ///< Those with something that waits for a proof.
         Definitions _further;     ///< Those with ModuleValue::furtherEffects.
         Definitions _unknown;     ///< Those where that is not known.
+        Definitions _plain;       ///< The values that hold no code.
         Definitions _conditioned; ///< Those with conditions.
         Definitions _ofOthers;    ///< See OpenFacts::isOfOthers.
         std::map<std::size_t, typedtree::EffectSet> _undeclared; ///< See ModuleValue::undeclared.

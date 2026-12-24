@@ -1523,3 +1523,21 @@ TEST_CASE("Session files: the 'uses' of a file is compared once with all of its 
     CHECK(saidOf("uses procss\nlet x = 1\n& source \"base.endo\"\nlet y = 2\n")
           == "init.endo:1: unknown effect 'procss'\n");
 }
+
+TEST_CASE("Session files: a value without code has no effects of its own",
+          "[frontend][prompt][files][effects]")
+{
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile("let count () uses none =\n    println 1\n    3\n"
+                       "let first = count ()\n"
+                       "let after = first + 1\n"
+                       "let wrapped = [fun () -> count ()]\n")
+              .empty());
+    CHECK(test.effectsOf("let n = count ()") == "console");
+    for (auto const* const line: { "n + 1", "first", "after" })
+    {
+        CAPTURE(line);
+        CHECK(test.effectsOf(line) == "none");
+    }
+    CHECK(test.effectsOf("length wrapped") == "process, state");
+}
