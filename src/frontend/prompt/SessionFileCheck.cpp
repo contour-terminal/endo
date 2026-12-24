@@ -865,21 +865,24 @@ namespace
                                                                          .types = shown.names,
                                                                          .records = shown.records } }
                                         : std::nullopt;
-            auto typed = checkFile(remainingFile(),
-                                   _lines.source(),
-                                   typedtree::FileKind::Session,
-                                   _access,
-                                   _catalogue,
-                                   imported,
-                                   diagnostics,
-                                   earlier ? &*earlier : nullptr);
+            auto [typed, ownership] = checkFile(remainingFile(),
+                                                _lines.source(),
+                                                typedtree::FileKind::Session,
+                                                _access,
+                                                _catalogue,
+                                                imported,
+                                                diagnostics,
+                                                { .checks = EffectChecks::Off,
+                                                  .place = EffectPlace::LoadedSession,
+                                                  .modules = ImportedModules::Right },
+                                                earlier ? &*earlier : nullptr);
             auto needed = imported;
             needed.insert_range(exportsFor(typed.resolved));
             auto known = needed;
             known.insert_range(shown.records);
             auto& checked = round.checked;
             if (!diagnostics.hasErrors() && !takeOutNeedy(typed.resolved))
-                checked.tree = lower(typed, _catalogue, known, diagnostics, &_part);
+                checked.tree = lower(typed, ownership, _catalogue, known, diagnostics, &_part);
             else
                 round.hasNewMistake = true;
             if (takeOutFaulty(listOf(diagnostics)))
@@ -900,7 +903,7 @@ namespace
             checked.brought.failedImports.clear();
             if (checked.tree)
                 addSessionsOf(checked.tree->types(), known, needed);
-            auto interface = interfaceOf(typed, _part.session, needed);
+            auto interface = interfaceOf(typed, _part.session, needed, &ownership);
             interface.lostNames.clear();
             checked.interface = std::make_shared<ModuleInterface const>(std::move(interface));
             if (checked.tree)
@@ -913,6 +916,7 @@ namespace
                     checked.uses.nameChange = _earlier->nameChangeOf(*checked.tree);
             }
             checked.typed = std::move(typed);
+            checked.ownership = std::move(ownership);
             // A mistake that belongs to no statement does not go away.
             if (_isUnusable)
             {

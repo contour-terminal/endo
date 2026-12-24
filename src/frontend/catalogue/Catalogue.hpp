@@ -14,7 +14,10 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/catalogue/OwnedKinds.hpp>
+#include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
@@ -28,8 +31,12 @@ struct CatalogueFunction
     std::string name; ///< The name, with its module, as in `Option.map`.
     /// The type. For a function written in Endo, the limits follow from its body, see Catalogue::load().
     Scheme type;
+    /// The effects, as its head states them. Its body is not looked at.
+    EffectScheme effects;
     uint32_t arity {}; ///< The number of parameters; 0 for a value.
     bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
+    /// Whose the values are that it gives. For a function written in Endo, this follows from its body, too.
+    ResultSources sources;
     std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
     /// A private one is only for the calls that the lowering makes. A program cannot name it.
     syntax::Visibility visibility {};
@@ -53,8 +60,17 @@ struct CatalogueProperty
     Scheme type;            ///< Its type.
 };
 
-/// The limits of the type variables of functions, by the names of these.
-using FunctionLimits = std::map<std::string, std::vector<std::vector<TypeLimit>>, std::less<>>;
+/// What the body of a function shows that its head does not state.
+struct BodyFacts
+{
+    std::vector<std::vector<TypeLimit>> variables; ///< The limits of its type variables.
+    ResultSources sources;                         ///< Whose the values are that it gives.
+
+    bool operator==(BodyFacts const&) const = default;
+};
+
+/// These facts, above all the limits of the type variables, by the names of the functions.
+using FunctionLimits = std::map<std::string, BodyFacts, std::less<>>;
 
 /// What Catalogue::load() does with a function written in Endo that has no entry in the limits.
 enum class MissingLimits : uint8_t
@@ -95,6 +111,10 @@ class Catalogue
     /// @return The type, or null if there is none. Types such as `i64` and `list` are not in the catalogue.
     [[nodiscard]] CatalogueType const* findType(std::string_view name) const;
 
+    /// @return The kinds of values that somebody has to finish. They stay where they are as long as the
+    ///         catalogue or one that it was moved to is there.
+    [[nodiscard]] OwnedKinds const& ownedKinds() const noexcept { return _ownedKinds; }
+
     /// @param name A name with its module.
     /// @return The property of the shell, or null if there is none.
     [[nodiscard]] CatalogueProperty const* findProperty(std::string_view name) const;
@@ -121,6 +141,7 @@ class Catalogue
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
     std::map<std::string, CatalogueProperty, std::less<>> _properties;
+    OwnedKinds _ownedKinds;
 };
 
 /// @param file The name of a library file that is written in Endo.

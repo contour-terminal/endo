@@ -176,6 +176,21 @@ TEST_CASE("PromptView: the part of a line around a place", "[frontend][prompt][v
     CHECK(prompt.partAt("echo $HOname^").contains("\"HOname\""));
 }
 
+TEST_CASE("PromptView: a line that is not finished is no mistake in endo", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt {};
+    for (auto const* const line:
+         { "let y: i64^", "let y =^", "let f x =^", "let f () = 1 + ^", "match 1 with^" })
+    {
+        CAPTURE(line);
+        auto const found = prompt.examine(line);
+        REQUIRE(found);
+        CHECK(std::ranges::none_of(found->diagnostics, [](Diagnostic const& diagnostic) {
+            return diagnostic.message.starts_with("internal error");
+        }));
+    }
+}
+
 TEST_CASE("PromptView: the types of a part", "[frontend][prompt][view]")
 {
     auto const prompt = Prompt { { "let x = 1" } };

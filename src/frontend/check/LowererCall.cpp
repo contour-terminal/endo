@@ -384,14 +384,14 @@ ExprId Lowerer::toText(ExprId value, SourceRange range, Position position)
     return callBuiltin("toText", { type }, { value }, primitive(typedtree::Primitive::Str), range, position);
 }
 
-ExprId Lowerer::callBuiltin(std::string_view name,
+ExprId Lowerer::callBuiltin(CalledFunction function,
                             std::vector<TypeId> typeArguments,
                             std::vector<ExprId> arguments,
                             TypeId type,
                             SourceRange range,
                             Position position)
 {
-    auto const& used = _uses.function(name);
+    auto const& used = _uses.function(function.name());
     return add(typedtree::CallDirectExpr { .target = typedtree::toTarget(used.target),
                                            .typeArguments = std::move(typeArguments),
                                            .position = position },

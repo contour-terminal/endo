@@ -30,11 +30,11 @@ using typedtree::ClauseKind;
 /// How many functions, lambdas and `main` have a clause of each kind.
 using ClauseCounts = std::map<ClauseKind, std::size_t>;
 
+/// Those of the tree. It has no `decreases`.
 constexpr auto Kinds = std::to_array<std::pair<syntax::ClauseKind, ClauseKind>>({
     { syntax::ClauseKind::Requires, ClauseKind::Requires },
     { syntax::ClauseKind::Ensures, ClauseKind::Ensures },
     { syntax::ClauseKind::Invariant, ClauseKind::Invariant },
-    { syntax::ClauseKind::Decreases, ClauseKind::Decreases },
 });
 
 /// Finds the clauses in a syntax tree. Conditions of declared types are left out: they are noted where a
@@ -124,10 +124,9 @@ class SourceClauses
     void note(syntax::Clauses const& clauses, std::size_t function)
     {
         for (auto const& clause: clauses.conditions)
-            _functions[function].insert(std::ranges::find(std::span { Kinds },
-                                                          clause.kind,
-                                                          &std::pair<syntax::ClauseKind, ClauseKind>::first)
-                                            ->second);
+            for (auto const& [source, tree]: Kinds)
+                if (source == clause.kind)
+                    _functions[function].insert(tree);
     }
 
     [[nodiscard]] std::size_t newFunction()
@@ -182,7 +181,9 @@ TEST_CASE("Lowering: every clause is in the list of its function")
           R"((captures) (notChecked "requires"))" },
         { "let f (n: i64) =\n    let rec h: i64 -> i64\n        decreases n\n"
           "      = fun x -> if x < 1 then n else h (x - 1)\n    h 1",
-          R"((notChecked "decreases"))" },
+          R"((captures 0 1) (notChecked) (if )" },
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else f (n - 1)",
+          R"((params (0 "n" 0)) (captures) (notChecked) (if )" },
         { "let f (n: i64) =\n    let x: i64\n        ensures result > 0\n      = n\n    x",
           R"((notChecked "ensures") (block)" },
         { "let f (p: (i64, i64)) =\n    let (a, b): (i64, i64)\n        ensures true\n      = p\n    a + b",
@@ -194,7 +195,7 @@ TEST_CASE("Lowering: every clause is in the list of its function")
         { "let x: (i64 where self > 0) = 5", R"((main (notChecked "where"))" },
         // Definitions with parameters, inside and outside.
         { "let f (n: i64)\n    requires n > 0\n    ensures result > 0\n    decreases n\n  = n",
-          R"((notChecked "requires" "ensures" "decreases"))" },
+          R"((notChecked "requires" "ensures"))" },
         { "let f (n: i64) =\n    let h (x: i64)\n        requires x > 0\n      = x + n\n    h 1",
           R"((captures 0) (notChecked "requires"))" },
         // A generic one, for each copy, and one that nobody uses.
@@ -209,7 +210,7 @@ TEST_CASE("Lowering: every clause is in the list of its function")
         // Loops and statements.
         { "let f (n: i64) =\n    let mut i = n\n    while i > 0 do\n        invariant i >= 0\n"
           "        decreases i\n        i <- i - 1",
-          R"((notChecked "decreases" "invariant"))" },
+          R"((notChecked "invariant"))" },
         { "let f (n: i64) =\n    for i in 1..n do\n        invariant i > 0\n        println i",
           R"((notChecked "invariant"))" },
         { "let f (n: i64) =\n    assert n > 0\n    assume n < 9 because \"so\"\n    n",

@@ -10,8 +10,10 @@
 #include <span>
 #include <variant>
 
+#include <frontend/DocComment.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/FileNames.hpp>
+#include <frontend/check/OpenFacts.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -24,28 +26,17 @@ using namespace frontend;
 
 namespace
 {
-    constexpr auto Blanks = std::string_view { " \t" };
-
     /// @return The text of the `///` lines directly above a line.
     [[nodiscard]] std::string textAbove(SourceLines const& lines, uint32_t line)
     {
-        constexpr auto Mark = std::string_view { "///" };
-        auto found = std::vector<std::string_view> {};
-        while (line > 1)
+        auto result = std::string {};
+        for (auto text: docCommentAbove(lines, line))
         {
-            --line;
-            auto text = lines.line(line);
-            text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
-            if (!text.starts_with(Mark))
-                break;
-            text.remove_prefix(Mark.size());
+            text.remove_prefix(DocCommentMark.size());
             if (text.starts_with(' '))
                 text.remove_prefix(1);
-            found.push_back(text);
-        }
-        auto result = std::string {};
-        for (auto const text: found | std::views::reverse)
             result.append(result.empty() ? "" : "\n").append(text);
+        }
         return result;
     }
 
@@ -120,7 +111,10 @@ namespace
             if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
                 for (auto const& binding: let->bindings)
                     if (binding.target->range == _name)
+                    {
                         _found.effects = namesOf(binding.clauses.uses);
+                        _found.parameters = parameterNamesOf(binding);
+                    }
             if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement.node);
                 type != nullptr && type->name.range == _name)
                 _found.declaration = textIn(_lines, statement.range);
@@ -157,12 +151,17 @@ namespace
         for (auto const& value: natives.values)
         {
             auto const* const function = std::get_if<syntax::FunctionType>(&value.type->node);
-            library.values.emplace(value.name.name,
-                                   Documentation { .text = textAbove(lines, value.range.line),
-                                                   .effects = function == nullptr
-                                                                  ? std::vector<std::string> {}
-                                                                  : namesOf(function->uses),
-                                                   .declaration = {} });
+            library.values.emplace(
+                value.name.name,
+                Documentation {
+                    .text = textAbove(lines, value.range.line),
+                    .effects = function == nullptr ? std::vector<std::string> {} : namesOf(function->uses),
+                    .declaration = {},
+                    .parameters = function == nullptr
+                                      ? std::vector<std::string> {}
+                                      : function->parameters
+                                            | std::views::transform(&syntax::FunctionTypeParameter::name)
+                                            | std::ranges::to<std::vector>() });
         }
         for (auto const& type: natives.closedTypes)
             library.types.emplace(type.name.name,
@@ -198,7 +197,8 @@ namespace
                         libraryNameOf(file, module + name->name),
                         Documentation { .text = textAbove(lines, binding.target->range.line),
                                         .effects = namesOf(binding.clauses.uses),
-                                        .declaration = {} });
+                                        .declaration = {},
+                                        .parameters = parameterNamesOf(binding) });
         }
     }
 

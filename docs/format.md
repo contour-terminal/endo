@@ -11,7 +11,7 @@ description: What `endo format` does with files of Endo.
 endo format script.endo            # rewrite the file
 endo format --check script.endo    # exit 1 if it would change
 endo format --stdout script.endo   # print the result
-endo format --recursive src        # every .endo file below a folder
+endo format --recursive src        # every .endo file below a folder; links out of it are named, not followed
 ```
 
 ## What it keeps

@@ -42,9 +42,7 @@ namespace
 
 ExprId Lowerer::lower(syntax::Expr const& expr, Position position)
 {
-    auto const result = std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
-    warnOfUnclosed(expr); // Now the tree knows all types in it.
-    return result;
+    return std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
 }
 
 std::vector<ExprId> Lowerer::lowerAll(std::span<syntax::ExprPtr const> exprs)
@@ -185,8 +183,12 @@ ExprId Lowerer::rangeCall(syntax::Range const& node, TypeId type, SourceRange ra
     bounds.push_back(lower(*node.last));
     if (isText(element))
         return callBuiltin("charRange", {}, std::move(bounds), type, range, position);
-    return callBuiltin(
-        node.step ? "rangeStep" : "range", { element }, std::move(bounds), type, range, position);
+    return callBuiltin(node.step ? CalledFunction { "rangeStep" } : CalledFunction { "range" },
+                       { element },
+                       std::move(bounds),
+                       type,
+                       range,
+                       position);
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Interpolation const& node, Position position)
@@ -324,22 +326,14 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::If const& node, Position
     return result;
 }
 
-std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
-                                            syntax::Expr const& subject,
-                                            ArmsOf whole,
-                                            Position position)
+std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, Position position)
 {
     auto result = std::vector<typedtree::Arm> {};
     for (auto const& arm: arms)
     {
-        auto const inMatch = &arm == &arms.front() ? ArmPlace::First : ArmPlace::Later;
-        auto const place = whole == ArmsOf::Try ? ArmPlace::Try : inMatch;
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto end = endOf(arm, subject, place);
-        auto const body = closing(*arm.body, std::move(end.cleanup), position);
-        // Only what gets the value of the arm has something new; until then, it belongs to the names.
-        _body.givenOn.insert_range(end.givenOn);
+        auto const body = closing(*arm.body, cleanupOf(arm), position);
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;
@@ -348,7 +342,7 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms,
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Match const& node, Position position)
 {
     auto const subject = lower(*node.subject);
-    auto arms = armsOf(node.arms, *node.subject, ArmsOf::Match, position);
+    auto arms = armsOf(node.arms, position);
     return add(typedtree::MatchExpr { std::move(arms) }, typeOf(expr), expr.range, { subject });
 }
 

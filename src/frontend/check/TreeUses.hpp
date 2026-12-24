@@ -63,10 +63,6 @@ class TreeUses
     /// @return The function; nothing if such a value need not be closed.
     [[nodiscard]] std::optional<typedtree::Target> closingFunctionOf(typedtree::TypeId type);
 
-    /// @param function A built-in function.
-    /// @return Whether it closes the values of a type.
-    [[nodiscard]] bool isClosing(std::string_view function) const;
-
     /// Lists the types from elsewhere that a type is made of, also those in their fields.
     /// @param type A type of the tree.
     /// @return Whether all of them have a form in the tree.

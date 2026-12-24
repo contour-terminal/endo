@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -18,12 +19,15 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/Fixes.hpp>
 #include <ide/TestAnalysis.hpp>
 #include <nlohmann/json.hpp>
 
 using namespace endo::editor_protocol;
 using core::platform::testing::FileEntry;
 using core::platform::testing::InMemoryFileSystem;
+using endo::frontend::applyFixes;
+using endo::frontend::EffectChecks;
 using endo::ide::testing::marked;
 using endo::lsp::pathFromUri;
 using endo::lsp::StrictLspServer;
@@ -62,36 +66,42 @@ struct Session
 };
 
 /// Runs a server over what an editor writes.
-[[nodiscard]] Session runText(std::string const& text, std::vector<FileEntry> const& files = {})
+[[nodiscard]] Session runText(std::string const& text,
+                              std::vector<FileEntry> const& files = {},
+                              EffectChecks effects = EffectChecks::Off)
 {
     auto fs = InMemoryFileSystem {};
     for (auto const& file: files)
         std::ignore = fs.writeFile(file.path, file.content);
     auto input = std::istringstream { text };
     auto output = std::ostringstream {};
-    auto const exitCode = StrictLspServer { input, output, fs, { "/lib" }, "1.2.3" }.run();
+    auto const exitCode = StrictLspServer { input, output, fs, { "/lib" }, "1.2.3", effects }.run();
     auto written = std::istringstream { output.str() };
     return { .answers = readAllMessages(written), .exitCode = exitCode };
 }
 
 /// Runs a server over messages as they are.
-[[nodiscard]] Session runRaw(std::vector<Json> const& messages, std::vector<FileEntry> const& files = {})
+[[nodiscard]] Session runRaw(std::vector<Json> const& messages,
+                             std::vector<FileEntry> const& files = {},
+                             EffectChecks effects = EffectChecks::Off)
 {
     auto text = std::string {};
     for (auto const& message: messages)
         text += makeRpcMessage(message);
-    return runText(text, files);
+    return runText(text, files, effects);
 }
 
 /// Runs a server over messages between the usual first and last ones.
-[[nodiscard]] Session run(std::vector<Json> messages, std::vector<FileEntry> const& files = {})
+[[nodiscard]] Session run(std::vector<Json> messages,
+                          std::vector<FileEntry> const& files = {},
+                          EffectChecks effects = EffectChecks::Off)
 {
     messages.insert(
         messages.begin(),
         { sendRequest("initialize", Json::object(), 1), sendNotification("initialized", Json::object()) });
     messages.push_back(sendRequest("shutdown", Json::object(), 99));
     messages.push_back(sendNotification("exit", Json::object()));
-    return runRaw(messages, files);
+    return runRaw(messages, files, effects);
 }
 
 [[nodiscard]] Json opened(std::string_view source, std::string_view uri = Uri)
@@ -155,6 +165,77 @@ struct Session
                                [&](Json const& item) { return item["label"].get<std::string>() == label; });
 }
 
+/// A place as the protocol has it.
+struct ProtocolPlace
+{
+    int line = 0;
+    int character = 0;
+};
+
+/// @return The request for the corrections between two places.
+/// @param context What the editor says besides.
+[[nodiscard]] Json askedForActions(ProtocolPlace start, ProtocolPlace end, Json context = Json::object())
+{
+    auto const toJson = [](ProtocolPlace place) {
+        return Json { { "line", place.line }, { "character", place.character } };
+    };
+    context.emplace("diagnostics", Json::array());
+    return sendRequest("textDocument/codeAction",
+                       Json { { "textDocument", Json { { "uri", Uri } } },
+                              { "range", Json { { "start", toJson(start) }, { "end", toJson(end) } } },
+                              { "context", std::move(context) } },
+                       2);
+}
+
+/// A module, whose functions have to declare their effects.
+constexpr auto ToolsUri = std::string_view { "file:///p/Tools.endo" };
+
+/// @return What is found in the module with effects.
+[[nodiscard]] std::vector<endo::frontend::Diagnostic> diagnosticsOfModule(std::string_view source)
+{
+    auto workspace = endo::ide::testing::Workspace { {}, EffectChecks::On };
+    auto const analysis = workspace.analyzer().analyze("/p/Tools.endo", std::string { source });
+    return analysis.diagnostics() | std::ranges::to<std::vector>();
+}
+
+constexpr auto WholeFile = ProtocolPlace { .line = 999, .character = 0 };
+
+/// Opens a source where effects are checked, and asks for all corrections.
+[[nodiscard]] Json actionsIn(std::string_view source, std::string_view uri = Uri)
+{
+    auto request = askedForActions({}, WholeFile);
+    request["params"]["textDocument"]["uri"] = uri;
+    return run({ opened(source, uri), request }, {}, EffectChecks::On).resultOf(2);
+}
+
+/// @return A text after the changes of an action, made as an editor does.
+[[nodiscard]] std::string changedBy(Json const& action, std::string source, std::string_view uri = Uri)
+{
+    auto const offsetOf = [&](Json const& place) {
+        auto offset = std::size_t { 0 };
+        for ([[maybe_unused]] auto const line: std::views::iota(0, place["line"].get<int>()))
+            offset = source.find('\n', offset) + 1;
+        auto units = place["character"].get<int>();
+        while (units > 0)
+        {
+            // Four bytes of UTF-8 are two units, and all shorter ones are one.
+            auto const first = static_cast<unsigned char>(source.at(offset));
+            auto const length = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1;
+            offset += static_cast<std::size_t>(length);
+            units -= length == 4 ? 2 : 1;
+        }
+        return offset;
+    };
+    // The last one first, so that the places of the others stay.
+    auto edits = action["edit"]["changes"][std::string { uri }].get<std::vector<Json>>();
+    for (auto const& edit: edits | std::views::reverse)
+    {
+        auto const start = offsetOf(edit["range"]["start"]);
+        source.replace(start, offsetOf(edit["range"]["end"]) - start, edit["newText"].get<std::string>());
+    }
+    return source;
+}
+
 } // namespace
 
 // {{{ The connection
@@ -166,12 +247,15 @@ TEST_CASE("Server: it announces the functions that it has", "[lsp][lifecycle]")
     for (auto const& [name, value]: capabilities.items())
         names.push_back(name);
     CHECK(names
-          == std::vector<std::string> { "completionProvider",
+          == std::vector<std::string> { "codeActionProvider",
+                                        "completionProvider",
                                         "definitionProvider",
                                         "documentFormattingProvider",
                                         "hoverProvider",
                                         "textDocumentSync" });
     CHECK(capabilities["textDocumentSync"]["change"] == 1);
+    CHECK(capabilities.value("codeActionProvider", Json {})
+          == Json { { "codeActionKinds", Json::array({ "quickfix" }) } });
 }
 
 TEST_CASE("Server: the start and the end of a connection", "[lsp][lifecycle]")
@@ -374,6 +458,130 @@ TEST_CASE("Server: hover", "[lsp][hover]")
     CHECK(answer["range"]["start"] == Json { { "line", 1 }, { "character", 8 } });
     CHECK(answer["range"]["end"] == Json { { "line", 1 }, { "character", 9 } });
     CHECK(run({ opened("let x = 1"), asked("hover", 9, 9) }).resultOf(2).is_null());
+}
+
+// }}}
+// {{{ Corrections
+
+TEST_CASE("Server: it writes a missing uses line", "[lsp][actions]")
+{
+    constexpr auto Source = std::string_view { "let x = 1\nprintln x\n" };
+    auto const session =
+        run({ opened(Source), askedForActions({ .line = 1, .character = 2 }, { .line = 1, .character = 2 }) },
+            {},
+            EffectChecks::On);
+    auto const actions = session.resultOf(2);
+    REQUIRE(actions.size() == 1);
+    auto const& action = actions[0];
+    CHECK(action["title"] == "write before the first statement: uses console");
+    CHECK(action["kind"] == "quickfix");
+    CHECK(action["isPreferred"] == true);
+    CHECK(action["diagnostics"] == session.diagnosticsOf(Uri));
+    CHECK(changedBy(action, std::string { Source }) == "uses console\n\nlet x = 1\nprintln x\n");
+}
+
+TEST_CASE("Server: a correction counts UTF-16 units", "[lsp][actions]")
+{
+    constexpr auto Source = std::string_view { "(* \U0001F600\u00E4 *) let f (x: i64): unit = println x\n" };
+    auto const actions = actionsIn(Source, ToolsUri);
+    REQUIRE(actions.size() == 1);
+    CHECK(changedBy(actions[0], std::string { Source }, ToolsUri)
+          == applyFixes(Source, diagnosticsOfModule(Source)));
+}
+
+TEST_CASE("Server: a correction keeps the line breaks of the file", "[lsp][actions]")
+{
+    auto const actions = actionsIn("println 1\r\nprintln 2\r\n");
+    REQUIRE(actions.size() == 1);
+    CHECK(changedBy(actions[0], "println 1\r\nprintln 2\r\n")
+          == "uses console\r\n\r\nprintln 1\r\nprintln 2\r\n");
+}
+
+TEST_CASE("Server: a correction also changes the callers", "[lsp][actions]")
+{
+    auto const source = std::string { "let f (x: i64): unit = println x\nlet g (x: i64): unit = f x\n" };
+    auto const actions = actionsIn(source, ToolsUri);
+    REQUIRE(actions.size() == 1);
+    CHECK(changedBy(actions[0], source, ToolsUri)
+          == "let f (x: i64): unit\n    uses console = println x\n"
+             "let g (x: i64): unit\n    uses console = f x\n");
+}
+
+TEST_CASE("Server: no action without a certain correction", "[lsp][actions]")
+{
+    auto const messagesOf = [](std::string_view source) {
+        auto text = std::string {};
+        for (auto const& each: run({ opened(source) }, {}, EffectChecks::On).diagnosticsOf(Uri))
+            text += each["message"].get<std::string>() + "\n";
+        return text;
+    };
+    for (auto const source: {
+             std::string_view { "uses none\n\nprintln 1\n" },
+             std::string_view { "uses console\n\nlet f (g: i64 -> unit uses none) = g 1\nf println\n" },
+             std::string_view { "let mut n = 0\nlet f (x: i64) =\n    while true do ignore x\nf 1\n" },
+             std::string_view { "ignore lenght\n" },
+         })
+    {
+        INFO(source);
+        CHECK(actionsIn(source) == Json::array());
+        CHECK(messagesOf(source).contains("hint: "));
+    }
+}
+
+TEST_CASE("Server: which corrections are asked for", "[lsp][actions]")
+{
+    auto const answer = [](Json const& request, EffectChecks effects = EffectChecks::On) {
+        return run({ opened("ignore 1\nprintln 1\n"), request }, {}, effects).resultOf(2);
+    };
+    // The place is not where the mistake is.
+    CHECK(answer(askedForActions({}, { .line = 0, .character = 4 })) == Json::array());
+    auto const only = [](std::string_view kind) {
+        return askedForActions({}, WholeFile, Json { { "only", Json::array({ kind }) } });
+    };
+    CHECK(answer(only("quickfix")).size() == 1);
+    CHECK(answer(only("")).size() == 1);
+    // Some editors write what they leave out as null.
+    CHECK(answer(askedForActions({}, WholeFile, Json { { "only", nullptr } })).size() == 1);
+    CHECK(answer(only("refactor")) == Json::array());
+    CHECK(answer(askedForActions({}, WholeFile), EffectChecks::Off) == Json::array());
+    // A document that is not open has none.
+    CHECK(run({ askedForActions({}, WholeFile) }, {}, EffectChecks::On).resultOf(2) == Json::array());
+}
+
+TEST_CASE("Server: a correction says for which version it is", "[lsp][actions]")
+{
+    auto const answer = [](Json const& capabilities) {
+        auto const params = Json { { "capabilities", capabilities } };
+        return runRaw({ sendRequest("initialize", params, 1),
+                        opened("println 1"),
+                        changed("println 2"),
+                        askedForActions({}, WholeFile) },
+                      {},
+                      EffectChecks::On)
+            .resultOf(2);
+    };
+    auto const withVersion =
+        answer(Json::parse(R"({"workspace":{"workspaceEdit":{"documentChanges":true}}})"));
+    REQUIRE(withVersion.size() == 1);
+    auto const& edit = withVersion[0]["edit"];
+    CHECK_FALSE(edit.contains("changes"));
+    REQUIRE(edit["documentChanges"].size() == 1);
+    CHECK(edit["documentChanges"][0]["textDocument"] == Json { { "uri", Uri }, { "version", 2 } });
+    CHECK(edit["documentChanges"][0]["edits"][0]["newText"] == "uses console\n\n");
+    // An editor that does not know that gets the plain form.
+    auto const plain = answer(Json::object());
+    REQUIRE(plain.size() == 1);
+    CHECK_FALSE(plain[0]["edit"].contains("documentChanges"));
+    CHECK(plain[0]["edit"]["changes"][std::string { Uri }].size() == 1);
+}
+
+TEST_CASE("Server: hover shows effects if they are checked", "[lsp][hover]")
+{
+    auto const messages =
+        std::vector { opened("uses console\n\nlet say (x: i64) = println x\nsay 1"), asked("hover", 3, 1) };
+    CHECK(run(messages, {}, EffectChecks::On).resultOf(2)["contents"]["value"]
+          == "```endo\nlet say : (x: i64) -> unit uses console\n```");
+    CHECK(run(messages).resultOf(2)["contents"]["value"] == "```endo\nlet say: i64 -> unit\n```");
 }
 
 // }}}

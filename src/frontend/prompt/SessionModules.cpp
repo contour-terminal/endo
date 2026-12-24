@@ -266,6 +266,7 @@ namespace
                                          diagnostic.message);
         diagnostic.file = file;
         diagnostic.range = line;
+        diagnostic.fix.clear(); // It belongs to the text of the module.
         return diagnostic;
     }
 
@@ -514,17 +515,22 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             continue;
         }
         auto const imported = exportsOf(module.imports);
-        auto const typed = checkModuleFile(module, *_catalogue, imported);
+        auto const [typed, ownership] = checkModuleFile(
+            module,
+            *_catalogue,
+            imported,
+            { .checks = EffectChecks::Off, .place = EffectPlace::File, .modules = ImportedModules::Right });
         auto const needsFaulty = std::ranges::any_of(module.imports | std::views::values,
                                                      [&](std::size_t needed) { return isFaulty[needed]; });
-        auto tree = module.diagnostics.hasErrors() || needsFaulty
-                        ? std::nullopt
-                        : lower(typed, *_catalogue, imported, module.diagnostics, nullptr, module.name);
+        auto tree =
+            module.diagnostics.hasErrors() || needsFaulty
+                ? std::nullopt
+                : lower(typed, ownership, *_catalogue, imported, module.diagnostics, nullptr, module.name);
         auto result = Module {
             .name = module.name,
             .path = module.path,
             .source = module.source,
-            .interface = sharedInterfaceOf(typed, module, imported),
+            .interface = sharedInterfaceOf(typed, ownership, module, imported),
             .needs = needs[static_cast<std::size_t>(index)],
             .canChangeNames =
                 (tree && std::ranges::any_of(tree->usedCommands(), syntax::changesNames))

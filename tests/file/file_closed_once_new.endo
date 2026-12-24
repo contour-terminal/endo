@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An arm leaves a file open that belongs to a name, and a loop closes each file of a new list
+# expect: Ok Some "one"
+# expect: Ok Some "two"
+# expect: Ok Some "one"
+# expect: Ok Some "one"
+# mode: check
+
+uses console, fs.read, fs.write, env
+
+let path = $"{Path.temporary_directory ()}/endo_test_file_closed_once_new.txt"
+
+ignore (File.writeAll path "one\ntwo\n")
+
+let manual log = (File.open path "r")?
+
+let current (): option<FileHandle> = Some log
+
+let openTwice (path: str): list<FileHandle>
+    uses fs.read, fs.write
+  =
+    match (File.open path "r", File.open path "r") with
+    | (Ok first, Ok second) -> [first; second]
+    | (Ok file, Error _) -> [file]
+    | (Error _, Ok file) -> [file]
+    | (Error _, Error _) -> []
+
+let line (): unit
+    uses console, fs.read, fs.write
+  =
+    match current () with
+    | Some file -> println (File.readLine file)
+    | None -> ()
+
+line ()
+line ()
+for file in openTwice path do
+    println (File.readLine file)
+File.close log
+ignore (File.delete path)

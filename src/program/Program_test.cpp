@@ -130,6 +130,13 @@ TEST_CASE("Program.the_functions_for_commands_can_be_called")
     CHECK(outcomeOf("println (Command.quote \"a*b\")\nprint (Command.endLine \"c\")") == "a\\*b\nc\nexit 0");
 }
 
+TEST_CASE("Program.the_marks_of_data_cannot_be_called")
+{
+    CHECK(outcomeOf("println (Command.data \"a\")").starts_with("rejected 0\n/w/t.endo:1:10: "));
+    CHECK(outcomeOf("println (length (Command.dataWords [\"a\"]))")
+              .starts_with("rejected 0\n/w/t.endo:1:18: "));
+}
+
 TEST_CASE("Program.a_failed_check_names_its_place")
 {
     CHECK(outcomeOf("#!/usr/bin/env endo\nlet f (x: i64) = 10 / x\nprintln (f 0)")
@@ -167,6 +174,15 @@ TEST_CASE("Program.modules_run")
 {
     CHECK(outcomeOf("import Good\nprintln (Good.twice 1)") == "1\nexit 0");
     CHECK(outcomeOf("import Tools.Text\nprintln (Tools.Text.hello ())") == "Ada!\nexit 0");
+}
+
+TEST_CASE("Program.a_function_with_a_measure_runs")
+{
+    // `sort` goes through one in the library, which is compiled ahead of time.
+    CHECK(outcomeOf("println (sort [3; 1; 2])") == "[1; 2; 3]\nexit 0");
+    CHECK(outcomeOf("let rec gcd (a: i64) (b: i64): i64\n    decreases b\n  =\n"
+                    "    if b == 0 then a else gcd b (a % b)\nprintln (gcd 48 18)")
+          == "6\nexit 0");
 }
 
 TEST_CASE("Program.functions_of_the_library_run")

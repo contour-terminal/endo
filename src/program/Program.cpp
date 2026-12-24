@@ -53,10 +53,11 @@ namespace
     /// @return The files of a program in the order in which they run; the file itself is last.
     [[nodiscard]] std::vector<frontend::CheckResult> checkAll(std::filesystem::path const& path,
                                                               std::string source,
-                                                              frontend::ModuleSource& modules)
+                                                              frontend::ModuleSource& modules,
+                                                              frontend::EffectChecks effects)
     {
         // A new one for each program: it leaves out modules that it has reported before.
-        auto checker = frontend::Checker { frontend::Catalogue::builtIn(), modules };
+        auto checker = frontend::Checker { frontend::Catalogue::builtIn(), modules, effects };
         auto files = checker.check(std::move(source), path);
         std::ranges::rotate(files, files.begin() + 1);
         return files;
@@ -66,13 +67,12 @@ namespace
     [[nodiscard]] std::vector<Diagnostic> notSupportedIn(frontend::CheckResult const& file)
     {
         auto reasons = std::vector<Diagnostic> {};
-        for (auto const& entry: file.notChecked)
-            if (entry.kind == frontend::NotCheckedKind::NotSupported)
-                reasons.push_back({ .severity = Severity::Error,
-                                    .message = entry.what,
-                                    .file = file.file,
-                                    .range = entry.range,
-                                    .hint = {} });
+        for (auto const& entry: file.notSupported)
+            reasons.push_back({ .severity = Severity::Error,
+                                .message = entry.what,
+                                .file = file.file,
+                                .range = entry.range,
+                                .hint = {} });
         return reasons;
     }
 
@@ -96,9 +96,10 @@ namespace
 std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           std::string source,
                                           frontend::ModuleSource& modules,
-                                          LibraryModules& library)
+                                          LibraryModules& library,
+                                          frontend::EffectChecks effects)
 {
-    auto const files = checkAll(path, std::move(source), modules);
+    auto const files = checkAll(path, std::move(source), modules, effects);
     auto reported = std::vector<Diagnostic> {};
     for (auto const& file: files)
         reported.append_range(file.diagnostics);
