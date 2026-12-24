@@ -118,6 +118,7 @@ nav:
     - Completions: shell/completions.md
     - Structured Output: shell/structured-output.md
     - WebAssembly Compilation: shell/wasm-compilation.md
+  - Debugging: debugging.md
   - AI Agent:
     - Overview: agent/index.md
     - Configuration: agent/configuration.md

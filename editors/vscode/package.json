@@ -1,7 +1,7 @@
 {
   "name": "endo",
   "displayName": "Endo",
-  "description": "Language support for the Endo shell language",
+  "description": "Language support and debugging for the Endo shell language",
   "version": "0.1.0",
   "publisher": "contour-terminal",
   "license": "Apache-2.0",
@@ -20,14 +20,18 @@
   "keywords": [
     "endo",
     "shell",
+    "debugger",
+    "dap",
     "functional"
   ],
   "categories": [
     "Programming Languages",
+    "Debuggers",
     "Snippets"
   ],
   "activationEvents": [
-    "onLanguage:endo"
+    "onLanguage:endo",
+    "onDebugResolve:endo"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -49,6 +53,83 @@
         "language": "endo",
         "scopeName": "source.endo",
         "path": "./syntaxes/endo.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "endo"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "endo",
+        "languages": [
+          "endo"
+        ],
+        "label": "Endo Debug",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to the .endo script to debug",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Command-line arguments passed to the script",
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Pause at the first line before any code runs",
+                "default": false
+              },
+              "noDebug": {
+                "type": "boolean",
+                "description": "Run without debug instrumentation (no breakpoints or stepping)",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "endo",
+            "request": "launch",
+            "name": "Launch Endo Script",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Endo: Launch Script",
+            "description": "Launch the current .endo file",
+            "body": {
+              "type": "endo",
+              "request": "launch",
+              "name": "Launch Endo Script",
+              "program": "^\"\\${file}\""
+            }
+          },
+          {
+            "label": "Endo: Launch Script (Stop on Entry)",
+            "description": "Launch the current .endo file and pause at the first line",
+            "body": {
+              "type": "endo",
+              "request": "launch",
+              "name": "Launch Endo Script (Stop on Entry)",
+              "program": "^\"\\${file}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
       }
     ],
     "configuration": {
