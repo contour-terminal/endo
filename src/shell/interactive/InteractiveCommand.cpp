@@ -80,7 +80,8 @@ namespace
                                        randomNumbers() };
     };
 
-    /// @return The folders of the completers that Endo ships: what is installed, then the source tree.
+    /// @return The folders of the completers that Endo ships: what is installed, then in a debug build the
+    /// source tree.
     std::vector<std::filesystem::path> shippedCompleterFolders()
     {
         auto folders = std::vector<std::filesystem::path> {};
