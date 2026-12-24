@@ -83,7 +83,7 @@ void EffectPlaces::visit(syntax::Stmt const& statement, Level level, std::string
         for (auto const& binding: let->bindings)
         {
             if (auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node))
-                add(binding, prefix + name->name, reach, statement.range.column);
+                add(binding, prefix + name->name, reach, statement.range.column, let->kind);
             else if (reach == Reach::Exported && !binding.type)
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& each) {
                     auto const& part = std::get<syntax::NamePattern>(each.node).name;
@@ -103,7 +103,11 @@ void EffectPlaces::visit(syntax::Stmt const& statement, Level level, std::string
             auto const column = word.line == statement.range.line || word.column <= front
                                     ? statement.range.column
                                     : word.column - front;
-            add(accessor.function, prefix + property->name.name, reachOf(property->visibility), column);
+            add(accessor.function,
+                prefix + property->name.name,
+                reachOf(property->visibility),
+                column,
+                syntax::LetKind::Plain);
         }
     }
     else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement.node))
@@ -163,12 +167,16 @@ void EffectPlaces::look(Node const& node)
     visitBelow(node);
 }
 
-void EffectPlaces::add(syntax::Binding const& binding, std::string const& path, Reach reach, uint32_t column)
+void EffectPlaces::add(syntax::Binding const& binding,
+                       std::string const& path,
+                       Reach reach,
+                       uint32_t column,
+                       syntax::LetKind kind)
 {
     auto const& name = std::get<syntax::NamePattern>(binding.target->node).name;
     _names.emplace(binding.target->id, name);
     _definitions.push_back(
-        { .binding = &binding, .name = name, .path = path, .reach = reach, .column = column });
+        { .binding = &binding, .name = name, .path = path, .reach = reach, .column = column, .kind = kind });
     if (binding.clauses.uses)
         _lists.push_back(&*binding.clauses.uses);
     addParameters(binding.parameters, binding.range);

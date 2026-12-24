@@ -369,13 +369,13 @@ TEST_CASE("Hover: what is not declared is shown", "[ide][hover][effects]")
           == "let f : (x: i64) -> unit uses net\nnot declared: console");
     // Who calls it, does it too.
     CHECK(inTools("let f (x: i64): unit = println x\nlet g^ (x: i64): unit = f x\n")
-          == "let g : (x: i64) -> unit\nnot declared: console");
+          == "let g : (x: i64) -> unit\nmay have further effects");
     CHECK(inTools(
               "let f (x: i64): unit = println x\nlet private g (x: i64) = f x\nlet h (x: i64): unit = g^ x\n")
-          == "let private g : (x: i64) -> unit\nnot declared: console");
+          == "let private g : (x: i64) -> unit\nmay have further effects");
     CHECK(checkedHoverOf("import Tools\nlet g^ (x: i64) = Tools.f x\nlet h (x: i64) = x\ng 1\nignore (h 1)",
                          toolsWith("let f (x: i64): unit = println x\n"))
-          == "let g : (x: i64) -> unit\neffects not known");
+          == "let g : (x: i64) -> unit\nmay have further effects");
     CHECK(checkedHoverOf("import Tools\nlet g (x: i64) = Tools.f x\nlet h^ (x: i64) = x\ng 1\nignore (h 1)",
                          toolsWith("let f (x: i64): unit = println x\n"))
           == "let h : (x: i64) -> i64");
@@ -418,6 +418,100 @@ TEST_CASE("Hover: a parameter of a local function that nobody calls", "[ide][hov
     CHECK(inn("    let more (k: i64 -> i64) = mid k\n    1") == "inn : (y: i64) -> i64\neffects not known");
     // All its uses are known here.
     CHECK(inn("    mid (fun x -> x)") == "inn : (y: i64) -> i64");
+}
+
+TEST_CASE("Hover: a variable that holds a function", "[ide][hover][effects]")
+{
+    constexpr auto Rest = std::string_view { "    act <- (fun () -> println 1)\n    act ()\nf ()\n" };
+    CHECK(checkedHoverOf(
+              std::string { "uses console\n\nlet f () =\n    let mut a^ct = fun () -> ()\n" }.append(Rest))
+          == "act : unit -> unit\nmay have further effects");
+    CHECK(checkedHoverOf(
+              std::string { "uses console\n\nlet f () =\n    let mut a^ct = fun () -> println 2\n" }.append(
+                  Rest))
+          == "act : unit -> unit uses console\nmay have further effects");
+    CHECK(checkedHoverOf("let f () =\n    let a^ct = fun () -> ()\n    act ()\nf ()")
+          == "act : unit -> unit");
+}
+
+TEST_CASE("Hover: a function that does more than its type allows", "[ide][hover][effects]")
+{
+    constexpr auto F = std::string_view { "let private f (x: i64): unit\n    uses none\n  = println x\n" };
+    auto const both = [](std::string const& source, std::string const& name, std::string_view expected) {
+        INFO(source);
+        auto marked = source;
+        marked.insert(source.find("let " + name) + 5, "^");
+        CHECK(hoverOf(marked, {}, EffectChecks::On, "/p/Tools.endo") == expected);
+        CHECK(checkedHoverOf(std::format("import Tools\nignore Tools.{}^", name), toolsWith(source))
+              == expected);
+    };
+    both(
+        std::string { F } + "let h: i64 -> unit = f\n", "h", "let h : i64 -> unit\nmay have further effects");
+    both("let h: i64 -> unit = println\n", "h", "let h : i64 -> unit\neffects not known");
+    both(std::string { F } + "let mk (): (i64 -> unit) = f\n",
+         "mk",
+         "let mk : unit -> (i64 -> unit)\nmay have further effects");
+    both("let mk (): (i64 -> unit) = println\n", "mk", "let mk : unit -> (i64 -> unit)\neffects not known");
+    // A record that holds such a function, and who calls one.
+    constexpr auto Job =
+        std::string_view { "type Job = { run: i64 -> unit uses none }\nlet job: Job = { run = println }\n" };
+    CHECK(checkedHoverOf(std::string { Job } + "ignore jo^b") == "let job : Job\neffects not known");
+    CHECK(checkedHoverOf("import Tools\nignore Tools.jo^b", toolsWith(Job))
+          == "let job : Tools.Job\neffects not known");
+    both("let h: i64 -> unit = println\nlet go (n: i64): unit = h n\n",
+         "go",
+         "let go : (n: i64) -> unit\neffects not known");
+    CHECK(checkedHoverOf("import Tools\nlet g^ (n: i64) = Tools.h n\ng 1",
+                         toolsWith("let h: i64 -> unit = println\n"))
+          == "let g : (n: i64) -> unit\neffects not known");
+    // What holds no function says nothing.
+    both("let h: i64 -> unit = println\nlet n: i64 = 1\n", "n", "let n : i64");
+}
+
+TEST_CASE("Hover: a recursion that is not declared reaches the callers", "[ide][hover][effects]")
+{
+    constexpr auto Gcd =
+        std::string_view { "let rec gcd (a: i64) (b: i64): i64 = if b == 0 then a else gcd b (a % b)\n"
+                           "let go (n: i64): i64 = gcd n 2\nlet same (n: i64): i64 = n\n" };
+    auto const inTools = [&](std::string_view name) {
+        auto marked = std::string { Gcd };
+        marked.insert(marked.find(name) + 1, "^");
+        return hoverOf(marked, {}, EffectChecks::On, "/p/Tools.endo");
+    };
+    CHECK(inTools("gcd (").ends_with("\nnot declared: diverge"));
+    CHECK(inTools("go (") == "let go : (n: i64) -> i64\nmay have further effects");
+    CHECK(inTools("same (") == "let same : (n: i64) -> i64");
+    CHECK(checkedHoverOf("import Tools\nignore (Tools.g^o 1)", toolsWith(Gcd))
+          == "let go : (n: i64) -> i64\nmay have further effects");
+    CHECK(checkedHoverOf("import Tools\nlet f^ (n: i64) = Tools.go n\nignore (f 1)", toolsWith(Gcd))
+          == "let f : (n: i64) -> i64\nmay have further effects");
+    // A local function that breaks its promise.
+    CHECK(checkedHoverOf("let f^ () =\n    let say (x: i64)\n        uses none\n      =\n        println x\n"
+                         "    say 1\nf ()")
+          == "let f : unit -> unit\nmay have further effects");
+}
+
+TEST_CASE("Hover: wrong definitions in a file with an error", "[ide][hover][effects]")
+{
+    CHECK(checkedHoverOf("import Tools\nignore Tools.n^", toolsWith("let n: i64 = 5\nlet mut n: i64 = 1\n"))
+          == "let mut n : i64\n    get uses state");
+    constexpr auto Job = std::string_view { "type Job = { run: i64 -> unit uses nett }\n" };
+    CHECK(checkedHoverOf(std::string { Job } + "let f (j: Job) = j.ru^n 1\n")
+          == "field Job.run : i64 -> unit\neffects not known");
+    CHECK(checkedHoverOf("import Tools\nlet f (j: Tools.Job) = j.ru^n 1\n", toolsWith(Job))
+          == "field Job.run : i64 -> unit\neffects not known");
+    CHECK(checkedHoverOf("type Step = | Go of (i64 -> unit uses nett) | Stop\nlet s = G^o println\n")
+          == "case Step.Go : (i64 -> unit) -> Step\neffects not known");
+    CHECK(checkedHoverOf("let f x = x^ + 1\nignore (f 1)") == "x : i64");
+    CHECK(checkedHoverOf("let f^ (g: i64 -> unit uses nett) = g 1\n").ends_with("\neffects not known"));
+    CHECK(checkedHoverOf("let f^ (x: i64): unit\n    uses console, nett\n  = println x\nf 1")
+          == "let f : (x: i64) -> unit uses console\nmay have further effects");
+}
+
+TEST_CASE("Hover: a function in a block of a script", "[ide][hover][effects]")
+{
+    CHECK(checkedHoverOf("if true then\n    let twice (x: i64) = x * 2\n    ignore (twi^ce 1)\n")
+          == "twice : (x: i64) -> i64");
 }
 
 namespace
@@ -493,6 +587,80 @@ TEST_CASE("Hover: the names of the test programs", "[ide][hover][effects]")
     INFO(count << ", " << undeclared);
     CHECK(count > 400);
     CHECK(undeclared > 20);
+}
+
+TEST_CASE("Hover: the functions of the test programs, local ones too, and who calls them",
+          "[ide][hover][effects]")
+{
+    auto const isAboutEffects = [](std::string const& remark) {
+        return remark.starts_with("not declared: ") || remark == "effects not known"
+               || remark == "may have further effects";
+    };
+    auto const isDeclaredWrong = [](std::string const& remark) {
+        return remark.starts_with("not declared: ");
+    };
+    auto locals = 0;
+    auto calls = 0;
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+        for (auto const isClaiming: { false, true })
+        {
+            auto workspace = Workspace { {}, EffectChecks::On };
+            auto const analysis = workspace.analyzer().analyze(
+                "/p/t.endo", isClaiming ? claimingNothing(program.source) : program.source);
+            auto const& effects = analysis.typed().effects;
+            if (!effects)
+                continue;
+            auto const places = EffectPlaces { analysis.tree(), endo::typedtree::FileKind::Script };
+            // The innermost function around a place.
+            auto const around = [&](SourceRange const& range) {
+                auto found = static_cast<EffectDefinition const*>(nullptr);
+                for (auto const& each: places.definitions())
+                    if (!each.binding->parameters.empty()
+                        && startOf(each.binding->body->range) <= startOf(range)
+                        && endOf(range) <= endOf(each.binding->body->range))
+                        found = &each;
+                return found;
+            };
+            for (auto const& definition: places.definitions())
+            {
+                auto const& target = *definition.binding->target;
+                auto const body = effects->bodies.find(target.id);
+                auto const hover = hoverAt(analysis, startOf(target.range));
+                auto const* const name = analysis.nameAt(startOf(target.range));
+                if (body == effects->bodies.end() || !hover || name == nullptr)
+                    continue;
+                INFO(program.name << ": " << hover->signature);
+                auto const isLocal = name->symbol->kind == SymbolKind::Local;
+                locals += isLocal ? 1 : 0;
+                if (std::ranges::none_of(hover->remarks, isAboutEffects))
+                {
+                    auto shown = endo::typedtree::EffectSet {};
+                    for (auto const& info: endo::typedtree::EffectInfos)
+                        if (hover->signature.contains(info.name))
+                            shown = shown | endo::typedtree::EffectSet { info.effect };
+                    auto const done = body->second.effects.own | body->second.complete;
+                    CHECK(done.isSubsetOf(endo::typedtree::withImplied(shown)));
+                    CHECK_FALSE((isLocal && body->second.hasOthers));
+                }
+                // What a local one leaves open can be up to a parameter of the function around it.
+                auto const isWrong = isLocal ? std::ranges::any_of(hover->remarks, isDeclaredWrong)
+                                             : std::ranges::any_of(hover->remarks, isAboutEffects);
+                if (!isWrong)
+                    continue;
+                for (auto const& use: name->symbol->uses)
+                    if (auto const* const caller = around(use); caller != nullptr && caller != &definition)
+                    {
+                        auto const other = hoverAt(analysis, startOf(caller->binding->target->range));
+                        REQUIRE(other.has_value());
+                        INFO("used by " << other->signature);
+                        CHECK(std::ranges::any_of(other->remarks, isAboutEffects));
+                        ++calls;
+                    }
+            }
+        }
+    INFO(locals << ", " << calls);
+    CHECK(locals > 20);
+    CHECK(calls > 3);
 }
 
 TEST_CASE("Hover: as Markdown", "[ide][hover]")

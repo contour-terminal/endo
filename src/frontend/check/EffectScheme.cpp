@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -80,9 +81,26 @@ EffectSet effectsIn(syntax::EffectList const& effects)
     return result;
 }
 
+bool hasUnknownName(syntax::EffectList const& effects)
+{
+    return std::ranges::any_of(
+        effects.effects, [](auto const& each) { return !typedtree::effectNamed(each.name).has_value(); });
+}
+
+bool hasUnknownName(syntax::TypeExpr const& type)
+{
+    auto const* const function = std::get_if<syntax::FunctionType>(&type.node);
+    auto found = function != nullptr && function->uses && hasUnknownName(*function->uses);
+    syntax::forEachChild(type, [&](auto const& child) {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
+            found = found || hasUnknownName(child);
+    });
+    return found;
+}
+
 EffectScheme effectsOfType(syntax::TypeExpr const& type)
 {
-    auto result = EffectScheme {};
+    auto result = EffectScheme { .arrows = {}, .shown = {}, .hasUnknownName = hasUnknownName(type) };
     ArrowReader { result.arrows }.type(type);
     return result;
 }

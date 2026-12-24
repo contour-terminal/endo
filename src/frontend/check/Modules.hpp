@@ -80,11 +80,12 @@ struct ModuleValue
     /// Whether its code reaches a loop or recursion that ends only if a proof confirms its measure, see
     /// Ending::WaitsForProof.
     Answer waitsForProof {};
-    /// What its code does although it does not declare it; for a property, both halves. That is an error in
-    /// the module, but who uses the name does it too.
+    /// What its code does itself, or by what it calls declares, although it does not declare it; for a
+    /// property, both halves. That is an error in the module, but who uses the name does it too.
     typedtree::EffectSet undeclared;
-    /// Whether its code reaches something of another module that does more than it declares, or of which that
-    /// is not known.
+    /// Whether it has effects that are neither in its type nor in `undeclared`: Yes if its code reaches
+    /// something that does more than it declares, also in another module. NotKnown if a function is given
+    /// where its effects are not allowed, or if it is not known for what it reaches.
     Answer furtherEffects {};
 };
 

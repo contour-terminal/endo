@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/SourcePosition.hpp>
 #include <frontend/check/OpenFacts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/check/Target.hpp>
@@ -53,18 +54,6 @@ namespace
                   });
     }
 
-    /// @return Whether a value can hold a function that this file does not say more about.
-    [[nodiscard]] bool canHoldFunction(typedtree::TypeTable const& types, typedtree::TypeId id)
-    {
-        auto const& type = types[id];
-        auto const* const named = std::get_if<typedtree::NamedType>(&type);
-        if (std::holds_alternative<typedtree::FunctionType>(type)
-            || (named != nullptr && named->module != BuiltinModule))
-            return true;
-        return std::ranges::any_of(partsOf(type),
-                                   [&](typedtree::TypeId part) { return canHoldFunction(types, part); });
-    }
-
     /// @return Whether a function has a condition, in whichever way it is defined.
     [[nodiscard]] bool isConditioned(syntax::Binding const& binding)
     {
@@ -86,7 +75,8 @@ namespace
         bool waitsForProof = false; ///< Whether it has a loop or recursion of that kind, or uses one outside.
         /// Whether it has a function with a condition, or gives on one from outside.
         bool hasFunctionWithConditions = false;
-        bool hasFurtherEffects = false; ///< See ModuleValue::furtherEffects.
+        bool hasFurtherEffects = false; ///< Whether it uses something of another module that has some.
+        bool hasUnknownEffects = false; ///< The same if that is not known.
 
         template <typename Whole, typename Node>
         void found(Whole const& whole, Node const& node)
@@ -159,8 +149,12 @@ namespace
             {
                 auto const* const value = valueOf(*import);
                 waitsForProof = waitsForProof || value == nullptr || mayBe(value->waitsForProof);
-                hasFurtherEffects = hasFurtherEffects || value == nullptr || !value->effects
-                                    || !value->undeclared.empty() || mayBe(value->furtherEffects);
+                auto const isKnown = value != nullptr && value->effects;
+                hasFurtherEffects =
+                    hasFurtherEffects
+                    || (isKnown && (!value->undeclared.empty() || value->furtherEffects == Answer::Yes));
+                hasUnknownEffects =
+                    hasUnknownEffects || !isKnown || value->furtherEffects == Answer::NotKnown;
                 hasFunctionWithConditions = hasFunctionWithConditions
                                             || (!isCalled && (value == nullptr || mayBe(value->conditions)));
             }
@@ -197,7 +191,14 @@ namespace
             visitAll(_file.resolved.file.statements);
             // Who uses something that waits, waits too.
             spread(_waiting, _users);
+            // What a declaration lacks belongs to its name. Who uses that does more than what is seen there.
+            for (auto const& [definition, undeclared]: _undeclared)
+                if (!undeclared.empty())
+                    for (auto const user: _users[definition])
+                        if (user != definition)
+                            _further.insert(user);
             spread(_further, _users);
+            spread(_unknown, _users);
             for (auto open = std::vector<std::size_t> { _conditioned.begin(), _conditioned.end() };
                  !open.empty();)
             {
@@ -227,19 +228,29 @@ namespace
                     .waitsForProof = isExamined ? isIn(_waiting, key) : Answer::NotKnown,
                     .undeclared =
                         undeclared == _undeclared.end() ? typedtree::EffectSet {} : undeclared->second,
-                    .furtherEffects = isExamined ? isIn(_further, key) : Answer::NotKnown,
+                    .furtherEffects = furtherOf(key),
                 };
                 facts.definitions.insert_or_assign(binding.node, own);
                 facts.names.insert_or_assign(binding.name, own);
             }
             if (isExamined)
                 facts.importWaits = isIn(_waiting, TopLevel);
+            facts.importFurther = furtherOf(TopLevel);
             return facts;
         }
 
       private:
         /// Stands for the code that runs at the import. No definition has this number.
         static constexpr auto TopLevel = std::numeric_limits<std::size_t>::max();
+
+        [[nodiscard]] Answer furtherOf(std::size_t definition) const
+        {
+            if (!_file.effects)
+                return Answer::NotKnown;
+            if (_further.contains(definition))
+                return Answer::Yes;
+            return _unknown.contains(definition) ? Answer::NotKnown : Answer::No;
+        }
 
         /// Adds all that use something of a set, also through others.
         static void spread(Definitions& definitions, Uses& users)
@@ -325,6 +336,8 @@ namespace
                 _waiting.insert(definition);
             if (walk.hasFurtherEffects)
                 _further.insert(definition);
+            if (walk.hasUnknownEffects)
+                _unknown.insert(definition);
             for (auto const used: walk.uses)
                 _users[keyOf(used)].insert(definition);
         }
@@ -346,6 +359,8 @@ namespace
                 _waiting.insert(key);
             if (isConditioned(binding))
                 _conditioned.insert(key);
+            if (hasWrongEffects(_file, binding))
+                _unknown.insert(key);
 
             auto const* const lambda = wholeLambdaOf(binding);
             auto const& code = lambda == nullptr ? *binding.body : *lambda->body;
@@ -397,8 +412,12 @@ namespace
             auto const binding = std::ranges::find(_file.resolved.bindings, node, &ResolvedBinding::node);
             if (body == _file.effects->bodies.end() || binding == _file.resolved.bindings.end())
                 return;
-            auto& known = _undeclared[_keys.at(node)];
-            known = known | undeclaredIn(body->second, shownBy(*binding));
+            auto const key = _keys.at(node);
+            auto const shown = shownBy(*binding);
+            auto& known = _undeclared[key];
+            known = known | undeclaredIn(body->second, shown);
+            if (reachesUndeclared(body->second, shown))
+                _further.insert(key);
         }
 
         TypedFile const& _file;
@@ -407,7 +426,8 @@ namespace
         Uses _users;              ///< For each definition those whose code has it.
         Uses _givers;             ///< For each definition those that can give it out.
         Definitions _waiting;     ///< Those with something that waits for a proof.
-        Definitions _further;     ///< See ModuleValue::furtherEffects.
+        Definitions _further;     ///< Those with ModuleValue::furtherEffects.
+        Definitions _unknown;     ///< Those where that is not known.
         Definitions _conditioned; ///< Those with conditions.
         Definitions _ofOthers;    ///< See OpenFacts::isOfOthers.
         std::map<std::size_t, typedtree::EffectSet> _undeclared; ///< See ModuleValue::undeclared.
@@ -433,7 +453,9 @@ OpenFacts openFactsOfLocal(TypedFile const& file,
         return isOpen ? Answer::NotKnown : Answer::No;
     };
     // What the code at the import does is not looked at.
-    auto whole = OpenFacts { .waitsForProof = facts.importWaits, .undeclared = {} };
+    auto whole = OpenFacts { .waitsForProof = facts.importWaits,
+                             .undeclared = {},
+                             .furtherEffects = facts.importFurther };
     if (around != nullptr)
         whole = factsOf(around->target->id);
     auto isOpen = true;
@@ -453,18 +475,52 @@ OpenFacts openFactsOfLocal(TypedFile const& file,
              .isOfOthers = noOrOpen(isOpen),
              .waitsForProof = noOrOpen(mayBe(whole.waitsForProof)),
              .undeclared = {},
-             .furtherEffects = noOrOpen(mayBe(whole.furtherEffects)) };
+             .furtherEffects = noOrOpen(mayBe(whole.furtherEffects) || hasWrongEffects(file, local)) };
 }
 
 typedtree::EffectSet undeclaredIn(BodyEffects const& body, typedtree::EffectSet shown)
 {
     auto const diverge = typedtree::EffectSet { typedtree::Effect::Diverge };
-    auto const missing = (body.effects.own | body.complete) - typedtree::withImplied(shown);
+    auto const missing = body.effects.own - typedtree::withImplied(shown);
     auto const repeats = std::ranges::any_of(body.causes, [](EffectCause const& cause) {
         return cause.effect == typedtree::Effect::Diverge && !cause.through
                && (cause.kind == CauseKind::Loop || cause.kind == CauseKind::Recursion);
     });
     return repeats && !shown.contains(typedtree::Effect::Diverge) ? missing | diverge : missing;
+}
+
+bool reachesUndeclared(BodyEffects const& body, typedtree::EffectSet shown)
+{
+    return !(body.complete - typedtree::withImplied(shown | body.effects.own)).empty();
+}
+
+bool hasWrongEffects(TypedFile const& file, syntax::Binding const& definition)
+{
+    auto const isWrongType = [](syntax::TypePtr const& type) {
+        return type && hasUnknownName(*type);
+    };
+    auto const areWrong = [&](std::vector<syntax::Parameter> const& parameters) {
+        return std::ranges::any_of(parameters, isWrongType, &syntax::Parameter::type);
+    };
+    auto const* const lambda = wholeLambdaOf(definition);
+    if ((definition.clauses.uses && hasUnknownName(*definition.clauses.uses)) || isWrongType(definition.type)
+        || areWrong(definition.parameters)
+        || (lambda != nullptr && (isWrongType(lambda->type) || areWrong(lambda->parameters))))
+        return true;
+    return file.effects && std::ranges::any_of(file.effects->mismatches, [&](EffectMismatch const& each) {
+               return startOf(definition.range) <= startOf(each.range)
+                      && endOf(each.range) <= endOf(definition.range);
+           });
+}
+
+bool canHoldFunction(typedtree::TypeTable const& types, typedtree::TypeId type)
+{
+    auto const* const named = std::get_if<typedtree::NamedType>(&types[type]);
+    if (std::holds_alternative<typedtree::FunctionType>(types[type])
+        || (named != nullptr && named->module != BuiltinModule))
+        return true;
+    return std::ranges::any_of(partsOf(types[type]),
+                               [&](typedtree::TypeId part) { return canHoldFunction(types, part); });
 }
 
 typedtree::EffectSet effectsOfHalf(TypedFile const& file,

@@ -117,6 +117,15 @@ namespace
         return !effectsAtArgument(type, *facts.type, last).own.empty();
     }
 
+    /// @return What is said about effects that are open.
+    [[nodiscard]] std::string_view textOfOpen(SymbolFacts const& facts,
+                                              Scheme const& type,
+                                              std::size_t parameters)
+    {
+        return facts.furtherEffects == Answer::Yes || saysEffects(facts, type, parameters) ? FurtherEffects
+                                                                                           : EffectsNotKnown;
+    }
+
     /// @return What the signature does not say. An ending is one of the effects: if some of these are open,
     ///         nothing is said about it.
     /// @param effects What is said about effects that are open; empty if none are.
@@ -163,19 +172,20 @@ namespace
         // A value without a function in it can have none, and to read it runs nothing.
         if (arrows == 0 && symbol.kind != SymbolKind::Property)
         {
+            auto const isOpen = mayBe(facts.furtherEffects);
             facts.waitsForProof = facts.waitsForProof == Answer::Yes ? Answer::Yes : Answer::No;
             facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
             return { .text = front + declarationOf(name, *type, *facts.type, {}) + accessors,
                      .effects = {},
-                     .remarks = remarksOf(facts, {}) };
+                     .remarks =
+                         remarksOf(facts, isOpen ? textOfOpen(facts, *type, 0) : std::string_view {}) };
         }
         auto const isWhole = facts.type && facts.type->arrows.size() == arrows;
         if (!isWhole && arrows == 0)
             facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
         auto const canBeWritten = isWhole || arrows == 0;
         auto const isOpen = !canBeWritten || mayBe(facts.furtherEffects);
-        auto const open =
-            saysEffects(facts, *type, documentation.parameters.size()) ? FurtherEffects : EffectsNotKnown;
+        auto const open = textOfOpen(facts, *type, documentation.parameters.size());
         return { .text = front
                          + (canBeWritten ? declarationOf(name, *type, *facts.type, documentation.parameters)
                                          : std::format("{}: {}", name, toString(*type)))

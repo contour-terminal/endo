@@ -31,9 +31,10 @@ struct EffectDefinition
 {
     syntax::Binding const* binding {}; ///< The definition. Its target is a NamePattern.
     std::string name;                  ///< Its name.
-    std::string path;    ///< The same with the inline modules in front, as in TypedFile::exports.
-    Reach reach {};      ///< Who can use it.
-    uint32_t column = 1; ///< Where its first line starts.
+    std::string path;        ///< The same with the inline modules in front, as in TypedFile::exports.
+    Reach reach {};          ///< Who can use it.
+    uint32_t column = 1;     ///< Where its first line starts.
+    syntax::LetKind kind {}; ///< With which `let` it is defined.
 };
 
 /// A parameter and where it can be used.
@@ -106,7 +107,11 @@ class EffectPlaces
 
     void visit(syntax::Stmt const& statement, Level level, std::string const& prefix);
     void visitAll(std::span<syntax::StmtPtr const> statements, std::string const& prefix);
-    void add(syntax::Binding const& binding, std::string const& path, Reach reach, uint32_t column);
+    void add(syntax::Binding const& binding,
+             std::string const& path,
+             Reach reach,
+             uint32_t column,
+             syntax::LetKind kind);
     void addParameters(std::span<syntax::Parameter const> parameters, SourceRange const& scope);
     void addResult(syntax::TypeExpr const* type);
     void addFields(syntax::TypeDecl const& declaration);

@@ -36,7 +36,8 @@ struct OpenFactsOfFile
     std::unordered_map<syntax::NodeId, OpenFacts> definitions;
     /// By the names in ResolvedFile::bindings, of the last definition of each.
     std::map<std::string, OpenFacts, std::less<>> names;
-    Answer importWaits {}; ///< Whether it waits for a proof that the code at the top level ends.
+    Answer importWaits {};   ///< Whether it waits for a proof that the code at the top level ends.
+    Answer importFurther {}; ///< The same as ModuleValue::furtherEffects for the code at the top level.
 };
 
 /// @param file A file.
@@ -48,8 +49,22 @@ struct OpenFactsOfFile
 
 /// @param body What some code does.
 /// @param shown The effects that its signature shows.
-/// @return What the code does besides, with a loop of its own that `process` does not cover.
+/// @return What the code does besides, if what it calls does what that declares, and with a loop of its own
+///         that `process` does not cover.
 [[nodiscard]] typedtree::EffectSet undeclaredIn(BodyEffects const& body, typedtree::EffectSet shown);
+
+/// @return Whether the code does even more than that, since something that it calls does not declare all.
+[[nodiscard]] bool reachesUndeclared(BodyEffects const& body, typedtree::EffectSet shown);
+
+/// @param file A file.
+/// @param definition A definition in it.
+/// @return Whether somewhere in it a function is given where its effects are not allowed, or its head names
+/// an
+///         effect that does not exist.
+[[nodiscard]] bool hasWrongEffects(TypedFile const& file, syntax::Binding const& definition);
+
+/// @return Whether a value can hold a function of which its type says no more, as in a record.
+[[nodiscard]] bool canHoldFunction(typedtree::TypeTable const& types, typedtree::TypeId type);
 
 /// @param file A file with its effects.
 /// @param half The `get` or `set` of a property at its top level.

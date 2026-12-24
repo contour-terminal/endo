@@ -102,7 +102,8 @@ namespace
 
         void add(DefinedKind kind, std::string_view name, SourceRange const& range) const
         {
-            definitions.emplace(std::pair { kind, joined(module, name) }, range);
+            // Where a file defines a name twice, others see the last one.
+            definitions.insert_or_assign(std::pair { kind, joined(module, name) }, range);
         }
 
         void operator()(syntax::Let const& let) const

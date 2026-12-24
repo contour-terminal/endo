@@ -43,12 +43,22 @@ struct EffectScheme
     /// of their values: indices in Scheme::variables, ascending. Found from its body. Nothing if that is not
     /// known, so that all of them count.
     std::optional<std::vector<uint32_t>> shown;
+    /// Whether a `uses` in the type names an effect that does not exist. That one is not in the entries.
+    bool hasUnknownName = false;
     bool operator==(EffectScheme const&) const = default;
 };
 
 /// @param effects Effects as written.
 /// @return Those that there are. Names that are none are left out.
 [[nodiscard]] typedtree::EffectSet effectsIn(syntax::EffectList const& effects);
+
+/// @param effects Effects as written.
+/// @return Whether a name in it is none.
+[[nodiscard]] bool hasUnknownName(syntax::EffectList const& effects);
+
+/// @param type A type as written.
+/// @return Whether a `uses` in it names an effect that does not exist.
+[[nodiscard]] bool hasUnknownName(syntax::TypeExpr const& type);
 
 /// Reads the effects of a type that is not the head of a definition. An arrow without `uses` has none.
 /// @param type The type as written.
