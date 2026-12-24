@@ -381,8 +381,10 @@ namespace
                 _open.push_back({ .number = *number, .seqs = _seqs });
             }
             visitConditions(binding.clauses);
-            auto value =
-                visit(lambda == nullptr ? *binding.body : *std::get<syntax::Lambda>(lambda->node).body);
+            auto const* const whole = lambda == nullptr ? nullptr : &std::get<syntax::Lambda>(lambda->node);
+            if (whole != nullptr)
+                visitConditions(whole->clauses);
+            auto value = visit(whole == nullptr ? *binding.body : *whole->body);
             if (number)
                 _open.pop_back();
             _functions = functions;
@@ -1182,6 +1184,7 @@ namespace
                 for (auto const index: std::views::iota(std::size_t { 0 }, lambda->parameters.size()))
                     bind(*lambda->parameters[index].pattern,
                          { .size = index < given.size() ? given[index] : Size {} });
+                visitConditions(lambda->clauses);
                 visit(*lambda->body);
             }
             else if (auto const* const placeholder = std::get_if<syntax::PlaceholderLambda>(&expr.node))

@@ -1187,6 +1187,7 @@ namespace
             _locals.enter();
             walkParameters(lambda.parameters);
             walk(lambda.type);
+            walkClauses(lambda.clauses, lambda.parameters);
             walk(lambda.body);
             _locals.leave();
         }

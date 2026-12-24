@@ -40,10 +40,11 @@ struct EffectDefinition
 /// A parameter and where it can be used.
 struct EffectParameter
 {
-    std::string name;             ///< Its name.
-    syntax::NodeId pattern {};    ///< Its NamePattern.
-    SourceRange scope;            ///< The function.
-    syntax::TypeExpr const* type; ///< Its type; null if not written.
+    std::string name;               ///< Its name.
+    syntax::NodeId pattern {};      ///< Its NamePattern.
+    SourceRange scope;              ///< The function.
+    syntax::TypeExpr const* type;   ///< Its type; null if not written.
+    syntax::Clauses const* clauses; ///< Those of the function.
 };
 
 /// A function type in the source.
@@ -112,7 +113,9 @@ class EffectPlaces
              Reach reach,
              uint32_t column,
              syntax::LetKind kind);
-    void addParameters(std::span<syntax::Parameter const> parameters, SourceRange const& scope);
+    void addParameters(std::span<syntax::Parameter const> parameters,
+                       syntax::Clauses const& clauses,
+                       SourceRange const& scope);
     void addResult(syntax::TypeExpr const* type);
     void addFields(syntax::TypeDecl const& declaration);
 

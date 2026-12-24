@@ -294,9 +294,11 @@ ExprPtr Parser::parseLambda()
            opening,
            at(Token::Equal) ? "write '->', not '=' or '=>'" : "write: fun x -> value");
     auto body = parseBody("->", opening, BodyRole::Function);
-    return make<Expr>(
-        spanFrom(opening.range),
-        Lambda { .parameters = std::move(parameters), .type = std::move(type), .body = std::move(body) });
+    return make<Expr>(spanFrom(opening.range),
+                      Lambda { .parameters = std::move(parameters),
+                               .type = std::move(type),
+                               .clauses = {},
+                               .body = std::move(body) });
 }
 
 /// `lazy f x`, or a block below it.

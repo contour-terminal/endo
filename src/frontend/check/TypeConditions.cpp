@@ -77,30 +77,17 @@ namespace
             auto types = std::set<std::string> {};
             for (auto& statement: statements)
             {
-                auto& node = statement->node;
                 auto conditions = std::vector<syntax::StmtPtr> {};
-                if (auto* const type = std::get_if<syntax::TypeDecl>(&node))
+                if (auto* const type = std::get_if<syntax::TypeDecl>(&statement->node))
                 {
                     if (types.insert(type->name.name).second)
                         conditions = functionsOf(*type);
+                    for (auto const& condition: conditions)
+                        lift(*condition, variables);
                 }
-                else if (auto* const module = std::get_if<syntax::ModuleDecl>(&node))
+                else
                 {
-                    lift(*module->body, variables);
-                }
-                else if (auto* const let = std::get_if<syntax::Let>(&node))
-                {
-                    for (auto& binding: let->bindings)
-                    {
-                        lift(binding);
-                        if (let->kind != syntax::LetKind::Mutable || variables == Variables::OfThisFile)
-                            liftOfValue(binding);
-                    }
-                }
-                else if (auto* const property = std::get_if<syntax::PropertyDecl>(&node))
-                {
-                    for (auto& accessor: property->accessors)
-                        lift(accessor.function);
+                    lift(*statement, variables);
                 }
                 all.push_back(std::move(statement));
                 std::ranges::move(conditions, std::back_inserter(all));
@@ -109,28 +96,73 @@ namespace
         }
 
       private:
-        /// Looks at the statements of a block. Functions elsewhere in an expression keep their conditions.
-        void lift(syntax::Expr& expr, Variables variables)
+        void lift(syntax::Stmt& statement, Variables variables)
         {
-            if (auto* const block = std::get_if<syntax::Block>(&expr.node))
-                lift(block->statements, variables);
+            if (auto* const module = std::get_if<syntax::ModuleDecl>(&statement.node))
+            {
+                if (auto* const block = std::get_if<syntax::Block>(&module->body->node))
+                    lift(block->statements, variables);
+                return;
+            }
+            if (auto* const let = std::get_if<syntax::Let>(&statement.node))
+                for (auto& binding: let->bindings)
+                {
+                    lift(binding);
+                    if (let->kind != syntax::LetKind::Mutable || variables == Variables::OfThisFile)
+                        liftOfValue(binding);
+                }
+            else if (auto* const property = std::get_if<syntax::PropertyDecl>(&statement.node))
+                for (auto& accessor: property->accessors)
+                    lift(accessor.function);
+            liftBelow(statement);
         }
 
-        void lift(syntax::Binding& binding)
+        void lift(syntax::Expr& expr)
         {
-            lift(*binding.body, Variables::OfThisFile);
-            if (binding.parameters.empty())
+            if (auto* const block = std::get_if<syntax::Block>(&expr.node))
+            {
+                lift(block->statements, Variables::OfThisFile);
                 return;
+            }
+            if (auto* const lambda = std::get_if<syntax::Lambda>(&expr.node))
+                lift(lambda->parameters, lambda->type, *lambda->body, lambda->clauses);
+            liftBelow(expr);
+        }
+
+        /// Looks at the statements and expressions in one.
+        template <typename Node>
+        void liftBelow(Node& node)
+        {
+            syntax::forEachChild(node, [&]<typename Child>(Child& child) {
+                if constexpr (std::is_same_v<Child, syntax::Stmt>)
+                    lift(child, Variables::OfThisFile);
+                else if constexpr (std::is_same_v<Child, syntax::Expr>)
+                    lift(child);
+            });
+        }
+
+        static void lift(syntax::Binding& binding)
+        {
+            if (!binding.parameters.empty())
+                lift(binding.parameters, binding.type, *binding.body, binding.clauses);
+        }
+
+        /// Makes clauses of what the types of a function ask for.
+        static void lift(std::vector<syntax::Parameter>& parameters,
+                         syntax::TypePtr& result,
+                         syntax::Expr const& body,
+                         syntax::Clauses& clauses)
+        {
             auto lifted = std::vector<syntax::Clause> {};
-            for (auto& parameter: binding.parameters)
+            for (auto& parameter: parameters)
                 if (parameter.type && parameter.kind == syntax::ParameterKind::Single
                     && std::holds_alternative<syntax::NamePattern>(parameter.pattern->node))
                     lift(parameter.type, syntax::ClauseKind::Requires, parameter.pattern->id, lifted);
-            if (binding.type)
-                lift(binding.type, syntax::ClauseKind::Ensures, binding.body->id, lifted);
-            binding.clauses.conditions.insert(binding.clauses.conditions.begin(),
-                                              std::make_move_iterator(lifted.begin()),
-                                              std::make_move_iterator(lifted.end()));
+            if (result)
+                lift(result, syntax::ClauseKind::Ensures, body.id, lifted);
+            clauses.conditions.insert(clauses.conditions.begin(),
+                                      std::make_move_iterator(lifted.begin()),
+                                      std::make_move_iterator(lifted.end()));
         }
 
         /// The condition in the type of a value is an `ensures` of its definition.

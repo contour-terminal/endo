@@ -111,7 +111,9 @@ It does not prove that `None` is right: nothing in the contract asks for that.
 
 ## What Does Not Work Yet
 
-- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, of a parameter of a `fun`, or of a field of a
+- A `fun` that is passed on, as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`, checks its condition each time it is
+  called. `--prove` cannot say that it always holds, since it does not know with what `map` calls it.
+- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, or of a field of a
   generic type is read, but not checked. A program with one does not run. Give the type a name, as in
   `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.

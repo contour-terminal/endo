@@ -217,18 +217,9 @@ LocalId Lowerer::bindDefinition(syntax::Binding const& binding, bool isMutable)
 ExprId Lowerer::rightSide(syntax::Binding const& binding)
 {
     if (!binding.parameters.empty())
-        return lambda(binding.parameters,
-                      *binding.body,
-                      typeOf(*binding.target),
-                      functionRange(binding),
-                      &binding,
-                      binding.type);
+        return lambda(partsOf(binding), typeOf(*binding.target), functionRange(binding));
     if (auto const* const whole = wholeLambda(binding))
-    {
-        auto const& function = std::get<syntax::Lambda>(whole->node);
-        return lambda(
-            function.parameters, *function.body, typeOf(*whole), whole->range, &binding, function.type);
-    }
+        return lambda(partsOf(std::get<syntax::Lambda>(whole->node), &binding), typeOf(*whole), whole->range);
     if (!std::ranges::contains(
             binding.clauses.conditions, syntax::ClauseKind::Ensures, &syntax::Clause::kind))
         return lower(*binding.body);

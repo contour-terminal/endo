@@ -419,6 +419,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermI
     expect(expected, type);
     for (auto const& [parameter, parameterTerm]: std::views::zip(node.parameters, parameters))
         bind(*parameter.pattern, parameterTerm);
+    checkClauses(node.clauses, result);
     within({ .kind = ExitKind::Function, .type = result }, [&] { check(*node.body, result); });
     give(expr, expected, type);
 }

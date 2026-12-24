@@ -53,8 +53,12 @@ namespace
         {
             auto const isFunction = std::holds_alternative<syntax::Lambda>(expr.node)
                                     || std::holds_alternative<syntax::PlaceholderLambda>(expr.node);
-            if (!isFunction || _inner == InnerFunctions::Included)
-                below(expr);
+            if (isFunction && _inner == InnerFunctions::Skipped)
+                return;
+            if (auto const* const lambda = std::get_if<syntax::Lambda>(&expr.node))
+                for (auto const& clause: lambda->clauses.conditions)
+                    leftOut(clause.kind);
+            below(expr);
         }
 
         void visit(syntax::Stmt const& statement)
@@ -88,8 +92,18 @@ namespace
                 below(parameter);
         }
 
+        void clauses(syntax::Clauses const& clauses)
+        {
+            for (auto const& clause: clauses.conditions)
+                if (clause.kind == syntax::ClauseKind::Decreases)
+                    condition(*clause.condition);
+                else
+                    visit(*clause.condition);
+        }
+
       private:
-        /// @return Whether a clause of a definition is not checked. What `result` is in the `ensures` in front of a
+        /// @return Whether a clause of a definition is not checked. What `result` is in the `ensures` in
+        /// front of a
         ///         whole `fun` is that function.
         [[nodiscard]] bool isLeftOut(syntax::Binding const& definition, syntax::ClauseKind kind) const
         {
@@ -116,15 +130,6 @@ namespace
             auto const outside = std::exchange(_inner, InnerFunctions::Included);
             visit(expr);
             _inner = outside;
-        }
-
-        void clauses(syntax::Clauses const& clauses)
-        {
-            for (auto const& clause: clauses.conditions)
-                if (clause.kind == syntax::ClauseKind::Decreases)
-                    condition(*clause.condition);
-                else
-                    visit(*clause.condition);
         }
 
         void loopClauses(syntax::Clauses const& all)
@@ -203,6 +208,24 @@ syntax::Expr const* wholeLambda(syntax::Binding const& definition)
                                                                                                : nullptr;
 }
 
+FunctionParts partsOf(syntax::Lambda const& function, syntax::Binding const* definition)
+{
+    return { .parameters = function.parameters,
+             .result = function.type.get(),
+             .clauses = &function.clauses,
+             .definition = definition,
+             .body = function.body.get() };
+}
+
+FunctionParts partsOf(syntax::Binding const& definition)
+{
+    return { .parameters = definition.parameters,
+             .result = definition.type.get(),
+             .clauses = nullptr,
+             .definition = &definition,
+             .body = definition.body.get() };
+}
+
 ClauseKinds clausesOf(FunctionParts const& function)
 {
     auto finder = ClauseFinder { InnerFunctions::Skipped };
@@ -211,6 +234,8 @@ ClauseKinds clausesOf(FunctionParts const& function)
         finder.visit(*function.result);
     if (function.definition != nullptr)
         finder.head(*function.definition);
+    if (function.clauses != nullptr)
+        finder.clauses(*function.clauses);
     if (function.body != nullptr)
         finder.visit(*function.body);
     return std::move(finder).found();

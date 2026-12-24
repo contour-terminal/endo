@@ -461,16 +461,12 @@ class Lowerer
         std::span<syntax::Parameter const> parameters);
     [[nodiscard]] Parameters bindParameters(std::span<syntax::Parameter const> parameters);
     /// Lowers the body of a function, with a `match` for each parameter that is taken apart.
-    /// @param definition Has the clauses; null if there are none.
     /// @param result The type of the result.
     [[nodiscard]] ExprId functionBody(Parameters const& parameters,
-                                      syntax::Expr const& body,
-                                      syntax::Binding const* definition,
+                                      FunctionParts const& function,
                                       TypeId result);
     /// @return The body between the checks of its clauses.
-    [[nodiscard]] ExprId betweenClauses(syntax::Expr const& body,
-                                        syntax::Binding const& definition,
-                                        TypeId result);
+    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
     /// Adds the checks of all clauses of a kind.
@@ -488,7 +484,7 @@ class Lowerer
     [[nodiscard]] std::optional<typedtree::Target> conditionOf(std::string const& module,
                                                                std::string_view type);
     /// @return The same for a type as it is written. Nothing for one with arguments.
-    [[nodiscard]] std::optional<typedtree::Target> conditionOf(syntax::TypePtr const& type);
+    [[nodiscard]] std::optional<typedtree::Target> conditionOf(syntax::TypeExpr const* type);
     /// @return A call of such a function.
     [[nodiscard]] ExprId fulfils(ExprId value,
                                  typedtree::Target const& condition,
@@ -511,7 +507,8 @@ class Lowerer
                                           std::vector<ExprId>& statements);
     /// Adds what the written type of a local says about its value. Whoever has made the value has checked
     /// that.
-    void addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local);
+    /// @param type Null if not written.
+    void addKnown(std::vector<ExprId>& statements, syntax::TypeExpr const* type, LocalId local);
     /// @return A number of a type that is its own, as `bigint` if the other one has another type.
     [[nodiscard]] std::pair<ExprId, ExprId> sameNumbers(ExprId left, ExprId right, TypeId computed);
     /// Takes a value apart: a `match` with one arm.
@@ -521,12 +518,7 @@ class Lowerer
         TypeId type,
         SourceRange range,
         std::function<std::pair<std::vector<typedtree::Param>, ExprId>()> const& body);
-    [[nodiscard]] ExprId lambda(std::span<syntax::Parameter const> parameters,
-                                syntax::Expr const& body,
-                                TypeId type,
-                                SourceRange range,
-                                syntax::Binding const* definition,
-                                syntax::TypePtr const& result);
+    [[nodiscard]] ExprId lambda(FunctionParts const& function, TypeId type, SourceRange range);
 
     /// Which names of a pattern get a local, and the locals of those that are not locals in the source.
     struct PatternNames
