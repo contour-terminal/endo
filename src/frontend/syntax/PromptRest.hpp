@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include <frontend/syntax/WordScope.hpp>
+
 /// What can still be told about a line that has a mistake, from its text alone.
 namespace endo::frontend::syntax
 {
@@ -18,7 +20,9 @@ namespace endo::frontend::syntax
 /// one bracket too many does not take all that follows. It does not end a here-document or a string.
 /// @param source The text, from the start of a line on.
 /// @return Whether something is open at its end.
-[[nodiscard]] bool isOpenAtEnd(std::string_view source);
+/// @param refused For a line that is refused: the names in scope, which tell whether a `<<` with a blank
+///                behind it composes functions. Null for a line that is right.
+[[nodiscard]] bool isOpenAtEnd(std::string_view source, WordScope const* refused = nullptr);
 
 /// Something in a text that has a start, but no end.
 struct Unclosed
@@ -30,7 +34,8 @@ struct Unclosed
 
 /// @param source The same text as for isOpenAtEnd().
 /// @return The first thing that has no end, also if an empty line has ended the search for it.
-[[nodiscard]] std::optional<Unclosed> unclosedIn(std::string_view source);
+/// @param refused As for isOpenAtEnd().
+[[nodiscard]] std::optional<Unclosed> unclosedIn(std::string_view source, WordScope const* refused = nullptr);
 
 /// Finds what a text would define if it had no mistake.
 /// @param source The text, from the start of a part on.

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/syntax/WordScope.hpp>
 
 /// Here-documents and here-strings, which only the prompt has: rules D3 of docs/internals/prompt.md.
 #include <frontend/Diagnostic.hpp>
@@ -72,6 +73,27 @@ struct HereOperator
 /// quote, in every place outside of strings and comments, also where none is allowed.
 /// @param text The source from the operator on, which is not `<<<`.
 [[nodiscard]] HereOperator readHereOperator(std::string_view text);
+
+/// Where a line of code ends. All readers of a source ask here, so that they agree: it goes on behind a `\`
+/// and inside of a string or a `(* … *)`, but not behind a `\` at the end of a comment, where the lexer
+/// joins nothing.
+/// @param text The source from a place of the line on that is in no string and no comment.
+/// @return How many lines it takes from there, at least one. An open string or comment does not count.
+[[nodiscard]] std::size_t codeLinesFrom(std::string_view text);
+
+/// @return Whether the line of code goes on below a line, see codeLinesFrom().
+[[nodiscard]] bool goesOnBelow(std::string_view line);
+
+/// In a line that is refused, nobody knows what was meant. So a `<<` with blanks behind it starts a text,
+/// too, unless the word behind it is a name, so that it composes two functions.
+/// @param operation A `<<` with blanks in front of its word.
+/// @param scope The names in scope.
+[[nodiscard]] bool takesTextWhenRefused(HereOperator const& operation, WordScope const& scope);
+
+/// @param before The character in front of a `#` in a line that is refused.
+/// @return Whether the `#` starts a comment: there only at the start or behind a blank, since `repo#12` is a
+///         word of a command also where the `&` in front of it was forgotten.
+[[nodiscard]] bool startsRefusedComment(char before) noexcept;
 
 /// Where the lines of here-documents end. All readers of a source ask here, so that they agree.
 /// @param below The source behind the line that starts them.

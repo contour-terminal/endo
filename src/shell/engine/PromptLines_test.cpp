@@ -1391,3 +1391,74 @@ TEST_CASE("PromptLines.a_config_runs_as_it_was_resolved")
     CHECK(namesIn(prompt.frontEnd, layer) == NamesByKind { "m A", "m B", "v harmless" });
     CHECK(shownNames(before.definedNames().value()) == namesIn(prompt.frontEnd, layer));
 }
+
+// What runs of a text line by line is never more than what runs of it pasted at once, and the text of a
+// here-document runs in neither way.
+TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
+{
+    auto const head = GENERATE(values<std::vector<std::string>>({
+        { "cat {}" },
+        { "cat {} # note \\" },
+        { "cat {} #\\" },
+        { "cat {} | cat # it's \\" },
+        { "& cat {} # note \\" },
+        { "let f () =", "    & cat {} # note \\" },
+        { "let f () = cat {}" },
+        { "if true then cat {}" },
+        { "if true then", "    cat {}" },
+        { "match 1 with | _ -> cat {}" },
+        { "for x in [1;2] do cat {}" },
+        { "let x = cat {}; echo C9" },
+        { "println \"a\" {}" },
+        { "(cat {})" },
+        { "[cat {}]" },
+        { "filter {}" },
+        { "for x in a b; do", "  cat {}" },
+        { "if true then gh issue comment repo#12 -F - {}" },
+        { "let f () = git commit -m fix#12 -F - {}" },
+        { "let x = f((cat {})) )" },
+        { "let x = ((& cat {}))" },
+    }));
+    auto const word = GENERATE(values<std::string>({ "<<EOF", "<<'EOF'", "<< EOF", "<<- EOF", "<< 'EOF'" }));
+
+    auto lines = std::vector<std::string> {};
+    for (auto line: head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word);
+        lines.push_back(std::move(line));
+    }
+    lines.insert(lines.end(), { "echo T1", "done", "fi", "echo T2", "EOF", "echo C1" });
+    CAPTURE(joined(lines));
+
+    auto const marks = [](std::string const& printed) {
+        auto found = std::string {};
+        for (auto const& line: printed | std::views::split('\n'))
+            if (auto const text = std::string_view { line }; text.starts_with('T'))
+                found += std::format("{} ", text);
+        return found;
+    };
+    {
+        auto typed = TypedLines {};
+        typed.type(lines);
+        CAPTURE(typed.messages.all);
+        CHECK(marks(typed.around.output.take()).empty());
+    }
+    auto typed = TypedLines {};
+    if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+        typed.lines.refuseIncomplete(joined(lines));
+    CAPTURE(typed.messages.all);
+    CHECK(marks(typed.around.output.take()).empty());
+}
+
+// Composition that is right is never refused, however it is written.
+TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
+{
+    auto const line = GENERATE(
+        values<std::string>({ "let h = not << not", "let g = not; let h = g << not", "let x = 1 ) << not" }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    typed.type(std::array { line, std::string { "echo C1" } });
+    CAPTURE(typed.messages.all);
+    CHECK(typed.around.output.take() == "C1\n");
+}

@@ -101,7 +101,10 @@ namespace
     class RestReader
     {
       public:
-        explicit RestReader(std::string_view text) noexcept: _text { text } {}
+        RestReader(std::string_view text, WordScope const* refused) noexcept:
+            _text { text }, _refused { refused }
+        {
+        }
 
         /// Reads the whole text.
         /// @return Whether something is open at its end.
@@ -179,6 +182,8 @@ namespace
         [[nodiscard]] bool isLineComment(std::string_view rest) const noexcept
         {
             constexpr auto Ends = std::string_view { " \t\r\n;|&<>()" };
+            if (_refused != nullptr && rest.front() == '#' && !startsRefusedComment(before()))
+                return false;
             return Ends.contains(before()) && startsLineComment(rest)
                    && (rest.front() == '#' || _isConstruct || _start == PartStart::Line);
         }
@@ -303,7 +308,7 @@ namespace
         [[nodiscard]] std::optional<std::size_t> readToken(std::string_view rest)
         {
             auto const start = std::exchange(_start, PartStart::None);
-            if (rest.starts_with("(("))
+            if (rest.starts_with("((") && before() == '$')
                 // A calculation, where `<<` is an operator.
                 if (auto const end = firstLineOf(rest).find("))"); end != std::string_view::npos)
                     return end + 2;
@@ -474,7 +479,9 @@ namespace
         [[nodiscard]] std::size_t readDocument(std::string_view rest)
         {
             auto operation = readHereOperator(rest);
-            if (operation.delimiter && !(operation.isSpaced && _isConstruct && !_hasCommand))
+            auto const composes = operation.isSpaced && _isConstruct && !_hasCommand
+                                  && !(_refused != nullptr && takesTextWhenRefused(operation, *_refused));
+            if (operation.delimiter && !composes)
                 _documents.push_back({ .delimiter = std::move(*operation.delimiter), .place = _position });
             return operation.length;
         }
@@ -526,6 +533,7 @@ namespace
         }
 
         std::string_view _text;
+        WordScope const* _refused; ///< For a line that is refused; else null.
         std::size_t _position = 0; ///< What is read next.
         std::size_t _end = 0;      ///< Where the last thing ends that is no blank and no comment.
         PartStart _start = PartStart::Line;
@@ -614,14 +622,14 @@ namespace
     // }}}
 } // namespace
 
-bool isOpenAtEnd(std::string_view source)
+bool isOpenAtEnd(std::string_view source, WordScope const* refused)
 {
-    return RestReader { source }.read();
+    return RestReader { source, refused }.read();
 }
 
-std::optional<Unclosed> unclosedIn(std::string_view source)
+std::optional<Unclosed> unclosedIn(std::string_view source, WordScope const* refused)
 {
-    auto reader = RestReader { source };
+    auto reader = RestReader { source, refused };
     std::ignore = reader.read();
     return reader.unclosed();
 }

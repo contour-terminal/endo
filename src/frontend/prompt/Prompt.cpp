@@ -114,11 +114,10 @@ namespace
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
         // From the text of this part, in which the texts of the here-documents in front are empty already.
-        result.next =
-            NextPart { .text = syntax::sourceFrom(from.text, next->place, line.hereLines),
-                       .joiner = next->joiner,
-                       .place = next->place,
-                       .freeLine = freeLineBehind(line.hereLines, next->place, from.freeLine) };
+        result.next = NextPart { .text = syntax::sourceFrom(from.text, next->place, line.hereLines),
+                                 .joiner = next->joiner,
+                                 .place = next->place,
+                                 .freeLine = freeLineBehind(line.hereLines, next->place, from.freeLine) };
         result.part = std::move(line.parts.front());
         return result;
     }
@@ -1226,11 +1225,15 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
     };
     auto const before = read(std::string { source });
+    // What belongs to a refused line never runs, whatever it is refused for.
+    if (before.status == InputStatus::Faulty
+        && syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope))
+        return true;
     if (before.end == LineEnd::Broken)
-        return syntax::seemsToGoOn(source, before.lastPart, line);
+        return syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
     // Behind another mistake, the end of the text can still be missing.
     if (before.end == LineEnd::Incomplete)
-        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line);
+        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
     // The parser decides: the line belongs to the text if no part starts there.
     auto const lineCount = std::ranges::count(source, '\n') + 1;
     return std::cmp_less_equal(read(std::format("{}\n{}", source, line)).lastPart.line, lineCount);
