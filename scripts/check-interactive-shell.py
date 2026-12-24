@@ -53,6 +53,8 @@ class Shell:
         self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
+            # Whoever runs this can ignore it, as `nohup` does, and the shell would, too.
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
             signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
