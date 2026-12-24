@@ -57,7 +57,7 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
-    std::optional<ValueEffects> effects; ///< Its effects. Nothing counts as none.
+    std::optional<ValueEffects> effects; ///< Its effects. Nothing: they are not known, and count as any.
 };
 
 /// What a type is.
@@ -150,6 +150,9 @@ struct ModuleInterface
 /// The modules that a file imports, by their names in that file. A module that is imported under two names is
 /// there twice, with the same interface. A failed import is not there; it has been reported.
 using ModuleExports = std::map<std::string, std::shared_ptr<ModuleInterface const>, std::less<>>;
+
+/// @return Whether the effects of everything in a module are known. Where it is wrong, they are not.
+[[nodiscard]] bool knowsEffects(ModuleInterface const& module);
 
 // }}}
 // {{{ Where modules come from

@@ -30,9 +30,6 @@ namespace
     using typedtree::Effect;
     using typedtree::EffectSet;
 
-    /// What code of which nothing is known can do.
-    constexpr auto Anything = EffectSet { Effect::Process, Effect::State };
-
     /// What reading or setting a property of the shell does. The lowering makes calls of `Prompt.get`,
     /// `Prompt.set` and `Prompt.setFunction` of it, whose effects these are.
     constexpr auto OfShellProperties = EffectSet { Effect::State };

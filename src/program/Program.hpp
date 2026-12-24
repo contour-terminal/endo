@@ -14,6 +14,7 @@
 
 #include <codegen/CompiledModule.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/Modules.hpp>
 #include <program/Library.hpp>
 #include <runtime/Session.hpp>
@@ -53,11 +54,14 @@ struct Rejection
 /// @param source Its text.
 /// @param modules Finds the modules.
 /// @param library Has the modules of the library. It is only asked for those that the program uses.
+/// @param effects Whether effects and endings are checked.
 /// @return The program, or why there is none.
-[[nodiscard]] std::expected<Program, Rejection> compile(std::filesystem::path const& path,
-                                                        std::string source,
-                                                        frontend::ModuleSource& modules,
-                                                        LibraryModules& library);
+[[nodiscard]] std::expected<Program, Rejection> compile(
+    std::filesystem::path const& path,
+    std::string source,
+    frontend::ModuleSource& modules,
+    LibraryModules& library,
+    frontend::EffectChecks effects = frontend::DefaultEffectChecks);
 
 /// Makes a program of compiled modules.
 /// @param modules The modules in the order in which they run.

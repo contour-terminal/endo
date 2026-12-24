@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <frontend/Diagnostic.hpp>
+#include <frontend/check/EffectScheme.hpp>
+#include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Effects.hpp>
+
+/// @file FileEffects.hpp
+/// What is known about the effects of a file, and about whether what repeats in it ends.
+
+namespace endo::frontend
+{
+
+/// Whether something that repeats ends.
+enum class Ending : uint8_t
+{
+    Shown,         ///< It ends.
+    WaitsForProof, ///< It has a measure, found or written, that only a proof can confirm.
+    NotShown,      ///< Nothing says that it ends: it has the effect `diverge`.
+};
+
+/// The same with the place that decides it.
+struct EndingOf
+{
+    Ending ending {};  ///< Whether it ends.
+    SourceRange range; ///< The call that decides, or the `while`.
+    /// With NotShown: what a `decreases` could name, as in `b` for `gcd b (a % b)`; else empty.
+    std::string measure;
+};
+
+/// What repeats in a file.
+struct Endings
+{
+    std::unordered_map<syntax::NodeId, EndingOf>
+        functions; ///< Each function that calls itself, also through others, at its NamePattern.
+    std::unordered_map<syntax::NodeId, EndingOf> loops; ///< Each `while`, at its statement.
+};
+
+/// What has an effect.
+enum class CauseKind : uint8_t
+{
+    Call,      ///< The call of a function.
+    Command,   ///< A command.
+    Prints,    ///< A pipeline whose output is not captured.
+    Redirect,  ///< A redirect of a command.
+    Pattern,   ///< A word of a command that matches files.
+    Home,      ///< A `~` in a command.
+    Property,  ///< Reading or writing a property.
+    Export,    ///< A `let export`.
+    Finishes,  ///< The end of a block, which finishes the value of a `let use`.
+    Ref,       ///< The use of a `ref`.
+    Variable,  ///< The use of a `let mut` at the top level.
+    Loop,      ///< A `while` that may not end.
+    Sequence,  ///< Going through a `seq`, which may not end.
+    Recursion, ///< A function that calls itself and may not end.
+};
+
+/// Why a body has an effect.
+struct EffectCause
+{
+    typedtree::Effect effect {};           ///< The effect.
+    CauseKind kind {};                     ///< What has it.
+    std::string name;                      ///< What is called or used, as the source writes it; can be empty.
+    SourceRange range;                     ///< Where.
+    std::optional<syntax::NodeId> through; ///< The definition in this file that brings it, to follow the way.
+};
+
+/// What the code of a function does.
+struct BodyEffects
+{
+    LatentEffects effects; ///< All of them, where callers count what is declared.
+    /// The same, but with what the definitions of this file really do. Of an exported one, what it declares
+    /// counts too. This is what a fix writes, so that one pass is enough. The `diverge` of an EndingOf with a
+    /// `measure` is not in it.
+    typedtree::EffectSet complete;
+    std::vector<EffectCause> causes; ///< The first in the source for each effect, in the order of the places.
+};
+
+/// A function that is given where its effects are not allowed.
+struct EffectMismatch
+{
+    /// Where it is given.
+    enum class Kind : uint8_t
+    {
+        Argument, ///< To a function.
+        Written,  ///< As a value whose type is written.
+        Field,    ///< To a field of a record or a case of a union.
+        Lazy,     ///< It is called in a `lazy`.
+        Seq,      ///< It is called in a `seq`.
+    };
+
+    /// Why it does not fit.
+    enum class Reason : uint8_t
+    {
+        Effects,   ///< It has too many.
+        Parameter, ///< The effects of a parameter are not known.
+        Ref,       ///< It uses a local ref.
+    };
+
+    Kind kind {};                 ///< Where it is given.
+    Reason reason {};             ///< Why it does not fit.
+    SourceRange range;            ///< The function, or in a `lazy` or `seq` the call.
+    typedtree::EffectSet given;   ///< Its effects. Empty if `what` is the reason.
+    typedtree::EffectSet allowed; ///< Those that it may have.
+    std::string taker;            ///< The function that takes it, or the field.
+    std::string what;   ///< The parameter whose effects are not known, or the local ref; else empty.
+    std::string helper; ///< A local function whose uses share their effects, if that is the reason.
+    std::optional<SourceRange> written; ///< The FunctionType in this file that would have to change.
+};
+
+/// The effects in a file.
+struct EffectsOfFile
+{
+    /// What functions do, by the NamePattern, or by the word `get` or `set`; also local functions.
+    std::unordered_map<syntax::NodeId, BodyEffects> bodies;
+    /// The effects in the types of the names at the top level only, by the NamePattern. The entries belong to
+    /// the type in TypedFile::exports. A private name is not there; they belong to TypedFile::typeOf then.
+    std::unordered_map<syntax::NodeId, EffectScheme> definitions;
+    BodyEffects main;                       ///< The code at the top level.
+    std::vector<EffectMismatch> mismatches; ///< In the order of the places.
+};
+
+} // namespace endo::frontend

@@ -148,7 +148,7 @@ std::vector<NotChecked> findNotChecked(syntax::File const& file, typedtree::File
             std::visit(
                 [&]<typename Node>(Node const& /*node*/) {
                     if constexpr (!FitsInModule<Node>)
-                        walk.add(statement->range, "module top level");
+                        walk.add(statement->range, ModuleTopLevel);
                 },
                 statement->node);
     walk.visitAll(file);

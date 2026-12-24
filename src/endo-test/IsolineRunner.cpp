@@ -674,7 +674,7 @@ namespace
     }
 
     /// Checks, compiles and runs a test.
-    [[nodiscard]] TestResult runTest(TestFile const& test)
+    [[nodiscard]] TestResult runTest(TestFile const& test, frontend::EffectChecks effects)
     {
         if (expectsErrors(test) && (!test.expectedOutput.empty() || test.expectedExitCode != 0))
             return failed("expect-error and expect/expect-exit are mutually exclusive");
@@ -710,8 +710,8 @@ namespace
             return failed(source.error());
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), source->searchPaths };
-        auto program =
-            program::compile(source->path, source->text, modules, program::EmbeddedLibrary::instance());
+        auto program = program::compile(
+            source->path, source->text, modules, program::EmbeddedLibrary::instance(), effects);
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))
@@ -721,10 +721,10 @@ namespace
 
 } // namespace
 
-TestResult runOnIsoline(TestFile const& testFile)
+TestResult runOnIsoline(TestFile const& testFile, frontend::EffectChecks effects)
 {
     auto const start = std::chrono::steady_clock::now();
-    auto result = runTest(testFile);
+    auto result = runTest(testFile, effects);
     result.testFile = &testFile;
     result.duration =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);

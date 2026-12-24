@@ -10,6 +10,9 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectRules.hpp>
+#include <frontend/check/Endings.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -61,6 +64,25 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
                                 .files = std::move(checked),
                                 .limits = std::move(limits) };
     });
+}
+
+std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
+{
+    auto found = std::vector<Diagnostic> {};
+    for (auto const& [name, file]: library.files)
+    {
+        auto reports = Reports {};
+        auto const endings = findEndings(file, library.catalogue, {}, reports);
+        checkEffects({ .file = file, .catalogue = library.catalogue, .imported = {} },
+                     inferEffects(file, endings, library.catalogue, {}),
+                     endings,
+                     EffectPlace::Library,
+                     reports);
+        auto diagnostics = Diagnostics { name };
+        std::move(reports).moveTo(diagnostics);
+        found.append_range(all(diagnostics));
+    }
+    return found;
 }
 
 CheckedLibrary const& builtInLibrary()

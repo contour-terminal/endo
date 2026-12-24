@@ -50,12 +50,21 @@ add_library(endo-frontend-objects OBJECT
     check/EffectScheme.cpp
     check/EffectShapes.hpp
     check/EffectShapes.cpp
+    check/EffectFixes.hpp
+    check/EffectFixes.cpp
+    check/EffectMessages.hpp
+    check/EffectMessages.cpp
+    check/EffectPlaces.hpp
+    check/EffectPlaces.cpp
+    check/EffectRules.hpp
+    check/EffectRules.cpp
     check/EffectWalk.hpp
     check/EffectWalk.cpp
     check/EffectWalkCall.cpp
     check/EffectWalkCommand.cpp
     check/EffectWalkState.cpp
     check/Endings.hpp
+    check/FileEffects.hpp
     check/Endings.cpp
     check/EndingsGroup.hpp
     check/EndingsGroup.cpp
@@ -300,6 +309,7 @@ if(ENDO_TESTING)
         check/CommandWords_test.cpp
         check/EffectGraph_test.cpp
         check/EffectInference_test.cpp
+        check/EffectRules_test.cpp
         check/EffectScheme_test.cpp
         check/EffectWalkCommand_test.cpp
         check/EffectWalkState_test.cpp

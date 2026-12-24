@@ -27,6 +27,10 @@
 namespace endo::frontend
 {
 
+/// What code of which nothing is known can do.
+inline constexpr auto Anything =
+    typedtree::EffectSet { typedtree::Effect::Process, typedtree::Effect::State };
+
 /// Goes over a file once, in the order of the source, and builds the graph of its effects. A definition at
 /// the top level is solved before what follows, and each use of it gets sets of its own.
 ///
@@ -423,6 +427,8 @@ class EffectWalk
     // {{{ Results (EffectWalk.cpp)
 
     [[nodiscard]] BodyEffects effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const;
+    /// @return Whether the effect that an edge brings into a body has come out of that body before.
+    [[nodiscard]] bool comesFrom(EffectNode body, EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] EffectCause causeOf(EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] std::vector<EffectMismatch> mismatches() const;
     [[nodiscard]] std::string helperBehind(EffectEdgeId edge,

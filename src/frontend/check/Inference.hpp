@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -11,6 +12,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/CommandPlaces.hpp>
+#include <frontend/check/FileEffects.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -58,6 +60,10 @@ struct TypedFile
     /// The types of what other files can use, by the names in ResolvedFile::bindings. A name is not there if
     /// its definition has an error.
     std::unordered_map<std::string, Scheme> exports;
+    /// Its effects. Nothing if they have not been looked for, as after an error: then they are not known, and
+    /// may be any.
+    std::optional<EffectsOfFile> effects;
+    Endings endings; ///< What repeats in it. Empty without `effects`.
 };
 
 /// @param file A file with its types.

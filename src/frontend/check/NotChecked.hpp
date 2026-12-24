@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -18,6 +19,9 @@ enum class NotCheckedKind : uint8_t
     Unverified,   ///< Nothing checks what is written there. The file can have a tree all the same.
     NotSupported, ///< It has no form in the tree yet, so the file has no tree.
 };
+
+/// NotChecked::what for a statement at the top level of a module.
+inline constexpr auto ModuleTopLevel = std::string_view { "module top level" };
 
 /// A place that the front end reads but does not check yet.
 struct NotChecked

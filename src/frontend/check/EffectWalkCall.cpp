@@ -198,11 +198,16 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
         return nullptr;
     auto const& type = *value->type;
     auto const count = static_cast<uint32_t>(type.variables.size());
+    // What is not known can do anything. It must never seem to be pure.
+    auto arrows = value->effects
+                      ? arrowsFrom(value->effects->type)
+                      : std::vector { ArrowEffects {
+                            .declared = Anything, .real = Anything, .ofParameters = {}, .written = {} } };
     entry->second = KnownName {
         .type = { .types = &type.types,
                   .type = type.type,
-                  .arrows = value->effects ? arrowsFrom(value->effects->type) : std::vector<ArrowEffects> {},
-                  .isMixed = false },
+                  .arrows = std::move(arrows),
+                  .isMixed = !value->effects },
         .variables = std::views::iota(uint32_t { 0 }, count) | std::ranges::to<std::vector>(),
         .kind = value->arity > 0 ? DefinitionKind::Function : DefinitionKind::Value,
         .fixedArguments = value->fixedArguments,

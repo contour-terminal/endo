@@ -102,6 +102,13 @@ std::string pathForMessage(std::filesystem::path const& path)
     return core::platform::normalizePath(core::pathToUtf8(path));
 }
 
+bool knowsEffects(ModuleInterface const& module)
+{
+    return std::ranges::all_of(module.values | std::views::values, [](ModuleValue const& value) {
+        return value.type.has_value() && value.effects.has_value();
+    });
+}
+
 FileModuleSource::FileModuleSource(core::platform::FileSystem const& fs,
                                    std::vector<std::filesystem::path> searchPaths):
     _fs { fs }, _searchPaths { std::move(searchPaths) }

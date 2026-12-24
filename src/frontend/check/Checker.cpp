@@ -8,6 +8,9 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectRules.hpp>
+#include <frontend/check/Endings.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Lowering.hpp>
@@ -68,7 +71,8 @@ namespace
                             diagnostic.file,
                             diagnostic.range,
                             diagnostic.hint,
-                            diagnostic.cause);
+                            diagnostic.cause,
+                            diagnostic.fix);
         };
         return std::ranges::equal(left, right, {}, parts, parts);
     }
@@ -83,7 +87,8 @@ namespace
                  .diagnostics = {},
                  .notChecked = {},
                  .manualResources = {},
-                 .faultyModules = {} };
+                 .faultyModules = {},
+                 .effects = {} };
     }
 } // namespace
 
@@ -92,8 +97,8 @@ bool CheckResult::isCorrect() const
     return faultyModules.empty() && !haveErrors(diagnostics);
 }
 
-Checker::Checker(Catalogue const& catalogue, ModuleSource& modules):
-    _catalogue { catalogue }, _modules { modules }
+Checker::Checker(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):
+    _catalogue { catalogue }, _modules { modules }, _effects { effects }
 {
 }
 
@@ -171,8 +176,13 @@ ExaminedFile Checker::examineWith(std::string source,
         modules.push_back(std::move(checked));
     }
     auto imports = importsOf(graph.imports, modules);
-    auto typed = runSteps(
-        std::move(file), source, fileKindOf(path), propertyAccessOf(path), imports.exports, diagnostics);
+    auto typed = runSteps(std::move(file),
+                          source,
+                          fileKindOf(path),
+                          propertyAccessOf(path),
+                          path.empty() ? EffectPlace::TypedLine : EffectPlace::File,
+                          imports,
+                          diagnostics);
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
@@ -200,20 +210,25 @@ TypedFile Checker::runSteps(syntax::File file,
                             std::string_view source,
                             typedtree::FileKind kind,
                             PropertyAccess access,
-                            ModuleExports const& imported,
+                            EffectPlace place,
+                            Imports const& imports,
                             Diagnostics& diagnostics) const
 {
+    auto const& imported = imports.exports;
     auto const name = file.name;
     auto names = resolve(std::move(file), kind, _catalogue, imported, diagnostics, access);
     auto typed = infer(std::move(names), _catalogue, imported, diagnostics);
     checkExhaustiveness(typed, _catalogue, imported, diagnostics);
     checkRules(typed, _catalogue, imported, diagnostics);
-    if (auto const place = findWrongByte(source))
+    if (auto const wrongByte = findWrongByte(source))
     {
         // Nothing else is worth reporting, since the file can be of any kind.
         diagnostics = Diagnostics { name };
-        diagnostics.error(*place, "this is not valid UTF-8", "save the file as UTF-8");
+        diagnostics.error(*wrongByte, "this is not valid UTF-8", "save the file as UTF-8");
     }
+    // What has the wrong type can seem to have any effects, or none.
+    if (_effects == EffectChecks::On && !diagnostics.hasErrors())
+        examineEffects(typed, place, imports, diagnostics);
     // A mistake can be the reason why nothing uses a name.
     if (!diagnostics.hasErrors())
         for (auto const& unused: typed.resolved.unused)
@@ -223,12 +238,41 @@ TypedFile Checker::runSteps(syntax::File file,
     return typed;
 }
 
+void Checker::examineEffects(TypedFile& file,
+                             EffectPlace place,
+                             Imports const& imports,
+                             Diagnostics& diagnostics) const
+{
+    // A module with an error in its types tells nothing about its effects. That is reported there. Without an
+    // error anywhere, what a module does not tell counts as if it could do anything.
+    if (!imports.faulty.empty()
+        && !std::ranges::all_of(imports.exports | std::views::values,
+                                [](auto const& module) { return knowsEffects(*module); }))
+        return;
+    auto reports = Reports {};
+    file.endings = findEndings(file, _catalogue, imports.exports, reports);
+    file.effects = inferEffects(file, file.endings, _catalogue, imports.exports);
+    checkEffects({ .file = file, .catalogue = _catalogue, .imported = imports.exports },
+                 *file.effects,
+                 file.endings,
+                 place,
+                 reports);
+    std::move(reports).moveTo(diagnostics);
+}
+
 void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const
 {
     // What such a file seems to contain is not worth listing either, see runSteps().
     if (findWrongByte(result.source))
         return;
     result.notChecked = findNotChecked(file.resolved.file, file.resolved.kind);
+    if (file.effects)
+    {
+        auto const& main = file.effects->main;
+        result.effects = main.effects.own | main.complete;
+        // The top-level code of a module has been checked then.
+        std::erase_if(result.notChecked, [](NotChecked const& each) { return each.what == ModuleTopLevel; });
+    }
     result.manualResources = findManualResources(file.resolved.file);
     if (!result.isCorrect())
         return;
@@ -282,7 +326,8 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
                           module.source,
                           typedtree::FileKind::Module,
                           PropertyAccess::None,
-                          imports.exports,
+                          EffectPlace::File,
+                          imports,
                           module.diagnostics);
     ++_checkedModules;
     if (known == variants.end())

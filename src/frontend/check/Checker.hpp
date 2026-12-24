@@ -14,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
@@ -42,6 +43,9 @@ struct CheckResult
     /// The names of the modules with errors that it needs, directly or not, in alphabetical order. Their
     /// errors are in the results for them.
     std::vector<std::string> faultyModules;
+    /// What its top-level code does, with all that it calls. Nothing if that is not known: effects are not
+    /// checked, or there is an error in types.
+    std::optional<typedtree::EffectSet> effects;
 
     /// @return Whether the file and all modules that it needs have no errors.
     [[nodiscard]] bool isCorrect() const;
@@ -76,7 +80,8 @@ class Checker
     /// @param catalogue The built-in functions and types; must outlive this object.
     /// @param modules Finds the modules; must outlive this object. It is asked anew in every call, so files
     ///                can change in between.
-    Checker(Catalogue const& catalogue, ModuleSource& modules);
+    /// @param effects Whether effects and endings are checked.
+    Checker(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects = DefaultEffectChecks);
     ~Checker();
     Checker(Checker const&) = delete;
     Checker(Checker&&) = delete;
@@ -172,15 +177,24 @@ class Checker
     /// @param source Its text.
     /// @param kind What kind of file it is.
     /// @param access What it can do with the properties of the shell.
-    /// @param imported What it imports.
+    /// @param place What effects it has to declare.
+    /// @param imports What it imports.
     /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
     /// @return The file with its types.
     [[nodiscard]] TypedFile runSteps(syntax::File file,
                                      std::string_view source,
                                      typedtree::FileKind kind,
                                      PropertyAccess access,
-                                     ModuleExports const& imported,
+                                     EffectPlace place,
+                                     Imports const& imports,
                                      Diagnostics& diagnostics) const;
+
+    /// Finds out the effects of a file and compares them with what it declares.
+    /// @param file The file, which has no errors. Gets its effects, unless a module with errors has none.
+    void examineEffects(TypedFile& file,
+                        EffectPlace place,
+                        Imports const& imports,
+                        Diagnostics& diagnostics) const;
 
     /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
     /// @param result Has the names, the diagnostics and the faulty modules.
@@ -206,6 +220,7 @@ class Checker
 
     Catalogue const& _catalogue;
     ModuleSource& _modules;
+    EffectChecks _effects;
     std::map<std::filesystem::path, std::vector<KnownModule>> _known; ///< By the canonical path.
     /// The interfaces of all known modules, each behind those that it refers to. The destructor needs this.
     std::vector<Interface> _interfaces;

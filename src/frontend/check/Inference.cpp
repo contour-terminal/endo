@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -104,6 +105,93 @@ namespace
       private:
         std::string const& _module;
     };
+
+    /// Fills in the effects that other files count, from what stands in the file.
+    class EffectFiller
+    {
+      public:
+        /// @param interface Has the types already; must outlive this object.
+        explicit EffectFiller(ModuleInterface& interface): _interface { interface } {}
+
+        /// The effects in declared types, and those of properties. They stand in the source.
+        void fillWritten(std::span<syntax::StmtPtr const> statements,
+                         TypedFile const& file,
+                         std::string const& prefix = {}) const
+        {
+            for (auto const& statement: statements)
+            {
+                if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                    fill(*type, prefix);
+                else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
+                {
+                    if (file.effects)
+                        fill(*property, prefix);
+                }
+                else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
+                    if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                        fillWritten(block->statements, file, prefix + module->name.name + ".");
+                }
+            }
+        }
+
+        /// The effects of functions and values, which the inference has found or read from their heads.
+        void fillFound(TypedFile const& file) const
+        {
+            if (!file.effects)
+                return;
+            for (auto const& binding: file.resolved.bindings)
+                if (auto const known = file.effects->definitions.find(binding.node);
+                    known != file.effects->definitions.end())
+                    _interface.values.at(binding.name).effects =
+                        ValueEffects { .type = known->second, .get = {}, .set = {} };
+        }
+
+      private:
+        void fill(syntax::PropertyDecl const& property, std::string const& prefix) const
+        {
+            auto effects = ValueEffects {};
+            for (auto const& [kind, function]: property.accessors)
+            {
+                auto const isGet = kind == syntax::AccessorKind::Get;
+                auto const& type = isGet ? function.type : function.parameters.front().type;
+                if (type)
+                    effects.type = effectsOfType(*type);
+                if (function.clauses.uses)
+                    (isGet ? effects.get : effects.set).own = effectsIn(*function.clauses.uses);
+            }
+            _interface.values.at(prefix + property.name.name).effects = std::move(effects);
+        }
+
+        static void fill(std::vector<TypePart>& parts, std::vector<syntax::FieldDecl> const& fields)
+        {
+            for (auto const& [part, field]: std::views::zip(parts, fields))
+                if (field.type)
+                    part.effects = effectsOfType(*field.type);
+        }
+
+        void fill(syntax::TypeDecl const& declaration, std::string const& prefix) const
+        {
+            auto const type = _interface.types.find(prefix + declaration.name.name);
+            if (type == _interface.types.end() || !type->second.parts)
+                return;
+            auto& known = type->second.parts->definition;
+            auto const& written = declaration.definition;
+            auto* const fields = std::get_if<std::vector<TypePart>>(&known);
+            auto* const cases = std::get_if<std::vector<CaseParts>>(&known);
+            auto* const conversion = std::get_if<ConversionParts>(&known);
+            if (auto const* const record = std::get_if<syntax::RecordDecl>(&written); record && fields)
+                fill(*fields, record->fields);
+            else if (auto const* const all = std::get_if<syntax::UnionDecl>(&written); all && cases)
+                for (auto const& [each, own]: std::views::zip(*cases, all->cases))
+                    fill(each.parts, own.parts);
+            else if (auto const* const alias = std::get_if<syntax::AliasDecl>(&written);
+                     alias && conversion && alias->type)
+                conversion->effects = effectsOfType(*alias->type);
+        }
+
+        ModuleInterface& _interface;
+    };
 } // namespace
 
 ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExports const& imported)
@@ -116,6 +204,9 @@ ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExpor
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);
+    auto const filler = EffectFiller { interface };
+    filler.fillFound(file);
+    filler.fillWritten(file.resolved.file.statements, file);
     for (auto const& module: imported | std::views::values)
         if (!std::ranges::contains(interface.imports, module))
             interface.imports.push_back(module);

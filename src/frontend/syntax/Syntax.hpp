@@ -101,6 +101,13 @@ struct FunctionTypeParameter
     static constexpr auto Children = std::tuple { &FunctionTypeParameter::type };
 };
 
+/// Whether something is written in parentheses of its own.
+enum class Parentheses : uint8_t
+{
+    None,
+    Around,
+};
+
 /// `a -> b -> result uses net`. The parts of one chain of arrows are in one node; if the result is a
 /// FunctionType, that one was written in parentheses.
 struct FunctionType
@@ -108,6 +115,7 @@ struct FunctionType
     std::vector<FunctionTypeParameter> parameters; ///< At least one.
     TypePtr result;                                ///< What stands behind the last arrow.
     std::optional<EffectList> uses;                ///< Its effects; none if not written.
+    Parentheses parentheses {};                    ///< Whether it has some. Its range does not count them.
 
     static constexpr auto Children = std::tuple { &FunctionType::parameters, &FunctionType::result };
 };
@@ -818,6 +826,8 @@ struct Binding
     TypePtr type;                      ///< The type of the value or result; null if not written.
     Clauses clauses;                   ///< The contract.
     ExprPtr body;                      ///< The value.
+    SourceRange head {};               ///< The part in front of the clauses, with the type.
+    SourceRange equals {};             ///< The `=`.
 
     static constexpr auto Children = std::tuple {
         &Binding::target, &Binding::parameters, &Binding::type, &Binding::clauses, &Binding::body

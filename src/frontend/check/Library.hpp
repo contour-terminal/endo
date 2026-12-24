@@ -39,6 +39,12 @@ struct CheckedLibrary
 [[nodiscard]] std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(
     std::span<LibraryFile const> files, std::span<ShellProperty const> properties = {});
 
+/// Compares what the functions of a library do with the `uses` in their heads. That is a matter of tests and
+/// of the build: who uses a library believes the heads.
+/// @param library The library.
+/// @return What is wrong.
+[[nodiscard]] std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library);
+
 /// @return The library that is part of the program.
 [[nodiscard]] CheckedLibrary const& builtInLibrary();
 

@@ -655,6 +655,20 @@ EffectCause EffectWalk::causeOf(EffectEdgeId edge, Effect effect) const
     return cause;
 }
 
+bool EffectWalk::comesFrom(EffectNode body, EffectEdgeId edge, Effect effect) const
+{
+    // The first edges are those of shortest ways, so they never go in a circle.
+    auto next = std::optional { edge };
+    while (next)
+    {
+        auto const from = _graph.edge(*next).from;
+        if (from == body)
+            return true;
+        next = _graph.firstEdge(from, effect);
+    }
+    return false;
+}
+
 BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const
 {
     auto const& value = _graph.value(body.node);
@@ -677,9 +691,13 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
         if (added.empty())
             continue;
         for (auto const& info: typedtree::EffectInfos)
-            if (added.contains(info.effect))
-                result.causes.push_back(causeOf(edge, info.effect));
-        known = known | added;
+        {
+            // A function that calls itself has no effect because of that.
+            if (!added.contains(info.effect) || comesFrom(body.node, edge, info.effect))
+                continue;
+            result.causes.push_back(causeOf(edge, info.effect));
+            known = known | EffectSet { info.effect };
+        }
     }
     std::ranges::stable_sort(result.causes, {}, &EffectCause::range);
     return result;
@@ -728,10 +746,12 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
                                          .written = limit->written };
         if (tooMuch.empty() && ref != _refsInBodies.end())
         {
+            mismatch.reason = EffectMismatch::Reason::Ref;
             mismatch.what = ref->second;
         }
         else if (tooMuch.empty())
         {
+            mismatch.reason = EffectMismatch::Reason::Parameter;
             // `_` stands for a parameter without a name.
             auto const& name = _shapes[given.unknowns.front()].name;
             mismatch.what = name.empty() ? "_" : name;
