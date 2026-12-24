@@ -200,10 +200,10 @@ auto resolveTraceLogDirectory() -> std::filesystem::path
     auto current = std::filesystem::current_path(ec);
     if (!ec)
     {
-        // Walk upward looking for a .git directory (project root).
+        // Walk upward looking for .git (project root). In a worktree it is a file.
         while (true)
         {
-            if (std::filesystem::is_directory(current / ".git", ec))
+            if (std::filesystem::exists(current / ".git", ec))
                 return current / ".endo" / "trace-logs";
 
             auto const parent = current.parent_path();
