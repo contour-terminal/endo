@@ -116,6 +116,11 @@ TEST_CASE("ShellExecuteTool.captures_command_and_timeout", "[agent][tools]")
 TEST_CASE("ShellExecuteTool.blocked_patterns_of_the_configuration", "[agent][tools]")
 {
     auto const args = nlohmann::json { { "command", "ls secret" } };
-    CHECK(ShellExecuteTool(makeMockCallback({})).classifyRisk(args) == ToolRisk::ReadOnly);
-    CHECK(ShellExecuteTool(makeMockCallback({}), { "secret" }).classifyRisk(args) == ToolRisk::Blocked);
+    auto const usual = [](std::string_view) {
+        return NameMeaning::Command;
+    };
+    CHECK(ShellExecuteTool(makeMockCallback({}), usual).classifyRisk(args) == ToolRisk::ReadOnly);
+    CHECK(ShellExecuteTool(makeMockCallback({})).classifyRisk(args) == ToolRisk::Unknown);
+    CHECK(ShellExecuteTool(makeMockCallback({}), usual, { "secret" }).classifyRisk(args)
+          == ToolRisk::Blocked);
 }

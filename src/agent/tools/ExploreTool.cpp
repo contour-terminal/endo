@@ -16,10 +16,12 @@ namespace endo::agent
 
 ExploreTool::ExploreTool(LlmProvider& provider,
                          ShellExecuteCallback shellExecCb,
+                         NameLookup meaningOf,
                          ExploreConfig config,
                          std::function<bool()> isCancelled):
     _provider(provider),
     _shellExecCb(std::move(shellExecCb)),
+    _meaningOf(std::move(meaningOf)),
     _config(config),
     _isCancelled(std::move(isCancelled))
 {
@@ -90,7 +92,7 @@ auto ExploreTool::execute(nlohmann::json const& arguments) -> std::expected<Tool
     innerRegistry.registerTool(std::make_unique<GrepTool>());
     innerRegistry.registerTool(std::make_unique<SearchTool>());
     innerRegistry.registerTool(std::make_unique<ListDirectoryTool>());
-    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb));
+    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb, _meaningOf));
 
     // Nobody is asked about what the inner agent does, so it may only do what needs no question.
     auto permissions = PermissionManager { PermissionConfig {

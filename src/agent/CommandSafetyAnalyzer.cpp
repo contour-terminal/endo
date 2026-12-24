@@ -525,9 +525,10 @@ namespace
         return word.contains('/') ? std::string_view {} : word;
     }
 
-    /// Classifies a single command segment.
-    auto classifySegment(std::string_view segment, std::span<std::string const> extraBlockedPatterns)
-        -> CommandAnalysis
+    /// Classifies a single command segment, see CommandSafetyAnalyzer::classify().
+    auto classifySegment(std::string_view segment,
+                         NameLookup const& meaningOf,
+                         std::span<std::string const> extraBlockedPatterns) -> CommandAnalysis
     {
         // Trim whitespace.
         while (!segment.empty() && (segment.front() == ' ' || segment.front() == '\t'))
@@ -563,6 +564,12 @@ namespace
         auto const [words, isNameQuoted] = wordsOf(segment);
         auto const name = isNameQuoted || words.empty() ? std::string_view {} : trustedName(words.front());
 
+        // With its path, it means that file, whatever is defined.
+        if (!name.empty() && name.size() == words.front().size() && !isUsualCommand(meaningOf, name))
+            return { .risk = ToolRisk::Unknown,
+                     .reason = std::string(name) + " can be something else than the usual command here",
+                     .isInteractive = false };
+
         if (auto const* const command = findCommand(name))
         {
             if (followsRule(*command, std::span { words }.subspan(1)))
@@ -586,6 +593,7 @@ namespace
 } // namespace
 
 auto CommandSafetyAnalyzer::classify(std::string_view command,
+                                     NameLookup const& meaningOf,
                                      std::span<std::string const> extraBlockedPatterns) -> CommandAnalysis
 {
     if (command.empty())
@@ -602,7 +610,7 @@ auto CommandSafetyAnalyzer::classify(std::string_view command,
 
     for (auto const& segment: segments)
     {
-        auto const result = classifySegment(segment, extraBlockedPatterns);
+        auto const result = classifySegment(segment, meaningOf, extraBlockedPatterns);
         if (result.risk > worstResult.risk)
             worstResult = result;
         if (result.isInteractive)

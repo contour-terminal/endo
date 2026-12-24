@@ -14,7 +14,8 @@ namespace
     constexpr auto DefaultTimeout = std::chrono::milliseconds { 30'000 };
 } // namespace
 
-GitTool::GitTool(ShellExecuteCallback executeCallback): _executeCallback(std::move(executeCallback))
+GitTool::GitTool(ShellExecuteCallback executeCallback, NameLookup meaningOf):
+    _executeCallback(std::move(executeCallback)), _meaningOf(std::move(meaningOf))
 {
 }
 
@@ -92,7 +93,8 @@ auto GitTool::execute(nlohmann::json const& arguments) -> std::expected<ToolResu
 
 auto GitTool::classifyRisk(nlohmann::json const& arguments) const -> ToolRisk
 {
-    return classifyGitCall(gitCall(arguments));
+    auto const risk = classifyGitCall(gitCall(arguments));
+    return risk < ToolRisk::Unknown && !isUsualCommand(_meaningOf, "git") ? ToolRisk::Unknown : risk;
 }
 
 } // namespace endo::agent

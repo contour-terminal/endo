@@ -178,12 +178,9 @@ auto quotedWord(std::string_view text) -> std::string
     auto result = std::string { '"' };
     for (auto const c: text)
     {
-        if (c == '"' || c == '\\' || c == '$')
-            result.append(1, '\\').append(1, c);
-        else if (c == '`' || static_cast<uint8_t>(c) < 0x20 || c == '\x7f')
-            result += std::format("\\u{{{:x}}}", static_cast<uint8_t>(c));
-        else
-            result += c;
+        if (std::string_view { "\"\\$`" }.contains(c))
+            result += '\\';
+        result += c;
     }
     return result + '"';
 }

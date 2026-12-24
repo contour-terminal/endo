@@ -15,8 +15,11 @@ namespace
 } // namespace
 
 ShellExecuteTool::ShellExecuteTool(ShellExecuteCallback executeCallback,
+                                   NameLookup meaningOf,
                                    std::vector<std::string> blockedPatterns):
-    _executeCallback(std::move(executeCallback)), _blockedPatterns(std::move(blockedPatterns))
+    _executeCallback(std::move(executeCallback)),
+    _meaningOf(std::move(meaningOf)),
+    _blockedPatterns(std::move(blockedPatterns))
 {
 }
 
@@ -96,7 +99,7 @@ auto ShellExecuteTool::classifyRisk(nlohmann::json const& arguments) const -> To
     if (command.empty())
         return ToolRisk::Mutating;
 
-    auto const analysis = CommandSafetyAnalyzer::classify(command, _blockedPatterns);
+    auto const analysis = CommandSafetyAnalyzer::classify(command, _meaningOf, _blockedPatterns);
     return analysis.risk;
 }
 

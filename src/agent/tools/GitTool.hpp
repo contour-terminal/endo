@@ -20,7 +20,8 @@ class GitTool final: public AgentTool
   public:
     /// @brief Constructs a git tool using the given shell execution callback.
     /// @param executeCallback Callback that executes shell commands.
-    explicit GitTool(ShellExecuteCallback executeCallback);
+    /// @param meaningOf Tells what `git` means where the commands run. Without it, every call is asked about.
+    explicit GitTool(ShellExecuteCallback executeCallback, NameLookup meaningOf = {});
 
     [[nodiscard]] auto name() const noexcept -> std::string_view override;
     [[nodiscard]] auto definition() const -> ToolDefinition override;
@@ -30,6 +31,7 @@ class GitTool final: public AgentTool
 
   private:
     ShellExecuteCallback _executeCallback;
+    NameLookup _meaningOf;
 };
 
 } // namespace endo::agent

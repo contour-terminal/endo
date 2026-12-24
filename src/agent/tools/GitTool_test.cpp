@@ -151,3 +151,19 @@ TEST_CASE("GitTool.arguments_cannot_start_another_command", "[agent][tools]")
     REQUIRE(tool.execute(args).has_value());
     CHECK(capturedCommand == R"(git status ";" rm -rf "it's")");
 }
+
+TEST_CASE("GitTool.git_can_be_something_else", "[agent][tools]")
+{
+    auto const run = [](std::string const&, std::chrono::milliseconds) {
+        return ShellExecResult {};
+    };
+    auto const usual = GitTool { run, [](std::string_view) { return NameMeaning::Command; } };
+    auto const other = GitTool { run, [](std::string_view) { return NameMeaning::Unknown; } };
+    auto const status = nlohmann::json { { "subcommand", "status" } };
+    CHECK(usual.classifyRisk(status) == ToolRisk::ReadOnly);
+    CHECK(other.classifyRisk(status) == ToolRisk::Unknown);
+    CHECK(GitTool { run }.classifyRisk(status) == ToolRisk::Unknown);
+    auto const commit = nlohmann::json { { "subcommand", "commit" } };
+    CHECK(usual.classifyRisk(commit) == ToolRisk::Mutating);
+    CHECK(other.classifyRisk(commit) == ToolRisk::Unknown);
+}

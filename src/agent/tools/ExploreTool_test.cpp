@@ -114,19 +114,25 @@ auto noopShellExec(std::string const&, std::chrono::milliseconds) -> ShellExecRe
     return ShellExecResult { .output = "noop", .exitCode = 0 };
 }
 
+/// Where each name means the usual command.
+auto usualNames(std::string_view) -> NameMeaning
+{
+    return NameMeaning::Command;
+}
+
 } // namespace
 
 TEST_CASE("ExploreTool.name", "[agent][explore]")
 {
     auto provider = MockProvider {};
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     CHECK(tool.name() == "explore");
 }
 
 TEST_CASE("ExploreTool.definition_schema", "[agent][explore]")
 {
     auto provider = MockProvider {};
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     auto const def = tool.definition();
 
     CHECK(def.name == "explore");
@@ -147,7 +153,7 @@ TEST_CASE("ExploreTool.definition_schema", "[agent][explore]")
 TEST_CASE("ExploreTool.missing_question_returns_error", "[agent][explore]")
 {
     auto provider = MockProvider {};
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
 
     auto result = tool.execute(nlohmann::json::object());
     REQUIRE(!result.has_value());
@@ -157,7 +163,7 @@ TEST_CASE("ExploreTool.missing_question_returns_error", "[agent][explore]")
 TEST_CASE("ExploreTool.empty_question_returns_error", "[agent][explore]")
 {
     auto provider = MockProvider {};
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
 
     auto result = tool.execute(nlohmann::json { { "question", "" } });
     REQUIRE(!result.has_value());
@@ -168,7 +174,7 @@ TEST_CASE("ExploreTool.inner_agent_answers_directly", "[agent][explore]")
 {
     auto provider = MockProvider {};
     provider.responseText = "The function is defined in src/foo.cpp:42.";
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
     auto result = tool.execute(nlohmann::json { { "question", "Where is function foo defined?" } });
@@ -189,7 +195,7 @@ TEST_CASE("ExploreTool.inner_agent_explores_then_answers", "[agent][explore]")
         .arguments = nlohmann::json { { "pattern", "foo" } },
     } };
 
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
     auto result = tool.execute(nlohmann::json { { "question", "Find foo" } });
@@ -202,7 +208,7 @@ TEST_CASE("ExploreTool.max_turns_exceeded", "[agent][explore]")
 {
     auto provider = AlwaysToolProvider {};
     auto config = ExploreConfig { .maxTurns = 3 };
-    auto tool = ExploreTool(provider, noopShellExec, config);
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, config);
     tool.setSystemPrompt("You are an explorer.");
 
     auto result = tool.execute(nlohmann::json { { "question", "Infinite exploration" } });
@@ -214,7 +220,7 @@ TEST_CASE("ExploreTool.inner_agent_has_only_read_tools", "[agent][explore]")
 {
     auto provider = MockProvider {};
     provider.responseText = "answer";
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
     [[maybe_unused]] auto _ = tool.execute(nlohmann::json { { "question", "test" } });
@@ -245,7 +251,7 @@ TEST_CASE("ExploreTool.scope_prepended_to_question", "[agent][explore]")
 {
     auto provider = MockProvider {};
     provider.responseText = "answer";
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
     [[maybe_unused]] auto _ =
@@ -260,7 +266,7 @@ TEST_CASE("ExploreTool.provider_error_returns_tool_error", "[agent][explore]")
 {
     auto provider = MockProvider {};
     provider.shouldFail = true;
-    auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
+    auto tool = ExploreTool(provider, noopShellExec, usualNames, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
     auto result = tool.execute(nlohmann::json { { "question", "test" } });
@@ -286,7 +292,7 @@ TEST_CASE("ExploreTool.only_runs_what_needs_no_question", "[agent][explore][perm
                                   git("status; rm x", {}),
                                   git("branch", { "x" }),
                                   git("log", { "-1" }) };
-    auto tool = ExploreTool(provider, note, ExploreConfig {});
+    auto tool = ExploreTool(provider, note, usualNames, ExploreConfig {});
     REQUIRE(tool.execute({ { "question", "what?" } }).has_value());
     CHECK(commands == std::vector<std::string> { "git log -1" });
 }

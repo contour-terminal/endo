@@ -6,6 +6,7 @@ add_library(endo-agent STATIC
     Plan.hpp
     AgentConfig.hpp AgentConfig.cpp
     PermissionManager.hpp PermissionManager.cpp
+    CommandNames.hpp
     CommandSafetyAnalyzer.hpp CommandSafetyAnalyzer.cpp
     GitCommand.hpp GitCommand.cpp
     RunCommand.hpp RunCommand.cpp

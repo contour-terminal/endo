@@ -75,7 +75,7 @@ TEST_CASE("GitCommand.each_argument_is_one_word", "[agent][git]")
     CHECK(quotedWord("") == R"("")");
     CHECK(quotedWord("it's") == R"("it's")");
     CHECK(quotedWord(R"(a"b\c$d)") == R"("a\"b\\c\$d")");
-    CHECK(quotedWord("a\nb`") == R"("a\u{a}b\u{60}")");
+    CHECK(quotedWord("a\nb`") == "\"a\nb\\`\"");
     CHECK(quotedWord("...x") == R"("...x")");
     CHECK(quotedWord("//x") == R"("//x")");
     CHECK(quotedWord("$(rm x)") == "\"\\$(rm x)\"");

@@ -30,10 +30,12 @@ class ExploreTool final: public AgentTool
     /// @brief Constructs an explore tool with the given dependencies.
     /// @param provider The LLM provider for the inner agent session.
     /// @param shellExecCb Callback for shell execution (used by inner GitTool).
+    /// @param meaningOf Tells what names mean where the commands run, see GitTool.
     /// @param config Configuration for the explore sub-agent.
     /// @param isCancelled Returns whether the user has cancelled the turn; may be empty.
     ExploreTool(LlmProvider& provider,
                 ShellExecuteCallback shellExecCb,
+                NameLookup meaningOf,
                 ExploreConfig config,
                 std::function<bool()> isCancelled = {});
 
@@ -51,6 +53,7 @@ class ExploreTool final: public AgentTool
   private:
     LlmProvider& _provider;
     ShellExecuteCallback _shellExecCb;
+    NameLookup _meaningOf;
     std::string _systemPrompt;
     ExploreConfig _config;
     std::function<bool()> _isCancelled;
