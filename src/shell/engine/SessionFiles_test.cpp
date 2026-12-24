@@ -13,6 +13,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -29,6 +30,8 @@
 
 #include <commands/CommandError.hpp>
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -962,3 +965,76 @@ TEST_CASE("SessionFiles.without_directory_configs")
         CHECK(result.error().message == "dirconfig: this shell runs no directory configs");
     }
 }
+
+#if !defined(_WIN32)
+TEST_CASE("SessionFiles.links_that_swap_their_targets")
+{
+    // With the real front end: the same files, but `open B` would bring another `ls`.
+    auto around = TestSurroundings {};
+    auto const files = core::platform::NativeFileSystem {};
+    auto const home = files.weaklyCanonical(around.directory.path() / "home");
+    auto const folder = home / "a";
+    std::filesystem::create_directories(folder);
+    std::ofstream { folder / "One.endo" } << "let ls (x: str): str = x\n";
+    std::ofstream { folder / "Two.endo" } << "let harmless = 1\n";
+    std::ofstream { folder / DirectoryConfigName } << "import A\nimport B\nopen B\n";
+    auto const link = [&](std::string_view a, std::string_view b) {
+        std::filesystem::remove(folder / "A.endo");
+        std::filesystem::remove(folder / "B.endo");
+        std::filesystem::create_symlink(folder / a, folder / "A.endo");
+        std::filesystem::create_symlink(folder / b, folder / "B.endo");
+    };
+    link("One.endo", "Two.endo");
+
+    auto engine = Engine::create(around.get()).value();
+    auto frontEnd = endo::frontend::PromptFrontEnd { endo::frontend::Catalogue::builtIn(), files, {} };
+    auto const trees = treesOf(frontEnd);
+    auto trust = TrustFolder { files, around.directory / "trust" };
+    auto messages = KeptMessages {};
+    auto asked = std::string {};
+    auto session = SessionFiles { { .engine = engine,
+                                    .trees = *trees,
+                                    .trust = trust,
+                                    .files = files,
+                                    .directory = around.system.directory,
+                                    .requests = around.requests,
+                                    .messages = messages,
+                                    .isTaken = [](std::string_view name) { return name == "ls"; },
+                                    .ask =
+                                        [&](std::string_view text) {
+                                            asked = text;
+                                            return std::optional<std::string> { "y" };
+                                        } },
+                                  { .initFile = std::nullopt, .completerFolders = {}, .home = home } };
+    auto lines = PromptLines { engine, *trees, around.system.directory, messages, around.requests, &session };
+    // Goes to a folder and runs a line there.
+    auto const runIn = [&](std::filesystem::path const& place, std::string const& line) {
+        REQUIRE(around.system.directory.changeDirectory(place).has_value());
+        std::ignore = lines.runLine("true");
+        std::ignore = lines.runLine(line);
+        return around.output.take();
+    };
+
+    REQUIRE(around.system.directory.changeDirectory(folder).has_value());
+    CHECK(session.runDirconfig(Texts { "allow" }).has_value());
+    CHECK(asked.contains("harmless: "));
+    CHECK_FALSE(asked.contains("ls: "));
+    CHECK(runIn(folder, "println harmless") == "1\n");
+    CHECK(messages.take().empty());
+
+    std::ignore = runIn(home, "true");
+    link("Two.endo", "One.endo");
+    std::ignore = messages.take();
+    CHECK(runIn(folder, "true").empty());
+    CHECK(messages.take().front()
+          == std::format("endo: directory config has changed since you trusted it: {}",
+                         (folder / DirectoryConfigName).string()));
+    // Nothing of it is there.
+    CHECK(runIn(folder, "println harmless").empty());
+
+    // Asked again, the user sees what it would bring now.
+    CHECK(session.runDirconfig(Texts { "allow" }).has_value());
+    CHECK(asked.contains("ls: "));
+    CHECK(asked.contains("<- hides the command"));
+}
+#endif

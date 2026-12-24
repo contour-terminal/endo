@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
-#include <map>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -14,8 +14,11 @@
 #include <variant>
 
 #include <frontend/SourcePosition.hpp>
+#include <frontend/check/FileNames.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/ModuleCheck.hpp>
+#include <frontend/check/NameTable.hpp>
+#include <frontend/check/Target.hpp>
 #include <frontend/prompt/SessionFileCheck.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -36,14 +39,42 @@ namespace
         Swallowed,   ///< It can be a line of a text that a faulty one leaves open.
     };
 
-    /// @return Whether a statement stays in the file although it does not run. The resolver sees then that
-    /// its
-    ///         module is missing, and counts the names that it would bring as lost.
-    [[nodiscard]] bool staysInFile(syntax::Stmt const& statement, Verdict verdict) noexcept
+    /// @return The names that a statement defines, also the function `tryPort` of a type `Port`.
+    [[nodiscard]] std::vector<std::string> namesOf(syntax::Stmt::Node const& statement)
     {
-        return (verdict == Verdict::Faulty && std::holds_alternative<syntax::ImportStmt>(statement.node))
-               || (verdict == Verdict::NeedsFaulty
-                   && std::holds_alternative<syntax::OpenStmt>(statement.node));
+        auto names = syntax::namesDefinedBy(statement);
+        if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement);
+            type != nullptr && isCallable(describe(*type).form))
+            if (auto name = tryNameOf(type->name.name); !name.empty())
+                names.push_back(std::move(name));
+        return names;
+    }
+
+    /// Adds the names of the types in an inline module, with those that belong to them.
+    void addTypeNames(syntax::Stmt const& statement, std::set<std::string, std::less<>>& names)
+    {
+        if (std::holds_alternative<syntax::TypeDecl>(statement.node))
+            names.insert_range(namesOf(statement.node));
+        else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement.node))
+            for (auto const& inner: statementsOf(*module))
+                addTypeNames(*inner, names);
+    }
+
+    /// @return The first part of a name with dots.
+    [[nodiscard]] std::string_view headOf(std::string_view name) noexcept
+    {
+        return name.substr(0, name.find('.'));
+    }
+
+    /// @return The name at the start of a text; empty if there is none.
+    [[nodiscard]] std::string_view nameAtStart(std::string_view text) noexcept
+    {
+        auto const isNameCharacter = [](char character) {
+            return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+                   || (character >= '0' && character <= '9') || character == '_' || character == '\''
+                   || static_cast<unsigned char>(character) >= 0b1000'0000;
+        };
+        return { text.begin(), std::ranges::find_if_not(text, isNameCharacter) };
     }
 
     /// @return Whether a statement can only be a statement. A command or value can also be an element of a
@@ -229,7 +260,7 @@ namespace
                     Catalogue const& catalogue,
                     SessionModules& modules,
                     PropertyAccess access,
-                    std::optional<std::span<NeededFile const>> texts):
+                    ReadImports const* read):
             _lines { source },
             _path { path },
             _name { pathForMessage(path) },
@@ -237,7 +268,7 @@ namespace
             _catalogue { catalogue },
             _modules { modules },
             _access { access },
-            _texts { texts }
+            _read { read }
         {
             auto diagnostics = Diagnostics { _name };
             auto const file = parseStatements(source, _name, diagnostics);
@@ -245,8 +276,9 @@ namespace
             for (auto const& statement: file.statements)
             {
                 _places.push_back(statement->range);
-                _names.push_back(syntax::namesDefinedBy(statement->node));
+                _names.push_back(namesOf(statement->node));
                 _isDefinition.push_back(isDefinition(*statement));
+                _isOpen.push_back(textAt(statement->range).starts_with("open "));
                 if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
                     _names.back() = lost->names;
                 auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
@@ -289,13 +321,11 @@ namespace
             bool hasNewMistake = false; ///< Whether a statement is out now that was not before.
         };
 
-        /// A place that uses a definition of the file.
-        struct Use
+        [[nodiscard]] std::string_view textAt(SourceRange const& place) const
         {
-            std::size_t statement = 0; ///< Where it stands.
-            SourceRange place;
-            typedtree::BindingId binding {};
-        };
+            auto const start = _lines.offsetOf(startOf(place));
+            return std::string_view { _lines.source() }.substr(start, _lines.offsetOf(endOf(place)) - start);
+        }
 
         [[nodiscard]] std::size_t startOfStatement(std::size_t index) const
         {
@@ -330,10 +360,7 @@ namespace
                 // A bracket that is missing is only noticed at the start of the next statement. Alone, each
                 // of them shows its own mistakes.
                 auto alone = Diagnostics { "" };
-                auto const start = _lines.offsetOf(startOf(statement->range));
-                auto const text =
-                    _lines.source().substr(start, _lines.offsetOf(endOf(statement->range)) - start);
-                std::ignore = syntax::parse(text, {}, alone);
+                std::ignore = syntax::parse(std::string { textAt(statement->range) }, {}, alone);
                 if (alone.hasErrors() || std::holds_alternative<syntax::ErrorStmt>(statement->node))
                     _verdicts[static_cast<std::size_t>(index)] = Verdict::Faulty;
             }
@@ -361,9 +388,6 @@ namespace
                     starts.push_back(startOfStatement(static_cast<std::size_t>(index)));
             for (auto const start: starts)
                 swallow(start);
-            for (auto const& [names, verdict]: std::views::zip(_names, _verdicts))
-                if (verdict != Verdict::Runs)
-                    _missingModules.insert_range(names);
             _diagnostics = std::move(diagnostics);
         }
 
@@ -371,6 +395,7 @@ namespace
         /// @param start Where the text starts that has the mistake.
         void swallow(std::size_t start)
         {
+            auto isNext = true; // Whether nothing stands in between.
             for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
             {
                 auto const next = startOfStatement(index);
@@ -380,7 +405,10 @@ namespace
                 // `& a &&` and `[` take the next command along, but no definition.
                 auto const isElement =
                     !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(text);
-                if (!isElement && !leavesTextOpen(text))
+                // The body of `foo ()` as other shells write it. Alone, it would be a block.
+                auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
+                isNext = false;
+                if (!isElement && !isBody && !leavesTextOpen(text))
                     return;
                 _verdicts[index] = Verdict::Swallowed;
             }
@@ -393,8 +421,6 @@ namespace
             if (_verdicts[index] != Verdict::Runs)
                 return false;
             _verdicts[index] = verdict;
-            _missingModules.insert_range(_names[index]);
-            _missingModules.insert(_imports[index]);
             return true;
         }
 
@@ -421,6 +447,23 @@ namespace
             return hasMistake;
         }
 
+        /// @return Whether a statement stays in the file although it does not run. The resolver sees then
+        /// that
+        ///         its module is missing, and counts the names that it would bring as lost.
+        [[nodiscard]] bool staysInFile(syntax::Stmt const& statement, Verdict verdict) const
+        {
+            if (std::holds_alternative<syntax::ImportStmt>(statement.node))
+                return verdict == Verdict::Faulty;
+            // An older module of that name would step in.
+            auto const* const open = std::get_if<syntax::OpenStmt>(&statement.node);
+            return open != nullptr && verdict == Verdict::NeedsFaulty
+                   && std::ranges::none_of(std::views::zip(_verdicts, _names), [&](auto const& each) {
+                          auto const& [other, names] = each;
+                          return other == Verdict::Runs
+                                 && std::ranges::contains(names, headOf(open->module.name));
+                      });
+        }
+
         /// @return The file with only those statements that run, and with what stands for the others.
         [[nodiscard]] syntax::File remainingFile() const
         {
@@ -442,7 +485,7 @@ namespace
                 if (_verdicts[static_cast<std::size_t>(index)] == Verdict::Runs)
                     runs.push_back(std::move(statement));
             file.statements = std::move(runs);
-            return _modules.load(file, _path, ImportOrigin::File, _texts);
+            return _modules.load(file, _path, ImportOrigin::File, _read);
         }
 
         [[nodiscard]] Round checkOnce()
@@ -525,10 +568,6 @@ namespace
                       .range = place,
                       .hint = {} });
             };
-            for (auto const& statement: names.file.statements)
-                if (auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
-                    open != nullptr && _missingModules.contains(open->module.name))
-                    takeOutUser(open->module.range, open->module.name);
             for (auto const& lost: names.lost)
                 takeOutUser(lost.range, lost.name);
             for (auto const& lost: hiddenNames(names))
@@ -536,41 +575,78 @@ namespace
             return isAny;
         }
 
+        /// @return Whether a statement would define a name, or a module of that name.
+        [[nodiscard]] bool defines(std::size_t index, std::string_view name) const
+        {
+            return std::ranges::contains(_names[index], name) || headOf(_imports[index]) == name;
+        }
+
+        /// @param name The first part of a name, as it is written.
+        /// @param user The statement that uses it.
+        /// @return Whether what the resolver finds can be another definition than the one that is meant,
+        /// since
+        ///         a statement in between does not run.
+        [[nodiscard]] bool isHidden(std::string_view name, std::size_t user) const
+        {
+            auto const above = std::views::iota(std::size_t { 0 }, user) | std::views::reverse;
+            auto const last =
+                std::ranges::find_if(above, [&](std::size_t index) { return defines(index, name); });
+            if (last != above.end())
+                return _verdicts[*last] != Verdict::Runs;
+            // The file does not define it, so an `open` has brought it. A later one can bring it again.
+            return std::ranges::any_of(above, [&](std::size_t index) {
+                return _verdicts[index] != Verdict::Runs && _isOpen[index];
+            });
+        }
+
         /// @return The uses of names behind a faulty statement that should have defined them again. The
-        /// resolver
-        ///         finds the older definition, which must not step in.
+        ///         resolver finds the older definition, which must not step in.
         [[nodiscard]] std::vector<LostName> hiddenNames(ResolvedFile const& names) const
         {
-            auto definedIn = std::map<syntax::NodeId, std::size_t> {}; // The statement of each name.
-            auto uses = std::vector<Use> {};
+            auto hidden = std::vector<LostName> {};
             for (auto const& [index, statement]: std::views::enumerate(names.file.statements))
             {
-                auto const visit = [&](this auto const& self, auto const& node) -> void {
+                auto const user = static_cast<std::size_t>(index);
+                auto ownPatterns = std::set<syntax::NodeId> {};
+                auto ownTypes = std::set<std::string, std::less<>> {};
+                addTypeNames(*statement, ownTypes);
+                auto const collect = [&](this auto const& self, auto const& node) -> void {
                     if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Pattern>)
-                        definedIn.emplace(node.id, static_cast<std::size_t>(index));
+                        ownPatterns.insert(node.id);
+                    syntax::forEachChild(node, self);
+                };
+                collect(*statement);
+
+                /// @return Whether a use refers to something outside of its statement that a file defines.
+                auto const isFromOutside = [&](Target const& target, std::string_view name) {
+                    if (auto const* const own = std::get_if<typedtree::TopLevelRef>(&target))
+                        return !ownPatterns.contains(
+                            names.bindings.at(std::to_underlying(own->binding)).node);
+                    auto const* const type = std::get_if<TypeRef>(&target);
+                    if (type != nullptr && type->module == BuiltinModule)
+                        return false;
+                    if (type != nullptr || std::holds_alternative<CaseRef>(target)
+                        || std::holds_alternative<TryRef>(target))
+                        return !ownTypes.contains(name);
+                    return std::holds_alternative<ImportRef>(target);
+                };
+                auto const add = [&](SourceRange const& place, std::string_view name) {
+                    if (isHidden(name, user))
+                        hidden.push_back({ .range = place, .name = std::string { name } });
+                };
+                auto const visit = [&](this auto const& self, auto const& node) -> void {
                     if (auto const target = names.targets.find(node.id); target != names.targets.end())
-                        if (auto const* const own = std::get_if<typedtree::TopLevelRef>(&target->second))
-                            uses.push_back({ .statement = static_cast<std::size_t>(index),
-                                             .place = node.range,
-                                             .binding = own->binding });
+                    {
+                        auto const name = nameAtStart(textAt(node.range));
+                        if (isFromOutside(target->second, name))
+                            add(node.range, name);
+                    }
                     syntax::forEachChild(node, self);
                 };
                 visit(*statement);
-            }
-            auto hidden = std::vector<LostName> {};
-            for (auto const& use: uses)
-            {
-                auto const& binding = names.bindings.at(std::to_underlying(use.binding));
-                auto const definition = definedIn.find(binding.node);
-                if (definition == definedIn.end())
-                    continue;
-                for (auto const between: std::views::iota(definition->second, use.statement))
-                    if (_verdicts[between] != Verdict::Runs
-                        && std::ranges::contains(_names[between], binding.name))
-                    {
-                        hidden.push_back({ .range = use.place, .name = binding.name });
-                        break;
-                    }
+                if (auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
+                    open != nullptr && _verdicts[user] == Verdict::Runs)
+                    add(open->module.range, headOf(open->module.name));
             }
             return hidden;
         }
@@ -588,7 +664,7 @@ namespace
                     continue;
                 result.undefined.append_range(_names[at]);
                 if (auto const& module = _imports[at]; !module.empty())
-                    result.undefined.push_back(module.substr(0, module.find('.')));
+                    result.undefined.emplace_back(headOf(module));
                 if (verdict != Verdict::Runs)
                     parts.push_back({ .statement = { .range = _places[at],
                                                      .reason = verdict == Verdict::NeedsFaulty
@@ -675,17 +751,17 @@ namespace
         SessionPart _part;
         Catalogue const& _catalogue;
         SessionModules& _modules;
-        PropertyAccess _access; ///< What the file can do with the properties of the shell.
-        std::optional<std::span<NeededFile const>> _texts; ///< See SessionModules::load().
-        std::vector<SourceRange> _places;                  ///< Where each statement stands.
-        std::vector<std::vector<std::string>> _names;      ///< What each defines.
-        std::vector<bool> _isDefinition;                   ///< See isDefinition().
-        std::vector<std::string> _imports;                 ///< The module that each imports, or nothing.
-        std::vector<Verdict> _verdicts;                    ///< Whether each runs.
-        std::set<std::string> _missingModules;             ///< What cannot be opened, among other names.
-        std::vector<SourceRange> _unread;                  ///< Mistakes in the syntax outside of statements.
-        std::vector<Diagnostic> _diagnostics;              ///< The errors.
-        std::vector<Diagnostic> _swallowed;                ///< What faulty statements take along.
+        PropertyAccess _access;           ///< What the file can do with the properties of the shell.
+        ReadImports const* _read;         ///< See SessionModules::load().
+        std::vector<SourceRange> _places; ///< Where each statement stands.
+        std::vector<std::vector<std::string>> _names; ///< What each defines.
+        std::vector<bool> _isDefinition;              ///< See isDefinition().
+        std::vector<bool> _isOpen;                    ///< Whether each is an `open`, also a faulty one.
+        std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
+        std::vector<Verdict> _verdicts;               ///< Whether each runs.
+        std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
+        std::vector<Diagnostic> _diagnostics;         ///< The errors.
+        std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
     };
 } // namespace
@@ -697,11 +773,50 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     SessionModules& modules,
                                     PropertyAccess access,
                                     OnMistake onMistake,
-                                    std::optional<std::span<NeededFile const>> texts)
+                                    ReadImports const* read)
 {
-    return FileChecker { source, path, std::move(session), catalogue, modules, access, texts }.check(
+    return FileChecker { source, path, std::move(session), catalogue, modules, access, read }.check(
         onMistake);
 }
+
+namespace
+{
+    /// Adds the variables of the environment that a module or session sets when it runs.
+    /// @param prefix What the names there have to start with, or have to be.
+    void addVariables(ModuleInterface const& interface,
+                      std::string_view prefix,
+                      std::vector<DefinedName>& names)
+    {
+        for (auto const& [name, value]: interface.values)
+        {
+            auto const path = writtenName(name);
+            if (value.visibility != syntax::Visibility::Exported || value.arity != 0
+                || (!prefix.empty() && headOf(path) != prefix))
+                continue;
+            auto const variable = DefinedName { .name = std::string { path.substr(path.rfind('.') + 1) },
+                                                .kind = DefinedKind::EnvironmentVariable,
+                                                .type = {} };
+            if (!std::ranges::contains(names, variable))
+                names.push_back(variable);
+        }
+    }
+
+    /// Does the same for all modules that one imports, directly or not.
+    void addVariablesOfImports(ModuleInterface const& interface, std::vector<DefinedName>& names)
+    {
+        auto left = interface.imports;
+        auto seen = std::set<std::string> {};
+        while (!left.empty())
+        {
+            auto const module = left.back();
+            left.pop_back();
+            if (!seen.insert(module->name).second)
+                continue;
+            addVariables(*module, {}, names);
+            left.append_range(module->imports);
+        }
+    }
+} // namespace
 
 std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue)
 {
@@ -728,22 +843,21 @@ std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const
     };
     for (auto const& statement: file.typed->resolved.file.statements)
     {
-        auto const* const let = std::get_if<syntax::Let>(&statement->node);
         auto const isProperty = std::holds_alternative<syntax::PropertyDecl>(statement->node);
         if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
-            add(std::string_view { import->module.name }.substr(0, import->module.name.find('.')));
+            add(headOf(import->module.name));
         if (std::holds_alternative<syntax::OpenStmt>(statement->node) && file.brought.opened)
             for (auto const& name: file.brought.opened->all() | std::views::keys)
                 add(name);
         if (std::holds_alternative<syntax::ErrorStmt>(statement->node))
             continue;
-        for (auto const& name: syntax::namesDefinedBy(statement->node))
+        for (auto const& name: namesOf(statement->node))
         {
             add(name, isProperty ? std::optional { DefinedKind::Property } : std::nullopt);
-            if (let != nullptr && let->visibility == syntax::Visibility::Exported)
-                names.push_back({ .name = name, .kind = DefinedKind::EnvironmentVariable, .type = {} });
+            addVariables(*file.interface, name, names);
         }
     }
+    addVariablesOfImports(*file.interface, names);
     return names;
 }
 
