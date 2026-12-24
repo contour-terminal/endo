@@ -69,4 +69,9 @@ struct CheckedPart
 /// @return What it brings into scope.
 [[nodiscard]] BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported);
 
+/// @param source The text of a line or file.
+/// @param place A place in it. An internal error can have none at all, which is line 0.
+/// @return The text there; empty if there is no place, or if it has several lines.
+[[nodiscard]] std::string_view textAt(std::string_view source, SourceRange const& place);
+
 } // namespace endo::frontend

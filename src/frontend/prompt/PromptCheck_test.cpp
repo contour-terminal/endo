@@ -330,3 +330,13 @@ TEST_CASE("PromptCheck: a completer reads the properties of the shell, but canno
     CHECK(check("/home/completers/gh.endo", "println Prompt.spacing").empty());
     CHECK(check("/home/init.endo", Setting).empty());
 }
+
+TEST_CASE("PromptCheck: the text at a place, or at none")
+{
+    constexpr auto Source = std::string_view { "let a = 1\nprint a" };
+    CHECK(textAt(Source, { .line = 2, .column = 7, .endLine = 2, .endColumn = 8 }) == "a");
+    CHECK(textAt(Source, { .line = 1, .column = 5, .endLine = 2, .endColumn = 2 }).empty());
+    // An internal error has no place.
+    CHECK(textAt(Source, {}).empty());
+    CHECK(textAt("", { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }).empty());
+}
