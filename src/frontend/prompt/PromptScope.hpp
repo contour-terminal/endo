@@ -93,6 +93,8 @@ enum class UndefinedReason : uint8_t
     LineMistake, ///< Something else in its line has one.
     Failure,     ///< It ran and failed, or was stopped.
     FileMistake, ///< The session file that defines it has a mistake, maybe somewhere else.
+    InitStopped, ///< `init.endo` has stopped before it, or at it.
+    FileStopped, ///< Another file has.
 };
 
 /// @return What an interface defines, also types, cases and modules.

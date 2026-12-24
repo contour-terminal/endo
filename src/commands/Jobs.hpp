@@ -62,6 +62,10 @@ class JobTerminal
     /// @return The current settings, or null if the system does not tell.
     [[nodiscard]] virtual std::unique_ptr<TerminalMode> mode() const = 0;
 
+    /// @return Whether it collects whole lines, as it does unless a program such as an editor has taken over
+    ///         the screen. Can be called in any thread.
+    [[nodiscard]] virtual bool readsLines() const { return true; }
+
     /// @param mode Settings that mode() of this object returned.
     virtual void setMode(TerminalMode const& mode) = 0;
 };

@@ -1168,7 +1168,7 @@ TEST_CASE("PromptLines.init_file_runs_others")
     CHECK_FALSE(failed.starts_with("0 "));
     CHECK(failed.contains(" before\n"));
     CHECK_FALSE(failed.contains("never"));
-    CHECK(prompt.run("behind").contains("its definition in init.endo failed"));
+    CHECK(prompt.run("behind").contains("init.endo stopped before it was defined"));
 
     // A mistake behind the `source` is shown with its line in the whole file, and one sentence at the end.
     auto const mistake =

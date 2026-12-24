@@ -10,6 +10,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -91,6 +92,128 @@ constexpr auto Starts = std::to_array<Start>({
 });
 
 } // namespace
+
+TEST_CASE("LinesOfPrompt.where_a_file_stops")
+{
+    /// A file, and what is known when it has ended.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view stop;
+        std::string_view skipped;
+    };
+
+    constexpr auto Endless = std::string_view {
+        "let rec deep (n: i64) : i64 = 1 + deep (n + 1)\nlet a = 1\nlet r = deep 1\nlet b = 2\n"
+    };
+    for (auto const& [source, stop, skipped]: {
+             Row { "let a = 1\nprintln a\n", "", "" },
+             Row { "let a = 1\n& endo-test-program exit 3\n\nlet b = 2\nprintln b\n",
+                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   "lines 4 to 5 did not run" },
+             Row { "let a = 1\n& endo-test-program exit 3\nprintln a\n",
+                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   "line 3 did not run" },
+             Row { "let a = 1\n& nosuch\n", "f stopped at line 2", "" },
+             Row { "let a = 1\nlet f n = 10 / n\nlet b = 2\nlet c = f 0\nlet d = 3\n",
+                   "f stopped at line 4",
+                   "line 5 did not run" },
+             Row { "let a = 0\nif a == 0 then\n    println (1 / a)\n", "f stopped at line 2", "" },
+             // A function counts only if all values in front of it do.
+             Row { "& endo-test-program exit 3\nlet f n = 1\n",
+                   "f stopped at line 1: 'endo-test-program' failed with exit code 3",
+                   "" },
+             Row { "& endo-test-program exit 3\nlet a = 1\nlet f n =\n    let b = n\n    b\n",
+                   "f stopped at line 1: 'endo-test-program' failed with exit code 3",
+                   "lines 2 to 5 did not run" },
+             // Nobody knows which of them it was.
+             Row { "let f n = 10 / n\nprintln (f 0)\nprintln (f 1)\nlet a = 1\nprintln a\n",
+                   "f stopped between lines 2 and 4",
+                   "line 5 did not run" },
+             Row { Endless, "f stopped at line 3", "line 4 did not run" },
+         })
+    {
+        CAPTURE(source);
+        auto prompt = Prompt {};
+        auto const result = prompt.lines.runFile(
+            std::string { source }, "/home/init.endo", frontend::SessionFile::Init, frontend::Layer::Prompt);
+        CAPTURE(prompt.messages.all);
+        REQUIRE(result.status == frontend::InputStatus::Ready);
+        REQUIRE(result.stop.has_value() == !stop.empty());
+        if (!result.stop)
+            continue;
+        CHECK(describeStop("f", *result.stop) == stop);
+        CHECK((result.stop->skipped ? describeSkipped(*result.stop->skipped) : "") == skipped);
+    }
+}
+
+TEST_CASE("LinesOfPrompt.where_a_file_with_source_stops")
+{
+    /// A file that runs others, and what is known when it has ended.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view stop;
+        std::string_view skipped;
+    };
+
+    auto prompt = Prompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    for (auto const& [name, text]: {
+             std::pair { "good.endo", "let good = 1\n" },
+             std::pair { "work.endo", "let a = 1\n& endo-test-program exit 3\nlet b = 2\n" },
+             std::pair { "outer.endo", "let c = 1\n\n& source \"work.endo\"\nlet d = 2\n" },
+             std::pair { "wrong.endo", "let e: i64 = \"x\"\n" },
+             std::pair { "circle.endo", "& source \"circle.endo\"\n" },
+         })
+        std::ofstream { folder / name, std::ios::binary } << text;
+
+    for (auto const& [source, stop, skipped]: {
+             Row { "& source \"good.endo\"\nlet x = good\n", "", "" },
+             // In the part in front of the `source`, all of the rest is missing.
+             Row { "let x = 1\n& endo-test-program exit 3\n& source \"good.endo\"\n\nlet y = 2\nlet z = 3\n# "
+                   "end\n",
+                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   "lines 3 to 6 did not run" },
+             // In a later part, with the lines of the whole file.
+             Row { "let x = 1\n& source \"good.endo\"\nlet y = 2\n& endo-test-program exit 3\nlet z = 3\n",
+                   "f stopped at line 4: 'endo-test-program' failed with exit code 3",
+                   "line 5 did not run" },
+             Row { "& source \"good.endo\"\n& endo-test-program exit 3\n& source \"good.endo\"\nlet y = 2\n",
+                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   "lines 3 to 4 did not run" },
+             // In a sourced file, and in one that this one runs.
+             Row { "let x = 1\nif true then\n    & source \"work.endo\"\nlet y = 2\nlet z = 3\n",
+                   "f stopped at line 2: work.endo stopped at line 2: 'endo-test-program' failed with exit "
+                   "code 3",
+                   "lines 4 to 5 did not run" },
+             Row { "& source \"outer.endo\"\nlet y = 2\n",
+                   "f stopped at line 1: outer.endo stopped at line 3: work.endo stopped at line 2: "
+                   "'endo-test-program' failed with exit code 3",
+                   "line 2 did not run" },
+             Row { "& source \"work.endo\"\n",
+                   "f stopped at line 1: work.endo stopped at line 2: 'endo-test-program' failed with exit "
+                   "code 3",
+                   "" },
+             Row { "& source \"circle.endo\"\nlet y = 2\n",
+                   "f stopped at line 1: circle.endo stopped at line 1",
+                   "line 2 did not run" },
+             // A mistake stops nothing.
+             Row { "& source \"wrong.endo\"\nlet y = 2\n", "", "" },
+             Row { "let y = 2\n& source \"wrong.endo\"\n", "", "" },
+         })
+    {
+        CAPTURE(source);
+        auto const result = prompt.lines.runFile(
+            std::string { source }, "/home/init.endo", frontend::SessionFile::Init, frontend::Layer::Prompt);
+        CAPTURE(prompt.messages.all);
+        REQUIRE(result.status == frontend::InputStatus::Ready);
+        CHECK((result.stop ? describeStop("f", *result.stop) : "") == stop);
+        CHECK((result.stop && result.stop->skipped ? describeSkipped(*result.stop->skipped) : "") == skipped);
+        CHECK((result.end == frontend::PartEnd::Succeeded) == stop.empty());
+    }
+}
 
 TEST_CASE("LinesOfPrompt.export")
 {

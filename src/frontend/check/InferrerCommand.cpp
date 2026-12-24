@@ -12,6 +12,9 @@
 
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/PromptOnlyCommands.hpp>
+#include <frontend/check/Rules.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Commands and pipelines.
@@ -47,6 +50,7 @@ namespace
         { .name = "source-env",
           .reason = "",
           .hint = R"(write (Shell.loadEnvironment "script.sh" [])? in init.endo)" },
+        { .name = "unset", .reason = "", .hint = "leave the variable out of a command: & env -u NAME cmd" },
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 
@@ -66,6 +70,8 @@ namespace
     /// The commands that run a file of Endo. For those of other shells there is another one.
     constexpr auto SourceCommands = std::to_array<std::string_view>({ ".", "source" });
 
+    /// The built-in command that ends a script or the shell.
+    constexpr auto ExitCommand = std::string_view { "exit" };
     /// The built-in command that changes the working directory.
     constexpr auto ChangeDirectory = std::string_view { "cd" };
     /// The built-in command that takes one line of its input.
@@ -119,6 +125,27 @@ namespace
         return nullptr;
     }
 } // namespace
+
+std::optional<PromptOnlyText> promptOnlyText(std::string_view name, std::span<std::string const> words)
+{
+    auto const* const builtin = findBuiltinCommand(name);
+    if (builtin == nullptr || builtin->use != CommandUse::PromptOnly)
+        return std::nullopt;
+    auto const* const info = syntax::findRow(PromptOnlyInfos, name, &PromptOnlyInfo::name);
+    auto text = PromptOnlyText {
+        .message =
+            std::format("'{}' is only available at the prompt{}", name, info == nullptr ? "" : info->reason),
+        .hint = std::string { info == nullptr ? "" : info->hint },
+    };
+    // The keys of the user, unless they show or remove bindings, for which files have nothing.
+    if (name == "bind" && (words.empty() || words.front().starts_with('-')))
+        text.hint = "files can only make a binding, with Shell.bind in init.endo";
+    else if (name == "bind" && words.size() == 2)
+        text.hint = std::format("write (Shell.bind \"{}\" \"{}\")? in init.endo",
+                                syntax::shownCode(words[0]),
+                                syntax::shownCode(words[1]));
+    return text;
+}
 
 // {{{ Words
 
@@ -241,14 +268,22 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
     {
-        if (isRefused(*builtin))
+        if (builtin->name == ExitCommand && _file.kind == typedtree::FileKind::Session && !isTypedLine())
         {
-            auto const* const info = syntax::findRow(PromptOnlyInfos, builtin->name, &PromptOnlyInfo::name);
-            _errors.report(stage.program.range,
-                           std::format("'{}' is only available at the prompt{}",
-                                       builtin->name,
-                                       info == nullptr ? "" : info->reason),
-                           std::string { info == nullptr ? "" : info->hint });
+            _errors.report(
+                stage.program.range, std::string { NoExitInSessionFile }, std::string { InsteadOfExit });
+        }
+        else if (isRefused(*builtin))
+        {
+            auto words = std::vector<std::string> {};
+            for (auto const& argument: stage.arguments)
+            {
+                auto& word = words.emplace_back();
+                for (auto const& part: argument.parts)
+                    word += part.text;
+            }
+            auto text = promptOnlyText(builtin->name, words).value();
+            _errors.report(stage.program.range, std::move(text.message), std::move(text.hint));
         }
         else if (builtin->use == CommandUse::PromptOnly)
         {

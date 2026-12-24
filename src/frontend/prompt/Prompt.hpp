@@ -57,6 +57,11 @@ class PromptInput
     /// of its mistakes are known before.
     [[nodiscard]] std::span<Diagnostic const> closing() const noexcept;
 
+    /// @return Of a file that has ended early the parts that did not come to run any more; nothing if there
+    /// are
+    ///         none.
+    [[nodiscard]] std::optional<SourceRange> notRun() const noexcept;
+
     /// @return Whether an `init.endo` that runs others has come to its end. That is also so if the last file
     /// that
     ///         it asked for has a mistake: this counts as one of its own, which is no failure.

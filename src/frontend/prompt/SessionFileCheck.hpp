@@ -98,6 +98,9 @@ class SessionFileParts
     /// @return The names that the parts would define that were not checked.
     [[nodiscard]] std::vector<std::string> restOfNames() const;
 
+    /// @return Where these parts stand; nothing if there are none.
+    [[nodiscard]] std::optional<SourceRange> rest() const;
+
     /// What can only be said about the whole file, if it had several parts.
     struct Summary
     {

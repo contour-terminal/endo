@@ -132,6 +132,11 @@ class NameReporter
     /// @return Whether it is more likely that of a program than a mistake.
     [[nodiscard]] bool isLikelyProgram(std::string_view name);
 
+    /// @param name An unknown name.
+    /// @return Whether nothing speaks against a program, such as a former function of this name. Unlike for
+    ///         isLikelyProgram(), a known name can be close to it: `make` is no mistake for `take`.
+    [[nodiscard]] bool canBeProgram(std::string_view name) const;
+
     /// @return The names that are unknown because of an error that has been reported, in the order of the
     ///         search.
     [[nodiscard]] std::span<LostName const> lostNames() const noexcept { return _lost; }

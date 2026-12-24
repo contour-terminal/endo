@@ -114,11 +114,10 @@ namespace
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
         // From the text of this part, in which the texts of the here-documents in front are empty already.
-        result.next =
-            NextPart { .text = syntax::sourceFrom(from.text, next->place, line.hereLines),
-                       .joiner = next->joiner,
-                       .place = next->place,
-                       .freeLine = freeLineBehind(line.hereLines, next->place, from.freeLine) };
+        result.next = NextPart { .text = syntax::sourceFrom(from.text, next->place, line.hereLines),
+                                 .joiner = next->joiner,
+                                 .place = next->place,
+                                 .freeLine = freeLineBehind(line.hereLines, next->place, from.freeLine) };
         result.part = std::move(line.parts.front());
         return result;
     }
@@ -590,6 +589,14 @@ namespace
         return std::string { written.substr(0, written.size() - Setter.size()) } + exported.substr(mark);
     }
 
+    /// @param file The file that did not run to its end; nothing for a part of a line.
+    [[nodiscard]] UndefinedReason reasonOfFailure(std::optional<SessionFile> file) noexcept
+    {
+        if (!file)
+            return UndefinedReason::Failure;
+        return file == SessionFile::Init ? UndefinedReason::InitStopped : UndefinedReason::FileStopped;
+    }
+
     /// What the front end remembers from one input to the next. Its inputs share it.
     class PromptMemory
     {
@@ -687,7 +694,7 @@ namespace
             auto released =
                 scope.define(defined, publicNames, std::move(part->uses), part->layer, part->brought);
             if (end != PartEnd::Succeeded && !isKeptOut)
-                scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
+                scope.noteUndefined(definedNamesOf(part->missing), reasonOfFailure(part->file), part->layer);
             return released;
         }
 
@@ -972,7 +979,12 @@ namespace
                          UndefinedReason reason)
     {
         if (use.kind == SessionFile::Init || use.kind == SessionFile::Sourced)
-            memory.scope.noteUndefined(names, reason, use.layer, pathForMessage(use.path.filename()));
+        {
+            auto const isMistake =
+                reason == UndefinedReason::Mistake || reason == UndefinedReason::FileMistake;
+            memory.scope.noteUndefined(
+                names, reason, use.layer, isMistake ? pathForMessage(use.path.filename()) : std::string {});
+        }
     }
 
     /// Does this for a mistake. Only init.endo runs in part; another file has the mistake as a whole, and
@@ -1046,7 +1058,8 @@ namespace
             auto const isOnlyMistake = previous == PartEnd::Failed && !faulty.empty() && !hasFailed;
             if (previous != PartEnd::Succeeded && !isOnlyMistake)
             {
-                noteUndefinedIn(*_memory, _use, _parts->restOfNames(), UndefinedReason::Failure);
+                noteUndefinedIn(*_memory, _use, _parts->restOfNames(), reasonOfFailure(_use.kind));
+                _notRun = _parts->rest();
                 end({});
                 return std::nullopt;
             }
@@ -1075,6 +1088,9 @@ namespace
             end(std::move(shown));
             return std::nullopt;
         }
+
+        /// See PromptInput::notRun().
+        [[nodiscard]] std::optional<SourceRange> const& notRun() const noexcept { return _notRun; }
 
         /// See PromptInput::hasEndedWell().
         [[nodiscard]] bool hasEndedWell() const noexcept { return _hasEndedWell; }
@@ -1151,6 +1167,7 @@ namespace
         std::unique_ptr<FileNames> _names;        ///< The same.
         std::shared_ptr<GivenPart> _given;        ///< The part that was given out last.
         std::vector<Diagnostic> _closing;
+        std::optional<SourceRange> _notRun;
         bool _hasEndedWell = false;
         std::optional<std::vector<LeftOutStatement>> _leftOut;
     };
@@ -1201,6 +1218,11 @@ std::span<LeftOutStatement const> PromptInput::leftOut() const noexcept
     if (_contents->fileRun && _contents->fileRun->leftOut())
         return *_contents->fileRun->leftOut();
     return _contents->leftOut;
+}
+
+std::optional<SourceRange> PromptInput::notRun() const noexcept
+{
+    return _contents->fileRun ? _contents->fileRun->notRun() : std::nullopt;
 }
 
 bool PromptInput::hasEndedWell() const noexcept

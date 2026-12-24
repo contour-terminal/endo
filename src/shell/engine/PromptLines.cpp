@@ -37,6 +37,8 @@ namespace
             return _input.closing();
         }
 
+        [[nodiscard]] std::optional<frontend::SourceRange> notRun() const override { return _input.notRun(); }
+
         [[nodiscard]] bool hasEndedWell() const override { return _input.hasEndedWell(); }
 
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
@@ -238,6 +240,12 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
                 _engine->setLastExitCode(EXIT_SUCCESS);
                 result.exitCode = EXIT_SUCCESS;
                 result.end = PartEnd::Succeeded;
+                result.stop.reset();
+            }
+            if (auto const rest = input.notRun(); rest && result.stop)
+            {
+                auto& skipped = result.stop->skipped;
+                skipped = { .first = skipped ? skipped->first : rest->line, .last = rest->endLine };
             }
             return result;
         }
@@ -253,8 +261,17 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         result.end = partEndOf(outcome.kind);
         if (outcome.kind == Outcome::Kind::Exited)
             result.shellExit = outcome.exitCode;
+        if (!tree.fileName().empty())
+            result.stop = stopPlaceOf(tree, outcome);
         _engine->release(_trees->finished(session, outcome.counted, result.end));
-        runRequested(result);
+        if (auto stop = runRequested(result); stop && !tree.fileName().empty())
+        {
+            // The statement that has asked for the file is the last one of its part.
+            auto const line = tree.expr(tree.main().statements.back()).range.line;
+            stop->at = { .first = line, .last = line };
+            stop->skipped.reset();
+            result.stop = std::move(stop);
+        }
         follow(result);
     }
 }
@@ -270,12 +287,13 @@ void PromptLines::follow(Result& result)
         result.end = PartEnd::Stopped;
 }
 
-void PromptLines::runRequested(Result& result)
+std::optional<StopPlace> PromptLines::runRequested(Result& result)
 {
     // Taken before any runs, as they can ask for more.
     auto const files = _requests->take();
     if (result.end != PartEnd::Succeeded)
-        return;
+        return std::nullopt;
+    auto stop = std::optional<StopPlace> {};
     for (auto const& file: files)
     {
         if (auto const circle = circleOf(file); !circle.empty())
@@ -289,9 +307,20 @@ void PromptLines::runRequested(Result& result)
         result.exitCode = ended.exitCode;
         result.end = ended.end;
         result.shellExit = ended.shellExit;
+        stop.reset();
+        if (result.end != PartEnd::Succeeded && !result.shellExit)
+            // What is wrong with a file that has a mistake was shown.
+            stop = StopPlace { .at = {},
+                               .skipped = std::nullopt,
+                               .reason = ended.stop
+                                             ? describeStop(frontend::pathForMessage(file.path.filename()),
+                                                            *ended.stop)
+                                             : std::string {},
+                               .cause = ended.stop ? ended.stop->cause : StopCause::Other };
         if (result.end == PartEnd::Stopped)
-            return;
+            return stop;
     }
+    return stop;
 }
 
 std::string PromptLines::circleOf(SourcedFile const& file) const
@@ -306,12 +335,13 @@ std::string PromptLines::circleOf(SourcedFile const& file) const
     return circle + frontend::pathForMessage(identity.filename());
 }
 
-void PromptLines::fail(Result& result, std::string_view message)
+StopPlace PromptLines::fail(Result& result, std::string_view message)
 {
     _messages->show(message);
     _engine->setLastExitCode(EXIT_FAILURE);
     result.exitCode = EXIT_FAILURE;
     result.end = PartEnd::Failed;
+    return { .at = {}, .skipped = std::nullopt, .reason = {}, .cause = StopCause::Other };
 }
 
 void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics,

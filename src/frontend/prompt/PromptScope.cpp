@@ -672,6 +672,14 @@ void PromptScope::noteUndefined(std::span<std::string const> names,
           .start = "its definition",
           .import = " or import",
           .end = " failed" },
+        { .reason = UndefinedReason::InitStopped,
+          .start = "init.endo stopped before it was defined",
+          .import = " or imported",
+          .end = "" },
+        { .reason = UndefinedReason::FileStopped,
+          .start = "its file stopped before it was defined",
+          .import = " or imported",
+          .end = "" },
     });
     if (reason == UndefinedReason::FileMistake)
     {

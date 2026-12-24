@@ -144,7 +144,7 @@ configuration, and other setup there:
 # ~/.config/endo/init.endo
 
 # Set the prompt preset
-set_prompt_preset "endo-signature"
+shell_prompt_preset <- "endo-signature"
 
 # Define aliases
 let ll ...args = & exa -l ...args

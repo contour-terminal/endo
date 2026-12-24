@@ -111,14 +111,18 @@ namespace
                                        std::filesystem::path const& path)
     {
         auto lines = std::string {};
+        auto lastLine = uint32_t { 0 };
         for (auto const& [range, reason]: leftOut)
         {
+            // Several statements can stand on one line.
+            if (range.endLine == std::exchange(lastLine, range.endLine))
+                continue;
             lines += std::format("{}{}", lines.empty() ? "" : ", ", range.line);
             if (range.endLine != range.line)
                 lines += std::format(" to {}", range.endLine);
         }
         auto const isOne = leftOut.size() == 1;
-        auto const isOneLine = isOne && leftOut.front().range.line == leftOut.front().range.endLine;
+        auto const isOneLine = leftOut.front().range.line == lastLine;
         return { .severity = Severity::Warning,
                  .message = std::format("{}: {} statement{} did not run: line{} {}",
                                         pathForMessage(path.filename()),
@@ -354,10 +358,7 @@ namespace
             result.loaded = std::move(round.loaded);
             result.checked = std::move(round.checked);
             if (_begin < _end)
-                result.range = { .line = _places[_begin].line,
-                                 .column = _places[_begin].column,
-                                 .endLine = _places[_end - 1].endLine,
-                                 .endColumn = _places[_end - 1].endColumn };
+                result.range = rangeOf(_begin, _end);
             auto const isAllOut =
                 _begin < _end
                 && std::ranges::none_of(
@@ -396,6 +397,12 @@ namespace
             return names;
         }
 
+        /// See SessionFileParts::rest().
+        [[nodiscard]] std::optional<SourceRange> rest() const
+        {
+            return _begin < _places.size() ? std::optional { rangeOf(_begin, _places.size()) } : std::nullopt;
+        }
+
         /// See SessionFileParts::end().
         [[nodiscard]] SessionFileParts::Summary end()
         {
@@ -417,6 +424,15 @@ namespace
             SessionModules::Loaded loaded;
             bool hasNewMistake = false; ///< Whether a statement is out now that was not before.
         };
+
+        /// @return The place of some statements, at least one.
+        [[nodiscard]] SourceRange rangeOf(std::size_t begin, std::size_t end) const
+        {
+            return { .line = _places[begin].line,
+                     .column = _places[begin].column,
+                     .endLine = _places[end - 1].endLine,
+                     .endColumn = _places[end - 1].endColumn };
+        }
 
         /// @return Where a part ends that starts at a statement.
         [[nodiscard]] std::size_t endFrom(std::size_t begin) const noexcept
@@ -1078,6 +1094,11 @@ void SessionFileParts::noteFaultyFile(std::span<std::string const> names)
 std::vector<std::string> SessionFileParts::restOfNames() const
 {
     return _contents->checker.restOfNames();
+}
+
+std::optional<SourceRange> SessionFileParts::rest() const
+{
+    return _contents->checker.rest();
 }
 
 SessionFileParts::Summary SessionFileParts::end()
