@@ -509,6 +509,31 @@ def check_whole_output(endo: str, home: str) -> None:
     shell.has_ended()
 
 
+def check_blocking_again(endo: str, home: str) -> None:
+    """A program that leaves the terminal non-blocking, or stops while it is, takes nothing from the next prompt."""
+    program = os.path.join(home, "leave")
+    with open(program, "w", encoding="utf-8") as file:
+        file.write(f"#!{sys.executable}\n"
+                   "import fcntl, os, signal, sys\n"
+                   "flags = fcntl.fcntl(1, fcntl.F_GETFL)\n"
+                   "print('was', 'non-blocking' if flags & os.O_NONBLOCK else 'blocking', flush=True)\n"
+                   "fcntl.fcntl(1, fcntl.F_SETFL, flags | os.O_NONBLOCK)\n"
+                   "if sys.argv[1:] == ['stop']:\n"
+                   "    os.kill(os.getpid(), signal.SIGSTOP)\n")
+    os.chmod(program, 0o755)
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    for line in (b"./leave", b"./leave stop", b"./leave"):
+        shell.send(line + b"\r")
+        shown = shell.read_until(FINISHED)
+        expect(f"what {line!r} finds", b"was blocking" in shown, True)
+        # Its end is missing if the terminal had no room for a moment.
+        shell.read_until(PROMPT)
+    shell.hang_up()
+    shell.has_ended()
+    os.remove(program)
+
+
 def check_idle_prompt(endo: str, home: str) -> None:
     """A prompt that nobody uses writes nothing, and with a clock that is on the screen one frame a second."""
     seconds = 3
@@ -758,6 +783,7 @@ def main() -> int:
             check_init(endo, home)
             check_directory_config(endo, home)
             check_whole_output(endo, home)
+            check_blocking_again(endo, home)
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)

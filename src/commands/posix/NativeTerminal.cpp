@@ -3,6 +3,7 @@
 
 #include <sys/ioctl.h>
 
+#include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -24,17 +25,36 @@ namespace
         termios _settings;
     };
 
+    /// Lets reading and writing wait again, if @p handle is a terminal. A program shares this setting with
+    /// endo, and can end or stop without undoing it. Endo would then lose what the terminal has no room for.
+    void letWait(core::platform::NativeHandle handle) noexcept
+    {
+        if (!core::platform::isTerminal(handle))
+            return;
+        if (auto const flags = fcntl(handle, F_GETFL); flags != -1 && (flags & O_NONBLOCK) != 0)
+            fcntl(handle, F_SETFL, flags & ~O_NONBLOCK);
+    }
+
     class PosixJobTerminal final: public JobTerminal
     {
       public:
-        explicit PosixJobTerminal(core::platform::NativeHandle terminal) noexcept: _terminal { terminal } {}
+        explicit PosixJobTerminal(StandardHandles const& handles) noexcept:
+            _handles { handles }, _terminal { handles.input }
+        {
+        }
 
         [[nodiscard]] core::platform::NativeHandle handle() const override { return _terminal; }
 
         // If one of these fails, the terminal or the job is gone, and there is nothing to do about it.
         void giveTo(core::platform::ProcessId group) override { tcsetpgrp(_terminal, group); }
 
-        void takeBack() override { tcsetpgrp(_terminal, getpgrp()); }
+        void takeBack() override
+        {
+            tcsetpgrp(_terminal, getpgrp());
+            // Each can have been opened on its own.
+            for (auto const each: { _handles.input, _handles.output, _handles.errors })
+                letWait(each);
+        }
 
         [[nodiscard]] std::unique_ptr<TerminalMode> mode() const override
         {
@@ -58,17 +78,18 @@ namespace
         }
 
       private:
-        core::platform::NativeHandle _terminal;
+        StandardHandles _handles;
+        core::platform::NativeHandle _terminal; ///< The input.
     };
 } // namespace
 
-std::unique_ptr<JobTerminal> nativeJobTerminal(core::platform::NativeHandle terminal)
+std::unique_ptr<JobTerminal> nativeJobTerminal(StandardHandles const& handles)
 {
     // Fails also for a terminal that does not control this process, which could not be given away.
-    if (tcgetpgrp(terminal) == -1)
+    if (tcgetpgrp(handles.input) == -1)
         return nullptr;
     std::signal(SIGTTOU, SIG_IGN);
-    return std::make_unique<PosixJobTerminal>(terminal);
+    return std::make_unique<PosixJobTerminal>(handles);
 }
 
 TerminalProperties nativeTerminalProperties(core::platform::NativeHandle input,
