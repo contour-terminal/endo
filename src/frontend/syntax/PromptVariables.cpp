@@ -169,7 +169,7 @@ void Parser::divideExpansion(CommandArgument& argument, Token kind, std::string 
     auto text = std::move(argument.parts.front().value);
     auto const range = text->range;
     argument.parts.clear();
-    argument.kind = ArgumentKind::Splat;
+    argument.kind = ArgumentKind::Words;
     if (!isVariable)
     {
         argument.value = makeBuiltinCall("Prompt.words", range, std::move(text));
@@ -284,7 +284,7 @@ void Parser::makeOneWord(CommandArgument& argument, std::string_view command)
     auto const line = _cursor.restOfLine(argument.range);
     auto const name = line.starts_with('$') ? variableName(line.substr(line.starts_with("${") ? 2 : 1))
                                             : std::string_view {};
-    if (_failed || argument.kind != ArgumentKind::Splat || name.empty())
+    if (_failed || argument.kind != ArgumentKind::Words || name.empty())
         return;
     auto message = std::format(
         "'{}' needs one word here, but ${} is empty or not set", shownCode(command), shownCode(name));

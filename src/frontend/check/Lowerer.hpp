@@ -640,6 +640,11 @@ class Lowerer
     [[nodiscard]] Operand operandOf(syntax::CommandArgument const& argument);
     /// Makes the arguments of an operand from its words.
     void assemble(Operand& operand);
+    /// Marks an argument of a built-in command as data if the program computes it.
+    /// @param operand An operand with its parts.
+    /// @param index The number of the part.
+    /// @return The part, with a call of `Command.data` or `Command.dataWords` around its value if it is data.
+    [[nodiscard]] typedtree::CommandArgument forBuiltinCommand(Operand const& operand, std::size_t index);
     /// Moves what has to be computed before the command, so that each thing is computed once and in the
     /// order in which it is written.
     void arrange(CommandPlan& plan, std::vector<ExprId>& before);

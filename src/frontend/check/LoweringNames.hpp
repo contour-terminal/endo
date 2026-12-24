@@ -11,6 +11,8 @@ namespace endo::frontend
 /// Every function of the library that the lowering calls although the program does not name it. A program
 /// cannot replace them, and the library must have them all.
 inline constexpr auto CalledFunctions = std::to_array<std::string_view>({
+    "Command.data",
+    "Command.dataWords",
     "Command.endLine",
     "Command.home",
     "Command.quote",

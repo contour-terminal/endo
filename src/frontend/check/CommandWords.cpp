@@ -398,6 +398,12 @@ namespace
     };
 } // namespace
 
+bool isData(ExpandedWord const& word) noexcept
+{
+    return word.use == ArgumentUse::Text && !word.fragments.empty()
+           && std::holds_alternative<std::size_t>(word.fragments.front());
+}
+
 std::expected<ExpandedWords, WordError> expandWord(syntax::CommandArgument const& word)
 {
     auto expansion = Expansion {};
