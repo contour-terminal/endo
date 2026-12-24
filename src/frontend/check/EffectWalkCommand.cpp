@@ -308,7 +308,7 @@ EffectWalk::Value EffectWalk::readOwnProperty(syntax::NodeId node,
     auto const& known = _topLevel[std::to_underlying(binding)];
     if (!known)
         return readUnknownProperty(node, name, range);
-    auto const get = useKnown(node, *known, name).shape;
+    auto const get = useKnown(node, *known, name, range).shape;
     count(_shapes[get].arrow, CauseKind::Property, name, range);
     return { .shape = _shapes.part(get, 1) };
 }
@@ -324,7 +324,7 @@ void EffectWalk::writeOwnProperty(typedtree::BindingId binding,
         writeForeignProperty(name, _shapes.notKnown(), value.first, property.range);
         return;
     }
-    auto const set = useKnown(property.id, *known, name).shape;
+    auto const set = useKnown(property.id, *known, name, property.range).shape;
     count(_shapes[set].arrow, CauseKind::Property, name, property.range);
     _shapes.flow(value.first, _shapes.part(set, 0), value.second);
 }
@@ -350,7 +350,7 @@ EffectWalk::Value EffectWalk::readImportedProperty(syntax::NodeId node,
     if (known == nullptr || value == nullptr || !value->effects)
         return readUnknownProperty(node, import.name, range);
     countEffects(value->effects->get.own, CauseKind::Property, import.name, range);
-    return useKnown(node, *known, import.name);
+    return useKnown(node, *known, import.name, range);
 }
 
 EffectWalk::Value EffectWalk::readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range)

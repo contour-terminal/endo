@@ -122,6 +122,12 @@ std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name)
     return row == nullptr ? std::nullopt : std::optional { row->effects };
 }
 
+bool makesText(std::string_view name)
+{
+    constexpr auto Functions = std::to_array<std::string_view>({ "print", "println", "toText" });
+    return std::ranges::contains(Functions, name);
+}
+
 InferredScheme const* BuiltinSchemes::value(std::string_view name)
 {
     if (auto const known = _values.find(name); known != _values.end())

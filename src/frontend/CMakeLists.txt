@@ -53,6 +53,7 @@ add_library(endo-frontend-objects OBJECT
     check/EffectWalkCall.cpp
     check/EffectWalkCommand.cpp
     check/EffectWalkState.cpp
+    check/EffectWalkText.cpp
     check/Endings.hpp
     check/Exhaustiveness.hpp
     check/Exhaustiveness.cpp

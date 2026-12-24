@@ -76,6 +76,10 @@ struct EffectMismatch
         /// No function is given: the type at this place is too large, so that nothing is known about the
         /// functions in it. Only the first place is reported.
         TooLarge,
+        /// A value that holds a ref, although `taker` makes a text of values of any type. The place is that
+        /// of the argument, and `what` its name if it is a ref itself. If `taker` is only given on as a
+        /// function, the place is its own.
+        Text,
     };
 
     Kind kind {};                 ///< Where it is given.

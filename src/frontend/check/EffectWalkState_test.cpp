@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <format>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <frontend/check/BuiltinSchemes.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/TestEffects.hpp>
 
 using namespace endo::frontend;
@@ -158,37 +163,150 @@ TEST_CASE("EffectWalkState: a text of a ref reads it", "[frontend][effects]")
         { "type C = { n: ref<i64> }\nlet f (c: C) = toText c\n", "f", "state" },
         { "type C =\n    | Empty\n    | Full of ref<i64>\nlet f (c: C) = $\"{c}\"\n", "f", "state" },
         { "let f (rs: list<ref<i64>>) = rs |> map toText\n", "f", "state" },
-        { "let show x = toText x\nlet f (r: ref<i64>) = show r\n", "f", "state" },
-        { "let f (r: ref<i64>) =\n    let show x = $\"{x}\"\n    show r\n", "f", "state" },
-        // What it gives reads the ref as well.
-        { "let later x = fun () -> toText x\nlet f (r: ref<i64>) = later r\n", "f", "state; state" },
-        { "let later x = [fun () -> toText x]\nlet f (r: ref<i64>) = later r\n", "f", "state; state" },
-        { "let f (r: ref<i64>) =\n    let later x = fun () -> toText x\n    later r\n", "f", "state; state" },
+        { "let f (r: ref<i64>) = (toText >> trim) r\n", "f", "state" },
+        // The type is known where the text is made, whatever way the function takes.
+        { "let apply g x = g x\nlet f (r: ref<i64>) = apply toText r\n", "f", "state" },
+        { "let f (r: ref<i64>) =\n    let show (x: ref<i64>) = $\"{x}\"\n    show r\n", "f", "state" },
         { "let f () =\n    let n = ref 0\n    let show () = $\"{n}\"\n    show\n", "f", "state; state" },
-        // Without the last argument, nothing is read.
-        { "let show (a: str) x = toText x\nlet f = show \"a\"\nlet g (r: ref<i64>) = f r\n", "g", "state" },
         // Only its value, or no ref at all.
         { "let f (n: i64) = $\"{n}\"\n", "f", "none" },
         { "let f x = toText x\n", "f", "none" },
         { "let show x = toText x\nlet f (n: i64) = show n\n", "f", "none" },
         { "let f (n: i64) =\n    let r = ref n\n    $\"{r.value}\"\n", "f", "none" },
+        // A function that makes no text of it does not look into it.
+        { "let same x = x\nlet f (r: ref<i64>) = same r\n", "f", "none" },
+        { "let f (rs: list<ref<i64>>) = length rs\n", "f", "none" },
         // The text of these does not look into them.
         { "let f (g: unit -> ref<i64>) = $\"{g}\"\n", "f", "none; + 0" },
         { "let f (l: lazy<ref<i64>>) = $\"{l}\"\n", "f", "none" },
+        { "let show x = $\"{lazy x}\"\nlet f (r: ref<i64>) = show r\n", "f", "none" },
     });
     CHECK(mismatchesOf(analysed("let total = ref 0\nlet l = lazy $\"{total}\"\n"))
           == "2:17 Lazy given state allowed none\n");
-    // A call back gets a function that reads it.
-    CHECK(arrowsOf(analysed("let give x (k: (unit -> str) -> unit) = k (fun () -> toText x)\n"
-                            "let f (r: ref<i64>) = give r\n"),
-                   "f")
-              .contains("state"));
     // Of a type that is too deep to look at all of it, the answer is yes.
     CHECK(
         arrowsOf(
             analysed("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\nlet f (t: T<i64>) = toText t\n"),
             "f")
         == "state");
+}
+
+TEST_CASE("EffectWalkText: what a function makes a text of cannot hold a ref", "[frontend][effects]")
+{
+    /// A source whose last line does something with a ref `r`, and its mismatches.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view mismatches = {};
+    };
+
+    auto const rows = std::vector<Row> {
+        { "let show x = toText x\nlet f (r: ref<i64>) = show r\n", "2:28 Text taker show what r\n" },
+        { "let show x = $\"<{x}>\"\nlet f (r: ref<i64>) = r |> show\n", "2:23 Text taker show what r\n" },
+        { "let show x = println [x]\nlet f (r: ref<i64>) = show (Some r)\n", "2:28 Text taker show\n" },
+        { "type C = { n: ref<i64> }\nlet show x = toText x\nlet f (c: C) = show c\n",
+          "3:21 Text taker show\n" },
+        // Through another function, in whatever order they stand.
+        { "let show x = toText x\nlet label x = show x\nlet f (r: ref<i64>) = label r\n",
+          "3:29 Text taker label what r\n" },
+        { "let rec a n x = if n == 0 then \"\" else b (n - 1) x\nand b n x = if n == 0 then toText x else a "
+          "n x\n"
+          "let f (r: ref<i64>) = a 1 r\n",
+          "3:27 Text taker a what r\n" },
+        { "let rec a = fun (n: i64) x -> (if n == 0 then \"\" else b (n - 1) x)\n"
+          "and b = fun (n: i64) x -> (if n == 0 then toText x else a n x)\nlet f (r: ref<i64>) = a 1 r\n",
+          "3:27 Text taker a what r\n" },
+        // What it gives reads it later.
+        { "let later x = lazy (toText x)\nlet f (r: ref<i64>) = later r\n",
+          "2:29 Text taker later what r\n" },
+        { "let later x = seq { yield (toText x) }\nlet f (r: ref<i64>) = later r\n",
+          "2:29 Text taker later what r\n" },
+        { "type G = { get: unit -> str }\nlet later x = { get = fun () -> toText x }\n"
+          "let f (r: ref<i64>) = later r\n",
+          "3:29 Text taker later what r\n" },
+        // Given as a function, there is no argument to point at.
+        { "let show x = toText x\nlet f (r: ref<i64>) = map show [r]\n", "2:27 Text taker show\n" },
+        { "let show x = toText x\nlet apply g x = g x\nlet f (r: ref<i64>) = apply show r\n",
+          "3:29 Text taker show\n" },
+        { "let show x = toText x\nlet f (r: ref<i64>) = (show >> trim) r\n", "2:24 Text taker show\n" },
+        { "let show x = toText x\nlet twice = show >> trim\nlet f (n: i64) = twice n\n" },
+        { "let show (a: str) x = a + toText x\nlet part x = show \"a\" x\nlet f (r: ref<i64>) = part r\n",
+          "3:28 Text taker part what r\n" },
+        { "let show (a: str) x = a + toText x\nlet f (r: ref<i64>) =\n    let part = show \"a\"\n    part "
+          "r\n",
+          "3:16 Text taker show\n" },
+        // A record with a type parameter.
+        { "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b\nlet f (r: ref<i64>) = show { "
+          "value = r }\n",
+          "3:28 Text taker show\n" },
+        { "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b.value\nlet f (b: Box<ref<i64>>) = "
+          "show b\n",
+          "3:33 Text taker show\n" },
+        // A local function.
+        { "let f (r: ref<i64>) =\n    let show x = toText x\n    show r\n", "3:10 Text taker show what r\n" },
+        { "let f y =\n    let show x = toText x\n    show y\nlet g (r: ref<i64>) = f r\n",
+          "4:25 Text taker f what r\n" },
+        { "let f y =\n    let rec a n x = if n == 0 then \"\" else b (n - 1) x\n"
+          "    and b n x = if n == 0 then toText x else a n x\n    a 1 y\nlet g (r: ref<i64>) = f r\n",
+          "5:25 Text taker f what r\n" },
+        // Only the variable of which a text is made.
+        { "let show x y = toText x\nlet f (r: ref<i64>) = show 1 r\n" },
+        { "let show x y = toText x\nlet f (r: ref<i64>) = show r 1\n", "2:28 Text taker show what r\n" },
+        { "let show x = toText x\nlet f (r: ref<i64>) = show r.value\n" },
+        { "let later x = lazy (toText x)\nlet f (n: i64) = later n\n" },
+    };
+    for (auto const& [source, mismatches]: rows)
+    {
+        INFO(source);
+        auto const file = analysed(source);
+        CHECK(mismatchesOf(file) == mismatches);
+        CHECK(file.effects.notKnown.empty());
+    }
+}
+
+TEST_CASE("EffectWalkText: a module says of what its functions make a text", "[frontend][effects]")
+{
+    auto const source =
+        std::string { "let show (n: 'a) (x: 'b): str = toText x\nlet same (x: 'a): 'a = x\n" };
+    auto exports = exportsOf({ { .name = "Tools", .source = source } });
+    auto const tools = analysed(source, {}, FileKind::Module);
+    CHECK(tools.effects.definitions.at(nodeOf(tools, "show")).shown == std::vector<uint32_t> { 1 });
+    CHECK(tools.effects.definitions.at(nodeOf(tools, "same")).shown.empty());
+    auto const mismatchesWith = [&](std::string_view code) {
+        return mismatchesOf(analysed(std::format("import Tools\nlet f (r: ref<i64>) = {}\n", code), exports));
+    };
+    // As long as nothing is known about it, it may make a text of everything.
+    CHECK(mismatchesWith("Tools.same r") == "2:34 Text taker same what r\n");
+
+    auto interface = *exports.at("Tools");
+    for (auto const* const name: { "show", "same" })
+        interface.values.at(name).effects =
+            ValueEffects { .type = tools.effects.definitions.at(nodeOf(tools, name)), .get = {}, .set = {} };
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    CHECK(mismatchesWith("Tools.same r").empty());
+    CHECK(mismatchesWith("Tools.show r 1").empty());
+    CHECK(mismatchesWith("Tools.show 1 r") == "2:36 Text taker show what r\n");
+}
+
+TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[frontend][effects]")
+{
+    // Those that take a value of any type. A new one belongs here, and into the table if it makes a text of
+    // it.
+    auto names = std::string {};
+    for (auto const& function: Catalogue::builtIn().functions())
+        if (function.isNative && std::ranges::any_of(function.type.variables, [](auto const& limits) {
+                return limits.empty();
+            }))
+            names += std::format("{}{} ", function.name, makesText(function.name) ? "!" : "");
+    CHECK(names == "Prompt.get Prompt.set exit print! println! time toText! ");
+
+    // Those that are written in Endo make none.
+    for (auto const& [name, file]: builtInLibrary().files)
+    {
+        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        for (auto const& [node, scheme]: effects.definitions)
+            CHECK(scheme.shown.empty());
+    }
 }
 
 TEST_CASE("EffectWalkState: nothing else looks into a ref", "[frontend][effects]")

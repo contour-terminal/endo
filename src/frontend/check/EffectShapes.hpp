@@ -184,19 +184,10 @@ class EffectShapes
     /// @param variables What each type variable stands for.
     /// @param taker The name of the definition.
     /// @param definition The definition, if it is in this file.
-    /// @param ofUse Effects that only this use has. They are in every function that the definition gives.
-    /// @param arity The number of its parameters: with fewer arguments, a use has no effect.
     [[nodiscard]] ShapeId instance(EffectType const& type,
                                    std::span<ShapeId const> variables,
                                    std::string_view taker,
-                                   std::optional<syntax::NodeId> definition,
-                                   typedtree::EffectSet ofUse,
-                                   uint32_t arity);
-
-    /// Adds effects to every function that a definition gives. If one may not have them, this is a mismatch.
-    /// @param shape Its shape, which all its uses share.
-    /// @param place Where it is used.
-    void addToGiven(ShapeId shape, typedtree::EffectSet effects, EffectPlace place);
+                                   std::optional<syntax::NodeId> definition);
 
     /// What a function type means whose effects are not written.
     enum class Unwritten : uint8_t
