@@ -339,7 +339,7 @@ TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properti
     auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
     if (!std::ranges::contains(SessionFunctions, name))
     {
-        CHECK(reportedIn(inFunction, kind) == "");
+        CHECK(reportedIn(inFunction, kind).empty());
         CHECK(inCompleter.empty());
         return;
     }

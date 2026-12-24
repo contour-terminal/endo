@@ -38,7 +38,7 @@ TEST_CASE("prompt.unset")
     CHECK(prompt("unset MYVAR").exitCode == 0);
     CHECK_FALSE(prompt.env.get("MYVAR").has_value());
     CHECK(prompt("unset NOT_DEFINED").exitCode == 0);
-    CHECK(prompt.take() == "");
+    CHECK(prompt.take().empty());
 
     // shell.builtin.unset_refused_name_is_reported
     CHECK(prompt(R"(unset "A=B")").exitCode == 1);
