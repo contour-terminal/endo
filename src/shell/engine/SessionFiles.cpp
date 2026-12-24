@@ -38,14 +38,13 @@ namespace
     ///         different. All names and paths that dirconfig shows come from here.
     [[nodiscard]] std::string shown(std::string_view text)
     {
-        auto const printable = frontend::printable(text);
+        auto const printable = frontend::printable(text, frontend::Tabs::Replace);
         auto rest = std::string_view { printable };
         auto result = std::string {};
         while (!rest.empty())
         {
             auto const [character, length] = frontend::firstCharacterOf(rest);
-            auto const isHidden = character == U'\t' || character == U'\u2028' || character == U'\u2029'
-                                  || frontend::lookOf(character) == frontend::CharacterLook::Invisible;
+            auto const isHidden = frontend::lookOf(character) == frontend::CharacterLook::Invisible;
             result += isHidden ? "\uFFFD" : rest.substr(0, length);
             rest.remove_prefix(length);
         }
@@ -596,6 +595,23 @@ std::expected<std::unique_ptr<ResolvedConfig>, CommandError> SessionFiles::resol
     });
 }
 
+std::optional<std::string> SessionFiles::moduleNotOnDisk(ResolvedConfig const& texts) const
+{
+    auto const files = texts.files();
+    for (auto const& module: files | std::views::drop(1))
+    {
+        // Read only to compare it: what is shown and what runs is the text that the shell has.
+        if (auto const now = _parts.files.readFile(module.path); now && *now == module.text)
+            continue;
+        auto const imports = files | std::views::transform(&frontend::NeededFile::imports) | std::views::join;
+        auto const import = std::ranges::find(imports, module.path, &frontend::NeededImport::path);
+        auto const name =
+            import != imports.end() ? import->name : commands::fromSystemPath(module.path.stem());
+        return std::format("the module {} ({})", inQuotes(std::string_view { name }), inQuotes(module.path));
+    }
+    return std::nullopt;
+}
+
 std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path const& config,
                                                        ResolvedConfig const& texts,
                                                        TrustDecision decision)
@@ -613,6 +629,11 @@ std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path con
 SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Consent consent)
 {
     return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
+        // Nobody can agree to a text that cannot be read any more.
+        if (auto const module = moduleNotOnDisk(*texts))
+            return mistake(std::format(
+                "endo: {} has changed since this shell read it; start a new shell, then allow it there",
+                *module));
         auto const names = texts->definedNames();
         if (!names)
             return mistake(std::format("endo: {} cannot be trusted, as it does not run:{}",
@@ -705,6 +726,9 @@ SessionFiles::Answer SessionFiles::status() const
                             layer ? "is active" : "is not active");
         if (!state)
             text += std::format("  {}\n", state.error());
+        else if (judged->config)
+            if (auto const module = moduleNotOnDisk(*judged->config))
+                text += std::format("  {} has changed on the disk; this shell keeps what it read\n", *module);
     }
     return text;
 }
