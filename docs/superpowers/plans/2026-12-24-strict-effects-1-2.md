@@ -1215,6 +1215,15 @@ programs. Create `tests-strict/effects/*.endo`, `tests-strict/errors/effect_*.en
 `src/frontend/check/EffectCorpus_test.cpp`, `src/frontend/testdata/effect-exceptions.txt`,
 `src/frontend/check/TestFixes.hpp`. Nobody else touches these files while this task runs.
 
+- [ ] **Step 0: What all parts of a program share has `state`** (decided by the owner on 24 December, rule E8 of the
+  [design of ownership and threads](../specs/2026-12-24-ownership-and-threads-design.md)). `cd`, `export`, `set` and
+  `unset` in `BuiltinCommands`, `Env.set` in `Natives.endoi`, and `let export` (`exportVariable()`) have `state` beside
+  `env`, since all parts of a program share the working directory and the environment. An assignment to a
+  `let export mut` has both as well; today `assign()` counts only the use of the variable and loses `env`. Test first,
+  one row each, and `uses process` does not cover it (R153). The tables of Task 1, `native-effects.txt`,
+  `BuiltinCommands_test.cpp` and the row for `let export` in `EffectRules_test.cpp` change with it. By a text search
+  17 programs of `tests-strict` need the word (13 in `export/`), and five samples: `builtins.md` (2),
+  `command-execution.md`, `variables-and-bindings.md`, `configuration.md`.
 - [ ] **Step 1: Run the tool,** not hands, and in this order, each step without an error before the next, so that
   nothing rests on a promise that still changes:
   1. **The library.** `endo-write-limits` compares `Prelude.endo` and `Seq.endo` with their heads in each build; they
@@ -1230,7 +1239,8 @@ programs. Create `tests-strict/effects/*.endo`, `tests-strict/errors/effect_*.en
   `errors/` keeps its one mistake: `--fix` does nothing in a file with another error, so add its line by hand if the
   test needs it.
 - [ ] **Step 3: By hand,** what no tool decides:
-  - **The four programs whose ending is not shown** (R169). `uses diverge` as the line of
+  - **The five programs whose ending is not shown** (R169). `uses process, diverge` at
+    `control-flow/stmt_while_basic_4.endo` (R170). `uses diverge` as the line of
     `control-flow/stmt_while_basic_3.endo` (`while false`) and `control-flow/stmt_while_basic_5.endo` (`while true`
     with `break`); at `steps` in `docs/while_loop.endo` (Collatz) and at `count` in
     `functions/function_recursive_with_capture.endo` (its step is a name). Then `--fix` once more: it adds `diverge`
