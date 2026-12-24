@@ -6,6 +6,7 @@
 # expect: x|
 # expect: --oneline
 # expect: from a value
+# expect: a+
 # mode: check
 # only-on: posix
 
@@ -26,3 +27,8 @@ let option = "--oneline"
 
 let code = "echo 'from a value'"
 & sh -c (code)
+
+// For this option, the grep of the system runs. It gets a value that it cannot take for an option.
+let text = "a+"
+ignore (File.writeAll "texts" "aa\na+\n")
+& grep --line-buffered (text) texts

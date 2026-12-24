@@ -5,6 +5,7 @@
 # expect: true
 # expect: cd: 1
 # expect: ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])
+# expect: the exit code of any missing file: true
 # expect: exit 2, not passed on
 # mode: check
 
@@ -32,6 +33,14 @@ let flag = "-l"
 match (& ls (flag) 2> errors) with
 | Ok _ -> println "listed"
 | Error _ -> println (last (errors ()) ?| "")
+
+let codeOf (result: result<str, Error>): i64 =
+    match result with
+    | Ok _ -> 0
+    | Error e -> e.code
+
+let missing = codeOf (& ls no-such-file 2> errors)
+println $"the exit code of any missing file: {codeOf (& ls (flag) 2> errors) == missing && missing <> 0}"
 
 // With -P, grep is the program of the system, which could not tell the value from an option.
 let pattern = "-r"

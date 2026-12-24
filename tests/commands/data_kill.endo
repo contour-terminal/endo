@@ -3,7 +3,9 @@
 # description: A computed argument of kill is a process, never a signal; behind -s it is the signal
 # expect: exit 1
 # expect: kill: '-9' is no process
+# expect: no signal
 # expect: sent
+# expect: TERM
 # mode: check
 # only-on: posix
 
@@ -14,13 +16,22 @@ let show (result: result<str, Error>) =
     | Ok _ -> println "sent"
     | Error e -> println $"exit {e.code}"
 
-// No system has a process with this number.
-let nobody = 999999999
-let signal = "-9"
-show (& kill (signal) (nobody) 2> errors)
-println (head (lines (File.readAll "errors" ?| "")) ?| "")
+// A process of this test. It says if it gets TERM, and ends by itself after some seconds.
+let started =
+    (& sh -c '
+    (trap "echo TERM > got; exit" TERM; echo > ready
+     i=0; while [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done) > /dev/null 2>&1 &
+    pid=$!; while [ ! -e ready ]; do sleep 0.1; done; echo $pid') ?| ""
 
-// A process of this test.
-let pid = (& sh -c 'sleep 20 > /dev/null 2>&1 & echo $!') ?| ""
+let pid = trim started
+
+let signal = "-9"
+show (& kill (signal) (pid) 2> errors)
+println (head (lines (File.readAll "errors" ?| "")) ?| "")
+// Nor is it the default signal that the process gets.
+& sleep 1
+println (if File.exists "got" then "a signal" else "no signal")
+
 let name = "TERM"
-show (& kill -s (name) (trim pid))
+show (& kill -s (name) (pid))
+& sh -c 'i=0; while [ ! -s got ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; cat got'

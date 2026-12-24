@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: '--', '-' and an empty text from a value are names too, and find no way into other commands
+# expect: -- -n
+# expect: dashes
+# expect: cat: : No such file or directory
+# expect: rm: cannot remove '': No such file or directory
+# expect: true
+# expect: a dash
+# expect: a dash
+# expect: true
+# expect: --help
+# expect: axy
+# expect: -n1 -n2 x
+# mode: check
+
+uses console, process, fs.read, fs.write
+
+let error () = println (head (lines (File.readAll "errors" ?| "")) ?| "")
+
+let end = "--"
+& echo (end) -n
+ignore (File.writeAll end "dashes\n")
+& cat (end)
+
+let empty = ""
+ignore (& cat (empty) 2> errors)
+error ()
+ignore (& rm -r (empty) 2> errors)
+error ()
+println (File.exists end)
+
+let dash = "-"
+& echo "a dash" | tee (dash)
+& echo "the input" | sort (dash)
+
+& touch ("-c")
+println (File.exists "-c")
+& basename ("--help")
+& echo "a-d" | tr ("-d") ("xy")
+& echo $"{dash}n"{1,2} x
