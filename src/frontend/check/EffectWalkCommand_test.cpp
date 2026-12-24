@@ -196,12 +196,12 @@ TEST_CASE("EffectWalkCommand: the properties of another module", "[frontend][eff
     auto interface = *exports.at("Tools");
     interface.values.at("home").effects = ValueEffects {
         .type = {},
-        .get = { .own = { Effect::Env }, .ofParameters = {} },
-        .set = { .own = { Effect::FsWrite }, .ofParameters = {} },
+        .get = LatentEffects { .own = { Effect::Env }, .ofParameters = {} },
+        .set = LatentEffects { .own = { Effect::FsWrite }, .ofParameters = {} },
     };
     interface.values.at("act").effects = ValueEffects {
         .type = { .arrows = { { .own = { Effect::Console }, .ofParameters = {} } } },
-        .get = {},
+        .get = LatentEffects {},
         .set = {},
     };
     exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
@@ -209,6 +209,15 @@ TEST_CASE("EffectWalkCommand: the properties of another module", "[frontend][eff
     CHECK(mainWith("Tools.home <- \"b\"\n") == "fs.write");
     CHECK(mainWith("let f = Tools.act\n") == "none");
     CHECK(mainWith("Tools.act ()\n") == "console");
+
+    // Each part can be missing.
+    auto part = *exports.at("Tools");
+    part.values.at("home").effects = ValueEffects { .type = {}, .get = LatentEffects {}, .set = {} };
+    part.values.at("act").effects->get = {};
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(part));
+    CHECK(mainWith("ignore Tools.home\n") == "none");
+    CHECK(mainWith("Tools.home <- \"b\"\n") == "process, state");
+    CHECK(mainWith("let f = Tools.act\n") == "process, state");
 }
 
 TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][effects]")

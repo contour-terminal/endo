@@ -49,20 +49,37 @@ namespace
                    word, [](char each) { return (each >= 'a' && each <= 'z') || each == '-'; });
     }
 
+    /// @return Whether a comment starts inside of a range.
+    [[nodiscard]] bool hasCommentIn(SourceRange const& range, std::span<syntax::Comment const> comments)
+    {
+        return std::ranges::any_of(comments, [&](syntax::Comment const& comment) {
+            return startOf(range) <= startOf(comment.range) && startOf(comment.range) < endOf(range);
+        });
+    }
+
     /// @return The line in front of which the `uses` of a file belongs.
     [[nodiscard]] uint32_t lineForUses(syntax::File const& file)
     {
-        auto line = file.statements.front()->range.line;
+        auto const statement = file.statements.front()->range.line;
+        // The comments that touch the statement, the last one first.
+        auto line = statement;
+        auto block = std::vector<syntax::Comment const*> {};
         for (auto const& comment: file.comments | std::views::reverse)
         {
             if (comment.range.endLine >= line)
                 continue;
             auto const isInterpreter = comment.range.line == 1 && comment.text.starts_with("#!");
-            if (comment.range.endLine + 1 != line || isInterpreter || isDirective(comment))
+            if (comment.range.endLine + 1 != line || isInterpreter)
                 break;
+            block.push_back(&comment);
             line = comment.range.line;
         }
-        return line;
+        if (block.empty() || isDirective(*block.front()))
+            return statement;
+        // Only directives at the top are ones; behind other text, `# todo: more` is a part of it.
+        auto const text = std::ranges::find_if_not(block | std::views::reverse,
+                                                   [](auto const* comment) { return isDirective(*comment); });
+        return (*text)->range.line;
     }
 
     [[nodiscard]] std::optional<std::string> textOf(syntax::TypeExpr const& type);
@@ -141,15 +158,23 @@ TextEdit insertedBehind(SourceRange const& range, std::string text)
     return { .range = between(endOf(range), endOf(range)), .text = std::move(text) };
 }
 
-CorrectedUses correctedList(syntax::EffectList const& written, EffectSet needed, IdleEffects idle)
+bool canWiden(std::optional<syntax::EffectList> const& uses, std::span<syntax::Comment const> comments)
+{
+    return !uses || (!uses->effects.empty() && !hasCommentIn(uses->range, comments));
+}
+
+CorrectedUses correctedList(syntax::EffectList const& written,
+                            EffectSet needed,
+                            IdleEffects idle,
+                            std::span<syntax::Comment const> comments)
 {
     auto const useful = typedtree::withImplied(needed);
+    auto kept = EffectSet {};
     auto const isKept = [&](syntax::Effect const& each) {
         auto const effect = typedtree::effectNamed(each.name);
-        return effect && (idle == IdleEffects::Kept || useful.contains(*effect));
+        return effect && !kept.contains(*effect) && (idle == IdleEffects::Kept || useful.contains(*effect));
     };
     auto names = std::string {};
-    auto kept = EffectSet {};
     auto fix = std::vector<TextEdit> {};
     auto const* previous = static_cast<syntax::Effect const*>(nullptr);
     for (auto const& each: written.effects)
@@ -168,10 +193,11 @@ CorrectedUses correctedList(syntax::EffectList const& written, EffectSet needed,
         previous = &each;
     }
     auto const added = typedtree::shortest(needed - typedtree::withImplied(kept));
+    auto const isForPerson = !canWiden(written, comments);
     if (kept.empty())
     {
         auto text = usesOf(added);
-        auto const isRight = written.effects.empty() && added.empty();
+        auto const isRight = isForPerson || (written.effects.empty() && added.empty());
         fix = isRight ? std::vector<TextEdit> {}
                       : std::vector { TextEdit { .range = written.range, .text = text } };
         return { .text = std::move(text), .fix = std::move(fix) };
@@ -182,6 +208,8 @@ CorrectedUses correctedList(syntax::EffectList const& written, EffectSet needed,
         names += text;
         fix.push_back(insertedBehind(written.effects.back().range, text));
     }
+    if (isForPerson)
+        fix.clear();
     return { .text = std::format("uses {}", names), .fix = std::move(fix) };
 }
 
@@ -192,7 +220,7 @@ CorrectedUses correctedFunction(EffectDefinition const& function,
 {
     auto const& binding = *function.binding;
     if (binding.clauses.uses)
-        return correctedList(*binding.clauses.uses, needed, idle);
+        return correctedList(*binding.clauses.uses, needed, idle, comments);
 
     auto text = usesOf(needed);
     if (needed.empty())
@@ -201,11 +229,8 @@ CorrectedUses correctedFunction(EffectDefinition const& function,
     auto const line = std::format("\n{}{}", std::string(indent + UsesIndent, ' '), text);
     auto const gap = between(endOf(binding.head), startOf(binding.equals));
     auto const isOneLine = binding.body->range.endLine == binding.equals.line;
-    auto const hasComment = std::ranges::any_of(comments, [&](syntax::Comment const& comment) {
-        return startOf(gap) <= startOf(comment.range) && startOf(comment.range) < endOf(gap);
-    });
-    auto const movesEquals =
-        !isOneLine && gap.line == gap.endLine && binding.clauses.conditions.empty() && !hasComment;
+    auto const movesEquals = !isOneLine && gap.line == gap.endLine && binding.clauses.conditions.empty()
+                             && !hasCommentIn(gap, comments);
     auto edit =
         movesEquals
             ? TextEdit { .range = gap,
@@ -214,28 +239,16 @@ CorrectedUses correctedFunction(EffectDefinition const& function,
     return { .text = std::move(text), .fix = { std::move(edit) } };
 }
 
-CorrectedUses correctedFile(syntax::File const& file, EffectSet needed)
+CorrectedUses correctedFile(syntax::File const& file, EffectSet needed, IdleEffects idle)
 {
     if (file.uses)
-        return correctedList(*file.uses, needed, IdleEffects::Removed);
+        return correctedList(*file.uses, needed, idle, file.comments);
     auto text = usesOf(needed);
     if (needed.empty() || file.statements.empty())
         return { .text = std::move(text), .fix = {} };
     auto const start = SourcePosition { .line = lineForUses(file), .column = 1 };
     auto edit = TextEdit { .range = between(start, start), .text = text + "\n\n" };
     return { .text = std::move(text), .fix = { std::move(edit) } };
-}
-
-std::vector<TextEdit> correctedType(WrittenFunctionType const& type,
-                                    SourceRange const& range,
-                                    EffectSet needed)
-{
-    if (type.type->uses)
-        return correctedList(*type.type->uses, needed, IdleEffects::Kept).fix;
-    auto const text = " " + usesOf(needed);
-    if (!type.isResult || type.type->parentheses == syntax::Parentheses::Around)
-        return { insertedBehind(range, text) };
-    return { insertedBefore(range, "("), insertedBehind(range, text + ")") };
 }
 
 } // namespace endo::frontend

@@ -77,6 +77,7 @@ std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
                      inferEffects(file, endings, library.catalogue, {}),
                      endings,
                      EffectPlace::Library,
+                     ImportedModules::Right,
                      reports);
         auto diagnostics = Diagnostics { name };
         std::move(reports).moveTo(diagnostics);

@@ -233,6 +233,8 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
         return nullptr;
     auto const& type = *value->type;
     auto const count = static_cast<uint32_t>(type.variables.size());
+    // Of what is not known, all variables count.
+    auto shown = value->effects ? value->effects->type.shown : std::nullopt;
     entry->second = KnownName {
         .type = { .types = &type.types,
                   .type = type.type,
@@ -242,8 +244,8 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
         .kind = value->arity > 0 ? DefinitionKind::Function : DefinitionKind::Value,
         .fixedArguments = value->fixedArguments,
         .definition = {},
-        .shown = value->effects ? value->effects->type.shown
-                                : std::views::iota(uint32_t { 0 }, count) | std::ranges::to<std::vector>(),
+        .shown = shown ? *std::move(shown)
+                       : std::views::iota(uint32_t { 0 }, count) | std::ranges::to<std::vector>(),
     };
     return &*entry->second;
 }

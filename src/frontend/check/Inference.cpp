@@ -157,8 +157,10 @@ namespace
                 auto const& type = isGet ? function.type : function.parameters.front().type;
                 if (type)
                     effects.type = effectsOfType(*type);
-                if (function.clauses.uses)
-                    (isGet ? effects.get : effects.set).own = effectsIn(*function.clauses.uses);
+                (isGet ? effects.get : effects.set) =
+                    LatentEffects { .own = function.clauses.uses ? effectsIn(*function.clauses.uses)
+                                                                 : typedtree::EffectSet {},
+                                    .ofParameters = {} };
             }
             _interface.values.at(prefix + property.name.name).effects = std::move(effects);
         }

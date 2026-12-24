@@ -271,7 +271,7 @@ TEST_CASE("EffectWalkText: a module says of what its functions make a text", "[f
     auto exports = exportsOf({ { .name = "Tools", .source = source } });
     auto const tools = analysed(source, {}, FileKind::Module);
     CHECK(tools.effects.definitions.at(nodeOf(tools, "show")).shown == std::vector<uint32_t> { 1 });
-    CHECK(tools.effects.definitions.at(nodeOf(tools, "same")).shown.empty());
+    CHECK(tools.effects.definitions.at(nodeOf(tools, "same")).shown == std::vector<uint32_t> {});
     auto const mismatchesWith = [&](std::string_view code) {
         return mismatchesOf(analysed(std::format("import Tools\nlet f (r: ref<i64>) = {}\n", code), exports));
     };
@@ -305,7 +305,7 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
     {
         auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
         for (auto const& [node, scheme]: effects.definitions)
-            CHECK(scheme.shown.empty());
+            CHECK(scheme.shown == std::vector<uint32_t> {});
     }
 }
 

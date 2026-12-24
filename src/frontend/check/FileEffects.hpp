@@ -34,6 +34,9 @@ struct EndingOf
     SourceRange range; ///< The call that decides, or the `while`.
     /// With NotShown: what a `decreases` could name, as in `b` for `gcd b (a % b)`; else empty.
     std::string measure;
+    /// If several functions call each other, the first of them in the file, at its NamePattern. Those with
+    /// the same one end together or not at all.
+    std::optional<syntax::NodeId> circle {};
 };
 
 /// What repeats in a file.
@@ -83,10 +86,12 @@ struct BodyEffects
     /// it does with the parameters of the function around it counts there.
     LatentEffects effects;
     /// The same, but with what the definitions of this file really do. Of an exported one, what it declares
-    /// counts too. This is what a fix writes, so that one pass is enough. The `diverge` of an EndingOf with a
-    /// `measure` is not in it.
+    /// counts too. A fix writes these, so that few passes are enough, but `diverge` only where a called
+    /// function declares it. The `diverge` of an EndingOf with a `measure` is not in it.
     typedtree::EffectSet complete;
-    std::vector<EffectCause> causes; ///< The first in the source for each effect, in the order of the places.
+    /// The first in the source for each effect, in the order of the places. The end of a block counts only if
+    /// nothing else has the effect. For `diverge`, a loop or recursion of the body itself comes first.
+    std::vector<EffectCause> causes;
 };
 
 /// A function that is given where its effects are not allowed.

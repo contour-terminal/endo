@@ -17,16 +17,14 @@ namespace
     using typedtree::Effect;
     using typedtree::EffectSet;
 
-    /// How many notes a message has at most.
-    constexpr auto MostNotes = std::size_t { 4 };
-
     /// What does something, behind an `it`.
     struct CausePhrase
     {
         CauseKind kind {};
-        std::string_view before;  ///< Stands in front of the name.
-        std::string_view behind;  ///< Stands behind it.
-        std::string_view unnamed; ///< The whole, if there is no name.
+        std::string_view before;            ///< Stands in front of the name.
+        std::string_view behind;            ///< Stands behind it.
+        std::string_view unnamed;           ///< The whole, if there is no name.
+        std::string_view ending { "this" }; ///< What may never finish, if there is no name.
     };
 
     constexpr auto CausePhrases = std::to_array<CausePhrase>({
@@ -51,7 +49,11 @@ namespace
           .behind = "'",
           .unnamed = "uses a variable" },
         { .kind = CauseKind::Loop, .before = {}, .behind = {}, .unnamed = "has a loop" },
-        { .kind = CauseKind::Sequence, .before = {}, .behind = {}, .unnamed = "goes through a seq" },
+        { .kind = CauseKind::Sequence,
+          .before = {},
+          .behind = {},
+          .unnamed = "goes through a seq",
+          .ending = "the seq" },
         { .kind = CauseKind::Recursion, .before = {}, .behind = {}, .unnamed = "calls itself" },
     });
 
@@ -65,22 +67,21 @@ namespace
                    : std::format("{}{}{}", phrase.before, cause.name, phrase.behind);
     }
 
-    /// @param who Who repeats something, with what follows it: `'f' may` or `it may also`.
+    /// @param who Who may never finish, with what follows it: `'f' may` or `it may also`.
     [[nodiscard]] std::string endlessMessage(std::string_view who, EffectCause const& cause)
     {
-        return cause.kind == CauseKind::Loop
-                   ? std::format("{} never finish, since nothing shows that the loop in line {} ends",
-                                 who,
-                                 cause.range.line)
-                   : std::format(
-                         "{} never finish, since {} and nothing shows that this ends", who, toString(cause));
-    }
-
-    [[nodiscard]] Diagnostic noteAt(SourceRange const& range, std::string message)
-    {
-        return {
-            .severity = Severity::Note, .message = std::move(message), .file = {}, .range = range, .hint = {}
-        };
+        if (cause.kind == CauseKind::Loop)
+            return std::format(
+                "{} never finish, since nothing shows that the loop in line {} ends", who, cause.range.line);
+        if (cause.kind == CauseKind::Recursion)
+            return std::format(
+                "{} never finish, since {} and nothing shows that this ends", who, toString(cause));
+        auto const& phrase = *std::ranges::find(CausePhrases, cause.kind, &CausePhrase::kind);
+        return std::format("{} never finish, since {}, and nothing shows that {} ends",
+                           who,
+                           toString(cause),
+                           cause.name.empty() ? std::string { phrase.ending }
+                                              : std::format("'{}'", cause.name));
     }
 
     [[nodiscard]] std::size_t countOf(EffectSet effects)
@@ -108,7 +109,7 @@ namespace
             // What it only declares has no cause.
             if (next.empty())
                 return;
-            if (next.front().isEndless())
+            if (next.front().isAboutEnding())
                 notes.push_back(noteAt(next.front().cause.range,
                                        endlessMessage(std::format("'{}' may", name), next.front().cause)));
             else
@@ -166,9 +167,27 @@ std::string toString(EffectCause const& cause)
     return std::format("it {} in line {}", phraseOf(cause), cause.range.line);
 }
 
+Diagnostic noteAt(SourceRange const& range, std::string message)
+{
+    return {
+        .severity = Severity::Note, .message = std::move(message), .file = {}, .range = range, .hint = {}
+    };
+}
+
+std::string circleMessage(std::string_view who, std::span<std::string const> others)
+{
+    auto const more = others.size() == 1 ? std::string {} : std::format(" and {} more", others.size() - 1);
+    return std::format("{} may never finish, since it{} '{}'{} call each other, and nothing shows that "
+                       "this ends",
+                       who,
+                       others.size() == 1 ? " and" : ",",
+                       others.front(),
+                       more);
+}
+
 std::string messageOf(std::string_view who, EffectReason const& reason)
 {
-    return reason.isEndless()
+    return reason.isAboutEnding()
                ? endlessMessage(std::format("{} may", who), reason.cause)
                : std::format("{} uses {}, since {}", who, inWords(reason.effects), toString(reason.cause));
 }
@@ -187,7 +206,7 @@ std::vector<Diagnostic> notesFor(std::span<EffectReason const> reasons,
             break;
         notes.push_back(noteAt(
             reason.cause.range,
-            reason.isEndless()
+            reason.isAboutEnding()
                 ? endlessMessage("it may also", reason.cause)
                 : std::format("it also uses {}, since {}", inWords(reason.effects), toString(reason.cause))));
     }

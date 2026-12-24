@@ -23,6 +23,12 @@ struct EffectReason
     typedtree::EffectSet effects; ///< The effects.
     EffectCause cause;            ///< Their cause; its `effect` is one of them.
 
+    /// @return Whether this is only about something that may never finish.
+    [[nodiscard]] bool isAboutEnding() const noexcept
+    {
+        return effects == typedtree::EffectSet { typedtree::Effect::Diverge };
+    }
+
     /// @return Whether something in the body itself repeats, and may do so for ever.
     [[nodiscard]] bool isEndless() const noexcept
     {
@@ -45,6 +51,17 @@ struct EffectReason
 /// @param who Who has the effects, as in `'load'`.
 /// @return `'load' uses net, since it calls 'fetch' in line 7`, or that it may never finish.
 [[nodiscard]] std::string messageOf(std::string_view who, EffectReason const& reason);
+
+/// @param who The first function of a circle, as in `'ping'`.
+/// @param others The names of the others; at least one.
+/// @return `'ping' may never finish, since it and 'pong' call each other, and nothing shows that this ends`
+[[nodiscard]] std::string circleMessage(std::string_view who, std::span<std::string const> others);
+
+/// @return A note.
+[[nodiscard]] Diagnostic noteAt(SourceRange const& range, std::string message);
+
+/// How many notes a message has at most.
+inline constexpr auto MostNotes = std::size_t { 4 };
 
 /// Tells more about a message with several causes, or with one in another function of the file.
 /// @param reasons All causes. The first one is in the message.
