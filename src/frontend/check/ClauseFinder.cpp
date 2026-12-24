@@ -89,15 +89,15 @@ namespace
         }
 
       private:
-        /// @return Whether a clause of a definition is not checked: only a function has a place for it, and
-        /// what
-        ///         `result` is in the `ensures` in front of a whole `fun` is that function.
+        /// @return Whether a clause of a definition is not checked. What `result` is in the `ensures` in front of a
+        ///         whole `fun` is that function.
         [[nodiscard]] bool isLeftOut(syntax::Binding const& definition, syntax::ClauseKind kind) const
         {
             if (_inner == InnerFunctions::Included)
                 return true;
-            return definition.parameters.empty()
-                   && (kind == syntax::ClauseKind::Ensures || wholeLambda(definition) == nullptr);
+            // A value can only promise something, and a whole `fun` can only ask for something.
+            auto const isValue = wholeLambda(definition) == nullptr;
+            return definition.parameters.empty() && (kind == syntax::ClauseKind::Ensures) != isValue;
         }
 
         void leftOut(syntax::ClauseKind kind)

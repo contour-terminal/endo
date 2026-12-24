@@ -641,12 +641,15 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
 
     if (hasOwnLocals)
         std::swap(_locals, locals);
-    visitConditions(binding.clauses);
     auto const made = newRef(binding, let, level);
     auto const isLocalFunction = isFunction && level == Level::Local;
     if (isLocalFunction)
         _functionsAround.push_back(target.id);
     auto shape = made ? made->first : walk(*binding.body).shape;
+    visitConditions(binding.clauses, [&](syntax::Clause const& clause) {
+        auto const isAboutValue = clause.kind == syntax::ClauseKind::Ensures && !isFunction;
+        return isAboutValue ? std::optional { shape } : std::nullopt;
+    });
     if (isLocalFunction)
         _functionsAround.pop_back();
     if (hasOwnLocals)

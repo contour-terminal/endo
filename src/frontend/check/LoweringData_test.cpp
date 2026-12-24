@@ -219,16 +219,17 @@ TEST_CASE("Lowering: which case an option or result is")
     });
 }
 
-TEST_CASE("Lowering: conditions of types are noted where values are made")
+TEST_CASE("Lowering: conditions of fields and parts are checked where values are made")
 {
-    auto const notChecked = [&](std::string_view rest) {
+    auto const shapeFor = [&](std::string_view rest) {
         return shapeOf(std::string { "type P = { x: i64 where self > 0; y: i64 }\n" } + std::string { rest });
     };
-    CHECK(notChecked("let f (n: i64) = { x = n; y = n }").contains(R"((notChecked "where"))"));
-    CHECK(notChecked("let f (p: P) = { p with x = 1 }").contains(R"((notChecked "where"))"));
-    CHECK(notChecked("let f (p: P) = p.x").contains("(notChecked)"));
-    CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = B n")
-              .contains(R"((notChecked "where"))"));
+    constexpr auto Check = std::string_view { "(unit) (unreachable (marks (0 where))))" };
+    CHECK(shapeFor("let f (n: i64) = { x = n; y = n }").contains(Check));
+    CHECK(shapeFor("let f (p: P) = { p with x = 1 }").contains(Check));
+    CHECK(!shapeFor("let f (p: P) = { p with y = 1 }").contains("where)))"));
+    CHECK(shapeFor("let f (p: P) = p.x").contains("(notChecked)"));
+    CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = B n").contains(Check));
     CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = A n")
               .contains("(notChecked)"));
 }
@@ -342,11 +343,11 @@ TEST_CASE("Lowering: conditions of types from other modules are checked where va
     };
 
     auto const rows = std::vector<Row> {
-        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((notChecked "where"))" },
+        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((callDirect (import "Lib" "P.x where"))" },
         { .source = "let f (): Lib.Q = { x = 1 }", .expected = R"((callDirect (import "Lib" "Q where"))" },
         { .source = "let f (q: Lib.Q) = { q with x = 1 }",
           .expected = R"((callDirect (import "Lib" "Q where"))" },
-        { .source = "let f () = Lib.B 1", .expected = R"((notChecked "where"))" },
+        { .source = "let f () = Lib.B 1", .expected = R"((callDirect (import "Lib" "S.B.0 where"))" },
         { .source = "let f () = Lib.A 1", .expected = "(captures) (notChecked)" },
         { .source = "let f (): Lib.R = { x = 1 }", .expected = "(captures) (notChecked)" },
         { .source = "let f (p: Lib.P) = p.x", .expected = "(captures) (notChecked)" },

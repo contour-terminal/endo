@@ -150,6 +150,20 @@ TEST_CASE("verifier.programs")
         { "type R = { d: u8 }\nlet f (r: R) =\n    let s = { r with d = 0 }\n    if r.d != 0 then 1 / s.d "
           "else 0\n",
           "divisionByZero!" },
+        // A number that does not fit says nothing about the places that are reached without it.
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    if c then\n        let r = { d = 255 + n + 1 "
+          "}\n"
+          "        ignore r.d\n    100 / n\n",
+          "overflow!, overflow!, divisionByZero!" },
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n"
+          "    if c then k <- { d = 255 + n + 1 }.d\n    assert n > 0\n    k\n",
+          "overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- [255 + n + 1][0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- (255 + n + 1 :: [k])[0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
         // Loops
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs - 1 do ignore xs[i]\n", "overflow, index" },
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs do ignore xs[i]\n", "index!" },
@@ -387,6 +401,11 @@ TEST_CASE("verifier.types_with_a_condition")
         { "let f (n: i64): (i64 where self > n) = n\n", "ensures!" },
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = m\n", "ensures!" },
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = n\n", "ensures" },
+        // The value of a definition
+        { "let x: (i64 where self > 0) = 5\nlet y = 100 / x\n", "ensures, overflow, divisionByZero" },
+        { "let x: (i64 where self >= 0) = 0\nlet y = 100 / x\n", "ensures, overflow, divisionByZero!" },
+        { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    100 / x\n",
+          "ensures!, overflow, divisionByZero" },
         // Records and cases
         { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 1; b = 2 }\n", "where" },
         { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 2; b = 1 }\n", "where!" },
@@ -403,6 +422,24 @@ TEST_CASE("verifier.types_with_a_condition")
           "where!" },
         { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3; 4] }\n", "where" },
         { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3] }\n", "where!" },
+        // Conditions of fields and of the parts of cases
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 1 }\n", "where" },
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 0 }\n", "where!" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with e = 0 }\n", "" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with d = r.e }\n", "where!" },
+        { "type R = { d: i64 where self > 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero" },
+        { "type R = { d: i64 where self >= 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A n -> 100 / n\n    | B _ -> 0\n",
+          "overflow, divisionByZero" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A _ -> 0\n    | B n -> 100 / n\n",
+          "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 1; B 0]\n", "where" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 0; B 1]\n", "where!" },
+        // Not in front of the type, since its condition can call that.
+        { "let isGood (r: R): bool = 100 / r.d != 7\ntype R = { d: i64 } where isGood self && self.d != 0\n",
+          "overflow, divisionByZero!" },
         // A condition can use functions of which the bodies only compute something.
         { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 9\n", "where" },
         { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 10\n",

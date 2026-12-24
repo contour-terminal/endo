@@ -57,6 +57,23 @@ class ProgramWriter
         auto const promise = pick({ "result >= n", "result != n", "result > 0", "result == n + 1" });
         auto const body = pick({ "if n > 0 then n else 1", "n", "if n < 100 then n + 1 else n", "max n 2" });
         text += std::format("    requires {}\n    ensures {}\n  = {}\n\n", condition, promise, body);
+        // `check` stands in front of the types, so their conditions can call it with any value.
+        text += std::format("let check (p: P): bool = {}\n\n",
+                            pick({ "100 / p != 7", "p > 0 && 100 / p != 7", "p != 3", "p - 1 < 50" }));
+        text += std::format(
+            "type P = i64 where {}\n\n",
+            pick({ "self > 0", "check self && self != 0", "self != 0 && check self", "self >= -1" }));
+        text += std::format("type R = {{ d: i64 where {}; e: i64 }} where {}\n\n",
+                            pick({ "self > 0", "self != 0", "self >= 0" }),
+                            pick({ "self.d != self.e", "self.e <= self.d", "self.e > 0" }));
+        text += std::format("type S =\n    | A of (i64 where {})\n    | B of i64\n\n",
+                            pick({ "self > 0", "self != 1" }));
+        text += std::format("let useP (p: P): i64 = {}\n\n", pick({ "100 / p", "p", "100 % p", "p - 1" }));
+        text += std::format("let useR (r: R): i64 = {}\n\n",
+                            pick({ "100 / r.d", "100 / r.e", "100 / (r.d - r.e)", "r.d" }));
+        text += std::format("let useS (s: S): i64 =\n    match s with\n    | A n -> {}\n    | B n -> {}\n\n",
+                            pick({ "100 / n", "n" }),
+                            pick({ "100 / n", "n", "0" }));
         text += "let f (a: i64) (b: i64) (s: u8) (xs: list<i64>): i64 =\n";
         text += statements(1, 2 + below(3), 2);
         text += std::format("    {}\n", number(2));
@@ -106,7 +123,7 @@ class ProgramWriter
         auto const part = [&] {
             return std::format("({})", number(depth - 1));
         };
-        switch (below(11))
+        switch (below(15))
         {
             case 0:
             case 1: return std::format("{} + {}", part(), part());
@@ -118,6 +135,10 @@ class ProgramWriter
             case 7: return std::format("xs[{}]", number(depth - 1));
             case 8: return std::format("{} {} {}", pick({ "min", "max" }), part(), part());
             case 9: return std::format("g {}", part());
+            case 10: return std::format("useP (P {})", part());
+            case 11: return std::format("useR {{ d = {}; e = {} }}", part(), part());
+            case 12: return std::format("useR {{ {{ d = 5; e = 4 }} with e = {} }}", part());
+            case 13: return std::format("useS ({} {})", pick({ "A", "B" }), part());
             default: return std::format("if {} then {} else {}", truth(depth - 1), part(), part());
         }
     }

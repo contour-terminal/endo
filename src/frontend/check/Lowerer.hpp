@@ -485,6 +485,14 @@ class Lowerer
                                       SourceRange range);
     /// @return A new record or case, behind the check of the condition of its type, if that has one.
     [[nodiscard]] ExprId checkedNew(ExprId value);
+    /// @param type The type of a new record or case.
+    /// @param statements Receives its parts, and the checks of the conditions in their types; nothing if
+    /// there are no
+    ///                   such conditions.
+    /// @return The value made of these parts.
+    [[nodiscard]] ExprId withCheckedParts(ExprId value,
+                                          typedtree::NamedType const& type,
+                                          std::vector<ExprId>& statements);
     /// Adds what the written type of a local says about its value. Whoever has made the value has checked
     /// that.
     void addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local);

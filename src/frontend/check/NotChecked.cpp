@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/EffectPlaces.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/RuleWalk.hpp>
@@ -87,8 +88,11 @@ namespace
                 addMeasures(binding.clauses);
                 return;
             }
+            // The value of a definition can be looked at too, but not what a whole `fun` gives.
+            auto const isValue = wholeLambda(binding) == nullptr;
             for (auto const& clause: binding.clauses.conditions)
-                add(clause.range, wordOf(clause.kind));
+                if (!isValue || clause.kind != syntax::ClauseKind::Ensures)
+                    add(clause.range, wordOf(clause.kind));
         }
 
         void addMeasures(syntax::Clauses const& clauses)

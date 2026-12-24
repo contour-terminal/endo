@@ -229,7 +229,17 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
         return lambda(
             function.parameters, *function.body, typeOf(*whole), whole->range, &binding, function.type);
     }
-    return lower(*binding.body);
+    if (!std::ranges::contains(
+            binding.clauses.conditions, syntax::ClauseKind::Ensures, &syntax::Clause::kind))
+        return lower(*binding.body);
+    auto const value = lower(*binding.body);
+    auto const type = _tree.expr(value).type;
+    auto const local = newLocal(type);
+    auto statements = std::vector { add(
+        typedtree::LetExpr { .local = local, .name = "result" }, _unit, binding.body->range, { value }) };
+    addPromises(statements, binding.clauses, local);
+    statements.push_back(localAt(local, binding.body->range));
+    return add(typedtree::BlockExpr {}, type, binding.body->range, std::move(statements));
 }
 
 LocalId Lowerer::letValue(syntax::Let const& let,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ranges>
 #include <utility>
 #include <variant>
@@ -286,12 +287,64 @@ ExprId Lowerer::checkedNew(ExprId value)
 {
     auto const type = _tree.expr(value).type;
     auto const range = _tree.expr(value).range;
-    auto const* const named = typeAs<typedtree::NamedType>(type);
-    if (named == nullptr)
+    auto const* const known = typeAs<typedtree::NamedType>(type);
+    if (known == nullptr)
         return value;
-    auto const arguments = named->arguments;
-    auto const condition = conditionOf(named->module, named->name);
-    return condition ? checkedValue(value, *condition, arguments, range) : value;
+    auto const named = *known;
+    auto statements = std::vector<ExprId> {};
+    auto const whole = withCheckedParts(value, named, statements);
+    if (!statements.empty())
+        statements.push_back(whole);
+    auto const checked =
+        statements.empty() ? value : add(typedtree::BlockExpr {}, type, range, std::move(statements));
+    auto const condition = conditionOf(named.module, named.name);
+    return condition ? checkedValue(checked, *condition, named.arguments, range) : checked;
+}
+
+ExprId Lowerer::withCheckedParts(ExprId value,
+                                 typedtree::NamedType const& type,
+                                 std::vector<ExprId>& statements)
+{
+    auto const expr = _tree.expr(value);
+    auto names = std::vector<std::string> {};
+    if (auto const* const record = std::get_if<typedtree::RecordExpr>(&expr.kind))
+        names = record->fields;
+    else if (auto const* const update = std::get_if<typedtree::UpdateRecordExpr>(&expr.kind))
+        names = update->fields;
+    else if (auto const* const choice = std::get_if<typedtree::CaseExpr>(&expr.kind))
+        for (auto const index: std::views::iota(std::size_t { 0 }, expr.children.size()))
+            names.push_back(std::format("{}.{}", choice->name, index));
+    auto conditions = std::vector<std::optional<typedtree::Target>> {};
+    for (auto const& name: names)
+        conditions.push_back(conditionOf(type.module, std::format("{}.{}", type.name, name)));
+    if (std::ranges::none_of(conditions, &std::optional<typedtree::Target>::has_value))
+        return value;
+
+    // All parts are computed first, in their order, and only then looked at.
+    auto locals = std::vector<ExprId> {};
+    auto const place = expr.range;
+    auto own = std::vector<LocalId> {};
+    for (auto const child: expr.children)
+    {
+        own.push_back(newLocal(_tree.expr(child).type));
+        statements.push_back(add(typedtree::LetExpr { .local = own.back(), .name = {} },
+                                 _unit,
+                                 _tree.expr(child).range,
+                                 { child }));
+        locals.push_back(localAt(own.back(), place));
+    }
+    // The first child of an update is the record itself.
+    auto const first = own.size() - names.size();
+    for (auto const& [index, condition]: std::views::enumerate(conditions))
+        if (condition)
+        {
+            auto const child = first + static_cast<std::size_t>(index);
+            auto const range = _tree.expr(expr.children[child]).range;
+            statements.push_back(checkThat(fulfils(localAt(own[child], range), *condition, {}, range),
+                                           typedtree::MarkKind::Where,
+                                           range));
+        }
+    return add(expr.kind, expr.type, expr.range, std::move(locals));
 }
 
 std::optional<typedtree::Target> Lowerer::conditionOf(syntax::TypePtr const& type)

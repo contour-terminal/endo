@@ -1,1 +1,0 @@
-union_type_with_function.endo  not supported yet: the clauses where
