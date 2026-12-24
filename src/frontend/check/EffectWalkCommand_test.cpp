@@ -69,21 +69,41 @@ TEST_CASE("EffectWalkCommand: a first stage can read the terminal", "[frontend][
         { "ignore (& cat {a,b}.txt)\n", "fs.read" },
         { "ignore (& grep x a.txt)\n", "fs.read" },
         { "ignore (& grep x a.txt b.txt)\n", "fs.read" },
-        // Whether the last word belongs to the option in front of it is not looked up.
+        { "ignore (& sort -r)\n", "console, fs.read" },
+        { "ignore (& cat a.txt -n)\n", "fs.read" },
+        { "ignore (& grep -rn x dir)\n", "fs.read" },
+        { "ignore (& grep --recursive x dir)\n", "fs.read" },
+        { "ignore (& grep -rn x)\n", "console, fs.read" },
+        // An option can take the word behind it.
         { "ignore (& head -n 5)\n", "console, fs.read" },
         { "ignore (& head -n 5 a.txt)\n", "fs.read" },
-        { "ignore (& sort -r)\n", "console, fs.read" },
-        { "ignore (& cat a.txt -n)\n", "console, fs.read" },
+        { "ignore (& head -n5 a.txt)\n", "fs.read" },
+        { "ignore (& cut -d - -f 1 a.txt)\n", "fs.read" },
         { "ignore (& grep -e x)\n", "console, fs.read" },
-        // A `-` is the input, wherever it stands.
+        { "ignore (& sort -rk 2)\n", "console, fs.read" },
+        { "ignore (& cat --indent 2)\n", "console, fs.read" },
+        { "ignore (& cat --indent=2 a.txt)\n", "fs.read" },
+        { "ignore (& cat --unknown a.txt)\n", "console, fs.read" },
+        { "ignore (& cat -- -n)\n", "fs.read" },
+        { "ignore (& cat -- -)\n", "console, fs.read" },
+        // A `-` that is written is the input, wherever it stands.
         { "ignore (& cat - a.txt b.txt)\n", "console, fs.read" },
+        { "ignore (& cat a.txt -)\n", "console, fs.read" },
         { "ignore (& cat \"-\" a.txt b.txt)\n", "console, fs.read" },
-        // It may be an option or a `-`, and a list may be empty.
-        { "let show (path: str) = ignore (& cat (path))\nshow \"a\"\n", "console, fs.read" },
-        { "let show (path: str) = ignore (& cat $\"{path}\")\nshow \"a\"\n", "console, fs.read" },
-        { "let show (path: str) = ignore (& cat $\"./{path}\")\nshow \"a\"\n", "fs.read" },
-        { "let show (paths: list<str>) = ignore (& cat ...paths)\nshow [\"a\"]\n", "console, fs.read" },
         { "ignore (& cat {-,a} b.txt c.txt)\n", "console, fs.read" },
+        { "let show (path: str) = ignore (& cat - (path))\nshow \"a\"\n", "console, fs.read" },
+        { "let show (path: str) = ignore (& cat $\"-{path}\" a.txt)\nshow \"a\"\n", "console, fs.read" },
+        // What is computed never is.
+        { "let show (path: str) = ignore (& cat (path))\nshow \"a\"\n", "fs.read" },
+        { "let show (path: str) = ignore (& cat $\"{path}\")\nshow \"a\"\n", "fs.read" },
+        { "let show (path: str) = ignore (& grep x (path))\nshow \"a\"\n", "fs.read" },
+        { "let show (path: str) = ignore (& head -n (path))\nshow \"a\"\n", "console, fs.read" },
+        // A list may be empty, or end with an option.
+        { "let show (paths: list<str>) = ignore (& cat ...paths)\nshow [\"a\"]\n", "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat a.txt ...paths)\nshow [\"a\"]\n", "fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat ...paths a.txt)\nshow [\"a\"]\n", "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat ...paths -- -n)\nshow [\"a\"]\n", "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& wc ...paths a.txt)\nshow [\"a\"]\n", "fs.read" },
     });
 }
 

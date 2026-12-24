@@ -57,73 +57,129 @@ namespace
         { .kind = syntax::RedirectKind::ErrorsToOutput, .effects = {} },
     });
 
+    /// Some long options; the rest is empty.
+    using LongOptions = std::array<std::string_view, 7>;
+
     /// A built-in command that reads its input, which is the terminal if nothing else is given. Those that
     /// have the effect `console` anyway are not listed.
     struct InputRow
     {
         std::string_view command; ///< The command.
-        /// How many words at the end have to be there and to be no options, so that it reads files instead;
-        /// nothing if it always reads its input.
+        /// How many words that are no options it needs to read files instead; nothing if it always reads its
+        /// input.
         std::optional<std::size_t> words;
+        std::string_view flags;     ///< The letters of its options without a value.
+        std::string_view valued;    ///< The letters of those whose value can be the next word.
+        LongOptions longFlags = {}; ///< Its long options without a value.
     };
 
+    /// An option that is missing here counts as one that may take the next word, so the command may read the
+    /// terminal.
     constexpr auto InputRows = std::to_array<InputRow>({
-        { .command = "cat", .words = 1 },
-        { .command = "cut", .words = 1 },
-        { .command = "grep", .words = 2 }, // The first one is what it looks for.
-        { .command = "head", .words = 1 },
-        { .command = "sort", .words = 1 },
-        { .command = "tail", .words = 1 },
-        { .command = "tee", .words = {} },
-        { .command = "tr", .words = {} },
-        { .command = "uniq", .words = 1 },
-        { .command = "wc", .words = 1 },
+        { .command = "cat",
+          .words = 1,
+          .flags = "nbsETA",
+          .valued = "rcR",
+          .longFlags = { "--number",
+                         "--number-nonblank",
+                         "--squeeze-blank",
+                         "--show-ends",
+                         "--show-tabs",
+                         "--show-all",
+                         "--raw" } },
+        { .command = "cut", .words = 1, .flags = "", .valued = "dfc" },
+        { .command = "grep",
+          .words = 2, // The first one is what it looks for.
+          .flags = "FEiwxclLnovqsrRHhI",
+          .valued = "eABCm",
+          .longFlags = { "--color", "--colour", "--recursive", "--quiet", "--silent" } },
+        { .command = "head", .words = 1, .flags = "", .valued = "n" },
+        { .command = "sort", .words = 1, .flags = "rnu", .valued = "k" },
+        { .command = "tail", .words = 1, .flags = "f", .valued = "n" },
+        { .command = "tee", .words = {}, .flags = "", .valued = "" },
+        { .command = "tr", .words = {}, .flags = "", .valued = "" },
+        { .command = "uniq", .words = 1, .flags = "cdi", .valued = "" },
+        { .command = "wc", .words = 1, .flags = "lwc", .valued = "" },
     });
 
     // }}}
     // {{{ Words
 
-    /// What a word can be to a command.
+    /// What a word is to a command.
     enum class WordRole : uint8_t
     {
-        Anything, ///< An option, or a `-`, which stands for the input; or it is not known, and maybe no word.
-        Option,   ///< An option. The word behind it can belong to it.
-        Name,     ///< Something else, such as the name of a file.
+        Name,    ///< No option, such as the name of a file.
+        Option,  ///< It is written with a `-` in front.
+        Input,   ///< A `-` that is written, which stands for the input; or it may be one.
+        AnyMany, ///< The elements of a list, maybe none.
     };
 
-    [[nodiscard]] WordRole roleOf(ExpandedWord const& word, ExpandedWords const& all)
+    /// A word with its role.
+    struct Word
     {
-        if (word.fragments.empty())
-            return WordRole::Name;
-        if (auto const* const computed = std::get_if<std::size_t>(&word.fragments.front()))
-            // A home directory is a path from the root.
-            return std::holds_alternative<HomeOf>(all.computed.at(*computed)) ? WordRole::Name
-                                                                              : WordRole::Anything;
+        WordRole role {};
+        std::string option; ///< The text of an Option.
+    };
+
+    /// A computed value is never a `-` that stands for the input. This rests on the engine, which passes
+    /// `./-` to a built-in command if a value is `-`.
+    [[nodiscard]] Word wordFrom(ExpandedWord const& word)
+    {
+        auto const* const text =
+            word.fragments.empty() ? nullptr : std::get_if<std::string>(&word.fragments.front());
         // A pattern gives at least one name, or the command does not run.
-        auto const& text = std::get<std::string>(word.fragments.front());
-        if (!text.starts_with('-'))
-            return WordRole::Name;
-        return text == "-" ? WordRole::Anything : WordRole::Option;
+        if (text == nullptr || !text->starts_with('-'))
+            return { .role = WordRole::Name, .option = {} };
+        // `-{x}` is a `-` too if the value is empty, and which option it is otherwise is not known.
+        auto const isKnown = word.fragments.size() == 1 && word.use == ArgumentUse::Text && *text != "-";
+        return isKnown ? Word { .role = WordRole::Option, .option = *text }
+                       : Word { .role = WordRole::Input, .option = {} };
     }
 
-    [[nodiscard]] std::vector<WordRole> rolesOf(std::span<syntax::CommandArgument const> arguments)
+    [[nodiscard]] std::vector<Word> wordsOf(std::span<syntax::CommandArgument const> arguments)
     {
-        auto roles = std::vector<WordRole> {};
+        auto words = std::vector<Word> {};
         for (auto const& argument: arguments)
         {
-            auto const words = argument.kind == syntax::ArgumentKind::Word
-                                   ? expandWord(argument).transform([](ExpandedWords const& all) {
-                                         return all.words
-                                                | std::views::transform([&](ExpandedWord const& each) {
-                                                      return roleOf(each, all);
-                                                  })
-                                                | std::ranges::to<std::vector>();
-                                     })
-                                   : std::vector { WordRole::Anything };
-            // One with an error can be anything.
-            roles.append_range(words.value_or(std::vector { WordRole::Anything }));
+            if (argument.kind != syntax::ArgumentKind::Word)
+            {
+                auto const isList = argument.kind == syntax::ArgumentKind::Splat;
+                words.push_back({ .role = isList ? WordRole::AnyMany : WordRole::Name, .option = {} });
+                continue;
+            }
+            // areWordsCorrect() reports what is wrong with a word. Such a one can be anything.
+            if (auto const expanded = expandWord(argument))
+                words.append_range(expanded->words | std::views::transform(wordFrom));
+            else
+                words.push_back({ .role = WordRole::Input, .option = {} });
         }
-        return roles;
+        return words;
+    }
+
+    /// Whether a word is the value of what stands in front of it.
+    enum class ValueOfOption : uint8_t
+    {
+        No,
+        Maybe,
+        Yes,
+    };
+
+    /// @param option An option as it is written.
+    /// @return Whether the next word is its value.
+    [[nodiscard]] ValueOfOption takesNext(InputRow const& row, std::string_view option)
+    {
+        if (option.starts_with("--"))
+            return option.contains('=') || std::ranges::contains(row.longFlags, option)
+                       ? ValueOfOption::No
+                       : ValueOfOption::Maybe;
+        // The first letter that takes a value has the rest of the word, if there is one.
+        auto const letters = option.substr(1);
+        auto const other = letters.find_first_not_of(row.flags);
+        if (other == std::string_view::npos)
+            return ValueOfOption::No;
+        if (!row.valued.contains(letters[other]))
+            return ValueOfOption::Maybe;
+        return other + 1 == letters.size() ? ValueOfOption::Yes : ValueOfOption::No;
     }
 
     /// @param stage The first stage of a command, a built-in one.
@@ -134,12 +190,37 @@ namespace
         if (row == nullptr
             || std::ranges::contains(stage.redirects, syntax::RedirectKind::Input, &syntax::Redirect::kind))
             return false;
-        auto const roles = rolesOf(stage.arguments);
-        if (!row->words || roles.size() < *row->words || std::ranges::contains(roles, WordRole::Anything))
+        if (!row->words)
             return true;
-        // The first of the words at the end can belong to an option in front of it.
-        auto const end = std::span { roles }.last(std::min(roles.size(), *row->words + 1));
-        return std::ranges::contains(end, WordRole::Option);
+
+        auto names = std::size_t { 0 };
+        auto next = ValueOfOption::No;
+        auto areOptionsOver = false;
+        for (auto const& word: wordsOf(stage.arguments))
+        {
+            // The number of the elements of a list is not known, so they do not count, and what follows may
+            // be the value of the last one.
+            if (word.role == WordRole::AnyMany)
+            {
+                if (next != ValueOfOption::No || (!row->valued.empty() && !areOptionsOver))
+                    next = ValueOfOption::Maybe;
+                continue;
+            }
+            auto const isValue = std::exchange(next, ValueOfOption::No);
+            if (isValue == ValueOfOption::Yes)
+                continue;
+            if (word.role == WordRole::Input)
+                return true;
+            if (word.role == WordRole::Option && !areOptionsOver)
+            {
+                areOptionsOver = word.option == "--" && isValue == ValueOfOption::No;
+                next = areOptionsOver ? ValueOfOption::No : takesNext(*row, word.option);
+                continue;
+            }
+            if (isValue == ValueOfOption::No)
+                ++names;
+        }
+        return names < *row->words;
     }
 
     /// @return The name of a program as a message shows it, without what is computed.
