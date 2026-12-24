@@ -17,10 +17,13 @@ namespace endo::frontend
 /// @return The cases of its type, for a hint; empty if it is no union.
 [[nodiscard]] std::string casesHint(ShellProperty const& property, Catalogue const& catalogue);
 
-/// @param name An unknown name, such as `SingleLine`.
-/// @param catalogue Has the types of the properties.
-/// @return How to write it if it is a case of the type of a property, and of no other one; else empty.
-[[nodiscard]] std::string hintForCase(std::string_view name, Catalogue const& catalogue);
+/// @param property A property.
+/// @param catalogue Has the cases of its type.
+/// @param name An unknown name that is assigned to it, as in `Prompt.layout <- SingleLine`.
+/// @return How to write it if it is one of the cases; else empty.
+[[nodiscard]] std::string hintForCase(ShellProperty const& property,
+                                      Catalogue const& catalogue,
+                                      std::string_view name);
 
 /// @param property A property whose type is not `str`.
 /// @param catalogue Has the cases of its type.

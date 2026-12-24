@@ -143,14 +143,11 @@ std::string casesHint(ShellProperty const& property, Catalogue const& catalogue)
     return cases.empty() ? std::string {} : std::format("the cases are {}", listed(cases));
 }
 
-std::string hintForCase(std::string_view name, Catalogue const& catalogue)
+std::string hintForCase(ShellProperty const& property, Catalogue const& catalogue, std::string_view name)
 {
-    auto types = std::vector<std::string_view> {};
-    for (auto const& property: ShellProperties)
-        if (std::ranges::contains(casesOf(property, catalogue), name)
-            && !std::ranges::contains(types, property.type))
-            types.push_back(property.type);
-    return types.size() == 1 ? std::format("write {}.{}", types.front(), name) : std::string {};
+    return std::ranges::contains(casesOf(property, catalogue), name)
+               ? std::format("write {}.{}", property.type, name)
+               : std::string {};
 }
 
 std::string hintForText(ShellProperty const& property, Catalogue const& catalogue, syntax::Expr const& value)

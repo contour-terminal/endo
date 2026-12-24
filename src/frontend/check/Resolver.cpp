@@ -1044,7 +1044,22 @@ namespace
                 walkField(*binary.left, Access::Assign);
             else
                 walk(binary.left);
-            walk(binary.right);
+            if (!isAssigned || !isCaseOfProperty(*binary.left, *binary.right))
+                walk(binary.right);
+        }
+
+        /// @param target What stands in front of a `<-`, such as `Prompt.layout`.
+        /// @param value What stands behind it.
+        /// @return Whether the value is a case that lacks its type, which is reported.
+        [[nodiscard]] bool isCaseOfProperty(syntax::Expr const& target, syntax::Expr const& value)
+        {
+            auto const* const name = std::get_if<syntax::Name>(&value.node);
+            auto const* const field = std::get_if<syntax::Field>(&target.node);
+            auto const* const module =
+                field == nullptr ? nullptr : std::get_if<syntax::Name>(&field->base->node);
+            return name != nullptr && module != nullptr && isUnknown(name->name)
+                   && _reporter.reportCase(
+                       value.range, std::format("{}.{}", module->name, field->name), name->name);
         }
 
         /// @param target What stands in front of a `<-`.

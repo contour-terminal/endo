@@ -1077,6 +1077,8 @@ TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver
           "2:5 commands in files start with '&', used 2 times -> write & in front of it\n"
           "3:5 commands in files start with '&' -> write & in front of it\n" },
         { "let f () = println -zz", "1:21 unknown name 'zz'\n" },
+        // The case of a type of the prompt means nothing here.
+        { "let f () = SingleLine", "1:12 unknown name 'SingleLine'\n" },
         { "let cats = 1\nlet f x = cat x",
           "2:11 commands in files start with '&' -> write & in front of it\n" },
         { "let f xs = list xs", "1:12 'list' is a type, not a function\n" },
