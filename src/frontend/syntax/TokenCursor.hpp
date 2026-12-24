@@ -392,6 +392,7 @@ class TokenCursor
     [[nodiscard]] bool canStartPart(Position const& position) const noexcept;
     [[nodiscard]] bool startsComment(Position const& position, ReadMode mode) const noexcept;
     [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode) noexcept;
+    [[nodiscard]] bool isBehindSeparator() const noexcept;
     [[nodiscard]] bool canContinueLine(ReadMode mode) const noexcept;
     [[nodiscard]] Position behindContinuations(Position const& position) noexcept;
     [[nodiscard]] Position endOfWord(Position position, WordPosition place) const noexcept;
@@ -415,13 +416,13 @@ class TokenCursor
     Predecessor _last;                                       ///< The last token that was read.
     Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
-    SourceRange _partSeparator {};               ///< The token in front of the part of the line. A
-                                                 ///< `&` can also be the start of a part.
-    std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
-    ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
-    TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
-    bool _isLexerBehind = false; ///< Whether the lexer has to be moved before it can read on.
-    bool _isTouched = false;     ///< Whether the token to be read touches the last one.
+    SourceRange _partSeparator {};            ///< The token in front of the part of the line. A
+                                              ///< `&` can also be the start of a part.
+    std::size_t _partStart = 0;               ///< Where the part of the line starts, in bytes.
+    ReadMode _mode = ReadMode::Expression;    ///< How the source is read.
+    TickMeaning _ticks = TickMeaning::String; ///< What a `'` starts.
+    bool _isLexerBehind = false;              ///< Whether the lexer has to be moved before it can read on.
+    bool _isTouched = false;                  ///< Whether the token to be read touches the last one.
     CommentChain _comments;      ///< The last comments that were read. A `\` at the end of a line
                                  ///< connects lines like a comment.
     SourceRange _commandEnd {};  ///< Where the last token of the last command stands.

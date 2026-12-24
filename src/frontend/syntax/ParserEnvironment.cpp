@@ -113,6 +113,7 @@ bool Parser::isAtPartEnd() const noexcept
 void Parser::addToValue(std::vector<WordPart>& parts, SyntaxToken piece)
 {
     constexpr auto NextFolder = std::string_view { ":~" };
+    constexpr auto Meanings = std::string_view { " \t\n;|&<>()'\"`$" };
     auto position = parts.empty() ? WordPosition::Start : WordPosition::BehindString;
     auto rest = std::exchange(piece.text, {});
     while (!rest.empty() && !_failed)
@@ -125,7 +126,13 @@ void Parser::addToValue(std::vector<WordPart>& parts, SyntaxToken piece)
         piece.range.endLine = end.line;
         piece.range.endColumn = end.column;
         checkWord(piece, position, piece.range, CommandPart::Argument);
-        for (auto& part: splitWord(piece.text, piece.range, position))
+        // Behind `NAME=`, a `\` escaped these, but in a path from a drive it separates folders.
+        if (!hasEscapes(piece.text, position, _dialect)
+            && piece.text.find_first_of(Meanings) != std::string::npos)
+            fail(piece.range,
+                 "a path from a drive cannot have such a character without quotes",
+                 std::format("write '{}' with single quotes around the whole path", "C:\\My Files"));
+        for (auto& part: partsOf(piece, position))
         {
             if (part.kind == WordPartKind::Braces)
                 fail(part.range,
