@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The ' of a type variable is no quote in front of a here-document
+# expect: ECHO RAN
+# mode: prompt
+
+let f (x: 'a) = & cat <<EOF | tr a-z A-Z
+echo ran
+EOF
+
+f 1

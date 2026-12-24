@@ -374,7 +374,6 @@ TEST_CASE("PromptLines.a_here_document_is_never_run")
         { { "cat <<EOF && echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "cat <<EOF ; echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "cat <<EOF || echo second", "@", "EOF" }, "@\n" },
-        { { "cat <<EOF |> println; echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "false && cat <<EOF || echo alt", "@", "EOF" }, "alt\n" },
         { { "true || cat <<EOF && echo alt", "@", "EOF" }, "alt\n" },
         { { "echo first && cat <<EOF && echo last", "@", "EOF" }, "first\n@\nlast\n" },
@@ -401,6 +400,96 @@ TEST_CASE("PromptLines.a_here_document_is_never_run")
     CAPTURE(typed.messages.all);
     CHECK_FALSE(std::filesystem::exists(typed.written));
     CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_here_document_behind_a_bracket_that_is_none")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto const given = GENERATE(values<HereCase>({
+        { { "let f (x: 'a) = & cat <<EOF | cat", "@", "EOF", "", "f 1" }, "@\n" },
+        { { "let f (x: option<'a>) =", "    & cat <<EOF | cat", "@", "EOF", "", "f (Some 1)" }, "@\n" },
+        { { "let f () =", "    // see (a", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" }, "@\n" },
+        { { "let f () =", "    (* a ( b *)", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" }, "@\n" },
+        { { "let f () =", "    println $\"{\"(\"}\"", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" },
+          "(\n@\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+        CHECK(typed.messages.all.empty());
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+        CHECK(typed.messages.all.empty());
+    }
+    SECTION("as init.endo, which has no here-documents")
+    {
+        std::ignore = typed.lines.runFile(joined(lines) + "\n& echo after\n",
+                                          typed.around.directory / "init.endo",
+                                          endo::frontend::SessionFile::Init,
+                                          Layer::Prompt);
+        CHECK(printedBy(typed).empty());
+        CHECK_FALSE(typed.messages.all.empty());
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+}
+
+// What the hints for a line that ends too early show, and what they say about the rest of the line.
+TEST_CASE("PromptLines.the_way_out_of_a_refused_here_document_works")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<EOF | tr a-z A-Z", "text", "EOF" }, "TEXT\n" },
+        { { "cat <<EOF && echo done", "text", "EOF" }, "text\ndone\n" },
+        { { "cat <<EOF || echo failed", "text", "EOF" }, "text\n" },
+        { { "cat <<EOF -n", "text", "EOF" }, "     1\ttext\n" },
+        { { "cat <<EOF", "text", "EOF", "# note" }, "text\n" },
+        { { "let text = $(cat <<EOF", "text", "EOF", ")", "text |> println" }, "text\n" },
+        { { "echo \"$(cat <<EOF", "text", "EOF", "| tr a-z A-Z", ")\"" }, "TEXT\n" },
+        { { "echo \"$(cat <<EOF", "text", "EOF", "| tr a-z A-Z)\"" }, "TEXT\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = given.lines;
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+    }
+    CAPTURE(typed.messages.all);
+    CHECK(typed.messages.all.empty());
+}
+
+// The `<<EOF` in the comment starts no text, so the line behind `fi` is code.
+TEST_CASE("PromptLines.a_here_document_in_a_comment_holds_nothing_back")
+{
+    auto typed = TypedLines {};
+    typed.type(std::array { std::string { "cat <<fi # <<EOF" },
+                            typed.command(),
+                            std::string { "fi" },
+                            std::string { "echo C1" } });
+    CAPTURE(typed.messages.all);
+    CHECK(typed.around.output.take() == "C1\n");
+    CHECK_FALSE(typed.messages.all.empty());
+    CHECK_FALSE(std::filesystem::exists(typed.written));
 }
 
 TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
@@ -478,13 +567,17 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
     auto const place = GENERATE(values<Place>({
         { { "cat {}" }, Here::Takes, "", "T" },
         { { "true; cat {}" }, Here::Takes, "", "T" },
-        { { "cat {} &&" }, Here::Takes, "echo and", "Tand\n" },
-        { { "cat {} ||" }, Here::Takes, "echo or", "T" },
-        { { "false && cat {} ||" }, Here::Takes, "echo or", "or\n" },
-        { { "false && cat {} &&" }, Here::Takes, "echo and", "" },
-        { { "cat {} && # note" }, Here::Takes, "echo and", "Tand\n" },
-        { { "cat {} |" }, Here::Takes, "cat", "T" },
-        { { "cat {} \\", "| cat" }, Here::Takes, "", "T" },
+        { { "cat {} && echo and" }, Here::Takes, "", "Tand\n" },
+        { { "false && cat {} || echo or" }, Here::Takes, "", "or\n" },
+        { { "false && cat {} && echo and" }, Here::Takes, "", "" },
+        { { "cat {} | cat" }, Here::Takes, "", "T" },
+        { { "cat {} > /dev/null; echo x" }, Here::Takes, "", "x\n" },
+        // The text starts in the next line, so the command cannot go on there.
+        { { "cat {} &&" }, Here::Refuses, "echo and", "" },
+        { { "cat {} ||" }, Here::Refuses, "echo or", "" },
+        { { "cat {} && # note" }, Here::Refuses, "echo and", "" },
+        { { "cat {} |" }, Here::Refuses, "cat", "" },
+        { { "cat {} \\" }, Here::Refuses, "| cat", "" },
         { { "println \"a\" {}" }, Here::Refuses, "", "" },
         { { "ls |> cat {}" }, Here::Refuses, "", "" },
         { { "if true then cat {}" }, Here::Refuses, "", "" },
@@ -1690,7 +1783,9 @@ TEST_CASE("PromptLines.no_text_runs_behind_a_long_line_or_a_joined_word")
     CAPTURE(joined(given));
     typed.type(given);
     CAPTURE(typed.messages.all);
-    CHECK_FALSE(typed.around.output.take().contains("T"));
+    // A text that `cat` prints is `echo T1`; a line that ran is `T1`.
+    auto const printed = typed.around.output.take();
+    CHECK_FALSE((printed.starts_with('T') || printed.contains("\nT")));
 }
 
 // Composition that is right is never refused, however it is written.

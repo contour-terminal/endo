@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What follows the word inside of $(…) has to move below the text
+# expect-error: the last thing on their line
+# expect-exit: 1
+# mode: prompt
+
+echo "$(cat <<EOF | tr a b
+echo ran
+EOF
+)"

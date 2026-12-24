@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include <frontend/Diagnostic.hpp>
@@ -339,15 +340,225 @@ TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][
     // With quotes the '\' is text.
     CHECK(inputOf("cat <<'EOF'\none \\\nEOF") == "one \\\n");
     CHECK(inputOf("cat <<\"EOF\"\none \\\nEOF") == "one \\\n");
-    // A command line that goes on has its text behind all of it.
-    for (auto const* const text:
-         { "cat <<EOF \\\n  -n\n| x\nEOF\necho c", "cat \\\n  <<EOF\n| x\nEOF\necho c" })
+    // A `\` can join the lines in front of `<<`, but the text starts in the line behind that one.
+    auto const* const joinedAbove = "cat \\\n  <<EOF\n| x\nEOF\necho c";
+    CHECK(typedInput(joinedAbove).line.parts.size() == 2);
+    CHECK(inputOf(joinedAbove) == "| x\n");
+}
+
+TEST_CASE("Behind a '<<' and its word, only more of the command line can follow", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    for (std::string_view const line: {
+             "cat <<X",
+             "cat <<X > out",
+             "cat <<X >> \"$HOME/x\" 2>&1",
+             "cat <<X > \"log-$(date +%F).txt\"",
+             "cat <<X | grep 'a b' && echo ok; echo done",
+             "cat <<X; cat <<Y",
+             "cat <<X &",
+             "cat \\\n  -n <<X",
+             "git commit -m \"$(cat <<X",
+             "let x = $(cat <<X",
+         })
     {
+        CAPTURE(line);
+        auto const rest = line.substr(line.find('X') + 1);
+        CHECK_FALSE(whatCannotFollowHereWord(rest, TestWordScope { "" }).has_value());
+    }
+    for (std::string_view const rest: {
+             " # a note",
+             " \\",
+             " (* a *)",
+             " &&",
+             " ||",
+             " |",
+             " | \\",
+             " |> println",
+             "; let g (x: 'b) = x",
+             "; println 1",
+             " \"goes on",
+             " 'goes on",
+             " > $(cat <<Y)",
+             " > $(date",
+             ")\"",
+         })
+    {
+        CAPTURE(rest);
+        CHECK(whatCannotFollowHereWord(rest, TestWordScope { "" }).has_value());
+    }
+
+    // None of its lines runs, also where the line is wrong: it wants the end word, and then names the rule.
+    struct Refused
+    {
+        std::string_view text;
+        std::string_view rule;
+    };
+
+    constexpr auto Command = std::string_view { "only more of the command line can follow" };
+    constexpr auto Bracket = std::string_view { "are the last thing on their line" };
+    for (auto const& [text, rule]: {
+             Refused { .text = "cat <<EOF # note \\\ntouch T1\nEOF", .rule = Command },
+             Refused { .text = "cat <<EOF \\\n -n\nEOF", .rule = Command },
+             Refused { .text = "cat <<EOF &&\ntouch T1\nEOF", .rule = Command },
+             Refused { .text = "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF", .rule = Bracket },
+             Refused { .text = "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF", .rule = Bracket },
+         })
+    {
+        CAPTURE(text);
         auto const input = typedInput(text);
-        CAPTURE(text, input.messages);
-        REQUIRE(input.messages.empty());
-        REQUIRE(input.line.parts.size() == 2);
-        CHECK(inputOf(text) == "| x\n");
+        CAPTURE(input.messages);
+        CHECK_FALSE(input.line.isIncomplete);
+        CHECK(input.messages.contains(rule));
+        // Without the end word, it waits, whatever is wrong with the line.
+        CHECK(typedInput(text.substr(0, text.rfind('\n'))).line.isIncomplete);
+    }
+}
+
+TEST_CASE("Only what is open in front of a '<<' counts as a bracket", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    for (std::string_view const head: {
+             "let f (x: 'a) = & cat <<EOF | cat",
+             "let f (x: option<'a>) =\n    & cat <<EOF | cat",
+             "let f () =\n    // see (a\n    & cat <<EOF | cat",
+             "let f () =\n    # smile :-(\n    & cat <<EOF | cat",
+             "let f () =\n    (* a ( b *)\n    & cat <<EOF | cat",
+             "let f () =\n    println $\"{\"(\"}\"\n    & cat <<EOF | cat",
+             "let f () =\n    println $\"({1}\"\n    & cat <<EOF | cat",
+             "let f () =\n    println \"$(echo a) (\"\n    & cat <<EOF | cat",
+             "let f () =\n    println '('\n    & cat <<EOF | cat",
+             R"(echo 'it(' "(" [a] {b} \(; cat <<EOF | cat)",
+         })
+    {
+        auto const input = typedInput(std::format("{}\necho T1\nEOF", head));
+        CAPTURE(head, input.messages);
+        CHECK(input.messages.empty());
+        CHECK_FALSE(input.line.isIncomplete);
+    }
+
+    // What is open is still found, also in a hole and behind such a comment.
+    for (std::string_view const head: {
+             "let x = (& cat <<EOF | cat",
+             "let x = [(& cat <<EOF | cat",
+             "let f () =\n    let x = ( // a )\n        & cat <<EOF | cat",
+             "println $\"{(& cat <<EOF | cat",
+         })
+    {
+        auto const input = typedInput(std::format("{}\necho T1\nEOF", head));
+        CAPTURE(head, input.messages);
+        CHECK(input.messages.contains("are the last thing on their line"));
+        CHECK(input.messages.contains("write '| cat' in a line below the end word"));
+    }
+
+    // In a string that is still open, more lines can come. The mistake shows once it is closed.
+    auto const open = std::string { "echo \"$(cat <<EOF | cat\necho T1\nEOF" };
+    CHECK(typedInput(open).line.isIncomplete);
+    auto const closed = typedInput(open + "\n)\"");
+    CAPTURE(closed.messages);
+    CHECK_FALSE(closed.line.isIncomplete);
+    CHECK(closed.messages.contains("write '| cat' in a line below the end word"));
+}
+
+TEST_CASE("What a refused line of a here-document suggests can be typed", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+
+    struct Refused
+    {
+        std::string_view line;
+        std::string_view problem;
+        std::string_view example; ///< What the hint shows; empty for the rest in a line of its own.
+    };
+
+    for (auto const& [line, problem, example]: {
+             Refused { .line = "cat <<EOF |",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF | tr a-z A-Z" },
+             Refused { .line = "cat <<EOF &&",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF ||",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF || echo failed" },
+             Refused { .line = "cat <<EOF \\", .problem = "a '\\' at the end", .example = "cat <<EOF -n" },
+             Refused {
+                 .line = "cat <<EOF && # note", .problem = "a comment", .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF && // it's",
+                       .problem = "a comment",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF && println 1",
+                       .problem = "a definition or an expression",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF # note", .problem = "a comment", .example = "" },
+             Refused { .line = "cat <<EOF ;# note", .problem = "a comment", .example = "" },
+             Refused { .line = "cat <<EOF; true // it's", .problem = "a comment", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; echo it's", .problem = "a string that goes on below", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; echo a//it's", .problem = "a string that goes on below", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; println 1", .problem = "a definition or an expression", .example = "" },
+         })
+    {
+        CAPTURE(line);
+        auto const messages = typedInput(std::format("{}\necho T1\nEOF", line)).messages;
+        CAPTURE(messages);
+        CHECK(messages.contains(std::format("and its word, not {}", problem)));
+        CHECK(messages.contains("in a line of its own below the end word") == example.empty());
+        if (example.empty())
+            continue;
+        CHECK(messages.contains(std::format("in front of the text, as in {}", example)));
+        CHECK(typedInput(std::format("{}\necho T1\nEOF", example)).messages.empty());
+    }
+
+    // `|>` takes a value, so the output gets a name.
+    auto const messages = typedInput("cat <<EOF |> println\necho T1\nEOF").messages;
+    CAPTURE(messages);
+    CHECK(messages.contains("let text = $(cat <<EOF, with the ')' below the end word"));
+    CHECK(messages.contains("text |> println"));
+    CHECK(typedInput("let text = $(cat <<EOF\necho T1\nEOF\n)").messages.empty());
+
+    // In brackets, all that follows the word has to move.
+    for (std::string_view const behind: { "| tr a b)\"", "| tr a b", "-n", "> out" })
+    {
+        CAPTURE(behind);
+        auto const refused = typedInput(std::format("echo \"$(cat <<EOF {}\necho T1\nEOF\n)\"", behind));
+        CAPTURE(refused.messages);
+        CHECK(refused.messages.contains(std::format("write '{}' in a line below the end word", behind)));
+        auto const isClosed = behind.contains(')');
+        auto const moved = typedInput(
+            std::format("echo \"$(cat <<EOF\necho T1\nEOF\n{}{}", behind, isClosed ? "" : "\n)\""));
+        CAPTURE(moved.messages);
+        CHECK(moved.messages.empty());
+    }
+    CHECK(typedInput("echo \"$(cat <<EOF)\"\necho T1\nEOF")
+              .messages.contains("close the bracket in a line below the end word"));
+    CHECK(typedInput("echo \"$(cat <<EOF \\\necho T1\nEOF\n)\"").messages.contains("leave the '\\' out"));
+}
+
+TEST_CASE("Of a refused line, a '<<' takes lines unless it stands in a comment for certain",
+          "[frontend][prompt][here]")
+{
+    auto const scope = TestWordScope { "" };
+    CHECK_FALSE(isHereTextOpen("cat <<fi # <<EOF\ntext\nfi", scope));
+    CHECK(isHereTextOpen("cat <<fi # <<EOF\ntext", scope));
+    // None of these is one for certain.
+    for (std::string_view const source: {
+             "cat <<fi repo#12 <<EOF\ntext\nfi",
+             "cat <<fi \"a # <<EOF\ntext\nfi",
+             "cat <<fi 'a # ' <<EOF\ntext\nfi",
+             "cat <<fi \\ # <<EOF\ntext\nfi",
+             "cat << # <<EOF\ntext\n#",
+             "cat <<- # <<EOF\ntext\n#",
+             "echo 'a\nb <<fi # ' <<EOF\ntext\nfi",
+         })
+    {
+        CAPTURE(source);
+        CHECK(isHereTextOpen(source, scope));
     }
 }
 
@@ -361,7 +572,6 @@ TEST_CASE("A part that is read on its own passes the texts of the parts in front
     CHECK(secondInput("cat <<A; cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A && cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A; cat <<-B\n1\nA\n\t2\n\tB") == "2\n");
-    CHECK(secondInput("cat <<A \\\n ; cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A; cat <<<b\n1\nA") == "b\n");
     for (auto const* const text: { "cat <<A; echo x\n1\nA", "cat <<A; echo x\nit's (* \nA\necho y" })
     {
@@ -407,11 +617,16 @@ TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 
 TEST_CASE("In a file, '<<' stays an error", "[frontend][prompt][here]")
 {
-    for (auto const* const source: { "& cat <<EOF", "& cat <<< a" })
+    for (auto const& [source, message]: {
+             std::pair { "& cat <<EOF", "there are no here-documents in files" },
+             std::pair { "& cat <<< a", "'<<<' is only available at the prompt" },
+         })
     {
+        CAPTURE(source);
         auto const result = syntax::testing::parsed(source);
         REQUIRE(result.diagnostics.size() == 1);
-        CHECK(result.diagnostics.front().message.contains(" available"));
+        CAPTURE(result.diagnostics.front().message);
+        CHECK(result.diagnostics.front().message.contains(message));
     }
 }
 
