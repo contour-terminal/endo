@@ -32,6 +32,15 @@ namespace
             return _input.diagnostics();
         }
 
+        [[nodiscard]] std::span<frontend::Diagnostic const> closing() const override
+        {
+            return _input.closing();
+        }
+
+        [[nodiscard]] std::optional<frontend::SourceRange> notRun() const override { return _input.notRun(); }
+
+        [[nodiscard]] bool hasEndedWell() const override { return _input.hasEndedWell(); }
+
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -165,9 +174,12 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::Layer layer)
 {
     forgetEarlierPress();
-    return run(*readFile(source, path, kind, layer),
-               { .file = frontend::pathForMessage(path), .text = source },
-               Ending::IsMissing);
+    _files.push_back(_requests->identityOf(path));
+    auto const result = run(*readFile(source, path, kind, layer),
+                            { .file = frontend::pathForMessage(path), .text = source },
+                            Ending::IsMissing);
+    _files.pop_back();
+    return result;
 }
 
 std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
@@ -221,7 +233,22 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
             continue;
         }
         if (!*part)
+        {
+            show(input.closing(), source);
+            if (result.end == PartEnd::Failed && input.hasEndedWell())
+            {
+                _engine->setLastExitCode(EXIT_SUCCESS);
+                result.exitCode = EXIT_SUCCESS;
+                result.end = PartEnd::Succeeded;
+                result.stop.reset();
+            }
+            if (auto const rest = input.notRun(); rest && result.stop)
+            {
+                auto& skipped = result.stop->skipped;
+                skipped = { .first = skipped ? skipped->first : rest->line, .last = rest->endLine };
+            }
             return result;
+        }
 
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
@@ -234,8 +261,17 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         result.end = partEndOf(outcome.kind);
         if (outcome.kind == Outcome::Kind::Exited)
             result.shellExit = outcome.exitCode;
+        if (!tree.fileName().empty())
+            result.stop = stopPlaceOf(tree, outcome);
         _engine->release(_trees->finished(session, outcome.counted, result.end));
-        runRequested(result);
+        if (auto stop = runRequested(result); stop && !tree.fileName().empty())
+        {
+            // The statement that has asked for the file is the last one of its part.
+            auto const line = tree.expr(tree.main().statements.back()).range.line;
+            stop->at = { .first = line, .last = line };
+            stop->skipped.reset();
+            result.stop = std::move(stop);
+        }
         follow(result);
     }
 }
@@ -251,31 +287,61 @@ void PromptLines::follow(Result& result)
         result.end = PartEnd::Stopped;
 }
 
-void PromptLines::runRequested(Result& result)
+std::optional<StopPlace> PromptLines::runRequested(Result& result)
 {
     // Taken before any runs, as they can ask for more.
     auto const files = _requests->take();
     if (result.end != PartEnd::Succeeded)
-        return;
-    for (auto const& [path, text]: files)
+        return std::nullopt;
+    auto stop = std::optional<StopPlace> {};
+    for (auto const& file: files)
     {
+        if (auto const circle = circleOf(file); !circle.empty())
+            return fail(result, std::format("source: a file cannot run itself: {}", circle));
         if (_depth == DeepestSource)
-        {
-            _messages->show(std::format("source: more than {} files run each other", DeepestSource));
-            _engine->setLastExitCode(EXIT_FAILURE);
-            result.exitCode = EXIT_FAILURE;
-            result.end = PartEnd::Failed;
-            return;
-        }
+            return fail(result, std::format("source: more than {} files run each other", DeepestSource));
         ++_depth;
-        auto const ended = runFile(text, path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
+        auto const ended =
+            runFile(file.text, file.path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
         --_depth;
         result.exitCode = ended.exitCode;
         result.end = ended.end;
         result.shellExit = ended.shellExit;
+        stop.reset();
+        if (result.end != PartEnd::Succeeded && !result.shellExit)
+            // What is wrong with a file that has a mistake was shown.
+            stop = StopPlace { .at = {},
+                               .skipped = std::nullopt,
+                               .reason = ended.stop
+                                             ? describeStop(frontend::pathForMessage(file.path.filename()),
+                                                            *ended.stop)
+                                             : std::string {},
+                               .cause = ended.stop ? ended.stop->cause : StopCause::Other };
         if (result.end == PartEnd::Stopped)
-            return;
+            return stop;
     }
+    return stop;
+}
+
+std::string PromptLines::circleOf(SourcedFile const& file) const
+{
+    auto const identity = _requests->identityOf(file.path);
+    auto const start = std::ranges::find(_files, identity);
+    if (start == _files.end())
+        return {};
+    auto circle = std::string {};
+    for (auto const& each: std::ranges::subrange(start, _files.end()))
+        circle += frontend::pathForMessage(each.filename()) + " -> ";
+    return circle + frontend::pathForMessage(identity.filename());
+}
+
+StopPlace PromptLines::fail(Result& result, std::string_view message)
+{
+    _messages->show(message);
+    _engine->setLastExitCode(EXIT_FAILURE);
+    result.exitCode = EXIT_FAILURE;
+    result.end = PartEnd::Failed;
+    return { .at = {}, .skipped = std::nullopt, .reason = {}, .cause = StopCause::Other };
 }
 
 void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics,

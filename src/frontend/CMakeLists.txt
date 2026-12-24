@@ -53,6 +53,7 @@ add_library(endo-frontend-objects OBJECT
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
+    check/PromptOnlyCommands.hpp
     check/InferrerBranch.cpp
     check/InferrerCommand.cpp
     check/InferrerDefinition.cpp

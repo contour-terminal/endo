@@ -3,12 +3,15 @@
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SlowNotice.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -128,8 +131,12 @@ class TextTrees final: public PromptTrees
     class Input final: public InputTrees
     {
       public:
-        Input(TextTrees& all, Texts parts, Layer layer, InputStatus status):
-            _all { &all }, _parts { std::move(parts) }, _layer { layer }, _status { status }
+        Input(TextTrees& all, Texts parts, Layer layer, InputStatus status, std::string file = {}):
+            _all { &all },
+            _file { std::move(file) },
+            _parts { std::move(parts) },
+            _layer { layer },
+            _status { status }
         {
             for (auto const& part: _parts)
                 for (auto const& line: divided(part, "\n"))
@@ -155,7 +162,7 @@ class TextTrees final: public PromptTrees
         {
             if (previous != PartEnd::Succeeded || _position == _parts.size())
                 return std::nullopt;
-            auto tree = _all->treeOf(_parts.at(_position++));
+            auto tree = _all->treeOf(_parts.at(_position++), _file);
             auto session = std::string { tree.moduleName() };
             return frontend::PromptPart { .session = std::move(session),
                                           .layer = _layer,
@@ -167,6 +174,7 @@ class TextTrees final: public PromptTrees
 
       private:
         TextTrees* _all;
+        std::string _file; ///< Empty for a typed line.
         Texts _parts;
         Layer _layer;
         InputStatus _status;
@@ -232,7 +240,8 @@ class TextTrees final: public PromptTrees
         auto text = std::string {};
         for (auto const& file: needed)
             text += file.text + '\n';
-        return std::make_unique<Input>(*this, Texts { std::move(text) }, layer, status);
+        return std::make_unique<Input>(
+            *this, Texts { std::move(text) }, layer, status, needed.front().path.filename().string());
     }
 
     [[nodiscard]] std::vector<frontend::NeededFile> withModules(std::filesystem::path const& path,
@@ -248,7 +257,7 @@ class TextTrees final: public PromptTrees
         return files;
     }
 
-    [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text)
+    [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text, std::string const& file)
     {
         text = text.substr(0, text.find_last_not_of('\n') + 1);
         if (text == "source evil.endo at the end")
@@ -315,6 +324,7 @@ class TextTrees final: public PromptTrees
             }
         }
         return sessionTree({ .name = std::format("part-{}", ++_trees),
+                             .file = file,
                              .records = records,
                              .uses = uses,
                              .commands = commands,
@@ -458,7 +468,9 @@ TEST_CASE("SessionFiles.start")
     // A faulty statement is shown, and the others run. What was set before the failure stays.
     CHECK(session.start(lines) == std::nullopt);
     CHECK(around.output.take() == "init\nouter\ninner\n");
-    CHECK(messages.take() == Texts { "wrong statement", "endo: warning: init.endo exited with code 3" });
+    CHECK(messages.take()
+          == Texts { "wrong statement",
+                     "endo: init.endo stopped at line 1: 'endo-test-program' failed with exit code 3" });
     CHECK(around.system.variables.get("FROM_INIT") == "1");
     CHECK(engine.lastExitCode() == 0);
 
@@ -471,6 +483,47 @@ TEST_CASE("SessionFiles.start")
     session.needCompleters(lines, "other");
     CHECK(around.output.take() == "other\n");
     CHECK(engine.lastExitCode() == 7);
+}
+
+TEST_CASE("SessionFiles.init_is_no_file")
+{
+    auto fixture = Fixture {};
+    auto const init = fixture.root / "init.endo";
+    auto const start = [&] {
+        CHECK(fixture.session.start(fixture.lines) == std::nullopt);
+        return fixture.messages.take();
+    };
+    CHECK(start().empty());
+    std::filesystem::create_directory(init);
+    CHECK(start() == Texts { std::format("endo: init.endo does not run: '{}' is a folder", init.string()) });
+    std::filesystem::remove(init);
+#if !defined(_WIN32) // There, a user may not make links.
+    std::filesystem::create_symlink(fixture.root / "moved", init);
+    auto const message =
+        std::format("endo: init.endo does not run: '{}' is a link that leads to no file", init.string());
+    CHECK(start() == Texts { message });
+    std::filesystem::remove(init);
+    std::filesystem::create_symlink(init, init);
+    CHECK(start() == Texts { message });
+#endif
+}
+
+TEST_CASE("SessionFiles.slow_notice")
+{
+    auto count = std::atomic<int> { 0 };
+    auto const tell = [&] {
+        ++count;
+        count.notify_all();
+    };
+    {
+        auto const quick = SlowNotice { std::chrono::hours { 1 }, tell };
+    }
+    CHECK(count == 0);
+    {
+        auto const slow = SlowNotice { std::chrono::milliseconds { 1 }, tell };
+        count.wait(0);
+    }
+    CHECK(count == 1);
 }
 
 TEST_CASE("SessionFiles.init_can_end_the_shell")
@@ -546,7 +599,8 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
     CHECK(messages.take()
-          == Texts { std::format("endo: warning: '{}' exited with code 3",
+          == Texts { std::format("endo: '{}' stopped at line 1: 'endo-test-program' failed with exit code 3; "
+                                 "nothing that it has set stays",
                                  (home / "a" / DirectoryConfigName).string()),
                      "wrong statement",
                      std::format("endo: '{}' has mistakes, so nothing of it runs",

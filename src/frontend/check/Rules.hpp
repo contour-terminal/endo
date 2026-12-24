@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <string_view>
+
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
@@ -9,6 +11,12 @@
 
 namespace endo::frontend
 {
+
+/// What is wrong with an `exit` in a file that the shell runs, such as `init.endo`, however it is written.
+inline constexpr auto NoExitInSessionFile =
+    std::string_view { "'exit' cannot be used in a file that the shell runs, such as init.endo" };
+inline constexpr auto InsteadOfExit =
+    std::string_view { "to skip a part of the file, put that part into an 'if'" };
 
 /// Checks the rules of the strict language that are no matter of types alone: what must be used, closed or
 /// written out, and what may stand where.

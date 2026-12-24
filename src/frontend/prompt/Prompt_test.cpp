@@ -334,6 +334,20 @@ TEST_CASE("Prompt: a function that nothing names holds on to a value", "[fronten
     CHECK(test.released.empty());
 }
 
+TEST_CASE("Prompt: a property holds on to what its function uses", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let t = \"a\"");
+    // Neither of these defines a name, but the shell calls both functions later.
+    std::ignore = test.run("Prompt.indicator <- fun () -> t");
+    std::ignore = test.run("let u = \"b\"");
+    std::ignore = test.run("Prompt.indicator <- fun () -> u",
+                           { { .end = PartEnd::Failed, .counted = {}, .isLost = true } });
+    std::ignore = test.run("let t = 1; let u = 2");
+    CHECK(test.sessions.size() == 6);
+    CHECK(test.released.empty());
+}
+
 TEST_CASE("Prompt: a property counts under one name", "[frontend][prompt][input]")
 {
     auto test = TestFrontEnd {};

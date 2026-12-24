@@ -406,32 +406,12 @@ ModuleValue const* PromptScope::valueOf(std::string_view name, NameEntry const& 
 
 std::string_view PromptScope::whyUndefined(std::string_view name) const
 {
-    /// What a message says.
-    struct ReasonText
-    {
-        UndefinedReason reason {};
-        std::string_view text;
-        std::string_view capitalText; ///< For a name that can also be that of a module.
-    };
-
-    static constexpr auto Texts = std::to_array<ReasonText>({
-        { .reason = UndefinedReason::Mistake,
-          .text = "its definition had a mistake",
-          .capitalText = "its definition or import had a mistake" },
-        { .reason = UndefinedReason::LineMistake,
-          .text = "the line that defines it had a mistake",
-          .capitalText = "the line that defines or imports it had a mistake" },
-        { .reason = UndefinedReason::Failure,
-          .text = "its definition failed",
-          .capitalText = "its definition or import failed" },
-    });
     auto const found = _undefined.find(name);
     if (found == _undefined.end())
         return {};
     if (auto const meanings = _meanings.find(name); meanings != _meanings.end() && !meanings->second.empty())
         return {};
-    auto const& row = *syntax::findRow(Texts, found->second.reason, &ReasonText::reason);
-    return syntax::isCapitalized(name) ? row.capitalText : row.text;
+    return found->second.why;
 }
 
 /// @param entry A meaning of the library.
@@ -675,10 +655,60 @@ void PromptScope::tidy()
     }
 }
 
-void PromptScope::noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer)
+void PromptScope::noteUndefined(std::span<std::string const> names,
+                                UndefinedReason reason,
+                                Layer layer,
+                                std::string_view file)
 {
+    /// What a message says, in parts. The file stands in front of the last one.
+    struct ReasonText
+    {
+        UndefinedReason reason {};
+        std::string_view start;
+        std::string_view import; ///< Added to it for a name that can also be that of a module.
+        std::string_view end;
+    };
+
+    static constexpr auto Texts = std::to_array<ReasonText>({
+        { .reason = UndefinedReason::Mistake,
+          .start = "its definition",
+          .import = " or import",
+          .end = " had a mistake" },
+        { .reason = UndefinedReason::LineMistake,
+          .start = "the line that defines",
+          .import = " or imports",
+          .end = " it had a mistake" },
+        { .reason = UndefinedReason::Failure,
+          .start = "its definition",
+          .import = " or import",
+          .end = " failed" },
+        { .reason = UndefinedReason::InitStopped,
+          .start = "init.endo stopped before it was defined",
+          .import = " or imported",
+          .end = "" },
+        { .reason = UndefinedReason::FileStopped,
+          .start = "its file stopped before it was defined",
+          .import = " or imported",
+          .end = "" },
+    });
+    if (reason == UndefinedReason::FileMistake)
+    {
+        for (auto const& name: names)
+            _undefined.insert_or_assign(
+                name, Undefined { .why = std::format("{} had a mistake", file), .layer = layer });
+        return;
+    }
+    auto const& row = *syntax::findRow(Texts, reason, &ReasonText::reason);
+    auto const place = file.empty() ? std::string {} : std::format(" in {}", file);
     for (auto const& name: names)
-        _undefined.insert_or_assign(name, Undefined { .reason = reason, .layer = layer });
+        _undefined.insert_or_assign(
+            name,
+            Undefined { .why = std::format("{}{}{}{}",
+                                           row.start,
+                                           syntax::isCapitalized(name) ? row.import : std::string_view {},
+                                           place,
+                                           row.end),
+                        .layer = layer });
 }
 
 std::vector<ReleasedDefinition> PromptScope::close(Layer layer)

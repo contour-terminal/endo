@@ -17,59 +17,21 @@ to write instead. This page lists the changes in one place.
 
 **Do this first:**
 
-1. Correct `~/.config/endo/init.endo`, see [below](#initendo).
-2. Correct your completers in `~/.config/endo/completers/`.
-3. Run `endo check FILE` for each of your scripts. It checks a file without running it.
-4. Correct each `.local-env.endo`, and allow it once again with `dirconfig allow`.
-
-## Same text, another result
-
-Most changes give an error, so you cannot miss them. These three do not. Look for them in your files.
-
-**1. `|>` below an `if` or `match`.** A line that starts with `|>` in the column of the `if` or `match` applies
-to all of it. Before, it applied to the last branch only.
-
-<!-- strict -->
-<!-- endo-no-check -->
-```endo
-uses console
-
-let addTen x = x + 10
-
-let result =
-    if true then
-        1
-    else
-        2
-    |> addTen
-
-println result    # 11; before: 1
-```
-
-To apply it to the last branch only, write it in that branch: `2 |> addTen`.
-
-**2. The output of a command.** With `let`, you get a `result` and no longer the text alone.
-
-<!-- strict: commands -->
-<!-- endo-no-check -->
-```endo
-uses process
-
-let out = & echo hi
-println out       # Ok "hi"; before: hi
-
-let text = (& echo hi)?
-println text      # hi
-```
-
-**3. Numbers without a result.** `2 ** -1` was 0. An `i64` that got too large went on as a wrong number. Both
-stop the program now, with a message that names the place. See [Types](#types) for other ways.
+1. Correct `~/.config/endo/init.endo`, see [below](#initendo). Run `endo check ~/.config/endo/init.endo` until it finds
+   nothing more. It shows the messages without starting a new shell, and runs nothing.
+2. Read [At the prompt](#at-the-prompt). Most of what you type stays the same.
+3. Look for [three changes that give no error](#same-text-another-result) in your files.
+4. Check your completers in `~/.config/endo/completers/` and your scripts with `endo check FILE`, too.
+5. Correct each `.local-env.endo`, and allow it once again with `dirconfig allow`.
 
 ## init.endo
 
-A mistake in `init.endo` does not keep the shell from starting. Endo prints the file, the line and
-the replacement. It leaves out the faulty statement and the statements that use names from it. All
-others run. `endo --no-profile` starts without the file.
+A mistake in `init.endo` does not keep the shell from starting. Endo prints the file, the line and, for most mistakes,
+what to write instead. It leaves out the faulty statement and the statements that use names from it. All others run.
+`endo --no-profile` starts without the file.
+
+If you use an old name several times, the message shows only the first place. The next one follows once you have
+corrected that.
 
 A directory configuration, a completer or a file that you `source` does not run at all if it has a mistake.
 
@@ -116,6 +78,12 @@ What is different:
 - `export NAME=value` is syntax of the prompt. A file uses `let export NAME = value`.
 - Commands of the prompt, such as `bind`, are functions with typed arguments in a file.
 - Aliases stay as they are. `let passthrough` is gone; leave out the word `passthrough`.
+- **A command that fails ends the file.** Before, the next line ran. Endo says at which line `init.endo` stopped and
+  which lines did not run. To go on after a failure, write `ignore (& cmd)`. Put aliases in front of what can fail.
+- `exit` is an error. To skip a part of the file, put that part into an `if`.
+- `umask`, `ulimit`, `alias` and other commands that change a shell are errors, also with `&`. As programs they would
+  change nothing.
+- `"welcome $USER"` is an error. Write `$"welcome {env "USER" ?| "default"}"`.
 
 A definition such as `let now = DateTime.now ()` is evaluated once, when the file runs. Before, it was
 evaluated again for every line you typed. For a new value each time, write a function:
@@ -149,8 +117,9 @@ Shell.lsIcons <- false
 ```
 
 - Texts with a fixed set of words became cases of a type. `"two-line"` is now
-  `Prompt.Layout.TwoLine`. The type always stands in front. A misspelled word was ignored before;
-  now it is an error that lists the cases.
+  `Prompt.Layout.TwoLine`. The type always stands in front. An unknown word was ignored before;
+  now it is an error that lists the cases. That also holds for `"arrow"` as the separator and `"enabled"` for the
+  transient prompt, which stood in the documentation but had no effect.
 - The indicator and all colors except the background are functions. If the value never changes, write
   `fun () ->` in front of the text.
 - The shell added a blank to a text for the indicator. It adds nothing to what a function gives, so
@@ -204,6 +173,7 @@ the prompt are functions there. The functions give a `result`, so a `?` stands b
 |---|---|
 | `source work.endo` | `& source "work.endo"` |
 | `bind ctrl+t transpose` | `(Shell.bind "ctrl+t" "transpose")?` |
+| `bind -r ctrl+t`, `bind --reset` | only at the prompt |
 | `source-env "vcvarsall.bat" x64` | `(Shell.loadEnvironment "vcvarsall.bat" ["x64"])?` |
 | `set-user-var NAME VALUE` | `& set-user-var NAME VALUE`, or `(Shell.setUserVariable "NAME" "VALUE")?` |
 | `jobs`, `fg`, `bg`, `wait`, `history`, `unset`, `dirconfig` | only at the prompt |
@@ -242,6 +212,101 @@ always called `.local-env.endo`.
 - Programs that the file starts are not part of the approval. Endo does not notice if they change.
 - `source` cannot be used in a directory configuration. Use `import`.
 - With a mistake, nothing of the file runs. If a statement fails while it runs, nothing that it defined stays.
+- When you leave the folder, variables and properties get back the value from before, see
+  [Directory Configurations](strict/configuration.md#directory-configurations).
+
+## At the prompt
+
+Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `$(…)`, `$?` and
+`export NAME=value` stay. These things are different:
+
+- **The whole line is checked before it runs.** With a mistake anywhere in it, nothing of it runs.
+- **Your names win over programs.** After `let test = 5`, the line `test -f x` is an error that shows
+  `& test -f x`. An alias such as `let ls ...args = & exa ...args` works as before.
+- **A new definition does not change older functions.** They keep the definition they were written with.
+- **`$NAME` is one argument**, also with blanks in it, and none if it is empty. `$(…)` as a whole word
+  gives one argument for each word of the output. In quotes it is one text.
+- **In a command, `"…"` follows the shell:** `"\n"` stays a backslash and an `n`, so `sed "s/,/\n/"` gets
+  what you typed. In files and in expressions it is a line break, also at the prompt.
+- **`& { A = "1" } x && y` sets `A` for `x` only.** Before, it held for the whole line.
+- **`sort`, `head`, `find`, `sum` and the like are always the command** at the start of a line. For the
+  function of that name, write `(sort xs)` or `xs |> sort`.
+- **Commands inside a function, `if` or loop need `&`**, also at the prompt.
+- **`>&2` works** and sends output to the errors.
+- **A pattern such as `*.txt` that matches nothing is an error.**
+- **A line that could mean two things is an error** that shows both spellings. An example is `2/x`, which could
+  be a division or a path.
+- **Enter on an unfinished line begins a new line**, for example after `|` or inside a bracket. On an empty last
+  line it submits.
+- **Closing the terminal window ends background jobs too**, as in bash. Before, they went on. A program that you
+  start with `nohup` lives on.
+- **The exit code of a command that you stop with Ctrl+Z is 148** on every system.
+- **`source` and `.` cannot be used in a function.** Write them in the line itself; inside an `if`, `match`, `for` or
+  `try` they work.
+
+`endo -l` and `endo -i` are accepted, as programs start a login shell or an interactive shell with them.
+
+`… | endo` reads a strict script, with the rules of a file: commands need `&`. For a line as you would type it, use
+`endo -c`.
+
+Endo does not have these forms of other shells, and says what to write:
+
+| Typed | Instead |
+|---|---|
+| `$((1 + 2))` | `(1 + 2)` |
+| `${EDITOR:-vi}` | `(env "EDITOR" ?\| "vi")` |
+| `` `cmd` `` | `$(cmd)` |
+| `[ -f x ]`, `[[ … ]]` | `test -f x`, or `File.exists "x"` |
+| `for x in a b; do …; done` | `for x in ["a"; "b"] do …` |
+| `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
+| `set X Y` | `export X=Y` |
+| `umask 077` | `sh -c "umask 077; cmd"` for one command; for the shell itself not available yet |
+| `$1`, `$@` | parameters of a function; `args` with `endo -c` |
+| `source setup.sh` | `source-env setup.sh` |
+| `<(cmd)` | a file; there is no replacement yet |
+
+## Same text, another result
+
+Most changes give an error, so you cannot miss them. These three do not. Look for them in your files.
+
+**1. `|>` below an `if` or `match`.** A line that starts with `|>` in the column of the `if` or `match` applies
+to all of it. Before, it applied to the last branch only.
+
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let addTen x = x + 10
+
+let result =
+    if true then
+        1
+    else
+        2
+    |> addTen
+
+println result    # 11; before: 1
+```
+
+To apply it to the last branch only, write it in that branch: `2 |> addTen`.
+
+**2. The output of a command.** With `let`, you get a `result` and no longer the text alone.
+
+<!-- strict: commands -->
+<!-- endo-no-check -->
+```endo
+uses process
+
+let out = & echo hi
+println out       # Ok "hi"; before: hi
+
+let text = (& echo hi)?
+println text      # hi
+```
+
+**3. Numbers without a result.** `2 ** -1` was 0. An `i64` that got too large went on as a wrong number. Both
+stop the program now, with a message that names the place. See [Types](#types) for other ways.
 
 ## Scripts and other files
 
@@ -618,56 +683,6 @@ match Json.query ".name" "{\"name\": \"endo\"}" with
 
 `endo format` writes files in the new language, see [Formatting](strict/format.md). Comments stay. If a file cannot be
 written, it stays as it was.
-
-## At the prompt
-
-Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-documents, `$NAME`, `$(…)`, `$?` and
-`export NAME=value` stay. These things are different:
-
-- **The whole line is checked before it runs.** With a mistake anywhere in it, nothing of it runs.
-- **Your names win over programs.** After `let test = 5`, the line `test -f x` is an error that shows
-  `& test -f x`. An alias such as `let ls ...args = & exa ...args` works as before.
-- **A new definition does not change older functions.** They keep the definition they were written with.
-- **`$NAME` is one argument**, also with blanks in it, and none if it is empty. `$(…)` as a whole word
-  gives one argument for each word of the output. In quotes it is one text.
-- **In a command, `"…"` follows the shell:** `"\n"` stays a backslash and an `n`, so `sed "s/,/\n/"` gets
-  what you typed. In files and in expressions it is a line break, also at the prompt.
-- **`& { A = "1" } x && y` sets `A` for `x` only.** Before, it held for the whole line.
-- **`sort`, `head`, `find`, `sum` and the like are always the command** at the start of a line. For the
-  function of that name, write `(sort xs)` or `xs |> sort`.
-- **Commands inside a function, `if` or loop need `&`**, also at the prompt.
-- **`>&2` works** and sends output to the errors.
-- **A pattern such as `*.txt` that matches nothing is an error.**
-- **A line that could mean two things is an error** that shows both spellings. An example is `2/x`, which could
-  be a division or a path.
-
-- **Enter on an unfinished line begins a new line**, for example after `|` or inside a bracket. On an empty last
-  line it submits.
-- **Closing the terminal window ends background jobs too**, as in bash. Before, they went on. A program that you
-  start with `nohup` lives on.
-- **The exit code of a command that you stop with Ctrl+Z is 148** on every system.
-- **`source` and `.` cannot be used in a function.** Write them in the line itself; inside an `if`, `match`, `for` or
-  `try` they work.
-
-`endo -l` and `endo -i` are accepted, as programs start a login shell or an interactive shell with them.
-
-`… | endo` reads a strict script, with the rules of a file: commands need `&`. For a line as you would type it, use
-`endo -c`.
-
-Endo does not have these forms of other shells, and says what to write:
-
-| Typed | Instead |
-|---|---|
-| `$((1 + 2))` | `(1 + 2)` |
-| `${EDITOR:-vi}` | `(env "EDITOR" ?\| "vi")` |
-| `` `cmd` `` | `$(cmd)` |
-| `[ -f x ]`, `[[ … ]]` | `test -f x`, or `File.exists "x"` |
-| `for x in a b; do …; done` | `for x in ["a"; "b"] do …` |
-| `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
-| `set X Y` | `export X=Y` |
-| `$1`, `$@` | parameters of a function; `args` with `endo -c` |
-| `source setup.sh` | `source-env setup.sh` |
-| `<(cmd)` | a file; there is no replacement yet |
 
 ## What is missing for a while
 

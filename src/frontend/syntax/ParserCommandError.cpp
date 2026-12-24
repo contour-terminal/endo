@@ -39,8 +39,6 @@ namespace
         std::string_view { "if it belongs to an argument, put the argument in quotes" };
     constexpr auto SeparatorHint =
         std::string_view { "write each command on a line of its own, or put it in parentheses" };
-    constexpr auto NoHereDocument = std::string_view { "'<<' is only available at the prompt" };
-    constexpr auto InputHint = std::string_view { "read the input from a file with '<', or from a command" };
 
     constexpr auto ForeignOperators = std::array {
         ForeignOperator { .kind = Token::AmpAmp,
@@ -48,7 +46,7 @@ namespace
                           .hint = "write each command on a line of its own; one that fails ends the rest" },
         ForeignOperator { .kind = Token::PipePipe,
                           .message = "'||' between commands is only available at the prompt",
-                          .hint = "handle the error with 'try … with', or 'match (& command) with'" },
+                          .hint = "handle the error with 'try … with', or 'match (& cmd) with'" },
         ForeignOperator { .kind = Token::Ampersand,
                           .message = "running a command in the background is only available at the prompt",
                           .hint = QuoteHint },
@@ -491,6 +489,18 @@ std::string Parser::assignmentHint(std::string_view variable, std::string_view v
     if (!value.starts_with('"') && !value.starts_with('\'') && hasEscape(word))
         return {};
     return std::format("write & {{ {} = {} }} program", shownCode(variable), valueExpression(value));
+}
+
+/// @param binding What stands behind `export`.
+/// @return How to write it in a file.
+std::string Parser::exportInFileHint(std::string_view binding)
+{
+    auto const equals = binding.find('=');
+    if (equals == std::string_view::npos || !isVariableName(binding.substr(0, equals)))
+        return "write let export NAME = \"value\"";
+    return std::format("write let export {} = {}",
+                       shownCode(binding.substr(0, equals)),
+                       valueExpression(binding.substr(equals + 1)));
 }
 
 /// Fails if a bare word contains something that a shell would read differently.

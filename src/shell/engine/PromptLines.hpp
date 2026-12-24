@@ -3,6 +3,7 @@
 
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/SourceRequests.hpp>
+#include <shell/engine/StopPlace.hpp>
 
 #include <core/platform/WorkingDirectory.hpp>
 
@@ -58,6 +59,15 @@ class InputTrees
 
     /// @return What is wrong or suspicious.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
+
+    /// @return What to say once next() has given nothing.
+    [[nodiscard]] virtual std::span<frontend::Diagnostic const> closing() const { return {}; }
+
+    /// @return Of a file that has ended early the parts that did not come to run any more.
+    [[nodiscard]] virtual std::optional<frontend::SourceRange> notRun() const { return std::nullopt; }
+
+    /// @return Whether it counts as succeeded once next() has given nothing, however the last part ended.
+    [[nodiscard]] virtual bool hasEndedWell() const { return false; }
 
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now.
@@ -189,7 +199,8 @@ class PromptLines
         frontend::InputStatus status {};
         int exitCode = 0;         ///< `$?`; unchanged, so 0 here, if it was Empty or Incomplete.
         frontend::PartEnd end {}; ///< How its last part ended.
-        std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
+        std::optional<int> shellExit = std::nullopt;  ///< Set if the shell has to end, with this exit code.
+        std::optional<StopPlace> stop = std::nullopt; ///< Where a file has stopped before its end.
     };
 
     /// All of these must outlive this object.
@@ -296,10 +307,20 @@ class PromptLines
     /// Runs the files that the last part has asked for, one after the other also after a failure, as if they
     /// stood in its place.
     /// @param result That of the part; gets that of the last file.
-    void runRequested(Result& result);
+    /// @return If the last file did not run to its end, why and how; the place is that in the file. Nothing
+    ///         otherwise, and if the shell has to end.
+    [[nodiscard]] std::optional<StopPlace> runRequested(Result& result);
 
     /// Calls the follower, unless it is this that runs the part.
     void follow(Result& result);
+
+    /// @param file A file that `source` asks for.
+    /// @return How it runs itself, as `a.endo -> b.endo -> a.endo`; empty if it does not.
+    [[nodiscard]] std::string circleOf(SourcedFile const& file) const;
+
+    /// Ends the last part as a failure.
+    /// @return The cause, for runRequested().
+    [[nodiscard]] StopPlace fail(Result& result, std::string_view message);
 
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
@@ -311,7 +332,10 @@ class PromptLines
     PromptMessages* _messages;                          ///< Never null.
     SourceRequests* _requests;                          ///< Never null.
     PartFollower* _follower;                            ///< Null if there is none.
-    int _depth = 0;               ///< How many files are running that `source` asked for.
+    int _depth = 0; ///< How many files are running that `source` asked for.
+    /// The files that are running, each one run by the one in front of it. For comparing, see
+    /// SourceRequests::identityOf().
+    std::vector<std::filesystem::path> _files;
     bool _isFollowing = false;    ///< Whether the follower is at work.
     bool _isLineExpected = false; ///< See expectLine().
     bool _isRunningTyped = false; ///< See isRunningTyped().

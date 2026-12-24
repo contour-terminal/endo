@@ -177,6 +177,10 @@ std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermI
         return "convert it with 'toText'";
     if (_unifier.kind(expected) == TermKind::Result && _unifier.is(actual, Primitive::Unit))
         return "write Ok () behind it, on a line of its own";
+    // Such as `ls "." |> …`.
+    if (_unifier.kind(expected) == TermKind::List && _unifier.kind(actual) == TermKind::Result
+        && _unifier.kind(_unifier.part(actual, 0)) == TermKind::List)
+        return "take the value out of the result: write (…)? around it";
     auto const isFunction = _unifier.kind(actual) == TermKind::Function;
     if (isFunction && _unifier.kind(expected) != TermKind::Function
         && _unifier.kind(expected) != TermKind::Variable)
