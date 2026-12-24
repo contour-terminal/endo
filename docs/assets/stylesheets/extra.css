@@ -141,11 +141,17 @@ html {
 .playground-warning { color: #e0af68; }
 .playground-note { color: #7aa2f7; }
 
-.playground-place {
-  color: #7dcfff;
+.playground-mistake {
+  display: block;
+  width: 100%;
   font: inherit;
-  text-decoration: underline;
+  text-align: left;
+  white-space: pre;
   cursor: pointer;
+}
+
+.playground-mistake:hover {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .playground-status {
@@ -189,4 +195,12 @@ html {
 .playground-example-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* On a phone, the button and the output stay in sight, and browsers do not zoom in on the editor. */
+@media (max-width: 768px) {
+  .playground-source {
+    height: 14rem;
+    font-size: 16px;
+  }
 }

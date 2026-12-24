@@ -130,8 +130,8 @@ export class Playground {
     /// Compiles a program.
     /// @param source Its text.
     /// @param file Its name, for messages.
-    /// @return `{ modules: [{ name, bytes }], diagnostics: [{ severity, message, hint, file, range }] }`. Without
-    ///         modules, the program has a mistake.
+    /// @return `{ modules: [{ name, bytes }], diagnostics: [{ severity, message, text, hint, file, range }] }`, with
+    ///         what a terminal shows as `text`. Without modules, the program has a mistake.
     compile(source, file = 'playground.endo') {
         this.#file = file;
         const compiler = this.#compiler;

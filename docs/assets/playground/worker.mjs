@@ -11,6 +11,18 @@ const MostOutput = 200_000;
 /// How many characters are sent to the page at once.
 const Piece = 4_000;
 
+/// What a browser could give a program, but the playground does not have yet.
+const Later = ['rand', 'sleep', 'time', 'DateTime.now'];
+
+/// @param name What a program uses and the playground does not have.
+/// @return What to say about it.
+function describeMissing(name) {
+    if (name === '&') return 'The playground has no commands: a browser cannot start programs.\n';
+    return Later.includes(name)
+        ? `The playground does not have '${name}' yet.\n`
+        : `The playground does not have '${name}': it needs a system, and a browser gives programs none.\n`;
+}
+
 const loaded = (async () => {
     const response = await fetch(new URL('values.wasm', import.meta.url));
     if (!response.ok) throw new Error(`values.wasm: ${response.status}`);
@@ -58,9 +70,7 @@ onmessage = async ({ data: source }) => {
         }
         const { code, message, unavailable } = await playground.run(modules, (stream, text) => output.write(stream, text));
         for (const name of unavailable)
-            output.write(1, name === '&'
-                ? 'The playground has no commands: a browser cannot start programs.\n'
-                : `'${name}' is not available in the playground: it needs a system that a browser does not have.\n`);
+            output.write(1, describeMissing(name));
         if (message !== '') output.write(1, `${message}\n`);
         output.flush();
         postMessage({ type: 'done', code });

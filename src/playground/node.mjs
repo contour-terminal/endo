@@ -29,10 +29,7 @@ const valuesModule = await readFile(new URL('values.wasm', import.meta.url));
 const playground = await timed('load', () => Playground.create(createEndoCompiler, valuesModule));
 const { modules, diagnostics } = await timed('compile', () => playground.compile(source, names[0]));
 
-for (const { severity, message, hint, range } of diagnostics) {
-    const kind = ['error', 'warning', 'note'][severity];
-    console.error(`${names[0]}:${range.line}:${range.column}: ${kind}: ${message}${hint ? ` (${hint})` : ''}`);
-}
+for (const { text } of diagnostics) process.stderr.write(text);
 process.exitCode = 2;
 if (modules.length > 0) {
     const write = (stream, text) => (stream === 0 ? process.stdout : process.stderr).write(text);

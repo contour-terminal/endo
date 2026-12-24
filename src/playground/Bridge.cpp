@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <emscripten/emscripten.h>
+#include <frontend/Diagnostic.hpp>
 #include <nlohmann/json.hpp>
 #include <playground/Compilation.hpp>
 #include <playground/Natives.hpp>
@@ -265,9 +266,9 @@ extern "C"
     /// Compiles a program.
     /// @param source Its text.
     /// @param file Its name, for messages.
-    /// @return `{ modules: [{ name, bytes: { at, size } }], diagnostics: [{ severity, message, hint, file,
-    /// range }] }`.
-    ///         Without modules, the program has a mistake.
+    /// @return `{ modules: [{ name, bytes: { at, size } }], diagnostics: [{ severity, message, text, hint,
+    /// file, range }] }`. `text` is what a terminal shows, with the line. Without modules, the program has a
+    /// mistake.
     EMSCRIPTEN_KEEPALIVE char const* endo_compile(char const* source, char const* file)
     {
         auto& compilation = state().compilation;
@@ -279,6 +280,7 @@ extern "C"
         for (auto const& each: compilation.diagnostics)
             diagnostics.push_back({ { "severity", std::to_underlying(each.severity) },
                                     { "message", each.message },
+                                    { "text", frontend::formatDiagnostic(each, source) },
                                     { "hint", each.hint },
                                     { "file", each.file },
                                     { "range", describe(each.range) } });

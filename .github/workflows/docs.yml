@@ -4,9 +4,10 @@ on:
   push:
     branches: [master]
     paths: ['docs/**', 'mkdocs.yml', 'requirements-docs.txt', '.github/workflows/docs.yml', 'src/**', 'CMakeLists.txt', 'CMakePresets.json', 'cmake/**']
+  # Without a filter: `deploy` is a required check, and a workflow that is filtered out never reports. The first step
+  # finds out what there is to do instead.
   pull_request:
     branches: [master]
-    paths: ['docs/**', 'mkdocs.yml', 'requirements-docs.txt', '.github/workflows/docs.yml', 'src/**', 'CMakeLists.txt', 'CMakePresets.json', 'cmake/**']
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,7 @@ permissions:
 env:
   LLVM_VERSION: "22"
   EMSDK_VERSION: "7.0.5"
+  EMSDK_COMMIT: "5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd"
 
 jobs:
   deploy:
@@ -23,57 +25,103 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+          # For a pull request, this is the merge commit and its parents; the first one is the base.
+          fetch-depth: 2
+
+      - name: Find out what to build
+        id: changes
+        run: |
+          site=true
+          playground=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            grep -qE '^(docs/|mkdocs\.yml|requirements-docs\.txt|\.github/workflows/docs\.yml)' <<< "$files" || site=false
+            grep -qE '^(src/|tests/|cmake/|CMakeLists\.txt|CMakePresets\.json|docs/assets/playground/|\.github/workflows/docs\.yml)' \
+              <<< "$files" || playground=false
+          fi
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          echo "playground=$playground" >> "$GITHUB_OUTPUT"
+          echo "site: $site, playground: $playground"
 
       # The playground: the compiler as WebAssembly, beside its page
+      - name: Cache the tool that assembles the runtime module
+        if: steps.changes.outputs.playground == 'true'
+        id: tool
+        uses: actions/cache@v4
+        with:
+          path: build/clang-release/src/runtime/endo-assemble-wat
+          key: assemble-wat-${{ runner.os }}-${{ hashFiles('src/runtime/module/Assemble.cpp', 'src/runtime/CMakeLists.txt', 'cmake/**') }}
       - name: Install clang
+        if: steps.changes.outputs.playground == 'true' && steps.tool.outputs.cache-hit != 'true'
         run: |
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh ${{ env.LLVM_VERSION }}
       - name: Install CMake
+        if: steps.changes.outputs.playground == 'true'
         uses: ssrobins/install-cmake@v1
       - name: Install Ninja
+        if: steps.changes.outputs.playground == 'true'
         uses: seanmiddleditch/gha-setup-ninja@master
       - name: Build the tool that assembles the runtime module
+        if: steps.changes.outputs.playground == 'true' && steps.tool.outputs.cache-hit != 'true'
         run: |
           cmake --preset clang-release \
             -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} \
             -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
           cmake --build build/clang-release --target endo-assemble-wat
-      - uses: actions/checkout@v4
+      - name: Cache Emscripten
+        if: steps.changes.outputs.playground == 'true'
+        id: emsdk
+        uses: actions/cache@v4
         with:
-          repository: emscripten-core/emsdk
-          ref: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd # 7.0.5
           path: build/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
       - name: Install Emscripten
+        if: steps.changes.outputs.playground == 'true' && steps.emsdk.outputs.cache-hit != 'true'
         run: |
+          git init -q build/emsdk
+          git -C build/emsdk fetch -q --depth 1 https://github.com/emscripten-core/emsdk.git ${{ env.EMSDK_COMMIT }}
+          git -C build/emsdk checkout -q FETCH_HEAD
           build/emsdk/emsdk install ${{ env.EMSDK_VERSION }}
           build/emsdk/emsdk activate ${{ env.EMSDK_VERSION }}
+      - name: ccache
+        if: steps.changes.outputs.playground == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-emscripten
+          max-size: 500M
       - name: Build the playground
+        if: steps.changes.outputs.playground == 'true'
         run: |
           source build/emsdk/emsdk_env.sh
           cmake --preset emscripten-release -DENDO_HOST_TOOLS_DIR="$PWD/build/clang-release/src/runtime"
           cmake --build --preset emscripten-release --target endo-playground
       - name: Test the playground
+        if: steps.changes.outputs.playground == 'true'
         run: |
           source build/emsdk/emsdk_env.sh
           node build/emscripten-release/src/playground/test.mjs tests
           node build/emscripten-release/src/playground/test.mjs docs/assets/playground/examples
       - name: Put the playground beside its page
+        if: steps.changes.outputs.playground == 'true'
         run: >
           cd build/emscripten-release/src/playground &&
           cp endo-playground.mjs endo-playground.wasm run.mjs values.wasm "$GITHUB_WORKSPACE/docs/assets/playground/"
 
       # Build and deploy documentation
+      - uses: actions/setup-python@v5
+        if: steps.changes.outputs.site == 'true'
+        with:
+          python-version: '3.12'
       - name: Install Python dependencies
+        if: steps.changes.outputs.site == 'true'
         run: |
           pip install -r requirements-docs.txt
           pip install -e ./docs/pygments_endo
       - name: Build documentation
+        if: steps.changes.outputs.site == 'true'
         run: mkdocs build --clean --verbose
       - name: Deploy documentation
-        if: github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master' && steps.changes.outputs.site == 'true'
         run: mkdocs gh-deploy --force --clean --verbose
