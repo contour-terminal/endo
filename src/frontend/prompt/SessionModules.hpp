@@ -154,7 +154,10 @@ class SessionModules
     [[nodiscard]] EarlierModules earlier(ReadImports const* read) const;
     [[nodiscard]] bool isAsBefore(Module const& former, ReadImports const* read) const;
     [[nodiscard]] bool dropOtherImports(ImportGraph const& graph, std::span<std::vector<Need> const> needs);
-    void noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded);
+    void noteChanges(ImportedModule const& module,
+                     std::string const& file,
+                     SourceRange const& line,
+                     Loaded& loaded);
     void addFiles(std::vector<Need> const& needs,
                   std::span<Module const> modules,
                   std::span<std::filesystem::path const> project,
