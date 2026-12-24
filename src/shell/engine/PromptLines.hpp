@@ -62,16 +62,36 @@ class InputTrees
     /// @return The statements of init.endo that do not run although it is Ready; none for anything else.
     [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
 
-    /// @return A session file and the modules that it needs, with their texts: what the user trusts when they
-    ///         trust a directory config. None for a typed line.
-    [[nodiscard]] virtual std::span<frontend::NeededFile const> neededFiles() const = 0;
-
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now.
     /// @return The next part to run, nothing at the end, or errors that appeared only now.
     [[nodiscard]] virtual std::expected<std::optional<frontend::PromptPart>,
                                         std::vector<frontend::Diagnostic>>
     next(frontend::PartEnd previous, std::filesystem::path const& folder) = 0;
+};
+
+/// A directory config with all that it is made of, read once. What the user is shown, what the decision is
+/// about and what runs all come from here, so a file that changes meanwhile has no effect.
+class ResolvedConfig
+{
+  public:
+    ResolvedConfig() = default;
+    ResolvedConfig(ResolvedConfig const&) = delete;
+    ResolvedConfig(ResolvedConfig&&) = delete;
+    ResolvedConfig& operator=(ResolvedConfig const&) = delete;
+    ResolvedConfig& operator=(ResolvedConfig&&) = delete;
+    virtual ~ResolvedConfig() = default;
+
+    /// @return The config itself, and then the modules that a decision about it covers.
+    [[nodiscard]] virtual std::span<frontend::NeededFile const> files() const = 0;
+
+    /// @return The names that it brings to the prompt; or why it cannot run.
+    [[nodiscard]] virtual std::expected<std::vector<frontend::DefinedName>, std::string> definedNames()
+        const = 0;
+
+    /// @param layer What its definitions belong to.
+    /// @return It, ready to run. Of files(), nothing else can run.
+    [[nodiscard]] virtual std::unique_ptr<InputTrees> read(frontend::Layer layer) const = 0;
 };
 
 /// What makes trees of lines: the front end, or a stand-in for tests. See frontend::PromptFrontEnd, which has
@@ -123,15 +143,11 @@ class PromptTrees
     /// @return What the engine can drop.
     [[nodiscard]] virtual std::vector<frontend::ReleasedDefinition> closeLayer(frontend::Layer layer) = 0;
 
-    /// @param path A directory config.
-    /// @return What InputTrees::neededFiles() would give for it, so itself first; or why it cannot be read.
-    [[nodiscard]] virtual std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
-        std::filesystem::path const& path) const = 0;
-
-    /// @param files What configFiles() gave for a directory config; nothing of it is read again.
-    /// @return The names that it brings to the prompt; or why they are not known.
-    [[nodiscard]] virtual std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-        std::span<frontend::NeededFile const> files) const = 0;
+    /// Reads a directory config and its modules, once. Runs nothing.
+    /// @param path The config.
+    /// @return It, which must not outlive this object; or why it cannot be read.
+    [[nodiscard]] virtual std::expected<std::unique_ptr<ResolvedConfig>, std::string> resolveConfig(
+        std::filesystem::path const& path) = 0;
 };
 
 /// @param frontEnd The front end; must outlive the result.
