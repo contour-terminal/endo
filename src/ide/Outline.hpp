@@ -29,12 +29,12 @@ enum class OutlineKind : uint8_t
 /// Something that a file defines.
 struct OutlineEntry
 {
-    std::string name;                      ///< Its name.
-    OutlineKind kind {};                   ///< What it is.
-    std::string type;                      ///< Its type; empty if it has none, or if that is not known.
-    frontend::SourceRange range;           ///< The whole definition.
-    frontend::SourceRange nameRange;       ///< The name in it.
-    std::vector<OutlineEntry> children {}; ///< What is defined in it, and for a function those inside of it.
+    std::string name;                   ///< Its name.
+    OutlineKind kind {};                ///< What it is.
+    std::string type;                   ///< Its type; empty if it has none, or if that is not known.
+    frontend::SourceRange range;        ///< The whole definition.
+    frontend::SourceRange nameRange;    ///< The name in it.
+    std::vector<OutlineEntry> children; ///< What is defined in it, and for a function those inside of it.
 };
 
 /// @param analysis A source.
