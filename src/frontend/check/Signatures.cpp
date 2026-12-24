@@ -80,14 +80,19 @@ namespace
         {
             constexpr auto Breaks =
                 std::to_array<std::string_view>({ "\r", "\v", "\f", "\u0085", "\u2028", "\u2029" });
+            // 0 if none stands at the start.
+            auto const breakSizeOf = [&](std::string_view rest) {
+                for (auto const each: Breaks)
+                    if (rest.starts_with(each))
+                        return each.size();
+                return std::size_t { 0 };
+            };
             auto plain = std::string {};
             while (!text.empty())
             {
-                auto const found =
-                    std::ranges::find_if(Breaks, [&](auto const each) { return text.starts_with(each); });
-                auto const isBreak = found != Breaks.end();
-                plain += isBreak ? ' ' : text.front();
-                text.remove_prefix(isBreak ? found->size() : 1);
+                auto const breakSize = breakSizeOf(text);
+                plain += breakSize != 0 ? ' ' : text.front();
+                text.remove_prefix(std::max(breakSize, std::size_t { 1 }));
             }
             return plain;
         }
@@ -103,8 +108,10 @@ namespace
                         _definitions.emplace(binding.target->id, &binding);
                 }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
                         collect(block->statements);
+                }
             }
         }
 

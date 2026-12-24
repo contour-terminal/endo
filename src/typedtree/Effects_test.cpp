@@ -36,7 +36,7 @@ TEST_CASE("Effects.names_go_both_ways")
         CHECK(effectNamed(info.name) == info.effect);
         CHECK(toString(EffectSet { info.effect }) == info.name);
     }
-    for (auto const name: { "fs", "none", "", "Console", "fs.reads" })
+    for (auto const* const name: { "fs", "none", "", "Console", "fs.reads" })
     {
         INFO(name);
         CHECK_FALSE(effectNamed(name).has_value());

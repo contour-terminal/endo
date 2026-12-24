@@ -404,7 +404,9 @@ ValueSources::Function ValueSources::functionOf(syntax::Binding const& binding)
         body = lambda->body.get();
     }
     else if (parameters.empty() && _values.isFunction(body->id))
+    {
         return functionIn(*body);
+    }
     return functionOf(parameters, *body);
 }
 
@@ -663,16 +665,21 @@ ValueSources::Held ValueSources::ofBlock(syntax::Expr const& whole,
             forget(*binding.target, held);
             // It can have got its value anywhere in the block.
             if (let->kind == syntax::LetKind::Mutable && isThere(kept))
+            {
                 for (auto const& each: statements)
                     held = both(std::move(held), unknownIn(*each));
+            }
             else if (!isFunction)
             {
                 auto value = named(heldIn(*binding.body), kept);
                 auto const canBeStored = value.hasNew && staysAfter(whole, *binding.target) != Stays::Never;
                 held = both(std::move(held), unsureIf(std::move(value), canBeStored));
             }
-            else if (isThere(kept)) // Something holds the function, which can be called there.
+            else if (isThere(kept))
+            {
+                // Something holds the function, which can be called there.
                 held = both(std::move(held), unknownIn(*binding.body));
+            }
         }
     }
     return held;

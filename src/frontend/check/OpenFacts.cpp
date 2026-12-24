@@ -418,8 +418,10 @@ namespace
                         _keys.insert_or_assign(accessor.function.target->id, first->second);
                 }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
                         shareHalves(block->statements);
+                }
             }
         }
 
@@ -456,7 +458,9 @@ namespace
                         visitAll(block->statements);
                 }
                 else if (!std::holds_alternative<syntax::TypeDecl>(statement->node))
+                {
                     addTopLevel(*statement);
+                }
             }
         }
 

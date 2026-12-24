@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <format>
@@ -40,7 +41,7 @@ namespace
         SessionPart { .session = "session:99", .role = part.role, .deciding = part.deciding };
     auto const checked =
         checkPart(std::move(part.file), line, session, prompt.scope, Catalogue::builtIn(), {});
-    CHECK(messages(checked.diagnostics) == "");
+    CHECK_THAT(messages(checked.diagnostics), Catch::Matchers::IsEmpty());
     REQUIRE(checked.typed);
     auto const& file = *checked.typed;
     return inferEffects(
@@ -69,16 +70,16 @@ TEST_CASE("PromptEffects: forms that only the prompt has", "[frontend][prompt][e
     auto const prompt = PromptRunner {};
     for (auto const& [line, effects]: std::vector<Row> {
              // A text for the input takes the place of the terminal, and can have effects itself.
-             { "let x = (& sort)", "console, fs.read" },
-             { "let x = (& sort <<< a)", "fs.read" },
-             { "let x = (& sort <<< $HOME)", "fs.read, env" },
+             { .line = "let x = (& sort)", .effects = "console, fs.read" },
+             { .line = "let x = (& sort <<< a)", .effects = "fs.read" },
+             { .line = "let x = (& sort <<< $HOME)", .effects = "fs.read, env" },
              // What would be captured goes to the terminal.
-             { "let x = (& echo a)", "none" },
-             { "let x = (& echo a >&2)", "console" },
-             { "let x = (& echo a 2>&1)", "none" },
+             { .line = "let x = (& echo a)", .effects = "none" },
+             { .line = "let x = (& echo a >&2)", .effects = "console" },
+             { .line = "let x = (& echo a 2>&1)", .effects = "none" },
              // A job belongs to the session.
-             { "sleep 5 &", "console, process, clock, state" },
-             { "make &", "process, state" },
+             { .line = "sleep 5 &", .effects = "console, process, clock, state" },
+             { .line = "make &", .effects = "process, state" },
          })
     {
         INFO(line);
@@ -162,38 +163,40 @@ TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][ef
     };
 
     for (auto const& [lines, effects]: std::vector<Row> {
-             { { "println 1" }, { "console" } },
-             { { "1 + 1" }, { "none" } },
-             { { "let load u = fetch u", "load \"a\"" }, { "none", "fs.write, net, random" } },
-             { { "git status | (lines)" }, { "process" } },
-             { { "rm a.txt" }, { "console, fs.write" } },
-             { { "cd .." }, { "console, env" } },
-             { { "echo $HOME" }, { "console, env" } },
+             { .lines = { "println 1" }, .effects = { "console" } },
+             { .lines = { "1 + 1" }, .effects = { "none" } },
+             { .lines = { "let load u = fetch u", "load \"a\"" },
+               .effects = { "none", "fs.write, net, random" } },
+             { .lines = { "git status | (lines)" }, .effects = { "process" } },
+             { .lines = { "rm a.txt" }, .effects = { "console, fs.write" } },
+             { .lines = { "cd .." }, .effects = { "console, env" } },
+             { .lines = { "echo $HOME" }, .effects = { "console, env" } },
              // How the prompt shows the value is not an effect of the line.
-             { { "ls" }, { "fs.read" } },
-             { { "println $?" }, { "console, state" } },
-             { { "let total = ref 0", "total <- 1", "println total.value" },
-               { "state", "state", "console, state" } },
-             { { "let mut n = 1", "n <- 2", "println n" }, { "none", "state", "console, state" } },
-             { { "let two = 2", "println two" }, { "none", "console" } },
-             { { "let ll ...args = & ls -l ...args", "ll -a", "ll" },
-               { "none", "console, fs.read", "console, fs.read" } },
-             { { "let hi () = println 1", "hi" }, { "none", "console" } },
-             { { "let export X = \"a\"", "X" }, { "env", "none" } },
+             { .lines = { "ls" }, .effects = { "fs.read" } },
+             { .lines = { "println $?" }, .effects = { "console, state" } },
+             { .lines = { "let total = ref 0", "total <- 1", "println total.value" },
+               .effects = { "state", "state", "console, state" } },
+             { .lines = { "let mut n = 1", "n <- 2", "println n" },
+               .effects = { "none", "state", "console, state" } },
+             { .lines = { "let two = 2", "println two" }, .effects = { "none", "console" } },
+             { .lines = { "let ll ...args = & ls -l ...args", "ll -a", "ll" },
+               .effects = { "none", "console, fs.read", "console, fs.read" } },
+             { .lines = { "let hi () = println 1", "hi" }, .effects = { "none", "console" } },
+             { .lines = { "let export X = \"a\"", "X" }, .effects = { "env", "none" } },
              // Each part on its own.
-             { { "println 1; ls && git status" }, { "console", "fs.read", "process" } },
-             { { "let f () = println 1; f ()" }, { "none", "console" } },
+             { .lines = { "println 1; ls && git status" }, .effects = { "console", "fs.read", "process" } },
+             { .lines = { "let f () = println 1; f ()" }, .effects = { "none", "console" } },
              // A definition that is replaced keeps its effects.
-             { { "let f () = 1", "let g () = f ()", "let f () = println 1", "g ()", "f ()" },
-               { "none", "none", "none", "none", "console" } },
-             { { "let f () = println 1", "let g () = f ()", "let f () = env \"A\"", "g ()", "f ()" },
-               { "none", "none", "none", "console", "env" } },
+             { .lines = { "let f () = 1", "let g () = f ()", "let f () = println 1", "g ()", "f ()" },
+               .effects = { "none", "none", "none", "none", "console" } },
+             { .lines = { "let f () = println 1", "let g () = f ()", "let f () = env \"A\"", "g ()", "f ()" },
+               .effects = { "none", "none", "none", "console", "env" } },
              // Nothing asks a typed line to end.
-             { { "while true do ()" }, { "diverge" } },
-             { { "let rec f x = f x", "f 1" }, { "none", "diverge" } },
-             { { "while true do ignore (& git status)" }, { "process, diverge" } },
-             { { "let rec f (n: i64): i64 decreases n = if n <= 0 then 0 else f (n - 1)", "f 3" },
-               { "none", "none" } },
+             { .lines = { "while true do ()" }, .effects = { "diverge" } },
+             { .lines = { "let rec f x = f x", "f 1" }, .effects = { "none", "diverge" } },
+             { .lines = { "while true do ignore (& git status)" }, .effects = { "process, diverge" } },
+             { .lines = { "let rec f (n: i64): i64 decreases n = if n <= 0 then 0 else f (n - 1)", "f 3" },
+               .effects = { "none", "none" } },
          })
     {
         auto test = TestFrontEnd { .checks = EffectChecks::On };
@@ -202,7 +205,7 @@ TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][ef
             INFO(line);
             CHECK_THAT(test.run(line), !ContainsSubstring("line:"));
         }
-        CHECK(test.notices == std::vector<std::string> {});
+        CHECK_THAT(test.notices, Catch::Matchers::IsEmpty());
         CHECK(test.effects == effects);
 
         auto off = TestFrontEnd { .checks = EffectChecks::Off };
