@@ -189,7 +189,9 @@ CorrectedUses correctedList(syntax::EffectList const& written,
             kept = kept | EffectSet { *typedtree::effectNamed(each.name) };
         }
         else if (!kept.empty())
+        {
             fix.push_back({ .range = between(endOf(previous->range), endOf(each.range)), .text = {} });
+        }
         previous = &each;
     }
     auto const added = typedtree::shortest(needed - typedtree::withImplied(kept));

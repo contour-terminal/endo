@@ -173,14 +173,18 @@ namespace
             for (auto const& statement: statements)
             {
                 if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                {
                     fill(*type, prefix);
+                }
                 else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
                 {
                     if (_file.effects)
                         fill(*property);
                 }
                 else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+                {
                     fill(*let);
+                }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))

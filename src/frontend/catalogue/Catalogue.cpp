@@ -773,8 +773,10 @@ class Catalogue::Loader
             sources = facts->second.sources;
         }
         else if (_missing == MissingLimits::Refused)
+        {
             source.diagnostics.error(binding.target->range,
                                      std::format("the limits of '{}' are not known", fullName));
+        }
         addFunction(source,
                     binding.target->range,
                     { .name = std::move(fullName),

@@ -255,8 +255,10 @@ namespace
                         _secondHalves.insert(accessor.function.target->id);
                 }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
                         noteHalves(block->statements);
+                }
             }
         }
 

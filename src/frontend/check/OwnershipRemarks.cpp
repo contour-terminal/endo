@@ -39,7 +39,9 @@ namespace
         for (auto const& [index, each]: std::views::enumerate(names))
         {
             auto const isLast = static_cast<std::size_t>(index) + 1 == names.size();
-            text += std::format("{}{}", index == 0 ? "" : isLast ? " and " : ", ", each);
+            if (index != 0)
+                text += isLast ? " and " : ", ";
+            text += each;
         }
         return text;
     }

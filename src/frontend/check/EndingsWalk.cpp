@@ -746,12 +746,12 @@ namespace
                 };
                 auto const isLimitedDown = isLimitedFor(SizeRelation::Less);
                 auto const isLimitedUp = isLimitedFor(SizeRelation::More);
-                if (isLimitedDown || isLimitedUp)
+                if (isLimitedDown && isLimitedUp)
+                    add(both, { { .parameter = limit.parameter, .bound = Bound::Unknown } });
+                else if (isLimitedDown || isLimitedUp)
                     add(both,
                         { { .parameter = limit.parameter,
-                            .bound = isLimitedDown && isLimitedUp ? Bound::Unknown
-                                     : isLimitedDown              ? Bound::Above
-                                                                  : Bound::Below } });
+                            .bound = isLimitedDown ? Bound::Above : Bound::Below } });
             }
             return both;
         }
