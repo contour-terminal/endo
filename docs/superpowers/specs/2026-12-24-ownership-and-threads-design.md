@@ -1,390 +1,339 @@
 # Ownership, threads and memory in Endo
 
-Status: proposed, waits for the owner's approval · 2026-12-24
+Status: proposed, waits for the owner's approval · 2026-12-24, reworked after a full review
 
-This extends the [approved design](2026-12-22-strict-verified-language-design.md) ("the spec") and
-[plan 1.2](../plans/2026-12-24-strict-effects-1-2.md) (its decisions are D1 to D19). **Decided** marks what the owner
-decided on 24 December. All else is a proposal. Names of library functions that do not exist yet are examples.
+This extends the [approved design](2026-12-22-strict-verified-language-design.md) ("the spec") and [plan
+1.2](../plans/2026-12-24-strict-effects-1-2.md) (its decisions are D1 to D19). **Decided** marks what the owner decided
+on 24 December. Library functions that do not exist yet are examples.
 
-## Intent
+## On one page
 
-Endo stays the language of the shell and of ordinary programs, and becomes one for servers, drivers and number
-crunching too: memory that is freed at a known point, values with one owner, threads without data races or deadlocks,
-floats that are always numbers. It is one language with three levels of memory, not three dialects.
-
-## Goals
-
-- Scripts and typed lines look as they do today. Nobody meets ownership who does not ask for it.
-- A program that does not say `gc` never runs a collector. **Decided.**
-- No use after closing, no double closing, no forgotten closing, no change behind somebody's back: at compile time.
-- No data race can be written. A circle of threads that wait for each other is refused, or stops with a message.
-- What cannot be shown stays a check at run time, also in native code. **Decided.**
-- Everything that is trusted can be listed.
-
-## Non-goals
-
-- To match Rust in what can be expressed without copying. The table under level 2 says what is missing.
-- Threads that outlive the call that started them; `async`; weak references; real-time guarantees.
-- To prove the checker, the compiler, the allocator or Isoline correct.
-
-## The three levels
-
-| | 1: values (default) | 2: `own` | 3: `gc` |
-|---|---|---|---|
-| For | nearly everything | buffers, connections, transactions, device registers | graphs whose parts point at each other |
-| Users of one value | any number | one owner, who may lend it | any number |
-| Can change | no, except a `ref` | yes, by the owner or who it is lent to for changing | through a `ref` |
-| Freed | when the last user is done | when the owner is done | some time later, by a collector |
-| Written | nothing | `own` at the type, `own` and `change` at parameters | `gc` at the type |
-| May cross to another thread | yes, without a `ref` in it | yes | no |
+Endo stays the language of the shell, and becomes one for servers and systems too. One language, three levels of memory:
 
 <!-- endo-no-check -->
 ```endo
-type Person = { name: str; age: i64 }                         // level 1: as today
+type Person = { name: str; age: i64 }                       // 1. a value: as today, freed when nobody uses it
 
-own type Connection closed by Connection.close =              // level 2: exactly one owner
-    { socket: Socket; pending: Buffer<u8> }
+own type Connection closed by Connection.close =            // 2. one owner; closed when the owner is done
+    { socket: Socket; mut received: i64 }
 
-gc type Node = { name: str; next: ref<option<Node>> }         // level 3: can point back at itself
+gc type Node = { name: str; next: ref<option<Node>> }       // 3. can point back at itself; needs a collector
 ```
+
+| Endo | In the words of C++ |
+|---|---|
+| level 1 | an immutable `shared_ptr`, whose counts the compiler mostly removes |
+| `numbers: Buffer<i64>`, lent | `Buffer const&`, but it can never dangle |
+| `numbers: mut Buffer<i64>`, lent for changing | `Buffer&` that nobody else can use meanwhile; the call says `(mut numbers)` |
+| `connection: own Connection`, handed over | a moved `unique_ptr`; using the old name is an error |
+| `closed by f` | the destructor |
+
+<!-- endo-no-check -->
+```endo
+uses console, net, threads, shared 0, diverge
+
+let total (numbers: Buffer<i64>): option<i64> = …               // looks
+let append (numbers: mut Buffer<i64>) (n: i64): unit = …        // changes
+let served = Lock.make 0
+
+Thread.serve 8 (fun () -> accept listener) (fun (connection: own Connection) ->
+    answer connection                                           // lent
+    Lock.change served (fun n -> n <- n + 1))                   // the only way to the number
+                                                                // the connection is closed here
+```
+
+No use after closing, no change behind somebody's back, no data race and no circle of locks: errors when compiling. A
+script that uses none of these words looks as it does today.
+
+**What it costs.** The runtime module and the data part of the code generator are written anew, since values move from
+WebAssembly's collected objects to linear memory. Afterwards a mistake of *our compiler* can corrupt the memory of the
+program, which is impossible today. Level 2 can be built before that, threads cannot.
+
+## Goals and non-goals
+
+- A program that does not say `gc` never runs a collector while it runs. **Decided.** At the prompt, something very much
+  like one runs *between* commands after a failure, see [Costs](#costs).
+- What cannot be shown stays a check at run time, also in native code. **Decided.** All that is trusted can be listed.
+- Not a goal: to express all that Rust can without a copy; threads that outlive their call; `async`; weak references;
+  promises about time; to prove the checker, the compiler, the allocator or Isoline correct.
 
 ## Level 1: values that are counted
 
-Each object has a count of its users. The compiler inserts the counting, and leaves out most of it: a function that
-only looks at a value does not count, and a value that is used for the last time is handed on. If the count is 1, `map`
-or `{ p with age = 31 }` may reuse the memory in place, which nobody can observe. This is the method of Koka (Perceus)
-and Lean 4.
+Each object has a count of its users. A function that only looks does not count, and at its last use a value is handed
+on. This is the method of Koka (Perceus) and Lean 4. The type tells whether counting is enough, by one invariant:
 
-### Is it true that level 1 has no cycles?
+> **A value whose type shows no `ref` and no function with `state` reaches no `ref`.**
 
-An immutable value can only hold values that existed before it, so it cannot reach itself. Each exception was
-looked at:
+Immutable values hold only older values, so only a `ref` can close a circle. A `ref` cannot hold functions (the spec).
+What could break the invariant is a function, `lazy` or `seq`, because its type does not show what it holds. So:
 
-| Value | Can it reach itself? |
-|---|---|
-| number, `str`, list, tuple, record, union, option, result, also recursive types | no |
-| function, partial application | no: what it holds is older. **One duty for the compiler:** a local `let rec f … and g …` holds itself today. Instead, the group shares one object with what it captures from *outside*, and a function finds itself through that |
-| `lazy` | no. It changes once, from its body to its value, but the value is made only of what the body holds, and that is older. `let rec` is only for functions |
-| `seq` | no; it remembers nothing |
-| `let mut` at the top level | no. It is a root, not an object |
-| `ref` | **yes**, it is the only thing that changes after it was made |
-
-So a cycle needs a `ref` whose content reaches that same `ref`. The type shows this, on one condition: that a type cannot
-hide a `ref`. Functions do hide what they hold:
+- **Holding counts as using.** Such a value holds the outer names in its body and the arguments that it was given. If
+  the type of one shows a `ref` or `state`, a function has `state` too, even if it only passes the value along. A `lazy`
+  or `seq` must be pure, so there it is an error. A `ref` that stays local keeps its exception (D9).
+- **In generic code, the body decides.** What has the type `'a` may hold a `ref`. If a `lazy` or `seq` holds such a
+  value, or a function does that leaves the body, then `'a` gets the limit `crosses`: no `ref`, no `gc`, no `state` in
+  it. It is inferred for private functions and written for exported ones, like `ordered`. For a function parameter that
+  is held, the effects of the parameter count (D2); a `lazy` or `seq` can hold it only if its type states them.
 
 <!-- endo-no-check -->
 ```endo
+let hide (x: 'a) (wrap: lazy<i64> -> 'b): 'b = wrap (lazy (snd (x, 1)))    // so: 'a: crosses
 let r: ref<option<lazy<i64>>> = ref None
-let hidden = lazy (snd (r, 1))      // holds r; its type is only lazy<i64>
-r <- Some hidden                    // r -> hidden -> r, and no type is recursive
+r <- Some (hide r (fun l -> l))       // would be r -> lazy -> r, and no type shows it
+// error: 'hide' keeps its first argument in a lazy, so it cannot be a ref
 ```
 
-Two rules close this. The first exists; the second is new and also carries the threads below.
+[Appendix A](#a-why-level-1-has-no-circles) goes through all kinds of values.
 
-1. A `ref` cannot hold a function, or a type that contains one (the spec).
-2. **Holding counts as using.** A function, `lazy` or `seq` *holds* the outer names in its body and the arguments it was
-   already given. If the type of one of these contains a `ref`, or a function with `state`, then the function has `state`
-   too, even if it only passes the value along. A `lazy` or `seq` has to be pure, so there it is an error.
+### Reuse in place
 
-A detour through a generic function must not lose this: `let hide x = lazy (snd (x, 1))` has the type `'a -> lazy<i64>`,
-and `hide r` would hide `r` again. So at a call whose `'a` contains a `ref`, each function *written in the result type* of
-the signature, or in a parameter lent for changing, gets `state`, and a `lazy` or `seq` written there is an error. A
-function that comes out *as* an `'a`, as
-from `fst`, is one that the caller had before, so nothing changes. A `ref` that stays local (D9) keeps its exception.
-
-### The rule for the mark
-
-**A type needs `gc` if a value of it can hold a `ref` whose content can hold a value of the type again.** The checker
-walks the declarations: fields, cases, type arguments, contents of `ref`. For a generic type it notes which parameters
-stand under a `ref`. All declared types on such a circle need the mark; the fix is one word.
+If the count is 1, `map` or `{ p with age = 31 }` may write into the old memory. Koka and Lean can do this freely,
+because there every way through a program is in its code. Endo has a jump that is not: after a failed check, `exit` or
+Ctrl-C, `finally` blocks, closing functions and the next command of the prompt still run, and read names.
 
 <!-- endo-no-check -->
 ```endo
-type Tree = { label: ref<str>; children: list<Tree> }    // no mark: a `ref<str>` leads nowhere
-type Node = { name: str; next: ref<option<Node>> }
-// error: a 'Node' can reach itself through 'next', so counting alone would never free it
-//   fix: write 'gc type Node', or refer to other nodes by a number or a name
+let mut xs = [1; 2; 3]
+try
+    xs <- xs |> map (fun x -> 10 / (x - 2))       // fails at the second element
+finally
+    println xs                                    // must print [1; 2; 3]
 ```
 
-`gc` on a type that needs none is an error too, so that the mark always means something.
+**The rule: every place that can still be read, also after such a jump, keeps a count of its own.** So a name is handed
+on at its last use only if it is a local name or parameter of this function that no `finally` around the use mentions,
+also not through a local function. These places always keep their count while a new value is built from them:
 
-**Today's `ref`** stays: a counted cell. `Account = { owner: str; balance: ref<i64> }` needs no mark. No `.endo` file of
-the repository declares a type that does (searched for `ref<`; there is one such declaration, `Account`).
+- names at the top level, the content of a `ref`, a field or element of an owned value,
+- what a `mut` parameter stands for, since it is a name of the caller,
+- a local name that a `finally` mentions, and in a lambda every name from outside.
 
-### What it costs
+Then the count is at least 2, and `map` copies. No analysis across functions is needed: whoever finds the count 1 is the
+last one who can read the value. The new value is complete before it is written into the place, and only then the old
+one is released. For the same reason a function that "only looks" gets its own count when the value comes from a place
+that can be written meanwhile: a top-level `let mut` or a `ref`.
 
-- Time: counting, most of it removed, and a branch that asks whether a value is shared between threads. The Koka
-  paper reports one tree benchmark within 10 % of C++'s `std::map`, and more than a factor of 2 between their optimised
-  and plain counting on it. The optimisations are therefore not optional, and those numbers are not ours.
-- Freeing a long list takes time in proportion to its length, at the point where its last user is done. "Known point"
-  does not mean "short". It has to work without recursion, or a list of a million elements overflows the stack.
-- Space: on Isoline, an element of a `list<i64>` takes 40 bytes today (a cell of 24, a box of 16; computed from the
-  layouts). With 4-byte pointers and typed cells it would be 24. A copying collector also needs room for a second
-  copy, and counting does not.
-- A value lives as long as it is reachable, not as long as it is useful. A forgotten entry in a list is still a leak.
+The price: `state <- update state` at the top level, or on a `ref`, copies what it changes. That is the most common way
+to write it. A loop over a local `let mut` in a function reuses. Who needs changes in place for sure takes a `Buffer`.
+
+### The rule for `gc`
+
+**A type needs the mark if a value of it can hold a `ref` whose content can hold a value of the type again.** The
+checker walks fields, cases, type arguments and contents of `ref`:
+
+<!-- endo-no-check -->
+```endo
+type Tree = { label: ref<str>; children: list<Tree> }       // no mark: a ref<str> leads nowhere
+type Cell<'a> = { content: ref<option<'a>> }                // no mark: not a circle for every 'a
+type Loop = { self: Cell<Loop> }
+// error: a 'Loop' can reach itself through 'self', so counting alone would never free it
+//   fix: write 'gc type Loop', or refer to others by a number or a name
+```
+
+A generic type needs it only if there is a circle for every argument; otherwise the type that closes the circle does.
+`gc` on a type that needs none is an error. **Today's `ref`** stays, as a counted cell. The only declared type with a
+`ref` in the repository, `Account`, needs no mark.
 
 ## Level 2: values with one owner
 
-### Which model
+### Lending ends with the call
 
-| | Lending that ends with the call (Hylo's direction) | Lifetimes (Rust) |
-|---|---|---|
-| A lent value can be | passed on, matched, used in a lambda that is only called | also stored, returned, kept in a type |
-| Lifetimes to write | never | sometimes, and in types |
-| To the prover, a change is | value in, value out | needs a model of later writes through a returned reference |
-| Cannot express | returning a place inside a buffer; an iterator that holds its buffer; a parser type that holds a slice; a lock guard as a value | graphs without indices, among others |
-| Size of the checker | one pass over each function | flow of loans through all types |
+Rust lets a reference be stored and returned, and pays with lifetimes in types. Hylo's references live only as long as a
+call or a use. **Endo takes Hylo's rules for parameters**:
 
-**Recommended: lending that ends with the call.** It is sound with four short rules, never needs a lifetime, and fits
-contracts: `f (change x)` means "`x` becomes a new value", so Z3 needs no model of memory. It costs less here than in
-Hylo, because most of what one wants to return out of a buffer is level 1 and is simply counted:
-`Buffer<str>` gives out a `str` without copying it. What is lost is returning a *place*. Return an index, or pass a
-function that gets the place. A parser that keeps a slice of its input keeps the input as `str` and a position.
-
-### The four rules
-
-1. **One owner.** An owned value belongs to one name, one field or one element.
-2. **Lending ends with the call.** A lent value can be read, matched and passed on. It cannot be stored, returned, or
-   held by anything that lives longer.
+1. **One owner.** An owned value belongs to one name, field or element.
+2. **Lending ends with the call.** A lent value can be read, matched and passed on, not stored, returned or kept.
 3. **Many readers or one changer.** While a value is lent for changing, nobody else can use it or a part of it. While it
    is lent for reading, nobody can change it.
-4. **Handed over is gone.** The old name cannot be used afterwards, on any path.
+4. **Handed over is gone.** The old name cannot be used afterwards.
 
-<!-- endo-no-check -->
-```endo
-let total (numbers: Buffer<i64>): option<i64> = …                  // lent for reading: nothing to write
-let append (numbers: change Buffer<i64>) (n: i64): unit = …        // lent for changing
-let send (connection: own Connection) (text: str): result<unit, Error>   // handed over: it is closed in here
-    uses net = …
+| | Endo | Hylo | Rust |
+|---|---|---|---|
+| Lifetimes to write | never | never | sometimes, also in types |
+| Give out a *place* in a buffer | no: pass a function that gets it, or return an index | yes, through subscripts, for the time of a use | yes |
+| Types that hold a reference, such as an iterator or a lock guard | no | only in a limited form (we are not sure of the details) | yes |
+| To the prover, a change is | value in, value out | the same | needs a model of later writes |
 
-let mut numbers = Buffer.make ()
-append (change numbers) 5          // `change` is visible at the call, too
-println (total numbers)
-```
+It costs less than it seems, because most of what one wants to return is level 1 and simply counted: `Buffer<str>` gives
+out a `str` without a copy. A parser keeps its input as `str`, and a position. So: **no returned places**. Subscripts
+like Hylo's can be added later, as syntax for "pass a function".
 
-- What is written: `own` and `change` at a parameter, `change` at the call. What is inferred: everything else. If a word
-  is missing, the error has the line to paste. Only a `let mut` or a `change` parameter can be lent for changing.
-- `change` works for every type, also `change i64`. It replaces many uses of `ref`: nothing is shared.
-- `n <- n + 1` writes a `change` parameter. In `ensures`, `old n` is its value before the call (plan 1.3).
-- A path names a part: `change c.pending`, `change rows[i]`. Two different fields may be lent for changing at once, two
-  elements may not, since `i == j` is possible: `Buffer.swap (change rows) i j`.
-- A `match` lends its value to the arms. If an arm gives a part on, the `match` takes the value apart, and its name is
-  gone afterwards. For a new value nothing changes: the arm finishes what it takes out, as in the spec.
+- What is written: `own` and `mut` at a parameter, `mut` at the call. If a word is missing, the error has the line.
+- Only a `let mut` or a `mut` parameter can be lent for changing. This works for every type, also `mut i64`, and
+  replaces many uses of `ref`. The type has to be the same: a `Port` cannot be lent as `mut i64`, which could write
+  70000 into it.
+- A path names a part: `mut c.pending`, `mut rows[i]`. Two different fields can be lent for changing at once, two
+  elements cannot, since `i == j` is possible; `Buffer.swap (mut rows) i j` does that.
+- **Fields.** A field declared `mut`, only in an `own type`, is written with `c.received <- v`, through a `let mut` or
+  `mut` name. A `where` of the type is checked at the end of each statement that wrote a field. So a closing function
+  that runs after a failed check can rely on it.
+- **A top-level `let mut` is lent for changing by value**, since functions can reach it too: the callee gets the value,
+  and the name gets the result when the call returns. The content of a `ref` cannot be lent for changing at all.
+- A `match` on a name lends the parts to the arms. If an arm gives a part on, the `match` takes the value apart, and the
+  name is gone. On a new value, the arm is the owner, as in the spec.
 
 ### Finishing
 
-The spec's `let use` and 1.2's analysis (D14, D19) become this level; there is no second notion. `closed by f` moves
-from the library's catalogue into the language.
+**The end of the owner finishes the value, without a word, on every way out**, also through `?`, a failed check, `exit`
+and Ctrl-C, in the reverse order of making (question 1). `closed by f` names the function that does it, as `File.close`
+in today's catalogue; without it, only memory is freed. There is no second notion beside 1.2's ownership (D14, D19).
 
-- An owned type without `closed by` holds only memory. It is freed at the end of its owner, without a word.
-- A type `closed by f` is finished by `f`, or by handing it over. `let use x` calls `f` at the end of the block if `x` is
-  still there, also after a failed check or Ctrl-C. A plain `let x` has to be finished on every path, and
-  the checker proves that. So `let manual` loses its purpose, and goes.
-- Several functions may finish a value. `Transaction` is `closed by Transaction.rollback`, and
-  `commit (t: own Transaction)` takes it over: who forgets to decide rolls back.
-- All ways that meet again must agree whether a value is still there, as in 1.2. Loops too: a value from outside cannot
-  be handed over in a loop body.
-- Only the file that declares a type with `closed by` may take it apart. Otherwise a pattern could dissolve a
-  connection without closing it.
-- A `finally` block can only use owned values that its `try` does not hand over.
+- The owner is a name, an `own` parameter, or whatever holds the value: a pair of two files closes both.
+- A value that is handed over on some ways only is finished on the others. Where the ways meet again, its name is gone.
+- Another function may finish it earlier by taking it over: `commit (t: own Transaction)`. `Transaction` is `closed by`
+  `Transaction.rollback`, so whoever forgets to decide rolls back.
+- **Each end is a call.** Wherever a value ends without a word (the end of its owner, an assignment over it, leaving
+  early), the closing function counts as called *there*, with its effects and the levels of its locks. Handing a value
+  to a generic function counts as closing it, too, since it may end in there.
+- Only the file that declares a type with `closed by` may take it apart.
+- A loop cannot hand over a value from outside of it. A `finally` can only use what its `try` does not hand over.
+
+`let use` says the same and stays for today's programs. **`let manual` goes**, because its purpose is now the normal
+case:
+
+<!-- endo-no-check -->
+```endo
+let manual file = (File.open path "r")?    // before: "somebody else closes it", and nobody checks that
+let file = (File.open path "r")?           // after: 'Ok file' hands it to the caller; otherwise it is closed here
+```
 
 ### Lambdas
 
-The spec has the needed notion already. A parameter `f: 'a -> 'b` *without* `uses` may only be called or passed on in the
-same way. So a lambda that is given directly to such a parameter cannot outlive the call, and **may use owned and lent
-names and `let mut`**, for reading or changing. Every other lambda, `lazy`, `seq` and partial application may not.
+A parameter `f: 'a -> 'b` without `uses` may only be called or passed on in the same way (the spec). So a lambda **that
+is given directly to such a parameter, in a call that gives all parameters of the definition**, ends with the call, and
+may use owned and lent names and `let mut`. This is decided after pipes are taken apart: `x |> f a` is the call `f a x`.
 
 <!-- endo-no-check -->
 ```endo
-let mut long = Buffer.make ()
-lines |> each (fun line -> if byte_length line > 80 then append (change long) line)      // fine
+lines |> each (fun line -> if byte_length line > 80 then append (mut long) line)      // fine
+
+let collect = each (fun line -> append (mut long) line)
+// error: this waits for one more argument, and until then it would keep 'long', a 'let mut' from outside
 ```
 
-- One that changes an outer name counts as lending that name for changing during the whole call (rule 3).
-- **One that changes an outer name cannot have a parameter that contains a function, `lazy` or `seq`.** Through it, the
-  lambda could be entered again in the middle of its change. Swift has a rule for the same hole (SE-0176).
-- A type variable is not such a parameter: `id (fun () -> total numbers)` is refused, since `id` returns it.
-- A local function that uses an owned name follows the same rules, and naming it counts as using what it uses.
-- Two gaps in "may only be called": a private function without a written type may keep `f`, so there the checker has to
-  find out. And `Completion.register` keeps its function although its parameter has no `uses` (D8); such functions of
-  the library need a mark.
-- A lambda that changes an outer name is not pure: it cannot stand in a contract, and after the call nothing is known
-  about that name.
-- An owned value at the top level can only be used by top-level code. Functions take it as a parameter. Otherwise a
-  callback could change what its caller has lent. For an open file, this is new (E4).
+- A partial application, a `>>`, a `lazy`, a `seq` or any other value that holds such a lambda is an error. So is giving
+  it to a type variable, as in `id (fun () -> total numbers)`.
+- **It lends what it uses, for the whole call:** for reading what it reads, for changing what it changes. Two functions
+  given to one call lend at the same time, since one may run inside or beside the other. This also refuses the harmless
+  `choose flag (fun () -> n <- 1) (fun () -> n <- 2)`.
+- One that changes an outer name cannot have a parameter that contains a function, `lazy` or `seq`: through it, the
+  lambda could be entered again in the middle of its change. Swift has a rule for the same hole (SE-0176). It is also
+  not pure.
+- A local function that uses such names follows the same rules, and naming it counts as using what it uses. **In a
+  script, top-level functions count as local ones**, so a helper may write to the script's log file. In modules and
+  session files, functions take owned values as parameters.
+- A private function may keep `f`, so there the checker finds out. Library functions that keep one, such as
+  `Completion.register`, need a mark.
 
 ### Generic functions and containers
 
-- An option, result, tuple, list or generic record that contains an owned value is owned itself. A record or union that
-  is *declared* with an owned field has to say `own type`.
-- A type variable stands for levels 1 and 3 only, because a body may use an `'a` twice or drop it. A function that
-  treats it as owned writes `own`, and is checked that way: `let id (x: own 'a): 'a = x`. The library does so for
-  constructors, `|>`, `Option.map`, `Result.map` and `Buffer`, not for `filter` or `sort`.
-- A `ref`, `lazy`, `seq` or `gc` type cannot hold an owned value: its users share it, or nobody knows when it ends.
+A list, option, tuple, result or generic record that contains an owned value is owned itself. A type that is *declared*
+with an owned field has to say `own type`. A `ref`, `lazy`, `seq` or `gc` type cannot contain one.
 
-### What is refused, and why
+| A type variable | accepts | because the body |
+|---|---|---|
+| `'a` | levels 1 and 3 | may copy it, keep it or drop it |
+| `'a: lent` | all levels | only looks: it never copies, keeps, returns or drops an `'a`. For `length`, `each`, `exists`, `fold`, `isSome` |
+| `own 'a` at a parameter | all levels | takes it over and hands it on: constructors, `Option.map`, `Buffer` |
 
-<!-- endo-no-check -->
-```endo
-// 1. A buffer that moves while somebody walks through it.
-Buffer.each rows (fun row -> append (change rows) row)
-// error: 'rows' is lent for reading until 'Buffer.each' ends
-
-// 2. The same, hidden: the lambda enters itself through `again`.
-let twist (f: (unit -> unit) -> unit): unit = f (fun () -> f ignore)
-twist (fun again -> Buffer.update (change rows) 0 (fun row -> again ()))
-// error: a function that changes 'rows' cannot be given a function
-
-// 3. A place that outlives its buffer.
-let first (rows: Buffer<Connection>): Connection = rows[0]
-// error: 'rows' is only lent, so a part of it cannot be given out
-
-// 4. Breaking a type's condition through a wider name.
-let bump (n: change i64): unit = n <- n + 1
-let mut port = Port 65535
-bump (change port)
-// error: 'change' needs exactly the type i64, and this is a Port
-
-// 5. Finishing twice, on one of two ways.
-let use t = Transaction.start database
-if isGood then Transaction.commit t
-Transaction.log t
-// error: 't' may be handed over here already
-```
+`lent` is inferred like the other limits, and written in exported signatures. So `length connections` and `connections
+|> each (fun c -> ping c)` work. `filter` and `sort` do not: they would need a second owner.
 
 ## Level 3: `gc`
 
-A `gc` type is used like any other. Its values are counted too, and a collector finds the circles that counting leaves
-behind. It runs only when a value of a `gc` type is *made*, never in between.
-
-**The promise not to use it** is an effect: making a value of a `gc` type has the effect `gc`. An exported function or
-a script without `gc` in its `uses` line therefore never runs the collector, by the rules of 1.2 and without a new mark.
-`process` must not imply `gc`, nor `threads` and `shared` below: a started program cannot run *our* collector. The
-effect does not make a function impure for contracts; changing a `ref` does, through `state`.
-
-### Which collector
-
-The starting point was Isoline's. Its documentation shows a problem: WebAssembly's collected objects have no
-finalizers ("the standard has none"), and linear memory cannot hold a reference to one.
-
-| | Isoline's collector for `gc` types | A collector of our own for `gc` types, in linear memory |
-|---|---|---|
-| A `Node` with a `str` in it | when the `Node` dies, nobody lowers the count of the `str`: a leak, or every text is copied | works |
-| A `list<Node>` | needs a second kind of list, and all generic code twice | works |
-| Finding what is in use | exact, by the engine | not needed: it takes counts away along the edges and looks at what reaches zero ("trial deletion", Bacon and Rajan) |
-| Speed for programs full of circles | better | worse, by how much is not known |
-| Native code | needs the collector there too | the same code |
-
-**Recommended: our own.** It is small, because each type needs a function "visit the parts" for freeing anyway, and it
-looks only at objects that can lie on a circle: one bit in the header, set when a `gc` value is made, and passed on to
-whatever holds such an object. The language does not depend on this choice, except that with Isoline's collector a `gc`
-type could hold neither texts nor lists without a copy. Open question 1.
+A `gc` type is used like any other. Its values are counted too, and a collector of our own finds the circles that
+counting leaves behind. It runs only when a value of a `gc` type is *made*. That is the effect `gc`, so **a `uses` line
+without `gc` is the promise not to use the collector**. The effect does not make a function impure; the table of effects
+gets a column for that. Why not Isoline's collector: [appendix B](#b-whose-collector). In short: it has no finalizers,
+so a collected `Node` could never release the text that it holds.
 
 ## How the levels meet
 
 | Holder → content | Level 1 | `own` | `gc` |
 |---|---|---|---|
-| Level 1 (list, record, …) | counted | the holder is owned itself; a declared type must say so | counted; the holder can now be on a circle |
-| `ref`, `lazy`, `seq` | counted; no function in a `ref` | error | `ref`: fine; the others: error, since a `gc` value holds a `ref` |
-| `own` (record, `Buffer`) | counted; released with the owner | belongs to it, finished with it, last field first | counted |
+| Level 1: list, record, … | counted | the holder is owned too | counted; may now lie on a circle |
+| `ref` | counted; no function | error | counted |
+| `lazy`, `seq` | counted | error | error, a `gc` value has a `ref` |
+| `own` | counted, released with the owner | finished with it, last field first | counted |
 | `gc` | counted | error: nobody knows when it ends | the normal case |
-
-A `match` on level 1 or `gc` gives counted names that can be kept. On an owned name it lends the parts, unless an arm
-gives one on. On a new owned value the arm is the owner.
+| `Lock` | without `ref`, function, `lazy`, `seq` | only without `closed by` | error |
 
 ## Threads
 
 ### Starting and waiting
 
-**Recommended: calls that start threads and return when all have ended.** There is no thread that outlives its call, and
-at first no handle for one:
+**Threads are started by calls that return when all of them have ended.** No thread outlives its call, and there is no
+handle to await. With this, the rules for lambdas need no addition: a thread may read what the caller owns.
 
 <!-- endo-no-check -->
 ```endo
-uses console, fs.read, net, threads, shared 0, diverge
-
 let sizes = files |> Thread.map (fun path -> File.readAll path |> Result.map byte_length)
-
 let (users, orders) = Thread.both (fun () -> loadUsers ()) (fun () -> loadOrders ())
-
-let served = Lock.make 0
-Thread.serve 8 (fun () -> accept listener) (fun (connection: own Connection) ->
-    answer connection
-    Lock.change served (fun n -> n <- n + 1))
 ```
 
-- `Thread.serve count next handle` calls `next` in the calling thread until it gives `None`, and hands each value to
-  one of `count` threads. This is what a server needs.
-- Since the call waits, the borrow rules need no addition: a thread may *read* what the caller owns, such as a large
-  table, as any lambda may.
-- What this cannot say: start something here and await it in another function. `Thread.scope` with handles can follow.
-  It needs one more rule: what a thread borrows stays lent until the *scope* ends, not until `start` returns.
-- Results come back in the order of the input, whatever the order of the work.
-- Starting threads has the effect `threads`. Background jobs at the prompt are processes, and have nothing to do with it.
+- `Thread.serve count next handle` calls `next` in the calling thread until it gives `None`, while `count` threads
+  handle the values. The three kinds above cover servers and parallel work on data.
+- What this cannot say: start here, await there. `Thread.scope` with handles can follow later. It needs one more rule:
+  what a thread borrows stays lent until the *scope* ends.
+- Results come in the order of the input. Starting threads has the effect `threads`. Jobs at the prompt are processes,
+  and have nothing to do with this.
 
 ### What may cross
 
-A type variable or function parameter in a signature can have the limit `crosses`, beside today's `comparable`:
-`map<'a: crosses, 'b: crosses> : (f: 'a -> 'b crosses) -> list<'a> -> list<'b> uses threads`. For a user's own
-function it is inferred, and written if the function is exported.
+The limit `crosses` stands at a type variable or a function parameter: `map<'a: crosses, 'b: crosses> : (f: 'a -> 'b
+crosses) -> list<'a> -> list<'b> uses threads`.
 
 | Value | Crosses? |
 |---|---|
-| Level 1 without a `ref` | yes, shared without a copy |
-| `ref`, `gc`, and whatever contains one | no; the hint names `Lock`, or a copy of its content |
-| A function | yes, if its type has no `state`. "Holding counts as using" makes this visible |
-| `lazy`, `seq` | yes. Two threads may compute a `lazy` at once; the first result stays. The body is pure, so nobody can tell |
-| Owned | handed over: yes. Lent for reading: yes, if its parts cross. Lent for changing: no |
-| `FileHandle` and other handles of the system | handed over only: reading moves a position that the type does not show |
-| `Lock`, `Atomic` | yes, that is their purpose |
+| Level 1 without a `ref`; `Lock`, `Atomic` | yes, shared without a copy |
+| `ref`, `gc`, and whatever contains one | no; the hint names `Lock` |
+| A function | if it has no `state`; by the invariant it then holds no `ref` |
+| Owned, handed over | yes, if its parts cross |
+| Owned, lent for reading | yes, if its parts cross. **A type without visible parts, such as `FileHandle`, does not**, unless its declaration says so: reading a file moves its position |
+| Owned, lent for changing | no |
 
-**Why no data race can be written.** Two threads can reach the same memory only through immutable values, through owned
-values that are lent for reading (which nobody can change meanwhile), or through a `Lock` or `Atomic`. A thread's function
-cannot have `state`, so it reaches no outer `ref`, top-level `let mut` or property of the shell; a `ref` that it makes
-itself is fine. A local `ref` of the function around it counts as `state` here.
+**Why no data race can be written.** Threads reach the same memory only through immutable values, through owned values
+that nobody can change meanwhile, and through a `Lock` or `Atomic`. A thread's function cannot have `state`, so it
+reaches no outer `ref`, top-level `let mut` or property; here a local `ref` of the function around it counts as `state`
+too.
 
-For this, **`process` must stop implying `state`** (the spec, D7). Otherwise a function that says `uses process` could
-hide a changed `ref`, and `files |> Thread.map (fun file -> & convert (file))` would have to be refused. A started
-program cannot reach our memory, so nothing true is lost.
+For this, `process` must not imply `state`: a function that says `uses process` could otherwise hide a changed `ref`.
+That is now part of plan 1.2. The commands that change the session, such as `source`, get `state`. And two threads share
+one working directory and one environment, so `cd` and `Env.set` should have `state` as well (question 3).
 
-<!-- endo-no-check -->
-```endo
-let count = ref 0
-files |> Thread.each (fun file -> count <- count.value + 1)
-// error: 'count' is a ref, and a thread cannot use one from outside
-//   fix: use 'Lock.make 0', or give the numbers back with Thread.map and add them
-```
+### How values are shared
 
-Two traps are in the runtime rather than in the types. Both have to be tests:
+Counting with atomic operations is slow, so an object is counted that way only after it was **marked** as shared, as in
+Lean and Koka. Every way to a second thread has to mark; each of these four is a test:
 
-- **Counts.** Before a value crosses, it and all it holds are marked as shared, and from then on counted with atomic
-  operations. Lean and Koka do this. It takes time in proportion to the value, once. It is needed for lending too: a
-  thread that takes a `str` out of a lent `Buffer<str>` changes the count of that `str`. A `Buffer<f64>` has nothing
-  to mark.
-- **Later additions.** Whatever is put into a `Lock` must be marked at that moment. Otherwise an unmarked value becomes
-  reachable from two threads that count it without atomic operations.
+1. **Crossing.** The value and all it holds are marked before the thread starts, also if it is only lent: a thread that
+   takes a `str` out of a lent `Buffer<str>` counts that `str`.
+2. **Into a `Lock`.** What a change put into the content is marked before the lock is released.
+3. **A `lazy` that was marked.** One thread takes the body out with one atomic exchange and computes; others wait. The
+   value is marked before it is stored. If the body fails a check, it goes back, and the program stops. The wait cannot
+   be part of a circle: a `lazy` holds only older ones, and its body is pure, so it takes no lock, and ends.
+4. **What a thread reaches without crossing.** Each thread has its own copy of the top-level *names*; the objects are
+   the same. They are marked when a thread is started, those that are new since the last time. Constants in the code and
+   the library's data are never counted.
 
-`Atomic` exists for whole numbers and `bool`, with sequentially consistent operations only. Weaker orders are a source
-of mistakes that no rule here finds.
+`Atomic` exists for whole numbers and `bool`, with sequentially consistent operations only.
 
 ### A mistake in a thread
 
 - An `Error` is a value: `Thread.map` gives a `list<result<…>>`, and an unused `result` is an error already.
-- A failed check stops the program, as everywhere (the spec). The other threads are told to stop, as by Ctrl-C, their
-  cleanup runs, and the message names the place. So one failed check in a handler ends a server.
-- `Lock.change` that is stopped in the middle leaves the lock *broken*: nobody sees half a change. Whoever wants it
-  then, which can only be cleanup code, gets an error that is printed, as for other errors in cleanup.
+- A failed check stops the program, as everywhere (the spec): the other threads are stopped as by Ctrl-C, and values are
+  finished. So one failed check in a handler ends a server (question 2).
+- A `Lock.change` that is stopped in the middle leaves the lock *broken*. Only cleanup code can still ask for it, and
+  gets an error that is printed. Nobody sees half a change.
 
-### Locks, and no circle of waiting threads
+### Locks
 
-A `Lock` can only be used through a function that gets its content: `Lock.read`, `Lock.change`. There is no guard to
-forget. Its content cannot contain a function, `lazy`, `seq` or a `ref`, nor, by the rule for `gc`, lead back to the same
-lock: with a function in it, a circle could hide, and `gc` does not cross. An owned value in a lock is finished when its
-last user is gone.
+A lock is used through a function that gets its content, so there is no guard to forget. `read` is like `change : (lock:
+Lock<'a, 'n>) -> (f: mut 'a -> 'b uses shared above 'n) -> 'b uses shared 'n`.
 
-**Levels.** A lock has a number, its level, which is 0 if nothing is said. Who holds a lock can only take one with a
-*higher* level. Functions say what they take: `uses shared 10` means "takes locks, none below 10", `uses shared` only
-touches atomics. This is D18's limit beside an effect, inferred and proposed by `--fix` like the others.
+**Levels.** Each lock has a number, 0 if nothing is said. Who holds a lock can only take one with a *higher* number.
+`uses shared 10` says "takes locks, none below 10", and `uses shared` "only atomics". It is D18's limit beside an
+effect, inferred, and written by `--fix`.
 
 <!-- endo-no-check -->
 ```endo
@@ -394,167 +343,225 @@ let journal = Lock.at 20 emptyJournal
 let sell (item: str): unit
     uses shared 10
   = Lock.change stock (fun s ->
-        remove (change s) item
-        Lock.change journal (fun j -> append (change j) item))      // 20 > 10: fine
+        remove (mut s) item
+        Lock.change journal (fun j -> append (mut j) item))         // 20 > 10: fine
 
 Lock.read journal (fun j -> sell (last j))
 // error: 'sell' takes locks from level 10, and 'journal' with level 20 is held here
-
-Lock.change stock (fun a -> Lock.change stock (fun b -> …))
-// error: level 10 is not above 10. The same lock twice would wait for itself
 ```
 
-While a lock is held, three things are refused: `threads`, `diverge` (and so `process`), and calling a function whose
-effects are not stated. The second also keeps an endless loop from blocking everybody.
+- While a lock is held, three things are refused: `threads`, `diverge` (and so `process`), and calling a function whose
+  effects are not stated.
+- **The content cannot contain a type that is `closed by` a function.** Such a value would end with the last user of the
+  lock, which is no place in the program, and its closing function could want a lower lock. So a pool of open
+  connections in a lock cannot be written; give each thread its own.
+- The checker alone handles levels that are written as numbers. Computed ones, such as a lock for each account, need Z3;
+  until then a check at run time compares them and stops with a message instead of hanging. They can come later, as can
+  `Lock.changeBoth a b f` for two locks of one level.
+- [Appendix C](#c-why-levels-are-enough) shows why this is enough.
 
-**Why this is enough.** Suppose some threads wait in a circle. A thread waits for the threads that it started, or for a
-lock. Whoever waits for its threads holds no lock, so only the thread that started *it* can wait for it, and that one
-holds no lock either; going on like this leads up the tree of calls and never back. So all wait for locks, each for a
-higher level than it holds, and that is no circle. One duty for the runtime: if all workers are busy, a thread that
-waits for its own runs them itself, or nested calls would wait for workers that never come.
-
-| Shown by the checker alone | Needs Z3 (stage 3 of the spec) |
-|---|---|
-| Levels that are written as numbers. All of the example above | Levels that are computed, such as a lock per account with its number |
-
-Until there is a proof, a computed level is compared at run time: each thread knows its highest one, and the program
-stops with a message instead of hanging. For the usual case, two locks of one level, `Lock.changeBoth a b f`
-takes them in a fixed order. That `a` and `b` are different locks is a duty like an index in range.
-
-**What is not covered:** waiting for something outside, such as a socket, a pipe, a process, a file lock or a person.
-Two threads that talk through a socket can still wait for each other. Channels are left out at first; receiving from
-one will have the effect `diverge`, since nothing shows that a sender comes. A thread may also wait very long for a lock
-that others keep taking. Someone at the prompt sees nothing of all this, not even a word.
+**Not covered:** waiting for a socket, pipe, process, file lock or person. Two threads that talk through a socket can
+still wait for each other. Channels are left out at first; receiving from one would have the effect `diverge`.
 
 ## Floats without not-a-number
 
-**`f64` and `f32` never hold not-a-number. Infinity stays a value**, so that an overflow is no new way to fail. The type
-promises this, not the operator: every function of the library that gives an `f64` keeps to it, also `sum`.
+**`f64` and `f32` never hold not-a-number. Infinity stays a value** (question 5). The type promises it, not the
+operator.
 
 | Operation | Can give not-a-number |
 |---|---|
-| `a + b`, `a - b` | infinity minus infinity |
-| `a * b` | 0 times infinity |
-| `a / b` | 0 / 0, infinity / infinity. `1.0 / 0.0` is `inf` |
-| `a % b` | `b` is 0, or `a` is infinite |
+| `a + b`, `a - b`, `a * b`, `a / b`, `a % b` | infinity minus infinity, 0 times infinity, 0 / 0, infinity / infinity, `% 0`, infinity `%` |
 | roots, logarithms, `**`, sine and the like | outside of their domain |
-| negation, `abs`, `min`, `max`, comparison, rounding, from a whole number | never |
-| `x + c`, `x * c`, `x / c` with a finite literal `c`, not 0 for `*` and `/` | never; the checker knows this alone |
+| negation, `abs`, `min`, `max`, rounding, from a whole number; `x + c`, `x * c`, `x / c` with a literal `c` that is not 0 | never |
 
-- Each other operation is a duty to prove, with a mark in the tree like integer overflow. Until it is proven, the
-  program checks the result and stops with the place. That is one comparison. Since not-a-number passes through
-  `+ - * /`, one check at the end of an expression is enough.
-- **The raw types are `ieee64` and `ieee32`.** Their arithmetic never stops and can give not-a-number. `f64 x` converts
-  with a check, `tryF64 x` gives an `option`. Loops over large buffers compute in `ieee64` and convert once at the end,
-  because a check in each step keeps a compiler from using vector instructions.
-- `==` and `<` on `f64` are now a real equality and order, so `sort`, `max` and `distinct` need no special case. An
-  `ieee64` can be compared directly, by the rules of IEEE 754, but is not `comparable` or `ordered` for generic code.
-- **A trap for the prover:** `0.0 == -0.0` is true, but `1.0 / 0.0` and `1.0 / -0.0` differ. So `a == b` on floats, or on
-  anything that contains them, must not become "a and b are the same" in Z3.
-- `parseF64 "nan"` gives an `Error`; `inf` stays. Bytes from files are read as `ieee64`, and so are results of C
-  functions.
+- All others are duties to prove, and until then a check. It passes through `+ - * /` and negation, so **the check
+  stands where the value leaves them**: before a comparison, a call, a conversion, a store. It cannot stand later:
+  `(0.0 / 0.0) > 1.0` is `false`, and C's `pow(nan, 0)` is 1.
+- Every `f64` that comes from the host is checked too, such as `ProcessInfo.cpu`.
+- `ieee64` and `ieee32` are the raw types, for bytes, for C, and where not-a-number is wanted. `f64 x` converts with a
+  check, `tryF64 x` gives an `option`. They compare by IEEE 754, and are not `comparable` or `ordered` in generic code.
+- `==` on `f64` becomes an equivalence and `<` a total order, so `sort` needs no special case. **It is not equality:**
+  `0.0 == -0.0`, but `1.0 / 0.0` and `1.0 / -0.0` differ. The prover must not replace one by the other, and a hash must
+  give both the same number.
+- With infinity, proving `a - b` needs `isFinite` in a `requires`. Until then an average of variables is one more "place
+  that needs a proof", and `sum xs / f64 (length xs)` stops for an empty list instead of giving `nan`.
 
 ## Raw memory
 
-Endo needs it for device registers and C functions, but not before there is native code: inside of WebAssembly there
-is no address to reach. Then, in modules only:
-
-<!-- endo-no-check -->
-```endo
-let readStatus (device: Uart): u32 =
-    unsafe because "Uart is only made from the board's address table"
-        Raw.readVolatile<u32> (device.base + 0x18)
-```
-
-- `unsafe because "…"` is an expression, the counterpart of `assume … because`. `Raw.…` and functions declared
-  `extern` work only in it. It switches off nothing else: types, ownership and effects are checked in there too.
-- `endo check` lists each one with its reason, also in imported files; `--forbid unsafe` makes them errors; `.endoi`
-  marks contracts that rest on one. The effects of an `extern` function are written by hand, believed, and listed.
-- Unlike a wrong `assume`, a wrong `unsafe` is not caught when it runs, and can break any value of the program. This is
-  the first thing in Endo of which that is true. It weakens the spec's "`assume` is the only way round a proof".
+Left out until there is native code; only the words `unsafe` and `extern` are reserved. Whatever comes will weaken the
+spec's "`assume` is the only way round a proof", so it needs a decision of its own.
 
 ## What the runtime needs
 
 **ASSUMPTION, to be confirmed by the engine's session:** threads share linear memory only, each thread is a store of its
 own, collected objects stay in their store, the host starts threads. Isoline's `docs/threads.md` and
-`docs/garbage-collection.md` say the same today (at `16bb7f7cf`): shared collected objects and starting threads from
-inside are out of scope.
+`docs/garbage-collection.md` agree with this at `16bb7f7cf`.
 
-- **Levels 1 and 2 move to linear memory**, with an allocator: a heap for each thread, and freeing from another thread.
-  Strings, lists, records and functions are collected objects today. So `runtime.wat`, the data part of `src/codegen`
-  and the way the host reads values are written anew. This is by far the largest part of this design.
-- The port's design chose collected objects because the alternative needed "finding references on the stack". Counting
-  does not: the counts are exact, and neither freeing nor the collector looks at the stack.
-- **A safety net is lost.** Today a mistake in Endo's compiler cannot corrupt memory, since WebAssembly checks each
-  object. In linear memory, one forgotten count is a use after free, though still inside of the sandbox, and in native
-  code not even that. So today's code generator stays as a second engine for tests, and a test build fills freed
-  memory and counts what is left at the end.
-- After a failed check, the counts held by the calls that were left are lost. A script ends anyway. At the prompt, the
-  shell looks through its values between two commands and frees what nothing holds, with the same "visit the parts".
-- A thread starts with a copy of the values at the top level, not by running that code again.
-- Stopping a thread wakes it and lets it throw. `Store::interrupt()` would end its store without cleanup.
-- Functions of the host are called by several threads at once, so environment, working directory and output need locks.
-- A module's memory is shared or not when it is compiled, and a shared one costs more in the interpreters. Whether
-  everything is always shared, or the library exists twice, is decided by a measurement.
-- Nothing here has been measured for Endo. Before level 1 moves, a trial has to compare time, size and start.
+- An allocator in linear memory, with a heap for each thread and freeing from another thread. `runtime.wat`, the data
+  part of `src/codegen`, and how the host reads values are written anew.
+- Today's code generator stays as a second engine for tests, and a test build fills freed memory and counts what is
+  left.
+- A closing function runs after a jump, so each owned value with one needs code for that way out.
+- Stopping a thread wakes it and lets it throw; `Store::interrupt()` is a trap and would skip cleanup. Functions of the
+  host are called by several threads at once.
+- Whether every module uses shared memory, or the library exists twice, is decided by a measurement.
+- Pointers have 4 bytes: at most 4 GiB for a program with all its threads. Native code can decide anew.
 
-## What changes for programs of before
+### Costs
 
-After the move of level 1, nothing: values look the same. The changes come from rules, and **these should come early**,
-with the conversion of the files at the switch or right after it, so that nothing is written that has to change later:
+Nothing here was measured for Endo. A trial has to compare time, size and start before level 1 moves.
 
-| # | Rule | Who meets it |
-|---|---|---|
-| E1 | `gc` on types that can form a circle, although all is still collected; the effect `gc` | nobody in the repository |
-| E2 | Holding counts as using | functions that hold a `ref` and do not say `state` |
-| E3 | `f64` without not-a-number, `ieee64` | two tests, `list_sort_nan` and `max_min_abs` |
-| E4 | An open file has one owner: `(h, h)`, `[h; h]` and a lambda that outlives the file's name are errors. Task 3 of 1.2 accepts `Some (h, h)` | nobody: six files in the tests and examples open a file, and none does this |
-| E5 | Reserved words, each only in its position where possible: `own`, `gc`, `change`, `crosses`, `unsafe`, `extern`, `ieee32`, `ieee64` | nobody: no name in the strict tests, the examples and the library |
-| E6 | `process` implies neither `state` nor `gc`, `threads`, `shared` | functions with `process` that also use a `ref` or property and rely on the one word |
-| E7 | No operation tells whether two values are the same object, or when one is freed | true today; stays so |
+- **The prompt gets a collector.** After a failed check or Ctrl-C, the calls that were left have counts that nobody
+  gives back. So before the next command, the shell walks through *all* values of the session, counts them anew, and
+  frees the rest. That is a full mark and sweep, also for users who never write `gc`. A script just ends.
+- **Shared is for ever.** A marked object is counted with atomic operations and never reused in place, also after the
+  threads have ended. So one `Thread.map` over a table makes later changes of its parts copy. The same holds for level 1
+  values in a `Lock`; only owned content changes in place there.
+- **Marking takes time** in proportion to the value. For an owned buffer it is not "once": what was added since has to
+  be marked at the next call, so the buffer keeps a flag or is looked through again.
+- **Each thread is a store with every module of the session**, at the prompt one for each command so far. That needs a
+  pool of threads that stay ready.
+- Counting itself, and a branch at each count. The Koka paper reports a tree benchmark within 10 % of C++'s `std::map`,
+  but through a C compiler and a tuned allocator; here all goes through Isoline's compiler.
+- Freeing a long list takes time in proportion to its length, where its last user is done, and must not recurse.
+- An element of a `list<i64>` takes 40 bytes on Isoline today, and would take 24 (computed from the layouts).
 
-Later, `let manual` becomes an error or superfluous, and `endo check --fix` can rewrite it. A script with `let use` and
-arms stays as it is.
+## Rules that come early
 
-## From the comparison with Rattle
+So that no program is written that has to change later:
 
-| Topic | Place |
-|---|---|
-| Limits on effects (paths, hosts, programs) and on imports | A plan of its own after 1.2, on D18. Lock levels use the same mechanism, so it comes first |
-| Own types that must be finished | Here: `own type … closed by` |
-| Warnings about contracts that promise nothing | Plan 1.3 |
-| A page on what is trusted and which holes are known | A page in the documentation, started now and extended by each stage |
+| # | Rule | When | Who meets it |
+|---|---|---|---|
+| E1 | The mark `gc` on types that can form a circle. The effect comes with level 3 | with the switch | nobody in the repository |
+| E2 | Holding counts as using, with the limit `crosses` | Task 4c of 1.2, or later with a run of `--fix` | functions that hold a `ref` without `state` |
+| E3 | `ieee32`, `ieee64` reserved; a constant such as `0.0 / 0.0` is an error; `parseF64 "nan"` gives an `Error` | with the switch. The checks need the engine and come later | two tests |
+| E4 | `Some (h, h)` is an error, `'h' is given on twice` | Task 3 of 1.2, which accepts it today | nobody |
+| E5 | Reserved: `own`, `gc`, `crosses`, `lent`, `unsafe`, `extern`, where each can stand | with the switch | nobody |
+| E6 | `process` implies everything except `state` | **in 1.2 now** (R153) | few: a file that uses both |
+| E7 | Nothing tells whether two values are one object, or when one is freed | true today | nobody |
+| E8 | `cd`, `Env.set`, `let export`, `set`, `unset` have `state` beside `env` | 1.2, if question 3 says yes | scripts that change the folder |
+
+A function that closes its argument cannot say so before `own` exists. Such programs do change later; `--fix` can add
+the word. None of this may hold up the switch.
 
 ## Stages
 
-| | Part | Needs | Can be left out at first |
-|---|---|---|---|
-| A | The early rules, the page on trust | 1.2 | |
-| B | `own`, `change`, `closed by`, `Buffer` | A, and the engine's part for `change` parameters and `Buffer`. **No change of memory:** it works on today's collected objects | `own 'a` in user functions, paths with `[i]` |
-| C | Level 1 and 2 in linear memory, the collector for `gc` | A, and a trial | reuse in place beyond the simple cases |
-| D | Threads, locks, atomics | B, C, limits on effects | `Thread.scope`, channels, computed levels |
-| E | Proofs for floats, indices of buffers, levels, `old` | 1.3 and the verifier | |
-| F | `unsafe`, `extern` | Isoline makes native code | |
+| | Part | Needs |
+|---|---|---|
+| A | The early rules, the page on trust | 1.2; E3's checks: a new mark in the tree, and the engine |
+| B | `own`, `mut`, `closed by`, `Buffer`, on today's collected objects | A, and the engine for `mut` parameters and `Buffer` |
+| C | Levels 1 and 2 in linear memory, the collector and the effect `gc` | A, and a trial that shows it is worth it |
+| D | Threads and locks with written levels; later `Atomic`, computed levels, `Thread.scope`, channels | B, C, limits on effects |
+| E | Proofs for floats, indices and levels; `old n` in `ensures` for `mut` parameters | 1.3 and the verifier |
+| F | Raw memory | native code, and a decision |
 
-B is useful alone. C is the risk. If its trial fails, B stays, and D has to be thought
-over: without shared values, threads could only copy.
+If the trial for C fails, B stays, and threads could only copy.
+
+**From the comparison with Rattle:** own types that must be finished are here, as `closed by`. Limits on effects (paths,
+hosts, programs) and on imports get a plan of their own after 1.2, on D18; lock levels use it, so it comes first.
+Warnings about contracts that promise nothing belong to plan 1.3. What is trusted, and which holes are known, becomes a
+page of the documentation, started now.
 
 ## What this does not give
 
-- No proof that programs are free of races in a wider sense: two correct locked steps with a gap in between are still
-  a mistake in logic. No fairness, and no promise about time.
-- No protection from running out of memory or stack; no graph structures without `gc`, indices or names; no returned
-  places; no owned value in a stored function.
-- No survival of a failed check in one handler of a server. Proving the checks away is the answer.
-- The checker itself is trusted. Its rules are argued here, not proven, and each refused example becomes a test.
+- Two correct locked steps with a gap in between are still a mistake in logic. A thread may wait long for a lock. Memory
+  and stack can run out, and a list can keep growing.
+- The checker is trusted. Its rules are argued here, not proven; each refused program here becomes a test.
 
-## Open questions for the owner
+## Questions for the owner
 
-1. **Whose collector serves `gc`?** Recommended: our own in linear memory, not Isoline's, because the latter cannot
-   release counted values. This differs from the first idea.
-2. **Is it acceptable that a function cannot return a place inside of a buffer?** Recommended: yes. It is what keeps
-   lifetimes out of the language. Rust's way can be added later without breaking programs, but not taken away.
-3. **Threads only as calls that wait, without start and await?** Recommended: yes at first.
-4. **Does infinity stay a value of `f64`?** Recommended: yes.
-5. **Do E1 to E6 come with the switch?** Recommended: with the conversion if they are ready, otherwise directly after.
-   They must not hold it up.
+1. **Does the end of the owner finish a value silently, like a destructor?** Recommended: yes. The alternative is an
+   error until it is written. That shows every closing, and makes scripts longer.
+2. **Does a failed check in one handler end the whole server, until proofs exist?** Recommended: yes for now, knowingly,
+   and as the first thing to look at again. If only this handler failed, it could leave broken locks that others need.
+3. **Do `cd` and `Env.set` count as `state`?** Recommended: yes, since all threads share both. It changes the approved
+   table of effects, and scripts that use them say one more word.
+4. **Is the word for "may change it" `mut` or `change`?** Recommended: `mut`, as in this text. It is reserved already,
+   and known from `let mut`. `change` is a likely name in programs, and would have to be reserved everywhere.
+5. **Does infinity stay a value of `f64`?** Recommended: yes. Without it, each `+` and `*` could fail by overflow. With
+   it, some proofs need `isFinite`.
+
+<!-- endo-no-check -->
+```endo
+// 1. Recommended: closed after the second line. Else an error: write 'let use' or 'File.close file'.
+let file = (File.open path "r")?
+File.readLine file
+
+// 2. Recommended for now: one client that sent nothing ends all connections.
+Thread.serve 8 next (fun (c: own Connection) ->
+    reply c (100 / c.received))
+
+// 3. Whose folder is read? Recommended: with 'state', this is an error.
+let inFolder (dir: str) = (& cd (dir); ignore (File.readAll "notes.txt"))
+dirs |> Thread.each inFolder
+
+// 4. Recommended: the first.
+append (mut numbers) 5
+append (change numbers) 5
+
+// 5. Recommended: (inf, inf). Else a failed check, as for whole numbers.
+println (1.0 / 0.0, 1e308 * 10.0)
+```
+
+## Appendix
+
+### A. Why level 1 has no circles
+
+| Value | Can it reach itself? |
+|---|---|
+| number, `str`, list, tuple, record, union, option, result | no: it holds only what existed before it |
+| function, partial application | no, for the same reason. **A duty for the compiler:** a local `let rec f … and g …` holds itself today. Instead, the group shares one object with what it captures from *outside* |
+| `lazy` | no: it changes once, but to a value made only of what its body holds, which is older. `let rec` is only for functions |
+| `seq`, top-level `let mut` | no: the first remembers nothing, the second is a root and no object |
+| `Lock` | it changes, but its content holds no function, `lazy`, `seq` or `ref`, and the rule for `gc` covers types that lead back to the lock. There the mark does not help, since `gc` does not cross: use numbers or names |
+| `ref` | **yes.** Its content holds no function (the spec), and by the invariant a `lazy` or `seq` in it holds no `ref`. So the types show every circle |
+
+The limit is decided in the body, where the `lazy` or function is *made*, because a hidden `ref` can leave in many ways:
+in the result, through a callback, in a declared type such as `{ get: lazy<i64> }`, or in a parameter lent for changing.
+
+### B. Whose collector
+
+| | Isoline's | Our own, in linear memory |
+|---|---|---|
+| A `Node` that holds a `str` | the standard has no finalizers, so nobody lowers the count: a leak, or each text is copied | works |
+| `list<Node>` | linear memory cannot hold a collected reference: a second kind of list | works |
+| How it finds garbage | from the roots, exact | takes counts away along the edges, and looks at what reaches zero ("trial deletion", Bacon and Rajan). It never looks at the stack |
+| Many circles | faster | slower; how much is not known |
+| Native code | needs that collector there | the same code |
+
+Ours only needs to look at objects that can lie on a circle, by one bit in the header. The bit is set on every `ref` and
+every value of a `gc` type when it is made, and on whatever is made holding an object with the bit. A `ref` needs it
+even when it is empty, since it can be filled later, by code that does not know the type. The cost is one more look at
+the parts of each new object, in every program.
+
+### C. Why levels are enough
+
+Suppose some threads wait in a circle. A thread waits for threads that it started, for a lock, or for a `lazy` that
+another one computes. The last cannot be part of a circle, see above. Whoever waits for its threads holds no lock,
+because `threads` is refused while one is held. So only the thread that started *it* can wait for it, and that one holds
+no lock either; this leads up the tree of calls and never back. What is left are threads that wait for locks, each for a
+higher level than all it holds, and that is no circle.
+
+This needs that the checker sees every place that takes a lock, also the closing functions that nobody wrote a call for.
+Hence "each end is a call", and no `closed by` in a lock. One duty for the runtime: if all threads of the pool are busy,
+a thread that waits for its own runs them itself.
+
+### D. More programs that are refused
+
+<!-- endo-no-check -->
+```endo
+// A buffer that moves while somebody has a place in it: the lambda enters itself through 'again'.
+// (The plain form, 'Buffer.each rows (fun row -> append (mut rows) row)', is refused by rule 3.)
+let twist (f: (unit -> unit) -> unit): unit = f (fun () -> f ignore)
+twist (fun again -> Buffer.update (mut rows) 0 (fun row -> again ()))
+// error: a function that changes 'rows' cannot be given a function
+
+// 'next' runs beside the handlers.
+Thread.serve 8 (fun () -> (append (mut seen) 1; accept listener))
+               (fun (c: own Connection) -> println (total seen))
+// error: 'seen' is lent for changing to the first function, and the second one reads it
+
+// A closing function with a lock of its own. 'Lease' is closed by 'giveBack', which uses shared 10.
+Lock.change journal (fun j -> (let lease = takeLease (); append (mut j) "taken"))
+// error: 'lease' ends here, and 'giveBack' takes locks from level 10; 'journal' with level 20 is held
+```
