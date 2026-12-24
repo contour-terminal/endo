@@ -178,7 +178,14 @@ namespace
             !words.empty() && words.find_first_of("$`'\"\\{}()<>|&~") == std::string_view::npos;
         auto list = std::string {};
         if (words.starts_with("$(") && words.ends_with(')'))
-            list = std::format("(& {} | (lines))?", words.substr(2, words.size() - 3));
+        {
+            // Of several commands, the `&` and the pipe would only belong to one.
+            auto const command = words.substr(2, words.size() - 3);
+            auto const isSingle =
+                command.find_first_of(";&\n") == std::string_view::npos && !command.contains("||");
+            if (isSingle)
+                list = std::format("(& {} | (lines))?", command);
+        }
         else if (isPlain && words.find_first_of("*?[") != std::string_view::npos)
             list = std::format("(& ls -d {} | (lines))?", words);
         else if (isPlain)
