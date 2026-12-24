@@ -24,6 +24,7 @@ Endo has a new language, and files for older versions need changes.
 - A line is checked as a whole before anything of it runs
 - Ctrl+C at the prompt gives up the line, also one over several lines
 - `exit` and Ctrl+D warn once if a job is stopped
+- What is typed while a command runs is there at the next prompt
 - Times that the prompt shows on a terminal are local times
 - Closing the terminal window ends background jobs
 - On Windows, `~` follows `HOME`, which the shell sets if it is not set
