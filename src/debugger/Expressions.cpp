@@ -69,8 +69,8 @@ namespace
         }
 
         /// @return Whether two types are the same. The type variables can have other numbers, but each one
-        /// the
-        ///         same in all calls.
+        /// has
+        ///         the same in all calls.
         [[nodiscard]] bool isSame(TypeId leftId, TypeId rightId)
         {
             auto const& one = _left[leftId];

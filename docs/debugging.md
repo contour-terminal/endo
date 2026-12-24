@@ -63,6 +63,7 @@ What the program prints appears in the debug console. It cannot read anything: i
 
 Where the program stands, you can compute with what is visible there:
 
+<!-- endo-no-check -->
 ```endo
 numbers |> filter (_ > start) |> length
 ```

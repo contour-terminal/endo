@@ -67,9 +67,9 @@ std::optional<debugger::HitRule> hitRuleOf(std::string_view text)
         rule.comparison = row->comparison;
         text = trimmed(text.substr(row->text.size()));
     }
-    auto const* const end = text.data() + text.size();
-    auto const [rest, error] = std::from_chars(text.data(), end, rule.number);
-    if (error != std::errc {} || rest != end || (rule.comparison == Multiple && rule.number == 0))
+    auto const [rest, error] = std::from_chars(text.data(), text.data() + text.size(), rule.number);
+    if (error != std::errc {} || rest != text.data() + text.size()
+        || (rule.comparison == Multiple && rule.number == 0))
         return std::nullopt;
     return rule;
 }

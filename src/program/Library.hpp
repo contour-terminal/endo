@@ -39,8 +39,7 @@ class LibraryModules
 
 /// @param library Has the modules.
 /// @return All modules of the library, each behind those it uses itself; or why one is missing, which is a
-/// defect
-///         of endo.
+///         defect of endo.
 [[nodiscard]] std::expected<std::vector<LibraryModule>, std::string> wholeLibrary(LibraryModules& library);
 
 /// Compiles a module of the library when it is asked for the first time, and keeps it.

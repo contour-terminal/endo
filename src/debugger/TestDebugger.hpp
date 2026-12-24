@@ -143,12 +143,6 @@ class Listener final: public IDebugEvents
     Hold _hold = Hold::No;
 };
 
-/// The external program that debugged programs run, as they write its path.
-inline std::string testProgram()
-{
-    return std::filesystem::path { ENDO_TEST_PROGRAM }.generic_string();
-}
-
 // Windows needs a drive for an absolute path.
 #if defined(_WIN32)
 inline constexpr auto File = std::string_view { "C:/work/program.endo" };

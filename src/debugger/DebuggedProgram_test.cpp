@@ -127,6 +127,12 @@ TEST_CASE("Debugger.finally_is_seen_on_both_ways")
 
 namespace
 {
+/// The external program that debugged programs run, as they write its path.
+std::string testProgram()
+{
+    return std::filesystem::path { ENDO_TEST_PROGRAM }.generic_string();
+}
+
 constexpr auto Calls = std::string_view { "uses console\n"              // 1
                                           "\n"                          // 2
                                           "let inner (n: i64): i64 =\n" // 3
@@ -140,7 +146,7 @@ constexpr auto Calls = std::string_view { "uses console\n"              // 1
                                           "for n in [1; 2] do\n"        // 11
                                           "    println (outer n)\n"     // 12
                                           "println \"end\"\n" };        // 13
-}
+} // namespace
 
 TEST_CASE("Debugger.a_breakpoint_is_at_the_next_line_with_code")
 {
