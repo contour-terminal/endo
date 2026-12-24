@@ -333,6 +333,27 @@ namespace
             return terms().equal(terms().apply("case", Sort::Integer, { value }), terms().number(number));
         }
 
+        /// @param parts The expressions for its parts.
+        /// @param values What these compute.
+        /// @return A new value that is made of parts, as made(). A number that does not fit its type is never
+        /// a part, as
+        ///         the program has stopped before. Without that, "the field is this number" and "the field
+        ///         fits its type" would contradict each other wherever the value is looked at, and prove
+        ///         everything.
+        [[nodiscard]] TermId madeOf(TypeId type,
+                                    std::span<ExprId const> parts,
+                                    std::span<TermId const> values,
+                                    std::function<TermId(TermId)> const& fact)
+        {
+            auto arePossible = terms().truth(true);
+            for (auto const& [part, value]: std::views::zip(parts, values))
+                if (auto const* const limits = limitsOf(tree().expr(part).type))
+                    arePossible = terms().both(arePossible, isWithin(*limits, value));
+            return made(type, [&](TermId value) {
+                return terms().either(terms().negation(arePossible), fact(value));
+            });
+        }
+
         /// @return A new value of which something is known.
         [[nodiscard]] TermId made(TypeId type, std::function<TermId(TermId)> const& fact)
         {
@@ -1530,7 +1551,7 @@ namespace
         TermId madeOfParts(Expr const& expr, std::function<std::string(std::size_t)> const& nameOf)
         {
             auto const parts = evaluateChildren(expr);
-            return made(expr.type, [&](TermId value) {
+            return madeOf(expr.type, expr.children, parts, [&](TermId value) {
                 auto fact = terms().truth(true);
                 for (auto const& [index, part]: std::views::enumerate(parts))
                 {
@@ -1569,7 +1590,7 @@ namespace
         {
             auto const parts = evaluateChildren(expr);
             auto const* const record = fieldsOf(expr.type);
-            return made(expr.type, [&](TermId value) {
+            return madeOf(expr.type, expr.children, parts, [&](TermId value) {
                 auto fact = terms().truth(true);
                 for (auto const& [index, name]: std::views::enumerate(kind.fields))
                 {
@@ -1639,7 +1660,7 @@ namespace
         TermId evaluate(ListExpr const&, Expr const& expr)
         {
             auto const elements = evaluateChildren(expr);
-            return made(expr.type, [&](TermId list) {
+            return madeOf(expr.type, expr.children, elements, [&](TermId list) {
                 auto fact =
                     terms().equal(lengthOf(list), terms().number(static_cast<std::int64_t>(elements.size())));
                 for (auto const& [index, element]: std::views::enumerate(elements))
@@ -1656,7 +1677,7 @@ namespace
             if (kind.name == "::")
             {
                 auto const parts = evaluateChildren(expr);
-                return made(expr.type, [&](TermId list) {
+                return madeOf(expr.type, expr.children, parts, [&](TermId list) {
                     auto const head = elementOf(list, terms().number(0), elementTypeOf(expr.type));
                     auto const length = terms().add(lengthOf(parts.at(1)), terms().number(1));
                     return terms().both(terms().equal(lengthOf(list), length),

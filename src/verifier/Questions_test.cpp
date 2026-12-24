@@ -150,6 +150,20 @@ TEST_CASE("verifier.programs")
         { "type R = { d: u8 }\nlet f (r: R) =\n    let s = { r with d = 0 }\n    if r.d != 0 then 1 / s.d "
           "else 0\n",
           "divisionByZero!" },
+        // A number that does not fit says nothing about the places that are reached without it.
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    if c then\n        let r = { d = 255 + n + 1 "
+          "}\n"
+          "        ignore r.d\n    100 / n\n",
+          "overflow!, overflow!, divisionByZero!" },
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n"
+          "    if c then k <- { d = 255 + n + 1 }.d\n    assert n > 0\n    k\n",
+          "overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- [255 + n + 1][0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- (255 + n + 1 :: [k])[0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
         // Loops
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs - 1 do ignore xs[i]\n", "overflow, index" },
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs do ignore xs[i]\n", "index!" },
