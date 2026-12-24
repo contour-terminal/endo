@@ -10,7 +10,11 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/Diagnostic.hpp>
+
 /// Here-documents and here-strings, which only the prompt has: rules D3 of docs/internals/prompt.md.
+#include <frontend/Diagnostic.hpp>
+
 namespace endo::frontend::syntax
 {
 
@@ -55,11 +59,17 @@ struct HereDelimiter
 struct HereOperator
 {
     std::size_t length = 0; ///< The bytes of the operator and its word.
+    /// Whether blanks stand between the two. Then it starts a here-document only where a command can have
+    /// one; otherwise it composes two functions.
+    bool isSpaced = false;
     /// The word as other shells read it, also where readHereDelimiter() refuses it, since the lines behind
-    /// such a mistake are text all the same. Nothing if no word follows, or a number, as in `1 << 2`.
+    /// such a mistake are text all the same. A number counts if it touches the operator. Nothing if no word
+    /// follows, or a number behind a blank, as in `1 << 2`.
     std::optional<HereDelimiter> delimiter;
 };
 
+/// The one rule for where a here-document starts, at the prompt: `<<` or `<<-` right in front of a word or
+/// quote, in every place outside of strings and comments, also where none is allowed.
 /// @param text The source from the operator on, which is not `<<<`.
 [[nodiscard]] HereOperator readHereOperator(std::string_view text);
 
@@ -71,22 +81,13 @@ struct HereOperator
 [[nodiscard]] std::optional<std::size_t> hereTextsLength(std::string_view below,
                                                          std::span<HereDelimiter const> delimiters);
 
-/// What stands for a line of a here-document that belongs to a command in front of the part that is read, see
-/// sourceFrom(). It is a comment, so it is passed over where no here-document takes it, and hardly a line of
-/// a source is it.
-inline constexpr auto TakenLine = std::string_view { "#<<taken>>" };
-
-/// Replaces the lines of here-documents whose operators stand in front of a place by TakenLine, where these
-/// lines stand behind the line of the place.
-/// @param source The source.
-/// @param read The same with everything in front of the place replaced by blanks, which is what is changed.
-/// @param line The line of the place, counted from 1.
-/// @param offset Where the place is, in bytes.
-/// @return The source with as many lines as before.
-[[nodiscard]] std::string withoutHereTexts(std::string_view source,
-                                           std::string_view read,
-                                           uint32_t line,
-                                           std::size_t offset);
+/// The lines of a here-document, with that of its end word; both counted from 1.
+struct HereLines
+{
+    SourceRange word; ///< Where the end word stands behind the operator.
+    uint32_t first = 0;
+    uint32_t last = 0;
+};
 
 /// A line of a source.
 struct SourceLine

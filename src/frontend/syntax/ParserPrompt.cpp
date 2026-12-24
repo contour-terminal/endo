@@ -48,6 +48,8 @@ namespace
         { .kind = Token::Semicolon, .joiner = Joiner::Always, .deciding = Deciding::No },
         { .kind = Token::AmpAmp, .joiner = Joiner::IfSucceeded, .deciding = Deciding::Yes },
         { .kind = Token::PipePipe, .joiner = Joiner::IfFailed, .deciding = Deciding::Yes },
+        // Only behind a command; parsePart() has seen to that. On a line of its own it starts one.
+        { .kind = Token::Ampersand, .joiner = Joiner::Always, .deciding = Deciding::No },
     });
 
     /// The tokens that need something in front of them.
@@ -229,9 +231,9 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
         { .kind = StartKind::VariadicCall,
           .parse = &Parser::parseVariadicCall,
           .division = Division::Always },
-        { .kind = StartKind::Variables, .parse = nullptr },
-        { .kind = StartKind::Export, .parse = nullptr },
-        { .kind = StartKind::Exit, .parse = nullptr },
+        { .kind = StartKind::Variables, .parse = &Parser::parseVariables, .division = Division::Always },
+        { .kind = StartKind::Export, .parse = &Parser::parseExport, .division = Division::Always },
+        { .kind = StartKind::Exit, .parse = &Parser::parseExit, .division = Division::Always },
         { .kind = StartKind::Assignment,
           .parse = &Parser::parseBareValue,
           .division = Division::BeforeCommands },
@@ -244,16 +246,42 @@ Parser::PartRule const& Parser::partRuleOf(StartKind kind) noexcept
 
 ParsedLine Parser::parseLine(Joiner joiner)
 {
-    auto line = ParsedLine {};
+    return parseParts(joiner, PartCount::All).line;
+}
+
+FirstPart Parser::parseFirstPart(Joiner joiner, uint32_t freeLine)
+{
+    _cursor.skipLines(freeLine);
+    return parseParts(joiner, PartCount::One);
+}
+
+/// Reads the parts of a line.
+/// @param joiner The joiner of the first one.
+/// @param count How many to read.
+/// @return The parts, and where the next one starts if it was not read.
+FirstPart Parser::parseParts(Joiner joiner, PartCount count)
+{
+    auto result = FirstPart {};
+    auto& line = result.line;
     readFirst();
     startPart();
     // Behind `&&` and `||`, a part has to follow.
     while (!at(Token::EndOfInput) || joiner != Joiner::Always)
     {
+        if (count == PartCount::One && !line.parts.empty())
+        {
+            result.next = PartStart { .place = peek().range, .joiner = joiner };
+            line.tokens = std::move(_taken);
+            line.hereLines = _cursor.hereLines();
+            return result;
+        }
+        auto const firstToken = _taken.size();
         auto& part = line.parts.emplace_back(parsePart(std::exchange(joiner, Joiner::Always)));
+        refuseHereOperators(firstToken);
         if (_lastError)
             break;
-        if (auto const* const separator = findRow(Separators, peek().kind, &Separator::kind))
+        auto const* const separator = findRow(Separators, peek().kind, &Separator::kind);
+        if (separator != nullptr && !startsMarkedCommand())
         {
             joiner = separator->joiner;
             part.deciding = separator->deciding;
@@ -271,7 +299,8 @@ ParsedLine Parser::parseLine(Joiner joiner)
     line.isIncomplete = _isIncomplete || _cursor.unclosedComment().has_value();
     noteRest();
     line.tokens = std::move(_taken);
-    return line;
+    line.hereLines = _cursor.hereLines();
+    return result;
 }
 
 /// Keeps the tokens behind an error for ParsedLine::tokens. A string that is not closed reaches to the end.
@@ -309,6 +338,7 @@ void Parser::startPart()
 LinePart Parser::parsePart(Joiner joiner)
 {
     auto const first = peek();
+    _partStart = first.range;
     auto const text = startingText(first.range);
     auto const start = classifyStart(text, *_scope);
     auto const& rule = partRuleOf(start.kind);
@@ -333,6 +363,8 @@ LinePart Parser::parsePart(Joiner joiner)
         fail(first.range, std::format("'{}' is not supported yet at the prompt", shownCode(wordOf(text))));
 
     auto item = _failed ? itemOf(errorExpr()) : (this->*rule.parse)();
+    if (!_failed && at(Token::Ampersand) && !startsMarkedCommand())
+        placeInBackground(item, joiner);
     auto const isStatement = item.stmt != nullptr || isAssignment(*item.expr);
     auto part = LinePart { .joiner = joiner,
                            .role = isStatement ? PartRole::Statement : rule.role,
@@ -344,6 +376,34 @@ LinePart Parser::parsePart(Joiner joiner)
     part.file.statements.push_back(toStatement(std::move(item)));
     part.file.nodeCount = _nodeCount;
     return part;
+}
+
+/// @return Whether the current token is the `&` in front of a command, and not the one behind another.
+bool Parser::startsMarkedCommand() const noexcept
+{
+    return at(Token::Ampersand) && peek().isFirstOnLine;
+}
+
+/// Lets a part run in the background; the current token is the `&` behind it. Fails if that is not one
+/// command of programs.
+/// @param item The part.
+/// @param joiner When it runs.
+void Parser::placeInBackground(Item& item, Joiner joiner)
+{
+    auto* const command = item.expr == nullptr ? nullptr : std::get_if<CommandExpr>(&item.expr->node);
+    auto const isFunction = [](Stage const& stage) {
+        return std::holds_alternative<FunctionStage>(stage);
+    };
+    if (command == nullptr || std::ranges::any_of(command->stages, isFunction))
+        fail(peek().range,
+             "only programs and built-in commands can run in the background, not functions or values",
+             "leave the '&' out; '&&' runs the next command if this one succeeds");
+    else if (joiner != Joiner::Always)
+        fail(peek().range,
+             "'&' cannot start several commands in the background",
+             "write a command with '&' on its own, or let a shell run them: sh -c '… && …' &");
+    else
+        command->placement = JobPlacement::Background;
 }
 
 /// Fails if a comment such as `//b` touches a word behind an expression. In a shell it would be an argument,
@@ -376,12 +436,19 @@ Parser::Item Parser::parseBareValue()
     return itemOf(std::move(value));
 }
 
-/// Reads a part that is a command, with or without a `&`. In front of a `|>` stands what it prints:
-/// `cmd |> f` is `(& cmd)? |> f`.
+/// Reads a part that is a command, with or without a `&`.
 Parser::Item Parser::parseBareCommand()
 {
     auto const start = peek().range;
-    auto read = readBareCommand();
+    auto command = readBareCommand();
+    return finishCommand(start, std::move(command));
+}
+
+/// Makes a part of a command. In front of a `|>` stands what it prints: `cmd |> f` is `(& cmd)? |> f`.
+/// @param start Where it starts.
+/// @param read The command, which has just been read.
+Parser::Item Parser::finishCommand(SourceRange const& start, CommandExpr read)
+{
     auto const range = spanFrom(start);
     auto command = make<Expr>(range, std::move(read));
     if (!at(Token::ForwardPipe))
@@ -686,10 +753,12 @@ bool Parser::endsPartOfLine()
 {
     if (_dialect == Dialect::File || _layout.surrounding != Surrounding::Statement)
         return false;
-    // On a line of its own, it starts the next command.
-    if (at(Token::Ampersand) && !peek().isFirstOnLine)
-        fail(peek().range, "running a command in the background is not supported yet");
-    return at(Token::Semicolon) || at(Token::DblSemicolon)
+    auto const isInBackground = at(Token::Ampersand) && !startsMarkedCommand();
+    if (isInBackground && _layout.division != Division::Always)
+        fail(peek().range,
+             "a command in a definition or construct cannot run in the background",
+             "write it as a command of its own, with the '&' at its end");
+    return isInBackground || at(Token::Semicolon) || at(Token::DblSemicolon)
            || (_layout.division != Division::Never && (at(Token::AmpAmp) || at(Token::PipePipe)));
 }
 

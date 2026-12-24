@@ -561,9 +561,6 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
     while (behind > 0 && behind < _lines.size() && isContinuedBelow(textOf(behind - 1)))
         ++behind;
     auto first = std::max(behind, _takenLines);
-    // Those of commands in front of the part that is read.
-    while (first < _lines.size() && textOf(first) == TakenLine)
-        ++first;
     auto const indentationOf = [&](std::size_t index) {
         auto const line = textOf(index);
         return delimiter.tabs == TabHandling::Remove ? std::min(line.find_first_not_of('\t'), line.size())
@@ -586,6 +583,8 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
             _text.erase(_lines[line].offset, tabs);
     _lines = linesOf(_text);
     _takenLines = index + 1;
+    _taken.push_back({ .word = _previousRange,
+                       .first = static_cast<uint32_t>(first + 1), .last = static_cast<uint32_t>(index + 1) });
     _hereLines = std::pair { first, index };
     _known = { .offset = 0, .line = 1, .column = 1 };
     reread(_mode);
@@ -595,6 +594,16 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
                                   .column = 1,
                                   .endLine = static_cast<uint32_t>(index + 1),
                                   .endColumn = 1 } };
+}
+
+std::string_view TokenCursor::textBelow(SourceRange const& place) const noexcept
+{
+    auto behind = std::size_t { place.endLine };
+    while (behind > 0 && behind < _lines.size() && isContinuedBelow(textOf(behind - 1)))
+        ++behind;
+    behind = std::max(behind, _takenLines);
+    return behind < _lines.size() ? std::string_view { _text }.substr(_lines[behind].offset)
+                                  : std::string_view {};
 }
 
 void TokenCursor::dropHereDocument()
@@ -614,6 +623,7 @@ void TokenCursor::dropHereDocument()
 
 void TokenCursor::startPart()
 {
+    _partSeparator = _previous.range;
     auto const last = std::exchange(_last, _previous);
     auto const end = endOfLast();
     auto const isContinued = behindContinuations(end).offset != end.offset;
@@ -765,7 +775,7 @@ std::optional<TokenCursor::Position> TokenCursor::behindComment(Position const& 
 bool TokenCursor::canStartPart(Position const& position) const noexcept
 {
     auto const isBelow = position.line > _last.range.endLine && position.line != _continuedLine;
-    return isBelow || std::ranges::contains(PartSeparators, _last.kind);
+    return isBelow || _last.range == _partSeparator || std::ranges::contains(PartSeparators, _last.kind);
 }
 
 /// @param mode How the source behind the last token is read.
@@ -1012,11 +1022,17 @@ std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
 std::string_view TokenCursor::restOfLine(SourceRange const& range) const noexcept
 {
     auto line = textOf(range.line - 1);
-    for ([[maybe_unused]] auto const column: std::views::iota(uint32_t { 1 }, range.column))
+    auto column = uint32_t { 1 };
+    // Tokens are asked for one after the other, so the last known place is near.
+    if (_known.line == range.line && _known.column <= range.column)
     {
-        if (line.empty())
-            break;
+        line.remove_prefix(std::min(_known.offset - _lines[range.line - 1].offset, line.size()));
+        column = _known.column;
+    }
+    while (column < range.column && !line.empty())
+    {
         line.remove_prefix(firstCharacterOf(line).length);
+        ++column;
     }
     return line;
 }
@@ -1049,6 +1065,8 @@ std::string TokenCursor::normalized(std::string source)
         source.erase(0, ByteOrderMark.size());
 
     // Without this, a string over several lines would have other contents with CRLF than with LF.
+    if (!source.contains("\r\n"))
+        return source;
     auto const isBreak = [](char first, char second) {
         return first == '\r' && second == '\n';
     };
@@ -1066,7 +1084,11 @@ std::vector<TokenCursor::Line> TokenCursor::linesOf(std::string_view text)
     auto offset = std::size_t { 0 };
     while (offset < text.size())
     {
-        auto const [character, length] = firstCharacterOf(text.substr(offset));
+        // A line of the prompt is read for each of its parts, so the usual characters have to be fast.
+        auto const isAscii = static_cast<unsigned char>(text[offset]) < 0x80;
+        auto const [character, length] =
+            isAscii ? DecodedCharacter { .value = static_cast<char32_t>(text[offset]), .length = 1 }
+                    : firstCharacterOf(text.substr(offset));
         offset += length;
         if (character == U'\n')
         {
@@ -1075,7 +1097,7 @@ std::vector<TokenCursor::Line> TokenCursor::linesOf(std::string_view text)
         }
         auto& line = lines.back();
         ++line.length;
-        if (line.directionChange == 0 && lookOf(character) == CharacterLook::DirectionChange)
+        if (!isAscii && line.directionChange == 0 && lookOf(character) == CharacterLook::DirectionChange)
             line.directionChange = line.length;
     }
     return lines;

@@ -117,6 +117,9 @@ class Parser
     /// @return Its parts.
     [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
+    /// See syntax::parseFirstPart().
+    [[nodiscard]] FirstPart parseFirstPart(Joiner joiner, uint32_t freeLine);
+
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
     [[nodiscard]] File parseFile();
@@ -409,6 +412,15 @@ class Parser
     void take();
     void noteToken();
     void noteRest();
+
+    /// How many parts of a line to read.
+    enum class PartCount : uint8_t
+    {
+        One,
+        All,
+    };
+
+    [[nodiscard]] FirstPart parseParts(Joiner joiner, PartCount count);
     void readFirst();
     void findClause();
     [[nodiscard]] SyntaxToken const& behindWord();
@@ -458,6 +470,7 @@ class Parser
     void failTooDeep(SourceRange range);
     void failUnclosedString(SourceRange const& start, std::string_view hint = UnclosedStringHint);
     void failSingleQuotes();
+    [[nodiscard]] bool failPrime();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
     void expectWord(Word word,
@@ -636,8 +649,10 @@ class Parser
     void startPart();
     void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
+    void placeInBackground(Item& item, Joiner joiner);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
+    [[nodiscard]] Item finishCommand(SourceRange const& start, CommandExpr read);
     [[nodiscard]] Item parseUnitCall();
     [[nodiscard]] Item parseVariadicCall();
     void failProgramNeeded(SourceRange const& start, std::string const& name);
@@ -651,6 +666,7 @@ class Parser
     [[nodiscard]] std::string startingText(SourceRange const& place) const;
     [[nodiscard]] bool dividesLine();
     [[nodiscard]] bool endsPartOfLine();
+    [[nodiscard]] bool startsMarkedCommand() const noexcept;
     void continueLine();
     void noteNameChange(CommandArgument const& program);
     void checkCommandAsValue(Opening const& opening, SourceRange const& name);
@@ -667,6 +683,22 @@ class Parser
     [[nodiscard]] ExprPtr parseHereString();
     [[nodiscard]] ExprPtr parseHereDocument(TabHandling tabs);
     void takeHereInput(CommandExpr& command);
+
+    // }}}
+    // {{{ Variables of the environment at the prompt (ParserEnvironment.cpp)
+
+    [[nodiscard]] bool isAtPartEnd() const noexcept;
+    void addToValue(std::vector<WordPart>& parts, SyntaxToken piece);
+    [[nodiscard]] EnvBinding parseAssignment();
+    [[nodiscard]] std::vector<EnvBinding> parseAssignments();
+    [[nodiscard]] Item parseExport();
+    [[nodiscard]] Item parseExit();
+    [[nodiscard]] Item parseVariables();
+    void failAssignmentAlone(SourceRange const& start, std::string_view name);
+    void checkVariablesOfFunction(SourceRange const& start);
+    void checkVariablesOfStages(CommandExpr const& command,
+                                SourceRange const& start,
+                                SourceRange const& program);
 
     // }}}
     // {{{ Variables and outputs at the prompt (PromptVariables.cpp)
@@ -711,6 +743,7 @@ class Parser
     void warnOfFunction(ProgramStage const& stage);
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
+    void leaveCommand();
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
     [[nodiscard]] bool failForeignPart(CommandPart part, SourceRange const& start);
@@ -735,6 +768,7 @@ class Parser
     [[nodiscard]] ExprPtr parseCommandValue();
     [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
     void checkBlankInDrivePath(CommandArgument const& argument);
+    void refuseHereOperators(std::size_t firstToken);
     void parseSplat(CommandArgument& argument, CommandPart part);
     void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
     void checkWord(SyntaxToken const& token,
@@ -840,12 +874,16 @@ class Parser
     WordScope const* _scope;                   ///< At the prompt, the names in scope.
     Division _valueDivision = Division::Never; ///< Which `&&` and `||` end the current part if it is a value.
     NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
+    std::vector<std::string> _assignedNames;   ///< The variables that the `NAME=value` in front of the
+                                               ///< current one set.
     std::vector<std::string> _ownNames;        ///< What the current part has defined so far, except with
                                                ///< `let export`; also names that are out of scope again.
     uint32_t _listNames = 0;                   ///< How often the current part defines `ls` or `ps`.
     bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
     SyntaxToken _end;                          ///< What peek() returns after an error.
+    SourceRange _partStart;                    ///< At the prompt, the first token of the current part.
     std::vector<LineToken> _taken;             ///< At the prompt, the tokens so far.
+    std::vector<SourceRange> _hereOperators;   ///< The `<<` that have their here-document.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.

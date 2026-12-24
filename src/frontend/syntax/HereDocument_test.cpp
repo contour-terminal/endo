@@ -63,6 +63,35 @@ struct Typed
     return literal != nullptr ? literal->value : "(not a literal)";
 }
 
+/// Reads the first part of a text, and then the next one on its own, as the prompt does.
+[[nodiscard]] Typed typedSecond(std::string const& text)
+{
+    auto const scope = TestWordScope { "let x = \"a\"" };
+    auto first = Diagnostics { "" };
+    auto const [line, next] = parseFirstPart(text, scope, first);
+    REQUIRE(next.has_value());
+    auto const freeLine = line.hereLines.empty() ? 0 : line.hereLines.back().last;
+    auto const rest = sourceFrom(text, next->place, line.hereLines);
+    auto diagnostics = Diagnostics { "" };
+    auto again = parseFirstPart(rest, scope, diagnostics, next->joiner, freeLine);
+    auto messages = std::string {};
+    for (auto const& diagnostic: diagnostics.all())
+        messages += formatDiagnostic(diagnostic, rest);
+    return { .line = std::move(again.line), .messages = std::move(messages) };
+}
+
+/// @return The text that the command of the first part reads; a remark if there is none.
+[[nodiscard]] std::string inputOfPart(Typed const& input)
+{
+    if (!input.messages.empty())
+        return input.messages;
+    auto const* const command = commandOf(input);
+    if (command == nullptr || !command->input)
+        return "(no input)";
+    auto const* const literal = std::get_if<StringLit>(&command->input->node);
+    return literal != nullptr ? literal->value : "(not a literal)";
+}
+
 } // namespace
 
 TEST_CASE("A here-document is the input of its command", "[frontend][prompt][here]")
@@ -303,10 +332,8 @@ TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][
 
 TEST_CASE("A part that is read on its own passes the texts of the parts in front", "[frontend][prompt][here]")
 {
-    auto const secondInput = [](std::string_view text) {
-        auto const first = typedInput(text);
-        REQUIRE(first.line.parts.size() > 1);
-        return inputOf(sourceFrom(text, first.line.parts[1].range));
+    auto const secondInput = [](std::string const& text) {
+        return inputOfPart(typedSecond(text));
     };
     CHECK(secondInput("cat <<A; cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A && cat <<B\n1\nA\n2\nB") == "2\n");
@@ -315,12 +342,10 @@ TEST_CASE("A part that is read on its own passes the texts of the parts in front
     CHECK(secondInput("cat <<A; cat <<<b\n1\nA") == "b\n");
     for (auto const* const text: { "cat <<A; echo x\n1\nA", "cat <<A; echo x\nit's (* \nA\necho y" })
     {
-        auto const first = typedInput(text);
-        REQUIRE(first.line.parts.size() > 1);
-        auto const second = typedInput(sourceFrom(text, first.line.parts[1].range));
+        auto const second = typedSecond(text);
         CAPTURE(text, second.messages);
         CHECK(second.messages.empty());
-        CHECK(second.line.parts.size() == first.line.parts.size() - 1);
+        CHECK(second.line.parts.size() == 1);
     }
 }
 
@@ -401,7 +426,7 @@ TEST_CASE("HereDocument: all readers of a source agree on where a text ends", "[
         // The lines of a text are no code, whether it ends or not.
         CHECK(lastLineOfCode(source).text == line);
     }
-    for (std::string_view const line: { "echo $((1 << 2))", "cat <<<X", "a <<2" })
+    for (std::string_view const line: { "echo $((1 << 2))", "cat <<<X", "a << 2", "let h = not << not" })
     {
         CAPTURE(line);
         CHECK(hereDelimitersIn(line).empty());

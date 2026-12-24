@@ -29,6 +29,7 @@ struct Lowerer::Pipeline
     std::span<syntax::Stage const> stages;             ///< All of its stages.
     std::vector<typedtree::CommandVariable> variables; ///< Its variables; all its programs see them.
     typedtree::CommandMode mode {};                    ///< Where the output of the last stage goes.
+    typedtree::CommandPlacement placement {};          ///< Whether the program waits for it.
     TypeId type {};                                    ///< The type of the whole.
     SourceRange range;                                 ///< The place of the whole.
     bool areVariablesUsed = false;                     ///< Whether a node has the values of the variables.
@@ -140,6 +141,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node,
         .variables = {},
         .mode =
             place == CommandPlace::Value ? typedtree::CommandMode::Capture : typedtree::CommandMode::Print,
+        .placement = node.placement == syntax::JobPlacement::Background
+                         ? typedtree::CommandPlacement::Background
+                         : typedtree::CommandPlacement::Foreground,
         .type = isStatement ? resultWithError(_unit) : typeOf(expr),
         .range = expr.range,
     };
@@ -409,9 +413,11 @@ ExprId Lowerer::command(Pipeline& pipeline,
     arrange(plan, before);
 
     // The node itself.
-    auto node = typedtree::CommandExpr {
-        .mode = mode, .variables = pipeline.variables, .input = input, .stages = {}
-    };
+    auto node = typedtree::CommandExpr { .mode = mode,
+                                         .placement = pipeline.placement,
+                                         .variables = pipeline.variables,
+                                         .input = input,
+                                         .stages = {} };
     auto const valueOfOperand = [&](std::size_t operand) {
         return operands[operand].parts.front().value;
     };

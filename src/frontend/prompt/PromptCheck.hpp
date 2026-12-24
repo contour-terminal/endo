@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -18,6 +19,15 @@
 namespace endo::frontend
 {
 
+/// Whether a `&&` or `||` in a part divides the line, which only the types can tell.
+enum class DividedByType : uint8_t
+{
+    No,
+    /// The part is `a && b`, and `a` ends like a command instead of being true or false: it is a `result` or
+    /// `unit`. Then `a` is a part of its own.
+    Yes,
+};
+
 /// A part of a line that was checked.
 struct CheckedPart
 {
@@ -30,7 +40,8 @@ struct CheckedPart
     /// The part with its names and types, also after an error in them; for looking at a line. Nothing if it
     /// uses a name whose command did not run.
     std::optional<TypedFile> typed;
-    ModuleExports imported; ///< The sessions whose names the part uses, and the modules that it imports.
+    DividedByType divided {}; ///< Whether it has to be read again as several parts; it has no tree then.
+    ModuleExports imported;   ///< The sessions whose names the part uses, and the modules that it imports.
 };
 
 /// Checks a part of a line, and turns it into a tree that can run.

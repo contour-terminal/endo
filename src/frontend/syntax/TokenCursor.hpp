@@ -277,6 +277,16 @@ class TokenCursor
     /// The current token is read again.
     void dropHereDocument();
 
+    /// @return The source below the line of code of a place, behind the lines that here-documents took.
+    [[nodiscard]] std::string_view textBelow(SourceRange const& place) const noexcept;
+
+    /// @return The lines that here-documents took.
+    [[nodiscard]] std::vector<HereLines> const& hereLines() const noexcept { return _taken; }
+
+    /// Says which lines here-documents of parts in front took.
+    /// @param count How many lines, counted from the start of the source.
+    void skipLines(std::size_t count) noexcept { _takenLines = count; }
+
     /// Has to be called where a part of a line of the prompt starts, with its first token as the current one.
     /// If the part starts with a path such as `//bin/ls`, which is a comment in an expression, that becomes
     /// the current token.
@@ -405,6 +415,8 @@ class TokenCursor
     Predecessor _last;                                       ///< The last token that was read.
     Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
+    SourceRange _partSeparator {};               ///< The token in front of the part of the line. A
+                                                 ///< `&` can also be the start of a part.
     std::size_t _partStart = 0;                              ///< Where the part of the line starts, in bytes.
     ReadMode _mode = ReadMode::Expression;                   ///< How the source is read.
     TickMeaning _ticks = TickMeaning::String;                ///< What a `'` starts.
@@ -415,6 +427,7 @@ class TokenCursor
     SourceRange _commandEnd {};  ///< Where the last token of the last command stands.
     uint32_t _continuedLine = 0; ///< The line below the last `\` that continued one.
     std::optional<std::pair<std::size_t, std::size_t>> _hereLines; ///< The first and last line to drop.
+    std::vector<HereLines> _taken;                  ///< What here-documents took.
     std::size_t _takenLines = 0;                 ///< The first line that no here-document took.
     std::optional<PathInComment> _pathInComment; ///< The one in front of the token that is read next.
     std::size_t _inspectedLines = 0;             ///< The lines that nextDirectionChange() is done with.

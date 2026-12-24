@@ -3,12 +3,14 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Dialect.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <frontend/syntax/WordScope.hpp>
@@ -68,6 +70,7 @@ struct LineToken
     Word word {};                ///< The meaning of the word, if it has one.
     SourceRange range;           ///< Where it stands.
     bool isBareWord = false;     ///< Whether it is a word of a command.
+    bool startsPart = false;     ///< Whether a part starts with it.
     bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
     bool isHereText = false;     ///< Whether it is the text of a here-document, below the line of its `<<`.
 };
@@ -80,6 +83,8 @@ struct ParsedLine
     bool isIncomplete = false; ///< Whether more text is needed. The diagnostics then say why.
     /// All tokens, also those behind an error. A string stands in front of what is in its holes.
     std::vector<LineToken> tokens;
+    /// The lines that here-documents took as text.
+    std::vector<HereLines> hereLines;
 };
 
 /// Divides a line into its parts and reads each. Stops at the first error.
@@ -100,11 +105,43 @@ struct ParsedLine
                                    Diagnostics& diagnostics,
                                    Joiner joiner = Joiner::Always);
 
+/// Where a part starts that has not been read.
+struct PartStart
+{
+    SourceRange place;              ///< The place of its first token.
+    Joiner joiner = Joiner::Always; ///< When it runs.
+};
+
+/// What parseFirstPart() returns.
+struct FirstPart
+{
+    /// What parseLine() returns for a line that ends in front of `next`: one part, or none if there is
+    /// nothing.
+    ParsedLine line;
+    std::optional<PartStart> next; ///< What follows. Nothing at the end of the text and after an error.
+};
+
+/// Reads the first part of a line, and nothing of the next one but where it starts. So a text of many parts
+/// is not read again for each of them. See parseLine() for the parameters.
+/// @param freeLine The lines up to this one are texts of here-documents of parts in front, if they stand
+///                 behind the line of the operator.
+/// @return The same part as the first one of parseLine().
+[[nodiscard]] FirstPart parseFirstPart(std::string source,
+                                       WordScope const& scope,
+                                       Diagnostics& diagnostics,
+                                       Joiner joiner = Joiner::Always,
+                                       uint32_t freeLine = 0);
+
 /// @param source The text of a line.
 /// @param place Where a part of it stands.
-/// @return The source with everything in front of a place replaced by blanks, line breaks kept. So the places
-///         in the rest stay the same.
-[[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
+/// @return The source with blanks for what stands in front of a place on its line, and with empty lines
+/// above.
+///         So the places in the rest stay the same.
+/// @param taken The lines of here-documents. Those whose operator stands in front of the place are empty in
+///              the result, since their text is read already; nobody has to look for a `<<` again.
+[[nodiscard]] std::string sourceFrom(std::string_view source,
+                                     SourceRange const& place,
+                                     std::span<HereLines const> taken = {});
 
 /// @param source The text of a line.
 /// @param place Where a part of it stands.

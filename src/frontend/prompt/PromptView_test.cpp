@@ -13,8 +13,10 @@
 #include <tuple>
 #include <vector>
 
+#include <frontend/Utf8.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/syntax/Printer.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -263,6 +265,7 @@ TEST_CASE("PromptView: how a line is shown", "[frontend][prompt][view]")
                .colours = "Command:cat Operator:| Operator:( Function:lines Operator:)" },
              { .line = "let z = unknown 1",
                .colours = "Keyword:let Variable:z Operator:= Error:unknown Number:1" },
+             { .line = "\"/a b\" --c", .colours = "Command:\"/a b\" Option:--c" },
              { .line = "", .colours = "" },
              { .line = " # a", .colours = "Comment:# a" },
              // The text of a here-document is no comment, also with more parts behind it.
@@ -290,4 +293,53 @@ TEST_CASE("PromptView: what is wrong with a line", "[frontend][prompt][view]")
     CHECK(unknown.diagnostics().empty());
     // Errors behind the first one are not reported.
     CHECK(prompt.frontEnd.look("let x: i64 = \"a\"; let y: i64 = \"b\"").diagnostics().size() == 1);
+}
+
+TEST_CASE("PromptView: the places of a text", "[frontend][prompt][view]")
+{
+    for (auto const* const text: { "", "a", "ä€😀 b\n\nc\r\nd\n", "\xff\xfe b" })
+    {
+        CAPTURE(text);
+        auto const lines = SourceLines { text };
+        auto const table = PlaceTable { text };
+        auto offset = std::size_t { 0 };
+        while (offset <= table.source().size())
+        {
+            auto const place = table.positionAt(offset);
+            CHECK(table.offsetOf(place) == offset);
+            // SourceLines counts a CR in front of a LF as a part of the line break.
+            if (!std::string_view { text }.substr(offset).starts_with('\n'))
+                CHECK(place == lines.positionAt(offset));
+            auto const rest = std::string_view { text }.substr(offset);
+            offset += rest.empty() ? 1 : firstCharacterOf(rest).length;
+        }
+        CHECK(table.offsetOf({ .line = 9, .column = 1 }) == table.source().size());
+    }
+}
+
+TEST_CASE("PromptView: a long text", "[frontend][prompt][view]")
+{
+    auto const prompt = Prompt { { "let f a = a" } };
+    auto const withLines = [](std::size_t count, std::string_view last) {
+        auto text = std::string {};
+        for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
+            text += "echo a\n";
+        return text.append(last);
+    };
+    constexpr auto Mistake = std::string_view { "let x: str = 1" };
+    CHECK(prompt.frontEnd.look(withLines(10, Mistake)).status() == InputStatus::Faulty);
+    // The types of what stands far behind show when it runs, but the colours are there.
+    for (auto const count: { std::size_t { 100 }, std::size_t { 15'000 } })
+    {
+        auto const view = prompt.frontEnd.look(withLines(count, Mistake));
+        CHECK(view.status() == InputStatus::Ready);
+        CHECK(view.diagnostics().empty());
+        CHECK(view.highlights().size() == count + 6);
+        CHECK(prompt.frontEnd.look(withLines(count, "let y =")).status() == InputStatus::Incomplete);
+        CHECK(prompt.frontEnd.look(withLines(count, "let y =\n    1")).status() == InputStatus::Open);
+        CHECK(prompt.partAt(withLines(count, "f 1^")) == "1 (call f 1)");
+    }
+    // A mistake in front of it stays.
+    CHECK(prompt.frontEnd.look(std::format("{}\n{}", Mistake, withLines(100, ""))).status()
+          == InputStatus::Faulty);
 }

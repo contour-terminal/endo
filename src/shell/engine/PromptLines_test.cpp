@@ -15,11 +15,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -227,9 +229,17 @@ struct TypedLines: RealPrompt
     {
         auto feed = endo::frontend::PromptFeed { frontEnd };
         auto const runWhatIsThere = [&] {
-            while (auto input = feed.next())
-                if (lines.runLine(*input).status == InputStatus::Incomplete)
-                    lines.refuseIncomplete(std::move(*input));
+            while (auto const item = feed.next())
+            {
+                if (auto const* const notice = std::get_if<endo::frontend::FeedNotice>(&*item))
+                {
+                    messages.show(notice->message);
+                    continue;
+                }
+                auto const& input = std::get<endo::frontend::FeedText>(*item).text;
+                if (lines.runLine(input).status == InputStatus::Incomplete)
+                    lines.refuseIncomplete(input);
+            }
         };
         for (auto const& line: text)
         {
@@ -365,6 +375,136 @@ TEST_CASE("PromptLines.a_here_document_in_a_quoted_substitution")
     CHECK(typed.messages.all.empty());
 }
 
+/// What a line with a `<<` in it does.
+enum class Here : uint8_t
+{
+    Takes,   ///< It has a here-document, and runs.
+    Refuses, ///< Its lines are text, but it is refused.
+    Nothing, ///< The `<<` starts no here-document.
+};
+
+struct Place
+{
+    std::vector<std::string> head; ///< The lines up to the text. `{}` stands for the operator and its word.
+    Here here {};
+    std::string afterText {}; ///< What a `|`, `&&` or `\` of the head needs behind the text.
+    std::string printed {};   ///< What the head prints; `T` stands for the text.
+};
+
+TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
+{
+    auto const place = GENERATE(values<Place>({
+        { { "cat {}" }, Here::Takes, "", "T" },
+        { { "true; cat {}" }, Here::Takes, "", "T" },
+        { { "cat {} &&" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} ||" }, Here::Takes, "echo or", "T" },
+        { { "false && cat {} ||" }, Here::Takes, "echo or", "or\n" },
+        { { "false && cat {} &&" }, Here::Takes, "echo and", "" },
+        { { "cat {} && # note" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} |" }, Here::Takes, "cat", "T" },
+        { { "cat {} \\", "| cat" }, Here::Takes, "", "T" },
+        { { "println \"a\" {}" }, Here::Refuses },
+        { { "ls |> cat {}" }, Here::Refuses },
+        { { "if true then cat {}" }, Here::Refuses },
+        { { "let x = {}" }, Here::Refuses },
+        { { "nosuch( {}" }, Here::Refuses },
+        { { "let f () = cat {}" }, Here::Refuses },
+        { { "let f () =", "    cat {}" }, Here::Refuses },
+        { { "# see cat {}" }, Here::Nothing },
+        { { "// see {}" }, Here::Nothing },
+        { { "echo quiet # {}" }, Here::Nothing, "", "quiet\n" },
+        { { "echo \"a {}\"" }, Here::Nothing },
+        { { "let h = 1 (* {} *)" }, Here::Nothing },
+        { { "(*", "cat {}", "*)" }, Here::Nothing },
+        { { "echo \"open", "cat {}", "closed\"" }, Here::Nothing },
+        { { "let h = not << not" }, Here::Nothing },
+    }));
+
+    struct Word
+    {
+        std::string written; ///< Behind the `cat`, `println` and so on.
+        std::string end;
+        bool isAllowed = true;
+    };
+
+    auto const word = GENERATE(values<Word>({
+        { "<<EOF", "EOF" },
+        { "<<'EOF'", "EOF" },
+        { "<<-EOF", "EOF" },
+        { "<<\"X Y\"", "X Y" },
+        { "<<1", "1", false },
+        { "<<E\"O\"F", "EOF", false },
+    }));
+    auto const isClosed = GENERATE(true, false);
+    auto const takes = place.here != Here::Nothing;
+    if (!takes && !isClosed)
+        return;
+    auto const here = takes && !word.isAllowed ? Here::Refuses : place.here;
+
+    auto typed = TypedLines {};
+    auto lines = std::vector<std::string> {};
+    for (auto line: place.head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word.written);
+        lines.push_back(std::move(line));
+    }
+    if (takes)
+    {
+        lines.push_back(typed.command());
+        lines.emplace_back("# t");
+        if (isClosed)
+        {
+            lines.push_back(word.end);
+            if (!place.afterText.empty())
+                lines.push_back(place.afterText);
+        }
+    }
+    lines.insert(lines.end(), { "echo one; echo two", "echo three" });
+
+    // What the head prints, and whether the lines behind it run.
+    auto expected = std::string {};
+    if (here == Here::Takes && isClosed)
+    {
+        expected = place.printed;
+        if (auto const at = expected.find('T'); at != std::string::npos)
+            expected.replace(at, 1, "@\n# t\n");
+    }
+    else if (here == Here::Nothing)
+        expected = place.printed;
+    auto const rest = std::string { isClosed ? "one\ntwo\nthree\n" : "" };
+    auto const isRefused = here == Here::Refuses || !isClosed;
+    CAPTURE(joined(lines));
+
+    SECTION("line by line")
+    {
+        typed.type(lines);
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        // `echo "a <<EOF"` and the like print lines of their own.
+        CHECK((here == Here::Nothing ? printed.ends_with(rest) : printed == expected + rest));
+        // One error, and behind it only what names the lines that belong to the refused one.
+        CHECK(typed.messages.all.empty() != isRefused);
+        for (auto const& message: typed.messages.all | std::views::drop(1))
+            CHECK(message.contains("belong to"));
+    }
+    SECTION("as one text")
+    {
+        if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+            typed.lines.refuseIncomplete(joined(lines));
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        if (isRefused)
+            CHECK(printed.empty());
+        else if (here == Here::Nothing)
+            CHECK(printed.ends_with(rest));
+        else
+            CHECK(printed == expected + rest);
+        CHECK(typed.messages.all.size() == (isRefused ? 1U : 0U));
+    }
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+}
+
 TEST_CASE("PromptLines.other_shells_read_these_otherwise")
 {
     auto const [line, message] = GENERATE(table<std::string, std::string>({
@@ -383,7 +523,7 @@ TEST_CASE("PromptLines.other_shells_read_these_otherwise")
     typed.type(lines);
     CHECK(printedBy(typed) == "after\n");
     CHECK_FALSE(std::filesystem::exists(typed.written));
-    REQUIRE(typed.messages.all.size() == 1);
+    REQUIRE_FALSE(typed.messages.all.empty());
     CHECK(typed.messages.all.front().contains(message));
 }
 

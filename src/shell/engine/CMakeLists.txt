@@ -17,6 +17,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-engine
         ${CMAKE_SOURCE_DIR}/src/runtime/test_main.cpp
         Engine_test.cpp
+        LinesOfPrompt_test.cpp
         PromptLines_test.cpp
         TestSurroundings.hpp
     )

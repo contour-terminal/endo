@@ -81,10 +81,11 @@ HereOperator readHereOperator(std::string_view text)
     auto const operation = std::size_t { tabs == TabHandling::Remove ? 3U : 2U };
     auto const start = std::min(line.find_first_not_of(" \t", operation), line.size());
     auto word = readEndWord(line.substr(start));
-    if (word.length == 0 || isDigit(word.text.empty() ? '\0' : word.text.front()))
-        return { .length = operation, .delimiter = std::nullopt };
+    auto const isSpaced = start != operation;
+    if (word.length == 0 || (isSpaced && isDigit(word.text.empty() ? '\0' : word.text.front())))
+        return { .length = operation };
     auto const length = start + word.length;
-    return { .length = length, .delimiter = delimiterOf(std::move(word), tabs) };
+    return { .length = length, .isSpaced = isSpaced, .delimiter = delimiterOf(std::move(word), tabs) };
 }
 
 namespace
@@ -158,48 +159,6 @@ SourceLine lastLineOfCode(std::string_view source)
     return { .number = static_cast<uint32_t>(last + 1), .text = lines.empty() ? source : lines[last] };
 }
 
-std::string withoutHereTexts(std::string_view source,
-                             std::string_view read,
-                             uint32_t line,
-                             std::size_t offset)
-{
-    auto const lines = linesOf(source);
-    auto const readLines = linesOf(read);
-    auto isTaken = std::vector<bool>(lines.size());
-    auto next = std::size_t { 0 };
-    auto start = std::size_t { 0 }; // of the line `next`, in bytes
-    auto const advanceTo = [&](std::size_t index) {
-        for (; next < index; ++next)
-            start += lines[next].size() + 1;
-    };
-    while (next < lines.size() && next < line)
-    {
-        auto const first = start;
-        auto const logical = logicalLineAt(lines, next);
-        advanceTo(logical.next);
-        // Of the line with the place, only what stands in front of it counts.
-        auto const front =
-            next >= line ? source.substr(first, offset - first) : std::string_view { logical.text };
-        for (auto const& delimiter: hereDelimitersIn(front))
-        {
-            auto const end = lineBehindHereText(lines, next, delimiter).value_or(lines.size());
-            for (auto const index:
-                 std::views::iota(std::max<std::size_t>(next, line), std::max<std::size_t>(end, line)))
-                isTaken[index] = true;
-            advanceTo(end);
-        }
-    }
-    auto result = std::string {};
-    result.reserve(read.size());
-    for (auto const index: std::views::iota(std::size_t { 0 }, lines.size()))
-    {
-        if (index > 0)
-            result += '\n';
-        result += isTaken[index] ? TakenLine : readLines[index];
-    }
-    return result;
-}
-
 std::optional<std::size_t> hereTextsLength(std::string_view below, std::span<HereDelimiter const> delimiters)
 {
     auto const lines = linesOf(below);
@@ -217,11 +176,17 @@ std::optional<std::size_t> hereTextsLength(std::string_view below, std::span<Her
 std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
 {
     auto delimiters = std::vector<HereDelimiter> {};
+    auto const code = withoutBlanks(line);
+    if (code.starts_with('#') || code.starts_with("//"))
+        return delimiters;
+    // In a construct such as `let h = f << g`, a blank behind `<<` composes; a command in it has a `&`.
+    auto const isConstruct = findWord(simpleName(code)) != nullptr && !code.contains('&');
     while (true)
     {
         // A comment ends what the line says.
         auto const found = findOutside(line, [](std::string_view rest) {
-            return rest.starts_with("<<") || rest.starts_with(" #") || rest.starts_with("\t#");
+            return rest.starts_with("<<") || rest.starts_with(" #") || rest.starts_with("\t#")
+                   || rest.starts_with("(*");
         });
         if (found >= line.size() || line[found] != '<')
             return delimiters;
@@ -233,7 +198,7 @@ std::vector<HereDelimiter> hereDelimitersIn(std::string_view line)
         }
         auto operation = readHereOperator(line);
         line.remove_prefix(operation.length);
-        if (operation.delimiter)
+        if (operation.delimiter && !(operation.isSpaced && isConstruct))
             delimiters.push_back(std::move(*operation.delimiter));
     }
 }
@@ -250,6 +215,7 @@ Redirect Parser::parseHereRedirect()
                      : parseHereDocument(operation.kind == Token::LessLessDash ? TabHandling::Remove
                                                                                : TabHandling::Keep);
     auto const range = spanFrom(start);
+    _hereOperators.push_back(start);
     // What the command reads is named by the operator and its word, not by the lines of the text.
     value->range = range;
     return { .kind = RedirectKind::HereText,
@@ -293,6 +259,43 @@ ExprPtr Parser::parseHereString()
     parts.push_back(std::move(word));
     parts.push_back(make<Expr>(range, StringLit { .value = "\n" }));
     return make<Expr>(range, Interpolation { .parts = std::move(parts) });
+}
+
+/// Refuses the part if it has a `<<` that starts a here-document and was not read as one, since there is no
+/// place for it. Its lines are text all the same: the line is incomplete until the end word comes.
+/// @param firstToken The first of the tokens of the part.
+void Parser::refuseHereOperators(std::size_t firstToken)
+{
+    auto delimiters = std::vector<HereDelimiter> {};
+    auto place = SourceRange {};
+    for (auto const& token: _taken | std::views::drop(firstToken))
+    {
+        if (token.kind != Token::LessLess && token.kind != Token::LessLessDash)
+            continue;
+        if (std::ranges::any_of(_hereOperators, [&](SourceRange const& each) {
+                return each.line == token.range.line && each.column == token.range.column;
+            }))
+            continue;
+        auto operation = readHereOperator(_cursor.restOfLine(token.range));
+        if (!operation.delimiter || operation.isSpaced)
+            continue;
+        if (delimiters.empty())
+            place = token.range;
+        delimiters.push_back(std::move(*operation.delimiter));
+    }
+    if (delimiters.empty())
+        return;
+    if (!hereTextsLength(_cursor.textBelow(place), delimiters))
+    {
+        _isIncomplete = true;
+        fail(place,
+             "the here-document is not closed",
+             std::format("write a line with only {}", delimiters.back().text));
+        return;
+    }
+    fail(place,
+         "'<<' in front of a word starts a here-document, which cannot stand here",
+         "write '&' in front of a command, or a blank behind '<<' to compose functions");
 }
 
 /// Reads the delimiter behind `<<` and takes the lines of the text out of the source.
