@@ -1047,3 +1047,18 @@ TEST_CASE("PromptLines.a_config_runs_as_it_was_resolved")
     CHECK(namesIn(prompt.frontEnd, layer) == NamesByKind { "m A", "m B", "v harmless" });
     CHECK(shownNames(before.definedNames().value()) == namesIn(prompt.frontEnd, layer));
 }
+
+TEST_CASE("PromptLines.failure_in_a_module")
+{
+    auto const root = core::testing::ScopedTempDir { "endo_failing" };
+    auto const text = std::string { "let check (x: i64): i64 =\n    10 / x\n" };
+    std::ofstream { root / "Checks.endo", std::ios::binary } << text;
+    auto prompt = RealPrompt { .moduleFolders = { std::filesystem::canonical(root / ".") } };
+    auto const imported = prompt.run("import Checks");
+    CAPTURE(imported);
+    CHECK(imported.starts_with("0 "));
+    // With the text of the module.
+    auto const failed = prompt.run("Checks.check 0");
+    CAPTURE(failed);
+    CHECK(failed.contains(std::format("in '{}'", text)));
+}

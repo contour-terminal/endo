@@ -287,7 +287,8 @@ void PromptLines::show(std::string const& message, std::optional<FailurePlace> c
         _messages->show(message);
         return;
     }
-    auto const source = _trees->sourceOf(place->session);
+    // A place in a module that a line imports has no session.
+    auto const source = _trees->sourceOf(place->session.empty() ? place->file : place->session);
     _messages->show({ .severity = frontend::Severity::Error,
                       .message = message,
                       .file = place->file,

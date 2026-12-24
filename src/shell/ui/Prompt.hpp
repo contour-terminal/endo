@@ -260,6 +260,10 @@ class Prompt
     /// @brief Resets all keybindings to defaults.
     void resetKeyBindings();
 
+    /// @brief Replaces all keybindings.
+    /// @param bindings The new ones.
+    void setKeyBindings(core::tui::KeyBindings bindings);
+
     /// @brief Returns the current keybindings, which are the defaults as long as nothing was bound.
     ///
     /// Needs no terminal, so a script can list them too.
