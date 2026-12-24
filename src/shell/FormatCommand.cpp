@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include "ReplaceFile.hpp"
 #include <format/FormatConfig.hpp>
 
 namespace endo::format
@@ -105,9 +106,6 @@ If no files are specified, reads from stdin.
     constexpr auto LineEnding = std::string_view { "\n" };
 #endif
 
-    /// How often a name for the new content is tried.
-    constexpr auto NameAttempts = 100;
-
     /// @return A text with each occurrence of one string replaced by another.
     [[nodiscard]] std::string replaced(std::string text, std::string_view from, std::string_view to)
     {
@@ -116,52 +114,6 @@ If no files are specified, reads from stdin.
         for (auto at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
             text.replace(at, from.size(), to);
         return text;
-    }
-
-    /// Creates an empty file beside another one, so that it can be renamed over that one.
-    [[nodiscard]] std::expected<std::filesystem::path, std::string> createBeside(
-        core::platform::FileSystem const& files, std::filesystem::path const& target)
-    {
-        auto failure = std::string {};
-        for (auto const attempt: std::views::iota(0, NameAttempts))
-        {
-            auto name = target;
-            name += std::format(".format-{}.tmp", attempt);
-            auto const created = files.createNewFile(name);
-            if (created)
-                return name;
-            failure = created.error();
-        }
-        return std::unexpected { failure };
-    }
-
-    /// Replaces the content of a file. On any failure the file stays as it was.
-    [[nodiscard]] std::expected<void, std::string> replaceContent(core::platform::FileSystem const& files,
-                                                                  std::filesystem::path const& path,
-                                                                  std::string_view content)
-    {
-        // A link stays one: what it points at is replaced.
-        auto const target = files.isSymlink(path) ? files.weaklyCanonical(path) : path;
-        auto const permissions = files.permissions(target);
-        if (!permissions)
-            return std::unexpected { permissions.error() };
-        if ((*permissions & std::filesystem::perms::owner_write) == std::filesystem::perms::none)
-            return std::unexpected { std::string { "the file is read-only" } };
-        auto const temporary = createBeside(files, target);
-        if (!temporary)
-            return std::unexpected { temporary.error() };
-        auto const written = files.writeFile(*temporary, content)
-                                 .and_then([&] { return files.syncFile(*temporary); })
-                                 .and_then([&] { return files.setPermissions(*temporary, *permissions); })
-                                 .and_then([&] { return files.replaceFile(*temporary, target); });
-        if (!written)
-        {
-            // The failure to tell is the one above; that of removing is only added.
-            auto const removed = files.remove(*temporary);
-            if (!removed)
-                return std::unexpected { written.error() + "; " + removed.error() };
-        }
-        return written;
     }
 
 } // namespace

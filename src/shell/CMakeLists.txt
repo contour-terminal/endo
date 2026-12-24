@@ -210,6 +210,10 @@ add_library(endo-shell STATIC
     CheckCommand.hpp
     CheckCommand.cpp
 
+    # Used by both
+    ReplaceFile.hpp
+    ReplaceFile.cpp
+
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
     CompileCommand.cpp
