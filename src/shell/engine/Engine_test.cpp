@@ -157,6 +157,88 @@ TEST_CASE("Engine.here_document_of_a_typed_line")
     CHECK(prompt.around.output.take() == "hello world\n");
 }
 
+TEST_CASE("Engine.contracts_are_checked")
+{
+    // The lines, and what the last one does.
+    using Sample = std::pair<std::vector<std::string_view>, std::string_view>;
+    auto const samples = std::to_array<Sample>({
+        { { "let half (n: i64): i64\n    requires n > 0\n  = n / 2", "println (half 8)" },
+          "completed 0 4\n" },
+        { { "let half (n: i64): i64\n    requires n > 0\n  = n / 2", "println (half 0)" },
+          "check failed 1 check failed: the condition of a 'requires' does not hold" },
+        { { "let next (n: i64): i64\n    ensures result > 0\n  = n + 1", "println (next 0)" },
+          "completed 0 1\n" },
+        { { "let next (n: i64): i64\n    ensures result > 0\n  = n + 1", "println (next -1)" },
+          "check failed 1 check failed: the condition of an 'ensures' does not hold" },
+        // It is also about what leaves the function early.
+        { { "let next (n: option<i64>): option<i64>\n    ensures result != None\n  = Some (n? + 1)",
+            "println (next (Some 1))" },
+          "completed 0 Some 2\n" },
+        { { "let next (n: option<i64>): option<i64>\n    ensures result != None\n  = Some (n? + 1)",
+            "println (next None)" },
+          "check failed 1 check failed: the condition of an 'ensures' does not hold" },
+        { { "let same (n: i64) (m: i64): (i64 where self > n) = m", "println (same 1 2)" },
+          "completed 0 2\n" },
+        { { "let same (n: i64) (m: i64): (i64 where self > n) = m", "println (same 2 1)" },
+          "check failed 1 check failed: the condition of an 'ensures' does not hold" },
+        { { "type Port = i64 where self > 0", "println (Port 0)" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        { { "type Port = i64 where self > 0", "println (tryPort 0, tryPort 1)" },
+          "completed 0 (None, Some 1)\n" },
+        // The names of the parameters stand for the parts of a tuple.
+        { { "let first ((a, b): (i64, i64)): i64\n    requires a < b\n  = a", "println (first (1, 2))" },
+          "completed 0 1\n" },
+        { { "let first ((a, b): (i64, i64)): i64\n    requires a < b\n  = a", "println (first (2, 1))" },
+          "check failed 1 check failed: the condition of a 'requires' does not hold" },
+        // Numbers in conditions have no limits, and can have different types.
+        { { "let same (n: i64) (small: u8): i64\n    requires n + 1 > n && n >= small\n  = n",
+            "println (same 9223372036854775807 255)" },
+          "completed 0 9223372036854775807\n" },
+        { { "let f (n: i64) =\n    assert n > 0\n    println n", "f 1" }, "completed 0 1\n" },
+        { { "let f (n: i64) =\n    assert n > 0\n    println n", "f 0" },
+          "check failed 1 check failed: an 'assert' does not hold" },
+        { { "let f (n: i64) =\n    assume n > 0 because \"so\"\n    println n", "f 0" },
+          "check failed 1 check failed: what an 'assume' says does not hold" },
+        // An `invariant` holds in front of each round of a `while` and behind the last one.
+        { { "let f (last: i64) =\n    let mut n = 0\n    while n < 3 do\n        invariant n <= last\n"
+            "        n <- n + 1\n    println n",
+            "f 3" },
+          "completed 0 3\n" },
+        { { "let f (last: i64) =\n    let mut n = 0\n    while n < 3 do\n        invariant n <= last\n"
+            "        n <- n + 1\n    println n",
+            "f 2" },
+          "check failed 1 check failed: an 'invariant' does not hold" },
+        // That of a `for` can name the element. Then it is not looked at behind the last round.
+        { { "let f (last: i64) =\n    let mut n = 0\n    for i in 1 .. 3 do\n        invariant n <= last && "
+            "n < i\n"
+            "        n <- n + 1\n    println n",
+            "f 2" },
+          "completed 0 3\n" },
+        { { "let f (last: i64) =\n    let mut n = 0\n    for i in 1 .. 3 do\n        invariant n <= last && "
+            "n < i\n"
+            "        n <- n + 1\n    println n",
+            "f 1" },
+          "check failed 1 check failed: an 'invariant' does not hold" },
+        { { "let f (last: i64) =\n    let mut n = 0\n    for i in 1 .. 3 do\n        invariant n <= last\n"
+            "        n <- n + 1\n    println n",
+            "f 2" },
+          "check failed 1 check failed: an 'invariant' does not hold" },
+    });
+    for (auto const& [source, expected]: samples)
+    {
+        CAPTURE(source);
+        auto prompt = Prompt {};
+        auto lines = endo::frontend::testing::PromptRunner {};
+        auto last = std::string {};
+        for (auto const line: source)
+        {
+            last = prompt.run(treeOf(lines.run(line)));
+            last += prompt.around.output.take();
+        }
+        CHECK(last == expected);
+    }
+}
+
 TEST_CASE("Engine.output_to_the_errors")
 {
     auto prompt = Prompt {};

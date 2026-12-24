@@ -24,6 +24,7 @@ constexpr auto GoldenFiles = std::to_array<std::string_view>({
     "shapes",
     "loops",
     "cleanup",
+    "clauses",
     "records",
     "gcd",
     "fizzbuzz",

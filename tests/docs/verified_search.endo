@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A binary search of which endo check --prove proves that it is right
+# expect: Some 5
+# expect: None
+# expect:
+# mode: check
+
+uses console
+
+/// @return Where a value stands in a sorted list.
+let search (xs: list<i64>) (wanted: i64): option<i64>
+    ensures match result with
+    | Some at -> 0 <= at && at < length xs && xs[at] == wanted
+    | None -> true
+  =
+    let mut low = 0
+    let mut high = length xs
+    let mut found: option<i64> = None
+    while low < high do
+        invariant 0 <= low && low <= high && high <= length xs
+        invariant match found with
+        | Some at -> 0 <= at && at < length xs && xs[at] == wanted
+        | None -> true
+        decreases high - low
+        let middle = low + (high - low) / 2
+        if xs[middle] == wanted then
+            found <- Some middle
+            low <- high
+        elif xs[middle] < wanted then low <- middle + 1
+        else high <- middle
+    found
+
+let primes = [2; 3; 5; 7; 11; 13; 17; 19]
+
+println (search primes 13)
+println (search primes 4)

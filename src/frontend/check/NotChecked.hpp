@@ -30,6 +30,7 @@ struct Waiting
     std::string word;
     std::string name;  ///< For a recursion the function; else empty.
     SourceRange range; ///< The place; for a `where` that of its condition, for a recursion that of the name.
+    std::optional<SourceRange> measure = std::nullopt; ///< For something that repeats, its `decreases`.
 
     bool operator==(Waiting const&) const = default;
 };

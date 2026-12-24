@@ -105,6 +105,8 @@ Inferrer::Definition const* Inferrer::definitionOf(Target const& target) const
         auto const known = _importedValues.find(*import);
         return known == _importedValues.end() ? nullptr : &known->second;
     }
+    if (std::holds_alternative<ConditionRef>(target))
+        return _clauseResult ? &*_clauseResult : nullptr;
     auto const* const topLevel = std::get_if<TopLevelRef>(&target);
     if (topLevel == nullptr)
         return nullptr;
@@ -243,6 +245,12 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::NumberLit const& node, Te
             _errors.report(
                 expr.range, std::format("this does not fit in {}", name), "write a smaller number");
         give(expr, expected, _unifier.named({ .module = std::string { BuiltinModule }, .name = name }, {}));
+        return;
+    }
+    // In a clause, whole numbers have no limits.
+    if (_clauses > 0 && formOf(node.text) == NumberForm::Whole && !fits(node.text, Primitive::I64))
+    {
+        give(expr, expected, primitive(Primitive::BigInt));
         return;
     }
     auto const type = freshNumber(formOf(node.text) == NumberForm::Whole ? WholeNumbers : Fractions);

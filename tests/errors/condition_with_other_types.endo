@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition compares values of one type
+# expect-error: str
+# mode: check
+
+let half (n: i64): i64
+    ensures result > "a"
+  = n / 2

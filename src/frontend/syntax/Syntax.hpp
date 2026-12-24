@@ -805,6 +805,9 @@ struct Clause
     SourceRange range; ///< Where it stands, from the word on.
     ClauseKind kind;   ///< Which one it is.
     ExprPtr condition; ///< The condition, or the measure of `decreases`.
+    /// If it is the `where` in the type of a parameter or result, the node that `self` means: the pattern of
+    /// the parameter, or the body. The parser never sets it, see liftConditions().
+    std::optional<NodeId> self = std::nullopt;
 
     static constexpr auto Children = std::tuple { &Clause::condition };
 };
@@ -818,6 +821,13 @@ struct Clauses
     static constexpr auto Children = std::tuple { &Clauses::conditions };
 };
 
+/// What a definition is for.
+enum class BindingPurpose : uint8_t
+{
+    Program,   ///< The program defines it.
+    Condition, ///< It is the condition of a type, see liftConditions(). The parser never sets it.
+};
+
 /// One definition: a value, or a function if it has parameters.
 struct Binding
 {
@@ -829,6 +839,7 @@ struct Binding
     ExprPtr body;                      ///< The value.
     SourceRange head {};               ///< The part in front of the clauses, with the type.
     SourceRange equals {};             ///< The `=`.
+    BindingPurpose purpose {};         ///< What it is for.
 
     static constexpr auto Children = std::tuple {
         &Binding::target, &Binding::parameters, &Binding::type, &Binding::clauses, &Binding::body
@@ -978,6 +989,13 @@ struct AliasDecl
     static constexpr auto Children = std::tuple { &AliasDecl::type };
 };
 
+/// Where the condition of a type is.
+enum class Lifting : uint8_t
+{
+    None, ///< In its declaration.
+    Done, ///< In a function behind it, see liftConditions(). The parser never sets this.
+};
+
 /// `type Name<'a> = … where condition`
 struct TypeDecl
 {
@@ -985,6 +1003,7 @@ struct TypeDecl
     std::vector<TypeParameter> parameters;                     ///< What stands between `<` and `>`.
     std::variant<RecordDecl, UnionDecl, AliasDecl> definition; ///< What it is.
     ExprPtr condition; ///< What holds for each value, called `self`; null if not written, except in an alias.
+    Lifting lifting {}; ///< Where the condition is.
 
     static constexpr auto Children =
         std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };

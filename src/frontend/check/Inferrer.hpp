@@ -108,6 +108,15 @@ class Inferrer
 
     void define(syntax::NodeId pattern, Definition definition);
     [[nodiscard]] Definition const* definitionOf(Target const& target) const;
+    /// Does something for a part of a clause. Whole numbers in it have no limits.
+    void inCondition(std::function<void()> const& work);
+    /// Checks the condition of a clause.
+    void checkCondition(syntax::Expr const& condition);
+    /// Checks the clauses of a function or loop.
+    /// @param result The type of `result` in an `ensures`; nothing for a loop.
+    void checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result);
+    /// @return The type of a computation with whole numbers of a type: in a condition, one without limits.
+    [[nodiscard]] TermId computedType(TermId type);
     [[nodiscard]] Target const* targetOf(syntax::NodeId node) const;
     /// Gives an expression the type of what its name refers to.
     void use(syntax::Expr const& expr, TermId expected);
@@ -389,10 +398,15 @@ class Inferrer
 
     void visit(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& /*node*/) {}
 
-    // Conditions have no types yet: the integers in them are unlimited, and of any types.
-    void visit(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/) {}
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assert const& node)
+    {
+        deeper([&] { checkCondition(*node.condition); });
+    }
 
-    void visit(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/) {}
+    void visit(syntax::Stmt const& /*statement*/, syntax::Assume const& node)
+    {
+        deeper([&] { checkCondition(*node.condition); });
+    }
 
     // }}}
     // {{{ Expressions
@@ -645,8 +659,13 @@ class Inferrer
     /// Checks the right operand of an operator whose operands are lists, or the end of one.
     /// @param list The type of the left one, or of a list of it.
     void checkRest(syntax::Expr const& expr, syntax::Binary const& node, TermId list, TermId expected);
-    /// @return Whether two types are different integer types in a condition, which can mix them.
-    [[nodiscard]] bool areMixedIntegers(TermId left, TermId right) const;
+    /// @return Whether a type is a number type without a fraction, or a variable that can only become one.
+    [[nodiscard]] bool isWholeNumber(TermId type) const;
+    /// @return Whether the sides of an operator in a condition keep their own types. These are whole numbers,
+    /// and a
+    ///         condition says nothing about the types in the program. Only a number that is written there
+    ///         gets the type of the other side.
+    [[nodiscard]] bool standAlone(syntax::Binary const& node, TermId left, TermId right) const;
     /// Lets the type of a wrong operand cause no further errors.
     void giveUpOperand(syntax::Expr const& operand, TermId type);
     /// @return Whether an operand is a number; otherwise it has been reported.
@@ -706,7 +725,10 @@ class Inferrer
     /// Each `if` and `match` in a sequence whose branches can add to it.
     std::unordered_set<syntax::NodeId> _branchesWithYield;
     std::unordered_set<syntax::Yield const*> _yieldsInTry; ///< Those that only a `try` keeps from adding.
-    uint32_t _conditions = 0;          ///< How many value arguments of types are around the current place.
+    uint32_t _conditions =
+        0;                 ///< How many conditions and value arguments of types are around the current place.
+    uint32_t _clauses = 0; ///< How many of these are conditions of clauses.
+    std::optional<Definition> _clauseResult; ///< What `result` or `self` is in the clause at hand.
     std::vector<TermId> _placeholders; ///< The parameters of the PlaceholderLambdas around the current place.
     /// The functions behind a `|>`, with what is passed to them.
     std::unordered_map<syntax::NodeId, syntax::Expr const*> _pipedInto;

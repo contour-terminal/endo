@@ -269,14 +269,20 @@ class EffectWalk
     template <typename Node>
         requires std::same_as<Node, syntax::TypeDecl> || std::same_as<Node, syntax::ImportStmt>
                  || std::same_as<Node, syntax::OpenStmt> || std::same_as<Node, syntax::Break>
-                 || std::same_as<Node, syntax::Continue>
-                 || std::same_as<Node, syntax::ErrorStmt>
-                 // Conditions have no types yet, and they must be pure.
-                 || std::same_as<Node, syntax::Assert> || std::same_as<Node, syntax::Assume>
+                 || std::same_as<Node, syntax::Continue> || std::same_as<Node, syntax::ErrorStmt>
     void visit(syntax::Stmt const& /*statement*/, Node const& /*node*/, Level /*level*/)
     {
     }
 
+    /// Looks at a condition, which must be pure and end.
+    void visitCondition(syntax::Expr const& condition);
+    /// Looks at the conditions of a function or loop.
+    /// @param valueOf Gives the shape of `result` or `self` in a clause, if it is known.
+    void visitConditions(syntax::Clauses const& clauses,
+                         std::function<std::optional<ShapeId>(syntax::Clause const&)> const& valueOf = {});
+
+    void visit(syntax::Stmt const& statement, syntax::Assert const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::Assume const& node, Level level);
     void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node, Level level);
     void visit(syntax::Stmt const& statement, syntax::Let const& node, Level level);
     void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& node, Level level);
@@ -573,6 +579,7 @@ class EffectWalk
     std::unordered_map<syntax::NodeId, std::string>
         _recursive; ///< The functions of each `let rec` so far, and their names.
 
+    std::optional<ShapeId> _clauseValue; ///< What `result` or `self` is in the clause at hand.
     std::vector<Body> _bodies;
     std::unordered_map<EffectNode, syntax::NodeId> _sharedArrows; ///< The definitions with these sets.
     std::unordered_map<EffectNode, std::string>

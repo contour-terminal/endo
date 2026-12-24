@@ -489,6 +489,9 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
                    || text.contains(std::format("\ntype {}<", type))));
         for (auto const& [name, value]: offered.values)
         {
+            // It stands at the type.
+            if (endo::typedtree::isConditionName(name))
+                continue;
             // A script can define a name twice, a module cannot. A property has two bindings of its own
             // kinds.
             auto const isRepeated = std::ranges::count_if(file.typed.resolved.bindings,

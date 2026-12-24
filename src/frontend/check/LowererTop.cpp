@@ -155,6 +155,8 @@ std::vector<typedtree::Generic> Lowerer::genericsOf(syntax::NodeId name) const
 void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding, TopLevelRef target)
 {
     auto outside = std::exchange(_body, {});
+    _condition = binding.purpose == syntax::BindingPurpose::Condition ? std::optional { target.binding }
+                                                                      : std::nullopt;
     _body.frames.emplace_back();
     auto const* const whole = wholeLambda(binding);
     auto const* const function = whole == nullptr ? nullptr : &std::get<syntax::Lambda>(whole->node);
@@ -167,8 +169,8 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     leaveOut(clausesOf(parts));
     auto parameters = bindParameters(parts.parameters);
     auto const result = resultOf(typeOf(*binding.target), parameters.params.size());
-    auto const body =
-        within({ .target = {}, .type = result }, [&] { return functionBody(parameters, *parts.body); });
+    auto const body = within({ .target = {}, .type = result },
+                             [&] { return functionBody(parameters, *parts.body, &binding, result); });
 
     auto lowered = typedtree::Function { .params = std::move(parameters.params),
                                          .body = body,
@@ -186,6 +188,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = std::move(lowered) });
     _body = std::move(outside);
+    _condition.reset();
 }
 
 void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)

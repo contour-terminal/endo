@@ -85,7 +85,7 @@ TEST_CASE("Lowering: the trees of the documentation")
     CHECK(treeOf(geometry, "Geometry.endo", typedtree::FileKind::Module) == read("Geometry", "tree"));
     auto const modules = exportsOf({ { .name = "Geometry", .source = geometry } });
     for (auto const name: std::to_array<std::string_view>(
-             { "inc", "gcd", "fizzbuzz", "loops", "records", "shapes", "cleanup" }))
+             { "inc", "gcd", "fizzbuzz", "loops", "records", "shapes", "clauses", "cleanup" }))
     {
         CAPTURE(name);
         auto const file = std::format("{}.endo", name);
@@ -315,12 +315,13 @@ TEST_CASE("Lowering: the top level")
                      "(cleanup) (initTopLevel 0 (local 0)) (initTopLevel 1 (local 1)))))" } },
         { .source = "let f = fun x y -> x + y + 1", .parts = { R"((function 0 "f" (type 2) (arity 2))" } },
         { .source = "let f (x: i64)\n    requires x > 0\n    ensures result > 0\n  = x",
-          .parts = { R"((notChecked "requires" "ensures"))" } },
+          .parts = { "(marks (0 requires))", "(marks (1 ensures))" } },
         { .source = "let f (x: i64) =\n    assert x > 0\n    x",
-          .parts = { R"((notChecked "assert") (local 0))" } },
+          .parts = { "(unreachable (marks (0 assert)))) (local 0)))" } },
         { .source = R"(assume 1 > 0 because "so")",
-          .parts = { R"((main (notChecked "assume") (cleanup)))" } },
-        { .source = "let f (x: i64 where self > 0) = x", .parts = { R"((notChecked "where"))" } },
+          .parts = { "(main (notChecked) (cleanup) (if (compare gt (int 1) (int 0)) (unit) "
+                     "(unreachable (marks (0 assume)))))" } },
+        { .source = "let f (x: i64 where self > 0) = x", .parts = { "(unreachable (marks (0 requires)))" } },
         { .source = "let f () uses net = 1", .parts = { "(notChecked)" } },
     });
 }
@@ -380,13 +381,13 @@ TEST_CASE("Lowering: less usual programs have valid trees")
 TEST_CASE("Lowering: what is not supported yet is reported once")
 {
     auto const samples = std::to_array<std::string_view>({
-        "let port = tryPort 1\ntype Port = i64 where self > 0\nlet a = tryPort 1\nlet b = tryPort 2",
+        "type Port<'n: i64> = i64 where self > 'n\nlet a: option<Port<1>> = tryPort 1\nlet b: "
+        "option<Port<1>> = tryPort 2",
         // What stands for it is no option.
-        "type Port = i64 where self > 0\nlet a = (tryPort 1)?",
-        "type Port = i64 where self > 0\nlet p = Port 1\nlet a = tryPort 1 ?| p",
-        "type P = (i64, i64) where fst self > 0\nlet a = (tryP (1, 2))?.fst",
-        "type P = (i64, i64) where fst self > 0\ntype S = | R of i64 * i64\n"
-        "let f () = Some (R ((tryP (1, 2))?))",
+        "type Port<'n: i64> = i64 where self > 'n\nlet a: Port<1> = (tryPort 1)?",
+        "type Port<'n: i64> = i64 where self > 'n\nlet p: Port<1> = Port 1\nlet a = tryPort 1 ?| p",
+        "type P<'n: i64> = (i64, i64) where fst self > 'n\nlet f (p: option<P<1>>) = p\nlet a = f (tryP (1, "
+        "2))",
     });
     for (auto const source: samples)
     {

@@ -92,6 +92,12 @@ namespace
 
     Lowered lowerIf(Lowering& lowering, Expr const& expr, IfExpr const& /*kind*/)
     {
+        // The condition of a clause has no effects, so it is not computed if it is proven to hold.
+        auto const& otherwise = lowering.module().tree().expr(expr.children[2]);
+        if (std::holds_alternative<UnreachableExpr>(otherwise.kind))
+            if (auto const kind = lowering.module().tree().mark(otherwise.marks.front()).kind;
+                isOfClause(kind) && !lowering.openMark(otherwise, kind))
+                return lowering.lower(expr.children[1]);
         return representationOf(lowering.module(), expr.type).and_then([&](Representation const& result) {
             return lowering.lower(expr.children[0]).and_then([&] {
                 return lowering.code().ifElse(
@@ -119,7 +125,7 @@ namespace
     Lowered lowerUnreachable(Lowering& lowering, Expr const& expr, UnreachableExpr const& /*kind*/)
     {
         // Both ends leave the code after it unreachable, which needs no value on the stack.
-        if (auto const mark = lowering.openMark(expr, MarkKind::Unreachable))
+        if (auto const mark = lowering.openMark(expr, lowering.module().tree().mark(expr.marks.front()).kind))
             lowering.fail(*mark);
         else
             lowering.code().emit(Unreachable);

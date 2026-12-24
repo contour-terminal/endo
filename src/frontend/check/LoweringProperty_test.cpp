@@ -72,9 +72,9 @@ TEST_CASE("Lowering: the use of a property is a call")
                { R"((field "x" (callDirect (topLevel 0) (typeArgs) (unit))))" });
     checkParts(shapeOf("let o with get () = Some [1]\nlet n = o?.length"),
                { "(match (callDirect (topLevel 0) (typeArgs) (unit))" });
-    // What is left out is noted at the function.
+    // A condition in it is checked there.
     checkParts(shapeOf("let x with get () =\n    assert true\n    1\nprintln x"),
-               { R"((notChecked "assert"))" });
+               { "(unreachable (marks (0 assert)))" });
 }
 
 TEST_CASE("Lowering: properties of other modules")

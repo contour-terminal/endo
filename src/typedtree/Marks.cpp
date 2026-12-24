@@ -137,6 +137,11 @@ std::vector<MarkKind> requiredMarks(Tree const& tree, Expr const& expr)
         return used ? used->marks : std::vector<MarkKind> {};
     }
 
+    // Only the mark itself says that it belongs to a clause.
+    if (std::holds_alternative<UnreachableExpr>(expr.kind) && expr.marks.size() == 1
+        && tree.contains(expr.marks.front()) && isOfClause(tree.mark(expr.marks.front()).kind))
+        return { tree.mark(expr.marks.front()).kind };
+
     auto marks = std::vector<MarkKind> {};
     auto const place = placeOf(tree, expr);
     auto const type = std::to_underlying(numberInfo(tree, expr.type).numberClass);

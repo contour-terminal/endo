@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Conditions of a function and of a loop
+# expect: 6
+# expect:
+# mode: check
+
+uses console
+
+let gcd (a: i64) (b: i64): i64
+    requires a > 0 && b >= 0
+    ensures result > 0
+  =
+    let mut x = a
+    let mut y = b
+    while y > 0 do
+        invariant x > 0 && y >= 0
+        decreases y
+        let next = x % y
+        x <- y
+        y <- next
+    x
+
+println (gcd 48 18)
+# => 6

@@ -109,9 +109,12 @@ namespace
         void operator()(syntax::Let const& let) const
         {
             for (auto const& binding: let.bindings)
-                syntax::forEachName(*binding.target, [this](syntax::Pattern const& pattern) {
-                    add(DefinedKind::Value, std::get<syntax::NamePattern>(pattern.node).name, pattern.range);
-                });
+                if (binding.purpose == syntax::BindingPurpose::Program)
+                    syntax::forEachName(*binding.target, [this](syntax::Pattern const& pattern) {
+                        add(DefinedKind::Value,
+                            std::get<syntax::NamePattern>(pattern.node).name,
+                            pattern.range);
+                    });
         }
 
         void operator()(syntax::PropertyDecl const& property) const
@@ -779,9 +782,23 @@ namespace
             for (auto const index: std::views::iota(std::size_t { 0 }, let.bindings.size()))
             {
                 auto const& binding = let.bindings[index];
+                if (binding.purpose == syntax::BindingPurpose::Condition)
+                {
+                    walkCondition(binding, limit);
+                    continue;
+                }
                 walkPattern(*binding.target, visible);
                 walkRightSide(binding, limitBefore(let.bindings, index + 1, limit), isTopFunction(binding));
             }
+        }
+
+        /// Visits the condition of a type, see liftConditions(). The rest of its function is nowhere in the
+        /// source.
+        void walkCondition(syntax::Binding const& binding, SourcePosition limit)
+        {
+            auto const outside = std::exchange(_function, ++_functionCount);
+            walk(*binding.body, limit);
+            _function = outside;
         }
 
         /// @return Whether the locals of a definition are numbered on their own, see

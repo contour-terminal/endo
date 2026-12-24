@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <array>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
 #include <frontend/check/ClauseFinder.hpp>
-#include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
 {
@@ -14,25 +12,12 @@ namespace
 {
     using typedtree::ClauseKind;
 
-    /// The clause of the tree for one of the source.
-    struct ClauseRow
-    {
-        syntax::ClauseKind source;
-        ClauseKind tree;
-    };
-
-    /// A clause without a row is not in the tree: a `decreases` changes nothing that the code does.
-    constexpr auto ClauseRows = std::to_array<ClauseRow>({
-        { .source = syntax::ClauseKind::Requires, .tree = ClauseKind::Requires },
-        { .source = syntax::ClauseKind::Ensures, .tree = ClauseKind::Ensures },
-        { .source = syntax::ClauseKind::Invariant, .tree = ClauseKind::Invariant },
-    });
-
     /// What happens with a function inside of what is looked at.
     enum class InnerFunctions : uint8_t
     {
-        Skipped,  ///< It has a list of its own.
-        Included, ///< The tree does not have it, so nothing else lists its clauses.
+        Skipped,  ///< It has a list of its own, and what is found is what the tree has no checks for.
+        Included, ///< The tree does not have it, so nothing else lists its clauses, and it has no checks at
+                  ///< all.
     };
 
     /// Walks over a part of the syntax tree. Only what is nested in the source leads to nested calls.
@@ -82,6 +67,9 @@ namespace
         {
             if (definition.type)
                 visit(*definition.type);
+            for (auto const& clause: definition.clauses.conditions)
+                if (isLeftOut(definition, clause.kind))
+                    leftOut(clause.kind);
             clauses(definition.clauses);
         }
 
@@ -101,6 +89,27 @@ namespace
         }
 
       private:
+        /// @return Whether a clause of a definition is not checked: only a function has a place for it, and
+        /// what
+        ///         `result` is in the `ensures` in front of a whole `fun` is that function.
+        [[nodiscard]] bool isLeftOut(syntax::Binding const& definition, syntax::ClauseKind kind) const
+        {
+            if (_inner == InnerFunctions::Included)
+                return true;
+            return definition.parameters.empty()
+                   && (kind == syntax::ClauseKind::Ensures || wholeLambda(definition) == nullptr);
+        }
+
+        void leftOut(syntax::ClauseKind kind)
+        {
+            if (kind == syntax::ClauseKind::Requires)
+                _found.insert(ClauseKind::Requires);
+            else if (kind == syntax::ClauseKind::Ensures)
+                _found.insert(ClauseKind::Ensures);
+            else if (kind == syntax::ClauseKind::Invariant)
+                _found.insert(ClauseKind::Invariant);
+        }
+
         /// The tree does not have the condition, so nothing in it has a list of its own.
         void condition(syntax::Expr const& expr)
         {
@@ -112,13 +121,18 @@ namespace
         void clauses(syntax::Clauses const& clauses)
         {
             for (auto const& clause: clauses.conditions)
-            {
-                auto const* const row = syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source);
-                if (row == nullptr)
-                    continue;
-                _found.insert(row->tree);
-                condition(*clause.condition);
-            }
+                if (clause.kind == syntax::ClauseKind::Decreases)
+                    condition(*clause.condition);
+                else
+                    visit(*clause.condition);
+        }
+
+        void loopClauses(syntax::Clauses const& all)
+        {
+            if (_inner == InnerFunctions::Included)
+                for (auto const& clause: all.conditions)
+                    leftOut(clause.kind);
+            clauses(all);
         }
 
         template <typename Node>
@@ -148,14 +162,14 @@ namespace
 
         void visitStatement(syntax::While const& loop)
         {
-            clauses(loop.clauses);
+            loopClauses(loop.clauses);
             visit(*loop.condition);
             visit(*loop.body);
         }
 
         void visitStatement(syntax::For const& loop)
         {
-            clauses(loop.clauses);
+            loopClauses(loop.clauses);
             visit(*loop.pattern);
             visit(*loop.source);
             visit(*loop.body);
@@ -163,14 +177,16 @@ namespace
 
         void visitStatement(syntax::Assert const& node)
         {
-            _found.insert(ClauseKind::Assert);
-            condition(*node.condition);
+            if (_inner == InnerFunctions::Included)
+                _found.insert(ClauseKind::Assert);
+            visit(*node.condition);
         }
 
         void visitStatement(syntax::Assume const& node)
         {
-            _found.insert(ClauseKind::Assume);
-            condition(*node.condition);
+            if (_inner == InnerFunctions::Included)
+                _found.insert(ClauseKind::Assume);
+            visit(*node.condition);
         }
 
         ClauseKinds _found;

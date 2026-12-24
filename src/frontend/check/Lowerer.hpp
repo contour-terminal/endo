@@ -137,6 +137,8 @@ class Lowerer
     {
         std::optional<typedtree::TryId> target; ///< The `try`; nothing for the function.
         TypeId type {};                         ///< The option or result that leaves with it.
+        /// The clauses of the function, if it has an `ensures`: that is also about what leaves early.
+        syntax::Clauses const* promises = nullptr;
     };
 
     /// What is known inside one function at the top level, or in `main`.
@@ -280,6 +282,10 @@ class Lowerer
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm);
     /// Lowers the body of a loop, which finishes the elements of a new list.
     [[nodiscard]] ExprId roundOf(syntax::For const& loop);
+    /// @return The body of a `for` behind the checks of its `invariant`s.
+    [[nodiscard]] ExprId checkedRound(syntax::For const& loop);
+    /// Adds the checks behind a `for`: those of each `invariant` that does not name the element.
+    void addChecksBehind(std::vector<ExprId>& statements, syntax::For const& loop);
     /// @param values What an arm or a round of a loop finishes. Its names are bound already.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(std::span<FinishedValue const> values);
 
@@ -363,8 +369,8 @@ class Lowerer
     /// Those that are nothing when the program runs.
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ImportStmt const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::OpenStmt const& node);
-    std::nullopt_t statement(syntax::Stmt const& statement, syntax::Assert const& node);
-    std::nullopt_t statement(syntax::Stmt const& statement, syntax::Assume const& node);
+    ExprId statement(syntax::Stmt const& statement, syntax::Assert const& node);
+    ExprId statement(syntax::Stmt const& statement, syntax::Assume const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ModuleDecl const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ErrorStmt const& node);
@@ -439,7 +445,49 @@ class Lowerer
         std::span<syntax::Parameter const> parameters);
     [[nodiscard]] Parameters bindParameters(std::span<syntax::Parameter const> parameters);
     /// Lowers the body of a function, with a `match` for each parameter that is taken apart.
-    [[nodiscard]] ExprId functionBody(Parameters const& parameters, syntax::Expr const& body);
+    /// @param definition Has the clauses; null if there are none.
+    /// @param result The type of the result.
+    [[nodiscard]] ExprId functionBody(Parameters const& parameters,
+                                      syntax::Expr const& body,
+                                      syntax::Binding const* definition,
+                                      TypeId result);
+    /// @return The body between the checks of its clauses.
+    [[nodiscard]] ExprId betweenClauses(syntax::Expr const& body,
+                                        syntax::Binding const& definition,
+                                        TypeId result);
+    /// @return Code that stops the program if a condition does not hold.
+    [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
+    /// Adds the checks of all clauses of a kind.
+    void addChecks(std::vector<ExprId>& statements, syntax::Clauses const& clauses, syntax::ClauseKind kind);
+    /// Adds what a proof needs to know about each `decreases` that is a number, or a tuple of numbers.
+    void addMeasures(std::vector<ExprId>& statements, syntax::Clauses const& clauses);
+    /// Adds the checks of each `ensures`.
+    /// @param local What `result` is there.
+    void addPromises(std::vector<ExprId>& statements, syntax::Clauses const& clauses, LocalId local);
+    /// @return Code that stops the program if a condition does not hold.
+    [[nodiscard]] ExprId checkThat(ExprId holds, typedtree::MarkKind kind, SourceRange range);
+    /// @return The function for the condition of a type; nothing if it has none, or none that can be checked.
+    [[nodiscard]] std::optional<typedtree::Target> conditionOf(std::string const& module,
+                                                               std::string_view type);
+    /// @return The same for a type as it is written. Nothing for one with arguments.
+    [[nodiscard]] std::optional<typedtree::Target> conditionOf(syntax::TypePtr const& type);
+    /// @return A call of such a function.
+    [[nodiscard]] ExprId fulfils(ExprId value,
+                                 typedtree::Target const& condition,
+                                 std::vector<TypeId> typeArguments,
+                                 SourceRange range);
+    /// @return A value of a type with a condition, behind the check of that.
+    [[nodiscard]] ExprId checkedValue(ExprId value,
+                                      typedtree::Target const& condition,
+                                      std::vector<TypeId> const& typeArguments,
+                                      SourceRange range);
+    /// @return A new record or case, behind the check of the condition of its type, if that has one.
+    [[nodiscard]] ExprId checkedNew(ExprId value);
+    /// Adds what the written type of a local says about its value. Whoever has made the value has checked
+    /// that.
+    void addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local);
+    /// @return A number of a type that is its own, as `bigint` if the other one has another type.
+    [[nodiscard]] std::pair<ExprId, ExprId> sameNumbers(ExprId left, ExprId right, TypeId computed);
     /// Takes a value apart: a `match` with one arm.
     [[nodiscard]] ExprId takeApart(ExprId value, PatternId pattern, ExprId body, SourceRange range);
     /// Lowers a lambda. Its frame is there while the function `body` runs.
@@ -701,7 +749,9 @@ class Lowerer
         NewRef,   ///< `ref`
         Convert,  ///< A number type.
         Case,     ///< A case that holds something; several values are given as one tuple.
-        Same,     ///< The name of a type with a condition: the value stays as it is.
+        Same,     ///< The name of a type with a condition that is not checked: the value stays as it is.
+        Checked,  ///< The name of a type with a condition: the value stays as it is if it fulfils that.
+        Try,      ///< `tryPort` for such a type `Port`: an option.
         Indirect, ///< The value of an expression.
     };
 
@@ -715,9 +765,10 @@ class Lowerer
     /// A function with some of its arguments, not called yet.
     struct Application
     {
-        CallKind kind {};                       ///< What is called.
-        typedtree::Target target;               ///< For Direct and Marked: the function.
-        std::vector<TypeId> typeArguments;      ///< For Direct and Marked.
+        CallKind kind {}; ///< What is called.
+        /// For Direct and Marked the function, for Checked and Try that of the condition.
+        typedtree::Target target;
+        std::vector<TypeId> typeArguments;      ///< For the target.
         std::size_t arity = 0;                  ///< How many slots a full call has at least.
         TypeId type {};                         ///< The type of the function without the value before a `.`.
         std::optional<std::size_t> receiver;    ///< The slot of the value before a `.`.
@@ -755,6 +806,11 @@ class Lowerer
                                   TypeId type,
                                   SourceRange range,
                                   Position position);
+    /// @return `Some` of a value, or `None` if it does not fulfil the condition of a type.
+    [[nodiscard]] ExprId tryToMake(Application const& application,
+                                   ExprId argument,
+                                   TypeId type,
+                                   SourceRange range);
     [[nodiscard]] ExprId makeCase(Application const& application,
                                   ExprId argument,
                                   TypeId type,
@@ -805,7 +861,10 @@ class Lowerer
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
     bool _isBroken = false;                          ///< Whether an internal error was reported.
-    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
+    std::optional<typedtree::BindingId>
+        _condition;                       ///< The function for the condition of a type that is lowered.
+    std::optional<LocalId> _clauseResult; ///< What `result` or `self` is in the clause at hand.
+    std::size_t _exprCount = 0;           ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

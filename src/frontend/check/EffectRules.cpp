@@ -966,6 +966,27 @@ namespace
                 "{} allows {}", place, allowed.empty() ? "no effects" : "only " + inWords(allowed));
         }
 
+        /// @return Which code has to be pure, if no function is given.
+        [[nodiscard]] static std::string_view wordFor(EffectMismatch::Kind kind)
+        {
+            using Kind = EffectMismatch::Kind;
+            switch (kind)
+            {
+                case Kind::Lazy: return "a 'lazy'";
+                case Kind::Seq: return "a 'seq'";
+                case Kind::Condition: return "a condition";
+                default: return {};
+            }
+        }
+
+        /// @return The same, behind `before the`.
+        [[nodiscard]] static std::string_view wordInHint(EffectMismatch::Kind kind)
+        {
+            auto word = wordFor(kind);
+            word.remove_prefix(std::string_view { "a " }.size());
+            return word;
+        }
+
         [[nodiscard]] std::string messageFor(EffectMismatch const& mismatch) const
         {
             using Kind = EffectMismatch::Kind;
@@ -981,9 +1002,8 @@ namespace
                            : std::format("'{}' makes a text of this, so it cannot hold a ref",
                                          mismatch.taker);
             auto const tooMuch = tooMuchIn(mismatch);
-            if (mismatch.kind == Kind::Lazy || mismatch.kind == Kind::Seq)
+            if (auto const word = wordFor(mismatch.kind); !word.empty())
             {
-                auto const* const word = mismatch.kind == Kind::Lazy ? "a 'lazy'" : "a 'seq'";
                 if (mismatch.reason == Reason::Ref)
                     return std::format("{} has to be pure, but this uses the ref '{}'", word, mismatch.what);
                 if (mismatch.reason == Reason::Parameter)
@@ -1024,14 +1044,15 @@ namespace
                 return mismatch.what.empty() ? std::string {}
                                              : std::format("give it the content: {}.value", mismatch.what);
             if (mismatch.reason == Reason::Ref)
-                return std::format("read its value before the '{}'",
-                                   mismatch.kind == Kind::Seq ? "seq" : "lazy");
+                return std::format("read its value before the {}", wordInHint(mismatch.kind));
             if (mismatch.reason == Reason::Parameter)
                 return hintForParameter(mismatch);
             if (mismatch.kind == Kind::Lazy)
                 return "make it a function: fun () -> …";
             if (mismatch.kind == Kind::Seq)
                 return "read what is needed before the 'seq'";
+            if (mismatch.kind == Kind::Condition)
+                return "a condition can only compute something from values that are there already";
             auto const tooMuch = tooMuchIn(mismatch);
             if (written == nullptr)
                 return hintForUnwritten(mismatch);

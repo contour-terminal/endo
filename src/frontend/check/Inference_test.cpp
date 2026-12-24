@@ -95,10 +95,11 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
       .type = "'a -> (('a, i64), ('a, str))" },
     { .source = "let f (g: i64 -> str) = g 1", .type = "(i64 -> str) -> str" },
     { .source = "let f (x: i64 where self > 0) = x", .type = "i64 -> i64" },
-    // Conditions are not looked at yet: their integers have rules of their own.
+    // Whole numbers in conditions have no limits, and say nothing about the types in the program.
     { .source = "let f (n: u8) xs\n    requires n <= length xs\n    requires n < 99999999999999999999\n"
-                "    ensures result > 1.5\n    decreases (n, xs)\n    = [n] @ xs",
+                "    ensures length result > 300\n    decreases (n, xs)\n    = [n] @ xs",
       .type = "u8 -> list<u8> -> list<u8>" },
+    { .source = "let f (n: u8)\n    requires n < 300 && n + 1 < 300\n    = n", .type = "u8 -> u8" },
     { .source = "let f (n: u8 where self < 99999999999999999999) = n", .type = "u8 -> u8" },
     { .source = "let f (n: u8) (m: i64) =\n    assert n < m\n    assume n < m because \"it is\"\n    n",
       .type = "u8 -> i64 -> u8" },

@@ -9,6 +9,7 @@
 #include <frontend/check/EffectPlaces.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/TypeConditions.hpp>
 
 namespace endo::frontend
 {
@@ -37,33 +38,29 @@ namespace
         return row == rows.end() ? std::string_view { "clause" } : row->word;
     }
 
-    /// Collects the clauses.
+    /// Collects the clauses that nothing checks. The others have marks in the tree.
     class ClauseWalk: public RuleWalk
     {
       public:
         void found(syntax::Stmt const& /*whole*/, syntax::Let const& node)
         {
             for (auto const& binding: node.bindings)
-                add(binding.clauses);
+                add(binding);
         }
 
         void found(syntax::Stmt const& /*whole*/, syntax::PropertyDecl const& node)
         {
             for (auto const& accessor: node.accessors)
-                add(accessor.function.clauses);
+                add(accessor.function);
         }
 
-        void found(syntax::Stmt const& /*whole*/, syntax::While const& node) { add(node.clauses); }
+        void found(syntax::Stmt const& /*whole*/, syntax::While const& node) { addMeasures(node.clauses); }
 
-        void found(syntax::Stmt const& /*whole*/, syntax::For const& node) { add(node.clauses); }
-
-        void found(syntax::Stmt const& whole, syntax::Assert const& /*node*/) { add(whole.range, "assert"); }
-
-        void found(syntax::Stmt const& whole, syntax::Assume const& /*node*/) { add(whole.range, "assume"); }
+        void found(syntax::Stmt const& /*whole*/, syntax::For const& node) { addMeasures(node.clauses); }
 
         void found(syntax::Stmt const& /*whole*/, syntax::TypeDecl const& node)
         {
-            if (node.condition)
+            if (node.condition && !isLifted(node))
                 add(node.condition->range, "where");
         }
 
@@ -81,10 +78,24 @@ namespace
         }
 
       private:
-        void add(syntax::Clauses const& clauses)
+        /// Of a function, the running program checks all but the measure. A value has no place for such
+        /// checks.
+        void add(syntax::Binding const& binding)
+        {
+            if (!binding.parameters.empty())
+            {
+                addMeasures(binding.clauses);
+                return;
+            }
+            for (auto const& clause: binding.clauses.conditions)
+                add(clause.range, wordOf(clause.kind));
+        }
+
+        void addMeasures(syntax::Clauses const& clauses)
         {
             for (auto const& clause: clauses.conditions)
-                add(clause.range, wordOf(clause.kind));
+                if (clause.kind == syntax::ClauseKind::Decreases)
+                    add(clause.range, wordOf(clause.kind));
         }
 
         void add(SourceRange range, std::string_view word)
@@ -107,11 +118,23 @@ namespace
         {
         }
 
-        void found(syntax::Stmt const& whole, syntax::While const& /*node*/)
+        void found(syntax::Stmt const& whole, syntax::While const& node)
         {
             if (waits(_endings.loops, whole.id))
-                _entries.push_back(
-                    { .kind = WaitingKind::Ending, .word = "loop", .name = {}, .range = whole.range });
+                _entries.push_back({ .kind = WaitingKind::Ending,
+                                     .word = "loop",
+                                     .name = {},
+                                     .range = whole.range,
+                                     .measure = measureOf(node.clauses) });
+        }
+
+        /// @return The place of a `decreases`.
+        [[nodiscard]] static std::optional<SourceRange> measureOf(syntax::Clauses const& clauses)
+        {
+            for (auto const& clause: clauses.conditions)
+                if (clause.kind == syntax::ClauseKind::Decreases)
+                    return clause.range;
+            return std::nullopt;
         }
 
         /// @return Whether something waits for a proof.
@@ -171,7 +194,8 @@ std::vector<Waiting> findWaiting(syntax::File const& file, typedtree::FileKind k
             entries.push_back({ .kind = WaitingKind::Ending,
                                 .word = "recursion",
                                 .name = function.name,
-                                .range = target.range });
+                                .range = target.range,
+                                .measure = LoopWalk::measureOf(function.binding->clauses) });
     }
     std::ranges::stable_sort(entries, {}, &Waiting::range);
     return entries;

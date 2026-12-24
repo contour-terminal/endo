@@ -81,54 +81,60 @@ TEST_CASE("Lowering: what is given to a function is computed in the order of the
         });
 }
 
-TEST_CASE("Lowering: the condition of a type is listed where a value is made")
+TEST_CASE("Lowering: the condition of a type is checked where a value is made")
 {
-    check("type Port = i64 where self > 0\ntype S = | A of (i64 where self > 0) | B\n",
-          {
-              { "let f (n: i64) = Port n",
-                { R"((arity 1) (generics) (params (0 "n" 0)) (captures) (notChecked "where"))" } },
-              { "let f (xs: list<i64>) = map Port xs",
-                { R"((params (0 "xs" 1)) (captures) (notChecked) (callDirect)",
-                  R"((lambda (params (1 "" 0)) (captures) (notChecked "where") (local 1)))" } },
-              { "let f (xs: list<i64>) = map A xs",
-                { R"((params (0 "xs" 1)) (captures) (notChecked) (callDirect)",
-                  R"((captures) (notChecked "where") (case "A")" } },
-              { "let g = Port >> (_ + 1)",
-                { "(main (notChecked)", R"((captures) (notChecked "where") (callIndirect)" } },
-              { "let g = Port", { "(main (notChecked)", R"((captures) (notChecked "where") (local 0))" } },
-          });
+    check(
+        "type Port = i64 where self > 0\ntype S = | A of (i64 where self > 0) | B\n",
+        {
+            { "let f (n: i64) = Port n",
+              { R"((params (0 "n" 0)) (captures) (notChecked) (block (cleanup) (let 1 "" (local 0)) (if )"
+                "(callDirect (topLevel 0) (typeArgs) (local 1)) (unit) (unreachable (marks (0 where)))) "
+                "(local 1)))" } },
+            { "let f (xs: list<i64>) = map Port xs",
+              { R"((params (0 "xs" 3)) (captures) (notChecked) (callDirect)",
+                R"((lambda (params (1 "" 0)) (captures) (notChecked) (block (cleanup) (let 2 "" (local 1)) (if)" } },
+            { "let f (xs: list<i64>) = map A xs",
+              { R"((params (0 "xs" 3)) (captures) (notChecked) (callDirect)",
+                R"((captures) (notChecked "where") (case "A")" } },
+            { "let g = Port >> (_ + 1)",
+              { "(main (notChecked)", "(unit) (unreachable (marks (1 where)))) (local 2))" } },
+            { "let g = Port",
+              { "(main (notChecked)",
+                R"((block (cleanup) (let 1 "" (local 0)) (if (callDirect (topLevel 0))" } },
+        });
 }
 
 TEST_CASE("Lowering: more tail calls")
 {
-    check({},
-          {
-              { "let f (n: i64) =\n    println n\n    assert n > 0",
-                { R"((callDirect (builtin "println") tail)" } },
-              { "let f (n: i64) =\n    println 1\n    println n\n    assume n > 0 because \"so\"\n    assert "
-                "n > 1",
-                { R"((typeArgs 0) (int 1)) (callDirect (builtin "println") tail)" } },
-              { "let f (n: i64) =\n    println n\n    let unused x = x",
-                { R"((callDirect (builtin "println") tail)" } },
-              { "let f (n: i64) =\n    println n\n    let g x = x\n    let h x = g x\n    assert n > 0",
-                { R"((callDirect (builtin "println") tail)" } },
-              { "let f (n: i64) =\n    if n > 1 then\n        println n\n        assert n > 0",
-                { R"((callDirect (builtin "println") tail)" } },
-              { "let f = fun (n: i64) ->\n    println n\n    assert n > 0",
-                { R"((callDirect (builtin "println") tail)" } },
-              // Its value is ignored, so the call is not the last thing.
-              { "let g (n: i64) = n\nlet f (n: i64) =\n    let a = g n\n    assert a > 0",
-                { R"((let 1 "a")", "(unit))" } },
-              { "let g (n: i64) = n\nlet f (n: i64) =\n    g n\n    assert n > 0",
-                { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (unit)))" } },
-              // On the right of `&&` and `||`.
-              { "let rec all (n: i64): bool = n == 0 || all (n - 1)", { "(callDirect (topLevel 0) tail" } },
-              { "let rec all (n: i64): bool = n == 0 && all (n - 1)", { "(callDirect (topLevel 0) tail" } },
-              { "let rec all (n: i64): bool = all (n - 1) && n == 0",
-                { "(callDirect (topLevel 0) (typeArgs)" } },
-              { "let rec all (n: i64): bool = !(n == 0 || all (n - 1))",
-                { "(callDirect (topLevel 0) (typeArgs)" } },
-          });
+    check(
+        {},
+        {
+            { "let f (n: i64) =\n    println n\n    assert n > 0",
+              { R"((callDirect (builtin "println") (typeArgs 0) (local 0)) (if (compare)" } },
+            { "let f (n: i64) =\n    println 1\n    println n\n    assume n > 0 because \"so\"\n    assert "
+              "n > 1",
+              { R"((typeArgs 0) (int 1)) (callDirect (builtin "println") (typeArgs 0) (local 0)) (if (compare)" } },
+            { "let f (n: i64) =\n    println n\n    let unused x = x",
+              { R"((callDirect (builtin "println") tail)" } },
+            { "let f (n: i64) =\n    println n\n    let g x = x\n    let h x = g x\n    assert n > 0",
+              { R"((callDirect (builtin "println") (typeArgs 0) (local 0)) (if (compare)" } },
+            { "let f (n: i64) =\n    if n > 1 then\n        println n\n        assert n > 0",
+              { R"((callDirect (builtin "println") (typeArgs 0) (local 0)) (if (compare)" } },
+            { "let f = fun (n: i64) ->\n    println n\n    assert n > 0",
+              { R"((callDirect (builtin "println") (typeArgs 0) (local 0)) (if (compare)" } },
+            // Its value is ignored, so the call is not the last thing.
+            { "let g (n: i64) = n\nlet f (n: i64) =\n    let a = g n\n    assert a > 0",
+              { R"((let 1 "a")", "(if (compare gt (local 1) (int 0)) (unit)" } },
+            { "let g (n: i64) = n\nlet f (n: i64) =\n    g n\n    assert n > 0",
+              { R"((block (cleanup) (let 1 "" (callDirect (topLevel 0) (typeArgs) (local 0))) (if (compare)" } },
+            // On the right of `&&` and `||`.
+            { "let rec all (n: i64): bool = n == 0 || all (n - 1)", { "(callDirect (topLevel 0) tail" } },
+            { "let rec all (n: i64): bool = n == 0 && all (n - 1)", { "(callDirect (topLevel 0) tail" } },
+            { "let rec all (n: i64): bool = all (n - 1) && n == 0",
+              { "(callDirect (topLevel 0) (typeArgs)" } },
+            { "let rec all (n: i64): bool = !(n == 0 || all (n - 1))",
+              { "(callDirect (topLevel 0) (typeArgs)" } },
+        });
 }
 
 TEST_CASE("Lowering: the copies of a recursive group do not need each other")

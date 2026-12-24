@@ -140,6 +140,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::While const& loo
 {
     deeper([&] {
         check(*loop.condition, primitive(Primitive::Bool));
+        checkClauses(loop.clauses, std::nullopt);
         check(*loop.body, primitive(Primitive::Unit));
     });
 }
@@ -148,6 +149,7 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
     deeper([&] {
         bind(*loop.pattern, checkSource(*loop.source));
+        checkClauses(loop.clauses, std::nullopt);
         check(*loop.body, primitive(Primitive::Unit));
     });
 }

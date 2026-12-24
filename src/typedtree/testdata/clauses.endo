@@ -1,0 +1,17 @@
+// Conditions of a type, a function and a loop
+type Side = i64 where self > 0
+
+let root (n: Side): i64
+    requires n < 1000000
+    ensures result * result <= n
+  =
+    let mut low = 0
+    while (low + 1) * (low + 1) <= n do
+        invariant low * low <= n
+        decreases n - low
+        low <- low + 1
+    assert low >= 0
+    assume low < 1000 because "a larger one has a larger square"
+    low
+
+println (root (Side 17))

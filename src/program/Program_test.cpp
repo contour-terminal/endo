@@ -297,9 +297,8 @@ TEST_CASE("Program.the_machine_code_of_the_library_in_endo_is_used")
 TEST_CASE("Program.what_is_not_supported_is_no_mistake")
 {
     // Once the front end lowers these, others take their place.
-    CHECK(outcomeOf("type Port = i64 where self > 0\nlet p = tryPort 1")
+    CHECK(outcomeOf("type Port<'n: i64> = i64 where self > 'n\nlet p: option<Port<5>> = tryPort 1")
               .starts_with("rejected 1\n/w/t.endo:2:"));
     // Those that only the code generator refuses.
-    CHECK(kindOf("let f (x: i64)\n    requires x > 0\n    = x\nprintln (f 1)")
-          == program::RejectionKind::NotSupported);
+    CHECK(kindOf("let x: (i64 where self > 0) = 5\nprintln x") == program::RejectionKind::NotSupported);
 }

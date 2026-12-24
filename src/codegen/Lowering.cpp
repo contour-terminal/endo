@@ -447,6 +447,8 @@ LoopTargets const& Lowering::innermostLoop() const
 std::optional<typedtree::MarkId> Lowering::openMark(typedtree::Expr const& expr,
                                                     typedtree::MarkKind kind) const
 {
+    if (!typedtree::isComputed(kind))
+        return std::nullopt;
     if (isRedirected(kind))
         return typedtree::MarkId {};
     auto const mark = std::ranges::find(

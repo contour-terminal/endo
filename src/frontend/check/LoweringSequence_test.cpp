@@ -46,13 +46,14 @@ TEST_CASE("Lowering: 'lazy'")
     });
 }
 
-TEST_CASE("Lowering: clauses in a 'lazy' or 'seq' belong to the function around it")
+TEST_CASE("Lowering: clauses in a 'lazy' or 'seq' are checked there")
 {
     checkSamples({
         { .source = "let f (n: i64) = lazy (let a = n in { assert a > 0; a })",
-          .parts = { R"((notChecked "assert") (lazy)" } },
+          .parts = { "(notChecked) (lazy (captures 0) (block (cleanup) (let 1 \"a\" (local 0)) (block "
+                     "(cleanup) (if" } },
         { .source = "let f (n: i64) = seq {\n    assert n > 0\n    yield n\n}",
-          .parts = { R"((notChecked "assert") (seq)" } },
+          .parts = { "(notChecked) (seq (captures 0) (block (cleanup) (if" } },
     });
 }
 

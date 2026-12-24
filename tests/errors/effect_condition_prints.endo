@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition is computed without anybody seeing it, so it cannot print
+# expect-error: a condition has to be pure, but this uses console
+# mode: check
+
+let shown (n: i64): bool =
+    println n
+    true
+
+let half (n: i64): i64
+    requires shown n
+  = n / 2

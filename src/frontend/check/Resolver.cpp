@@ -306,6 +306,11 @@ namespace
 
         void visitTop(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
+            if (let.bindings.front().purpose == syntax::BindingPurpose::Condition)
+            {
+                visitConditionOfType(let.bindings.front());
+                return;
+            }
             checkNames(let);
             if (let.visibility == syntax::Visibility::Exported && _result.kind == typedtree::FileKind::Module)
                 _diagnostics.error(let.bindings.front().target->range,
@@ -431,6 +436,17 @@ namespace
                     _reporter.report(name.range, path, OpenKinds, member, {});
                 _errors.forgive(name.name);
             }
+        }
+
+        /// The function for the condition of a type, see liftConditions(). No name refers to it.
+        void visitConditionOfType(syntax::Binding const& binding)
+        {
+            auto const& name = std::get<syntax::NamePattern>(binding.target->node).name;
+            std::ignore =
+                addBinding(name, BindingKind::Function, syntax::Visibility::Plain, binding.target->id);
+            auto const number = _result.bindings.size() - 1;
+            _result.bindings[number].arity = arityOf(binding);
+            _result.bindings[number].localCount = walkTopFunction(binding);
         }
 
         /// Reports the names that several definitions in one `let` have. Those of one pattern are reported by
@@ -589,7 +605,7 @@ namespace
             _locals.enter();
             walkParameters(binding.parameters);
             walk(binding.type);
-            walkClauses(binding.clauses);
+            walkClauses(binding.clauses, binding.parameters);
             walk(binding.body);
             _locals.leave();
         }
@@ -614,13 +630,50 @@ namespace
             _parameter = outside;
         }
 
-        void walkClauses(syntax::Clauses const& clauses)
+        void walkClauses(syntax::Clauses const& clauses, std::span<syntax::Parameter const> parameters = {})
         {
             for (auto const& clause: clauses.conditions)
-                if (clause.kind == syntax::ClauseKind::Ensures)
+                if (clause.self)
+                    walkLifted(clause, parameters);
+                else if (clause.kind == syntax::ClauseKind::Ensures)
                     walkCondition("result", *clause.condition);
                 else
                     walk(clause.condition);
+        }
+
+        /// Walks a condition that was written in the type of a parameter or result.
+        void walkLifted(syntax::Clause const& clause, std::span<syntax::Parameter const> parameters)
+        {
+            walkCondition("self", *clause.condition);
+            if (clause.kind == syntax::ClauseKind::Ensures)
+                return;
+            // It stands in front of the parameters behind its own.
+            auto const own = std::ranges::find(
+                parameters, *clause.self, [](syntax::Parameter const& each) { return each.pattern->id; });
+            auto later = std::set<Target> {};
+            for (auto const& parameter: std::ranges::subrange { own, parameters.end() } | std::views::drop(1))
+                syntax::forEachName(*parameter.pattern, [&](syntax::Pattern const& name) {
+                    if (auto const target = _result.targets.find(name.id); target != _result.targets.end())
+                        later.insert(target->second);
+                });
+            reportLater(*clause.condition, later);
+        }
+
+        /// Reports the names in a condition that refer to one of some parameters.
+        void reportLater(syntax::Expr const& expr, std::set<Target> const& later)
+        {
+            auto const target = _result.targets.find(expr.id);
+            auto const* const name = std::get_if<syntax::Name>(&expr.node);
+            if (name != nullptr && target != _result.targets.end() && later.contains(target->second))
+                _errors.add(expr.range,
+                            name->name,
+                            std::format("unknown name '{}'", name->name),
+                            "a condition in the type of a parameter sees only those in front of it; write "
+                            "'requires'");
+            syntax::forEachChild(expr, [&]<typename Node>(Node const& child) {
+                if constexpr (std::is_same_v<Node, syntax::Expr>)
+                    reportLater(child, later);
+            });
         }
 
         /// @param name The name that only this condition can use.
@@ -1390,6 +1443,7 @@ ResolvedFile resolve(syntax::File file,
                      PropertyAccess access,
                      NameTable const* earlier)
 {
+    liftConditions(file);
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
                                  .kind = kind,

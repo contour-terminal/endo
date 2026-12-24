@@ -175,6 +175,9 @@ bool EffectWalk::leavesHome(CellId cell, std::unordered_set<EffectNode> const& o
             {
                 // What runs later cannot use a ref, even if nobody else has it.
                 auto const* const limit = _shapes.limitOf(next);
+                // A condition reads it where it stands, and gives nothing on.
+                if (limit != nullptr && limit->kind == EffectMismatch::Kind::Condition)
+                    continue;
                 if (known.kind == CauseKind::Ref && limit != nullptr && limit->body)
                     _refsInBodies.emplace(id, known.name);
                 else

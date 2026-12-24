@@ -34,6 +34,23 @@ namespace
         }
         return range;
     }
+
+    /// @return Whether a `break` in the body of a loop leaves it.
+    [[nodiscard]] bool leavesLoop(auto const& part)
+    {
+        auto found = false;
+        syntax::forEachChild(part, [&]<typename Node>(Node const& child) {
+            if constexpr (std::is_same_v<Node, syntax::Stmt>)
+            {
+                if (std::holds_alternative<syntax::While>(child.node)
+                    || std::holds_alternative<syntax::For>(child.node))
+                    return; // It leaves only that one.
+                found = found || std::holds_alternative<syntax::Break>(child.node);
+            }
+            found = found || leavesLoop(child);
+        });
+        return found;
+    }
 } // namespace
 
 // {{{ Blocks
@@ -135,9 +152,6 @@ std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(std::span<FinishedValue 
 
 bool Lowerer::leavesNothing(syntax::Stmt const& last) const
 {
-    if (std::holds_alternative<syntax::Assert>(last.node)
-        || std::holds_alternative<syntax::Assume>(last.node))
-        return true;
     auto const* const let = std::get_if<syntax::Let>(&last.node);
     if (let == nullptr)
         return false;
@@ -459,23 +473,63 @@ std::vector<ExprId> Lowerer::copiesOf(GenericGroup& group)
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& loop)
 {
-    auto const condition = lower(*loop.condition);
+    // An `invariant` holds in front of each round and behind the last one, so whenever the condition is
+    // looked at.
+    auto checks = std::vector<ExprId> {};
+    addChecks(checks, loop.clauses, syntax::ClauseKind::Invariant);
+    addMeasures(checks, loop.clauses);
+    auto condition = lower(*loop.condition);
+    if (!checks.empty())
+    {
+        checks.push_back(condition);
+        condition =
+            add(typedtree::BlockExpr {}, typeOf(*loop.condition), loop.condition->range, std::move(checks));
+    }
     auto const body = lower(*loop.body);
     return add(typedtree::WhileExpr {}, _unit, statement.range, { condition, body });
 }
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop)
 {
-    return loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
-                    statement.range,
-                    [&] { return roundOf(loop); });
+    auto const whole =
+        loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
+                 statement.range,
+                 [&] { return roundOf(loop); });
+    auto all = std::vector { whole };
+    addChecksBehind(all, loop);
+    return all.size() == 1 ? whole : add(typedtree::BlockExpr {}, _unit, statement.range, std::move(all));
+}
+
+void Lowerer::addChecksBehind(std::vector<ExprId>& statements, syntax::For const& loop)
+{
+    // Behind a `break` it need not hold.
+    if (leavesLoop(*loop.body))
+        return;
+    auto elements = std::set<Target> {};
+    for (auto const* const name: namesOf(*loop.pattern))
+        if (auto const* const target = targetOf(name->id))
+            elements.insert(*target);
+    auto const namesElement = [&](this auto const& self, syntax::Expr const& expr) -> bool {
+        auto const* const target = targetOf(expr.id);
+        auto found = target != nullptr && elements.contains(*target);
+        syntax::forEachChild(expr, [&]<typename Node>(Node const& child) {
+            if constexpr (std::is_same_v<Node, syntax::Expr>)
+                found = found || self(child);
+            else if constexpr (std::is_same_v<Node, syntax::Stmt>)
+                found = true; // Such a condition is rare enough.
+        });
+        return found;
+    };
+    for (auto const& clause: loop.clauses.conditions)
+        if (clause.kind == syntax::ClauseKind::Invariant && !namesElement(*clause.condition))
+            statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Invariant, clause.range));
 }
 
 ExprId Lowerer::roundOf(syntax::For const& loop)
 {
     auto const finished = _ownership.loops.find(loop.pattern->id);
     if (finished == _ownership.loops.end())
-        return lower(*loop.body);
+        return checkedRound(loop);
     // In the tree, a block closes only what it binds itself.
     auto children = std::vector<ExprId> {};
     auto cleanup = std::vector<typedtree::LocalCleanup> {};
@@ -487,8 +541,20 @@ ExprId Lowerer::roundOf(syntax::For const& loop)
             add(typedtree::LetExpr { .local = local, .name = {} }, _unit, loop.pattern->range, { value }));
         cleanup.push_back({ .local = local, .close = close });
     }
-    children.push_back(lower(*loop.body));
+    children.push_back(checkedRound(loop));
     return add(typedtree::BlockExpr { std::move(cleanup) }, _unit, loop.body->range, std::move(children));
+}
+
+ExprId Lowerer::checkedRound(syntax::For const& loop)
+{
+    // Its `invariant` can name the element, so it holds in front of each round.
+    auto statements = std::vector<ExprId> {};
+    addChecks(statements, loop.clauses, syntax::ClauseKind::Invariant);
+    auto const body = lower(*loop.body);
+    if (statements.empty())
+        return body;
+    statements.push_back(body);
+    return add(typedtree::BlockExpr {}, _unit, loop.body->range, std::move(statements));
 }
 
 ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)
@@ -555,14 +621,14 @@ std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Ope
     return std::nullopt;
 }
 
-std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/)
+ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Assert const& node)
 {
-    return std::nullopt;
+    return checkOf(*node.condition, typedtree::MarkKind::Assert, statement.range);
 }
 
-std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/)
+ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::Assume const& node)
 {
-    return std::nullopt;
+    return checkOf(*node.condition, typedtree::MarkKind::Assume, statement.range);
 }
 
 std::nullopt_t Lowerer::statement(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& /*type*/)
