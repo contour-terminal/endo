@@ -495,9 +495,9 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
                 if (auto const* const command = std::get_if<syntax::CommandExpr>(&node.node);
                     command != nullptr && file.file.typeOf.contains(node.id))
                     for (auto const& stage: command->stages)
-                        if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
+                        if (auto const* const each = std::get_if<syntax::ProgramStage>(&stage))
                         {
-                            auto const* const builtin = builtinCommandOf(*program);
+                            auto const* const builtin = builtinCommandOf(*each);
                             run = run
                                   | (builtin != nullptr
                                          ? builtin->effects
