@@ -130,6 +130,13 @@ TEST_CASE("Program.the_functions_for_commands_can_be_called")
     CHECK(outcomeOf("println (Command.quote \"a*b\")\nprint (Command.endLine \"c\")") == "a\\*b\nc\nexit 0");
 }
 
+TEST_CASE("Program.the_marks_of_data_cannot_be_called")
+{
+    CHECK(outcomeOf("println (Command.data \"a\")").starts_with("rejected 0\n/w/t.endo:1:10: "));
+    CHECK(outcomeOf("println (length (Command.dataWords [\"a\"]))")
+              .starts_with("rejected 0\n/w/t.endo:1:18: "));
+}
+
 TEST_CASE("Program.a_failed_check_names_its_place")
 {
     CHECK(outcomeOf("#!/usr/bin/env endo\nlet f (x: i64) = 10 / x\nprintln (f 0)")

@@ -1,3 +1,5 @@
+Command.data: none
+Command.dataWords: none
 Command.endLine: none
 Command.home: env
 Command.quote: none
