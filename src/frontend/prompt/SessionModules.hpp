@@ -53,6 +53,7 @@ class SessionModules
     {
         std::filesystem::path path; ///< Its canonical path.
         std::string name;           ///< Its name in the whole program.
+        ModulePlace place {};       ///< Where it was found.
         auto operator<=>(Need const&) const = default;
     };
 
@@ -64,9 +65,6 @@ class SessionModules
         std::string source;                               ///< Its text.
         std::shared_ptr<ModuleInterface const> interface; ///< What it offers. Never null.
         std::vector<Need> needs;                          ///< The modules that it imports.
-        /// Whether it was found in one of the module folders, or below it. What counts is where its name was
-        /// found, not where a link there leads.
-        bool isFromModuleFolder = false;
         bool canChangeNames = false; ///< Whether it has a function that can change the names in scope.
     };
 
@@ -82,7 +80,8 @@ class SessionModules
     {
         ModuleExports imported; ///< The modules, by the names in the import lines. Also those with errors.
         /// The modules that it needs, directly or not, sorted by path, with the texts that are used. Without
-        /// those that were found in the module folders.
+        /// those that an import found through the module folders, and without the neighbours of these. One
+        /// that is next to the file belongs here, also if the file itself lies below a module folder.
         std::vector<NeededFile> files;
         std::vector<Diagnostic> diagnostics; ///< What is wrong in the import lines and in the modules.
         std::vector<Diagnostic> notices;     ///< Where a module was found; that a file is different now.
@@ -99,8 +98,8 @@ class SessionModules
     /// @param file The file.
     /// @param place For Typed the working directory; for File the path of the file.
     /// @param origin What the file is.
-    /// @param texts If given, the only modules outside of the module folders: their files are not read, and
-    ///              others count as missing.
+    /// @param texts If given, the texts of these modules, which count instead of those of their files.
+    ///              Loaded::files says whether others were needed.
     [[nodiscard]] Loaded load(syntax::File const& file,
                               std::filesystem::path const& place,
                               ImportOrigin origin,
@@ -135,9 +134,10 @@ class SessionModules
 
     [[nodiscard]] EarlierModules earlier() const;
     [[nodiscard]] bool isAsBefore(Module const& former) const;
-    [[nodiscard]] bool dropOtherImports(ImportGraph const& graph);
+    [[nodiscard]] bool dropOtherImports(ImportGraph const& graph, std::span<std::vector<Need> const> needs);
     void noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded);
-    void addFilesOf(Module const& module, std::map<std::filesystem::path, std::string>& texts) const;
+    [[nodiscard]] std::vector<NeededFile> filesOf(std::vector<Need> const& needs,
+                                                  std::span<Module const> modules) const;
 
     Catalogue const* _catalogue;
     core::platform::FileSystem const* _files;

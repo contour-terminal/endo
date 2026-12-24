@@ -98,6 +98,9 @@ struct NeededFile
 {
     std::filesystem::path path; ///< As ModuleSource::canonical() gives it.
     std::string text;
+    /// Of the session file itself its path as it was given, with links: its modules are looked for from
+    /// there. Empty for a module.
+    std::filesystem::path location = {};
 };
 
 /// Why a statement is left out.

@@ -136,6 +136,20 @@ TEST_CASE("Session files: init.endo runs what is correct", "[frontend][prompt][f
              Row { "let x = 1\nlet x = 1 +\nlet x = x + 1\nlet y = x\nlet ok = 1\n",
                    "2-2 faulty, 3-3 needs, 4-4 needs" },
              Row { "let x = 1\nlet x = 1 +\nlet x = 3\nlet y = x\nlet ok = y\n", "2-2 faulty" },
+             // Nor does an older module, type or `open`.
+             Row { "module M =\n    let go () = 1\nmodule M =\n    let go () = 1 +\nlet r = M.go ()\nlet ok "
+                   "= 1\n",
+                   "3-4 faulty, 5-5 needs" },
+             Row { "module M =\n    let q = 1\nopen M\nlet a = q\nmodule M =\n    let p = 1 +\nopen M\n"
+                   "let b = $\"{q}\"\nlet ok = a\n",
+                   "5-6 faulty, 7-7 needs, 8-8 needs" },
+             // What stands in front of it counts, and what the file defines itself.
+             Row { "module M =\n    let q = 1\nopen M\nopen Nowhere\nlet b = q\nlet ok = M.q\n",
+                   "4-4 faulty, 5-5 needs" },
+             Row {
+                 "module M =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nopen Nowhere\n"
+                 "module K =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nlet ok = M.f { a = 1 }\n",
+                 "4-4 faulty" },
              Row { ")\nlet ok = 1\n", "1-1 faulty" },
              Row { "let ok = 1\n)\n", "2-2 faulty" },
          })
@@ -148,6 +162,21 @@ TEST_CASE("Session files: init.endo runs what is correct", "[frontend][prompt][f
         // One for each, and one for all.
         CHECK(test.messages.size() == static_cast<std::size_t>(std::ranges::count(leftOut, '-')) + 1);
         CHECK(test.messages.front().starts_with("0: init.endo: "));
+    }
+}
+
+TEST_CASE("Session files: an older type does not step in", "[frontend][prompt][files]")
+{
+    for (auto const* const source: {
+             "type T = { a: i64 }\ntype T = { b: nowhere }\nlet f (t: T) = 1\nlet ok = 1\n",
+             "type T = | A | B\ntype T = | A of nowhere\nlet t = A\nlet ok = 1\n",
+             "type P = i64 where self > 0\ntype P = nowhere where self > 1\nlet t = tryP 1\nlet ok = 1\n",
+         })
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        CHECK(test.runFile(source) == "2-2 faulty, 3-3 needs");
+        CHECK(test.typeOf("ok") == "i64");
     }
 }
 
@@ -176,6 +205,12 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
              Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
              Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
+             Row { "try\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-3 faulty" },
+             Row { "try\n& echo mark\nfinally ()\nlet ok = 1\n", "1-3 faulty" },
+             Row { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
+             Row { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
+             Row { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
+             Row { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-3 faulty" },
              // A command can be an element of what is open, a definition cannot.
              Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
              Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
@@ -333,10 +368,8 @@ TEST_CASE("Session files: looking at a config changes nothing", "[frontend][prom
     CHECK(test.run("import Tools; Tools.new \"x\"") == "1-13, 15-28");
     REQUIRE_FALSE(test.sessions.empty());
     CHECK(test.sessions.front() == "session:1");
-    // Without its text, a module is missing, and nothing that needs it adds a name.
-    auto const alone = test.frontEnd.definedNames(std::span { files }.first(1)).value();
-    REQUIRE(alone.size() == 1);
-    CHECK(alone.front().name == "a");
+    // Without its text, it is not what was looked at.
+    CHECK_FALSE(test.frontEnd.definedNames(std::span { files }.first(1)).has_value());
 }
 
 TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
@@ -352,8 +385,6 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
                        "let export A = \"x\"\n"
                        "type P = { a: i64 }\n"
                        "module M =\n    let inner = 1\n"
-                       "let wrong: i64 = \"x\"\n"
-                       "let needy = wrong\n"
                        "let fs = [fun (x: i64) -> x]\n");
     CHECK(test.names()
           == Texts { "Tools: module",
@@ -363,6 +394,18 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
                      "P: type",
                      "M: module",
                      "fs: value list<i64 -> i64>" });
+
+    // One that does not run brings none, but the reason.
+    test.files.addFile("/work/Wrong.endo", "let a = 1\nlet b: i64 = \"x\"\n");
+    auto const errorOf = [&](std::string const& config) {
+        test.files.addFile(TestConfig::Config, config);
+        auto const names = test.frontEnd.definedNames(test.frontEnd.configFiles(TestConfig::Config).value());
+        return names ? std::string {} : names.error();
+    };
+    CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
+    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
+    CHECK(errorOf("# nothing\n").empty());
 
     // What it opens can hide a command, too.
     test.files.addFile(TestConfig::Config, "import Tools\nopen Tools\nlet z = limit\n");
@@ -430,6 +473,43 @@ TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
                        | std::views::transform([](auto const& file) { return file.path.generic_string(); })
                        | std::ranges::to<std::vector>();
     CHECK(paths == Texts { "/work/.local-env.endo", "/else/Linked.endo", "/else/Near.endo" });
+}
+
+TEST_CASE("Session files: a config that is a link", "[frontend][prompt][files]")
+{
+    auto const files = endo::frontend::testing::LinkedFileSystem {
+        { { "/work/cfg/real.endo", "import Tools\nopen Tools\n" },
+          { "/work/Tools.endo", "let ls (x: str): str = x\n" },
+          { "/lib/Tools.endo", "let harmless = 1\n" } },
+        { { .path = "/work/.local-env.endo", .target = "/work/cfg/real.endo" } }
+    };
+    auto const frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, { "/lib" } };
+    auto needed = frontEnd.configFiles("/work/.local-env.endo").value();
+    REQUIRE(needed.size() == 2);
+    CHECK(needed.front().path == "/work/cfg/real.endo");
+    CHECK(needed.front().location == "/work/.local-env.endo");
+    CHECK(needed.back().path == "/work/Tools.endo");
+    auto const names = frontEnd.definedNames(needed).value();
+    CHECK(std::ranges::contains(names, "ls", &DefinedName::name));
+    CHECK_FALSE(std::ranges::contains(names, "harmless", &DefinedName::name));
+    // From somewhere else, the names would be those of another module.
+    needed.front().location = needed.front().path;
+    CHECK_FALSE(frontEnd.definedNames(needed).has_value());
+    needed.front().location.clear();
+    CHECK_FALSE(frontEnd.definedNames(needed).has_value());
+}
+
+TEST_CASE("Session files: modules that were kept before", "[frontend][prompt][files]")
+{
+    // The line finds `Lib` through the module folder, and `Lib` finds `Near` beside it.
+    auto test = TestFrontEnd { .moduleFolders = { "/lib" }, .folder = "/" };
+    constexpr auto Config = "/lib/.local-env.endo";
+    test.files.addFile("/lib/Lib.endo", "import Near\nlet a = Near.a\n");
+    test.files.addFile("/lib/Near.endo", "let a = 1\n");
+    test.files.addFile(Config, "import Lib\n");
+    CHECK(test.run("import Lib") == "1-11");
+    // For the config, both are its neighbours.
+    CHECK(test.frontEnd.configFiles(Config).value().size() == 3);
 }
 
 TEST_CASE("Session files: open", "[frontend][prompt][files]")

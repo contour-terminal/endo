@@ -112,11 +112,12 @@ class PromptFrontEnd
         std::filesystem::path const& path) const;
 
     /// The names that a directory config brings to the prompt. Runs and remembers nothing.
-    /// @param files What configFiles() gave for the config. The config and these modules are not read
-    ///              again, so the names belong to exactly these texts. A module that belongs in the list but
-    ///              is not in it counts as missing.
-    /// @return The names in the order of the config's text, without private ones and those of statements that
-    ///         would be left out; or why there are none, as for an empty list.
+    /// @param files What configFiles() gave for the config. The names belong to exactly these texts, whatever
+    ///              the files hold now.
+    /// @return The names in the order of the config's text, without private ones, and then the variables of
+    /// the
+    ///         environment that its modules set; or why the config does not run. That is also so if it would
+    ///         need other modules than these by now.
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
         std::span<NeededFile const> files) const;
 

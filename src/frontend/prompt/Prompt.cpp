@@ -889,12 +889,30 @@ PromptFrontEnd::~PromptFrontEnd() = default;
 namespace
 {
     /// @return What the trust in a session file covers: itself, and its modules.
-    [[nodiscard]] std::vector<NeededFile> filesOf(std::filesystem::path path,
+    /// @param path The file as it was given.
+    [[nodiscard]] std::vector<NeededFile> filesOf(std::filesystem::path const& path,
                                                   std::string source,
+                                                  SessionModules const& places,
                                                   std::vector<NeededFile> modules)
     {
-        modules.insert(modules.begin(), { .path = std::move(path), .text = std::move(source) });
+        modules.insert(modules.begin(),
+                       { .path = places.canonical(path), .text = std::move(source), .location = path });
         return modules;
+    }
+
+    /// @return The errors, each on a line, with their places.
+    [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics)
+    {
+        auto text = std::string {};
+        for (auto const& each: diagnostics)
+            if (each.severity == Severity::Error)
+                text += std::format("{}{}:{}:{}: {}",
+                                    text.empty() ? "" : "\n",
+                                    each.file,
+                                    each.range.line,
+                                    each.range.column,
+                                    each.message);
+        return text;
     }
 } // namespace
 
@@ -936,7 +954,7 @@ PromptInput PromptFrontEnd::readFile(std::string source,
     contents->diagnostics = std::move(file.checked.diagnostics);
     contents->diagnostics.append_range(file.loaded.notices);
     contents->leftOut = std::move(file.leftOut);
-    contents->neededFiles = filesOf(memory.modules.canonical(path), source, std::move(file.loaded.files));
+    contents->neededFiles = filesOf(path, source, memory.modules, std::move(file.loaded.files));
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
     // A name of the user that is missing must not become a program. A config has no such say.
     if (kind == SessionFile::Init || kind == SessionFile::Sourced)
@@ -960,7 +978,7 @@ std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
     auto diagnostics = Diagnostics { pathForMessage(path) };
     auto const file = syntax::parse(*source, pathForMessage(path), diagnostics);
     auto loaded = modules.load(file, path, ImportOrigin::File);
-    return filesOf(modules.canonical(path), *std::move(source), std::move(loaded.files));
+    return filesOf(path, *std::move(source), modules, std::move(loaded.files));
 }
 
 std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedNames(
@@ -968,16 +986,30 @@ std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedName
 {
     if (files.empty())
         return std::unexpected { std::string { "there is no config to look at" } };
+    auto const& config = files.front();
+    if (config.location.empty())
+        return std::unexpected { std::format("it is not known where '{}' was found",
+                                             pathForMessage(config.path)) };
+    if (isEmptyInput(config.text))
+        return std::vector<DefinedName> {};
     auto const& memory = _contents->memory;
     auto modules = memory.modules;
-    auto const& config = files.front();
+    // The same as readFile() does.
     auto const checked = checkSessionFile(config.text,
-                                          config.path,
+                                          config.location,
                                           "session:check-names",
                                           memory.catalogue,
                                           modules,
-                                          OnMistake::LeaveOut,
+                                          OnMistake::RunNothing,
                                           files.subspan(1));
+    if (!checked.checked.tree)
+        return std::unexpected { errorsIn(checked.checked.diagnostics) };
+    auto const isSame = [](NeededFile const& left, NeededFile const& right) {
+        return left.path == right.path && left.text == right.text;
+    };
+    if (!std::ranges::equal(checked.loaded.files, files.subspan(1), isSame))
+        return std::unexpected { std::format("the modules of '{}' are not those that were read before",
+                                             pathForMessage(config.location)) };
     return namesBroughtBy(checked.checked, memory.catalogue);
 }
 
