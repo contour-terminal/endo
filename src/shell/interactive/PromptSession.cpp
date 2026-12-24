@@ -155,7 +155,7 @@ struct PromptSession::State
         system { surroundings(parts, sixel) },
         services { system.services() },
         host { services.standard },
-        jobTerminal { use == Use::Typed ? commands::nativeJobTerminal(services.standard.input) : nullptr },
+        jobTerminal { use == Use::Typed ? commands::nativeJobTerminal(services.standard) : nullptr },
         jobs { services.processes, jobTerminal.get() },
         requests { services.files, services.workingDirectory },
         trust { services.files, parts.trustFolder },

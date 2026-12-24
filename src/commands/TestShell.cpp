@@ -358,7 +358,9 @@ class Shell
     std::unique_ptr<endo::platform::ProcessProvider> _processList =
         endo::platform::createNativeProcessProvider();
     core::tui::SyntaxHighlighterRegistry _highlighters;
-    std::unique_ptr<JobTerminal> _terminal = nativeJobTerminal(core::platform::standardInput());
+    std::unique_ptr<JobTerminal> _terminal = nativeJobTerminal({ .input = core::platform::standardInput(),
+                                                                 .output = core::platform::standardOutput(),
+                                                                 .errors = core::platform::standardError() });
     Jobs _jobs { nativeProcesses(), _terminal.get() };
     InterruptSource _interrupts { .take = &takeInterrupt, .note = [] { ++presses; } };
 };
