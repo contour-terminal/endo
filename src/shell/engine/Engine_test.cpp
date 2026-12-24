@@ -185,6 +185,15 @@ TEST_CASE("Engine.contracts_are_checked")
           "check failed 1 check failed: the condition of the type does not hold" },
         { { "type Port = i64 where self > 0", "println (tryPort 0, tryPort 1)" },
           "completed 0 (None, Some 1)\n" },
+        // A function in front of a type can take a value of it, and the condition can call that function.
+        { { "module M =\n    let isGood (p: Port): bool = 100 / p != 7\n    type Port = i64 where isGood "
+            "self",
+            "println (M.tryPort 5)" },
+          "completed 0 Some 5\n" },
+        { { "module M =\n    let isGood (p: Port): bool = 100 / p != 7\n    type Port = i64 where isGood "
+            "self",
+            "println (M.tryPort 0)" },
+          "check failed 1 check failed: division by zero" },
         // The names of the parameters stand for the parts of a tuple.
         { { "let first ((a, b): (i64, i64)): i64\n    requires a < b\n  = a", "println (first (1, 2))" },
           "completed 0 1\n" },

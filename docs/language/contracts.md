@@ -113,4 +113,6 @@ It does not prove that `None` is right: nothing in the contract asks for that.
 - A `where` in the type of a field, of an element as in `list<(i64 where self > 0)>`, of a single `let` or of a `fun` is
   read, but not checked. A program with one does not run. Give the type a name, as in `type Port = i64 where …`.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
+- Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
+  type does not run.
 - `requires` and `ensures` belong to functions with parameters, not to a plain value.

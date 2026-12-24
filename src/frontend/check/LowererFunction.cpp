@@ -239,8 +239,9 @@ std::optional<typedtree::Target> Lowerer::conditionOf(std::string const& module,
         if (own == bindings.end())
             return std::nullopt;
         auto const binding = typedtree::BindingId { static_cast<uint32_t>(own - bindings.begin()) };
-        // A condition that makes a value of its own type would never end.
-        if (_condition && binding >= *_condition)
+        // What stands in front of the type can be called by the condition, with a value that does not fulfil
+        // it. So it must not count on it, and a condition that makes a value of its own type would never end.
+        if (binding >= _tree.nextBindingId())
             return std::nullopt;
         return TopLevelRef { binding };
     }

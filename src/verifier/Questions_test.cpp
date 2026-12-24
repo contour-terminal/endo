@@ -372,6 +372,12 @@ TEST_CASE("verifier.types_with_a_condition")
         { "type P = i64 where self >= 0\nlet f (p: P): i64 = 100 / p\n", "overflow, divisionByZero!" },
         { "type P = i64 where self > 0\nlet f (): P = P 1\nlet g () = 100 / f ()\n",
           "where, overflow, divisionByZero" },
+        // The condition itself calls what stands in front of the type, with a value that nobody has looked at
+        // yet.
+        { "let isGood (p: P): bool = 100 / p != 7\ntype P = i64 where isGood self && self != 0\n",
+          "overflow, divisionByZero!" },
+        { "let isGood (p: P): bool = p != 0 && 100 / p != 7\ntype P = i64 where isGood self\n",
+          "overflow, divisionByZero" },
         // In a signature, it belongs to the caller of the function, or to the function.
         { "let f (p: i64 where self > 0): i64 = 100 / p\nlet g () = f 1\n",
           "requires, overflow, divisionByZero" },

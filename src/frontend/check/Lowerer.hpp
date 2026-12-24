@@ -466,7 +466,9 @@ class Lowerer
     void addPromises(std::vector<ExprId>& statements, syntax::Clauses const& clauses, LocalId local);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkThat(ExprId holds, typedtree::MarkKind kind, SourceRange range);
-    /// @return The function for the condition of a type; nothing if it has none, or none that can be checked.
+    /// @return The function for the condition of a type; nothing if it has none, or none that can be used
+    /// here:
+    ///         only what stands behind the type can.
     [[nodiscard]] std::optional<typedtree::Target> conditionOf(std::string const& module,
                                                                std::string_view type);
     /// @return The same for a type as it is written. Nothing for one with arguments.
@@ -861,10 +863,8 @@ class Lowerer
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
     bool _isBroken = false;                          ///< Whether an internal error was reported.
-    std::optional<typedtree::BindingId>
-        _condition;                       ///< The function for the condition of a type that is lowered.
-    std::optional<LocalId> _clauseResult; ///< What `result` or `self` is in the clause at hand.
-    std::size_t _exprCount = 0;           ///< The number of expressions in the tree.
+    std::optional<LocalId> _clauseResult;            ///< What `result` or `self` is in the clause at hand.
+    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend
