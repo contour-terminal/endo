@@ -153,8 +153,6 @@ class TextTrees final: public PromptTrees
             return _diagnostics;
         }
 
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
-
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& /*folder*/) override
         {

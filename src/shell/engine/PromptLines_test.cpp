@@ -156,11 +156,6 @@ class FakeTrees final: public PromptTrees
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
 
-        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
-        {
-            return {};
-        }
-
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
         {

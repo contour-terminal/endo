@@ -32,11 +32,6 @@ namespace
             return _input.diagnostics();
         }
 
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override
-        {
-            return _input.leftOut();
-        }
-
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& folder) override
         {
