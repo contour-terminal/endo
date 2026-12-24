@@ -41,10 +41,11 @@ struct OwnedName
 /// @param file The file that the type comes from or that uses it.
 /// @param imported The modules that this file imports.
 /// @param kinds The kinds of values that have to be closed.
-/// @return One line for each parameter that a function may keep, or of which nobody knows, and one about its
-///         result if that is not known to belong to a name. Only what can hold a value of a kind counts, and
-///         of parameters also code, which can use one. A type variable can stand for each of these. A value
-///         that is no function has none.
+/// @return One line for each parameter that a function may keep, or of which nobody knows, or that it gives
+///         to another parameter, which may keep it; and one about its result if that is not known to belong
+///         to a name. Only what can hold a value of a kind counts, and of parameters also code, which can use
+///         one. A type variable can stand for each of these, but one in the result that is in a parameter too
+///         tells itself where the value comes from. A value that is no function has no lines.
 [[nodiscard]] std::vector<std::string> ownershipRemarks(OwnedName const& name,
                                                         TypedFile const& file,
                                                         ModuleExports const& imported,

@@ -111,9 +111,7 @@ val largest<'a: ordered> : (xs: list<'a>) -> option<'a>
 val average : (xs: list<i64>) -> option<i64>
 #   requires xs != []
 val twice : (f: 'a -> 'a) -> (x: 'a) -> 'a
-#   may keep 'f'
-#   may keep 'x'
-#   who closes the result is not known
+#   gives 'x' to 'f', which may keep it
 /// Not more than that.
 val Inner.limit : i64
 )");
@@ -313,7 +311,17 @@ TEST_CASE("Signatures: who closes what goes in and comes out", "[frontend][signa
           "FileHandle): unit\n    uses state\n"
           "  = cell.value <- seq { yield (isGood h) }\n",
           "#   may keep 'h'\n" },
-        { "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n", "#   may keep 'h'\n" },
+        { "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n",
+          "#   gives 'h' to 'work', which may keep it\n" },
+        { "let both (f: 'a -> unit) (g: 'a -> unit) (h: 'a) (k: 'a -> unit): unit =\n    f h\n    g h\n    k "
+          "h\n",
+          "#   gives 'h' to 'f', 'g' and 'k', which may keep it\n" },
+        { "let run (f: 'a -> unit) ((a, _b): ('a, i64)): unit = f a\n",
+          "#   gives argument 2 to 'f', which may keep it\n" },
+        // It keeps it itself, too.
+        { "let put (cell: ref<'a>) (f: 'a -> unit) (x: 'a): unit\n    uses state\n  =\n"
+          "    f x\n    cell.value <- x\n",
+          "#   may keep 'x'\n" },
         { "let hook (f: list<str> -> str -> list<Completion>): unit\n    uses state\n"
           "  = Completion.register \"a\" f\n",
           "#   may keep 'f'\n" },
@@ -337,12 +345,17 @@ TEST_CASE("Signatures: who closes what goes in and comes out", "[frontend][signa
           "let either (c: bool): result<FileHandle, str>\n    uses fs.read, fs.write\n"
           "  = if c then Ok log else File.open \"a\" \"r\"\n",
           Unknown },
-        // What a function gives is up to the caller, and so is what a type variable stands for.
+        { "let first (hs: list<FileHandle>): option<FileHandle> = head hs\n", Unknown },
+        { "let ask (work: unit -> FileHandle): FileHandle = work ()\n", Unknown },
+        // The type tells that a value comes from an argument, also from a function that is one.
         { "let withFile (p: str) (work: FileHandle -> 'a): result<'a, str>\n    uses fs.read, fs.write\n  =\n"
           "    let use file = (File.open p \"r\")?\n    Ok (work file)\n",
-          Unknown },
+          "" },
         { "let id (x: 'a): 'a = x\n", "" },
-        { "let top (xs: list<'a>): option<'a> = head xs\n", Unknown },
+        { "let top (xs: list<'a>): option<'a> = head xs\n", "" },
+        { "let all (f: 'a -> 'b) (xs: list<'a>): list<'b> = map f xs\n",
+          "#   gives 'xs' to 'f', which may keep it\n" },
+        { "let split (xs: list<'a>): (option<'a>, option<FileHandle>) = (head xs, None)\n", Unknown },
         { "let largest (xs: list<'a>): option<'a> = head (sort xs)\n", "" },
         // A property.
         { "let Log with\n    get (): result<FileHandle, str>\n        uses fs.read, fs.write\n"
@@ -500,8 +513,9 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             while (auto const* const function = std::get_if<endo::typedtree::FunctionType>(&types[result]))
             {
                 auto const& parameter = types[function->parameter];
-                auto const isKept = number >= value.sources.stored.size()
-                                    || value.sources.stored[number] != StoredArgument {};
+                auto const isKept =
+                    number >= value.sources.stored.size() || value.sources.stored[number].canBeStored
+                    || (value.sources.stored[number].lentTo & ~(uint32_t { 1 } << number)) != 0;
                 kept += isKept ? 1 : 0;
                 surelyShown +=
                     isKept
@@ -513,12 +527,15 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
                 ++number;
             }
             auto const shown =
-                std::ranges::distance(entry | std::views::split(std::string_view { "#   may keep " })) - 1;
+                std::ranges::distance(entry | std::views::split(std::string_view { "#   may keep " }))
+                + std::ranges::distance(entry | std::views::split(std::string_view { ", which may keep it" }))
+                - 2;
             CHECK(shown >= surelyShown);
             CHECK(shown <= kept);
             keeping += shown;
-            CHECK((!value.sources.isUnsure || number == 0 || !isAny(types[result])
-                   || entry.contains(UnknownOwner)));
+            // Nothing in the programs gives a file, except by a type variable of an argument.
+            if (!text.contains("FileHandle"))
+                CHECK_FALSE(entry.contains(UnknownOwner));
             CHECK((!entry.contains(GivesNewValue) || (value.sources.hasNew && !value.sources.isUnsure)));
         }
         // The catalogue has no conditions, no named types and no such limit.

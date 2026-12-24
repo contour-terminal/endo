@@ -406,7 +406,8 @@ TEST_CASE("Hover: who closes what goes in and comes out", "[ide][hover]")
             return hoverOf(text, files, effects);
         };
         CHECK(hover("import Tools\nlet use a = (Tools.ma^ke \"a\")?").contains(New));
-        CHECK(hover("import Tools\nlet f (h: FileHandle) = Tools.ha^nd ignore h").contains("\nmay keep 'h'"));
+        CHECK(hover("import Tools\nlet f (h: FileHandle) = Tools.ha^nd ignore h")
+                  .contains("\ngives 'h' to 'work', which may keep it"));
         // Of two definitions of a script, the one that is meant counts.
         CHECK(hover("let f (h: FileHandle) = h\nlet f^ (p: str) = File.open p \"r\"").contains(New));
         CHECK_FALSE(hover("let f^ (h: FileHandle) = h\nlet f (p: str) = File.open p \"r\"").contains("\n"));
@@ -416,7 +417,10 @@ TEST_CASE("Hover: who closes what goes in and comes out", "[ide][hover]")
         CHECK(hover("let f (work: FileHandle -> FileHandle) (h: FileHandle) = wo^rk h").contains(Unknown));
         // What is built in.
         CHECK(hover("let f (p: str) = File.op^en p \"r\"").contains(New));
-        CHECK(hover("let f (xs: list<i64>) = hea^d xs").contains(Unknown));
+        CHECK_FALSE(hover("let f (xs: list<i64>) = hea^d xs").contains("clos"));
+        CHECK(hover("let f (xs: list<i64>) = ma^p (_ + 1) xs")
+                  .contains("\ngives 'xs' to 'convert', which may keep it"));
+        CHECK_FALSE(hover("let f (xs: list<i64>) = ma^p (_ + 1) xs").contains("clos"));
         CHECK_FALSE(hover("print^ln 1").contains("clos"));
         CHECK_FALSE(hover("ex^it 1").contains("clos"));
         CHECK_FALSE(hover("ignore (So^me 1)").contains("clos"));
