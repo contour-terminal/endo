@@ -357,6 +357,11 @@ class Lowerer
     /// Notes in front of each round, or behind the loop, what is known of the variables that a loop assigns
     /// to: each assignment has looked at the conditions in their types.
     void addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop);
+    /// @param value What a name at the top level holds.
+    /// @param info What is known of that name.
+    /// @return The value; of a variable with what is known of it, as addKnownOfVariables() does it. Anything
+    ///         that is called can assign to it, so each use notes that anew.
+    [[nodiscard]] ExprId withKnown(ExprId value, TopLevelInfo const& info);
     /// @return Whether a condition gives the same whenever it is looked at, for the same `self`.
     [[nodiscard]] bool isLasting(syntax::Expr const& condition) const;
     /// Lowers what stands behind the `=`, as a lambda if there are parameters.

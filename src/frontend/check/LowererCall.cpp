@@ -157,10 +157,12 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](TopLevelRef const& ref) {
                 auto const& info = _topLevel.at(std::to_underlying(ref.binding));
                 if (info.arity == 0)
-                    return applicationOfValue(add(
-                        typedtree::TopLevelExpr { .target = ref, .typeArguments = typeArgumentsOf(expr.id) },
-                        type,
-                        expr.range));
+                    return applicationOfValue(
+                        withKnown(add(typedtree::TopLevelExpr { .target = ref,
+                                                                .typeArguments = typeArgumentsOf(expr.id) },
+                                      type,
+                                      expr.range),
+                                  info));
                 auto result = known(CallKind::Direct, info.arity);
                 result.target = ref;
                 result.typeArguments = typeArgumentsOf(expr.id);

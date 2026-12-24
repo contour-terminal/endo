@@ -289,6 +289,28 @@ void Lowerer::addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt 
     }
 }
 
+ExprId Lowerer::withKnown(ExprId value, TopLevelInfo const& info)
+{
+    if (!info.isMutable || info.clauses == nullptr)
+        return value;
+    auto const isKnown = [&](syntax::Clause const& clause) {
+        return clause.self && isLasting(*clause.condition);
+    };
+    if (std::ranges::none_of(info.clauses->conditions, isKnown))
+        return value;
+    auto const type = _tree.expr(value).type;
+    auto const range = _tree.expr(value).range;
+    auto const local = newLocal(type);
+    auto statements =
+        std::vector { add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value }) };
+    auto const outside = std::exchange(_clauseResult, local);
+    for (auto const& clause: info.clauses->conditions | std::views::filter(isKnown))
+        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Known, range));
+    _clauseResult = outside;
+    statements.push_back(localAt(local, range));
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
+}
+
 bool Lowerer::isLasting(syntax::Expr const& condition) const
 {
     auto const* const target = targetOf(condition.id);

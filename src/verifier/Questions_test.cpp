@@ -189,6 +189,13 @@ TEST_CASE("verifier.programs")
         // What functions give is not known, and what of the top level can change, neither.
         { "let g (): u8 = 1\nlet f () = 100 / g ()\n", "divisionByZero!" },
         { "let mut d: u8 = 1\nlet f () = if d != 0 then 100 / d else 0\n", "divisionByZero!" },
+        // But each value that it gets fulfils the condition of its type.
+        { "let mut d: (u8 where self > 0) = 1\nlet f () = 100 / d\n", "divisionByZero, ensures" },
+        { "let mut d: (u8 where self < 9) = 1\nlet f () = 100 / d\n", "divisionByZero!, ensures" },
+        { "let mut d: (u8 where self > 0) = 1\nlet f (n: u8) =\n    d <- n\n    100 / d\n",
+          "where!, divisionByZero, ensures" },
+        { "let mut low: u8 = 1\nlet mut d: (u8 where self > low) = 2\nlet f () = 100 / d\n",
+          "divisionByZero!, ensures!" },
         { "let r: ref<u8> = ref 1\nlet f () = if r.value != 0 then 100 / r.value else 0\n",
           "divisionByZero!" },
         // A value of the top level that nobody can change is known, also in the functions behind it.
