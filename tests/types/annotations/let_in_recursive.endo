@@ -6,7 +6,7 @@
 
 uses console
 
-let result = let rec fact (n: bigint): bigint = if n <= 1 then 1
-else n * fact (n - 1) in fact 5
+let result =
+    let rec fact (n: bigint): bigint = if n <= 1 then 1 else n * fact (n - 1) in fact 5
 
 print result

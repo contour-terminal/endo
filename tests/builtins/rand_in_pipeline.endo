@@ -6,5 +6,4 @@
 
 uses console, random
 
-rand 1 10 |> fun n -> print (if n >= 1 && n <= 10 then 1
-else 0)
+rand 1 10 |> fun n -> print (if n >= 1 && n <= 10 then 1 else 0)

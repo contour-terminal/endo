@@ -6,6 +6,6 @@
 
 uses console
 
-let f = fun (x: bigint) : bigint -> x + 1
+let f = fun (x: bigint): bigint -> x + 1
 
 print (f 5)

@@ -8,13 +8,20 @@
 
 uses console
 
-let rec sumTo (n: i64): i64 = if n <= 0 then 0 else n + sumTo (n - 1)
+let rec sumTo (n: i64): i64 =
+    if n <= 0 then 0
+    else n + sumTo (n - 1)
 
 println (sumTo 10)
+
 # => 55
 
-let rec isEven (n: i64): bool = if n == 0 then true else isOdd (n - 1)
-and isOdd (n: i64): bool = if n == 0 then false else isEven (n - 1)
+let rec isEven (n: i64): bool =
+    if n == 0 then true
+    else isOdd (n - 1)
+and isOdd (n: i64): bool =
+    if n == 0 then false
+    else isEven (n - 1)
 
 println (isEven 10)
 # => true

@@ -8,8 +8,9 @@ uses console
 
 let mut _x: bigint = 10
 
-let Double with get () = 
-    let v = _x
-    v * 2
+let Double
+    with get () =
+        let v = _x
+        v * 2
 
 print Double

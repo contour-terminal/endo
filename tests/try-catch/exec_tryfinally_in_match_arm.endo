@@ -9,10 +9,14 @@ uses console
 let f x =
     match x with
     | 1 ->
-        try 100
-        finally print "arm1"
+        try
+            100
+        finally
+            print "arm1"
     | _ ->
-        try 200
-        finally print "arm2"
+        try
+            200
+        finally
+            print "arm2"
 
 print (f 1)

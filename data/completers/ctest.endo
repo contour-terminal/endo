@@ -39,7 +39,8 @@ let ctest_complete (args: list<str>) (prefix: str) =
     let configs = ["Debug"; "Release"; "RelWithDebInfo"; "MinSizeRel"]
     match args with
     | ["--preset"] | [_; "--preset"] -> preset_names ()
-    | ["-C"] | ["--build-config"] | [_; "-C"] | [_; "--build-config"] -> configs |> map Completion.entry
+    | ["-C"] | ["--build-config"] | [_; "-C"] | [_; "--build-config"] ->
+        configs |> map Completion.entry
     | _ when startsWith "-" prefix -> options
     | _ -> []
 

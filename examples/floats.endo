@@ -35,7 +35,9 @@ print "2.5 + f64 one = "
 println (2.5 + f64 one)
 
 // Comparisons
-let yesOrNo condition = if condition then "yes" else "no"
+let yesOrNo condition =
+    if condition then "yes"
+    else "no"
 
 print "2.5 < 3.0 ? "
 println (yesOrNo (2.5 < 3.0))

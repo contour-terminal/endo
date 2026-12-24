@@ -19,8 +19,7 @@ println [for x in [1..10] when x % 3 == 0 -> x]
 println [for x in [1; 2] -> for y in ["a"; "b"] -> $"{x}{y}"]
 # => ["1a"; "1b"; "2a"; "2b"]
 
-let numbers (texts: list<str>): result<list<i64>, str> =
-    Ok [for text in texts -> (parseI64 text)?]
+let numbers (texts: list<str>): result<list<i64>, str> = Ok [for text in texts -> (parseI64 text)?]
 
 println (numbers ["1"; "2"], numbers ["1"; "x"])
 # => (Ok [1; 2], Error "not a whole number")

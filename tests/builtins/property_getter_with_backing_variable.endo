@@ -7,6 +7,8 @@
 uses console
 
 let mut _count = 0
-let Count with get () = _count
+
+let Count
+    with get () = _count
 
 print Count

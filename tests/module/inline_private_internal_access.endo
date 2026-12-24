@@ -8,5 +8,4 @@ module Math =
     let private sq (x: bigint): bigint = x * x
     let cube (x: bigint): bigint = (sq x) * x
 
-
 print (Math.cube 3)

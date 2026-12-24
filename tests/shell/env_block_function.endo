@@ -10,8 +10,7 @@ uses console, env, process
 
 let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
 
-let claude-james ...args =
-    (& { JAMES = "James Webb" } $"{printenv}" ...args)
+let claude-james ...args = (& { JAMES = "James Webb" } $"{printenv}" ...args)
 
 let v = claude-james "JAMES"
 

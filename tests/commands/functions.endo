@@ -11,5 +11,5 @@ uses process, console
 
 & echo b a | (replace " " "\n") | sort | (toUpper)
 & echo b a | (fun text -> println $"[{text}]")
-let count = (& echo b a | (replace " " "\n") | sort | (lines) )?
+let count = (& echo b a | (replace " " "\n") | sort | (lines))?
 println (length count)

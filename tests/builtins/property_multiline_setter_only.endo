@@ -10,9 +10,10 @@ let mut _a: bigint = 0
 
 let mut _b: bigint = 0
 
-let SetBoth with set (v) = 
-    _a <- v
-    _b <- v * 2
+let SetBoth
+    with set (v) =
+        _a <- v
+        _b <- v * 2
 
 SetBoth <- 5
 print _a

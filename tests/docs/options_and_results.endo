@@ -11,7 +11,8 @@
 uses console
 
 let half (n: i64): option<i64> =
-    if n % 2 == 0 then Some (n / 2) else None
+    if n % 2 == 0 then Some (n / 2)
+    else None
 
 let quarter (n: i64): option<i64> =
     let h = (half n)?
@@ -21,11 +22,13 @@ println (quarter 12, quarter 10)
 # => (Some 3, None)
 
 println (quarter 10 ?| 0)
+
 # => 0
 
 let positive (text: str): result<i64, str> =
     let n = (parseI64 text)?
-    if n > 0 then Ok n else Error "not positive"
+    if n > 0 then Ok n
+    else Error "not positive"
 
 println (positive "5", positive "-5", positive "x")
 # => (Ok 5, Error "not positive", Error "not a whole number")

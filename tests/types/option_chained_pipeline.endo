@@ -8,6 +8,4 @@ uses console
 
 let x: option<bigint> = Some 5
 
-print (x |> Option.map (_ * 2)
-    |> Option.map (_ + 1)
-    |> Option.defaultValue 0)
+print (x |> Option.map (_ * 2) |> Option.map (_ + 1) |> Option.defaultValue 0)

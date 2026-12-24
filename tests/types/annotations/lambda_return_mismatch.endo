@@ -4,6 +4,6 @@
 # expect-error: expected str, got i64
 # mode: check
 
-let f = fun (x: i64) : str -> x + 1
+let f = fun (x: i64): str -> x + 1
 
 ignore (f 1)

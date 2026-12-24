@@ -7,7 +7,10 @@
 uses console
 
 let mut _x = 5
-let X with get () = _x and set (v) = _x <- v
+
+let X
+    with get () = _x
+    and set (v) = _x <- v
 
 print X
 X <- 10

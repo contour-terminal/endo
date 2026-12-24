@@ -5,6 +5,4 @@
 
 uses console, env, process
 
-let run () =
-    & "X:/Workspace/!Programme/CLI-Tools/tool.exe" --help
-
+let run () = & "X:/Workspace/!Programme/CLI-Tools/tool.exe" --help

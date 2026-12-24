@@ -36,7 +36,8 @@ let flatpak_complete (args: list<str>) (prefix: str) =
         Completion.described "ps" "List running instances";
         Completion.described "kill" "Kill a running instance";
         Completion.described "enter" "Enter a running instance";
-        Completion.described "mask" "Mask updates"; Completion.described "pin" "Pin a runtime";
+        Completion.described "mask" "Mask updates";
+        Completion.described "pin" "Pin a runtime";
         Completion.described "make-current" "Set default version";
         Completion.described "create-usb" "Copy refs to USB";
         Completion.described "repo" "Show repo info";
@@ -54,8 +55,10 @@ let flatpak_complete (args: list<str>) (prefix: str) =
         Completion.described "--system" "System installation";
         Completion.described "--installation" "Named installation";
         Completion.described "--verbose" "Verbose output";
-        Completion.described "-v" "Verbose output"; Completion.described "--help" "Show help";
-        Completion.described "-h" "Show help"; Completion.described "--version" "Show version"
+        Completion.described "-v" "Verbose output";
+        Completion.described "--help" "Show help";
+        Completion.described "-h" "Show help";
+        Completion.described "--version" "Show version"
     ]
     let run_options = [
         Completion.described "--branch" "Branch to use";

@@ -3,4 +3,5 @@
 # description: Stmt while basic
 # mode: check
 
-while false do ()
+while false do
+    ()

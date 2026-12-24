@@ -8,5 +8,4 @@ module Secret =
     let private helper (x: bigint): bigint = x + 1
     let public_fn (x: bigint): bigint = helper x
 
-
 print (Secret.helper 5)

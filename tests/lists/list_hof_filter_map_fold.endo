@@ -8,7 +8,4 @@ uses console
 
 let numbers: list<bigint> = [1; 2; 3; 4; 5; 6]
 
-print (numbers
-    |> filter (_ % 2 == 0)
-    |> map (_ * _)
-    |> fold 0 (fun (acc: bigint) x -> acc + x))
+print (numbers |> filter (_ % 2 == 0) |> map (_ * _) |> fold 0 (fun (acc: bigint) x -> acc + x))

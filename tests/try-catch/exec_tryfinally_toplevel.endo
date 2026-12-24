@@ -7,7 +7,9 @@
 uses console
 
 let r =
-    try 42
-    finally print "cleanup"
+    try
+        42
+    finally
+        print "cleanup"
 
 print r

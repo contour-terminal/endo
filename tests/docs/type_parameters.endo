@@ -10,8 +10,7 @@ uses console
 
 type Pair<'a, 'b> = { first: 'a; second: 'b }
 
-let swap (pair: Pair<'a, 'b>): Pair<'b, 'a> =
-    { first = pair.second; second = pair.first }
+let swap (pair: Pair<'a, 'b>): Pair<'b, 'a> = { first = pair.second; second = pair.first }
 
 println (swap { first = 1; second = "one" })
 # => { first = "one"; second = 1 }

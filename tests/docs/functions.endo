@@ -17,6 +17,7 @@ println (area 2.0 3.5)
 let greeting () = "hello"
 
 println (greeting ())
+
 # => hello
 
 let hypotenuseSquared a b =

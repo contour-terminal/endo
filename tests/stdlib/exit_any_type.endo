@@ -10,6 +10,9 @@ uses console
 
 let count: i64 = 3
 
-let text: str = if count == 3 then "three" else exit 1
+let text: str =
+    if count == 3 then "three"
+    else exit 1
+
 println text
 exit 300

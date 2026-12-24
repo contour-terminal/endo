@@ -8,6 +8,7 @@ uses console
 
 let y = 10
 
-let r = let x = 5 in x + y
+let r =
+    let x = 5 in x + y
 
 print r

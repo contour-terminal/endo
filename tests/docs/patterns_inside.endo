@@ -19,6 +19,7 @@ let show (xs: list<str>): str =
     | first :: rest -> $"{first} and {length rest} more"
 
 println (show ["Ann"; "Bob"], show ["Ann"; "Bob"; "Cid"])
+
 # => ("Ann and Bob", "Ann and 2 more")
 
 let describe (user: User): str =

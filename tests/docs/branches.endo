@@ -11,8 +11,10 @@
 uses console
 
 let describe (temperature: f64): str =
-    if temperature < 0.0 then "freezing"
-    elif temperature < 25.0 then "mild"
+    if temperature < 0.0 then
+        "freezing"
+    elif temperature < 25.0 then
+        "mild"
     else
         let above = temperature - 25.0
         $"{above} degrees too warm"

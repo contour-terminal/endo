@@ -7,7 +7,9 @@
 uses console
 
 let f x =
-    try "hello"
-    finally print "done"
+    try
+        "hello"
+    finally
+        print "done"
 
 print (f 0)

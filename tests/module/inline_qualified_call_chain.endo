@@ -7,9 +7,7 @@ uses console
 module Math =
     let square (x: bigint): bigint = x * x
 
-
 module Utils =
     let inc (x: bigint): bigint = x + 1
-
 
 print (Utils.inc (Math.square 5))

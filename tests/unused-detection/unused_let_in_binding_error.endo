@@ -7,6 +7,7 @@
 
 uses console
 
-let f (x: i64): i64 = let y = 5 in x
+let f (x: i64): i64 =
+    let y = 5 in x
 
 print (f 1)

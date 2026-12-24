@@ -7,7 +7,9 @@
 uses console
 
 let f (x: bigint) =
-    try x * 2 + 1
-    finally print "fin"
+    try
+        x * 2 + 1
+    finally
+        print "fin"
 
 print (f 20)

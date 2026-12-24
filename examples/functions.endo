@@ -69,8 +69,7 @@ println (bigint 5 |> (_ * 2) |> (_ + 1))
 println (let x = 7 in x * 3)
 
 let r =
-    let a = 1 in
-        let b = 2 in a + b
+    let a = 1 in let b = 2 in a + b
 
 println r
 

@@ -7,9 +7,7 @@ uses console
 module A =
     let f (x: bigint): bigint = x + 1
 
-
 module B =
     let g (x: bigint): bigint = x * 10
-
 
 print (A.f (B.g 3))

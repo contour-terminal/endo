@@ -8,7 +8,7 @@
 
 uses console
 
-let mut private celsius = 20.0
+let private mut celsius = 20.0
 
 let fahrenheit
     with get () = celsius * 1.8 + 32.0

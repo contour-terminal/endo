@@ -7,6 +7,4 @@
 
 uses console, fs.read
 
-print ((ls ".")? |> filter (_.size > 0B)
-    |> sortBy (_.size)
-    |> map (_.name))
+print ((ls ".")? |> filter (_.size > 0B) |> sortBy (_.size) |> map (_.name))

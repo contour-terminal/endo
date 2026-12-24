@@ -10,6 +10,7 @@ uses console
 
 let width = 3
 let height: i64 = 4
+
 let area =
     let factor = 2
     width * height * factor

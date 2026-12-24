@@ -15,6 +15,7 @@ let numberOr (fallback: i64) (text: str): i64 =
     | Error _ -> fallback
 
 println (numberOr 0 "42", numberOr 0 "x")
+
 # => (42, 0)
 
 let read (text: str): result<i64, str> =

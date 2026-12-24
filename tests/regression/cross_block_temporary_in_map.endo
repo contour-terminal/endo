@@ -7,8 +7,7 @@
 
 uses console
 
-let build n =
-    (toText n) + "=" + (toText (head ["v"] ?| ""))
+let build n = (toText n) + "=" + (toText (head ["v"] ?| ""))
 
 let acc = map build ["x"; "y"]
 

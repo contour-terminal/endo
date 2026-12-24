@@ -6,6 +6,7 @@
 
 uses console
 
-let result = let x: i64 = 10 in x + 5
+let result =
+    let x: i64 = 10 in x + 5
 
 print result

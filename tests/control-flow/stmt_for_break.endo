@@ -7,5 +7,7 @@
 uses console
 
 for x in [1; 2; 3; 4; 5] do
-    if x == 3 then break
-    else print x
+    if x == 3 then
+        break
+    else
+        print x

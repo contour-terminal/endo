@@ -6,5 +6,4 @@ module Math =
     let private helper (x: bigint): bigint = x + 1
     let square (x: bigint): bigint = x * x
 
-
 open Math with (helper)

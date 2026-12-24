@@ -5,5 +5,4 @@
 module Math =
     let square (x: bigint): bigint = x * x
 
-
 open Math with (nonexistent)

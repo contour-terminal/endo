@@ -6,6 +6,6 @@
 
 uses console
 
-let f = fun (x: f64) : f64 -> x
+let f = fun (x: f64): f64 -> x
 
 print (f 3.14)

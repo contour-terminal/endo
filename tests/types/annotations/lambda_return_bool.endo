@@ -6,6 +6,6 @@
 
 uses console
 
-let f = fun (x: i64) : bool -> x > 0
+let f = fun (x: i64): bool -> x > 0
 
 print (f 5)

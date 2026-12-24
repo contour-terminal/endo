@@ -7,5 +7,4 @@ uses console
 module Helpers =
     let double (x: bigint): bigint = x * 2
 
-
 print (Helpers.double 5)

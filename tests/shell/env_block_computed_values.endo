@@ -26,9 +26,7 @@ let rec fact n =
     if n <= 1 then 1
     else n * fact (n - 1)
 
-let runFact n =
-    (& { N = (if n > 1 then fact n
-    else 0) } $"{printenv}" N)
+let runFact n = (& { N = (if n > 1 then fact n else 0) } $"{printenv}" N)
 
 println (runFact 3)?
 println (runFact 1)?

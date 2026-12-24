@@ -90,7 +90,8 @@ let rec factorial (n: i64) (acc: bigint): bigint
 println (factorial 6 1)
 
 // Annotated let-in expressions
-let hundred = let a: i64 = 10 in a * a
+let hundred =
+    let a: i64 = 10 in a * a
 
 println hundred
 

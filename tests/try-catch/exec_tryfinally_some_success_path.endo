@@ -9,8 +9,10 @@ uses console
 let inner x = Some 7
 
 let outer x =
-    try Some ((inner x)?)
-    finally print "done"
+    try
+        Some ((inner x)?)
+    finally
+        print "done"
 
 let r =
     match (outer 0) with

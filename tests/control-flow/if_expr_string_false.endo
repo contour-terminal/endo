@@ -6,5 +6,4 @@
 
 uses console
 
-print (if false then "Hello"
-else "World")
+print (if false then "Hello" else "World")

@@ -25,6 +25,7 @@ println (describe (Circle 20.0))
 # => a large circle
 
 println (describe (Rect (2.0, 3.0)))
+
 # => Rect (2.0, 3.0) with the area 6.0
 
 let size (n: i64): str =

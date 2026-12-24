@@ -8,8 +8,10 @@ uses console
 
 let f x =
     try
-        (try 1
-        finally print "inner")
+        (try
+            1
+        finally
+            print "inner")
     finally
         print "outer"
 

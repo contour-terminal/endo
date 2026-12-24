@@ -10,9 +10,11 @@ let mut _x = 0
 
 let mut _log: bigint = 0
 
-let X with get () = _x and set (v) = 
-    _log <- _log + 1
-    _x <- v
+let X
+    with get () = _x
+    and set (v) =
+        _log <- _log + 1
+        _x <- v
 
 X <- 42
 print X

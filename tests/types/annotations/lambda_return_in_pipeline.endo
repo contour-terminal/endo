@@ -6,4 +6,4 @@
 
 uses console
 
-print (5 |> fun (n: bigint) : bigint -> n + 1)
+print (5 |> fun (n: bigint): bigint -> n + 1)

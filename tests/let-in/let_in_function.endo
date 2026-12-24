@@ -6,6 +6,7 @@
 
 uses console
 
-let r = let double (x: bigint) = x * 2 in double 5
+let r =
+    let double (x: bigint) = x * 2 in double 5
 
 print r

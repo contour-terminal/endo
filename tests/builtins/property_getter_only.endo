@@ -6,6 +6,7 @@
 
 uses console
 
-let Greeting with get () = "hello"
+let Greeting
+    with get () = "hello"
 
 print Greeting
