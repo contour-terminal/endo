@@ -29,7 +29,7 @@ struct NativeValue
     TypePtr type;                          ///< The type; a FunctionType for a function.
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
     bool givesNew = false;                 ///< With `gives new`: what must be closed in its result is new.
-    std::optional<NativeKeeps> keeps {};   ///< With `keeps` or `keeps nothing`.
+    std::optional<NativeKeeps> keeps;      ///< With `keeps` or `keeps nothing`.
     Visibility visibility {};              ///< With `private`, programs cannot use it.
 };
 

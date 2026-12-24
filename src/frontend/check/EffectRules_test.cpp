@@ -57,14 +57,17 @@ struct Row
 {
     auto text = std::string {};
     for (auto const& each: diagnostics)
-        text += std::format("{}{}:{} {}{}\n",
-                            each.severity == Severity::Note      ? "note "
-                            : each.severity == Severity::Warning ? "warning "
-                                                                 : "",
+    {
+        if (each.severity == Severity::Note)
+            text += "note ";
+        else if (each.severity == Severity::Warning)
+            text += "warning ";
+        text += std::format("{}:{} {}{}\n",
                             each.range.line,
                             each.range.column,
                             each.message,
                             each.hint.empty() ? "" : " | " + each.hint);
+    }
     return text;
 }
 
@@ -100,56 +103,63 @@ void check(std::string_view path, std::vector<Row> const& rows)
 
 TEST_CASE("EffectRules: exported functions declare what they do", "[frontend][effects]")
 {
-    check(Module,
-          {
-              { "\nlet load (u: str): result<str, str> = fetch u\n",
-                "2:5 'load' uses fs.write, net and random, since it calls 'fetch' in line 2 | "
-                "write: uses fs.write, net, random\n",
-                "\nlet load (u: str): result<str, str>\n    uses fs.write, net, random = fetch u\n" },
-              { "let load (u: str): result<str, str>\n    uses net\n  = fetch u\n",
-                "1:5 'load' uses fs.write and random, since it calls 'fetch' in line 3 | "
-                "write: uses net, fs.write, random\n",
-                "let load (u: str): result<str, str>\n    uses net, fs.write, random\n  = fetch u\n" },
-              { "let load (u: str): result<str, str> =\n    let r = fetch u\n    println \"done\"\n    r\n",
-                "1:5 'load' uses fs.write, net and random, since it calls 'fetch' in line 2 | "
-                "write: uses console, fs.write, net, random\n"
-                "note 3:5 it also uses console, since it calls 'println' in line 3\n",
-                "let load (u: str): result<str, str>\n    uses console, fs.write, net, random\n  =\n"
-                "    let r = fetch u\n    println \"done\"\n    r\n" },
-              { "let private get (u: str) =\n    fetch u\nlet load (u: str): result<str, str> = get u\n",
-                "3:5 'load' uses fs.write, net and random, since it calls 'get' in line 3 | "
-                "write: uses fs.write, net, random\n"
-                "note 2:5 'get' uses them, since it calls 'fetch' in line 2\n",
-                "let private get (u: str) =\n    fetch u\nlet load (u: str): result<str, str>\n"
-                "    uses fs.write, net, random = get u\n" },
-              // The parentheses around a type belong to the head.
-              { "let f (s: str): (unit) = println s\n",
-                "1:5 'f' uses console, since it calls 'println' in line 1 | write: uses console\n",
-                "let f (s: str): (unit)\n    uses console = println s\n" },
-              { "module Inner =\n    let f (s: str): unit =\n        println s\n",
-                "2:9 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
-                "module Inner =\n    let f (s: str): unit\n        uses console\n      =\n        println "
-                "s\n" },
-              { "let f (x: i64): unit\n    requires x > 0\n  = println x\n",
-                "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
-                "let f (x: i64): unit\n    uses console\n    requires x > 0\n  = println x\n" },
-              { "let Level with get (): i64 = 1 and set (v: i64) = println v\n",
-                "1:36 'set' uses console, since it calls 'println' in line 1 | write: uses console\n",
-                "let Level with get (): i64 = 1 and set (v: i64)\n    uses console = println v\n" },
-              { "let f (g: unit -> unit): unit = g ()\n", "", "" },
-              { "let map2 (f: 'a -> 'b) (xs: list<'a>): list<'b> = map f xs\n", "", "" },
-              { "let f (x: i64): i64\n    uses none\n  = x\n", "", "" },
-              // An interface may promise more than it needs.
-              { "let f (x: i64): i64\n    uses net\n  = x\n", "", "" },
-              { "let private f () = println 1\n",
-                "warning 1:13 'f' is never used | remove it, or let its name "
-                "begin with '_'\n",
-                "" },
-              { "let private f (x: i64)\n    uses net\n  = x\nlet g (x: i64): i64 = f x\n",
-                "warning 2:10 net is declared, but nothing here uses it | write: uses none\n"
-                "4:5 'g' uses net, since it calls 'f' in line 4 | write: uses net\n",
-                "let private f (x: i64)\n    uses none\n  = x\nlet g (x: i64): i64 = f x\n" },
-          });
+    check(
+        Module,
+        {
+            { .source = "\nlet load (u: str): result<str, str> = fetch u\n",
+              .reports = "2:5 'load' uses fs.write, net and random, since it calls 'fetch' in line 2 | "
+                         "write: uses fs.write, net, random\n",
+              .fixed = "\nlet load (u: str): result<str, str>\n    uses fs.write, net, random = fetch u\n" },
+            { .source = "let load (u: str): result<str, str>\n    uses net\n  = fetch u\n",
+              .reports = "1:5 'load' uses fs.write and random, since it calls 'fetch' in line 3 | "
+                         "write: uses net, fs.write, random\n",
+              .fixed = "let load (u: str): result<str, str>\n    uses net, fs.write, random\n  = fetch u\n" },
+            { .source =
+                  "let load (u: str): result<str, str> =\n    let r = fetch u\n    println \"done\"\n    r\n",
+              .reports = "1:5 'load' uses fs.write, net and random, since it calls 'fetch' in line 2 | "
+                         "write: uses console, fs.write, net, random\n"
+                         "note 3:5 it also uses console, since it calls 'println' in line 3\n",
+              .fixed = "let load (u: str): result<str, str>\n    uses console, fs.write, net, random\n  =\n"
+                       "    let r = fetch u\n    println \"done\"\n    r\n" },
+            { .source =
+                  "let private get (u: str) =\n    fetch u\nlet load (u: str): result<str, str> = get u\n",
+              .reports = "3:5 'load' uses fs.write, net and random, since it calls 'get' in line 3 | "
+                         "write: uses fs.write, net, random\n"
+                         "note 2:5 'get' uses them, since it calls 'fetch' in line 2\n",
+              .fixed = "let private get (u: str) =\n    fetch u\nlet load (u: str): result<str, str>\n"
+                       "    uses fs.write, net, random = get u\n" },
+            // The parentheses around a type belong to the head.
+            { .source = "let f (s: str): (unit) = println s\n",
+              .reports = "1:5 'f' uses console, since it calls 'println' in line 1 | write: uses console\n",
+              .fixed = "let f (s: str): (unit)\n    uses console = println s\n" },
+            { .source = "module Inner =\n    let f (s: str): unit =\n        println s\n",
+              .reports = "2:9 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
+              .fixed =
+                  "module Inner =\n    let f (s: str): unit\n        uses console\n      =\n        println "
+                  "s\n" },
+            { .source = "let f (x: i64): unit\n    requires x > 0\n  = println x\n",
+              .reports = "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
+              .fixed = "let f (x: i64): unit\n    uses console\n    requires x > 0\n  = println x\n" },
+            { .source = "let Level with get (): i64 = 1 and set (v: i64) = println v\n",
+              .reports =
+                  "1:36 'set' uses console, since it calls 'println' in line 1 | write: uses console\n",
+              .fixed = "let Level with get (): i64 = 1 and set (v: i64)\n    uses console = println v\n" },
+            { .source = "let f (g: unit -> unit): unit = g ()\n", .reports = "", .fixed = "" },
+            { .source = "let map2 (f: 'a -> 'b) (xs: list<'a>): list<'b> = map f xs\n",
+              .reports = "",
+              .fixed = "" },
+            { .source = "let f (x: i64): i64\n    uses none\n  = x\n", .reports = "", .fixed = "" },
+            // An interface may promise more than it needs.
+            { .source = "let f (x: i64): i64\n    uses net\n  = x\n", .reports = "", .fixed = "" },
+            { .source = "let private f () = println 1\n",
+              .reports = "warning 1:13 'f' is never used | remove it, or let its name "
+                         "begin with '_'\n",
+              .fixed = "" },
+            { .source = "let private f (x: i64)\n    uses net\n  = x\nlet g (x: i64): i64 = f x\n",
+              .reports = "warning 2:10 net is declared, but nothing here uses it | write: uses none\n"
+                         "4:5 'g' uses net, since it calls 'f' in line 4 | write: uses net\n",
+              .fixed = "let private f (x: i64)\n    uses none\n  = x\nlet g (x: i64): i64 = f x\n" },
+        });
 }
 
 TEST_CASE("EffectRules: a cause says what it is", "[frontend][effects]")
@@ -194,43 +204,45 @@ TEST_CASE("EffectRules: a property of the shell", "[frontend][effects]")
 
 TEST_CASE("EffectRules: the top-level code of a file", "[frontend][effects]")
 {
-    check(Script,
-          {
-              { "let x = 1\nprintln x\n",
-                "2:1 this script uses console, since it calls 'println' in line 2 | "
-                "write before the first statement: uses console\n",
-                "uses console\n\nlet x = 1\nprintln x\n" },
-              { "let x = 1\nignore x\n", "", "" },
-              { "uses none\n\nignore 1\n", "", "" },
-              { "uses console, net\n\nprintln 1\n",
-                "warning 1:15 net is declared, but nothing here uses it | write: uses console\n",
-                "uses console\n\nprintln 1\n" },
-              { "uses net, console, env\n\nprintln 1\n",
-                "warning 1:6 net and env are declared, but nothing here uses them | write: uses console\n",
-                "uses console\n\nprintln 1\n" },
-              { "uses net\n\nignore 1\n",
-                "warning 1:6 net is declared, but nothing here uses it | write: uses none\n",
-                "uses none\n\nignore 1\n" },
-              { "uses net\n\nprintln 1\n",
-                "1:1 this script uses console, since it calls 'println' in line 3 | "
-                "write: uses console\n",
-                "uses console\n\nprintln 1\n" },
-              // 'process' implies all others but 'state'.
-              { "uses process, net\n\n& git status\n", "", "" },
-              { "uses process, console\n\n& git status\n", "", "" },
-              { "uses process\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n",
-                "1:1 this script uses state, since it uses the variable 'n' in line 3 | "
-                "write: uses process, state\n",
-                "uses process, state\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n" },
-              { "let export Name = \"a\"\n",
-                "1:12 this script uses env, since it sets the variable 'Name' in line 1 | "
-                "write before the first statement: uses env\n",
-                "uses env\n\nlet export Name = \"a\"\n" },
-              { "& git status\nprintln 1\n",
-                "1:3 this script uses process, since it runs 'git' in line 1 | "
-                "write before the first statement: uses process\n",
-                "uses process\n\n& git status\nprintln 1\n" },
-          });
+    check(
+        Script,
+        {
+            { .source = "let x = 1\nprintln x\n",
+              .reports = "2:1 this script uses console, since it calls 'println' in line 2 | "
+                         "write before the first statement: uses console\n",
+              .fixed = "uses console\n\nlet x = 1\nprintln x\n" },
+            { .source = "let x = 1\nignore x\n", .reports = "", .fixed = "" },
+            { .source = "uses none\n\nignore 1\n", .reports = "", .fixed = "" },
+            { .source = "uses console, net\n\nprintln 1\n",
+              .reports = "warning 1:15 net is declared, but nothing here uses it | write: uses console\n",
+              .fixed = "uses console\n\nprintln 1\n" },
+            { .source = "uses net, console, env\n\nprintln 1\n",
+              .reports =
+                  "warning 1:6 net and env are declared, but nothing here uses them | write: uses console\n",
+              .fixed = "uses console\n\nprintln 1\n" },
+            { .source = "uses net\n\nignore 1\n",
+              .reports = "warning 1:6 net is declared, but nothing here uses it | write: uses none\n",
+              .fixed = "uses none\n\nignore 1\n" },
+            { .source = "uses net\n\nprintln 1\n",
+              .reports = "1:1 this script uses console, since it calls 'println' in line 3 | "
+                         "write: uses console\n",
+              .fixed = "uses console\n\nprintln 1\n" },
+            // 'process' implies all others but 'state'.
+            { .source = "uses process, net\n\n& git status\n", .reports = "", .fixed = "" },
+            { .source = "uses process, console\n\n& git status\n", .reports = "", .fixed = "" },
+            { .source = "uses process\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n",
+              .reports = "1:1 this script uses state, since it uses the variable 'n' in line 3 | "
+                         "write: uses process, state\n",
+              .fixed = "uses process, state\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n" },
+            { .source = "let export Name = \"a\"\n",
+              .reports = "1:12 this script uses env, since it sets the variable 'Name' in line 1 | "
+                         "write before the first statement: uses env\n",
+              .fixed = "uses env\n\nlet export Name = \"a\"\n" },
+            { .source = "& git status\nprintln 1\n",
+              .reports = "1:3 this script uses process, since it runs 'git' in line 1 | "
+                         "write before the first statement: uses process\n",
+              .fixed = "uses process\n\n& git status\nprintln 1\n" },
+        });
 }
 
 TEST_CASE("EffectRules: a new 'uses' line has its place", "[frontend][effects][fixes]")
@@ -258,16 +270,20 @@ TEST_CASE("EffectRules: the top-level code of a module is pure", "[frontend][eff
 {
     check(Module,
           {
-              { "println \"a\"\n",
-                "1:1 the top-level code of a module must be pure, but it uses console, since it calls "
-                "'println' in line 1 | move it into a function\n",
-                "" },
-              { "let home = env \"HOME\"\n",
-                "1:12 the top-level code of a module must be pure, but it uses env, since it calls 'env' in "
-                "line 1 | move it into a function\n",
-                "" },
-              { "let private r = ref 0\nlet get (): i64\n    uses state\n  = r.value\n", "", "" },
-              { "let private n = 1\nlet x: i64 = n + 1\n", "", "" },
+              { .source = "println \"a\"\n",
+                .reports =
+                    "1:1 the top-level code of a module must be pure, but it uses console, since it calls "
+                    "'println' in line 1 | move it into a function\n",
+                .fixed = "" },
+              { .source = "let home = env \"HOME\"\n",
+                .reports = "1:12 the top-level code of a module must be pure, but it uses env, since it "
+                           "calls 'env' in "
+                           "line 1 | move it into a function\n",
+                .fixed = "" },
+              { .source = "let private r = ref 0\nlet get (): i64\n    uses state\n  = r.value\n",
+                .reports = "",
+                .fixed = "" },
+              { .source = "let private n = 1\nlet x: i64 = n + 1\n", .reports = "", .fixed = "" },
           });
 }
 
@@ -276,51 +292,61 @@ TEST_CASE("EffectRules: what may never finish", "[frontend][effects]")
     check(
         Module,
         {
-            { "let rec f (n: i64): i64 =\n    if n == 7 then 0\n    else f (n * 3 % 11)\n",
-              "1:9 'f' may never finish, since it calls itself in line 3 and nothing shows that this ends | "
-              "write 'decreases …' with what gets smaller, or: uses diverge\n",
-              "" },
-            { "let rec gcd (a: i64) (b: i64): i64 = if b == 0 then a else gcd b (a % b)\n"
-              "let g (a: i64): i64 = gcd a 2\n",
-              "1:9 'gcd' may never finish, since it calls itself in line 1 and nothing shows that this ends "
-              "| write: decreases b, or: uses diverge\n",
-              "" },
-            { "let f (): unit =\n    while true do ()\n",
-              "1:5 'f' may never finish, since nothing shows that the loop in line 2 ends | "
-              "write 'decreases …' at the start of its body, or: uses diverge\n",
-              "" },
-            { "let f (): unit =\n    println 1\n    while true do ()\n",
-              "1:5 'f' uses console, since it calls 'println' in line 2 | write: uses console, diverge\n"
-              "note 3:5 it may also never finish, since nothing shows that the loop in line 3 ends\n",
-              "let f (): unit\n    uses console\n  =\n    println 1\n    while true do ()\n" },
-            { "let private f () =\n    while true do ()\nlet g (): unit = f ()\n",
-              "1:13 'f' may never finish, since nothing shows that the loop in line 2 ends | write "
-              "'decreases …' at the start of its body, or: uses diverge\n",
-              "" },
-            { "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit = f ()\n",
-              "5:5 'g' may never finish, since it calls 'f' in line 5, and nothing shows that 'f' ends | "
-              "write: uses diverge\n"
-              "note 4:5 'f' may never finish, since nothing shows that the loop in line 4 ends\n",
-              "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit\n"
-              "    uses diverge = f ()\n" },
-            { "let f (xs: seq<i64>): unit =\n    for x in xs do ()\n",
-              "1:5 'f' may never finish, since it goes through a seq in line 2, and nothing shows that the "
-              "seq ends | write: uses diverge\n",
-              "let f (xs: seq<i64>): unit\n    uses diverge\n  =\n    for x in xs do ()\n" },
+            { .source = "let rec f (n: i64): i64 =\n    if n == 7 then 0\n    else f (n * 3 % 11)\n",
+              .reports = "1:9 'f' may never finish, since it calls itself in line 3 and nothing shows that "
+                         "this ends | "
+                         "write 'decreases …' with what gets smaller, or: uses diverge\n",
+              .fixed = "" },
+            { .source = "let rec gcd (a: i64) (b: i64): i64 = if b == 0 then a else gcd b (a % b)\n"
+                        "let g (a: i64): i64 = gcd a 2\n",
+              .reports = "1:9 'gcd' may never finish, since it calls itself in line 1 and nothing shows that "
+                         "this ends "
+                         "| write: decreases b, or: uses diverge\n",
+              .fixed = "" },
+            { .source = "let f (): unit =\n    while true do ()\n",
+              .reports = "1:5 'f' may never finish, since nothing shows that the loop in line 2 ends | "
+                         "write 'decreases …' at the start of its body, or: uses diverge\n",
+              .fixed = "" },
+            { .source = "let f (): unit =\n    println 1\n    while true do ()\n",
+              .reports =
+                  "1:5 'f' uses console, since it calls 'println' in line 2 | write: uses console, diverge\n"
+                  "note 3:5 it may also never finish, since nothing shows that the loop in line 3 ends\n",
+              .fixed = "let f (): unit\n    uses console\n  =\n    println 1\n    while true do ()\n" },
+            { .source = "let private f () =\n    while true do ()\nlet g (): unit = f ()\n",
+              .reports =
+                  "1:13 'f' may never finish, since nothing shows that the loop in line 2 ends | write "
+                  "'decreases …' at the start of its body, or: uses diverge\n",
+              .fixed = "" },
+            { .source =
+                  "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit = f ()\n",
+              .reports =
+                  "5:5 'g' may never finish, since it calls 'f' in line 5, and nothing shows that 'f' ends | "
+                  "write: uses diverge\n"
+                  "note 4:5 'f' may never finish, since nothing shows that the loop in line 4 ends\n",
+              .fixed = "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit\n"
+                       "    uses diverge = f ()\n" },
+            { .source = "let f (xs: seq<i64>): unit =\n    for x in xs do ()\n",
+              .reports = "1:5 'f' may never finish, since it goes through a seq in line 2, and nothing shows "
+                         "that the "
+                         "seq ends | write: uses diverge\n",
+              .fixed = "let f (xs: seq<i64>): unit\n    uses diverge\n  =\n    for x in xs do ()\n" },
             // What is declared goes on like any other effect, also to those that call the caller.
-            { "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit = f ()\n"
-              "let h (): unit = g ()\n",
-              "4:5 'g' may never finish, since it calls 'f' in line 4, and nothing shows that 'f' ends | "
-              "write: uses diverge\n"
-              "note 3:5 'f' may never finish, since nothing shows that the loop in line 3 ends\n",
-              "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n"
-              "    uses diverge = f ()\nlet h (): unit\n    uses diverge = g ()\n" },
+            { .source = "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit = f ()\n"
+                        "let h (): unit = g ()\n",
+              .reports =
+                  "4:5 'g' may never finish, since it calls 'f' in line 4, and nothing shows that 'f' ends | "
+                  "write: uses diverge\n"
+                  "note 3:5 'f' may never finish, since nothing shows that the loop in line 3 ends\n",
+              .fixed = "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n"
+                       "    uses diverge = f ()\nlet h (): unit\n    uses diverge = g ()\n" },
             // A call of itself is no cause of anything else.
-            { "let rec f (xs: list<i64>): unit =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n"
-              "        f rest\n        println x\n",
-              "1:9 'f' uses console, since it calls 'println' in line 6 | write: uses console\n",
-              "let rec f (xs: list<i64>): unit\n    uses console\n  =\n    match xs with\n    | [] -> ()\n"
-              "    | x :: rest ->\n        f rest\n        println x\n" },
+            { .source =
+                  "let rec f (xs: list<i64>): unit =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n"
+                  "        f rest\n        println x\n",
+              .reports = "1:9 'f' uses console, since it calls 'println' in line 6 | write: uses console\n",
+              .fixed = "let rec f (xs: list<i64>): unit\n    uses console\n  =\n    match xs with\n    | [] "
+                       "-> ()\n"
+                       "    | x :: rest ->\n        f rest\n        println x\n" },
         });
 }
 
@@ -334,11 +360,13 @@ TEST_CASE("EffectRules: one mistake is one error", "[frontend][effects]")
     // Its fix also corrects those that call it.
     auto const fixed = applyFixes(source, result.diagnostics);
     CHECK(reportsOf(resultsOf(fixed, Module).front().diagnostics).empty());
-    check(Module,
-          { { "let a (s: str): unit = println s\nlet b (s: str): unit = a s\nlet c (s: str): unit = b s\n",
-              "1:5 'a' uses console, since it calls 'println' in line 1 | write: uses console\n",
-              "let a (s: str): unit\n    uses console = println s\nlet b (s: str): unit\n"
-              "    uses console = a s\nlet c (s: str): unit\n    uses console = b s\n" } });
+    check(
+        Module,
+        { { .source =
+                "let a (s: str): unit = println s\nlet b (s: str): unit = a s\nlet c (s: str): unit = b s\n",
+            .reports = "1:5 'a' uses console, since it calls 'println' in line 1 | write: uses console\n",
+            .fixed = "let a (s: str): unit\n    uses console = println s\nlet b (s: str): unit\n"
+                     "    uses console = a s\nlet c (s: str): unit\n    uses console = b s\n" } });
 
     // Nothing is said about effects as long as something else is wrong.
     auto const wrong = resultsOf("println (1 + \"a\")\nlet f () = println 1\n", Script).front();
@@ -350,99 +378,125 @@ TEST_CASE("EffectRules: a function where its effects are not allowed", "[fronten
 {
     /// A program with one mistake.
     auto const rows = std::vector<Row> {
-        { "let run (f: unit -> unit uses net): unit\n    uses net\n  = f ()\nlet private g () = run (fun () "
-          "-> println 1)\nlet x: i64 = 1\n",
-          "4:24 this function uses console, but 'run' takes one that uses only net | add console to the type "
-          "of the parameter\n",
-          "" },
-        { "let private run (f: unit -> unit uses net) = f ()\nlet private go steps = each run steps\n",
-          "2:29 the effects of 'steps' are not known, but 'run' takes one that uses only net | write the "
-          "type of the parameter: (steps: list<(unit -> unit uses net)>)\n",
-          "" },
-        { "let private hs () = [fun f -> f ()]\nlet private go () =\n    match hs () with\n    | h :: _ -> h "
-          "(fun () -> println 1)\n    | [] -> ()\n",
-          "4:19 this function uses console, but 'hs' accepts only functions without effects here | write the "
-          "type of the parameter: (f: "
-          "unit -> 'a uses console)\n",
-          "" },
-        { "let later (u: str): (unit -> unit) = fun () -> println u\n",
-          "1:38 this function uses console, but its written type allows no effects | write: unit -> unit "
-          "uses console\n",
-          "" },
-        { "let later (u: str): unit -> unit = fun () -> println u\n",
-          "1:36 this function uses console, but its written type allows no effects | write: unit -> unit "
-          "uses console\n",
-          "" },
-        { "let act: unit -> unit = fun () -> println 1\n",
-          "1:25 this function uses console, but its written type allows no effects | write: unit -> unit "
-          "uses console\n",
-          "" },
-        { "type H = { run: i64 -> unit }\nlet private h = { run = println }\n",
-          "2:25 'println' uses console, but the type of the field 'run' allows no effects | write in the "
-          "type: run: "
-          "i64 -> unit uses console\n",
-          "" },
-        { "type U =\n    | Go of (unit -> unit)\nlet private u = Go (fun () -> println 1)\n",
-          "3:20 this function uses console, but the type of 'Go' allows no effects | add console to the type "
-          "of 'Go'\n",
-          "" },
-        { "type Handler = (str -> unit) where true\nlet private h = Handler println\n",
-          "2:25 'println' uses console, but the type of 'Handler' allows no effects | add console to the "
-          "type of "
-          "'Handler'\n",
-          "" },
-        { "let compose (f: 'a -> 'b) (g: 'b -> 'c): 'a -> 'c = fun x -> g (f x)\n",
-          "1:53 'compose' gives out a function that calls 'f', so the type of 'f' has to state its effects | "
-          "write (f: 'a -> 'b uses none), or take the last argument too: let compose f g x = …\n",
-          "" },
-        { "let handlers = [fun (s: str) -> println s]\n",
-          "1:5 'handlers' holds functions that use console, but its type does not say so | write let "
-          "handlers: list<(str -> unit uses console)>\n",
-          "let handlers: list<(str -> unit uses console)> = [fun (s: str) -> println s]\n" },
-        { "let act = fun (s: str): unit -> println s\n",
-          "1:5 'act' holds functions that use console, but its type does not say so | write let act: str -> "
-          "unit uses console\n",
-          "let act: str -> unit uses console = fun (s: str): unit -> println s\n" },
-        { "let apply = fun (f: unit -> unit uses net): unit -> ()\n", "", "" },
-        { "let private later f = lazy (f ())\n",
-          "1:29 a 'lazy' has to be pure, but this calls 'f', whose effects are not known | write (f: unit -> "
-          "'a uses none)\n",
-          "" },
-        { "let private later f = seq { yield (f ()) }\n",
-          "1:36 a 'seq' has to be pure, but this calls 'f', whose effects are not known | write (f: unit -> "
-          "'a uses none)\n",
-          "" },
-        { "let private f () =\n    let n = ref 1\n    lazy (n.value)\n",
-          "3:11 a 'lazy' has to be pure, but this uses the ref 'n' | read its value before the 'lazy'\n",
-          "" },
-        { "let private f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper "
-          "(fun () -> ()))\n",
-          "4:11 a 'lazy' has to be pure, but this uses console | move 'helper' to the top level\n",
-          "" },
-        { "let private x () = lazy (println 1)\n",
-          "1:26 a 'lazy' has to be pure, but this uses console | make it a function: fun () -> …\n",
-          "" },
-        { "let private loop () = while true do ()\nlet private x () = lazy (loop ())\n",
-          "1:13 'loop' may never finish, since nothing shows that the loop in line 1 ends | write "
-          "'decreases …' at the start of its body, or: uses diverge\n"
-          "2:26 a 'lazy' has to end, but this may never finish | make it a function: fun () -> …\n",
-          "" },
-        { "let private run (f: unit -> unit uses net) = f ()\nlet private go () = run (fun () -> while "
-          "true do ())\n",
-          "2:25 this function may never finish, but 'run' takes one that uses only net | add diverge to the "
-          "type of the parameter\n",
-          "" },
-        { "let private x () = seq { yield (env \"A\") }\n",
-          "1:33 a 'seq' has to be pure, but this uses env | read what is needed before the 'seq'\n",
-          "" },
-        { "let later (f: unit -> 'a): lazy<'a> = lazy (f ())\n",
-          "1:45 a 'lazy' has to be pure, but this calls 'f', whose effects are not known | write (f: unit -> "
-          "'a uses none)\n",
-          "" },
-        { "let (one, all) = (1, [fun (s: str) -> println s])\n",
-          "1:11 'all' holds functions that use console, but its type does not say so | write a 'let' of its "
-          "own for it: 'let all: list<(str -> unit uses console)>'\n",
-          "" },
+        { .source = "let run (f: unit -> unit uses net): unit\n    uses net\n  = f ()\nlet private g () = "
+                    "run (fun () "
+                    "-> println 1)\nlet x: i64 = 1\n",
+          .reports = "4:24 this function uses console, but 'run' takes one that uses only net | add console "
+                     "to the type "
+                     "of the parameter\n",
+          .fixed = "" },
+        { .source =
+              "let private run (f: unit -> unit uses net) = f ()\nlet private go steps = each run steps\n",
+          .reports =
+              "2:29 the effects of 'steps' are not known, but 'run' takes one that uses only net | write the "
+              "type of the parameter: (steps: list<(unit -> unit uses net)>)\n",
+          .fixed = "" },
+        { .source = "let private hs () = [fun f -> f ()]\nlet private go () =\n    match hs () with\n    | h "
+                    ":: _ -> h "
+                    "(fun () -> println 1)\n    | [] -> ()\n",
+          .reports = "4:19 this function uses console, but 'hs' accepts only functions without effects here "
+                     "| write the "
+                     "type of the parameter: (f: "
+                     "unit -> 'a uses console)\n",
+          .fixed = "" },
+        { .source = "let later (u: str): (unit -> unit) = fun () -> println u\n",
+          .reports =
+              "1:38 this function uses console, but its written type allows no effects | write: unit -> unit "
+              "uses console\n",
+          .fixed = "" },
+        { .source = "let later (u: str): unit -> unit = fun () -> println u\n",
+          .reports =
+              "1:36 this function uses console, but its written type allows no effects | write: unit -> unit "
+              "uses console\n",
+          .fixed = "" },
+        { .source = "let act: unit -> unit = fun () -> println 1\n",
+          .reports =
+              "1:25 this function uses console, but its written type allows no effects | write: unit -> unit "
+              "uses console\n",
+          .fixed = "" },
+        { .source = "type H = { run: i64 -> unit }\nlet private h = { run = println }\n",
+          .reports =
+              "2:25 'println' uses console, but the type of the field 'run' allows no effects | write in the "
+              "type: run: "
+              "i64 -> unit uses console\n",
+          .fixed = "" },
+        { .source = "type U =\n    | Go of (unit -> unit)\nlet private u = Go (fun () -> println 1)\n",
+          .reports = "3:20 this function uses console, but the type of 'Go' allows no effects | add console "
+                     "to the type "
+                     "of 'Go'\n",
+          .fixed = "" },
+        { .source = "type Handler = (str -> unit) where true\nlet private h = Handler println\n",
+          .reports =
+              "2:25 'println' uses console, but the type of 'Handler' allows no effects | add console to the "
+              "type of "
+              "'Handler'\n",
+          .fixed = "" },
+        { .source = "let compose (f: 'a -> 'b) (g: 'b -> 'c): 'a -> 'c = fun x -> g (f x)\n",
+          .reports = "1:53 'compose' gives out a function that calls 'f', so the type of 'f' has to state "
+                     "its effects | "
+                     "write (f: 'a -> 'b uses none), or take the last argument too: let compose f g x = …\n",
+          .fixed = "" },
+        { .source = "let handlers = [fun (s: str) -> println s]\n",
+          .reports =
+              "1:5 'handlers' holds functions that use console, but its type does not say so | write let "
+              "handlers: list<(str -> unit uses console)>\n",
+          .fixed = "let handlers: list<(str -> unit uses console)> = [fun (s: str) -> println s]\n" },
+        { .source = "let act = fun (s: str): unit -> println s\n",
+          .reports = "1:5 'act' holds functions that use console, but its type does not say so | write let "
+                     "act: str -> "
+                     "unit uses console\n",
+          .fixed = "let act: str -> unit uses console = fun (s: str): unit -> println s\n" },
+        { .source = "let apply = fun (f: unit -> unit uses net): unit -> ()\n", .reports = "", .fixed = "" },
+        { .source = "let private later f = lazy (f ())\n",
+          .reports = "1:29 a 'lazy' has to be pure, but this calls 'f', whose effects are not known | write "
+                     "(f: unit -> "
+                     "'a uses none)\n",
+          .fixed = "" },
+        { .source = "let private later f = seq { yield (f ()) }\n",
+          .reports = "1:36 a 'seq' has to be pure, but this calls 'f', whose effects are not known | write "
+                     "(f: unit -> "
+                     "'a uses none)\n",
+          .fixed = "" },
+        { .source = "let private f () =\n    let n = ref 1\n    lazy (n.value)\n",
+          .reports =
+              "3:11 a 'lazy' has to be pure, but this uses the ref 'n' | read its value before the 'lazy'\n",
+          .fixed = "" },
+        { .source = "let private f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy "
+                    "(helper "
+                    "(fun () -> ()))\n",
+          .reports = "4:11 a 'lazy' has to be pure, but this uses console | move 'helper' to the top level\n",
+          .fixed = "" },
+        { .source = "let private x () = lazy (println 1)\n",
+          .reports =
+              "1:26 a 'lazy' has to be pure, but this uses console | make it a function: fun () -> …\n",
+          .fixed = "" },
+        { .source = "let private loop () = while true do ()\nlet private x () = lazy (loop ())\n",
+          .reports =
+              "1:13 'loop' may never finish, since nothing shows that the loop in line 1 ends | write "
+              "'decreases …' at the start of its body, or: uses diverge\n"
+              "2:26 a 'lazy' has to end, but this may never finish | make it a function: fun () -> …\n",
+          .fixed = "" },
+        { .source =
+              "let private run (f: unit -> unit uses net) = f ()\nlet private go () = run (fun () -> while "
+              "true do ())\n",
+          .reports = "2:25 this function may never finish, but 'run' takes one that uses only net | add "
+                     "diverge to the "
+                     "type of the parameter\n",
+          .fixed = "" },
+        { .source = "let private x () = seq { yield (env \"A\") }\n",
+          .reports =
+              "1:33 a 'seq' has to be pure, but this uses env | read what is needed before the 'seq'\n",
+          .fixed = "" },
+        { .source = "let later (f: unit -> 'a): lazy<'a> = lazy (f ())\n",
+          .reports = "1:45 a 'lazy' has to be pure, but this calls 'f', whose effects are not known | write "
+                     "(f: unit -> "
+                     "'a uses none)\n",
+          .fixed = "" },
+        { .source = "let (one, all) = (1, [fun (s: str) -> println s])\n",
+          .reports = "1:11 'all' holds functions that use console, but its type does not say so | write a "
+                     "'let' of its "
+                     "own for it: 'let all: list<(str -> unit uses console)>'\n",
+          .fixed = "" },
     };
     for (auto const& [source, reports, fixed]: rows)
     {
@@ -461,13 +515,15 @@ TEST_CASE("EffectRules: unknown effects", "[frontend][effects]")
 {
     check(Module,
           {
-              { "let f (x: i64): i64\n    uses net, disk\n  = x\n", "2:15 unknown effect 'disk'\n", "" },
-              { "let f (x: i64): i64\n    uses fs\n  = x\n",
-                "2:10 unknown effect 'fs' | write fs.read or fs.write\n",
-                "" },
-              { "let f (g: unit -> unit uses consol): unit = g ()\n",
-                "1:29 unknown effect 'consol' | did you mean 'console'?\n",
-                "" },
+              { .source = "let f (x: i64): i64\n    uses net, disk\n  = x\n",
+                .reports = "2:15 unknown effect 'disk'\n",
+                .fixed = "" },
+              { .source = "let f (x: i64): i64\n    uses fs\n  = x\n",
+                .reports = "2:10 unknown effect 'fs' | write fs.read or fs.write\n",
+                .fixed = "" },
+              { .source = "let f (g: unit -> unit uses consol): unit = g ()\n",
+                .reports = "1:29 unknown effect 'consol' | did you mean 'console'?\n",
+                .fixed = "" },
           });
 }
 
@@ -611,7 +667,8 @@ TEST_CASE("EffectRules: the programs of the tests", "[frontend][effects]")
         };
         auto left = result.diagnostics;
         std::erase_if(left, std::not_fn(isLeft));
-        CHECK(reportsOf(left) == "");
+        INFO(reportsOf(left));
+        CHECK(left.empty());
     }
     CHECK(count > 1000);
 }
@@ -665,7 +722,9 @@ TEST_CASE("EffectRules: a session file that the prompt loads still runs", "[fron
 
 TEST_CASE("EffectRules: the library keeps to its heads", "[frontend][effects]")
 {
-    CHECK(reportsOf(checkLibraryEffects(builtInLibrary())) == "");
+    auto const diagnostics = checkLibraryEffects(builtInLibrary());
+    INFO(reportsOf(diagnostics));
+    CHECK(diagnostics.empty());
 }
 
 TEST_CASE("EffectRules: nothing that may never end is silent", "[frontend][effects]")
@@ -758,10 +817,10 @@ TEST_CASE("EffectRules: no fix hides a loop that never ends", "[frontend][effect
                       "note 3:1 it also uses console, since it calls 'println' in line 3\n" };
     auto const fixed = std::format("uses console\n\n{}", printing);
     check(Script,
-          { { Wrong, alone, "" },
-            { unused, ofUnused, "" },
-            { printing, both, fixed },
-            { fixed, reportsAt("1:1", "4", "console, diverge"), "" } });
+          { { .source = Wrong, .reports = alone, .fixed = "" },
+            { .source = unused, .reports = ofUnused, .fixed = "" },
+            { .source = printing, .reports = both, .fixed = fixed },
+            { .source = fixed, .reports = reportsAt("1:1", "4", "console, diverge"), .fixed = "" } });
 }
 
 TEST_CASE("EffectRules: a declared 'diverge' is used by what has a measure", "[frontend][effects]")
@@ -769,28 +828,36 @@ TEST_CASE("EffectRules: a declared 'diverge' is used by what has a measure", "[f
     check(
         Script,
         {
-            { "uses diverge\n\nlet mut x = 9\nwhile x != 1 do x <- x / 2\n", "", "" },
-            { "uses console, diverge\n\nlet rec gcd a b = if b == 0 then a else gcd b (a % b)\n"
-              "println (gcd 12 18)\n",
-              "3:9 'gcd' may never finish, since it calls itself in line 3 and nothing shows that this ends "
-              "| "
-              "write: decreases b, or: uses diverge\n",
-              "" },
-            { "uses console, diverge\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a else gcd b "
-              "(a % b)\nprintln (gcd 12 18)\n",
-              "",
-              "" },
-            { "uses console\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a else gcd b (a % "
-              "b)\nprintln (gcd 12 18)\n",
-              "1:1 this script may never finish, since it calls 'gcd' in line 6, and nothing shows that "
-              "'gcd' ends | write: uses console, diverge\n"
-              "note 5:27 'gcd' may never finish, since it calls itself in line 5 and nothing shows that this "
-              "ends\n",
-              "uses console, diverge\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a else gcd b "
-              "(a % b)\nprintln (gcd 12 18)\n" },
-            { "uses diverge\n\nignore 1\n",
-              "warning 1:6 diverge is declared, but nothing here uses it | write: uses none\n",
-              "uses none\n\nignore 1\n" },
+            { .source = "uses diverge\n\nlet mut x = 9\nwhile x != 1 do x <- x / 2\n",
+              .reports = "",
+              .fixed = "" },
+            { .source = "uses console, diverge\n\nlet rec gcd a b = if b == 0 then a else gcd b (a % b)\n"
+                        "println (gcd 12 18)\n",
+              .reports = "3:9 'gcd' may never finish, since it calls itself in line 3 and nothing shows that "
+                         "this ends "
+                         "| "
+                         "write: decreases b, or: uses diverge\n",
+              .fixed = "" },
+            { .source = "uses console, diverge\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a "
+                        "else gcd b "
+                        "(a % b)\nprintln (gcd 12 18)\n",
+              .reports = "",
+              .fixed = "" },
+            { .source =
+                  "uses console\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a else gcd b (a % "
+                  "b)\nprintln (gcd 12 18)\n",
+              .reports =
+                  "1:1 this script may never finish, since it calls 'gcd' in line 6, and nothing shows that "
+                  "'gcd' ends | write: uses console, diverge\n"
+                  "note 5:27 'gcd' may never finish, since it calls itself in line 5 and nothing shows that "
+                  "this "
+                  "ends\n",
+              .fixed = "uses console, diverge\n\nlet rec gcd a b\n    uses diverge\n  = if b == 0 then a "
+                       "else gcd b "
+                       "(a % b)\nprintln (gcd 12 18)\n" },
+            { .source = "uses diverge\n\nignore 1\n",
+              .reports = "warning 1:6 diverge is declared, but nothing here uses it | write: uses none\n",
+              .fixed = "uses none\n\nignore 1\n" },
         });
 }
 
@@ -819,42 +886,50 @@ TEST_CASE("EffectRules: a fix never widens a promise", "[frontend][effects][fixe
     check(
         Module,
         {
-            { sandbox,
-              "2:27 this function uses console, but 'sandbox' accepts only functions without effects here | "
-              "add console to the type of the parameter\n",
-              "" },
-            { "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit = f x\n",
-              "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
-              "" },
+            { .source = sandbox,
+              .reports = "2:27 this function uses console, but 'sandbox' accepts only functions without "
+                         "effects here | "
+                         "add console to the type of the parameter\n",
+              .fixed = "" },
+            { .source = "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit = f x\n",
+              .reports = "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n",
+              .fixed = "" },
             // Its caller gets only what it does itself.
-            { "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit =\n    f x\n"
-              "    ignore (env \"A\")\n",
-              "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n"
-              "4:5 'g' uses env, since it calls 'env' in line 6 | write: uses env\n",
-              "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit\n    uses env\n"
-              "  =\n    f x\n    ignore (env \"A\")\n" },
+            { .source =
+                  "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit =\n    f x\n"
+                  "    ignore (env \"A\")\n",
+              .reports = "1:5 'f' uses console, since it calls 'println' in line 3 | write: uses console\n"
+                         "4:5 'g' uses env, since it calls 'env' in line 6 | write: uses env\n",
+              .fixed =
+                  "let f (x: i64): unit\n    uses none\n  = println x\nlet g (x: i64): unit\n    uses env\n"
+                  "  =\n    f x\n    ignore (env \"A\")\n" },
             // A comment can be about any of the names.
-            { "let f (x: i64): unit\n    uses net, # for the update\n        env\n  = println x\n",
-              "1:5 'f' uses console, since it calls 'println' in line 4 | write: uses net, env, console\n",
-              "" },
+            { .source = "let f (x: i64): unit\n    uses net, # for the update\n        env\n  = println x\n",
+              .reports = "1:5 'f' uses console, since it calls 'println' in line 4 | write: uses net, env, "
+                         "console\n",
+              .fixed = "" },
         });
     check(
         Script,
         {
-            { "uses none\n\nprintln 1\n",
-              "1:1 this script uses console, since it calls 'println' in line 3 | write: uses console\n",
-              "" },
-            { "uses console, console, net\n\nprintln 1\n",
-              "warning 1:15 console is declared twice | remove one of them\n"
-              "warning 1:24 net is declared, but nothing here uses it | write: uses console\n",
-              "uses console\n\nprintln 1\n" },
-            { "let private_g ()\n    uses net\n  = println 1\nprivate_g ()\nprintln 2\n",
-              "1:5 'private_g' uses console, since it calls 'println' in line 3 | write: uses console\n"
-              "4:1 this script uses console and net, since it calls 'private_g' in line 4 | write before the "
-              "first statement: uses console\n"
-              "note 3:5 'private_g' uses console, since it calls 'println' in line 3\n",
-              "uses console\n\nlet private_g ()\n    uses console\n  = println 1\nprivate_g ()\nprintln "
-              "2\n" },
+            { .source = "uses none\n\nprintln 1\n",
+              .reports =
+                  "1:1 this script uses console, since it calls 'println' in line 3 | write: uses console\n",
+              .fixed = "" },
+            { .source = "uses console, console, net\n\nprintln 1\n",
+              .reports = "warning 1:15 console is declared twice | remove one of them\n"
+                         "warning 1:24 net is declared, but nothing here uses it | write: uses console\n",
+              .fixed = "uses console\n\nprintln 1\n" },
+            { .source = "let private_g ()\n    uses net\n  = println 1\nprivate_g ()\nprintln 2\n",
+              .reports =
+                  "1:5 'private_g' uses console, since it calls 'println' in line 3 | write: uses console\n"
+                  "4:1 this script uses console and net, since it calls 'private_g' in line 4 | write before "
+                  "the "
+                  "first statement: uses console\n"
+                  "note 3:5 'private_g' uses console, since it calls 'println' in line 3\n",
+              .fixed =
+                  "uses console\n\nlet private_g ()\n    uses console\n  = println 1\nprivate_g ()\nprintln "
+                  "2\n" },
         });
 }
 
@@ -863,15 +938,19 @@ TEST_CASE("EffectRules: a circle is one mistake", "[frontend][effects]")
     check(
         Module,
         {
-            { "let rec ping (n: i64): i64 = pong n\nand pong (n: i64): i64 = ping n\n",
-              "1:9 'ping' may never finish, since it and 'pong' call each other, and nothing shows that this "
-              "ends | write 'decreases …' with what gets smaller, or: uses diverge\n"
-              "note 2:5 'pong' calls itself through the others too\n",
-              "" },
-            { "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64 = ping n\n",
-              "3:5 'pong' may never finish, since it calls 'ping', which leads back to it, in line 3 and "
-              "nothing shows that this ends | write 'decreases …' with what gets smaller, or: uses diverge\n",
-              "" },
+            { .source = "let rec ping (n: i64): i64 = pong n\nand pong (n: i64): i64 = ping n\n",
+              .reports = "1:9 'ping' may never finish, since it and 'pong' call each other, and nothing "
+                         "shows that this "
+                         "ends | write 'decreases …' with what gets smaller, or: uses diverge\n"
+                         "note 2:5 'pong' calls itself through the others too\n",
+              .fixed = "" },
+            { .source =
+                  "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64 = ping n\n",
+              .reports =
+                  "3:5 'pong' may never finish, since it calls 'ping', which leads back to it, in line 3 and "
+                  "nothing shows that this ends | write 'decreases …' with what gets smaller, or: uses "
+                  "diverge\n",
+              .fixed = "" },
         });
 }
 
@@ -895,12 +974,12 @@ TEST_CASE("EffectRules: what is not known is an error", "[frontend][effects]")
 TEST_CASE("EffectRules: a function that gives itself a function", "[frontend][effects]")
 {
     // The parameter of the result is not one of `f`, and what `f` gives there is known.
-    check(
-        Module,
-        { { "let rec private f (x: i64)\n    uses none\n  =\n    match x with\n    | 0 -> ()\n"
-            "    | _ -> f (x - 1) (fun () -> ())\n    fun g -> g ()\nlet go (): unit = f 3 (fun () -> ())\n",
-            "",
-            "" } });
+    check(Module,
+          { { .source = "let rec private f (x: i64)\n    uses none\n  =\n    match x with\n    | 0 -> ()\n"
+                        "    | _ -> f (x - 1) (fun () -> ())\n    fun g -> g ()\nlet go (): unit = f 3 (fun "
+                        "() -> ())\n",
+              .reports = "",
+              .fixed = "" } });
 }
 
 TEST_CASE("EffectRules: reading what another file can change", "[frontend][effects]")
@@ -932,7 +1011,10 @@ TEST_CASE("EffectRules: reading what another file can change", "[frontend][effec
         INFO(source);
         auto const results = resultsOf(source, Script, modules);
         for (auto const& module: results | std::views::drop(1))
-            CHECK(reportsOf(module.diagnostics) == "");
+        {
+            INFO(reportsOf(module.diagnostics));
+            CHECK(module.diagnostics.empty());
+        }
         auto const& peek = results.front();
         INFO(reportsOf(peek.diagnostics));
         CHECK(peek.effects.has_value());
@@ -983,17 +1065,19 @@ TEST_CASE("EffectRules: a loop belongs to the function whose body has it", "[fro
         std::string_view { "let f (): (unit -> unit uses diverge) =\n"
                            "    let g: unit -> unit uses diverge = fun () -> while true do ()\n"
                            "    g\n" };
-    check(Module, { { Given, "", "" } });
-    check(Script, { { Given, "", "" } });
+    check(Module, { { .source = Given, .reports = "", .fixed = "" } });
+    check(Script, { { .source = Given, .reports = "", .fixed = "" } });
     // Who calls it may never finish.
-    check(
-        Module,
-        { { "let f (): unit =\n    let g: unit -> unit uses diverge = fun () -> while true do ()\n    g ()\n",
-            "1:5 'f' may never finish, since it calls 'g' in line 3, and nothing shows that 'g' ends | "
-            "write: uses diverge\n",
-            "let f (): unit\n    uses diverge\n  =\n    let g: unit -> unit uses diverge = fun () -> while "
-            "true "
-            "do ()\n    g ()\n" } });
+    check(Module,
+          { { .source = "let f (): unit =\n    let g: unit -> unit uses diverge = fun () -> while true do "
+                        "()\n    g ()\n",
+              .reports =
+                  "1:5 'f' may never finish, since it calls 'g' in line 3, and nothing shows that 'g' ends | "
+                  "write: uses diverge\n",
+              .fixed = "let f (): unit\n    uses diverge\n  =\n    let g: unit -> unit uses diverge = fun () "
+                       "-> while "
+                       "true "
+                       "do ()\n    g ()\n" } });
 }
 
 TEST_CASE("EffectRules: a typed line may run for ever", "[frontend][effects]")
@@ -1016,22 +1100,26 @@ TEST_CASE("EffectRules: a typed line may run for ever", "[frontend][effects]")
 
 TEST_CASE("EffectRules: messages about endings name what does not end", "[frontend][effects]")
 {
-    check(Module,
-          {
-              { "let f (xs: seq<i64>): list<i64> = Seq.toList xs\n",
-                "1:5 'f' may never finish, since it goes through a seq with 'Seq.toList' in line 1, and "
-                "nothing "
-                "shows that the seq ends | write: uses diverge\n",
-                "let f (xs: seq<i64>): list<i64>\n    uses diverge = Seq.toList xs\n" },
-              { "let watch (): unit\n    uses console, diverge\n  = while true do println 1\n"
-                "let f (): unit = watch ()\n",
-                "4:5 'f' uses console and diverge, since it calls 'watch' in line 4 | write: uses console, "
-                "diverge\n"
-                "note 4:18 diverge: it may never finish\n"
-                "note 3:5 'watch' may never finish, since nothing shows that the loop in line 3 ends\n",
-                "let watch (): unit\n    uses console, diverge\n  = while true do println 1\nlet f (): unit\n"
-                "    uses console, diverge = watch ()\n" },
-          });
+    check(
+        Module,
+        {
+            { .source = "let f (xs: seq<i64>): list<i64> = Seq.toList xs\n",
+              .reports =
+                  "1:5 'f' may never finish, since it goes through a seq with 'Seq.toList' in line 1, and "
+                  "nothing "
+                  "shows that the seq ends | write: uses diverge\n",
+              .fixed = "let f (xs: seq<i64>): list<i64>\n    uses diverge = Seq.toList xs\n" },
+            { .source = "let watch (): unit\n    uses console, diverge\n  = while true do println 1\n"
+                        "let f (): unit = watch ()\n",
+              .reports =
+                  "4:5 'f' uses console and diverge, since it calls 'watch' in line 4 | write: uses console, "
+                  "diverge\n"
+                  "note 4:18 diverge: it may never finish\n"
+                  "note 3:5 'watch' may never finish, since nothing shows that the loop in line 3 ends\n",
+              .fixed = "let watch (): unit\n    uses console, diverge\n  = while true do println 1\nlet f "
+                       "(): unit\n"
+                       "    uses console, diverge = watch ()\n" },
+        });
 }
 
 TEST_CASE("EffectRules: 'process' does not hide a loop of one's own", "[frontend][effects][fixes]")
@@ -1048,33 +1136,40 @@ TEST_CASE("EffectRules: 'process' does not hide a loop of one's own", "[frontend
     auto const fixed = std::format("uses process\n\n{}", Loop);
     check(Script,
           {
-              { Loop, both, fixed },
-              { fixed, std::format(OfLoop, "1:1", "this script", 4), "" },
-              { std::format("uses process, diverge\n\n{}", Loop), "", "" },
+              { .source = Loop, .reports = both, .fixed = fixed },
+              { .source = fixed, .reports = std::format(OfLoop, "1:1", "this script", 4), .fixed = "" },
+              { .source = std::format("uses process, diverge\n\n{}", Loop), .reports = "", .fixed = "" },
               // `process` goes, since nothing needs it, but nothing takes its place.
-              { "uses process\n\nprintln 1\nwhile true do ()\n",
-                "1:1 this script may never finish, since nothing shows that the loop in line 4 ends | write "
-                "'decreases …' at the start of its body, or: uses console, diverge\n",
-                "" },
+              { .source = "uses process\n\nprintln 1\nwhile true do ()\n",
+                .reports = "1:1 this script may never finish, since nothing shows that the loop in line 4 "
+                           "ends | write "
+                           "'decreases …' at the start of its body, or: uses console, diverge\n",
+                .fixed = "" },
           });
     check(Module,
           {
-              { "let f (): unit\n    uses process\n  = while true do ()\nlet g (): unit\n    uses process\n  "
-                "= f ()\n",
-                std::format(OfLoop, "1:5", "'f'", 3),
-                "" },
-              { "let rec gcd (a: i64) (b: i64): i64\n    uses process\n  = if b == 0 then a else gcd b (a % "
-                "b)\n",
-                "1:9 'gcd' may never finish, since it calls itself in line 3 and nothing shows that this "
-                "ends | "
-                "write: decreases b, or: uses process, diverge\n",
-                "" },
+              { .source = "let f (): unit\n    uses process\n  = while true do ()\nlet g (): unit\n    uses "
+                          "process\n  "
+                          "= f ()\n",
+                .reports = std::format(OfLoop, "1:5", "'f'", 3),
+                .fixed = "" },
+              { .source = "let rec gcd (a: i64) (b: i64): i64\n    uses process\n  = if b == 0 then a else "
+                          "gcd b (a % "
+                          "b)\n",
+                .reports =
+                    "1:9 'gcd' may never finish, since it calls itself in line 3 and nothing shows that this "
+                    "ends | "
+                    "write: decreases b, or: uses process, diverge\n",
+                .fixed = "" },
               // A program can run for ever as well, so who calls one has said enough.
-              { "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n    uses process\n  "
-                "= f ()\n",
-                "",
-                "" },
-              { "let f (xs: seq<i64>): unit\n    uses process\n  = for x in xs do ()\n", "", "" },
+              { .source = "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n    uses "
+                          "process\n  "
+                          "= f ()\n",
+                .reports = "",
+                .fixed = "" },
+              { .source = "let f (xs: seq<i64>): unit\n    uses process\n  = for x in xs do ()\n",
+                .reports = "",
+                .fixed = "" },
           });
 }
 

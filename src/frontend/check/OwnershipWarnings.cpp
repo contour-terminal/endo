@@ -73,8 +73,9 @@ void OwnershipAnalysis::warnOfArm(syntax::Arm const& arm, ArmValues const& found
     for (auto const& [pattern, subject, names]: found.unsure)
         if (!isTakenCareOf(*arm.body, names))
         {
-            auto const* const named = std::get_if<syntax::AsPattern>(&pattern->node);
-            auto const& name = named == nullptr ? *pattern : *named->name;
+            auto const& name = std::holds_alternative<syntax::AsPattern>(pattern->node)
+                                   ? *std::get<syntax::AsPattern>(pattern->node).name
+                                   : *pattern;
             warnOfUnknown(pattern->id,
                           pattern->range,
                           std::get<syntax::NamePattern>(name.node).name,

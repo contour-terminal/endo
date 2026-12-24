@@ -282,10 +282,12 @@ Size CallSizes::computeVariable(uint32_t variable, std::span<Size const> argumen
         if (!ways.contains(Way::Inside))
             continue;
         auto const argument = index < arguments.size() ? arguments[index] : Size {};
-        auto const isList = std::holds_alternative<typedtree::ListType>(types[type]);
-        auto const size = variableIn(type) ? argument
-                          : isList         ? sizeOfElement(argument)
-                                           : sizeOfPart(argument);
+        auto size = argument;
+        if (!variableIn(type))
+        {
+            auto const isList = std::holds_alternative<typedtree::ListType>(types[type]);
+            size = isList ? sizeOfElement(argument) : sizeOfPart(argument);
+        }
         if (size.relation != SizeRelation::Part || (all && *all != size))
             return {};
         all = size;
