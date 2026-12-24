@@ -4,6 +4,7 @@
 #include <catch2/catch_session.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <memory>

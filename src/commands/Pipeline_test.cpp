@@ -18,6 +18,7 @@
     #include <unistd.h>
 #endif
 
+#include <array>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -37,6 +38,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
