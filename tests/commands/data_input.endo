@@ -10,7 +10,6 @@
 # expect: 1
 # expect: 2
 # mode: check
-# skip: until the commands know data words
 
 # aux-file: -
 a

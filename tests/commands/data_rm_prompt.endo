@@ -9,7 +9,6 @@
 # expect: job: d keep
 # mode: prompt
 # needs-endo:
-# skip: until the commands know data words
 
 let names () = (ls "." ?| []) |> map _.name |> filter (fun name -> name <> "errors") |> sort |> join " "
 let put (path: str) = ignore (File.writeAll path "")

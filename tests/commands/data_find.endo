@@ -6,7 +6,6 @@
 # expect: exit 1, find: unexpected argument '!'
 # expect: true
 # mode: check
-# skip: until the commands know data words
 
 # aux-file: -x/-delete
 content

@@ -6,7 +6,6 @@
 # expect: sent
 # mode: check
 # only-on: posix
-# skip: until the commands know data words
 
 uses console, process, fs.read, fs.write
 

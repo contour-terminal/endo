@@ -7,7 +7,6 @@
 # expect: exit 1, still there: true
 # expect: still there: false
 # mode: check
-# skip: until the commands know data words
 
 uses console, process, fs.read, fs.write
 

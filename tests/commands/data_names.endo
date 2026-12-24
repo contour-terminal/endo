@@ -7,7 +7,6 @@
 # expect: ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])
 # expect: exit 2, not passed on
 # mode: check
-# skip: until the commands know data words
 
 uses console, process, state, fs.read, fs.write
 
