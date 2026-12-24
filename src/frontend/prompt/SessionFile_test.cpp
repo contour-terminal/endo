@@ -904,7 +904,7 @@ TEST_CASE("Session files: every line of a file with 'source' runs, or is named",
                 std::ignore = test.runInit(source);
                 CAPTURE(test.said, test.log);
                 auto named = std::vector<int>(13, 0);
-                for (auto const& [range, reason]: test.leftOut)
+                for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: test.leftOut)
                     for (auto const line: std::views::iota(range.line, range.endLine + 1))
                         ++named.at(line);
                 for (auto const line: std::views::iota(1, 10))
