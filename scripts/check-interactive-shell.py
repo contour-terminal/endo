@@ -29,7 +29,7 @@ except ImportError:
 
 PROMPT = b"\x1b]133;B"  # The end of a prompt, so the user can type.
 FINISHED = b"\x1b]133;D;"  # The end of a command, with `$?`.
-WAIT_SECONDS = 240.0  # The first Tab compiles all completers, which takes long with the sanitizers.
+WAIT_SECONDS = 60.0
 NORMAL_MODE = termios.ICANON | termios.ECHO | termios.ISIG
 
 
