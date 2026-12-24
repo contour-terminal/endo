@@ -18,6 +18,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/SourcePosition.hpp>
 #include <frontend/prompt/TestPromptLines.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
@@ -633,6 +634,10 @@ TEST_CASE("PromptLine: the lines that people type", "[frontend][prompt][line][co
         auto const read = parseLine(line.text, TestWordScope { line.scope }, diagnostics);
         CAPTURE(line.scope, line.text);
         if (diagnostics.hasErrors() && isForLater(diagnostics.all().front().message))
+            continue;
+        // Here-documents come with the next version.
+        if (HereDocuments == HereDocumentSupport::Refused && diagnostics.hasErrors()
+            && diagnostics.all().front().message.starts_with("here-documents come"))
             continue;
         if (line.expected == "incomplete")
         {

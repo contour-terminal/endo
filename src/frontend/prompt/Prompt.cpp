@@ -1229,7 +1229,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
     auto const before = read(std::string { source });
     // The text of a here-document never runs, whatever its line is refused for.
     if (before.status == InputStatus::Faulty && source.contains("<<")
-        && syntax::isOpenAtEnd(source, &memory.scope))
+        && (syntax::isHereTextOpen(source, memory.scope) || syntax::isOpenAtEnd(source, &memory.scope)))
         return true;
     if (before.status == InputStatus::Faulty && syntax::isInShellBlock(source, line))
         return true;

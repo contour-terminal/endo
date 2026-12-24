@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <frontend/prompt/TestPrompt.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;
@@ -306,6 +307,8 @@ TEST_CASE("PromptCheck: the values of variables are no patterns", "[frontend][pr
 
 TEST_CASE("PromptCheck: the input of a command and '>&2'", "[frontend][prompt][check][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto runner = PromptRunner {};
     auto const here = runner.run("cat <<EOF\nhello $NAME\nEOF");
     INFO(here);

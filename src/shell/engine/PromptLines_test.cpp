@@ -39,6 +39,7 @@
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 #include <typedtree/Tree.hpp>
 
 using namespace endo::engine;
@@ -367,6 +368,8 @@ std::string printedBy(TypedLines& typed)
 
 TEST_CASE("PromptLines.a_here_document_is_never_run")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto const given = GENERATE(values<HereCase>({
         { { "cat <<EOF && echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "cat <<EOF ; echo second", "@", "EOF" }, "@\nsecond\n" },
@@ -434,6 +437,8 @@ TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
 
 TEST_CASE("PromptLines.a_here_document_in_a_quoted_substitution")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     // Whatever stands in the text: it closes neither the substitution nor the string around it.
     auto const given = GENERATE(values<HereCase>({
         { { "echo \"$(cat <<'EOF'", "it's done", "EOF", ")\"" }, "it's done\n" },
@@ -517,7 +522,9 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
     auto const takes = place.here != Here::Nothing;
     if (!takes && !isClosed)
         return;
-    auto const here = takes && !word.isAllowed ? Here::Refuses : place.here;
+    // While there are no here-documents, every one of them is refused.
+    auto const isRefusedHere = !word.isAllowed || endo::frontend::testing::hasNoHereDocuments();
+    auto const here = takes && isRefusedHere ? Here::Refuses : place.here;
 
     auto typed = TypedLines {};
     auto lines = std::vector<std::string> {};
@@ -1465,10 +1472,23 @@ TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
         CAPTURE(typed.messages.all);
         CHECK(marks(typed.around.output.take()).empty());
     }
+    {
+        auto typed = TypedLines {};
+        if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+            typed.lines.refuseIncomplete(joined(lines));
+        CAPTURE(typed.messages.all);
+        CHECK(marks(typed.around.output.take()).empty());
+    }
+    // As init.endo, where the lines of the text are written as commands and definitions of a file.
+    auto source = std::string {};
+    for (auto const& line: lines)
+        source += (line.starts_with("echo T") ? "& " + line : line) + '\n';
     auto typed = TypedLines {};
-    if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
-        typed.lines.refuseIncomplete(joined(lines));
-    CAPTURE(typed.messages.all);
+    std::ignore = typed.lines.runFile(source + "& echo T3\n",
+                                      typed.around.directory / "init.endo",
+                                      endo::frontend::SessionFile::Init,
+                                      Layer::Prompt);
+    CAPTURE(source, typed.messages.all);
     CHECK(marks(typed.around.output.take()).empty());
 }
 
@@ -1486,6 +1506,8 @@ TEST_CASE("PromptLines.a_backslash_behind_a_path_from_a_drive_joins_no_line")
 
 TEST_CASE("PromptLines.the_end_word_in_the_line_below")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto typed = TypedLines {};
     typed.type(std::array<std::string, 6> { "cat << \\", "EOF", "echo T1", "", "EOF", "echo C1" });
     CHECK(typed.around.output.take() == "echo T1\n\nC1\n");

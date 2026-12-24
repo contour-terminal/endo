@@ -19,6 +19,7 @@
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 
 using Catch::Matchers::ContainsSubstring;
 using namespace endo;
@@ -117,9 +118,11 @@ TEST_CASE("LinesOfPrompt.export")
     CHECK(prompt(R"(export A=C:\My\ Files)").contains("single quotes"));
 
     // The text of a here-document in front of it is no command, and none behind it is lost.
-    CHECK(prompt("cat <<EOF; export A=new; echo $A\nexport A=text\nEOF\necho $A")
-          == "export A=text\nnew\nnew\n");
-    CHECK(prompt("export A=1 && cat <<EOF\n[$A]\nEOF") == "[1]\n");
+    if (!endo::frontend::testing::hasNoHereDocuments())
+        CHECK(prompt("cat <<EOF; export A=new; echo $A\nexport A=text\nEOF\necho $A")
+              == "export A=text\nnew\nnew\n");
+    if (!endo::frontend::testing::hasNoHereDocuments())
+        CHECK(prompt("export A=1 && cat <<EOF\n[$A]\nEOF") == "[1]\n");
 }
 
 TEST_CASE("LinesOfPrompt.export_computes_all_values_first")
@@ -262,7 +265,8 @@ TEST_CASE("LinesOfPrompt.variables_of_a_command")
     CHECK(prompt("A=1 B=2 endo-test-program variable B && echo $A") == "2old\n");
     CHECK(prompt("A=1 endo-test-program variable A | cat") == "1");
     CHECK(prompt("A=a\\ b endo-test-program variable A") == "a b");
-    CHECK(prompt("A=1 endo-test-program copy <<EOF; echo b\nx$A\nEOF") == "xold\nb\n");
+    if (!endo::frontend::testing::hasNoHereDocuments())
+        CHECK(prompt("A=1 endo-test-program copy <<EOF; echo b\nx$A\nEOF") == "xold\nb\n");
 
     // Nothing of a line with a mistake runs.
     for (auto const* const line:
@@ -293,7 +297,8 @@ TEST_CASE("LinesOfPrompt.background")
         std::ignore = prompt.around.jobs.takeNews();
     }
 
-    CHECK(prompt("endo-test-program copy <<EOF & wait; echo b\na\nEOF\necho c") == "a\nb\nc\n");
+    if (!endo::frontend::testing::hasNoHereDocuments())
+        CHECK(prompt("endo-test-program copy <<EOF & wait; echo b\na\nEOF\necho c") == "a\nb\nc\n");
     CHECK(prompt("endo-test-program wait 300 & \\\n echo first; wait") == "first\ndone\n");
 
     // It does not wait, so what follows is there first.

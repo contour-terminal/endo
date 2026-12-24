@@ -128,6 +128,9 @@ struct LeftOutStatement
 {
     SourceRange range;
     LeftOutReason reason {};
+    /// Whether nothing behind it counts either, also not what follows in other parts of the same file: it has
+    /// a `<<` that is not understood.
+    bool isToTheEnd = false;
 };
 
 /// The text of an earlier input.
