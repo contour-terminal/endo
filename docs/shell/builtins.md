@@ -13,7 +13,7 @@ The examples on this page are typed at the prompt. In a `.endo` file a command s
 and the top-level code declares its effects:
 
 ```endo
-uses env, fs.write, console
+uses env, fs.write, console, state
 
 & mkdir -p build/logs
 & cd build
@@ -162,7 +162,7 @@ export EDITOR=nvim
 F#-style export is also supported, at the prompt and in scripts:
 
 ```endo
-uses env
+uses env, state
 
 let export MY_VAR = "value"
 ```
@@ -251,7 +251,7 @@ true && echo "yes"
 ```
 
 ```endo
-uses console
+uses console, diverge
 
 while true do
     println "loop"
@@ -1127,11 +1127,11 @@ fetch "https://api.github.com/zen"
 ```
 
 ```endo
-uses net, fs.write, console
+uses none
 
 /// Downloads the text, and says where it is.
 let download (): result<unit, str>
-    uses net, fs.write, console
+    uses net, fs.write, console, random
   =
     let name = (fetch "https://api.github.com/zen")?
     Ok (println $"Downloaded to: {name}")
