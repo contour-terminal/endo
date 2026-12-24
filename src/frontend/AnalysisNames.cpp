@@ -296,9 +296,11 @@ namespace
         {
             return symbolFor("builtin " + ref.name, [&] {
                 auto const* const function = _catalogue.findFunction(ref.name);
+                auto const kind =
+                    function != nullptr && function->arity > 0 ? SymbolKind::Function : SymbolKind::Value;
+                auto const isProperty = _catalogue.findProperty(ref.name) != nullptr;
                 return Symbol { .name = std::string { lastPartOf(ref.name) },
-                                .kind = function != nullptr && function->arity > 0 ? SymbolKind::Function
-                                                                                   : SymbolKind::Value,
+                                .kind = isProperty ? SymbolKind::Property : kind,
                                 .target = ref,
                                 .owner = {},
                                 .definition = {},
