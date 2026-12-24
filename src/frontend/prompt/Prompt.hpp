@@ -89,9 +89,8 @@ class PromptConfig
     [[nodiscard]] std::span<NeededFile const> files() const noexcept;
 
     /// The names that it brings to the prompt. Runs and remembers nothing.
-    /// @return The names in the order of the config's text, without private ones, and then the variables of
-    /// the
-    ///         environment that its modules set; or why the config does not run.
+    /// @return The names in the order of the config's text, without private ones; or why the config
+    ///         does not run.
     [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames() const;
 
     /// Makes it ready to run, as PromptFrontEnd::readFile() does with other files.
