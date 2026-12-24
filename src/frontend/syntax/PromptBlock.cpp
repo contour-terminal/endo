@@ -95,12 +95,15 @@ bool canGoOn(std::string_view source, LinePart const& last)
     return word != nullptr && word->linesBehind == LinesBehind::Possible;
 }
 
-bool seemsToGoOn(std::string_view source, SourceRange const& start, std::string_view line)
+bool seemsToGoOn(std::string_view source,
+                 SourceRange const& start,
+                 std::string_view line,
+                 WordScope const* refused)
 {
     auto const text = withoutBlanks(line);
     if (widthOfIndentation(line) > widthOfIndentation(lineAt(source, start.line))
         || findBlockWord(line) != nullptr || text.starts_with('|') || text.starts_with("&&")
-        || isOpenAtEnd(source))
+        || isOpenAtEnd(source, refused))
         return true;
     return source.contains('\n') && !text.empty() && Closers.contains(text.front());
 }

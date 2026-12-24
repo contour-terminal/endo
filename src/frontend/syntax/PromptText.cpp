@@ -134,7 +134,7 @@ bool isContinuedBelow(std::string_view text) noexcept
     auto const count = text.size() - (text.find_last_not_of('\\') + 1);
     auto const blank = text.find_last_of(Blanks);
     auto const word = text.substr(blank == std::string_view::npos ? 0 : blank + 1);
-    return count % 2 == 1 && hasEscapes(word, WordPosition::Start, Dialect::Prompt);
+    return count % 2 == 1 && !isDriveValue(word) && hasEscapes(word, WordPosition::Start, Dialect::Prompt);
 }
 
 bool startsLineComment(std::string_view text) noexcept

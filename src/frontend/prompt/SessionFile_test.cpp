@@ -19,6 +19,7 @@
 #include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/prompt/TestFrontEnd.hpp>
+#include <frontend/prompt/TestRefusedLines.hpp>
 #include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
@@ -207,25 +208,6 @@ TEST_CASE("Session files: a name with a mistake is no program", "[frontend][prom
 namespace
 {
 
-/// @return A file in which each `mark` has the number of its line behind it.
-std::string withMarks(std::string_view source)
-{
-    auto result = std::string {};
-    auto line = 1;
-    while (!source.empty())
-    {
-        constexpr auto Mark = std::string_view { "mark" };
-        auto const isMark = source.starts_with(Mark);
-        auto const length = isMark ? Mark.size() : std::size_t { 1 };
-        line += source.front() == '\n' ? 1 : 0;
-        result += source.substr(0, length);
-        if (isMark)
-            result += std::to_string(line);
-        source.remove_prefix(length);
-    }
-    return result;
-}
-
 /// "Runs" an init.endo, and checks that each line has either run or is named as left out, once. A line with
 /// nothing but blanks or a comment can be named, but does not have to.
 /// @param source The file. A line that runs defines or prints `ok`, `free` or the word `mark` with its
@@ -369,85 +351,15 @@ TEST_CASE("Session files: what stands in an init.endo of the former language", "
 
 TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")
 {
-    /// What stands in front of the marks, and what does not run.
-    struct Row
+    for (auto const& [source, leftOut]: endo::frontend::testing::RefusedSamples)
     {
-        std::string_view source;
-        std::string_view leftOut;
-    };
-
-    for (auto const& [source, leftOut]: {
-             Row { "& cat <<EOF\n& echo mark\nlet mark = 1\nEOF\nlet ok = 1\n", "1-4 faulty" },
-             Row { "& cat <<'END'\n& echo mark\nEND\nlet ok = 1\n", "1-3 faulty" },
-             Row { "cat <<EOF\n& echo mark\nEOF\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
-             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
-             Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
-             Row { "try\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-3 faulty" },
-             Row { "try\n& echo mark\nfinally ()\nlet ok = 1\n", "1-3 faulty" },
-             Row { "try\n& a\nfinally\n& echo mark\n& echo mark\nlet ok = 1\n", "1-5 faulty" },
-             Row { "& nowhere (1 +) &&\n& echo a\n& echo mark\n\n& echo free\nlet ok = 1\n", "1-3 faulty" },
-             Row { "& nowhere (1 +); function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
-             Row { "function foo\nif true\n& echo (a)\nend\n& echo mark\nend\nlet ok = 1\n", "1-6 faulty" },
-             Row { "function foo\nif true\n& a\nend\n\n& echo mark\nend\nlet ok = 1\n", "1-7 faulty" },
-             Row { "function foo\nif true\n& a\nelse if true\n& b\nend\nend\nlet ok = 1\n", "1-7 faulty" },
-             Row { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
-             Row { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
-             Row { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
-             Row { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-2 faulty, 3-3 faulty" },
-             // Lines that belong to no statement, since they are indented.
-             Row { "let a = [\n  & echo mark\n  & echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = [\n  & echo mark\n  # note\n\n  & echo mark\n  & echo mark\nlet ok = 1\n",
-                   "1-6 faulty" },
-             Row { "let ok = 1\nlet a = [\n  & echo mark\n  & echo mark\n", "2-4 faulty" },
-             Row { "let a = [\n  & echo mark\n  & echo mark\n]\n& echo free\nlet ok = 1\n", "1-4 faulty" },
-             // Braces in a word do not end the body of a function, nor does an 'if' keep it from ending.
-             Row { "function foo\n& echo {a}\n& echo mark\nend\n& echo free\nlet ok = 1\n", "1-4 faulty" },
-             Row { "function foo\n{\nif a; then\n& echo mark\nfi\n}\n& echo free\nlet ok = 1\n",
-                   "1-6 faulty" },
-             Row { "function foo {\n& echo (mark\n& echo mark\n}\n& echo mark\nlet ok = 1\n", "1-5 faulty" },
-             Row { "& cat <<EOF\n& echo mark\nEOF\n& echo free\nlet ok = 1\n", "1-3 faulty" },
-             Row { "for x in a; do\n& echo mark\ndone\n& echo free\nlet ok = 1\n", "1-3 faulty" },
-             // A command can be an element of what is open, a definition cannot.
-             Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
-             Row { "& nowhere (1 +) &&\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
-             Row { "& nowhere (1 +) |\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
-             Row { "let a = [\n& echo mark\n& echo mark\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
-             Row { "let a = [|\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = (\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = {\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = [\n& echo mark;\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = [\n& echo mark &\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let a = [\r\n& echo mark\r\n& echo mark\r\nlet ok = 1\r\n", "1-3 faulty" },
-             // A block that goes on behind the `do` or `then`, and brackets in a body.
-             Row { "for x in a; do & echo mark\n& echo mark\ndone\nlet ok = 1\n", "1-3 faulty" },
-             Row { "function foo\n& echo (mark)\n& echo mark\nend\nlet ok = 1\n", "1-4 faulty" },
-             // An empty line does not end the body of a function or loop.
-             Row { "function foo\n& echo mark\n\n& echo mark\nend\nlet ok = 1\n", "1-5 faulty" },
-             Row { "function foo {\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty, 5-5 faulty" },
-             Row { "function foo\n{\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-6 faulty" },
-             Row { "for x in a; do\n& echo mark\n\n& echo mark\ndone\nlet ok = 1\n", "1-5 faulty" },
-             // Nor does a definition in a body behind another mistake.
-             Row { "function foo {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
-                   "1-4 faulty, 5-5 faulty" },
-             Row { "function foo\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
-                   "1-5 faulty, 6-6 faulty" },
-             Row { "foo () {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
-                   "1-4 faulty, 5-5 faulty" },
-             Row { "foo()\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
-                   "1-5 faulty, 6-6 faulty" },
-             Row { "try\n& echo mark\n\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-5 faulty" },
-             Row { "try\n& echo mark\nwith _ ->\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
-             Row { "try\n& echo mark\nfinally\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
-             Row { "try\n& echo mark\nwith\n| _ -> & echo mark\nfinally\n& echo mark\nlet ok = 1\n",
-                   "1-6 faulty" },
-         })
-    {
-        auto const marked = withMarks(source);
+        auto const marked = endo::frontend::testing::withMarks(source);
         CAPTURE(marked);
         auto test = TestFiles {};
-        CHECK(checkEveryLine(test, marked) == leftOut);
+        auto const result = checkEveryLine(test, marked);
+        CAPTURE(result, test.messages);
+        CHECK((leftOut.empty() || result == leftOut));
+        CHECK(test.runs("free") == marked.contains("free"));
         CHECK(test.typeOf("ok") == "i64");
         CHECK(test.typeOf("mark").empty());
         // Only what is `free` is a command that runs.

@@ -8,6 +8,8 @@
 #include <frontend/syntax/PromptLine.hpp>
 
 /// Which lines belong together, for texts that come line by line: rule D9 of docs/internals/prompt.md.
+#include <frontend/syntax/WordScope.hpp>
+
 namespace endo::frontend::syntax
 {
 
@@ -43,6 +45,9 @@ struct BlockWord
 /// @param source The text up to the line.
 /// @param start Where the part starts.
 /// @param line The next line.
-[[nodiscard]] bool seemsToGoOn(std::string_view source, SourceRange const& start, std::string_view line);
+[[nodiscard]] bool seemsToGoOn(std::string_view source,
+                               SourceRange const& start,
+                               std::string_view line,
+                               WordScope const* refused = nullptr);
 
 } // namespace endo::frontend::syntax

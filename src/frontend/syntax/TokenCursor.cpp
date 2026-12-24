@@ -11,6 +11,7 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/StringEscape.hpp>
@@ -617,10 +618,8 @@ void TokenCursor::jumpInto(SourceRange const& place)
 
 std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& delimiter)
 {
-    // The text starts behind the whole line of the operator, also where a `\` continues that one.
-    auto behind = std::size_t { _previousRange.endLine };
-    while (behind > 0 && behind < _lines.size() && isContinuedBelow(textOf(behind - 1)))
-        ++behind;
+    // The text starts behind the whole line of the operator, also where that goes on.
+    auto const behind = std::size_t { _previousRange.line } - 1 + codeLinesFrom(sourceBehind(_previousRange));
     auto first = std::max(behind, _takenLines);
     auto const indentationOf = [&](std::size_t index) {
         auto const line = textOf(index);
@@ -645,7 +644,8 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
     _lines = linesOf(_text);
     _takenLines = index + 1;
     _taken.push_back({ .word = _previousRange,
-                       .first = static_cast<uint32_t>(first + 1), .last = static_cast<uint32_t>(index + 1) });
+                       .first = static_cast<uint32_t>(first + 1),
+                       .last = static_cast<uint32_t>(index + 1) });
     _hereLines = std::pair { first, index };
     _known = { .offset = 0, .line = 1, .column = 1 };
     reread(_mode);
@@ -659,10 +659,8 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
 
 std::string_view TokenCursor::textBelow(SourceRange const& place) const noexcept
 {
-    auto behind = std::size_t { place.endLine };
-    while (behind > 0 && behind < _lines.size() && isContinuedBelow(textOf(behind - 1)))
-        ++behind;
-    behind = std::max(behind, _takenLines);
+    auto const behind =
+        std::max(std::size_t { place.line } - 1 + codeLinesFrom(sourceBehind(place)), _takenLines);
     return behind < _lines.size() ? std::string_view { _text }.substr(_lines[behind].offset)
                                   : std::string_view {};
 }
@@ -981,7 +979,7 @@ TokenCursor::Position TokenCursor::endOfWord(Position position, WordPosition pla
     while (position.offset < text.size())
     {
         auto const rest = text.substr(position.offset);
-        if (isEscaping && rest.starts_with(LineContinuation))
+        if (isEscaping && rest.starts_with(LineContinuation) && !isDriveValue(text.substr(begin)))
         {
             position = { .offset = position.offset + LineContinuation.size(),
                          .line = position.line + 1,
@@ -1098,6 +1096,12 @@ std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
             return SourceRange { .line = line, .column = column, .endLine = line, .endColumn = column + 1 };
     }
     return std::nullopt;
+}
+
+std::string_view TokenCursor::sourceBehind(SourceRange const& place) const noexcept
+{
+    auto const rest = restOfLine(place);
+    return std::string_view { rest.data(), _text.data() + _text.size() };
 }
 
 std::string_view TokenCursor::restOfLine(SourceRange const& range) const noexcept

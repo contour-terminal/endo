@@ -6,6 +6,7 @@
 
 #include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/syntax/PromptRest.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend
 {
@@ -19,12 +20,38 @@ namespace
 } // namespace
 
 /// Notes that the text does not run. What belongs to it is dropped from now on.
-void PromptFeed::refuse()
+/// @param diagnostics What is wrong with it if its last line was taken along for an operand that was missing;
+///                    else nothing.
+void PromptFeed::refuse(std::span<Diagnostic const> diagnostics)
 {
     _state = State::Refused;
     // Whoever forgets a bracket does not know that the lines below belong to it.
     auto const first = std::string_view { _text }.substr(0, _text.find('\n'));
-    _shownLines = syntax::unclosedIn(first) ? 1 : lineCountOf(_text);
+    _shownLines = syntax::unclosedIn(first, &_frontEnd->scope()) ? 1 : lineCountOf(_text);
+    // Then no message is about that line if the mistake is above it.
+    auto lastLine = std::size_t { 0 };
+    for (auto const& diagnostic: diagnostics)
+        if (diagnostic.severity == Severity::Error)
+            lastLine = std::max(lastLine, std::size_t { diagnostic.range.line });
+    if (lastLine > 0)
+        _shownLines = std::min(_shownLines, lastLine);
+}
+
+/// @param line The next line.
+/// @return Whether the text only lacks an operand, and an empty line has ended it. What comes behind that
+/// line
+///         belongs to it only if it is indented or makes it right.
+bool PromptFeed::isEndedBefore(std::string const& line) const
+{
+    auto const last = _text.rfind('\n');
+    if (last == std::string::npos
+        || !syntax::withoutBlanks(std::string_view { _text }.substr(last + 1)).empty()
+        || syntax::withoutBlanks(line).empty() || syntax::startsWithBlank(line))
+        return false;
+    auto const lines = std::string_view { _text }.substr(0, _text.find_last_not_of(" \t\r\n") + 1);
+    auto const end = syntax::endOfRest(lines);
+    return (end == syntax::RestEnd::Closed || end == syntax::RestEnd::BehindOperator)
+           && _frontEnd->look(std::format("{}\n{}", _text, line)).status() == InputStatus::Faulty;
 }
 
 /// @return What was dropped with a refused text; nothing if no line was.
@@ -39,7 +66,7 @@ std::optional<FeedItem> PromptFeed::endRefused()
     auto notice =
         from == to ? std::format("line {} belongs", from) : std::format("lines {} to {} belong", from, to);
     notice += std::format(" to the refused line {} and did not run", _firstLine);
-    if (auto const unclosed = syntax::unclosedIn(text))
+    if (auto const unclosed = syntax::unclosedIn(text, &_frontEnd->scope()))
         notice += std::format(
             ": the {} in line {} {}", unclosed->what, _firstLine + unclosed->line - 1, unclosed->problem);
     return FeedNotice { std::move(notice) };
@@ -53,7 +80,7 @@ std::optional<FeedItem> PromptFeed::next()
         {
             case State::Empty: break;
             case State::Incomplete:
-                refuse();
+                refuse({});
                 _shownLines = 1; // The end that is missing can belong to the first line.
                 return FeedText { _text };
             case State::Open: return FeedText { std::exchange(_text, {}) };
@@ -70,7 +97,14 @@ std::optional<FeedItem> PromptFeed::next()
             return notice; // The same.
     }
 
+    if (_state == State::Incomplete && isEndedBefore(*_line))
+    {
+        _state = State::Empty;
+        return FeedText { std::exchange(_text, {}) }; // It is refused. The line is on its own.
+    }
+
     auto const line = *std::exchange(_line, std::nullopt);
+    auto const isTaken = _state == State::Incomplete && !syntax::startsWithBlank(line);
     if (_state == State::Empty)
         _firstLine = _lineCount;
     _text = _state == State::Empty ? line : std::format("{}\n{}", _text, line);
@@ -79,12 +113,15 @@ std::optional<FeedItem> PromptFeed::next()
     // Below an open block, an empty line does not decide anything yet.
     if (_state == State::Open && line.find_first_not_of(" \t\r") == std::string::npos)
         return std::nullopt;
-    switch (_frontEnd->look(_text).status())
+    auto const seen = _frontEnd->look(_text);
+    switch (seen.status())
     {
         case InputStatus::Empty: _state = State::Empty; return std::nullopt;
         case InputStatus::Incomplete: _state = State::Incomplete; return std::nullopt;
         case InputStatus::Open: _state = State::Open; return std::nullopt;
-        case InputStatus::Faulty: refuse(); return FeedText { _text };
+        case InputStatus::Faulty:
+            refuse(isTaken ? seen.diagnostics() : std::span<Diagnostic const> {});
+            return FeedText { _text };
         case InputStatus::Ready: break;
     }
     _state = State::Empty;

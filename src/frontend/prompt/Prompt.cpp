@@ -1487,11 +1487,17 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
     };
     auto const before = read(std::string { source });
+    // The text of a here-document never runs, whatever its line is refused for.
+    if (before.status == InputStatus::Faulty && source.contains("<<")
+        && syntax::isOpenAtEnd(source, &memory.scope))
+        return true;
+    if (before.status == InputStatus::Faulty && syntax::isInShellBlock(source, line))
+        return true;
     if (before.end == LineEnd::Broken)
-        return syntax::seemsToGoOn(source, before.lastPart, line);
+        return syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
     // Behind another mistake, the end of the text can still be missing.
     if (before.end == LineEnd::Incomplete)
-        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line);
+        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
     // The parser decides: the line belongs to the text if no part starts there.
     auto const lineCount = std::ranges::count(source, '\n') + 1;
     return std::cmp_less_equal(read(std::format("{}\n{}", source, line)).lastPart.line, lineCount);
