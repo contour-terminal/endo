@@ -1,68 +1,305 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Runs programs that the compiler of the playground has made, on the engine that runs this file.
+// Compiles programs with endo-playground.mjs and runs them on the engine that runs this file: that of a browser, or
+// of node. Every value that is not a number stays on that engine; values.wat opens it.
 
-/// Makes the compiler ready.
-/// @param createEndoCompiler What endo-playground.mjs exports.
-/// @return `compile(source)` and the bytes of the runtime module.
-export async function loadCompiler(createEndoCompiler) {
-    const compiler = await createEndoCompiler();
-    const read = (at) => JSON.parse(compiler.UTF8ToString(at));
-    // Copied, since the memory changes with the next call.
-    const bytesOf = ({ at, size }) => compiler.HEAPU8.slice(at, at + size);
-    return {
-        runtime: bytesOf(read(compiler._endo_runtime())),
-        compile(source) {
-            const text = compiler.stringToNewUTF8(source);
-            try {
-                const result = read(compiler._endo_compile(text));
-                for (const module of result.modules) module.bytes = bytesOf(module.bytes);
-                return result;
-            } finally {
-                compiler._free(text);
-            }
-        },
-    };
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+// The status of a call, as in Bridge.cpp.
+const Done = 0;
+const OutOfMemory = 1;
+
+/// Values of the running program for the compiler module, which knows them only by numbers.
+class Values {
+    #opener;
+    #compiler = null;
+    #held = [null];
+
+    constructor(opener) {
+        this.#opener = opener;
+    }
+
+    serve(compiler) {
+        this.#compiler = compiler;
+    }
+
+    /// Runs `call`; the values held meanwhile are forgotten.
+    during(call) {
+        const count = this.#held.length;
+        try {
+            return call();
+        } finally {
+            this.#held.length = count;
+        }
+    }
+
+    hold(value) {
+        return value === null ? 0n : BigInt(this.#held.push(value) - 1);
+    }
+
+    // What Natives.cpp calls.
+
+    field(object, index) {
+        const value = this.#held[Number(object)];
+        return this.#opener.is_number(value) ? this.#opener.number(value) : this.hold(this.#opener.value(value, index));
+    }
+
+    textSize(text) {
+        return this.#opener.length(this.#held[Number(text)]);
+    }
+
+    readText(text, to) {
+        this.#compiler.HEAPU8.set(this.bytesOf(this.#held[Number(text)]), to);
+    }
+
+    // Texts and digits, by the memory of values.wat. What these return is valid until the next call.
+
+    bytesOf(text) {
+        const size = this.#opener.length(text);
+        this.#opener.reserve(size);
+        this.#opener.read_text(text, 0);
+        return new Uint8Array(this.#opener.memory.buffer, 0, size);
+    }
+
+    textOf(text) {
+        return decoder.decode(this.bytesOf(text));
+    }
+
+    digitsOf(number) {
+        const size = 4 * this.#opener.length(number);
+        this.#opener.reserve(size);
+        this.#opener.read_digits(number, 0);
+        return new Uint8Array(this.#opener.memory.buffer, 0, size);
+    }
+
+    #put(bytes) {
+        this.#opener.reserve(bytes.length);
+        new Uint8Array(this.#opener.memory.buffer).set(bytes);
+    }
+
+    makeText(bytes) {
+        this.#put(bytes);
+        return this.#opener.make_text(0, bytes.length);
+    }
+
+    makeDigits(bytes) {
+        this.#put(bytes);
+        return this.#opener.make_digits(0, bytes.length / 4);
+    }
+
+    fillText(text, bytes) {
+        this.#put(bytes);
+        this.#opener.fill_text(text, 0, bytes.length);
+    }
+
+    /// Stops the program on the spot, without its cleanup.
+    stop() {
+        this.#opener.stop();
+    }
 }
 
-/// Runs a compiled program.
-/// @param runtime The bytes of the runtime module.
-/// @param texts The bytes of texts.wat, which copies texts.
-/// @param modules What compile() gave.
-/// @param write Gets the number of a stream, 0 for the output and 1 for errors, and a text.
-/// @return How it ended: the three results of the runtime module's `enter`.
-export async function run(runtime, texts, modules, write) {
-    const copier = (await WebAssembly.instantiate(texts)).instance.exports;
-    const decoder = new TextDecoder();
-    const textOf = (array) => {
-        const size = copier.size(array);
-        copier.reserve(size);
-        copier.read(array, 0);
-        return decoder.decode(new Uint8Array(copier.memory.buffer, 0, size));
-    };
-    const host = {
-        poll: () => 0,
-        write: (stream, text) => write(stream, textOf(text)),
-        defined: () => {},
-    };
-    const instances = {};
-    const instantiate = async (bytes, number) => {
-        const module = await WebAssembly.compile(bytes);
-        const imports = { module: { number }, host: {}, ...instances };
-        for (const { module: from, name } of WebAssembly.Module.imports(module))
-            if (from === 'host')
-                imports.host[name] = host[name] ?? (() => {
-                    throw new Error(`'${name}' is not available in the playground`);
-                });
-        return (await WebAssembly.instantiate(module, imports)).exports;
-    };
-    instances.runtime = await instantiate(runtime, 0);
-    let ending = [0, 0, 0];
-    for (const [number, module] of modules.entries()) {
-        const instance = await instantiate(module.bytes, number);
-        ending = instances.runtime.enter(instance.main);
-        if (ending[0] !== 0) break;
-        if (module.name !== '') instances[module.name] = instance;
+/// The compiler, and what it needs to run its programs.
+export class Playground {
+    #compiler;
+    #values;
+    #runtimeModule;
+    #forms;
+    #functions; ///< The host functions, by name.
+    #write = () => {};
+    #file = ''; ///< The name of the program, for messages.
+    #reason = ''; ///< Why a host function has stopped the program.
+
+    /// @param createEndoCompiler What endo-playground.mjs exports.
+    /// @param valuesModule The bytes of values.wasm.
+    static async create(createEndoCompiler, valuesModule) {
+        const values = new Values((await WebAssembly.instantiate(valuesModule)).instance.exports);
+        const compiler = await createEndoCompiler({ values });
+        values.serve(compiler);
+        const playground = new Playground();
+        playground.#compiler = compiler;
+        playground.#values = values;
+        const host = JSON.parse(compiler.UTF8ToString(compiler._endo_host()));
+        const runtime = playground.#bytesAt(host.runtime).slice();
+        playground.#runtimeModule = await WebAssembly.compile(runtime);
+        playground.#forms = host.forms;
+        playground.#functions = playground.#makeFunctions(host);
+        return playground;
     }
-    return ending;
+
+    /// Compiles a program.
+    /// @param source Its text.
+    /// @param file Its name, for messages.
+    /// @return `{ modules: [{ name, bytes }], diagnostics: [{ severity, message, hint, file, range }] }`. Without
+    ///         modules, the program has a mistake.
+    compile(source, file = 'playground.endo') {
+        this.#file = file;
+        const compiler = this.#compiler;
+        const texts = [source, file].map((text) => compiler.stringToNewUTF8(text));
+        try {
+            const result = JSON.parse(compiler.UTF8ToString(compiler._endo_compile(...texts)));
+            for (const module of result.modules) module.bytes = this.#bytesAt(module.bytes).slice();
+            return result;
+        } finally {
+            texts.forEach((text) => compiler._free(text));
+        }
+    }
+
+    /// Runs the program that compile() has compiled last.
+    /// @param modules Its modules.
+    /// @param write Gets what it prints: the number of the stream, 0 for the output and 1 for errors, and a text.
+    /// @return `{ code, message, unavailable }`: the exit code; what `endo` would say last, without a line end; and the
+    ///         names of what the program uses and the playground does not have, `&` for commands. If there are any, it
+    ///         did not run.
+    async run(modules, write) {
+        const compiled = await Promise.all(modules.map(({ bytes }) => WebAssembly.compile(bytes)));
+        const unavailable = compiled
+            .flatMap((module) => WebAssembly.Module.imports(module))
+            .filter(({ module, name }) =>
+                (module === 'host' && !(name in this.#functions)) || (module === 'runtime' && name === 'run_command'))
+            .map(({ name }) => name === 'run_command' ? '&' : name);
+        if (unavailable.length > 0)
+            return { code: 1, message: '', unavailable: [...new Set(unavailable)] };
+
+        this.#write = write;
+        this.#reason = '';
+        // A runtime module of its own for each run, so nothing is left of an earlier program.
+        const runtime = await this.#startRuntime();
+        const instances = { runtime, host: this.#functions };
+        let ending = [0, 0, 0];
+        try {
+            for (const [number, module] of compiled.entries()) {
+                const instance = await WebAssembly.instantiate(module, { module: { number }, ...instances });
+                ending = runtime.enter(instance.exports.main);
+                if (ending[0] !== 0) break;
+                const { name } = modules[number];
+                if (name !== '') instances[name] = instance.exports;
+            }
+        } catch (error) {
+            return { code: 1, message: `${this.#file}: ${this.#describe(error)}`, unavailable: [] };
+        }
+        const words = runtime.take_last_words();
+        if (words !== null) write(1, this.#values.textOf(words));
+        const { UTF8ToString, _endo_ending } = this.#compiler;
+        return { ...JSON.parse(UTF8ToString(_endo_ending(...ending))), unavailable: [] };
+    }
+
+    async #startRuntime() {
+        // What only the prompt uses is missing here; nothing calls it.
+        const host = {};
+        for (const { name } of WebAssembly.Module.imports(this.#runtimeModule))
+            host[name] = this.#functions[name] ?? (() => this.#stop(`'${name}' is not available in the playground`));
+        const { exports } = await WebAssembly.instantiate(this.#runtimeModule, { host });
+        for (const { id, layout, kind, caseNumber, fields, names } of this.#forms)
+            exports.define_descriptor(id, layout, kind, caseNumber, fields, this.#values.makeText(encoder.encode(names)));
+        return exports;
+    }
+
+    /// @return What `endo` says if a program is stopped on the spot.
+    #describe(error) {
+        if (this.#reason !== '') return this.#reason;
+        // Engines have no other sign of it than the kind of the error.
+        if (error instanceof RangeError || error?.name === 'InternalError') return 'out of stack';
+        if (/too large|allocation|memory/i.test(error?.message)) return 'out of memory';
+        return `the program cannot run: ${error}`;
+    }
+
+    #stop(reason) {
+        this.#reason = reason;
+        this.#values.stop();
+    }
+
+    #bytesAt({ at, size }) {
+        return this.#compiler.HEAPU8.subarray(at, at + size);
+    }
+
+    /// The Result of the last call, see Bridge.cpp.
+    #result() {
+        const [number, at, size] = new BigInt64Array(this.#compiler.HEAPU8.buffer, this.#compiler._endo_result(), 3);
+        return { number, at: Number(at), size: Number(size) };
+    }
+
+    /// Checks how a call has ended.
+    /// @param name The host function that it is for.
+    /// @return Its result.
+    #finish(name, status) {
+        if (status === OutOfMemory) this.#stop('out of memory');
+        const result = this.#result();
+        if (status !== Done) this.#stop(`host function '${name}': ${decoder.decode(this.#bytesAt(result))}`);
+        return result;
+    }
+
+    /// Writes bigints where the compiler module can read them.
+    /// @param numbers For each, whether it is negative, and its digits.
+    /// @return The arguments for its functions.
+    #passNumbers(...numbers) {
+        const compiler = this.#compiler;
+        const digits = numbers.map(([, number]) => this.#values.digitsOf(number).slice());
+        let at = compiler._endo_space(digits.reduce((sum, { length }) => sum + length, 0));
+        return numbers.flatMap(([negative], index) => {
+            const start = at;
+            compiler.HEAPU8.set(digits[index], start);
+            at += digits[index].length;
+            return [negative, start, digits[index].length / 4];
+        });
+    }
+
+    #makeFunctions({ natives, operations }) {
+        const compiler = this.#compiler;
+        const values = this.#values;
+        const giveText = (result) => values.makeText(this.#bytesAt(result));
+        const giveNumber = ({ number, at, size }) =>
+            [values.makeDigits(this.#bytesAt({ at, size: 4 * size })), Number(number)];
+        const format = (name) => (value, text) => {
+            const result = this.#finish(name, compiler[`_endo_${name}`](value));
+            values.fillText(text, this.#bytesAt(result));
+            return result.size;
+        };
+
+        const functions = {
+            // Nobody asks the program to stop: the page ends the worker that it runs in.
+            poll: () => 0,
+            write: (stream, text) => this.#write(stream, values.textOf(text)),
+            report_failure: (module, mark) =>
+                this.#write(1, compiler.UTF8ToString(compiler._endo_cleanup_failure(module, mark))),
+            defined: () => {},
+            prompt_shows_tables: () => 0,
+            prompt_zone_offset: () => 0n,
+            mod_f32: compiler._endo_mod_f32,
+            mod_f64: compiler._endo_mod_f64,
+            pow_f32: compiler._endo_pow_f32,
+            pow_f64: compiler._endo_pow_f64,
+            format_f32: format('format_f32'),
+            format_f64: format('format_f64'),
+            bigint_to_text: (phase, negative, digits) => {
+                const status = compiler._endo_bigint_to_text(...this.#passNumbers([negative, digits]));
+                return [giveText(this.#finish('bigint_to_text', status)), 0];
+            },
+            bigint_to_f32: (negative, digits) => compiler._endo_bigint_to_f32(...this.#passNumbers([negative, digits])),
+            bigint_to_f64: (negative, digits) => compiler._endo_bigint_to_f64(...this.#passNumbers([negative, digits])),
+            bigint_from_f64: (value) => giveNumber(this.#finish('bigint_from_f64', compiler._endo_bigint_from_f64(value))),
+        };
+        operations.forEach((name, index) => {
+            functions[name] = (phase, leftNegative, left, rightNegative, right) => {
+                const numbers = this.#passNumbers([leftNegative, left], [rightNegative, right]);
+                return [...giveNumber(this.#finish(name, compiler._endo_bigint(index, ...numbers))), 0];
+            };
+        });
+        natives.forEach(({ name, parameters, result }, index) => {
+            functions[name] = (...given) => values.during(() => {
+                const cells = given.map((value, position) =>
+                    ['bool', 'integer'].includes(parameters[position]) ? BigInt(value) : values.hold(value));
+                const at = compiler._endo_space(8 * cells.length);
+                new BigInt64Array(compiler.HEAPU8.buffer, at, cells.length).set(cells);
+                const returned = this.#finish(name, compiler._endo_call(index, at));
+                switch (result) {
+                    case 'nothing': return undefined;
+                    case 'bool': return Number(returned.number);
+                    case 'integer': return returned.number;
+                    default: return giveText(returned);
+                }
+            });
+        });
+        return functions;
+    }
 }
