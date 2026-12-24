@@ -244,9 +244,9 @@ TEST_CASE("LinesOfPrompt.background")
     }
 
     // It does not wait, so what follows is there first.
-    CHECK(prompt("endo-test-program wait 300 & echo first; wait") == "first\ndone\n");
+    CHECK(prompt("endo-test-program wait 2000 & echo first; wait") == "first\ndone\n");
     CHECK(prompt("A=1 endo-test-program variable A & wait; echo \"[$A]\"") == "1[]\n");
-    CHECK(prompt("false; endo-test-program wait 300 & echo $?; wait") == "0\ndone\n");
+    CHECK(prompt("false; endo-test-program wait 2000 & echo $?; wait") == "0\ndone\n");
     std::ignore = prompt.around.jobs.takeNews();
 
     std::ignore = prompt("endo-test-program wait 2000 &");
