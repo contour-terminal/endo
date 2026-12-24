@@ -103,9 +103,10 @@ namespace
         if (property.form != PropertyForm::Function)
             return caseFor(property, catalogue, text);
         auto const* const added = syntax::findRow(AddedTexts, property.name, &AddedText::property);
-        return std::format(
-            "fun () -> {}",
-            quoted(std::format("{}{}", text, added == nullptr ? std::string_view {} : added->text)));
+        // Who writes it already knows that it is needed.
+        auto const isMissing = added != nullptr && !text.ends_with(added->text);
+        return std::format("fun () -> {}",
+                           quoted(std::format("{}{}", text, isMissing ? added->text : std::string_view {})));
     }
 
     /// @return What to write in place of a value; nothing if it is no literal that the property took.
@@ -140,6 +141,16 @@ std::string casesHint(ShellProperty const& property, Catalogue const& catalogue)
 {
     auto const cases = casesOf(property, catalogue);
     return cases.empty() ? std::string {} : std::format("the cases are {}", listed(cases));
+}
+
+std::string hintForCase(std::string_view name, Catalogue const& catalogue)
+{
+    auto types = std::vector<std::string_view> {};
+    for (auto const& property: ShellProperties)
+        if (std::ranges::contains(casesOf(property, catalogue), name)
+            && !std::ranges::contains(types, property.type))
+            types.push_back(property.type);
+    return types.size() == 1 ? std::format("write {}.{}", types.front(), name) : std::string {};
 }
 
 std::string hintForText(ShellProperty const& property, Catalogue const& catalogue, syntax::Expr const& value)

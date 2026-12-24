@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
@@ -15,6 +16,11 @@ namespace endo::frontend
 /// @param catalogue Has its type.
 /// @return The cases of its type, for a hint; empty if it is no union.
 [[nodiscard]] std::string casesHint(ShellProperty const& property, Catalogue const& catalogue);
+
+/// @param name An unknown name, such as `SingleLine`.
+/// @param catalogue Has the types of the properties.
+/// @return How to write it if it is a case of the type of a property, and of no other one; else empty.
+[[nodiscard]] std::string hintForCase(std::string_view name, Catalogue const& catalogue);
 
 /// @param property A property whose type is not `str`.
 /// @param catalogue Has the cases of its type.

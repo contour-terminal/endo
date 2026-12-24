@@ -402,6 +402,11 @@ bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
             range, name, std::format("unknown name '{}'", name), std::format("write {}", renamed->name));
         return true;
     }
+    if (auto const hint = hintForCase(name, _catalogue); !hint.empty())
+    {
+        _errors.add(range, name, std::format("unknown name '{}'", name), hint);
+        return true;
+    }
     if (std::ranges::contains(ClauseWords, name))
     {
         _errors.add(range,
