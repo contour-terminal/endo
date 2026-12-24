@@ -146,3 +146,42 @@ TEST_CASE("ShellCommandWords: an earlier line", "[strict-line]")
     CHECK(shell.words.earlierLine("git status") == std::nullopt);
     CHECK(shell.words.earlierLine("make") == std::nullopt);
 }
+
+TEST_CASE("ShellCommandWords: variables of the environment", "[strict-line]")
+{
+    auto shell = TestShell {};
+    for (auto const& [name, value]: std::vector<std::pair<std::string, std::string>> {
+             { "MY_EDITOR", "nvim" },
+             { "MY_LONG", std::string(39, 'x') + "\u00e4" },
+             { "MY_Api_Key", "abc" },
+             { "MY_TOKEN", "abc" },
+             { "MY_DATABASE", "sql://me:abc@host" },
+             { "MY(x86)", "a" },
+             { "LINES", "24" },
+         })
+        REQUIRE(shell.environment.set(name, value).has_value());
+
+    auto spot = ide::CompletionSpot { .place = CompletionPlace::Variable, .written = "MY", .prefix = "MY" };
+    auto found = shell.words.complete(spot, "echo $MY", 8, Purpose::List);
+    std::ranges::sort(found, {}, &CompletionItem::text);
+    auto shown = std::vector<std::pair<std::string, std::string>> {};
+    for (auto const& item: found)
+        shown.emplace_back(item.text, item.description);
+    CHECK(
+        shown
+        == std::vector<std::pair<std::string, std::string>> { { "MY_Api_Key", "" },
+                                                              { "MY_DATABASE", "" },
+                                                              { "MY_EDITOR", "nvim" },
+                                                              { "MY_LONG", std::string(39, 'x') + "\u2026" },
+                                                              { "MY_TOKEN", "" } });
+
+    // `$LINES` is a mistake, but the variable can be removed. There, no file fits.
+    spot.prefix = spot.written = "LINE";
+    CHECK(shell.offered(spot, "echo $LINE").empty());
+    CHECK(shell.offered(argument("unset", {}, "LINE"), "unset LINE") == std::vector<std::string> { "LINES" });
+    CHECK(shell.offered(argument("unset", {}, "/work/read"), "unset /work/read").empty());
+
+    // One that is set later is there, too.
+    REQUIRE(shell.environment.set("LINEAGE", "x").has_value());
+    CHECK(shell.offered(spot, "echo $LINE") == std::vector<std::string> { "LINEAGE" });
+}
