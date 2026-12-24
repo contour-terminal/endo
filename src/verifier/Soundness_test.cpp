@@ -50,6 +50,8 @@ class ProgramWriter
     {
         _numbers = { "a", "b", "i64 s" };
         _variables.clear();
+        _lists = { "xs" };
+        _listVariables.clear();
         auto text = std::string { "let g (n: i64): i64\n" };
         auto const condition = pick({ "n > 0", "n >= -1 && n < 100", "n != 7" });
         auto const promise = pick({ "result >= n", "result != n", "result > 0", "result == n + 1" });
@@ -72,6 +74,37 @@ class ProgramWriter
         text += std::format("let useS (s: S): i64 =\n    match s with\n    | A n -> {}\n    | B n -> {}\n\n",
                             pick({ "100 / n", "n" }),
                             pick({ "100 / n", "n", "0" }));
+        text += std::format("let useAll (ys: list<({})>): i64 =\n    {}\n\n",
+                            elementType(),
+                            pick({ "if ys != [] then 100 / ys[0] else 0",
+                                   "if length ys > 1 then 100 / ys[1] else 0",
+                                   "100 / ys[0]",
+                                   "match ys with\n    | y :: _ -> 100 / y\n    | [] -> 0",
+                                   "match ys with\n    | _ :: y :: _ -> 100 / y\n    | _ -> 0",
+                                   "match ys with\n    | [x; y] -> 100 / y - x\n    | _ -> 0",
+                                   "let mut n = 0\n    for y in ys do n <- 100 / y\n    n" }));
+        text += std::format("let useRows (rows: list<list<({})>>): i64 =\n    {}\n\n",
+                            elementType(),
+                            pick({ "let mut n = 0\n    for row in rows do n <- useAll row\n    n",
+                                   "if rows != [] then useAll rows[0] else 0",
+                                   "match rows with\n    | _ :: (y :: _) :: _ -> 100 / y\n    | _ -> 0" }));
+        text += std::format("let useLess (n: i64) (ys: list<(i64 where self {} n)>): i64 =\n    {}\n\n",
+                            pick({ ">", ">=", "!=" }),
+                            pick({ "if ys != [] && n >= 0 then 100 / ys[0] else 0",
+                                   "if ys != [] then 100 / (ys[0] - n) else 0",
+                                   "if n == 0 then useAll ys else 0" }));
+        text += std::format(
+            "let makeAll (n: i64) (ys: list<i64>): list<({})> =\n    {}\n\n",
+            elementType(),
+            pick({ "[n]",
+                   "[1; n]",
+                   "if n > 0 then [n; 2] else []",
+                   "if forall (_ > 0) ys then ys else [3]",
+                   "match ys with\n    | _ :: rest when forall (_ != 0) rest -> rest\n    | _ -> [n]" }));
+        text += std::format("type L = {{ zs: list<({})>; n: i64 }}\n\n", elementType());
+        text += std::format("let useL (l: L): i64 = {}\n\n",
+                            pick({ "useAll l.zs", "if l.zs != [] then 100 / l.zs[0] else l.n" }));
+        text += listFunction();
         text += "let f (a: i64) (b: i64) (s: u8) (xs: list<i64>): i64 =\n";
         text += statements(1, 2 + below(3), 2);
         text += std::format("    {}\n", number(2));
@@ -95,6 +128,12 @@ class ProgramWriter
         constexpr auto Lists = std::to_array<std::string_view>(
             { "[]", "[0]", "[1; 2; 3]", "[-1; 0]", "[9223372036854775807; 5; 5; 5]" });
         constexpr auto Bytes = std::to_array<std::string_view>({ "0", "1", "5", "255" });
+        // What fails in one of them hides what would fail in the other one.
+        if (below(2) == 0)
+            return std::format("ignore (h {} {} {})\n",
+                               pick({ "0", "1", "2", "(-1)", "5" }),
+                               pick({ "0", "1", "2", "(-1)", "5" }),
+                               pick({ "[]", "[2]", "[1; 2; 3]", "[5; 1]", "[-1; 4]", "[3; 0]" }));
         return std::format("ignore (f {} {} {} {})\n",
                            Values[below(Values.size())],
                            Values[below(Values.size())],
@@ -121,7 +160,7 @@ class ProgramWriter
         auto const part = [&] {
             return std::format("({})", number(depth - 1));
         };
-        switch (below(15))
+        switch (below(20))
         {
             case 0:
             case 1: return std::format("{} + {}", part(), part());
@@ -130,15 +169,94 @@ class ProgramWriter
             case 4: return std::format("{} * {}", part(), part());
             case 5: return std::format("{} / {}", part(), part());
             case 6: return std::format("{} % {}", part(), part());
-            case 7: return std::format("xs[{}]", number(depth - 1));
+            case 7: return std::format("({})[{}]", list(depth - 1), number(depth - 1));
             case 8: return std::format("{} {} {}", pick({ "min", "max" }), part(), part());
             case 9: return std::format("g {}", part());
             case 10: return std::format("useP (P {})", part());
             case 11: return std::format("useR {{ d = {}; e = {} }}", part(), part());
             case 12: return std::format("useR {{ {{ d = 5; e = 4 }} with e = {} }}", part());
             case 13: return std::format("useS ({} {})", pick({ "A", "B" }), part());
+            case 14:
+            case 15: return std::format("useAll ({})", list(depth - 1));
+            case 16: return std::format("useRows [{}; {}]", list(depth - 1), list(depth - 1));
+            case 17: return std::format("useLess {} ({})", part(), list(depth - 1));
+            case 18: return std::format("useL {{ zs = {}; n = 1 }}", list(depth - 1));
             default: return std::format("if {} then {} else {}", truth(depth - 1), part(), part());
         }
+    }
+
+    /// @return The type of an element that has a condition.
+    [[nodiscard]] std::string elementType()
+    {
+        return "i64 where " + pick({ "self > 0", "self != 0", "self >= 0", "self > 1", "100 / self < 60" });
+    }
+
+    [[nodiscard]] std::string list(int depth)
+    {
+        if (depth <= 0 || below(3) == 0)
+            return pick(_lists);
+        auto const part = [&] {
+            return std::format("({})", number(depth - 1));
+        };
+        auto const rest = [&] {
+            return std::format("({})", list(depth - 1));
+        };
+        switch (below(6))
+        {
+            case 0: return std::format("[{}]", number(depth - 1));
+            case 1: return std::format("[{}; {}]", number(depth - 1), number(depth - 1));
+            case 2: return std::format("{} :: {}", part(), rest());
+            case 3: return std::format("{} @ {}", rest(), rest());
+            case 4: return std::format("makeAll {} {}", part(), rest());
+            default: return std::format("if {} then {} else {}", truth(depth - 1), rest(), rest());
+        }
+    }
+
+    /// @return A function `h` that makes lists of others that fulfil a condition. Each of them is checked at
+    /// a
+    ///         place of its own, so one of which nothing is known leaves no other one open.
+    [[nodiscard]] std::string listFunction()
+    {
+        auto const type = below(4) == 0 ? elementType() : std::string { "i64 where self > 0" };
+        auto text = std::format("let h (n: i64) (m: i64) (ys: list<({})>): i64 =\n", type);
+        auto lists = std::vector<std::string> { "ys" };
+        for (auto const number: std::views::iota(0, 6))
+        {
+            auto const one = pick(lists);
+            auto const other = pick(lists);
+            auto const made =
+                pick({ std::format("n :: {}", one),
+                       std::format("5 :: {}", one),
+                       std::format("{} @ {}", one, other),
+                       std::format("{} @ [m]", one),
+                       std::format("[2; n] @ {}", one),
+                       std::format("if n > 0 then n :: {} else {}", one, other),
+                       std::format("if n > m then [n; 3] else {}", one),
+                       std::format("if {0} != [] then [{0}[0]] else []", one),
+                       std::format("if forall (_ > m) {0} && m >= 0 then {0} else []", one),
+                       std::format("if {0} != [] then m / {0}[0] :: {1} else [1]", one, other) });
+            auto const name = std::format("z{}", number);
+            text += std::format("    let {}: list<({})> = {}\n", name, type, made);
+            lists.push_back(name);
+            if (below(3) == 0)
+                text += std::format(
+                    "    for e in {} do assert e {}\n", name, pick({ "> 0", "!= 0", "> 1", "< 5" }));
+            if (below(3) == 0)
+                text += std::format("    assert forall (fun z -> z {}) {}\n",
+                                    pick({ "> 0", "> m", "!= n", ">= 0" }),
+                                    pick(lists));
+        }
+        return text + "    100\n\n";
+    }
+
+    /// @return Whether all elements of a list fulfil a condition. A function cannot name a variable.
+    [[nodiscard]] std::string truthOfAll(int depth)
+    {
+        return std::format("({}(forall (fun z -> z {} {}) ({})))",
+                           pick({ "", "not " }),
+                           pick({ ">", ">=", "!=", "<" }),
+                           pick({ "0", "1", "a", "b" }),
+                           list(depth));
     }
 
     [[nodiscard]] std::string truth(int depth)
@@ -148,12 +266,14 @@ class ProgramWriter
                                number(std::max(depth - 1, 0)),
                                pick({ "<", "<=", ">", ">=", "==", "!=" }),
                                number(std::max(depth - 1, 0)));
-        switch (below(4))
+        switch (below(6))
         {
+            case 4:
+            case 5: return truthOfAll(depth - 1);
             case 0: return std::format("({} && {})", truth(depth - 1), truth(depth - 1));
             case 1: return std::format("({} || {})", truth(depth - 1), truth(depth - 1));
             case 2: return std::format("not ({})", truth(depth - 1));
-            default: return "xs != []";
+            default: return std::format("({}) != []", list(depth - 1));
         }
     }
 
@@ -166,12 +286,16 @@ class ProgramWriter
     {
         auto const numbers = _numbers.size();
         auto const variables = _variables.size();
+        auto const lists = _lists.size();
+        auto const listVariables = _listVariables.size();
         auto text = std::string {};
         for ([[maybe_unused]] auto const number: std::views::iota(std::size_t { 0 }, count))
             text += statement(level, depth);
         // Outside of the block, nobody sees its names.
         _numbers.resize(numbers);
         _variables.resize(variables);
+        _lists.resize(lists);
+        _listVariables.resize(listVariables);
         if (level > 1 || text.empty())
             text += indent(level) + "()\n";
         return text;
@@ -180,6 +304,8 @@ class ProgramWriter
     [[nodiscard]] std::string statement(int level, int depth)
     {
         auto const start = indent(level);
+        if (below(5) == 0)
+            return listStatement(start);
         auto const choice = below(depth > 0 ? 10 : 6);
         if (choice < 2 || (_variables.empty() && choice == 2))
         {
@@ -206,6 +332,22 @@ class ProgramWriter
         }
     }
 
+    /// @return The definition of a list, or an assignment to one.
+    [[nodiscard]] std::string listStatement(std::string const& start)
+    {
+        if (!_listVariables.empty() && below(2) == 0)
+            return std::format("{}{} <- {}\n", start, pick(_listVariables), list(2));
+        auto const name = std::format("l{}", _count++);
+        auto const type = below(3) == 0 ? std::string { "i64" } : std::format("({})", elementType());
+        auto const isMutable = below(2) == 0;
+        auto text =
+            std::format("{}let {}{}: list<{}> = {}\n", start, isMutable ? "mut " : "", name, type, list(2));
+        _lists.push_back(name);
+        if (isMutable)
+            _listVariables.push_back(name);
+        return text;
+    }
+
     [[nodiscard]] std::string whileLoop(int level, int depth)
     {
         auto const start = indent(level);
@@ -227,7 +369,8 @@ class ProgramWriter
     {
         auto const start = indent(level);
         auto const name = std::format("e{}", _count++);
-        auto const source = pick({ "xs", "0 .. 3", "0 .. length xs - 1", "3 .. -1 .. 0", "1 .. length xs" });
+        auto const source =
+            pick({ list(1), list(1), "0 .. 3", "0 .. length xs - 1", "3 .. -1 .. 0", "1 .. length xs" });
         auto text = std::format("{}for {} in {} do\n", start, name, source);
         auto const known = _numbers.size();
         auto const isAboutElement = below(2) == 0;
@@ -245,9 +388,11 @@ class ProgramWriter
     }
 
     std::mt19937 _random;
-    std::vector<std::string> _numbers;   ///< What can be read.
-    std::vector<std::string> _variables; ///< What can be assigned to.
-    int _count = 0;                      ///< For names that are different.
+    std::vector<std::string> _numbers;       ///< What can be read.
+    std::vector<std::string> _variables;     ///< What can be assigned to.
+    std::vector<std::string> _lists;         ///< The lists that can be read.
+    std::vector<std::string> _listVariables; ///< Those that can be assigned to.
+    int _count = 0;                          ///< For names that are different.
 };
 
 /// Nobody looks at what the programs print.

@@ -377,6 +377,252 @@ TEST_CASE("verifier.contracts")
     CHECK(verdictsOn(source) == verdicts);
 }
 
+TEST_CASE("verifier.conditions_on_elements")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // An element that is read fulfils what holds for all of them, if there is one at that place.
+        { "let f (xs: list<(i64 where self > 0)>) = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero, index" },
+        { "let f (xs: list<(i64 where self >= 0)>) = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let f (xs: list<(i64 where self > 0)>) (ys: list<i64>) = if ys != [] then 100 / ys[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let f (xs: list<(i64 where self > 0)>) = 100 / xs[0]\n", "overflow, divisionByZero, index!" },
+        { "let f (xs: list<(i64 where self > 0)>) (i: i64) = i >= length xs || 100 / xs[i] > 1\n",
+          "overflow, divisionByZero, index!" },
+        // In a condition, nothing has looked at the index.
+        { "let f (xs: list<(i64 where self > 0)>) (i: i64): i64\n    requires xs[i] > 0\n  = i\n"
+          "let g (xs: list<(i64 where self > 0)>) (i: i64) = if i >= 0 && i < length xs then f xs i else 0\n",
+          "requires, index!, requires" },
+        { "let f (xs: list<(i64 where self > 0)>) (i: i64): i64\n    requires xs[i] > 0\n  = i\n"
+          "let g (xs: list<(i64 where self > 0)>) (i: i64) = if i >= 0 && i <= length xs then f xs i else "
+          "0\n",
+          "requires, index!, requires!" },
+        // A caller makes sure of each element.
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (n: i64) = f [1; 2]\n", "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (n: i64) = f [1; 0]\n", "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (n: i64) = f []\n", "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<i64>) = if xs == [] then f xs else "
+          "[]\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<i64>) = if xs != [] then f xs else "
+          "[]\n",
+          "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (n: i64) = if n > 0 then f [1; n] else []\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (n: i64) = if n > -1 then f [1; n] else []\n",
+          "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (c: bool) = f (if c then [1] else [2; 3])\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (c: bool) = f (if c then [1] else [2; 0])\n",
+          "requires!" },
+        // Another condition says something else.
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f xs\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 1)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f xs\n",
+          "requires!" },
+        // Longer lists
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f (5 :: "
+          "xs)\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f (0 :: "
+          "xs)\n",
+          "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<i64>) = f (5 :: xs)\n", "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f (xs @ "
+          "[1])\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (xs: list<(i64 where self > 0)>) = f (xs @ "
+          "[0])\n",
+          "requires!" },
+        // Loops and patterns
+        { "let f (xs: list<(i64 where self > 0)>) =\n    for x in xs do ignore (100 / x)\n",
+          "overflow, divisionByZero" },
+        { "let f (xs: list<(i64 where self >= 0)>) =\n    for x in xs do ignore (100 / x)\n",
+          "overflow, divisionByZero!" },
+        { "let f (xs: list<(i64 where self > 0)>) (ys: list<i64>) =\n    for x in ys do ignore (100 / x)\n",
+          "overflow, divisionByZero!" },
+        { "let f (xs: list<(i64 where self > 0)>) =\n    for x in xs do\n        invariant x > 0\n        "
+          "()\n",
+          "invariant, invariant, invariant" },
+        { "let f (xs: list<(i64 where self > 0)>) =\n    for x in xs do\n        invariant x > 1\n        "
+          "()\n",
+          "invariant!, invariant, invariant!" },
+        { "let rec f (xs: list<(i64 where self > 0)>): i64 =\n    match xs with\n    | [] -> 0\n"
+          "    | x :: rest -> 100 / x % 7 + f rest % 7\n",
+          "requires, overflow, divisionByZero, overflow, divisionByZero, divisionByZero" },
+        { "let rec f (xs: list<(i64 where self >= 0)>): i64 =\n    match xs with\n    | [] -> 0\n"
+          "    | x :: rest -> 100 / x % 7 + f rest % 7\n",
+          "requires, overflow, divisionByZero, overflow, divisionByZero!, divisionByZero" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (ys: list<i64>) =\n    match ys with\n"
+          "    | [] -> []\n    | _ :: rest -> f rest\n",
+          "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\nlet g (ys: list<(i64 where self > 0)>) =\n"
+          "    match ys with\n    | _ :: _ :: rest -> f rest\n    | _ -> []\n",
+          "requires" },
+        // From the parts of a list to the whole one
+        { "let all (xs: list<i64>): list<i64>\n    ensures forall (_ > 0) result\n  =\n    match xs with\n"
+          "    | x :: rest when x > 0 && forall (_ > 0) rest -> xs\n    | _ -> []\n",
+          "ensures" },
+        { "let all (xs: list<i64>): list<i64>\n    ensures forall (_ > 0) result\n  =\n    match xs with\n"
+          "    | x :: rest when forall (_ > 0) rest -> xs\n    | _ -> []\n",
+          "ensures!" },
+        // A program can write it itself, and look first.
+        { "let f (xs: list<i64>): i64\n    requires forall (fun x -> x > 0) xs\n"
+          "  = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero, index" },
+        { "let f (xs: list<i64>) = if (xs |> forall (_ > 0)) && xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero, index" },
+        { "let f (xs: list<i64>) = if not (forall (_ > 0) xs) && xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs\n"
+          "let g (xs: list<i64>) = if forall (fun other -> other > 0) xs then f xs else []\n",
+          "requires" },
+        // Another function with this name says nothing.
+        { "let forall (isWanted: i64 -> bool) (xs: list<i64>): bool = true\n"
+          "let f (xs: list<i64>): i64\n    requires forall (fun x -> x > 0) xs\n"
+          "  = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let forall (isWanted: i64 -> bool) (xs: list<i64>): bool = true\n"
+          "let f (xs: list<(i64 where self > 0)>) = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero, index" },
+        // What a condition takes from around it
+        { "let f (n: i64) (xs: list<(i64 where self > n)>) =\n    if xs != [] && n > 0 then 100 / xs[0] else "
+          "0\n",
+          "overflow, divisionByZero, index" },
+        { "let f (n: i64) (m: i64) (xs: list<(i64 where self > n)>) =\n"
+          "    if xs != [] && m > 0 then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let f (n: i64) (xs: list<(i64 where self > n)>) = xs\nlet g (n: i64) (xs: list<(i64 where self > "
+          "n)>) = "
+          "f n xs\n",
+          "requires" },
+        { "let f (n: i64) (xs: list<(i64 where self > n)>) = xs\nlet g (n: i64) (xs: list<(i64 where self > "
+          "n)>) = "
+          "f (n / 2) xs\n",
+          "requires!, overflow, divisionByZero" },
+        // It has changed since.
+        { "let f (n: i64) =\n    let mut low = 1\n    let known = low\n    let xs: list<(i64 where self >= "
+          "known)> = [1; 2]\n"
+          "    low <- 5\n    assert forall (fun x -> x >= known) xs\n    let now = low\n"
+          "    assert forall (fun x -> x >= now) xs\n    xs\n",
+          "ensures, assert, assert!" },
+        { "let mut low = 1\nlet f (xs: list<i64>): i64\n    requires forall (fun x -> x > low) xs\n  = 1\n"
+          "let g (xs: list<i64>) = if forall (fun x -> x > low) xs then f xs else 0\n",
+          "requires!" },
+        { "let next (n: i64): i64 = if n > 5 then n else 0\nlet f (xs: list<(i64 where self > next self)>) = "
+          "xs\n"
+          "let g (xs: list<(i64 where self > next self)>) = f xs\n",
+          "requires" },
+        // Nobody knows what this gives, and it can be another number for each element.
+        { "let rec some (n: i64): i64 = if n > 5 then some (n - 1) else 0\n"
+          "let f (xs: list<(i64 where self > some self)>) = xs\n"
+          "let g (xs: list<(i64 where self > some self)>) = f xs\n",
+          "overflow, requires!" },
+        // Variables
+        { "let f (n: i64) =\n    let mut xs: list<(i64 where self > 0)> = [1]\n    xs <- [2; 3]\n    xs <- "
+          "[n]\n    xs\n",
+          "ensures, where, where!" },
+        { "let f (ys: list<(i64 where self > 0)>) (zs: list<i64>) =\n    let mut xs = ys\n    xs <- zs\n"
+          "    if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero!, index" },
+        { "let f (n: i64) =\n    let mut xs: list<(i64 where self > 0)> = []\n    for i in 1 .. n do xs <- i "
+          ":: xs\n"
+          "    for x in xs do ignore (100 / x)\n",
+          "ensures, where, overflow, divisionByZero" },
+        { "let f (n: i64) =\n    let mut xs: list<(i64 where self > 0)> = []\n    for i in 0 .. n do xs <- i "
+          ":: xs\n"
+          "    for x in xs do ignore (100 / x)\n",
+          "ensures, where!, overflow, divisionByZero" },
+        { "let f (n: i64) =\n    let mut xs: list<i64> = [1]\n    for i in 0 .. n do xs <- i :: xs\n"
+          "    for x in xs do ignore (100 / x)\n",
+          "overflow, divisionByZero!" },
+        { "let mut xs: list<(i64 where self > 0)> = [1]\nlet f () = if xs != [] then 100 / xs[0] else 0\n",
+          "overflow, divisionByZero, index!, ensures" },
+        // Results
+        { "let f (n: i64): list<(i64 where self > 0)> = [n]\n", "ensures!" },
+        { "let f (n: i64): list<(i64 where self > 0)> = [1]\nlet g () =\n    for x in f 1 do ignore (100 / "
+          "x)\n",
+          "ensures, overflow, divisionByZero" },
+        { "let f (n: i64): list<(i64 where self < 9)> = [1]\nlet g () =\n    for x in f 1 do ignore (100 / "
+          "x)\n",
+          "ensures, overflow, divisionByZero!" },
+        // Lists in lists
+        { "let f (rows: list<list<(i64 where self > 0)>>) =\n    for row in rows do\n        for x in row do "
+          "ignore (100 / x)\n",
+          "overflow, divisionByZero" },
+        { "let f (rows: list<list<(i64 where self >= 0)>>) =\n    for row in rows do\n        for x in row "
+          "do ignore (100 / x)\n",
+          "overflow, divisionByZero!" },
+        { "let f (row: list<(i64 where self > 0)>) = row\nlet g (rows: list<list<(i64 where self > 0)>>) =\n"
+          "    for row in rows do ignore (f row)\n",
+          "requires" },
+        { "let f (row: list<(i64 where self > 1)>) = row\nlet g (rows: list<list<(i64 where self > 0)>>) =\n"
+          "    for row in rows do ignore (f row)\n",
+          "requires!" },
+        { "let f (rows: list<list<(i64 where self > 0)>>) = rows\nlet g () = f [[1]; []; [2; 3]]\n",
+          "requires" },
+        { "let f (rows: list<list<(i64 where self > 0)>>) = rows\nlet g () = f [[1]; []; [2; 0]]\n",
+          "requires!" },
+        { "let f (rows: list<(list<i64> where self != [])>) =\n    for row in rows do ignore row[0]\n",
+          "index" },
+        { "let f (rows: list<(list<i64> where self == [])>) =\n    for row in rows do ignore row[0]\n",
+          "index!" },
+        // The names of both conditions are different values.
+        { "let f (xs: list<i64>): bool\n    requires forall (fun x -> forall (fun y -> x <= y) xs) xs\n  = "
+          "true\n"
+          "let g () = f [1; 1]\n",
+          "requires" },
+        { "let f (xs: list<i64>): bool\n    requires forall (fun x -> forall (fun y -> x <= y) xs) xs\n  = "
+          "true\n"
+          "let g () = f [1; 2]\n",
+          "requires!" },
+        // A list that is made in a condition is another one for each element, so nothing is known about it.
+        { "let f (xs: list<i64>) (n: i64): bool\n    requires forall (fun x -> forall (fun y -> y <= n) [x; "
+          "1]) xs\n"
+          "  = xs == [] || xs[0] <= n\nlet g () = f [1; 2] 2 && f [1; 2] 1\n",
+          "requires!, requires!, index" },
+        // What is computed for each element belongs to that one.
+        { "let rec some (n: i64): i64 = if n > 5 then some (n - 1) else 0\n"
+          "let f (rows: list<list<i64>>): i64\n"
+          "    requires forall (fun row -> (let k = some (length row) in forall (fun x -> x > k) row)) "
+          "rows\n  = 1\n"
+          "let g (rows: list<list<i64>>) =\n"
+          "    if forall (fun row -> (let k = some (length row) in forall (fun x -> x > k) row)) rows then f "
+          "rows "
+          "else 0\n",
+          "overflow, requires!" },
+        // Lists whose elements name those of each other do not go on for ever.
+        { "let f (xs: list<i64>) (ys: list<i64>): i64\n    requires forall (fun x -> ys[x] >= 0) xs\n"
+          "    requires forall (fun y -> xs[y] >= 0) ys\n  = if length xs > 0 && length ys > xs[0] then "
+          "ys[xs[0]] else 0\n",
+          "index!, index!, index, index!, index" },
+        // Records and unions
+        { "type R = { d: i64 }\nlet f (rs: list<(R where self.d > 0)>) =\n    for r in rs do ignore (100 / "
+          "r.d)\n",
+          "overflow, divisionByZero" },
+        { "type R = { d: i64; e: i64 }\nlet f (rs: list<(R where self.d > 0)>) =\n    for r in rs do ignore "
+          "(100 / r.e)\n",
+          "overflow, divisionByZero!" },
+        { "type R = { xs: list<(i64 where self > 0)> }\nlet f (r: R) =\n    for x in r.xs do ignore (100 / "
+          "x)\n",
+          "overflow, divisionByZero" },
+        { "type R = { xs: list<(i64 where self > 0)>; ys: list<i64> }\nlet f (r: R) =\n    for x in r.ys do "
+          "ignore (100 / x)\n",
+          "overflow, divisionByZero!" },
+        { "type R = { xs: list<(i64 where self > 0)> }\nlet f () = { xs = [1; 2] }\n", "where" },
+        { "type R = { xs: list<(i64 where self > 0)> }\nlet f () = { xs = [1; 0] }\n", "where!" },
+        { "type Few = list<(i64 where self > 0)> where self != []\nlet f () = Few [1]\nlet g () = Few [0]\n",
+          "where, where!" },
+        // A number that does not fit is in no list, so it proves nothing elsewhere.
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n"
+          "    if c then\n        if forall (_ < 9) [255 + n + 1] then k <- 1\n    assert n > 0\n    k\n",
+          "overflow!, overflow!, assert!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
 TEST_CASE("verifier.types_with_a_condition")
 {
     auto const [source, verdicts] = GENERATE(values<Row>({

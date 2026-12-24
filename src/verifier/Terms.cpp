@@ -218,6 +218,32 @@ TermId Terms::apply(std::string function, Sort sort, std::vector<TermId> argumen
                   .parts = std::move(arguments) });
 }
 
+TermId Terms::withParts(TermId term, std::vector<TermId> parts)
+{
+    auto const& [operation, sort, text, before] = (*this)[term];
+    if (parts == before)
+        return term;
+    switch (operation)
+    {
+        case Operation::Symbol:
+        case Operation::Number:
+        case Operation::True: return term;
+        case Operation::Add: return add(parts.at(0), parts.at(1));
+        case Operation::Subtract: return subtract(parts.at(0), parts.at(1));
+        case Operation::Multiply: return multiply(parts.at(0), parts.at(1));
+        case Operation::Less: return less(parts.at(0), parts.at(1));
+        case Operation::AtMost: return atMost(parts.at(0), parts.at(1));
+        case Operation::Equal: return equal(parts.at(0), parts.at(1));
+        case Operation::Not: return negation(parts.at(0));
+        case Operation::And: return both(parts.at(0), parts.at(1));
+        case Operation::Or: return either(parts.at(0), parts.at(1));
+        case Operation::Choose: return choose(parts.at(0), parts.at(1), parts.at(2));
+        case Operation::Divide:
+        case Operation::Apply: break;
+    }
+    return make({ .operation = operation, .sort = sort, .text = text, .parts = std::move(parts) });
+}
+
 void Terms::always(TermId term, TermId fact)
 {
     if (isTrue(fact))
