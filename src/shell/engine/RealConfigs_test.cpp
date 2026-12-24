@@ -206,20 +206,17 @@ TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
     };
     CHECK_FALSE(runDirconfig("status").contains("on the disk"));
 
-    for (auto const* const change: { "let hidden = 1\n", "" })
-    {
-        CAPTURE(change);
-        if (std::string_view { change }.empty())
-            REQUIRE(std::filesystem::remove(fixture.home / "a" / "Tools.endo"));
-        else
-            fixture.write("a/Tools.endo", change);
-        fixture.asked.clear();
-        auto const answer = runDirconfig("allow");
-        CHECK(answer.starts_with("endo: the module 'Tools' ('"));
-        CHECK(answer.ends_with(
-            "Tools.endo') has changed since this shell read it; start a new shell, then allow "
-            "it there"));
-        CHECK(fixture.asked.empty());
-        CHECK(runDirconfig("status").contains("Tools.endo') has changed on the disk"));
-    }
+    fixture.write("a/Tools.endo", "let hidden = 1\n");
+    fixture.asked.clear();
+    auto const answer = runDirconfig("allow");
+    CHECK(answer.starts_with("endo: the module 'Tools' ('"));
+    CHECK(answer.ends_with(
+        "Tools.endo') has changed since this shell read it; start a new shell, then allow it "
+        "there"));
+    CHECK(runDirconfig("status").contains("Tools.endo') has changed on the disk"));
+
+    // One that is gone is an error of the config.
+    REQUIRE(std::filesystem::remove(fixture.home / "a" / "Tools.endo"));
+    CHECK(runDirconfig("allow").contains("cannot be trusted"));
+    CHECK(fixture.asked.empty());
 }

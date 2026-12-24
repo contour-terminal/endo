@@ -953,7 +953,7 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                        "    let export INNER = \"b\"\n"
                        "    module Deep =\n"
                        "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet tool = Near.a\n" },
+                     { "p/Tools.endo", "import Near\nlet path = Near.a\n" },
                      { "p/Near.endo", "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
