@@ -26,6 +26,11 @@
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
+namespace isoline::debug
+{
+class Debugger;
+} // namespace isoline::debug
+
 namespace endo::runtime
 {
 
@@ -174,6 +179,9 @@ struct SessionOptions
     ShellProperties* properties = nullptr;
     /// Shows the values of the prompt; must outlive the session. Without it, they are printed as text.
     ValueDisplay* display = nullptr;
+    /// Stops the programs; must outlive the session. With it they run with an interpreter, whatever `engine`
+    /// says, and much slower.
+    isoline::debug::Debugger* debugger = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can

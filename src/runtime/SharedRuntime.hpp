@@ -17,7 +17,9 @@ struct SharedRuntime
 {
     /// Loads the module.
     /// @param kind The kind of engine.
-    explicit SharedRuntime(isoline::api::ExecutionEngine kind);
+    /// @param debugCode Whether a debugger can stop what it runs, see configFor().
+    explicit SharedRuntime(isoline::api::ExecutionEngine kind,
+                           isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
 
     CodeOrigin code = CodeOrigin::MadeNow; ///< Where the machine code comes from.
     isoline::api::Engine
@@ -28,7 +30,10 @@ struct SharedRuntime
 
 /// Finds the runtime module, which the first caller loads. Any thread may call this.
 /// @param kind The kind of engine.
+/// @param debugCode Whether a debugger can stop what it runs, see configFor(). Such a module is another one,
+///                  which is only loaded when somebody asks for it.
 /// @return The module, valid until the process ends.
-[[nodiscard]] SharedRuntime const& sharedRuntime(isoline::api::ExecutionEngine kind);
+[[nodiscard]] SharedRuntime const& sharedRuntime(
+    isoline::api::ExecutionEngine kind, isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
 
 } // namespace endo::runtime
