@@ -15,6 +15,9 @@ namespace endo::frontend
 {
 
 /// Tells by the types which expressions have to do with values that somebody has to finish.
+///
+/// A type can be too large to look through. Then all that asks what a value holds says yes, except for the
+/// questions about what is known.
 class OwnedValues
 {
   public:
@@ -36,17 +39,20 @@ class OwnedValues
     ///         that a pattern can take out. That does not hold for a function, but for a type variable.
     [[nodiscard]] bool canHold(syntax::NodeId node);
 
+    /// @return The same, but only if the type is not too large to look through. An error needs this answer.
+    [[nodiscard]] bool isKnownToHold(syntax::NodeId node);
+
     /// @return Whether one that must be finished can come out of the value of an expression or pattern in any
     ///         way, also by calling a function in it. That holds for all of which canHold() does.
     [[nodiscard]] bool canGive(syntax::NodeId node);
 
     /// @param type A type of the file.
     /// @return Whether a value of it can have one in it that must be finished; see canHold().
-    [[nodiscard]] bool holds(typedtree::TypeId type) { return _heldOrOpen.holds(type); }
+    [[nodiscard]] bool holds(typedtree::TypeId type) { return _heldOrOpen.canHold(type); }
 
     /// @param type A type of the file.
     /// @return Whether such a value can come out of a value of it; see canGive().
-    [[nodiscard]] bool gives(typedtree::TypeId type) { return _givenOrOpen.holds(type); }
+    [[nodiscard]] bool gives(typedtree::TypeId type) { return _givenOrOpen.canHold(type); }
 
     /// @return Whether the value of an expression can have code in it that runs later. A type variable does
     ///         not count.
@@ -57,6 +63,8 @@ class OwnedValues
     /// does
     ///         not count.
     [[nodiscard]] bool holdsKind(syntax::NodeId node);
+    /// @return The same, but only if the type is not too large to look through.
+    [[nodiscard]] bool isKnownToHoldKind(syntax::NodeId node);
     /// @return Whether a field is the only one of a record that can hold such a value.
     [[nodiscard]] bool isOnlyField(syntax::NodeId record, std::string_view field);
     /// @return The kind of the value of an expression or pattern; null if it must not be finished itself.

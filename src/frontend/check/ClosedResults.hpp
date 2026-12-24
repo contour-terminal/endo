@@ -64,6 +64,8 @@ struct ValueTests
 {
     NodeTest
         canHold; ///< Whether the value of an expression or pattern can have one in it that must be closed.
+    /// The same, but only if the type is not too large to look through. What an error says relies on this.
+    NodeTest isKnownToHold;
     /// The arguments of a call that are in its result exactly once for sure, as in `id x`.
     std::function<std::vector<syntax::Expr const*>(syntax::Expr const&)> givenOnBy;
     NodeTest holdsCode; ///< Whether a value can have code in it that runs later: a function, `lazy` or `seq`.

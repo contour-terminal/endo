@@ -174,7 +174,7 @@ namespace
             auto const target = _file.resolved.targets.find(pattern.id);
             auto const* const local =
                 target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
-            if (local != nullptr && _tests.canHold(pattern.id))
+            if (local != nullptr && _tests.isKnownToHold(pattern.id))
                 _names.emplace(local->local, name);
         }
 
@@ -286,7 +286,7 @@ namespace
                 if (isPartOfName(_file, next) && !std::holds_alternative<syntax::Name>(next.node))
                 {
                     // Only of what the arm names it is sure that the type is known.
-                    if (_values.find(next, _closed) != nullptr && _tests.canHold(next.id))
+                    if (_values.find(next, _closed) != nullptr && _tests.isKnownToHold(next.id))
                         add(next, GivenAs::Part);
                     continue;
                 }

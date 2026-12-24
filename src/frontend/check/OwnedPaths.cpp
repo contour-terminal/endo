@@ -223,7 +223,7 @@ OwnedPaths::Paths OwnedPaths::throughName(syntax::Expr const& name, Paths before
     if (!std::holds_alternative<syntax::Name>(name.node))
     {
         auto const part = firstPartOf(name);
-        if (known->second.holds != ClosedName::Holds::OnlyThis || !_tests.canHold(name.id)
+        if (known->second.holds != ClosedName::Holds::OnlyThis || !_tests.isKnownToHold(name.id)
             || (part && known->second.part && *part != *known->second.part))
             return before;
     }

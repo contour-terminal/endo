@@ -107,28 +107,40 @@ bool OwnedValues::isFunction(syntax::NodeId node) const
 bool OwnedValues::canHold(syntax::NodeId node)
 {
     auto const type = typeOf(node);
+    return type && _heldOrOpen.canHold(*type);
+}
+
+bool OwnedValues::isKnownToHold(syntax::NodeId node)
+{
+    auto const type = typeOf(node);
     return type && _heldOrOpen.holds(*type);
 }
 
 bool OwnedValues::canGive(syntax::NodeId node)
 {
     auto const type = typeOf(node);
-    return type && _givenOrOpen.holds(*type);
+    return type && _givenOrOpen.canHold(*type);
 }
 
 bool OwnedValues::holdsCode(syntax::NodeId node)
 {
     auto const type = typeOf(node);
-    return type && _code.holds(*type);
+    return type && _code.canHold(*type);
 }
 
 bool OwnedValues::canHoldCode(syntax::NodeId node)
 {
     auto const type = typeOf(node);
-    return type && _codeOrOpen.holds(*type);
+    return type && _codeOrOpen.canHold(*type);
 }
 
 bool OwnedValues::holdsKind(syntax::NodeId node)
+{
+    auto const type = typeOf(node);
+    return type && _held.canHold(*type);
+}
+
+bool OwnedValues::isKnownToHoldKind(syntax::NodeId node)
 {
     auto const type = typeOf(node);
     return type && _held.holds(*type);
@@ -137,7 +149,7 @@ bool OwnedValues::holdsKind(syntax::NodeId node)
 bool OwnedValues::isOnlyField(syntax::NodeId record, std::string_view field)
 {
     auto const type = typeOf(record);
-    return type && _heldOrOpen.otherFieldsHolding(*type, { field }).empty();
+    return type && !_heldOrOpen.canOtherFieldsHold(*type, { field });
 }
 
 OwnedKind const* OwnedValues::kindOf(syntax::NodeId node) const

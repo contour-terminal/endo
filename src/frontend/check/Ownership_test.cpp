@@ -7,6 +7,7 @@
 #include <array>
 #include <format>
 #include <map>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -893,6 +894,73 @@ TEST_CASE("Ownership: a list whose values nothing closes")
                   "'match': an arm closes what it names\n",
           .arms = "" },
     }));
+}
+
+TEST_CASE("Ownership: a type that is too large to look through can hold anything")
+{
+    // More types than a search looks at, each in the next one.
+    constexpr auto Depth = 1100;
+    auto const typesAround = [Depth](std::string_view innermost) {
+        auto types = std::format("type T0 = {{ part: {} }}\n", innermost);
+        for (auto const level: std::views::iota(1, Depth))
+            types += std::format("type T{} = {{ part: T{} }}\n", level, level - 1);
+        return types;
+    };
+    auto const whole = std::format("T{}", Depth - 1);
+    auto const line = Depth + 1; // The first one behind the types.
+
+    struct Row
+    {
+        std::string_view innermost;
+        std::string_view source; ///< `BIG` stands for the largest type.
+        std::string text;
+        std::string_view arms;
+    };
+
+    auto const unknown = [&](int row, int column) {
+        return std::format("{}:{} nobody is known to close 'h' -> close it when nobody uses it any more\n",
+                           line + row,
+                           column);
+    };
+    for (auto const& [innermost, source, text, arms]: std::to_array<Row>({
+             // What a function makes of the file can have it inside.
+             { .innermost = "FileHandle",
+               .source = "let into (h: FileHandle) (old: BIG): BIG = unreachable\n"
+                         "let f (p: str) (old: BIG): option<BIG> =\n    match File.open p \"r\" with\n"
+                         "    | Ok h -> Some (into h old)\n    | Error _ -> None\n",
+               .text = unknown(3, 10),
+               .arms = "" },
+             // It can also have code inside that uses the file.
+             { .innermost = "unit -> bool",
+               .source = "let into (h: FileHandle) (old: BIG): BIG = unreachable\n"
+                         "let f (p: str) (old: BIG): option<BIG> =\n    match File.open p \"r\" with\n"
+                         "    | Ok h -> Some (into h old)\n    | Error _ -> None\n",
+               .text = unknown(3, 10),
+               .arms = "" },
+             // Nobody knows that the part has the file, so it is no error.
+             { .innermost = "i64",
+               .source = "let f (p: str) (c: bool) (old: BIG): option<BIG> =\n"
+                         "    match File.open p \"r\" with\n    | Ok h ->\n"
+                         "        match (old, h) with\n        | both -> if c then Some both.fst else None\n"
+                         "    | Error _ -> None\n",
+               .text = unknown(2, 10),
+               .arms = "" },
+             // No rule refuses such a value.
+             { .innermost = "i64",
+               .source = "let f (old: BIG): BIG =\n    let _ = old\n    let next = old\n"
+                         "    let cell = ref next\n    match cell.value with\n    | { part = _ } -> next\n",
+               .text = "",
+               .arms = "" },
+         }))
+    {
+        auto program = std::string { source };
+        for (auto at = program.find("BIG"); at != std::string::npos; at = program.find("BIG"))
+            program.replace(at, 3, whole);
+        CAPTURE(innermost, source);
+        auto const found = ownedIn(typesAround(innermost) + program);
+        CHECK(found.text == text);
+        CHECK(found.arms == arms);
+    }
 }
 
 TEST_CASE("Ownership: a file is examined for all that can be found without its tree")

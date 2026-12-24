@@ -25,6 +25,7 @@ OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):
     _values { input },
     _sources { input.file, _values },
     _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
+             .isKnownToHold = [this](syntax::NodeId node) { return _values.isKnownToHold(node); },
              .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
              .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
              .canHoldCode = [this](syntax::NodeId node) { return _values.canHoldCode(node); },

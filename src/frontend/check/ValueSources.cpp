@@ -397,7 +397,8 @@ ValueSources::Function ValueSources::functionOf(std::span<syntax::Pattern const*
     {
         // It has no result, so each one is new. Its type says what to expect of the function that will be
         // there: a value whose type is a variable can only be one that it is given.
-        result.given.hasNew = _values.holdsKind(body.id);
+        result.given.hasNew = _values.isKnownToHoldKind(body.id);
+        result.given.isUnsure = !result.given.hasNew && _values.holdsKind(body.id);
         if (!result.given.hasNew)
             std::ranges::fill(result.parameters, Kept::Unsure);
     }

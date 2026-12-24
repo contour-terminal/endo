@@ -118,45 +118,57 @@ HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wante
                 _parts.emplace(TypeRef { .module = module->name, .name = name }, &*type.parts);
 }
 
-Type const* HeldTypes::find(TypeId type)
+HeldTypes::Answer const& HeldTypes::answerFor(TypeId type)
 {
     auto known = _known.find(type);
     if (known == _known.end())
         known = _known.emplace(type, search(copy(_file.types, type, {}))).first;
-    return known->second ? &_types[*known->second] : nullptr;
+    return known->second;
+}
+
+Type const* HeldTypes::find(TypeId type)
+{
+    auto const* const found = std::get_if<TypeId>(&answerFor(type));
+    return found == nullptr ? nullptr : &_types[*found];
 }
 
 bool HeldTypes::holdsIn(typedtree::TypeTable const& types, TypeId type)
 {
-    return search(copy(types, type, {})).has_value();
+    return std::holds_alternative<TypeId>(search(copy(types, type, {})));
 }
 
-std::optional<TypeId> HeldTypes::search(TypeId type)
+bool HeldTypes::canHoldIn(typedtree::TypeTable const& types, TypeId type)
 {
-    // A generic type can be made of ever larger types of its own kind; at some depth, the answer is no. The
+    return search(copy(types, type, {})) != Answer { Unheld {} };
+}
+
+HeldTypes::Answer HeldTypes::search(TypeId type)
+{
+    // A generic type can be made of ever larger types of its own kind, so the search ends at some depth. The
     // types closest to the first one are looked at first, so that those larger ones do not hide them.
     constexpr auto MostTypes = std::size_t { 1000 };
     auto seen = std::set<TypeId> {};
     auto todo = std::deque { type };
-    while (!todo.empty() && seen.size() < MostTypes)
+    while (!todo.empty())
     {
         auto const next = todo.front();
         todo.pop_front();
-        if (_without.contains(next) || !seen.insert(next).second)
+        if (_without.contains(next) || seen.contains(next))
             continue;
+        if (seen.size() == MostTypes)
+            return TooLarge {}; // Nothing is known about the types that are left.
+        seen.insert(next);
         auto const each = _types[next];
         if (_wanted(each))
             return next;
         std::ranges::copy(contentOf(each), std::back_inserter(todo));
     }
-    // If it stopped early, nothing is known about the last ones.
-    if (todo.empty())
-        _without.merge(seen);
-    return std::nullopt;
+    _without.merge(seen);
+    return Unheld {};
 }
 
-std::vector<std::string_view> HeldTypes::otherFieldsHolding(TypeId type,
-                                                            std::set<std::string_view> const& named)
+std::vector<std::pair<std::string_view, HeldTypes::Answer>> HeldTypes::otherFields(
+    TypeId type, std::set<std::string_view> const& named)
 {
     auto const own = _types[copy(_file.types, type, {})];
     auto const* const record = std::get_if<typedtree::NamedType>(&own);
@@ -166,15 +178,30 @@ std::vector<std::string_view> HeldTypes::otherFieldsHolding(TypeId type,
         parts == _parts.end() ? nullptr : std::get_if<std::vector<TypePart>>(&parts->second->definition);
     if (fields == nullptr)
         return {};
-    auto found = std::vector<std::string_view> {};
+    auto found = std::vector<std::pair<std::string_view, Answer>> {};
     for (auto const& field: *fields)
     {
         if (named.contains(field.name) || !field.type)
             continue;
-        if (auto const part = partOf(*field.type, *record); part && search(*part))
-            found.push_back(field.name);
+        if (auto const part = partOf(*field.type, *record))
+            found.emplace_back(field.name, search(*part));
     }
     return found;
+}
+
+std::vector<std::string_view> HeldTypes::otherFieldsHolding(TypeId type,
+                                                            std::set<std::string_view> const& named)
+{
+    return otherFields(type, named) | std::views::filter([](auto const& field) {
+               return std::holds_alternative<TypeId>(field.second);
+           })
+           | std::views::keys | std::ranges::to<std::vector<std::string_view>>();
+}
+
+bool HeldTypes::canOtherFieldsHold(TypeId type, std::set<std::string_view> const& named)
+{
+    return std::ranges::any_of(otherFields(type, named) | std::views::values,
+                               [](Answer const& answer) { return answer != Answer { Unheld {} }; });
 }
 
 TypeId HeldTypes::copy(typedtree::TypeTable const& types, TypeId id, Arguments const& arguments)
