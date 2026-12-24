@@ -280,6 +280,16 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
     {
         // Child process
 
+        // The parent does the same, but maybe only after the program has begun. One that reads from the
+        // terminal then would be stopped, and on macOS its read would fail when it goes on. Signals are still
+        // held back: the system asks nobody whether this process may take the terminal.
+        if (config.processGroup.has_value())
+        {
+            setpgid(0, config.processGroup.value());
+            if (config.foregroundTerminal != core::platform::InvalidHandle)
+                tcsetpgrp(config.foregroundTerminal, getpgrp());
+        }
+
         // Reset signals to default behavior.
         // SIGINT: Interrupt (Ctrl+C) - child should be interruptible
         // SIGTSTP: Terminal stop (Ctrl+Z)
@@ -299,9 +309,6 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         for (auto const each: { SIGCHLD, SIGTSTP, SIGCONT, SIGINT, SIGPIPE })
             sigdelset(&mask, each);
         sigprocmask(SIG_SETMASK, &mask, nullptr);
-
-        if (config.processGroup.has_value())
-            setpgid(0, config.processGroup.value());
 
         auto const input = outOfTheWay(config.stdinFd, STDIN_FILENO);
         auto const output = outOfTheWay(config.stdoutFd, STDOUT_FILENO);

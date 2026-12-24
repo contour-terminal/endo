@@ -186,6 +186,22 @@ TEST_CASE("commands.Jobs.foregroundOwnsTerminal")
     terminal.expect("=> ok: ");
 }
 
+TEST_CASE("commands.Jobs.readsBeforeTheShellGoesOn")
+{
+    // The program runs already when the shell has only just started it, and must own the terminal by then.
+    // Otherwise the system stops it, and on macOS its read fails when it goes on.
+    auto terminal = Terminal { { { "ENDO_TEST_GAP", "late-shell" } } };
+    for (auto const* const line: { "P copy", "P copy | cat" })
+    {
+        terminal.type(std::format("{}\n", line));
+        terminal.expect("::");
+        terminal.type("first\n");
+        terminal.expect("\nfirst\r\nfirst");
+        terminal.type(CtrlD);
+        terminal.expect("=> ok: ");
+    }
+}
+
 TEST_CASE("commands.Jobs.stopAndContinue")
 {
     auto terminal = Terminal {};

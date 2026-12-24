@@ -20,6 +20,8 @@
 ///
 /// - `job`: the process of a job has the terminal, but still handles signals as this shell does.
 /// - `timeout`: `timeout` goes on after Ctrl-C already, but its program does not exist yet.
+///
+/// With `late-shell`, nothing is written: this shell pauses right after it has started a process.
 
 #include <core/Environment.hpp>
 #include <core/platform/Clock.hpp>
@@ -135,6 +137,8 @@ void stretchGap(std::string_view firstArgument)
                 usleep(1000);
             }
         });
+    if (gap == "late-shell" && !isBuiltin)
+        pthread_atfork(nullptr, [] { usleep(500'000); }, nullptr);
     if (gap == "timeout" && isBuiltin)
         pthread_atfork(&waitForKeyInGap, nullptr, nullptr);
 }
