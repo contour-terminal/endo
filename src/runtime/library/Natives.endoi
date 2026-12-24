@@ -16,6 +16,7 @@
 # a failure does not count, nor that a relative path starts at the working directory. A parameter with a function
 # type without `uses` takes any function, and the effects of that one count for the caller, also if the runtime
 # keeps the function, as `Completion.register` does. One that keeps a function has the effect `state`.
+# `process` implies all other effects except `state`, which has to stand beside it.
 #
 # Indices, lengths and counts are `i64`.
 #
@@ -547,7 +548,7 @@ val Shell.bind : str -> str -> result<unit, Error> uses state
 
 /// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
 /// variables of the environment: script, arguments.
-val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read
+val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read, state
 
 /// Tells the terminal a variable: name, value.
 val Shell.setUserVariable : str -> str -> result<unit, Error> uses console

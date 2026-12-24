@@ -43,19 +43,23 @@ TEST_CASE("Effects.names_go_both_ways")
     }
 }
 
-TEST_CASE("Effects.process_implies_all_others")
+TEST_CASE("Effects.process_implies_all_others_but_state")
 {
-    auto const all = withImplied({ Effect::Process });
+    auto const implied = withImplied({ Effect::Process });
+    auto all = EffectSet {};
     for (auto const& info: EffectInfos)
     {
         INFO(info.name);
-        CHECK(all.contains(info.effect));
+        all = all | EffectSet { info.effect };
+        CHECK(implied.contains(info.effect) == (info.effect != Effect::State));
     }
+    CHECK(withImplied({ Effect::Process, Effect::State }) == all);
     CHECK(withImplied({ Effect::Net }) == EffectSet { Effect::Net });
     CHECK(withImplied({}).empty());
 
     CHECK(shortest({ Effect::Process, Effect::Net }) == EffectSet { Effect::Process });
-    CHECK(shortest(all) == EffectSet { Effect::Process });
+    CHECK(shortest(implied) == EffectSet { Effect::Process });
+    CHECK(toString(shortest(all)) == "process, state");
     CHECK(shortest({ Effect::Net, Effect::Env }) == EffectSet { Effect::Env, Effect::Net });
 }
 

@@ -35,12 +35,15 @@ struct BuiltinCommand
 /// Some effects that a name does not tell: `rm -i` and `mv -i` ask on the terminal, `tail -f` never ends,
 /// `find -mtime` compares with the time, `mktemp` makes up a name, `history clear` empties the file, and
 /// `dirconfig` runs the files that it allows. `cp` has no `-i` yet, but has the effects of `mv` already.
+///
+/// What belongs to the session has the effect `state`, which `process` does not imply: its definitions, the
+/// jobs, also for `kill %1`, the keys and the history. The variables of the environment have `env`.
 inline constexpr auto BuiltinCommands = [] {
     using enum typedtree::Effect;
     return std::to_array<BuiltinCommand>({
-        { .name = ".", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = ".", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "basename", .use = CommandUse::Files, .effects = {} },
-        { .name = "bg", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "bg", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "bind", .use = CommandUse::PromptOnly, .effects = { State } },
         { .name = "cal", .use = CommandUse::Files, .effects = { Clock } },
         { .name = "cat", .use = CommandUse::Files, .effects = { FsRead } },
@@ -49,19 +52,19 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "cp", .use = CommandUse::Files, .effects = { Console, FsRead, FsWrite } },
         { .name = "cut", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "date", .use = CommandUse::Files, .effects = { Clock } },
-        { .name = "dirconfig", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "dirconfig", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "dirname", .use = CommandUse::Files, .effects = {} },
         { .name = "echo", .use = CommandUse::Files, .effects = {} },
         { .name = "exit", .use = CommandUse::PromptOnly, .effects = {} },
         { .name = "export", .use = CommandUse::PromptOnly, .effects = { Env } },
-        { .name = "fg", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "fg", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "find", .use = CommandUse::Files, .effects = { FsRead, Clock } },
         { .name = "grep", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "head", .use = CommandUse::Files, .effects = { FsRead } },
-        { .name = "history", .use = CommandUse::PromptOnly, .effects = { FsRead, FsWrite, Env } },
+        { .name = "history", .use = CommandUse::PromptOnly, .effects = { FsRead, FsWrite, Env, State } },
         { .name = "hostname", .use = CommandUse::Files, .effects = { Env } },
-        { .name = "jobs", .use = CommandUse::PromptOnly, .effects = { Process } },
-        { .name = "kill", .use = CommandUse::Files, .effects = { Process } },
+        { .name = "jobs", .use = CommandUse::PromptOnly, .effects = { Process, State } },
+        { .name = "kill", .use = CommandUse::Files, .effects = { Process, State } },
         { .name = "ln", .use = CommandUse::Files, .effects = { FsWrite } },
         { .name = "ls", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "mkdir", .use = CommandUse::Files, .effects = { FsWrite } },
@@ -80,8 +83,8 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "set-user-var", .use = CommandUse::Files, .effects = { Console } },
         { .name = "sleep", .use = CommandUse::Files, .effects = { Clock } },
         { .name = "sort", .use = CommandUse::Files, .effects = { FsRead } },
-        { .name = "source", .use = CommandUse::PromptOnly, .effects = { Process } },
-        { .name = "source-env", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "source", .use = CommandUse::PromptOnly, .effects = { Process, State } },
+        { .name = "source-env", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "tail", .use = CommandUse::Files, .effects = { FsRead, Diverge } },
         { .name = "tee", .use = CommandUse::Files, .effects = { FsWrite } },
         { .name = "timeout", .use = CommandUse::Files, .effects = { Process } },
@@ -90,7 +93,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "uname", .use = CommandUse::Files, .effects = { Env } },
         { .name = "uniq", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "unset", .use = CommandUse::PromptOnly, .effects = { Env } },
-        { .name = "wait", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "wait", .use = CommandUse::PromptOnly, .effects = { Process, State } },
         { .name = "wc", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "which", .use = CommandUse::Files, .effects = { FsRead, Env } },
         { .name = "whoami", .use = CommandUse::Files, .effects = { Env } },
