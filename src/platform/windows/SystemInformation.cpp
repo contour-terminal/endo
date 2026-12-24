@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/Utf8Path.hpp>
+#include <core/platform/UserPaths.hpp>
 
 #include <array>
 #include <system_error>
@@ -21,6 +22,25 @@ namespace
 #else
     constexpr auto Machine = "unknown";
 #endif
+
+    /// Windows does not tell where another user's files are. This looks beside the profile of the current
+    /// one, in USERPROFILE and not in HOME, which can be anywhere.
+    /// @param user The name of a user.
+    /// @param environment Has USERPROFILE.
+    /// @return The folder of that name, if there is one.
+    [[nodiscard]] std::optional<std::string> otherHomeDirectory(std::string_view user,
+                                                                core::Environment const& environment)
+    {
+        auto const profile = environment.get("USERPROFILE");
+        if (!profile || profile->empty() || user.contains('\0'))
+            return std::nullopt;
+        auto const directory =
+            core::pathFromTrustedUtf8(*profile).parent_path() / core::pathFromTrustedUtf8(user);
+        auto ignored = std::error_code {};
+        if (!std::filesystem::is_directory(directory, ignored))
+            return std::nullopt;
+        return core::pathToUtf8(directory);
+    }
 
     class WindowsSystemInformation final: public SystemInformation
     {
@@ -45,9 +65,12 @@ namespace
             std::string_view user, core::Environment const& environment) const override
         {
             if (!user.empty())
+                return otherHomeDirectory(user, environment);
+            // HOME, else USERPROFILE: as all of endo finds the home directory.
+            auto const directory = core::platform::homeDirectory(environment);
+            if (!directory || directory->empty())
                 return std::nullopt;
-            auto directory = environment.get("USERPROFILE");
-            return directory && !directory->empty() ? directory : std::nullopt;
+            return core::pathToUtf8(*directory);
         }
 
         [[nodiscard]] std::optional<std::string> hostName() const override

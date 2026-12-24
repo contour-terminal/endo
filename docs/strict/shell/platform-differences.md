@@ -181,7 +181,7 @@ echo $path
 
 | Variable | POSIX | Windows |
 |----------|-------|---------|
-| Home directory | `$HOME` | `$USERPROFILE` (Endo also sets `$HOME`) |
+| Home directory | `$HOME` | `$HOME` if it is set, else `$USERPROFILE` |
 | Config directory | `$XDG_CONFIG_HOME` or `~/.config` | `$APPDATA` |
 
 ---

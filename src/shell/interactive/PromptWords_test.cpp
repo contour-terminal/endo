@@ -208,19 +208,13 @@ TEST_CASE("prompt.words.tilde")
 
 TEST_CASE("prompt.words.tilde_with_variables")
 {
-    // The variable that `~` is read from.
-#if defined(_WIN32)
-    auto const setHome = std::string { "export USERPROFILE=/home/testuser" };
-#else
-    auto const setHome = std::string { "export HOME=/home/testuser" };
-#endif
     checkRows(
         std::vector<PromptRow> {
             { .name = "shell.expand.tilde_in_path",
-              .lines = { setHome, "echo ~/Documents" },
+              .lines = { "export HOME=/home/testuser", "echo ~/Documents" },
               .output = "/home/testuser/Documents\n" },
             { .name = "shell.expand.tilde_multiple",
-              .lines = { setHome, "echo ~ ~" },
+              .lines = { "export HOME=/home/testuser", "echo ~ ~" },
               .output = "/home/testuser /home/testuser\n" },
         },
         RowSessions::OnePerRow);
