@@ -63,7 +63,7 @@ TEST_CASE("EffectInference: effects arrive at the call, whatever way a function 
           "console" },
         { "let mk () = fun f -> f ()\n(mk ()) (fun () -> println 1)\n", "console" },
         { "let runAll = each (fun g -> g ())\nrunAll [(fun () -> println 1)]\n", "console" },
-        { "let r = ref 0\n", "state" },
+        { "let r = ref 0\n", "none" },
         { "let fresh () = [1; 2] |> map ref\nignore (fresh ())\n", "state" },
         { "ignore (force (lazy 1))\n", "none" },
         { "let f g = force g ()\nf (lazy (fun () -> println 1))\n", "console" },
@@ -370,9 +370,8 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
     CHECK(textOf(effectsWith("n").effects) == "diverge");
 }
 
-TEST_CASE("EffectInference: what stands for state never loses an effect", "[frontend][effects]")
+TEST_CASE("EffectInference: what is shared is state", "[frontend][effects]")
 {
-    checkMain({ { "let r = ref 0\nr <- 1\nprintln r.value\n", "console, state" } });
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n <- 1\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
@@ -417,6 +416,22 @@ TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]"
               for (auto const index: std::views::iota(0, count))
                   source += std::format("{}(fun (x: i64) -> println x)", index == 0 ? "" : "; ");
               return source + "]\nfor f in all do f 1\n";
+          } },
+        { 1000,
+          [](int count) {
+              auto source = std::string {};
+              for (auto const index: std::views::iota(0, count))
+                  source += std::format("let r{0} = ref 0\nr{0} <- 1\nlet f{0} = each (fun x -> r{0} <- x)\n",
+                                        index);
+              return source;
+          } },
+        { 1000,
+          [](int count) {
+              auto source = std::string { "let f () =\n" };
+              for (auto const index: std::views::iota(0, count))
+                  source +=
+                      std::format("    let r{0} = ref 0\n    [1] |> each (fun x -> r{0} <- x)\n", index);
+              return source;
           } },
     };
     constexpr auto MaxGrowth = 6.0;

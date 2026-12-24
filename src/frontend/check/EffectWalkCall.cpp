@@ -88,6 +88,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::Placeh
 
 EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, SourceRange range)
 {
+    mention(node, target);
     return std::visit(Overloaded {
                           [&](LocalRef const& ref) {
                               auto const known = _locals.find(ref.local);
@@ -101,7 +102,7 @@ EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, Sou
                               if (auto const shared = _group.find(ref.binding); shared != _group.end())
                                   return useShared(node, shared->second);
                               if (isVariable(target))
-                                  useVariable(binding.name, range);
+                                  useVariable(binding.name, range, ref.binding);
                               return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name)
                                                       : Value {};
                           },
@@ -434,10 +435,11 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
         parameters.push_back(parameterShape(parameter));
     auto const body = _graph.addNode();
     auto result = PlainShape;
-    within(body, [&] {
+    inBody(body, [&] {
         result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
         if (name)
             countEnding(_endings.functions, name->first, CauseKind::Recursion, name->second);
+        return result;
     });
     if (node.type)
     {
@@ -471,8 +473,10 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Placeholde
     auto const body = _graph.addNode();
     auto result = PlainShape;
     _placeholders.push_back(parameter);
-    within(body,
-           [&] { result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); }); });
+    inBody(body, [&] {
+        result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
+        return result;
+    });
     _placeholders.pop_back();
     if (name)
     {
@@ -490,7 +494,10 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lazy const
                                         .written = {},
                                         .body = expr.range });
     auto value = Value {};
-    within(body, [&] { value = walk(*node.body); });
+    inBody(body, [&] {
+        value = walk(*node.body);
+        return value.shape;
+    });
     return { .shape = _shapes.make(ShapeKind::Lazy, { value.shape }) };
 }
 
@@ -506,7 +513,10 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Seq const&
                                         .written = {},
                                         .body = expr.range });
     _sequences.push_back(element);
-    within(body, [&] { std::ignore = walk(*node.body); });
+    inBody(body, [&] {
+        std::ignore = walk(*node.body);
+        return element;
+    });
     _sequences.pop_back();
     return { .shape = _shapes.make(ShapeKind::Seq, { element }) };
 }
@@ -609,8 +619,11 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Field cons
 {
     if (auto const* const target = targetOf(expr.id))
         return use(expr.id, *target, expr.range);
-    auto const base = walk(*node.base).shape;
     auto const type = typeOf(node.base->id);
+    if (type && node.access == syntax::FieldAccess::Direct && !_file.members.contains(expr.id)
+        && std::holds_alternative<typedtree::RefType>(_file.types[*type]))
+        _refInPlace = node.base->id;
+    auto const base = walk(*node.base).shape;
     if (node.access == syntax::FieldAccess::Direct)
         return member(expr, node, type, base);
 
@@ -706,7 +719,7 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
         }
         if (isVariable(*target))
         {
-            useVariable(binding.name, left.range);
+            useVariable(binding.name, left.range, topLevel->binding);
             return {}; // It holds no function.
         }
     }
@@ -717,10 +730,13 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
             return {};
         }
 
-    auto const place = walk(left).shape;
     auto const* const type = typeAt(left.id);
-    auto const isRef = type != nullptr && std::holds_alternative<typedtree::RefType>(*type);
-    if (isRef && typeOf(left.id) != typeOf(node.right->id))
+    auto const isRef = type != nullptr && std::holds_alternative<typedtree::RefType>(*type)
+                       && typeOf(left.id) != typeOf(node.right->id);
+    if (isRef)
+        _refInPlace = left.id;
+    auto const place = walk(left).shape;
+    if (isRef)
     {
         // `r <- x` changes what is in it. In `r.value <- x`, the field counts the ref already.
         useRef(left);

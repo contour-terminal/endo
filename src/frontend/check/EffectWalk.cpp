@@ -50,8 +50,7 @@ EffectWalk::EffectWalk(TypedFile const& file,
     _endings { endings },
     _catalogue { catalogue },
     _shapes { file, imported, _graph },
-    _topLevel(file.resolved.bindings.size()),
-    _isVariable(file.resolved.bindings.size())
+    _topLevel(file.resolved.bindings.size())
 {
     for (auto const& module: imported | std::views::values)
         _modules.emplace(module->name, module.get());
@@ -60,7 +59,10 @@ EffectWalk::EffectWalk(TypedFile const& file,
 EffectsOfFile EffectWalk::run() &&
 {
     auto const main = _graph.addNode();
-    within(main, [&] { visitAll(_file.resolved.file.statements, Level::Top); });
+    inBody(main, [&] {
+        visitAll(_file.resolved.file.statements, Level::Top);
+        return PlainShape;
+    });
     _graph.solve();
 
     auto edgesTo = std::unordered_map<EffectNode, std::vector<EffectEdgeId>> {};
@@ -451,7 +453,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     if (head.locals)
         _definition = head.pattern;
     swapLocals(head);
-    within(head.body, [&] {
+    inBody(head.body, [&] {
         auto const value =
             resultOf(*binding.body, typeOf(binding.body->id), [&] { return walk(*binding.body); });
         if (head.isResultKnown)
@@ -459,6 +461,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
         else
             head.result = value;
         countEnding(_endings.functions, head.pattern, CauseKind::Recursion, head.name);
+        return head.result;
     });
     swapLocals(head);
     _definition = around;
@@ -497,7 +500,8 @@ void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& l
     }
     if (hasOwnLocals)
         std::swap(_locals, locals);
-    auto shape = walk(*binding.body).shape;
+    auto const made = newRef(binding, let, level);
+    auto shape = made ? made->first : walk(*binding.body).shape;
     if (hasOwnLocals)
         std::swap(_locals, locals);
     _lambdaName.reset();
@@ -515,12 +519,16 @@ void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& l
         _shapes.flow(shape, *own, binding.body->range);
 
     bind(target, shape, let.kind == syntax::LetKind::Mutable ? Binding::Copied : Binding::Direct);
-    if (auto const* const local =
-            targetOf(target.id) == nullptr ? nullptr : std::get_if<LocalRef>(targetOf(target.id));
-        local != nullptr && isFunction && let.kind != syntax::LetKind::Mutable)
+    auto const* const local =
+        targetOf(target.id) == nullptr ? nullptr : std::get_if<LocalRef>(targetOf(target.id));
+    if (local != nullptr && isFunction && let.kind != syntax::LetKind::Mutable)
         _locals.at(local->local).kind = DefinitionKind::Function;
+    if (made && local != nullptr)
+        _locals.at(local->local).cell = made->second;
+    if (made && topLevel != nullptr)
+        _topLevelCells.emplace(topLevel->binding, made->second);
     if (topLevel != nullptr && let.kind == syntax::LetKind::Mutable)
-        _isVariable[std::to_underlying(topLevel->binding)] = true;
+        defineVariable(topLevel->binding, target);
     if (let.kind == syntax::LetKind::Use)
         finishLater(target);
     if (let.visibility == syntax::Visibility::Exported)
@@ -593,6 +601,7 @@ EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
 
 void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names)
 {
+    shareUsedIn(names);
     _graph.solve();
     for (auto const& [pattern, shape]: names)
     {
@@ -701,8 +710,12 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         if (limit == nullptr)
             continue;
         auto const& given = _graph.value(edge.from);
-        auto const tooMuch = given.declared - typedtree::withImplied(limit->allowed);
-        if (tooMuch.empty() && given.unknowns.empty())
+        auto tooMuch = given.declared - typedtree::withImplied(limit->allowed);
+        auto const ref = _refsInBodies.find(EffectEdgeId { index });
+        // Which ref it is says more than the effect.
+        if (ref != _refsInBodies.end())
+            tooMuch = tooMuch - EffectSet { Effect::State };
+        if (tooMuch.empty() && given.unknowns.empty() && ref == _refsInBodies.end())
             continue;
         auto const& range = _shapes.placeOf(edge).range;
         auto mismatch = EffectMismatch { .kind = limit->kind,
@@ -713,7 +726,11 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
                                          .what = {},
                                          .helper = {},
                                          .written = limit->written };
-        if (tooMuch.empty())
+        if (tooMuch.empty() && ref != _refsInBodies.end())
+        {
+            mismatch.what = ref->second;
+        }
+        else if (tooMuch.empty())
         {
             // `_` stands for a parameter without a name.
             auto const& name = _shapes[given.unknowns.front()].name;

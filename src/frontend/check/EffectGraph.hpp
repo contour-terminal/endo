@@ -77,6 +77,9 @@ class EffectGraph
     /// @return A new set, which is empty.
     [[nodiscard]] EffectNode addNode();
 
+    /// @return How many sets there are. Later ones have larger numbers.
+    [[nodiscard]] uint32_t nodeCount() const noexcept { return static_cast<uint32_t>(_nodes.size()); }
+
     /// Puts effects into a set.
     void add(EffectNode node, typedtree::EffectSet effects, EffectCount count = EffectCount::Both);
 

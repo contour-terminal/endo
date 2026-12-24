@@ -2,14 +2,17 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -70,6 +73,11 @@ class EffectWalk
         Function, ///< It has parameters, or its whole right side is a `fun`.
     };
 
+    /// A ref or variable: an index in `_cells`.
+    enum class CellId : std::size_t
+    {
+    };
+
     /// A name whose uses share its sets: a local one, or a function in its own group.
     struct SharedName
     {
@@ -77,6 +85,7 @@ class EffectWalk
         std::vector<uint32_t> variables;        ///< The numbers of its type variables.
         DefinitionKind kind {};                 ///< What it is.
         std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
+        std::optional<CellId> cell {};          ///< The ref that a `let r = ref …` has made.
     };
 
     /// A name whose uses each get sets of their own.
@@ -97,6 +106,26 @@ class EffectWalk
     {
         Local,
         Top,
+    };
+
+    /// A ref that a `let r = ref …` makes, or a `let mut` at the top level.
+    struct Cell
+    {
+        EffectNode uses {};     ///< Is contained in every place that uses it. Has `state` if it is shared.
+        EffectNode home {};     ///< The body in which it is made.
+        uint32_t firstNode = 0; ///< See Home.
+        CauseKind kind {};      ///< Ref or Variable.
+        std::string name;       ///< Its name.
+        Level level {};         ///< Where it is defined.
+    };
+
+    /// A body that is being looked at, to which the refs in it belong: that of a function, `lazy` or `seq`,
+    /// or the code at the top level.
+    struct Home
+    {
+        EffectNode body {};        ///< Its set.
+        uint32_t firstNode = 0;    ///< The first set that belongs to something in it.
+        std::vector<CellId> cells; ///< What it makes.
     };
 
     /// How a pattern takes the shape of what it matches.
@@ -349,9 +378,46 @@ class EffectWalk
     // }}}
     // {{{ State (EffectWalkState.cpp)
 
+    /// Looks at a body to which refs can belong.
+    /// @param visit Looks at it and returns the shape of its result.
+    void inBody(EffectNode body, std::function<ShapeId()> const& visit);
+
+    CellId addCell(CauseKind kind, std::string name, Level level);
+
+    [[nodiscard]] Cell const& cellAt(CellId cell) const { return _cells[std::to_underlying(cell)]; }
+
+    /// @return What stands behind the `ref`, if an expression is a call of it.
+    [[nodiscard]] syntax::Expr const* contentOfNewRef(syntax::Expr const& expr) const;
+    /// @return The shape and the ref of `let r = ref …`; nothing for any other definition.
+    [[nodiscard]] std::optional<std::pair<ShapeId, CellId>> newRef(syntax::Binding const& binding,
+                                                                   syntax::Let const& let,
+                                                                   Level level);
+    /// A `let mut` at the top level.
+    void defineVariable(typedtree::BindingId binding, syntax::Pattern const& pattern);
+
+    [[nodiscard]] std::optional<CellId> cellOf(Target const& target) const;
+    void useCell(CellId cell, std::string name, SourceRange range);
+    /// `r.value`, or `r <- …`.
     void useRef(syntax::Expr const& ref);
-    void useVariable(std::string name, SourceRange range);
+    void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
+    /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have
+    /// the ref from now on.
+    void mention(syntax::NodeId node, Target const& target);
     [[nodiscard]] bool isVariable(Target const& target) const;
+
+    /// Every use of a ref or variable has the effect `state`.
+    void share(CellId cell);
+    /// Follows a ref to all places that use it, and notes each `lazy` and `seq` among them.
+    /// @param outside Sets that are not inside of its home.
+    /// @return Whether one of the places is not inside.
+    [[nodiscard]] bool leavesHome(CellId cell, std::unordered_set<EffectNode> const& outside);
+    [[nodiscard]] std::unordered_set<EffectNode> arrowsIn(ShapeId shape) const;
+    /// A body is finished: shares what leaves it.
+    /// @param result The shape of its result.
+    void settle(ShapeId result);
+    /// Shares the refs of the top-level code that are in functions at the top level.
+    /// @param names The definitions that are to be finished.
+    void shareUsedIn(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
 
     // }}}
     // {{{ Results (EffectWalk.cpp)
@@ -376,7 +442,12 @@ class EffectWalk
     Locals _locals;
     std::vector<std::optional<KnownName>> _topLevel;             ///< By BindingId.
     std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
-    std::vector<bool> _isVariable; ///< The `let mut` at the top level, by BindingId.
+    std::vector<Cell> _cells;
+    std::unordered_map<typedtree::BindingId, CellId> _topLevelCells;
+    std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
+    std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().
+    std::optional<syntax::NodeId> _refInPlace; ///< The name in the `r.value` or `r <- …` at hand.
+    std::unordered_map<EffectEdgeId, std::string> _refsInBodies; ///< The refs used in a `lazy` or `seq`.
     std::map<std::string, KnownName, std::less<>> _builtins;
     std::map<ImportRef, std::optional<KnownName>> _imports;
     std::vector<ShapeId> _placeholders; ///< The parameters of the functions with `_` around the code.
