@@ -4,6 +4,6 @@
 # expect: hll wrld
 # mode: check
 
-uses console, process
+uses console
 
 & echo "hello world" | tr -d "eo"

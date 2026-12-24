@@ -3,7 +3,7 @@
 # description: Store lambda in variable, then call it
 # mode: check
 
-uses console
+uses none
 
 let f: bigint -> bigint = _ * 2
 

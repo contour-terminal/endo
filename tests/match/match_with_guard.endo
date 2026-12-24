@@ -3,7 +3,7 @@
 # description: Match with when guard
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 10 with

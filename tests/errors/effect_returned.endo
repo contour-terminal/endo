@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A returned function says what it does
+# expect-error: this function uses console, but its written type allows no effects
+# mode: check
+
+uses console
+
+let make (): i64 -> unit = fun n -> println n
+
+make () 1

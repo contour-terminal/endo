@@ -5,7 +5,7 @@
 # expect: /home/test
 # mode: check
 
-uses console
+uses console, env
 
 let opt = env "HOME"
 

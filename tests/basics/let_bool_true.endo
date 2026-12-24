@@ -3,6 +3,6 @@
 # description: Let bool true
 # mode: check
 
-uses console
+uses none
 
 let flag = true

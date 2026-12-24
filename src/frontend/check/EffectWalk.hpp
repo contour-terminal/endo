@@ -420,8 +420,9 @@ class EffectWalk
     /// The end of an arm, or of a round of a `for`, finishes some values.
     /// @param pattern The pattern that names them.
     void finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values);
-    /// `let export`: the value is also an environment variable.
-    void exportVariable(syntax::Pattern const& pattern);
+    /// `let export`, or an assignment to such a variable: the value is also an environment variable, which
+    /// all parts of the program share.
+    void exportVariable(std::string name, SourceRange range);
 
     // }}}
     // {{{ State (EffectWalkState.cpp)

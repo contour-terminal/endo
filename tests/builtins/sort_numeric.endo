@@ -6,6 +6,6 @@
 # expect: 100
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "100\n2\n10" | sort -n

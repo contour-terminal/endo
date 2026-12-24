@@ -3,7 +3,7 @@
 # description: Arithmetic using previously bound identifiers
 # mode: check
 
-uses console
+uses none
 
 let a = 10
 

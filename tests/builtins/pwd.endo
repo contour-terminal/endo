@@ -5,6 +5,6 @@
 # expect: /home/alice/projects
 # mode: check
 
-uses console, process
+uses console, env
 
 & pwd

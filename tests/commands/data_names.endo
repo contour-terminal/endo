@@ -11,7 +11,7 @@
 # expect: exit 2, not passed on
 # mode: check
 
-uses console, process, state, fs.read, fs.write
+uses console, state, fs.read, fs.write, env
 
 let help = "--help"
 & mkdir (help)

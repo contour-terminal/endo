@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function between commands adds its effects
+# expect: got B
+# mode: check
+
+uses console
+
+let shout (text: str): str
+    uses console
+  =
+    println $"got {trim (toUpper text)}"
+    text
+
+ignore (& echo b | (shout))

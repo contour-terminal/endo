@@ -4,6 +4,6 @@
 # expect: 1
 # mode: check
 
-uses console, process
+uses console
 
 (& echo hello)? |> lines |> length |> print

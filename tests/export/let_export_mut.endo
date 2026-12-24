@@ -4,7 +4,7 @@
 # expect: 10
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export mut X = 10
 

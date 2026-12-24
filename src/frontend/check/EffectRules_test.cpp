@@ -235,9 +235,14 @@ TEST_CASE("EffectRules: the top-level code of a file", "[frontend][effects]")
                          "write: uses process, state\n",
               .fixed = "uses process, state\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n" },
             { .source = "let export Name = \"a\"\n",
-              .reports = "1:12 this script uses env, since it sets the variable 'Name' in line 1 | "
-                         "write before the first statement: uses env\n",
-              .fixed = "uses env\n\nlet export Name = \"a\"\n" },
+              .reports = "1:12 this script uses env and state, since it sets the variable 'Name' in line 1 | "
+                         "write before the first statement: uses env, state\n",
+              .fixed = "uses env, state\n\nlet export Name = \"a\"\n" },
+            // All parts of a program share the environment and the working directory.
+            { .source = "uses process\n\n& git status\n& cd \"/\"\n",
+              .reports = "1:1 this script uses state, since it runs 'cd' in line 4 | "
+                         "write: uses process, state\n",
+              .fixed = "uses process, state\n\n& git status\n& cd \"/\"\n" },
             { .source = "& git status\nprintln 1\n",
               .reports = "1:3 this script uses process, since it runs 'git' in line 1 | "
                          "write before the first statement: uses process\n",
@@ -641,6 +646,8 @@ TEST_CASE("EffectRules: the programs of the tests", "[frontend][effects]")
     auto count = 0;
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
+        if (syntax::testing::isWrongInItsEffects(program))
+            continue;
         auto const path = ("/" / syntax::testing::pathOf(program)).generic_string();
         auto const before = resultsOf(program.source, path, {}, EffectChecks::Off).front();
         CHECK_FALSE(before.effects.has_value());

@@ -3,6 +3,6 @@
 # description: Unary neg
 # mode: check
 
-uses console
+uses none
 
 let x = -42

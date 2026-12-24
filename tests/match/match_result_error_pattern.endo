@@ -3,7 +3,7 @@
 # description: Match with Error value
 # mode: check
 
-uses console
+uses none
 
 let res = Error 404
 

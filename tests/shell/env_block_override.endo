@@ -5,7 +5,7 @@
 # expect: outer
 # mode: check
 
-uses console, env, process
+uses console, env, process, state
 
 let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
 

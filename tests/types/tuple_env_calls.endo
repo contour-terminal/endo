@@ -6,7 +6,7 @@
 # expect: (Some "/home/user", Some "/usr/bin")
 # mode: check
 
-uses console
+uses console, env
 
 let t = ((env "HOME"), (env "PATH"))
 

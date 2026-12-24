@@ -132,7 +132,7 @@ TEST_CASE("Engine.library_modules")
     auto const& files = core::platform::NativeFileSystem::instance();
     auto modules = endo::frontend::FileModuleSource { files, {} };
     auto checker = endo::frontend::Checker { endo::frontend::Catalogue::builtIn(), modules };
-    auto const results = checker.check("println (distinct [1; 1; 2])", "init.endo");
+    auto const results = checker.check("uses console\nprintln (distinct [1; 1; 2])", "init.endo");
     REQUIRE(results.front().tree != nullptr);
     auto const text = endo::typedtree::toText(*results.front().tree);
     constexpr auto Name = std::string_view { "session:file" };
