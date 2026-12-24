@@ -3,6 +3,7 @@
 #include <variant>
 
 #include <frontend/check/ClosedResults.hpp>
+#include <frontend/check/OwnedValues.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -16,7 +17,21 @@ namespace
     class ClosedResults: public RuleWalk
     {
       public:
-        ClosedResults(RuleInput const& input, Reports& reports): _file { input.file }, _reports { reports } {}
+        ClosedResults(RuleInput const& input, Reports& reports):
+            _file { input.file },
+            _reports { reports },
+            _values { input },
+            _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
+                     .passesOn = [this](syntax::Expr const& call) { return _values.passesOn(call); },
+                     .isClosing =
+                         [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
+        {
+        }
+
+        void found(syntax::Pattern const& pattern, syntax::NamePattern const& /*node*/)
+        {
+            _values.define(pattern);
+        }
 
         void found(syntax::Expr const& expr, syntax::Block const& node)
         {
@@ -41,19 +56,21 @@ namespace
                 return;
             for (auto const& binding: let->bindings)
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& name) {
-                    if (auto const* const local = localOf(name.id))
-                        closed.emplace(local->local, std::get<syntax::NamePattern>(name.node).name);
+                    if (auto const* const local = _values.localOf(name.id))
+                        closed.emplace(*local,
+                                       ClosedName { .text = std::get<syntax::NamePattern>(name.node).name,
+                                                    .part = {},
+                                                    .holds = ClosedName::Holds::OnlyThis });
                 });
         }
 
         /// @param block What closes the values at its end.
         void check(syntax::Expr const& block, ClosedNames const& closed)
         {
-            // The names are those of the values themselves, which have no parts.
-            auto const hasNone = [](syntax::Expr const& /*part*/) {
-                return false;
-            };
-            for (auto const& [range, name, how]: closedResultsOf(_file, block, closed, hasNone))
+            if (closed.empty())
+                return;
+            auto const names = withOtherNames(_file, block, closed, _tests);
+            for (auto const& [range, name, how, node]: closedResultsOf(_file, block, names, _tests))
             {
                 auto const isLater = how == GivenAs::Later;
                 _reports.error(
@@ -68,14 +85,10 @@ namespace
             }
         }
 
-        [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const
-        {
-            auto const target = _file.resolved.targets.find(node);
-            return target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
-        }
-
         TypedFile const& _file;
         Reports& _reports;
+        OwnedValues _values;
+        ValueTests _tests;
     };
 } // namespace
 

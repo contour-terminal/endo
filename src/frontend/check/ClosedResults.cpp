@@ -1,29 +1,245 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <algorithm>
+#include <array>
+#include <optional>
+#include <ranges>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
 #include <frontend/check/ClosedResults.hpp>
 #include <frontend/check/ValueParts.hpp>
+#include <frontend/syntax/LostNames.hpp>
+#include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
 {
 
 namespace
 {
-    template <typename... Visitors>
-    struct Overloaded: Visitors...
+    [[nodiscard]] syntax::Expr const& withoutParens(syntax::Expr const& expr)
     {
-        using Visitors::operator()...;
+        auto const* source = &expr;
+        while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+            source = paren->inner.get();
+        return *source;
+    }
+
+    /// @return Whether an expression is a name, or a field or element of something.
+    [[nodiscard]] bool isPartOfName(TypedFile const& file, syntax::Expr const& expr)
+    {
+        return std::holds_alternative<syntax::Name>(expr.node)
+               || std::holds_alternative<syntax::Index>(expr.node)
+               || (std::holds_alternative<syntax::Field>(expr.node) && !file.members.contains(expr.id));
+    }
+
+    /// A name for the first parts of a tuple.
+    struct PartName
+    {
+        std::string_view name;
+        std::string_view number;
+    };
+
+    constexpr auto PartNames = std::to_array<PartName>({
+        { .name = "fst", .number = "0" },
+        { .name = "snd", .number = "1" },
+        { .name = "trd", .number = "2" },
+    });
+
+    /// What is asked about the values in an expression.
+    class Values
+    {
+      public:
+        Values(TypedFile const& file, ValueTests const& tests): _file { file }, _tests { tests } {}
+
+        /// @return The expressions inside of one that can give its value or a part of it. Of a call, that is
+        ///         what the function is given if it passes that on.
+        [[nodiscard]] std::vector<syntax::Expr const*> in(syntax::Expr const& expr) const
+        {
+            if (calleeOf(_file, expr) == nullptr || !_tests.passesOn(expr))
+                return valuesIn(_file, expr, CallResult::New);
+            auto given = givenIn(_file, expr);
+            std::erase_if(given, [&](syntax::Expr const* argument) { return !_tests.canHold(argument->id); });
+            return given;
+        }
+
+        /// @param names Those of some values.
+        /// @return What is known about the name that an expression is, or that it is a part of; null if it is
+        ///         none of them, or if it is a part without one of the values.
+        [[nodiscard]] ClosedName const* find(syntax::Expr const& expr, ClosedNames const& names) const
+        {
+            auto const* const local = rootLocalOf(_file, expr);
+            auto const known = local == nullptr ? names.end() : names.find(local->local);
+            if (known == names.end())
+                return nullptr;
+            auto const part = firstPartOf(expr);
+            return part && known->second.part && *part != *known->second.part ? nullptr : &known->second;
+        }
+
+      private:
+        TypedFile const& _file;
+        ValueTests const& _tests;
+    };
+
+    /// The work behind withOtherNames().
+    class OtherNames
+    {
+      public:
+        OtherNames(TypedFile const& file, ClosedNames names, ValueTests const& tests):
+            _file { file }, _names { std::move(names) }, _tests { tests }, _values { file, tests }
+        {
+        }
+
+        [[nodiscard]] ClosedNames find(syntax::Expr const& expr) &&
+        {
+            visit(expr);
+            return std::move(_names);
+        }
+
+      private:
+        /// Visits a part of a program, and all that uses a name behind its definition.
+        template <typename Part>
+        void visit(Part const& part)
+        {
+            if constexpr (std::is_same_v<Part, syntax::Expr>)
+            {
+                if (auto const* const match = std::get_if<syntax::Match>(&part.node))
+                    for (auto const& arm: match->arms)
+                        add(*arm.pattern, *match->subject);
+                else if (auto const* const list = std::get_if<syntax::Comprehension>(&part.node))
+                    for (auto const& generator: list->generators)
+                        addElements(*generator.pattern, *generator.source);
+            }
+            else if constexpr (std::is_same_v<Part, syntax::Stmt>)
+            {
+                if (auto const* const loop = std::get_if<syntax::For>(&part.node))
+                    addElements(*loop->pattern, *loop->source);
+                else if (auto const* const let = std::get_if<syntax::Let>(&part.node))
+                    for (auto const& binding: let->bindings)
+                        if (binding.parameters.empty())
+                            add(*binding.target, *binding.body);
+            }
+            syntax::forEachChild(part, [&](auto const& child) { visit(child); });
+        }
+
+        /// Adds the names that a pattern gives to one of the values.
+        void add(syntax::Pattern const& pattern, syntax::Expr const& subject)
+        {
+            auto const& value = withoutParens(subject);
+            if (std::holds_alternative<syntax::NamePattern>(pattern.node))
+            {
+                if (auto const name = heldIn(value))
+                    note(pattern, *name);
+                return;
+            }
+            if (auto const* const named = std::get_if<syntax::AsPattern>(&pattern.node))
+            {
+                add(*named->name, value);
+                add(*named->pattern, value);
+                return;
+            }
+            auto const* const parts = std::get_if<syntax::TuplePattern>(&pattern.node);
+            auto const* const tuple = std::get_if<syntax::Tuple>(&value.node);
+            if (parts != nullptr && tuple != nullptr)
+            {
+                for (auto const& [part, each]: std::views::zip(parts->elements, tuple->elements))
+                    add(*part, *each);
+                return;
+            }
+            if (auto const* const name = onlyIn(value))
+                noteAll(pattern, *name);
+        }
+
+        /// The same for a name that each element of a list gets.
+        void addElements(syntax::Pattern const& pattern, syntax::Expr const& list)
+        {
+            if (auto const* const name = onlyIn(list))
+                noteAll(pattern, *name);
+        }
+
+        void note(syntax::Pattern const& pattern, ClosedName const& name)
+        {
+            auto const target = _file.resolved.targets.find(pattern.id);
+            auto const* const local =
+                target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
+            if (local != nullptr && _tests.canHold(pattern.id))
+                _names.emplace(local->local, name);
+        }
+
+        void noteAll(syntax::Pattern const& pattern, ClosedName const& name)
+        {
+            syntax::forEachName(pattern, [&](syntax::Pattern const& each) {
+                note(each, { .text = name.text, .part = {}, .holds = ClosedName::Holds::OnlyThis });
+            });
+        }
+
+        /// @return What is known about the value that an expression gives or holds in each path; nothing if
+        ///         there may be none.
+        [[nodiscard]] std::optional<ClosedName> heldIn(syntax::Expr const& expr) const
+        {
+            if (isPartOfName(_file, expr))
+            {
+                auto const* const name = _values.find(expr, _names);
+                if (name == nullptr || std::holds_alternative<syntax::Name>(expr.node))
+                    return name == nullptr ? std::nullopt : std::optional { *name };
+                auto const isSure = name->part || name->holds == ClosedName::Holds::OnlyThis;
+                return isSure ? std::optional { ClosedName { .text = name->text, .holds = name->holds } }
+                              : std::nullopt;
+            }
+            auto const* const choice = std::get_if<syntax::If>(&expr.node);
+            if (choice != nullptr && choice->otherwise == nullptr)
+                return std::nullopt;
+            auto const isChoice = choice != nullptr || std::holds_alternative<syntax::Match>(expr.node);
+            auto found = std::optional<ClosedName> {};
+            for (auto const* const value: _values.in(expr))
+            {
+                auto name = heldIn(*value);
+                if (!name && isChoice)
+                    return std::nullopt;
+                if (name)
+                    found = std::move(name);
+            }
+            return found;
+        }
+
+        /// @return What is known about the only value in an expression that must be closed; null if there can
+        ///         be others.
+        [[nodiscard]] ClosedName const* onlyIn(syntax::Expr const& expr) const
+        {
+            auto const* found = static_cast<ClosedName const*>(nullptr);
+            auto left = std::vector { &expr };
+            while (!left.empty())
+            {
+                auto const& next = *left.back();
+                left.pop_back();
+                if (!_tests.canHold(next.id) || caseOf(_file, next) != nullptr)
+                    continue; // `None` holds nothing.
+                auto const* const name = isPartOfName(_file, next) ? _values.find(next, _names) : nullptr;
+                if (name != nullptr && (name->holds == ClosedName::Holds::OnlyThis))
+                {
+                    found = name;
+                    continue;
+                }
+                auto const inside = _values.in(next);
+                if (inside.empty() || isPartOfName(_file, next))
+                    return nullptr;
+                left.append_range(inside);
+            }
+            return found;
+        }
+
+        TypedFile const& _file;
+        ClosedNames _names;
+        ValueTests const& _tests;
+        Values _values;
     };
 
     /// The work behind closedResultsOf().
     class Finder
     {
       public:
-        Finder(TypedFile const& file, ClosedNames const& closed, ExprTest const& canHold):
-            _file { file }, _closed { closed }, _canHold { canHold }
+        Finder(TypedFile const& file, ClosedNames const& closed, ValueTests const& tests):
+            _file { file }, _closed { closed }, _tests { tests }, _values { file, tests }
         {
         }
 
@@ -34,9 +250,17 @@ namespace
             return std::move(_found);
         }
 
+        /// @return The calls in what the expression gives that could give a closed value.
+        [[nodiscard]] std::vector<ComputedResult> computed(syntax::Expr const& expr) &&
+        {
+            _wantsComputed = true;
+            checkValue(expr);
+            return std::move(_computed);
+        }
+
       private:
         /// Finds each closed value that an expression gives, alone or as a part of something new. What a
-        /// function computes from it is no such value.
+        /// function computes from it is no such value, unless the function passes it on.
         void checkValue(syntax::Expr const& value)
         {
             auto left = std::vector { &value };
@@ -55,20 +279,33 @@ namespace
                     checkUses(next);
                     continue;
                 }
-                if (std::holds_alternative<syntax::Field>(next.node)
-                    || std::holds_alternative<syntax::Index>(next.node))
+                if (isPartOfName(_file, next) && !std::holds_alternative<syntax::Name>(next.node))
                 {
                     // Only of what the arm names it is sure that the type is known.
-                    auto const* const local = rootLocalOf(_file, next);
-                    if (local != nullptr && _closed.contains(local->local) && _canHold(next))
+                    if (_values.find(next, _closed) != nullptr && _tests.canHold(next.id))
                         add(next, GivenAs::Part);
                     continue;
                 }
                 if (auto const* const list = std::get_if<syntax::Comprehension>(&next.node))
                     left.push_back(list->body.get());
                 else
-                    left.append_range(valuesIn(_file, next, CallResult::New));
+                    left.append_range(_values.in(next));
+                if (_wantsComputed)
+                    noteComputed(next);
             }
+        }
+
+        /// Remembers a call that gives a value of its own, or maybe one of the closed ones.
+        void noteComputed(syntax::Expr const& call)
+        {
+            auto const* const callee = calleeOf(_file, call);
+            if (callee == nullptr || caseOf(_file, *callee) != nullptr || !_tests.canHold(call.id)
+                || _tests.passesOn(call))
+                return;
+            for (auto const* const argument: givenIn(_file, call))
+                for (auto const& given: Finder { _file, _closed, _tests }.find(*argument))
+                    if (given.how != GivenAs::Later)
+                        _computed.push_back({ .range = call.range, .name = given.name, .function = callee });
         }
 
         /// Remembers the names that a block or `let … in` gives to code which runs later.
@@ -80,7 +317,8 @@ namespace
                     return;
                 for (auto const& binding: let->bindings)
                     if (auto const* const local = localOf(binding.target->id);
-                        local != nullptr && (!binding.parameters.empty() || runsLater(plain(*binding.body))))
+                        local != nullptr
+                        && (!binding.parameters.empty() || runsLater(withoutParens(*binding.body))))
                         _functions.insert_or_assign(local->local, binding.body.get());
             };
             if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
@@ -104,22 +342,11 @@ namespace
             return target == _file.resolved.targets.end() ? nullptr : std::get_if<LocalRef>(&target->second);
         }
 
-        [[nodiscard]] static syntax::Expr const& plain(syntax::Expr const& expr)
-        {
-            auto const* source = &expr;
-            while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
-                source = paren->inner.get();
-            return *source;
-        }
-
         /// @param use Names a closed value, if it is one.
         void add(syntax::Expr const& use, GivenAs how)
         {
-            auto const* const local = rootLocalOf(_file, use);
-            if (local == nullptr)
-                return;
-            if (auto const name = _closed.find(local->local); name != _closed.end())
-                _found.push_back({ .range = use.range, .name = name->second, .how = how });
+            if (auto const* const name = _values.find(use, _closed))
+                _found.push_back({ .range = use.range, .name = name->text, .how = how, .node = use.id });
         }
 
         /// @return Whether an expression gives code that runs only when what gets it asks for that.
@@ -194,7 +421,7 @@ namespace
                 left.pop_back();
                 auto const* const made = madeCase(next);
                 if (made == nullptr)
-                    left.append_range(valuesIn(_file, next, CallResult::New));
+                    left.append_range(_values.in(next));
                 else if (made->name == "Error")
                     for (auto const* const argument: givenIn(_file, next))
                         checkValue(*argument);
@@ -213,161 +440,66 @@ namespace
 
         TypedFile const& _file;
         ClosedNames const& _closed;
-        ExprTest const& _canHold;
+        ValueTests const& _tests;
+        Values _values;
         /// The code that runs later, by the names that it has in the block.
         std::unordered_map<typedtree::LocalId, syntax::Expr const*> _functions;
         std::vector<ClosedResult> _found;
+        std::vector<ComputedResult> _computed;
+        bool _wantsComputed = false; ///< Whether to look for these, too.
     };
 } // namespace
+
+std::optional<std::string> firstPartOf(syntax::Expr const& access)
+{
+    auto part = std::optional<std::string> {};
+    auto const* source = &access;
+    while (true)
+    {
+        if (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
+        {
+            source = paren->inner.get();
+        }
+        else if (auto const* const field = std::get_if<syntax::Field>(&source->node))
+        {
+            auto const* const row = syntax::findRow(PartNames, field->name, &PartName::name);
+            part = row == nullptr ? field->name : std::string { row->number };
+            source = field->base.get();
+        }
+        else if (auto const* const index = std::get_if<syntax::Index>(&source->node))
+        {
+            part.reset();
+            source = index->base.get();
+        }
+        else
+        {
+            return part;
+        }
+    }
+}
+
+ClosedNames withOtherNames(TypedFile const& file,
+                           syntax::Expr const& expr,
+                           ClosedNames names,
+                           ValueTests const& tests)
+{
+    return names.empty() ? names : OtherNames { file, std::move(names), tests }.find(expr);
+}
 
 std::vector<ClosedResult> closedResultsOf(TypedFile const& file,
                                           syntax::Expr const& expr,
                                           ClosedNames const& closed,
-                                          ExprTest const& canHold)
+                                          ValueTests const& tests)
 {
-    return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed, canHold }.find(expr);
+    return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed, tests }.find(expr);
 }
 
-bool ArmPaths::closes(syntax::Expr const& expr, ArmValue const& value) const
+std::vector<ComputedResult> computedResultsOf(TypedFile const& file,
+                                              syntax::Expr const& expr,
+                                              ClosedNames const& closed,
+                                              ValueTests const& tests)
 {
-    if (auto const* const paren = std::get_if<syntax::Paren>(&expr.node))
-        return closes(*paren->inner, value);
-    auto const* const callee = calleeOf(_file, expr);
-    return callee != nullptr && _isClosing(*callee)
-           && std::ranges::any_of(givenIn(_file, expr),
-                                  [&](syntax::Expr const* argument) { return isHandled(*argument, value); });
-}
-
-bool ArmPaths::closes(syntax::Stmt const& statement, ArmValue const& value) const
-{
-    auto const* const expr = std::get_if<syntax::ExprStmt>(&statement.node);
-    return expr != nullptr && closes(*expr->expr, value);
-}
-
-bool ArmPaths::isExitCall(syntax::Expr const& expr) const
-{
-    auto const* const callee = calleeOf(_file, expr);
-    if (callee == nullptr)
-        return false;
-    auto const& function = functionIn(*callee);
-    if (auto const member = _file.members.find(function.id); member != _file.members.end())
-        return isExit(member->second.function);
-    auto const target = _file.resolved.targets.find(function.id);
-    return target != _file.resolved.targets.end() && isExit(target->second);
-}
-
-bool ArmPaths::isHandled(syntax::Expr const& expr, ArmValue const& value) const
-{
-    auto const isPart = [&](syntax::Expr const* part) {
-        return isHandled(*part, value);
-    };
-    auto const isInOne = [&](auto const& /*node*/) {
-        return std::ranges::any_of(valuesIn(_file, expr, CallResult::New), isPart);
-    };
-    auto const isInAll = [&](auto const& /*node*/) {
-        return std::ranges::all_of(valuesIn(_file, expr, CallResult::New), isPart);
-    };
-    auto const ofCall = [&](syntax::Expr const& function) {
-        // `exit` does not get to the end.
-        return closes(expr, value) || isExitCall(expr)
-               || (caseOf(_file, function) != nullptr && std::ranges::any_of(givenIn(_file, expr), isPart));
-    };
-    auto const ofPart = [&](auto const& /*node*/) {
-        auto const* const local = rootLocalOf(_file, expr);
-        return local != nullptr && value.onlyHolders.contains(local->local) && _canHold(expr);
-    };
-    return std::visit(
-        Overloaded {
-            [&](syntax::Name const& /*node*/) {
-                auto const* const local = rootLocalOf(_file, expr);
-                return local != nullptr && value.names.contains(local->local);
-            },
-            [&](syntax::Field const& node) { return ofPart(node); },
-            [&](syntax::Index const& node) { return ofPart(node); },
-            [&](syntax::Paren const& node) { return isInOne(node); },
-            [&](syntax::Tuple const& node) { return isInOne(node); },
-            [&](syntax::List const& node) { return isInOne(node); },
-            [&](syntax::Record const& node) { return isInOne(node); },
-            [&](syntax::Update const& node) {
-                return std::ranges::any_of(node.fields, [&](syntax::FieldInit const& field) {
-                    return isHandled(*field.value, value);
-                });
-            },
-            [&](syntax::Call const& node) { return ofCall(*node.callee); },
-            [&](syntax::Binary const& node) {
-                if (node.op == syntax::BinaryOp::Pipe)
-                    return ofCall(*node.right);
-                return (node.op == syntax::BinaryOp::Cons || node.op == syntax::BinaryOp::Append)
-                       && isInOne(node);
-            },
-            [&](syntax::If const& node) { return node.otherwise != nullptr && isInAll(node); },
-            [&](syntax::Match const& node) { return isInAll(node); },
-            [&](syntax::LetIn const& node) { return isInOne(node); },
-            [&](syntax::Block const& node) {
-                return isInOne(node)
-                       || std::ranges::any_of(node.statements, [&](syntax::StmtPtr const& statement) {
-                              return closes(*statement, value);
-                          });
-            },
-            [](syntax::Unreachable const& /*node*/) { return true; },
-            [](auto const& /*node*/) { return false; },
-        },
-        expr.node);
-}
-
-template <typename Part>
-bool ArmPaths::canPartLeave(Part const& part, ArmValue const& value) const
-{
-    if constexpr (std::is_same_v<Part, syntax::Expr>)
-        if (isExitCall(part))
-            return true;
-    return std::visit(
-        [&](auto const& node) {
-            using Node = std::remove_cvref_t<decltype(node)>;
-            auto result = false;
-            auto const visit = [&](auto const& child) {
-                result = result || canPartLeave(child, value);
-            };
-            if constexpr (std::is_same_v<Node, syntax::Break> || std::is_same_v<Node, syntax::Continue>
-                          || std::is_same_v<Node, syntax::CommandExpr>)
-            {
-                return true;
-            }
-            else if constexpr (std::is_same_v<Node, syntax::Lambda>
-                               || std::is_same_v<Node, syntax::PlaceholderLambda>
-                               || std::is_same_v<Node, syntax::Lazy> || std::is_same_v<Node, syntax::Seq>)
-            {
-                return false;
-            }
-            else if constexpr (std::is_same_v<Node, syntax::Block>)
-            {
-                for (auto const& statement: node.statements)
-                {
-                    if (closes(*statement, value))
-                        break; // Nothing is open behind it.
-                    visit(*statement);
-                }
-            }
-            else if constexpr (std::is_same_v<Node, syntax::Let>)
-            {
-                for (auto const& binding: node.bindings)
-                    if (binding.parameters.empty())
-                        syntax::forEachChild(binding, visit);
-            }
-            else
-            {
-                syntax::forEachChild(node, visit);
-            }
-            if constexpr (std::is_same_v<Node, syntax::Unary>)
-                result = result || node.op == syntax::UnaryOp::Propagate;
-            return result;
-        },
-        part.node);
-}
-
-bool ArmPaths::canLeave(syntax::Expr const& body, ArmValue const& value) const
-{
-    return canPartLeave(body, value);
+    return closed.empty() ? std::vector<ComputedResult> {} : Finder { file, closed, tests }.computed(expr);
 }
 
 } // namespace endo::frontend

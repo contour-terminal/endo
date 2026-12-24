@@ -111,6 +111,10 @@ add_library(endo-frontend-objects OBJECT
     check/NotLowered.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/OwnedPaths.hpp
+    check/OwnedPaths.cpp
+    check/OwnedValues.hpp
+    check/OwnedValues.cpp
     check/Ownership.hpp
     check/Ownership.cpp
     check/OwnershipAnalysis.hpp

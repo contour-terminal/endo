@@ -30,18 +30,19 @@ namespace
     }
 } // namespace
 
-bool OwnershipAnalysis::isTakenCareOf(syntax::Expr const& body, ClosedNames const& names)
+bool OwnershipAnalysis::isTakenCareOf(syntax::Expr const& body, ClosedNames const& fromPattern)
 {
-    if (std::ranges::any_of(closedResultsOf(_file, body, names, holdTest()),
+    auto const names = withOtherNames(_file, body, fromPattern, _tests);
+    if (std::ranges::any_of(closedResultsOf(_file, body, names, _tests),
                             [](ClosedResult const& result) { return result.how != GivenAs::Later; }))
         return true;
     auto const isNamed = [&](syntax::Expr const* argument) {
-        auto const* const local = localOf(argument->id);
+        auto const* const local = _values.localOf(argument->id);
         return local != nullptr && names.contains(*local);
     };
     return anyExpr(body, [&](syntax::Expr const& expr) {
         auto const* const callee = calleeOf(_file, expr);
-        return callee != nullptr && isFinishing(*callee)
+        return callee != nullptr && _values.isFinishing(*callee)
                && std::ranges::any_of(givenIn(_file, expr), isNamed);
     });
 }
@@ -61,14 +62,14 @@ void OwnershipAnalysis::warnOfArm(syntax::Arm const& arm, ArmValues const& found
             warn(pattern->id,
                  pattern->range,
                  std::format("nothing {}s '{}' if it is a new value",
-                             kindIn(pattern->id, subject->id).verb,
-                             names.begin()->second),
+                             _values.kindIn(pattern->id, subject->id).verb,
+                             names.begin()->second.text),
                  "bind it with 'let use', or open it in a 'match' of its own");
     for (auto const& [pattern, subject, names]: found.unnamed)
     {
-        auto const isWhole = kindOf(pattern->id) != nullptr;
+        auto const isWhole = _values.kindOf(pattern->id) != nullptr;
         // A later arm may get only what has nothing to finish, such as an `Error`.
-        if ((!isWhole && place == ArmPlace::Later) || !canHold(pattern->id) || !canBeNew(*subject)
+        if ((!isWhole && place == ArmPlace::Later) || !_values.canHold(pattern->id) || !canBeNew(*subject)
             || isTakenCareOf(*arm.body, names))
             continue;
         // If a part of the subject belongs to a name, this can be that part, unless a function made the
@@ -77,7 +78,7 @@ void OwnershipAnalysis::warnOfArm(syntax::Arm const& arm, ArmValues const& found
         auto const isOwned = ownerOf(*subject) != nullptr;
         if (isOwned && (!isWhole || callee == nullptr || !makesNew(*callee)))
             continue;
-        auto const verb = kindIn(pattern->id, subject->id).verb;
+        auto const verb = _values.kindIn(pattern->id, subject->id).verb;
         if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern->node))
             warn(pattern->id,
                  pattern->range,
@@ -102,18 +103,18 @@ void OwnershipAnalysis::warnOfUnfinished(syntax::Expr const& expr)
     // What still holds the value has an owner, or is looked at itself.
     auto const* const callee = calleeOf(_file, expr);
     auto const* const field = std::get_if<syntax::Field>(&expr.node);
-    if ((callee == nullptr && (field == nullptr || targetOf(expr.id) != nullptr)) || isFunction(expr.id)
-        || canHold(expr.id))
+    if ((callee == nullptr && (field == nullptr || _values.targetOf(expr.id) != nullptr))
+        || _values.isFunction(expr.id) || _values.canHold(expr.id))
         return;
     auto const isLost = [&](syntax::Expr const& value) {
-        return canHold(value.id) && canBeNew(value) && ownerOf(value) == nullptr;
+        return _values.canHold(value.id) && canBeNew(value) && ownerOf(value) == nullptr;
     };
     auto const warnOf = [&](syntax::Expr const& value, std::string_view unless) {
-        auto const verb = kindIn(value.id, value.id).verb;
+        auto const verb = _values.kindIn(value.id, value.id).verb;
         warn(value.id,
              value.range,
              std::format("nothing {}s this value{}", verb, unless),
-             kindOf(value.id) != nullptr
+             _values.kindOf(value.id) != nullptr
                  ? std::string { "bind it with 'let use'" }
                  : std::format("take it apart with 'match': an arm {}s what it names", verb));
     };
@@ -125,16 +126,13 @@ void OwnershipAnalysis::warnOfUnfinished(syntax::Expr const& expr)
     }
     auto const arguments = givenIn(_file, expr);
     auto const finishes = [&](syntax::Expr const* argument) {
-        return isFinishing(*argument);
+        return _values.isFinishing(*argument);
     };
-    if (isFinishing(*callee) || std::ranges::any_of(arguments, finishes))
+    if (_values.isFinishing(*callee) || std::ranges::any_of(arguments, finishes))
         return;
     auto const takesFunction = std::ranges::any_of(
-        arguments, [&](syntax::Expr const* argument) { return isFunction(argument->id); });
-    auto const& function = functionIn(*callee);
-    auto const member = _file.members.find(function.id);
-    auto const* const target =
-        member == _file.members.end() ? targetOf(function.id) : &member->second.function;
+        arguments, [&](syntax::Expr const* argument) { return _values.isFunction(argument->id); });
+    auto const* const target = _values.functionOf(*callee);
     // The built-in functions do not finish what they are given.
     auto const isSure = target != nullptr && std::holds_alternative<BuiltinRef>(*target) && !takesFunction;
     for (auto const* const argument: arguments)

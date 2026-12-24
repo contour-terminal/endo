@@ -14,48 +14,19 @@
 namespace endo::frontend
 {
 
-namespace
-{
-    /// What messages say about a value of which only the type variable is known.
-    constexpr auto AnyKind = OwnedKind { .finishedBy = {}, .verb = "finish", .participle = "finished" };
-
-    [[nodiscard]] bool isVariable(typedtree::Type const& type)
-    {
-        return std::holds_alternative<typedtree::TypeVariable>(type);
-    }
-
-    /// @return The type behind all parameters.
-    [[nodiscard]] typedtree::TypeId resultOf(typedtree::TypeTable const& types, typedtree::TypeId type)
-    {
-        while (auto const* const function = std::get_if<typedtree::FunctionType>(&types[type]))
-            type = function->result;
-        return type;
-    }
-} // namespace
-
 Ownership findOwnership(RuleInput const& input, Reports& reports)
 {
     return OwnershipAnalysis { input, reports }.run();
 }
 
 OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):
-    _input { input },
     _file { input.file },
-    _kinds { input.catalogue.ownedKinds() },
     _reports { reports },
-    _held { input.file,
-            input.imported,
-            [this](typedtree::Type const& type) { return _kinds.find(type) != nullptr; },
-            HeldTypes::Content::AlsoLater },
-    _heldOrOpen { input.file,
-                  input.imported,
-                  [this](typedtree::Type const& type) {
-                      return isVariable(type) || _kinds.find(type) != nullptr;
-                  },
-                  HeldTypes::Content::AlsoLater }
+    _values { input },
+    _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
+             .passesOn = [this](syntax::Expr const& call) { return passesOn(call); },
+             .isClosing = [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
 {
-    for (auto const* const module: reachableModules(input.imported))
-        _modules.emplace(module->name, module);
 }
 
 Ownership OwnershipAnalysis::run() &&
@@ -68,15 +39,12 @@ Ownership OwnershipAnalysis::run() &&
 
 void OwnershipAnalysis::found(syntax::Pattern const& name, syntax::NamePattern const& /*node*/)
 {
-    auto const* const local = localOf(name.id);
-    if (local == nullptr)
-        return;
-    _givenOn.erase(*local);
-    _newElements.erase(*local);
-    if (auto const type = _file.typeOf.find(name.id); type != _file.typeOf.end())
-        _declared.insert_or_assign(*local, type->second);
-    else
-        _declared.erase(*local);
+    _values.define(name);
+    if (auto const* const local = _values.localOf(name.id))
+    {
+        _givenOn.erase(*local);
+        _newElements.erase(*local);
+    }
 }
 
 void OwnershipAnalysis::found(syntax::Stmt const& /*statement*/, syntax::Let const& let)
@@ -109,77 +77,13 @@ void OwnershipAnalysis::visitArms(std::span<syntax::Arm const> arms,
         visit(*arm.pattern);
         if (arm.guard)
             visit(*arm.guard);
-        auto end = endOf(arm, subject, whole == ArmsOf::Try ? ArmPlace::Try : inMatch);
+        auto [end, newNames] = endOf(arm, subject, whole == ArmsOf::Try ? ArmPlace::Try : inMatch);
         visit(*arm.body);
         // Only what gets the value of the arm has something new; until then, it belongs to the names.
-        _givenOn.insert_range(end.givenOn);
+        _givenOn.insert_range(newNames);
         if (!end.finishes.empty() || !end.givenOn.empty())
             _result.arms.insert_or_assign(arm.pattern->id, std::move(end));
     }
-}
-
-// }}}
-// {{{ Names and types
-
-Target const* OwnershipAnalysis::targetOf(syntax::NodeId node) const
-{
-    auto const target = _file.resolved.targets.find(node);
-    return target == _file.resolved.targets.end() ? nullptr : &target->second;
-}
-
-typedtree::LocalId const* OwnershipAnalysis::localOf(syntax::NodeId node) const
-{
-    auto const* const target = targetOf(node);
-    auto const* const local = target == nullptr ? nullptr : std::get_if<LocalRef>(target);
-    return local == nullptr ? nullptr : &local->local;
-}
-
-bool OwnershipAnalysis::isPropertyRead(Target const& target) const
-{
-    if (auto const* const own = std::get_if<TopLevelRef>(&target))
-        return _file.resolved.bindings.at(std::to_underlying(own->binding)).kind == BindingKind::Getter;
-    auto const* const import = std::get_if<ImportRef>(&target);
-    if (import == nullptr)
-        return false;
-    auto const module = _modules.find(import->module);
-    if (module == _modules.end())
-        return false;
-    auto const value = module->second->values.find(import->name);
-    return value != module->second->values.end() && value->second.kind != ValueKind::Value;
-}
-
-bool OwnershipAnalysis::isFunction(syntax::NodeId node) const
-{
-    auto const* const type = typeOfNode(_file, node);
-    return type != nullptr && std::holds_alternative<typedtree::FunctionType>(*type);
-}
-
-bool OwnershipAnalysis::canHold(syntax::NodeId node)
-{
-    auto const type = _file.typeOf.find(node);
-    return type != _file.typeOf.end() && _heldOrOpen.holds(type->second);
-}
-
-ExprTest OwnershipAnalysis::holdTest()
-{
-    return [this](syntax::Expr const& part) {
-        return canHold(part.id);
-    };
-}
-
-OwnedKind const* OwnershipAnalysis::kindOf(syntax::NodeId node) const
-{
-    auto const* const type = typeOfNode(_file, node);
-    return type == nullptr ? nullptr : _kinds.find(*type);
-}
-
-OwnedKind const& OwnershipAnalysis::kindIn(syntax::NodeId node, syntax::NodeId otherwise)
-{
-    for (auto const each: { node, otherwise })
-        if (auto const type = _file.typeOf.find(each); type != _file.typeOf.end())
-            if (auto const* const held = _held.find(type->second))
-                return *_kinds.find(*held);
-    return AnyKind;
 }
 
 // }}}
@@ -197,7 +101,7 @@ syntax::Expr const& OwnershipAnalysis::rootOf(syntax::Expr const& kept) const
             source = paren->inner.get();
         else if (index != nullptr)
             source = index->base.get();
-        else if (field != nullptr && targetOf(source->id) == nullptr)
+        else if (field != nullptr && _values.targetOf(source->id) == nullptr)
             source = field->base.get();
         else // `M.x` is a name too.
             return *source;
@@ -215,31 +119,55 @@ std::string_view OwnershipAnalysis::rootName(syntax::Expr const& kept) const
 
 syntax::Expr const* OwnershipAnalysis::ownerOf(syntax::Expr const& expr)
 {
+    auto const isPropertyRead = [&](Target const& name) {
+        return _values.isPropertyRead(name);
+    };
     // `None` is a name too, but not that of a value which something else finishes.
-    auto const* const target = targetOf(expr.id);
-    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHold(expr.id))
+    auto const* const target = _values.targetOf(expr.id);
+    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !_values.canHold(expr.id))
         return nullptr;
-    if (isKept(_file, expr, std::bind_front(&OwnershipAnalysis::isPropertyRead, this)))
+    if (isKept(_file, expr, isPropertyRead))
     {
-        auto const* const local = localOf(rootOf(expr).id);
+        auto const* const local = _values.localOf(rootOf(expr).id);
         auto const isNew = local != nullptr && (_newElements.contains(*local) || _givenOn.contains(*local));
         return isNew ? nullptr : &expr;
     }
     for (auto const* const value: valuesIn(_file, expr, CallResult::MayBeArgument))
-        if (auto const* const owner = ownerOf(*value))
+        if (auto const* const owner = _values.isFunction(value->id) ? ownerInside(*value) : ownerOf(*value))
             return owner;
 
     auto const* const comprehension = std::get_if<syntax::Comprehension>(&expr.node);
     if (comprehension == nullptr)
         return nullptr;
     // What it runs over is new, and so are the elements that its body names.
+    auto const elements = comprehension->generators
+                          | std::views::transform([](auto const& each) { return each.pattern.get(); })
+                          | std::ranges::to<std::vector<syntax::Pattern const*>>();
+    return ownerWithNew(elements, *comprehension->body);
+}
+
+syntax::Expr const* OwnershipAnalysis::ownerInside(syntax::Expr const& function)
+{
+    auto const* const lambda = std::get_if<syntax::Lambda>(&functionIn(function).node);
+    if (lambda == nullptr)
+        return nullptr;
+    // What it is given is looked at where that comes from.
+    auto const parameters = lambda->parameters
+                            | std::views::transform([](auto const& each) { return each.pattern.get(); })
+                            | std::ranges::to<std::vector<syntax::Pattern const*>>();
+    return ownerWithNew(parameters, *lambda->body);
+}
+
+syntax::Expr const* OwnershipAnalysis::ownerWithNew(std::span<syntax::Pattern const* const> patterns,
+                                                    syntax::Expr const& body)
+{
     auto outside = _newElements;
-    for (auto const& generator: comprehension->generators)
-        syntax::forEachName(*generator.pattern, [&](syntax::Pattern const& name) {
-            if (auto const* const element = localOf(name.id))
+    for (auto const* const pattern: patterns)
+        syntax::forEachName(*pattern, [&](syntax::Pattern const& name) {
+            if (auto const* const element = _values.localOf(name.id))
                 _newElements.insert(*element);
         });
-    auto const* const owner = ownerOf(*comprehension->body);
+    auto const* const owner = ownerOf(body);
     _newElements = std::move(outside);
     return owner;
 }
@@ -255,56 +183,31 @@ bool OwnershipAnalysis::makesNew(syntax::Expr const& function)
         both != nullptr
         && (both->op == syntax::BinaryOp::ComposeForward || both->op == syntax::BinaryOp::ComposeBackward))
         return makesNew(*both->left) || makesNew(*both->right);
+    return _values.declaresNew(named);
+}
 
-    // What stands for a type variable was given to it, so the type counts that the function is declared with.
-    auto const ofFile = [&](std::optional<typedtree::TypeId> type) {
-        return type && _held.holds(resultOf(_file.types, *type));
-    };
-    auto const ofScheme = [&](Scheme const& scheme) {
-        return _held.holdsIn(scheme.types, resultOf(scheme.types, scheme.type));
-    };
-    auto const typeOf = [&](syntax::NodeId node) {
-        auto const type = _file.typeOf.find(node);
-        return type == _file.typeOf.end() ? std::nullopt : std::optional { type->second };
-    };
-    auto const member = _file.members.find(named.id);
-    auto const* const target = member == _file.members.end() ? targetOf(named.id) : &member->second.function;
-    if (target == nullptr)
-        return ofFile(typeOf(named.id));
-    if (std::holds_alternative<CaseRef>(*target))
-        return false;
-    if (auto const* const own = std::get_if<TopLevelRef>(target))
-        return ofFile(typeOf(_file.resolved.bindings.at(std::to_underlying(own->binding)).node));
-    if (auto const* const local = std::get_if<LocalRef>(target))
-        if (auto const declared = _declared.find(local->local); declared != _declared.end())
-            return ofFile(declared->second);
-    if (auto const* const builtin = std::get_if<BuiltinRef>(target))
-    {
-        auto const* const known = _input.catalogue.findFunction(builtin->name);
-        return known != nullptr && ofScheme(known->type);
-    }
-    if (auto const* const import = std::get_if<ImportRef>(target))
-    {
-        auto const module = _modules.find(import->module);
-        if (module == _modules.end())
-            return false;
-        auto const value = module->second->values.find(import->name);
-        return value != module->second->values.end() && value->second.type && ofScheme(*value->second.type);
-    }
-    return ofFile(typeOf(named.id));
+bool OwnershipAnalysis::passesOn(syntax::Expr const& call)
+{
+    // A function that is passed on can make the values, as in `map (fun name -> File.open name "r") names`.
+    return _values.passesOn(call) && std::ranges::none_of(givenIn(_file, call), [&](auto const* argument) {
+               return _values.isFunction(argument->id) && makesNew(*argument);
+           });
 }
 
 bool OwnershipAnalysis::canBeNew(syntax::Expr const& expr)
 {
-    auto const* const target = targetOf(expr.id);
-    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !canHold(expr.id))
+    auto const isPropertyRead = [&](Target const& name) {
+        return _values.isPropertyRead(name);
+    };
+    auto const* const target = _values.targetOf(expr.id);
+    if ((target != nullptr && std::holds_alternative<CaseRef>(*target)) || !_values.canHold(expr.id))
         return false;
-    if (target != nullptr && isPropertyRead(*target))
+    if (target != nullptr && _values.isPropertyRead(*target))
         return true;
-    if (isKept(_file, expr, std::bind_front(&OwnershipAnalysis::isPropertyRead, this)))
+    if (isKept(_file, expr, isPropertyRead))
         return ownerOf(expr) == nullptr;
     auto const canGiveNew = [&](syntax::Expr const* value) {
-        return isFunction(value->id) ? makesNew(*value) : canBeNew(*value);
+        return _values.isFunction(value->id) ? makesNew(*value) : canBeNew(*value);
     };
     if (auto const* const callee = calleeOf(_file, expr))
         return makesNew(*callee) || std::ranges::any_of(givenIn(_file, expr), canGiveNew);
@@ -312,13 +215,6 @@ bool OwnershipAnalysis::canBeNew(syntax::Expr const& expr)
         list != nullptr && canBeNew(*list->body))
         return true;
     return std::ranges::any_of(valuesIn(_file, expr, CallResult::MayBeArgument), canGiveNew);
-}
-
-bool OwnershipAnalysis::isFinishing(syntax::Expr const& function) const
-{
-    auto const* const target = targetOf(functionIn(function).id);
-    auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
-    return builtin != nullptr && _kinds.isFinishing(builtin->name);
 }
 
 // }}}

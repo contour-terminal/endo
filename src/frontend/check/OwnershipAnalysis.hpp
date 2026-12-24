@@ -12,7 +12,7 @@
 #include <vector>
 
 #include <frontend/check/ClosedResults.hpp>
-#include <frontend/check/HeldTypes.hpp>
+#include <frontend/check/OwnedValues.hpp>
 #include <frontend/check/Ownership.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
@@ -101,7 +101,16 @@ class OwnershipAnalysis: public RuleWalk
 
         std::vector<Open> kept;    ///< The names of values that belong to something else, as far as is known.
         std::vector<Open> unnamed; ///< Each `_`, and each name for something that only holds such values.
-        std::vector<typedtree::LocalId> around; ///< The names of what is around the current part.
+
+        /// The name of something around the current part of the pattern.
+        struct Holder
+        {
+            typedtree::LocalId local {};
+            std::optional<std::string> part; ///< The part of it that the current one belongs to, if known.
+            bool isInside = false;           ///< Whether the current part is not all of it.
+        };
+
+        std::vector<Holder> around; ///< Those of the current part.
     };
 
     // {{{ Ownership.cpp: the walk, and what is new
@@ -110,24 +119,14 @@ class OwnershipAnalysis: public RuleWalk
     /// @param subject What the patterns take apart; for a `try`, its body.
     void visitArms(std::span<syntax::Arm const> arms, syntax::Expr const& subject, ArmsOf whole);
 
-    [[nodiscard]] Target const* targetOf(syntax::NodeId node) const;
-    [[nodiscard]] typedtree::LocalId const* localOf(syntax::NodeId node) const;
-    /// @return Whether a name stands for a property that is read, which makes a new value each time.
-    [[nodiscard]] bool isPropertyRead(Target const& target) const;
-    /// @return Whether an expression or pattern has a function as its value.
-    [[nodiscard]] bool isFunction(syntax::NodeId node) const;
-    /// @return Whether the value of an expression or pattern can have one in it that must be finished, and
-    ///         that a pattern can take out. That does not hold for a function, but for a type variable.
-    [[nodiscard]] bool canHold(syntax::NodeId node);
-    [[nodiscard]] ExprTest holdTest();
-    /// @return The kind of the value of an expression or pattern; null if it must not be finished itself.
-    [[nodiscard]] OwnedKind const* kindOf(syntax::NodeId node) const;
-    /// @return The first kind that the value of an expression or pattern can hold.
-    [[nodiscard]] OwnedKind const& kindIn(syntax::NodeId node, syntax::NodeId otherwise);
-
     /// @return The name, or the field or element of one, that the value of an expression or a part of it
     ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
     [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
+    /// @return The same for what a function gives that is written there; null if it is another one.
+    [[nodiscard]] syntax::Expr const* ownerInside(syntax::Expr const& function);
+    /// @return The same for an expression in which the names of some patterns stand for new values.
+    [[nodiscard]] syntax::Expr const* ownerWithNew(std::span<syntax::Pattern const* const> patterns,
+                                                   syntax::Expr const& body);
     /// @param kept An expression that names a value, or a field or element of one.
     /// @return The name in it that has the value; `_` is one too.
     [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
@@ -136,37 +135,66 @@ class OwnershipAnalysis: public RuleWalk
     [[nodiscard]] bool makesNew(syntax::Expr const& function);
     /// @return Whether the value of an expression can have one in it that must be finished and that is new.
     [[nodiscard]] bool canBeNew(syntax::Expr const& expr);
-    /// @return Whether a function finishes what it is given.
-    [[nodiscard]] bool isFinishing(syntax::Expr const& function) const;
+    /// @return Whether what a call gives can hold what the function is given, and nothing else that is new.
+    [[nodiscard]] bool passesOn(syntax::Expr const& call);
 
     // }}}
     // {{{ OwnershipArms.cpp: what an arm finishes
 
+    /// The end of an arm, and what that means for what is around it.
+    struct FoundEnd
+    {
+        ArmEnd end;
+        std::set<typedtree::LocalId> newNames; ///< All names of what it gives on, also those from inside.
+    };
+
     /// Finds out what an arm finishes, and reports what is wrong with that. A value that it only gives on is
     /// not finished; if that is possible, but not sure, it is an error.
-    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
+    [[nodiscard]] FoundEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
     /// Adds the values in a pattern that must be finished.
+    /// @param subject What the pattern takes apart.
     void addValues(syntax::Pattern const& pattern, syntax::Expr const& subject, ArmValues& found);
+    /// Does so for a part of a pattern.
+    /// @param name The number or field of the part; nothing if it has none.
+    void addPart(syntax::Pattern const& pattern,
+                 syntax::Expr const& subject,
+                 std::optional<std::string> const& name,
+                 ArmValues& found);
+    /// Does so for the names of one value.
     void addNamed(syntax::Pattern const& pattern,
                   syntax::Expr const& subject,
                   OwnedKind const& kind,
                   ArmValues& found);
-    /// @return A value of a pattern, as its arm can use it.
-    [[nodiscard]] ArmValue armValueOf(ArmValues const& found, ArmValues::Value const& value);
-    /// Reports the first place where an arm gives out what it finishes.
-    /// @param names The names of the value.
+    /// @return The names of a value of a pattern, as its arm can use it.
+    [[nodiscard]] ClosedNames namesOf(ArmValues const& found, ArmValues::Value const& value);
+    /// What the body of an arm does with a value.
+    enum class Outcome : uint8_t
+    {
+        Finished, ///< It has to be finished at the end.
+        GivenOn,
+    };
+
+    /// @param values The names of the value in each alternative.
+    /// @param kind Its kind.
+    [[nodiscard]] Outcome outcomeOf(syntax::Expr const& body,
+                                    std::span<ClosedNames const> values,
+                                    OwnedKind const& kind);
+    /// Reports something about the body of an arm, once.
+    void reportArm(syntax::Expr const& body, SourceRange range, std::string message, std::string hint);
+    /// Reports the first place where an arm gives out what it finishes, if there is one.
     /// @param canLeave Whether a path that gives the value on can be left early.
-    /// @return Whether there is one.
-    bool reportFinished(syntax::Expr const& body,
-                        ClosedNames const& names,
+    void reportFinished(syntax::Expr const& body,
+                        std::span<ClosedResult const> results,
                         bool canLeave,
                         OwnedKind const& kind);
+    /// Warns of functions that are given a value and could give it out, although the arm finishes it.
+    void warnOfComputed(syntax::Expr const& body, ClosedNames const& names, OwnedKind const& kind);
 
     // }}}
     // {{{ OwnershipWarnings.cpp: values that nothing finishes
 
     /// @return Whether an arm finishes a value itself, or gives it out.
-    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& names);
+    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& fromPattern);
     /// Warns of what an arm takes and nothing finishes.
     void warnOfArm(syntax::Arm const& arm, ArmValues const& found, ArmPlace place);
     /// Warns of a new value that is only given to a function, or read from.
@@ -176,18 +204,15 @@ class OwnershipAnalysis: public RuleWalk
 
     // }}}
 
-    RuleInput const& _input;
     TypedFile const& _file;
-    OwnedKinds const& _kinds;
     Reports& _reports;
-    std::map<std::string_view, ModuleInterface const*> _modules; ///< All that the types can mention.
-    HeldTypes _held;                                             ///< Finds values of one of the kinds.
-    HeldTypes _heldOrOpen; ///< The same, or a value whose type is a variable.
+    OwnedValues _values;
+    ValueTests _tests;
     Ownership _result;
-    std::map<typedtree::LocalId, typedtree::TypeId> _declared; ///< The types of the locals so far.
     std::set<typedtree::LocalId> _givenOn;     ///< Those whose value an arm gave on. It is still new.
     std::set<typedtree::LocalId> _newElements; ///< See ownerOf(): the elements that nothing else has.
-    std::set<syntax::NodeId> _warned;
+    std::set<syntax::NodeId> _warned;          ///< The places with a warning.
+    std::set<syntax::NodeId> _wrongArms;       ///< The bodies of arms with an error. One is enough for each.
 };
 
 } // namespace endo::frontend

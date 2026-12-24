@@ -16,8 +16,8 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/LoweringNames.hpp>
 #include <frontend/check/Ownership.hpp>
-#include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -89,12 +89,7 @@ struct Owned
     auto names = resolvedWith(source, {}, endo::typedtree::FileKind::Script);
     auto diagnostics = Diagnostics { "t.endo" };
     auto const file = infer(std::move(names.file), catalogue, {}, diagnostics);
-    auto reports = Reports {};
-    auto const none = ModuleExports {};
-    auto const ownership = findOwnership(
-        { .file = file, .catalogue = catalogue, .imported = none, .part = nullptr, .ownership = nullptr },
-        reports);
-    std::move(reports).moveTo(diagnostics);
+    auto const ownership = checkRules(file, catalogue, {}, diagnostics);
     return { .arms = ArmWriter { file, ownership }.write(),
              .text = messages({ diagnostics.all().begin(), diagnostics.all().end() }) };
 }
@@ -157,6 +152,152 @@ TEST_CASE("Ownership: what an arm finishes and what it gives on")
         CAPTURE(body);
         auto const found = ownedIn(std::format("{}{}", Functions, body));
         CAPTURE(found.text);
+        CHECK(found.arms == arms);
+    }
+}
+
+TEST_CASE("Ownership: a value is followed through branches, loops and other names")
+{
+    constexpr auto MaybeClosed = std::string_view {
+        "'h' may be closed here already -> close it in each path that does not give it out"
+    };
+    constexpr auto Twice =
+        std::string_view { "'h' is given out twice -> a value has one owner: give it out once" };
+
+    struct Row
+    {
+        std::string_view body;     ///< Behind `| Ok h ->`.
+        std::string_view expected; ///< Empty if nothing is reported.
+        std::string_view arms = "7: gives h\n";
+    };
+
+    for (auto const& [body, expected, arms]: std::to_array<Row>({
+             // In some path it is closed already.
+             { .body = "if c then File.close h\n        Some h", .expected = MaybeClosed },
+             { .body = "for _ in [1; 2] do File.close h\n        Some h", .expected = MaybeClosed },
+             { .body = "while c do File.close h\n        Some h", .expected = MaybeClosed },
+             { .body = "File.close h\n        Some h", .expected = MaybeClosed },
+             { .body = "each (fun _ -> File.close h) [1]\n        Some h", .expected = MaybeClosed },
+             { .body = "let close () = File.close h\n        close ()\n        Some h",
+               .expected = MaybeClosed },
+             { .body = "match h with\n        | y -> File.close y\n        Some h", .expected = MaybeClosed },
+             { .body = "[h] |> each File.close\n        Some h", .expected = MaybeClosed },
+             { .body = "if c then\n            File.close h\n            None\n        else Some h",
+               .expected = "" },
+             { .body = "if c then\n            File.close h\n            unreachable\n        Some h",
+               .expected = "" },
+             { .body = "File.close h\n        None", .expected = "", .arms = "7: File.close h\n" },
+             // Another name for it, or for a part that is it.
+             { .body = "match h with\n        | y -> Some y", .expected = "" },
+             { .body = "match Some h with\n        | Some y -> Some y\n        | None -> None",
+               .expected = "is closed at the end of this arm -> write 'File.close h'",
+               .arms = "7: File.close h\n" },
+             { .body = "match (h, 1) with\n        | (y, _) -> Some y", .expected = "" },
+             { .body = "match h with\n        | y -> if c then Some y else None",
+               .expected = "'h' is closed at the end of this arm",
+               .arms = "7: File.close h\n" },
+             { .body = "match (o, h) with\n        | (Some y, _) -> Some y\n        | _ -> None",
+               .expected = "",
+               .arms = "7: File.close h\n" },
+             // Twice.
+             { .body = "Some (h, h)", .expected = Twice },
+             { .body = "Some [h; h]", .expected = Twice },
+             { .body = "match h with\n        | y -> Some (h, y)", .expected = Twice },
+             { .body = "Some (if c then h else h)", .expected = "" },
+             { .body = "Some (h, look h)", .expected = "" },
+             // Through a function.
+             { .body = "Some (same h)", .expected = "" },
+             { .body = "h |> same |> Some", .expected = "" },
+             { .body = "Some (wrap h)",
+               .expected = "'h' is closed at the end of this arm, and 'wrap' may give it out",
+               .arms = "7: File.close h\n" },
+             { .body = "Some (look h)", .expected = "", .arms = "7: File.close h\n" },
+             // What a loop leaves is not the arm.
+             { .body = "for _ in [1] do break\n        Some h", .expected = "" },
+         }))
+    {
+        CAPTURE(body);
+        auto const found = ownedIn(std::format(
+            "{}match make p with\n    | Ok h ->\n        {}\n    | Error _ -> None", Functions, body));
+        CAPTURE(found.text);
+        CHECK(found.text.contains(expected));
+        CHECK(std::ranges::count(found.text, '\n') == (expected.empty() ? 0 : 1));
+        CHECK(found.arms == arms);
+    }
+}
+
+TEST_CASE("Ownership: a value is followed through what holds it")
+{
+    struct Row
+    {
+        std::string_view body;
+        std::string_view expected;
+        std::string_view arms;
+    };
+
+    for (auto const& [body, expected, arms]: std::to_array<Row>({
+             // `.1` is another part.
+             { .body = "match (make p, make q) with\n    | (Ok x, Error _) as r -> Some r.1\n    | _ -> None",
+               .expected = "",
+               .arms = "7: File.close x\n" },
+             { .body = "match (make p, 1) with\n    | (Ok x, _) as r -> Some r.snd\n    | _ -> None",
+               .expected = "",
+               .arms = "7: File.close x\n" },
+             { .body = "match make p with\n    | Ok h -> (h, h)\n    | Error _ -> unreachable",
+               .expected = "7:19 'h' is given out twice",
+               .arms = "7: gives h\n" },
+             { .body = "match make p with\n    | Ok h -> [h; h]\n    | Error _ -> []",
+               .expected = "7:19 'h' is given out twice",
+               .arms = "7: gives h\n" },
+             { .body = "match last hs with\n    | Some h -> look h\n    | None -> 0",
+               .expected = "",
+               .arms = "" },
+             // A function that is passed on can make the value, or give one that belongs to a name.
+             { .body =
+                   "match Option.map (fun p -> File.open p \"r\") (Some p) with\n    | Some (Ok h) -> look "
+                   "h\n    | _ -> 0",
+               .expected = "",
+               .arms = "7: File.close h\n" },
+             { .body =
+                   "match Option.map (fun _ -> o) (Some p) with\n    | Some (Some h) -> look h\n    | _ -> "
+                   "0",
+               .expected = "",
+               .arms = "" },
+             { .body = "match Option.map (fun p -> if c then make p else Ok hs[0]) (Some p) with\n    | Some "
+                       "(Ok h) -> look h\n    | _ -> 0",
+               .expected = "7:16 nothing closes 'h' if it is a new value",
+               .arms = "" },
+             // Another name gave it on, so it is new for what is around it.
+             { .body =
+                   "match (match make p with | Ok h -> (match h with | y -> Some y) | Error _ -> None) with"
+                   "\n    | Some k -> look k\n    | None -> 0",
+               .expected = "",
+               .arms = "7: File.close k\n6: gives h\n" },
+             // The block closes it under every name.
+             { .body = "let use f = (File.open p \"r\")?\n    match f with\n    | y -> Ok y",
+               .expected = "8:15 'f' is closed at the end of this block",
+               .arms = "" },
+             { .body = "let use f = (File.open p \"r\")?\n    Ok (same f)",
+               .expected = "7:14 'f' is closed at the end of this block",
+               .arms = "" },
+             // Only an arm that closes something cannot have a `yield`.
+             { .body =
+                   "seq {\n        match hs.head with\n        | Some h -> yield look h\n        | None -> "
+                   "()\n    }",
+               .expected = "",
+               .arms = "" },
+             { .body =
+                   "seq {\n        match make p with\n        | Ok h -> yield look h\n        | Error _ -> "
+                   "()\n    }",
+               .expected = "8:19 'yield' cannot stand in an arm that closes a value",
+               .arms = "8: File.close h\n" },
+         }))
+    {
+        CAPTURE(body);
+        auto const found = ownedIn(std::format("{}{}", Functions, body));
+        CAPTURE(found.text);
+        CHECK(found.text.starts_with(expected));
+        CHECK(std::ranges::count(found.text, '\n') == (expected.empty() ? 0 : 1));
         CHECK(found.arms == arms);
     }
 }
