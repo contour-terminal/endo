@@ -122,9 +122,7 @@ namespace
                                         : std::nullopt,
                         .completerFolders =
                             completerFolders(options.profile == Profile::Used ? config : std::nullopt),
-                        // Not before a config is resolved once, and what was shown of it is what runs: until
-                        // then, one could bring names that `dirconfig allow` did not show.
-                        .home = std::nullopt },
+                        .home = core::platform::homeDirectory(*variables) },
             // Looked up once, so that no config can change it.
             .trustFolder = config.value_or(std::filesystem::path {}) / "endo" / "trusted-configs",
             .moduleFolders = options.moduleFolders,

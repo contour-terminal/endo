@@ -327,6 +327,75 @@ def check_init(endo: str, home: str) -> None:
     shell.has_ended()
 
 
+def check_directory_config(endo: str, home: str) -> None:
+    """A folder's config runs only once it is allowed, as it was then, and leaving the folder takes it back."""
+    project = os.path.join(home, "project")
+    config = os.path.join(project, ".local-env.endo")
+    os.mkdir(project)
+    text = (
+        "let harmless = 1\n"
+        "let ls (x: str): str = x\n"
+        "let say_config ...words = & echo config says ...words\n"
+        'let export EDITOR = "of-config"\n'
+        'let export ONLY_THERE = "there"\n'
+    )
+    with open(config, "w", encoding="utf-8") as file:
+        file.write(text)
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes, answer: bytes = b"") -> bytes:
+        """What was shown from the start of the line's command to the next prompt."""
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = b""
+        if answer:
+            shown = shell.read_until(b"[y/N] ")
+            shell.send(answer + b"\r")
+        return shown + shell.read_until(PROMPT)
+
+    def expect_shown(what: str, shown: bytes, *parts: bytes) -> None:
+        for part in parts:
+            if part not in shown:
+                raise AssertionError(f"{what}: no {part!r} in {shown!r}")
+
+    def expect_state(what: str, state: bytes, code: bytes) -> None:
+        """The two variables, and whether the function of the config is there."""
+        expect_shown(what, run(b'echo "<$EDITOR|$ONLY_THERE>"'), b"<" + state + b">")
+        shown = run(b"say_config hello")
+        expect_shown(f"{what}, the function", shown, FINISHED + code)
+        expect(f"{what}, the function runs", b"config says hello" in shown, code == b"0")
+
+    run(b"export EDITOR=before")
+    expect_shown("not allowed", run(b"cd project"), b"found but not trusted", b"dirconfig allow")
+    expect_state("not allowed", b"before|", b"127")
+    expect_shown("answer no", run(b"dirconfig allow", b"n"), b"nothing has changed")
+    expect_state("answer no", b"before|", b"127")
+
+    question = run(b"dirconfig allow", b"y")
+    expect_shown("the question", question, b"it runs commands", b"harmless: i64", b"endo: trusted")
+    places = [question.find(name) for name in (b"  EDITOR: env", b"  harmless: ")]
+    expect("variables come first in the question", -1 < places[0] < places[1], True)
+    places = [question.find(name) for name in (b"  ls: ", b"<- hides the command", b"  harmless: ")]
+    expect("what hides a command comes first too", -1 < places[0] < places[1] < places[2], True)
+    expect_state("allowed", b"of-config|there", b"0")
+
+    run(b"cd ..")
+    expect_state("left", b"before|", b"127")
+    expect("nothing is said on entering", b"endo:" in run(b"cd project"), False)
+    expect_state("entered again", b"of-config|there", b"0")
+
+    run(b"cd ..")
+    with open(config, "a", encoding="utf-8") as file:
+        file.write("let more = 2\n")
+    expect_shown("changed", run(b"cd project"), b"has changed since you trusted it")
+    expect_state("changed", b"before|", b"127")
+    shell.hang_up()
+    shell.has_ended()
+    os.remove(config)
+    os.rmdir(project)
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -462,6 +531,7 @@ def main() -> int:
             check_calls(endo, home)
             check_lines(endo, home)
             check_init(endo, home)
+            check_directory_config(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
             check_blocks(endo, home)

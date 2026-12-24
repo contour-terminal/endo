@@ -58,6 +58,38 @@ endo --no-profile -c 'echo "no init.endo loaded"'
 A folder can have a file `.local-env.endo`. Endo runs it when you enter the folder or one below it, once you have
 allowed it with [`dirconfig allow`](shell/builtins.md#dirconfig).
 
+The first time you enter, Endo only tells you that the file is there. Read the file, and then allow it:
+
+```
+$ cd project
+endo: directory config found but not trusted: '/home/me/project/.local-env.endo'
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: run 'dirconfig allow /home/me/project' to trust it
+$ dirconfig allow
+endo: '/home/me/project/.local-env.endo'
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: read the file before you agree
+It defines:
+  EDITOR: environment variable
+  ls: str -> str   <- hides the command or function of this name
+  port: i64
+Trust it as it is now, and run it? [y/N]
+```
+
+The list starts with the environment variables and with what hides a command or an earlier name. These are always
+all there. Of the other names there are at most 40, and Endo counts the rest. The list does not tell what the file
+*runs*: any command in it runs with your rights as soon as you agree.
+
+- **Your approval is for the text that Endo has read.** It ends when the file changes, or a module that it
+  imports. Then Endo tells you on entering, and nothing runs until you allow it again. Modules from your own module
+  folder do not count, unless the project is in there. Programs and scripts that the file starts are not checked.
+- `dirconfig deny` keeps the file from running without telling you each time. `dirconfig revoke` forgets either
+  decision.
+- `dirconfig status` tells which files count in the current folder and whether they are active, and `dirconfig list`
+  all your decisions.
+- `dirconfig reload` runs the allowed files again.
+- If a module has changed since this shell read it, `dirconfig allow` refuses. Start a new shell, and allow it there.
+
 When you leave the folder, Endo takes back what the file has changed:
 
 - Variables get the value from before. One that the file has added is gone, and one that it has removed is back.
