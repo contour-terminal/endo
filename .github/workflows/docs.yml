@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+env:
+  LLVM_VERSION: "22"
+  EMSDK_VERSION: "7.0.5"
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -22,6 +26,46 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # The playground: the compiler as WebAssembly, beside its page
+      - name: Install clang
+        run: |
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh ${{ env.LLVM_VERSION }}
+      - name: Install CMake
+        uses: ssrobins/install-cmake@v1
+      - name: Install Ninja
+        uses: seanmiddleditch/gha-setup-ninja@master
+      - name: Build the tool that assembles the runtime module
+        run: |
+          cmake --preset clang-release \
+            -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} \
+            -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+          cmake --build build/clang-release --target endo-assemble-wat
+      - uses: actions/checkout@v4
+        with:
+          repository: emscripten-core/emsdk
+          ref: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd # 7.0.5
+          path: build/emsdk
+      - name: Install Emscripten
+        run: |
+          build/emsdk/emsdk install ${{ env.EMSDK_VERSION }}
+          build/emsdk/emsdk activate ${{ env.EMSDK_VERSION }}
+      - name: Build the playground
+        run: |
+          source build/emsdk/emsdk_env.sh
+          cmake --preset emscripten-release -DENDO_HOST_TOOLS_DIR="$PWD/build/clang-release/src/runtime"
+          cmake --build --preset emscripten-release --target endo-playground
+      - name: Test the playground
+        run: |
+          source build/emsdk/emsdk_env.sh
+          node build/emscripten-release/src/playground/test.mjs tests
+          node build/emscripten-release/src/playground/test.mjs docs/assets/playground/examples
+      - name: Put the playground beside its page
+        run: >
+          cd build/emscripten-release/src/playground &&
+          cp endo-playground.mjs endo-playground.wasm run.mjs values.wasm "$GITHUB_WORKSPACE/docs/assets/playground/"
 
       # Build and deploy documentation
       - name: Install Python dependencies

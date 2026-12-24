@@ -1636,7 +1636,7 @@ Milestone 5: Developer Tools
 - [ ] Milestone 3 Phase 3.1 and 3.2 complete (basic AI integration)
 - [ ] Passes comprehensive test suite on Linux and Windows
 - [x] Documentation complete (user guide, configuration reference) — MkDocs site in `docs/`
-- [ ] Browser playground; the one of the versions up to 0.2.0 is gone
+- [x] Browser playground: a program in one file, without commands, files and imports. Not yet: a prompt that keeps definitions
 - [ ] Performance acceptable for interactive use (< 50ms prompt latency)
 - [ ] No critical or high-severity bugs
 

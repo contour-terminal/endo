@@ -1,0 +1,11 @@
+# description: Functions
+# expect: 7
+# expect: 13
+uses console
+
+let add (x: i64) (y: i64): i64 = x + y
+
+let addTen = add 10
+
+println (add 3 4)
+println (addTen 3)

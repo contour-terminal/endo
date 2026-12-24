@@ -1,12 +1,25 @@
 ---
 title: Playground
-description: The playground is not available for now.
+description: Write Endo programs and run them in the browser.
 ---
 
 # Playground
 
-The playground is not available for now. It ran the previous implementation of Endo, compiled to
-WebAssembly, and Endo cannot be compiled for the browser at this time. It is planned to bring the
-playground back; there is no date for it.
+Write a program and run it, here in the browser. Nothing is sent anywhere: Endo's compiler runs in this page as
+WebAssembly, and so does your program.
 
-To try the language, [build Endo](getting-started.md) and run a script or type at the prompt.
+<div id="endo-playground"><p>The playground needs JavaScript.</p></div>
+
+Ctrl+Enter, or Cmd+Enter on a Mac, runs the program too. A click on the place of a mistake selects it.
+
+## What is different here
+
+- A program is checked, compiled and run as `endo` does it. The tests of Endo that need no system run on the
+  playground too.
+- A browser has no system for programs. So there are no commands such as `& ls`, no files, processes, environment,
+  clock or network. The playground says which function is missing, and does not start the program.
+- It is a program in one file: there are no imports of other files, and no prompt that keeps your definitions.
+- Stop ends the program at once, without its cleanup.
+- It needs Chrome or Edge 137, Firefox 131 or Safari 18.4, or a newer version of them.
+
+For everything else, [install Endo](getting-started.md).
