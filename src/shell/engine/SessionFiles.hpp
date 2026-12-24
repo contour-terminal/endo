@@ -14,6 +14,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -39,7 +40,8 @@ struct SessionPlaces
     std::optional<std::filesystem::path> initFile; ///< `init.endo`; nothing if it is not wanted.
     /// The folders of completers. Of two files with the same name, that in the earlier folder runs.
     std::vector<std::filesystem::path> completerFolders;
-    /// The last folder in which configs are looked for on the way up; without it there are none.
+    /// The last folder in which configs are looked for on the way up; without it there are none, and
+    /// `dirconfig` refuses to work.
     std::optional<std::filesystem::path> home;
 };
 
@@ -169,10 +171,31 @@ class SessionFiles final: public PartFollower
     /// @return How it ended; nothing if it did not run.
     std::optional<PromptLines::Result> enter(PromptLines& lines, Config& config, Mention mention);
 
-    /// @return The text of a config if it is allowed.
-    [[nodiscard]] std::optional<std::string> allowedText(std::filesystem::path const& config,
-                                                         ConfigHash& hash,
-                                                         Mention mention);
+    /// What the user has decided about a config as it is now.
+    enum class Trust : uint8_t
+    {
+        Undecided, ///< Nothing; or it was denied, and has changed since.
+        Denied,
+        Changed, ///< It was allowed, but was different then.
+        Allowed,
+    };
+
+    /// How a state is told by `dirconfig status`.
+    struct TrustText;
+
+    /// A config and the decision about it.
+    struct Judged
+    {
+        Trust trust {};
+        std::unique_ptr<ResolvedConfig> config; ///< Null if there never was a decision: then nothing is read.
+    };
+
+    /// @return What the user has decided about a config; or a message why that or the config is not known.
+    [[nodiscard]] std::expected<Judged, std::string> judge(std::filesystem::path const& config) const;
+
+    /// @return A config if it is allowed. If not, says so.
+    [[nodiscard]] std::unique_ptr<ResolvedConfig> allowedConfig(std::filesystem::path const& config,
+                                                                Mention mention);
 
     /// Runs a file that needs no trust.
     /// @return How it ended; nothing if there is none, or it cannot be read.
@@ -185,17 +208,18 @@ class SessionFiles final: public PartFollower
     [[nodiscard]] Answer deny(std::filesystem::path const& config);
     [[nodiscard]] Answer revoke(std::filesystem::path const& config);
     [[nodiscard]] Answer list() const;
+    /// Tells of each config that counts here whether it is allowed and runs.
+    [[nodiscard]] Answer status() const;
     [[nodiscard]] Answer reload();
 
-    /// @return A config and the modules that it needs, as they are now; or what is wrong.
-    [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, commands::CommandError> filesOf(
+    /// @return A config as it is now; or what is wrong.
+    [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, commands::CommandError> resolved(
         std::filesystem::path const& config) const;
 
-    /// Keeps a decision about these texts, and lets the next follow() act on it.
-    [[nodiscard]] std::expected<void, commands::CommandError> decide(
-        std::filesystem::path const& config,
-        std::span<frontend::NeededFile const> files,
-        TrustDecision decision);
+    /// Keeps a decision about exactly these texts, and lets the next follow() act on it.
+    [[nodiscard]] std::expected<void, commands::CommandError> decide(std::filesystem::path const& config,
+                                                                     ResolvedConfig const& texts,
+                                                                     TrustDecision decision);
 
     /// @return The config that an argument of `dirconfig` means, that of the working directory without one.
     [[nodiscard]] std::expected<std::filesystem::path, commands::CommandError> configOf(

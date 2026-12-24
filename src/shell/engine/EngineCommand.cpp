@@ -252,7 +252,7 @@ std::vector<std::filesystem::path> withUserModules(std::vector<std::filesystem::
     return first;
 }
 
-int runLines(TTY& tty)
+int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
 {
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
@@ -277,7 +277,7 @@ int runLines(TTY& tty)
         return EXIT_FAILURE;
     }
     auto frontEnd =
-        frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, withUserModules({}) };
+        frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, moduleFolders };
     auto const trees = treesOf(frontEnd);
     auto const noColor = services.environment.get("NO_COLOR").value_or("");
     auto messages = TerminalMessages {
@@ -298,9 +298,9 @@ int runFile(std::string_view path,
     return runFile(NativeTTY::instance(), path, arguments, moduleFolders);
 }
 
-int runLines()
+int runLines(std::vector<std::filesystem::path> const& moduleFolders)
 {
-    return runLines(NativeTTY::instance());
+    return runLines(NativeTTY::instance(), moduleFolders);
 }
 
 } // namespace endo::engine

@@ -33,13 +33,14 @@ struct Program
 }
 
 /// @param source The text of a program of the corpus.
-/// @return Whether only endo-test can make something of it: it holds several files, continues another one,
-/// uses
-///         a folder with modules, or is marked since something that it needs is missing.
+/// @return Whether only endo-test can make something of it: it holds several files or lines for the prompt,
+///         continues another one, uses a folder with modules, or is marked since something that it needs is
+///         missing.
 [[nodiscard]] inline bool isOnlyForEndoTest(std::string_view source)
 {
     return std::ranges::any_of(
-        std::array { "\n# aux-file:", "\n# source-file:", "\n# module-path:", "\n# skip:" },
+        std::array {
+            "\n# aux-file:", "\n# source-file:", "\n# module-path:", "\n# skip:", "\n# mode: prompt" },
         [&](std::string_view directive) { return source.contains(directive); });
 }
 
