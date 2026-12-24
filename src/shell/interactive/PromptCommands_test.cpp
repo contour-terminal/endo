@@ -70,6 +70,7 @@ TEST_CASE("prompt.did_you_mean")
     CHECK_FALSE(prompt.take().contains("did you mean"));
 
     std::filesystem::create_directory(prompt.home / "projects");
+    prompt.workingDirectory.addValidPath((prompt.home / "projects").generic_string());
     CHECK(prompt("cd projcts").exitCode == 1);
     CHECK_THAT(prompt.take(), ContainsSubstring(", did you mean 'projects'?"));
     CHECK(prompt("cd zzz_unlikely").exitCode == 1);

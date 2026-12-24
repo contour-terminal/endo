@@ -210,9 +210,9 @@ struct PromptSession::State
             auto const meant = lines && lines->isRunningTyped() ? words.closestCommand(name) : std::string {};
             return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
         };
-        services.explainMissingFolder = [this](std::string_view folder) {
+        services.explainMissingFolder = [this](std::string_view missing) {
             auto const meant =
-                lines && lines->isRunningTyped() ? words.closestFolder(folder) : std::string {};
+                lines && lines->isRunningTyped() ? words.closestFolder(missing) : std::string {};
             return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
         };
         // Now, since the file is written as a whole after a line: what is not known here would be lost.

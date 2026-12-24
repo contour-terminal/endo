@@ -173,7 +173,7 @@ TEST_CASE("ShellCommandWords: what a command could have been", "[strict-line]")
 TEST_CASE("ShellCommandWords: the closest folder", "[strict-line]")
 {
     auto shell = TestShell {};
-    REQUIRE(shell.workingDirectory.currentDirectory() == "/work");
+    REQUIRE(shell.workingDirectory.changeDirectory("/work").has_value());
     for (auto const* const name: { "/work/projects/endo", "/work/projects/isoline", "/work/bad\033name" })
         shell.files.addDirectory(name);
     shell.files.addFile("/work/projekts", "");

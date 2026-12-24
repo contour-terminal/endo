@@ -16,6 +16,7 @@
 #include <format/StrictFormatter.hpp>
 #include <format/Verification.hpp>
 #include <frontend/SourcePosition.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 
