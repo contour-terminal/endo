@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/NumberText.hpp>
 #include <frontend/check/PropertyHints.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -92,7 +93,7 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Unary const& node, TermId
         case syntax::UnaryOp::Negate: {
             auto const type = inferPlain(*node.operand);
             if (requireNumber(*node.operand, type, "-"))
-                give(expr, expected, type);
+                give(expr, expected, computedType(type));
             else
                 giveUp(expr, expected);
             return;
@@ -143,14 +144,39 @@ void Inferrer::wrongTextOperator(syntax::Expr const& expr, syntax::Binary const&
                             : std::string {});
 }
 
-bool Inferrer::areMixedIntegers(TermId left, TermId right) const
+bool Inferrer::isWholeNumber(TermId type) const
 {
-    auto const isInteger = [&](TermId type) {
-        return _unifier.kind(type) == TermKind::Primitive && _unifier.isNumber(type)
-               && !_unifier.is(type, Primitive::F64) && !_unifier.is(type, Primitive::F32);
+    if (!_unifier.isNumber(type))
+        return false;
+    if (_unifier.kind(type) == TermKind::Variable)
+        return (_unifier.state(type).numbers & Fractions) == 0;
+    return !_unifier.is(type, Primitive::F64) && !_unifier.is(type, Primitive::F32);
+}
+
+bool Inferrer::standAlone(syntax::Binary const& node, TermId left, TermId right) const
+{
+    if (_conditions == 0 || !isWholeNumber(left) || !isWholeNumber(right))
+        return false;
+    // A number that is written there gets the type of the other side, if it fits in that.
+    auto const takes = [&](syntax::Expr const& expr, TermId own, TermId other) {
+        auto const* part = &expr;
+        while (true)
+        {
+            auto const* const paren = std::get_if<syntax::Paren>(&part->node);
+            auto const* const unary = std::get_if<syntax::Unary>(&part->node);
+            if (paren != nullptr)
+                part = paren->inner.get();
+            else if (unary != nullptr && unary->op == syntax::UnaryOp::Negate)
+                part = unary->operand.get();
+            else
+                break;
+        }
+        auto const* const number = std::get_if<syntax::NumberLit>(&part->node);
+        return number != nullptr && _unifier.kind(own) == TermKind::Variable
+               && (_unifier.kind(other) != TermKind::Primitive
+                   || fits(number->text, _unifier.primitiveOf(other)));
     };
-    return _conditions > 0 && isInteger(left) && isInteger(right)
-           && _unifier.primitiveOf(left) != _unifier.primitiveOf(right);
+    return !takes(*node.left, left, right) && !takes(*node.right, right, left);
 }
 
 void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
@@ -197,7 +223,7 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         giveUp(expr, expected);
         return;
     }
-    if (areMixedIntegers(left, right))
+    if (standAlone(node, left, right))
     {
         give(expr, expected, primitive(Primitive::BigInt));
         return;
@@ -208,7 +234,7 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         giveUp(expr, expected);
         return;
     }
-    give(expr, expected, left);
+    give(expr, expected, computedType(left));
 }
 
 void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
@@ -216,7 +242,7 @@ void Inferrer::comparison(syntax::Expr const& expr, syntax::Binary const& node, 
     using enum syntax::BinaryOp;
     auto const left = inferPlain(*node.left);
     auto const right = inferPlain(*node.right);
-    if (auto const both = areMixedIntegers(left, right) ? std::optional { left } : _aliases.join(left, right))
+    if (auto const both = standAlone(node, left, right) ? std::optional { left } : _aliases.join(left, right))
     {
         limit(expr,
               *both,

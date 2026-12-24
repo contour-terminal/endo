@@ -38,6 +38,7 @@
 #include <nlohmann/json.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
+#include <verifier/Proofs.hpp>
 
 namespace endo::check
 {
@@ -82,6 +83,13 @@ namespace
         Yes,
     };
 
+    /// Whether a solver is asked about the places that need a proof.
+    enum class Prove : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// Whether the signatures of the modules are written.
     enum class Signatures : uint8_t
     {
@@ -97,6 +105,8 @@ namespace
         std::set<Output> outputs;                       ///< What was asked for, instead of the summary.
         Fix fix {};                                     ///< Whether to correct the files.
         Signatures signatures {};                       ///< Whether to write signatures.
+        Prove prove {};                                 ///< Whether to prove that nothing can fail.
+        std::string solver;                             ///< The name of the solver; empty for the first one.
         Help help {};                                   ///< Whether the help was asked for.
 
         /// @return What to print.
@@ -131,6 +141,16 @@ namespace
           .help =
               "Write for each module Tools.endo what it offers and which effects that has into Tools.endoi",
           .apply = [](CheckOptions& options, std::string_view) { options.signatures = Signatures::Yes; } },
+        { .name = "--prove",
+          .shortName = {},
+          .value = {},
+          .help = "Prove that no check can fail while the files run; what is not proven is an error",
+          .apply = [](CheckOptions& options, std::string_view) { options.prove = Prove::Yes; } },
+        { .name = "--solver",
+          .shortName = {},
+          .value = "NAME",
+          .help = "Ask this solver for the proofs, see below",
+          .apply = [](CheckOptions& options, std::string_view value) { options.solver = value; } },
         { .name = "--json",
           .shortName = {},
           .value = {},
@@ -215,9 +235,19 @@ namespace
             "'{}' is a {}, and has no signatures", frontend::pathForMessage(name), other->name);
     }
 
+    /// @return The solver that the options name, or null if there is none of that name.
+    [[nodiscard]] SolverChoice const* chosenSolver(CheckOptions const& options,
+                                                   std::span<SolverChoice const> solvers)
+    {
+        auto const chosen = options.solver.empty()
+                                ? solvers.begin()
+                                : std::ranges::find(solvers, options.solver, &SolverChoice::name);
+        return chosen == solvers.end() ? nullptr : &*chosen;
+    }
+
     /// @return The options, or what is wrong with them together.
-    [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(CheckOptions options,
-                                                                           FileSystem const& fs)
+    [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(
+        CheckOptions options, FileSystem const& fs, std::span<SolverChoice const> solvers)
     {
         if (options.help == Help::Yes)
             return options;
@@ -228,6 +258,15 @@ namespace
             return std::unexpected(std::format("'{}' and '{}' exclude each other",
                                                options.fix == Fix::Yes ? "--fix" : "--signatures",
                                                options.output() == Output::Json ? "--json" : "--tree"));
+        if (!options.solver.empty() && options.prove == Prove::No)
+            return std::unexpected("'--solver' needs '--prove'");
+        if (!options.solver.empty() && chosenSolver(options, solvers) == nullptr)
+        {
+            auto names = std::string {};
+            for (auto const& each: solvers)
+                names += std::format("{}'{}'", names.empty() ? "" : ", ", each.name);
+            return std::unexpected(std::format("there is no solver '{}', only {}", options.solver, names));
+        }
         if (options.paths.empty())
             return std::unexpected("no file or folder is given");
         if (options.output() == Output::Tree
@@ -241,7 +280,7 @@ namespace
     }
 
     /// @return The text for `--help`.
-    [[nodiscard]] std::string helpText()
+    [[nodiscard]] std::string helpText(std::span<SolverChoice const> solvers)
     {
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
@@ -263,6 +302,10 @@ namespace
                                            def.value);
             text += std::format("  {:<18} {}\n", names, def.help);
         }
+        if (!solvers.empty())
+            text += "\nSolvers, of which the first one is asked without --solver:\n";
+        for (auto const& each: solvers)
+            text += std::format("  {:<18} {}\n", each.name, each.help);
         text += "\n"
                 "Modules are looked for next to the file that imports them, then in the folders of\n"
                 "--module-path, then in ~/.config/endo/modules, then among those that come with Endo.\n"
@@ -374,14 +417,17 @@ namespace
         Origin origin {}; ///< Why it was checked.
         /// The result. Its name is the one that the user gave, and its lists are those of all programs.
         CheckResult result;
-        Extent proofs {};  ///< For duties(). They are in the tree, and not every file has one.
+        std::set<std::string> modules; ///< As which modules programs know it, see CheckResult::module.
+        Extent proofs {};              ///< For duties(). They are in the tree, and not every file has one.
         Extent support {}; ///< For what is not supported yet, which is found only after all errors are gone.
         Extent text {};    ///< For the clauses and manual resources, which need text that can be parsed.
         /// For the effects, and for the loops and functions that wait for a proof. Without EffectChecks::On,
         /// nobody has looked for them.
         Extent effects {};
-        EffectChecks checks {}; ///< Whether effects were checked.
-        Extent imports {};      ///< Whether all modules that it imports were checked.
+        EffectChecks checks {};  ///< Whether effects were checked.
+        Extent imports {};       ///< Whether all modules that it imports were checked.
+        std::size_t proven = 0;  ///< How many of duties() a solver has proven.
+        std::size_t assumed = 0; ///< How many of the others are an `assume`, which needs no proof.
 
         /// @return How many diagnostics have the severity.
         [[nodiscard]] std::size_t count(Severity severity) const
@@ -391,9 +437,13 @@ namespace
         }
 
         /// @return The places that need a proof; none if the file has no tree.
-        [[nodiscard]] std::span<typedtree::Mark const> duties() const
+        [[nodiscard]] std::vector<typedtree::Mark> duties() const
         {
-            return result.tree ? result.tree->marks() : std::span<typedtree::Mark const> {};
+            auto const needsProof = [](typedtree::Mark const& mark) {
+                return mark.kind != typedtree::MarkKind::Known;
+            };
+            return (result.tree ? result.tree->marks() : std::span<typedtree::Mark const> {})
+                   | std::views::filter(needsProof) | std::ranges::to<std::vector>();
         }
     };
 
@@ -519,6 +569,8 @@ namespace
         auto diagnostics = DiagnosticMerger { whole.diagnostics };
         for (auto& [kind, origin, result]: file.entries)
         {
+            if (!result.module.empty())
+                report.modules.insert(result.module);
             if (!result.tree)
                 report.proofs = Extent::Part;
             if (!result.tree && result.notSupported.empty())
@@ -892,6 +944,19 @@ namespace
     };
 
     constexpr auto SummaryLines = std::to_array<SummaryLine>({
+        { .label = "proven",
+          .name = "places that are proven",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(reports,
+                                  { .one = " place cannot fail", .several = " places cannot fail" },
+                                  [](Report const& report) { return report.proven; });
+              },
+          // Without '--prove', there are none in any file, whatever errors it has.
+          .isKnown = [](Report const&) { return true; },
+          .others = {},
+          .places = nullptr,
+          .needed = {} },
         { .label = "not verified",
           .name = "places to prove",
           .known =
@@ -899,10 +964,25 @@ namespace
                   return numberOf(
                       reports,
                       { .one = " place still needs a proof", .several = " places still need a proof" },
-                      [](Report const& report) { return report.duties().size(); });
+                      [](Report const& report) {
+                          return report.duties().size() - report.proven - report.assumed;
+                      });
               },
           .isKnown = areTypesKnown,
           .others = { .one = " file has no tree yet", .several = " files have no tree yet" },
+          .places = nullptr,
+          .needed = {} },
+        { .label = "assumed",
+          .name = "what is assumed",
+          .known =
+              [](std::span<Report const> reports) {
+                  return numberOf(reports,
+                                  { .one = " 'assume' is checked only when the program runs",
+                                    .several = " 'assume' lines are checked only when the program runs" },
+                                  [](Report const& report) { return report.assumed; });
+              },
+          .isKnown = [](Report const&) { return true; },
+          .others = {},
           .places = nullptr,
           .needed = {} },
         { .label = "not supported yet",
@@ -1033,6 +1113,225 @@ namespace
                 && report.count(Severity::Error) == 0)
                 out << std::format("effects not checked, since a module has errors: {}\n",
                                    report.result.file);
+    }
+
+    /// What is said about a place whose check can fail, or could, and what helps.
+    struct FailureText
+    {
+        typedtree::MarkKind kind {};
+        std::string_view what; ///< Behind `can` or `may`.
+        std::string_view hint;
+    };
+
+    constexpr auto FailureTexts = std::to_array<FailureText>({
+        { .kind = typedtree::MarkKind::Overflow,
+          .what = "give a number that does not fit",
+          .hint = "limit the numbers, compute with 'bigint', or use a function such as 'checkedAdd'" },
+        { .kind = typedtree::MarkKind::DivisionByZero,
+          .what = "divide by zero",
+          .hint = "look first whether the divisor is 0" },
+        { .kind = typedtree::MarkKind::Index,
+          .what = "be outside of the list",
+          .hint = "compare the index with the length first" },
+        { .kind = typedtree::MarkKind::Narrowing,
+          .what = "get a number that does not fit",
+          .hint = "look first whether it is in the range of the type" },
+        { .kind = typedtree::MarkKind::ShiftAmount,
+          .what = "shift by too many bits",
+          .hint = "limit the amount first" },
+        { .kind = typedtree::MarkKind::NegativeExponent,
+          .what = "have a negative exponent",
+          .hint = "look first whether the exponent is negative" },
+        { .kind = typedtree::MarkKind::Unreachable, .what = "be reached", .hint = "handle this case" },
+        { .kind = typedtree::MarkKind::Requires,
+          .what = "break a 'requires' of the function",
+          .hint = "look first whether its condition holds" },
+        { .kind = typedtree::MarkKind::Ensures,
+          .what = "be false",
+          .hint = "add a 'requires' that it needs, or say less about the result" },
+        { .kind = typedtree::MarkKind::Invariant,
+          .what = "be false",
+          .hint = "it has to hold in front of the loop, and each round has to keep it" },
+        { .kind = typedtree::MarkKind::Assert,
+          .what = "be false",
+          .hint = "add an 'invariant' or 'requires' from which it follows" },
+        { .kind = typedtree::MarkKind::Decreases,
+          .what = "go on for ever",
+          .hint = "the measure has to be at least 0, and smaller for the next round or call" },
+        { .kind = typedtree::MarkKind::Where,
+          .what = "break the condition of the type",
+          .hint = "look first whether the value fulfils it, or use the function with 'try' in front of the "
+                  "type" },
+    });
+
+    /// @param kind What had to be proven.
+    /// @param range Where.
+    /// @return The error about a place that is not proven.
+    [[nodiscard]] Diagnostic errorAbout(typedtree::MarkKind kind,
+                                        SourceRange const& range,
+                                        verifier::Verdict const& verdict,
+                                        std::string const& file)
+    {
+        auto const texts = std::span { FailureTexts };
+        auto const& text = *std::ranges::find(texts, kind, &FailureText::kind);
+        auto message = std::string {};
+        if (verdict.answer == verifier::Answer::Disproven)
+        {
+            auto values = std::string {};
+            for (auto const& each: verdict.example)
+                values += std::format("{}{} = {}", values.empty() ? "" : ", ", each.name, each.value);
+            message =
+                std::format("this can {}{}", text.what, values.empty() ? "" : ", for example with " + values);
+        }
+        else
+        {
+            message = std::format("nothing proves that this cannot {}: {}", text.what, verdict.reason);
+        }
+        return { .severity = Severity::Error,
+                 .message = std::move(message),
+                 .file = file,
+                 .range = range,
+                 .hint = std::string { text.hint } };
+    }
+
+    /// Adds what the proofs about a file say to its report.
+    void addProofs(Report& report, std::span<verifier::Proof const> proofs)
+    {
+        auto const& tree = *report.result.tree;
+        auto open = std::set<typedtree::MarkId> {};
+        auto reported = std::set<std::pair<typedtree::MarkKind, SourceRange>> {};
+        for (auto const& proof: proofs)
+        {
+            if (!verifier::isMistake(proof))
+                continue;
+            if (proof.kind == verifier::QuestionKind::Contradiction)
+            {
+                report.result.diagnostics.push_back(
+                    { .severity = Severity::Error,
+                      .message = "the function can never be called: what it requires contradicts itself",
+                      .file = report.result.file,
+                      .range = tree.mark(proof.mark.value()).range,
+                      .hint = "change one of the conditions" });
+                continue;
+            }
+            if (proof.mark)
+                open.insert(*proof.mark);
+            // Only a `requires` can belong to another file.
+            auto const kind = proof.mark ? tree.mark(*proof.mark).kind : typedtree::MarkKind::Requires;
+            auto const range = proof.place ? *proof.place : tree.mark(proof.mark.value()).range;
+            if (kind != typedtree::MarkKind::Assume && reported.emplace(kind, range).second)
+                report.result.diagnostics.push_back(
+                    errorAbout(kind, range, proof.verdict, report.result.file));
+        }
+        report.assumed = static_cast<std::size_t>(std::ranges::count_if(open, [&](typedtree::MarkId mark) {
+            return tree.mark(mark).kind == typedtree::MarkKind::Assume;
+        }));
+        // What has a `decreases` with a mark is proven to end, or has an error by now.
+        std::erase_if(report.result.waiting, [&](Waiting const& each) {
+            return each.measure && std::ranges::any_of(tree.marks(), [&](typedtree::Mark const& mark) {
+                       return mark.kind == typedtree::MarkKind::Decreases && mark.range == *each.measure;
+                   });
+        });
+        report.proven = report.duties().size() - open.size();
+        std::ranges::stable_sort(report.result.diagnostics, {}, [](Diagnostic const& each) {
+            return std::pair { each.range.line, each.range.column };
+        });
+    }
+
+    /// @return An error about something that no proof is about.
+    [[nodiscard]] Diagnostic errorAboutGap(Report const& report,
+                                           SourceRange const& range,
+                                           std::string message,
+                                           std::string hint = {})
+    {
+        return { .severity = Severity::Error,
+                 .message = std::move(message),
+                 .file = report.result.file,
+                 .range = range,
+                 .hint = std::move(hint) };
+    }
+
+    /// @return Where the tree of a file says that it has no checks for a clause, so that nothing can be
+    /// proven.
+    [[nodiscard]] std::vector<SourceRange> uncheckedPlaces(typedtree::Tree const& tree)
+    {
+        auto places = std::vector<SourceRange> {};
+        auto const look = [&](std::vector<typedtree::ClauseKind> const& clauses, SourceRange const& range) {
+            if (!clauses.empty())
+                places.push_back(range);
+        };
+        for (auto const& binding: tree.bindings())
+            if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
+                look(function->notChecked, tree.expr(function->body).range);
+        for (auto const index: std::views::iota(std::uint32_t { 0 }) | std::views::take_while([&](auto id) {
+                                   return tree.contains(typedtree::ExprId { id });
+                               }))
+            if (auto const& expr = tree.expr(typedtree::ExprId { index });
+                auto const* const lambda = std::get_if<typedtree::LambdaExpr>(&expr.kind))
+                look(lambda->notChecked, expr.range);
+        look(tree.main().notChecked, { .line = 1, .column = 1, .endLine = 1, .endColumn = 2 });
+        return places;
+    }
+
+    /// Adds an error for whatever keeps a file from being proven as a whole.
+    void addGaps(Report& report)
+    {
+        auto gaps = std::vector<Diagnostic> {};
+        if (!report.result.tree && report.count(Severity::Error) == 0)
+            for (auto const& entry: report.result.notSupported)
+                gaps.push_back(errorAboutGap(
+                    report, entry.range, std::format("nothing here can be proven yet: {}", kindOf(entry))));
+        if (report.result.tree)
+            for (auto const& place: uncheckedPlaces(*report.result.tree))
+                gaps.push_back(errorAboutGap(
+                    report, place, "nothing can be proven here, since a condition is not checked yet"));
+        for (auto const& entry: report.result.waiting)
+            if (entry.kind == WaitingKind::Ending)
+                gaps.push_back(errorAboutGap(
+                    report,
+                    entry.range,
+                    entry.name.empty() ? std::format("nothing proves that this {} ends", entry.word)
+                                       : std::format("nothing proves that '{}' ends", entry.name),
+                    entry.measure ? "the 'decreases' has to be a whole number, or several in a tuple"
+                                  : "write 'decreases' with a number that gets smaller, or: uses diverge"));
+        std::erase_if(report.result.waiting,
+                      [](Waiting const& entry) { return entry.kind == WaitingKind::Ending; });
+        std::ranges::move(gaps, std::back_inserter(report.result.diagnostics));
+        sortByPlace(report.result.diagnostics);
+    }
+
+    /// Adds an error for each place of the files that is not proven.
+    /// @param choice The solver to ask, or null if there is none.
+    /// @return Why nothing could be proven; nothing if the solver was asked.
+    [[nodiscard]] std::optional<std::string> proveAll(std::span<Report> reports, SolverChoice const* choice)
+    {
+        auto solver = choice != nullptr ? choice->open() : std::unexpected(verifier::SolverError::NotFound);
+        if (!solver)
+            return "'--prove' needs the solver Z3, which comes with endo but is missing or does not start; "
+                   "install endo again";
+        auto modules = verifier::Modules {};
+        for (auto const& report: reports)
+            for (auto const& name: report.modules)
+                // Two programs can have different modules of one name. Then nothing is known about them.
+                if (auto const [known, isNew] = modules.try_emplace(name, nullptr);
+                    isNew && report.result.tree)
+                    known->second = &*report.result.tree;
+                else
+                    known->second = nullptr;
+        for (auto& report: reports)
+        {
+            if (!report.result.tree)
+            {
+                addGaps(report);
+                continue;
+            }
+            auto const proofs = verifier::prove(*report.result.tree, modules, **solver);
+            if (!proofs)
+                return "the solver ended without an answer";
+            addProofs(report, *proofs);
+            addGaps(report);
+        }
+        return std::nullopt;
     }
 
     /// Prints the summary. `uncorrected` is the number of files that `--fix` had to leave as they were: with
@@ -1366,7 +1665,7 @@ namespace
                                  CheckSettings const& settings)
     {
         auto const options = parseOptions(args).and_then(
-            [&](CheckOptions parsed) { return validateOptions(std::move(parsed), fs); });
+            [&](CheckOptions parsed) { return validateOptions(std::move(parsed), fs, settings.solvers); });
         if (!options)
         {
             err << std::format("endo check: {}\nTry 'endo check --help' for more information.\n",
@@ -1375,7 +1674,7 @@ namespace
         }
         if (options->help == Help::Yes)
         {
-            out << helpText();
+            out << helpText(settings.solvers);
             return EXIT_SUCCESS;
         }
 
@@ -1418,6 +1717,13 @@ namespace
                 status, writeSignatureFiles(out, err, fs, checker, *inputs, reports, settings.errorStyle));
         // One that has just been written fits; that of a module with an error can be an old one.
         warnOfOldSignatures(fs, checker, *inputs, reports);
+
+        if (options->prove == Prove::Yes)
+            if (auto const reason = proveAll(reports, chosenSolver(*options, settings.solvers)))
+            {
+                err << std::format("endo check: {}\n", *reason);
+                return ExitUsage;
+            }
 
         switch (options->output())
         {

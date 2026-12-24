@@ -177,7 +177,11 @@ void Inferrer::swapLocals(Head& head)
 void Inferrer::inferBody(syntax::Binding const& binding, Head& head, ResultChoice choice)
 {
     swapLocals(head);
-    if (binding.parameters.empty())
+    // The clauses of a definition that is a `fun` as a whole can only mention what is around it.
+    checkClauses(binding.clauses, head.result);
+    if (binding.purpose == syntax::BindingPurpose::Condition)
+        checkCondition(*binding.body);
+    else if (binding.parameters.empty())
         check(*binding.body, head.result);
     else
         within({ .kind = ExitKind::Function, .type = head.result, .choice = choice },
@@ -371,6 +375,46 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::ValueArgument const
     if (_typeUse == TypeUse::Check)
         _errors.report(type.range, "a type is needed here, and this is a value");
     return _unifier.any();
+}
+
+void Inferrer::inCondition(std::function<void()> const& work)
+{
+    ++_conditions;
+    ++_clauses;
+    within({ .kind = ExitKind::Nothing, .name = "a condition" }, work);
+    --_clauses;
+    --_conditions;
+}
+
+void Inferrer::checkCondition(syntax::Expr const& condition)
+{
+    inCondition([&] { check(condition, primitive(Primitive::Bool)); });
+}
+
+void Inferrer::checkClauses(syntax::Clauses const& clauses, std::optional<TermId> result)
+{
+    for (auto const& clause: clauses.conditions)
+    {
+        if (clause.kind == syntax::ClauseKind::Decreases)
+        {
+            inCondition([&] { std::ignore = infer(*clause.condition); });
+            continue;
+        }
+        if (clause.kind == syntax::ClauseKind::Ensures && result)
+            _clauseResult = Definition { .scheme = { .type = *result, .variables = {} },
+                                         .fixedArguments = {},
+                                         .open = {} };
+        else if (auto const* const parameter = clause.self ? targetOf(*clause.self) : nullptr)
+            if (auto const* const known = definitionOf(*parameter))
+                _clauseResult = *known;
+        checkCondition(*clause.condition);
+        _clauseResult.reset();
+    }
+}
+
+TermId Inferrer::computedType(TermId type)
+{
+    return _clauses > 0 && isWholeNumber(type) ? primitive(Primitive::BigInt) : type;
 }
 
 void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)

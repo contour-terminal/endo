@@ -23,8 +23,8 @@
 > **Early Development** — Endo is under active development. The language, builtins, and APIs
 > may change. Feedback and contributions are very welcome!
 
-> **Missing for a while:** tables from the output of commands such as `docker ps`, the debugger
-> (`endo --dap`) and compiling to WebAssembly (`endo -o`).
+> **Missing for a while:** tables from the output of commands such as `docker ps` and compiling to
+> WebAssembly (`endo -o`).
 
 ## What Is Endo?
 

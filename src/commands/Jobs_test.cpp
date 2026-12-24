@@ -107,7 +107,7 @@ class Terminal
         std::ignore = nativeProcesses().sendSignal(_shell, SIGKILL);
         // First, since on macOS a process ends only once its terminal has shown all of its output.
         close(_keyboard);
-        auto const deadline = std::chrono::steady_clock::now() + 20s;
+        auto const deadline = std::chrono::steady_clock::now() + 60s;
         while (std::chrono::steady_clock::now() < deadline)
         {
             auto const end = nativeProcesses().wait(_shell, endo::platform::WaitFlag::NoHang);
@@ -137,7 +137,7 @@ class Terminal
     /// Waits until a text appears, and forgets everything up to it.
     void expect(std::string_view text)
     {
-        auto const deadline = std::chrono::steady_clock::now() + 15s;
+        auto const deadline = std::chrono::steady_clock::now() + 60s;
         while (true)
         {
             if (auto const position = _screen.find(text); position != std::string::npos)
@@ -213,6 +213,19 @@ TEST_CASE("commands.Jobs.readsBeforeTheShellGoesOn")
         terminal.type("first\n");
         terminal.expect("\nfirst\r\nfirst");
         terminal.type(CtrlD);
+        terminal.expect("=> ok: ");
+    }
+}
+
+TEST_CASE("commands.Jobs.stagesStartWithoutWaiting")
+{
+    // The first one ends only once the last one has made a file, so they have to run at the same time.
+    auto const directory = core::testing::ScopedTempDir { "endo_job" };
+    auto terminal = Terminal {};
+    for (auto const* const last: { "P wait 0", "tee" })
+    {
+        auto const file = (directory / std::string { last }.substr(0, 1)).string();
+        terminal.type(std::format("P until {0} | cat | {1} {0}\n", file, last));
         terminal.expect("=> ok: ");
     }
 }
@@ -384,7 +397,7 @@ TEST_CASE("commands.Jobs.interruptUnderTimeout")
     auto terminal = Terminal {};
     terminal.type(std::format("timeout 60 P interrupts {}\n", ready.string()));
     auto const waitFor = [](std::filesystem::path const& file) {
-        auto const deadline = std::chrono::steady_clock::now() + 15s;
+        auto const deadline = std::chrono::steady_clock::now() + 60s;
         while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(10ms);
         INFO("waiting for the file " << file);

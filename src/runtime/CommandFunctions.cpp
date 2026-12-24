@@ -261,15 +261,17 @@ namespace
         auto needed = services.commands.value();
         // A kept function takes all its programs with it when it ends.
         auto const isDetached = services.host.mode() == SessionHost::Mode::Detached;
-        needed.takeInterrupt = [&, isDetached] {
+        // Ctrl-C does not get to them on its own.
+        auto const isApart = isDetached || needed.programGroup == commands::ProgramGroup::Own;
+        needed.takeInterrupt = [&, isApart] {
             switch (services.interrupts.answerForCommand(phase))
             {
                 case InterruptAnswer::GoOn: break;
                 case InterruptAnswer::Cancel:
-                    return isDetached ? commands::Interrupt::End : commands::Interrupt::Noted;
+                    return isApart ? commands::Interrupt::End : commands::Interrupt::Noted;
                 case InterruptAnswer::Abandon:
                     answer = InterruptAnswer::Abandon;
-                    return isDetached ? commands::Interrupt::End : commands::Interrupt::Abandon;
+                    return isApart ? commands::Interrupt::End : commands::Interrupt::Abandon;
                 case InterruptAnswer::StopAfterCleanup:
                     // The user was warned, and the command goes on.
                     services.interrupts.noteWritten(services.host.flush());

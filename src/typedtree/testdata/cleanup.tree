@@ -129,15 +129,22 @@
         (case "Error" 5 @24:7-24:14
           (wildcard 1 @24:13-24:14))
         (int -1 8 @24:18-24:20))))
-  (function 5 "positive" (type 9) (arity 1) (generics) (params (0 "n" 8)) (captures) (notChecked "requires")
-    (match 8 @28:5-30:13
-      (local 0 8 @28:11-28:12)
-      (arm
-        (literal 0 8 @29:7-29:8)
-        (unreachable 8 @29:12-29:23 (marks (0 unreachable))))
-      (arm
-        (wildcard 8 @30:7-30:8)
-        (local 0 8 @30:12-30:13))))
+  (function 5 "positive" (type 9) (arity 1) (generics) (params (0 "n" 8)) (captures) (notChecked)
+    (block 8 @28:5-30:13 (cleanup)
+      (if 4 @27:5-27:19
+        (compare gt 12 @27:14-27:19
+          (local 0 8 @27:14-27:15)
+          (int 0 8 @27:18-27:19))
+        (unit 4 @27:5-27:19)
+        (unreachable 4 @27:5-27:19 (marks (0 requires))))
+      (match 8 @28:5-30:13
+        (local 0 8 @28:11-28:12)
+        (arm
+          (literal 0 8 @29:7-29:8)
+          (unreachable 8 @29:12-29:23 (marks (1 unreachable))))
+        (arm
+          (wildcard 8 @30:7-30:8)
+          (local 0 8 @30:12-30:13)))))
   (main (notChecked) (cleanup (0 (builtin "File.close")))
     (initTopLevel 0 4 @1:1-1:41
       (match 0 @1:15-1:41

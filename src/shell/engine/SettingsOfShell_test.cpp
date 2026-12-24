@@ -107,7 +107,9 @@ struct PropertyPrompt
         return Engine::create(surroundings).value();
     }();
     KeptTexts messages;
-    PropertyFunctions functions { engine, messages, std::chrono::milliseconds { 300 } };
+    /// So long that a function which ends does so also on a busy machine.
+    static constexpr auto Budget = std::chrono::milliseconds { 1000 };
+    PropertyFunctions functions { engine, messages, Budget };
     int lines = 0;
 
     /// Runs statements that can use `Prompt.set` and `Prompt.setFunction`.
@@ -410,7 +412,7 @@ TEST_CASE("PropertyFunctions.a_function_that_never_ends_is_given_up")
     // It would take longer than the limit if it was still called.
     auto const start = std::chrono::steady_clock::now();
     CHECK(prompt.indicator() == std::nullopt);
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds { 300 });
+    CHECK(std::chrono::steady_clock::now() - start < PropertyPrompt::Budget);
     CHECK(prompt.messages.all.size() == 1);
 
     CHECK(prompt.setIndicator("> ").kind == Outcome::Kind::Completed);

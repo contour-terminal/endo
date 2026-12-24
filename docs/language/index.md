@@ -93,10 +93,10 @@ proposal.
 | a `result` is not ignored | checked; an ignored one is an error |
 | whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
 | [effects](effects.md): a file says what it does | checked; a missing one is an error |
-| loops and recursion end | checked, or the program says `uses diverge`. If only a number shows it, the place is listed, since nothing has proven it yet |
-| `requires`, `ensures`, `where` and other [contracts](type-system.md#types-with-a-condition) | read; only the names in them are checked. A program that has one cannot run before they are checked |
+| loops and recursion end | checked, or the program says `uses diverge`. If only a number shows it, the place is listed, since that needs a proof |
+| `requires`, `ensures`, `where` and other [contracts](contracts.md) | their types and effects are checked. When the program runs, each condition is tested, and the program stops with a message if it is false |
 
-It is planned that `endo check` proves what is left open here, or rejects the program. Nothing is proven today.
+With `--prove`, `endo check` [proves](check.md#proving) what is left open here, or rejects the program.
 
 ## The Prompt
 

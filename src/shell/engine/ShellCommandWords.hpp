@@ -65,6 +65,12 @@ class ShellCommandWords final: public CommandWords
     /// @return The closest built-in command or program; empty if none is close.
     [[nodiscard]] std::string closestCommand(std::string_view name) const;
 
+    /// Finds the folder that somebody probably meant, by the same measure for the first part of the path
+    /// that does not exist.
+    /// @param folder A folder that does not exist, as it was written.
+    /// @return It with that part corrected; empty if no other name is close or that does not exist either.
+    [[nodiscard]] std::string closestFolder(std::string_view folder) const;
+
   private:
     /// What a function of the user has offered.
     struct Offered
@@ -86,6 +92,8 @@ class ShellCommandWords final: public CommandWords
     [[nodiscard]] std::vector<CompletionItem> variablesFor(ide::CompletionSpot const& spot) const;
 
     core::platform::ProcessEnvironment const& _environment;
+    core::platform::WorkingDirectory const& _workingDirectory;
+    core::platform::FileSystem const& _fileSystem;
     std::unique_ptr<ProcessProvider> _processes;                 ///< For the names of running programs.
     PathCommandIndex _programs;                                  ///< The programs in the search path.
     std::vector<std::unique_ptr<CompletionProvider>> _providers; ///< In the order in which they are asked.

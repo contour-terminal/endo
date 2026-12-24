@@ -3,6 +3,8 @@
 
 #include <lsp/FileUri.hpp>
 #include <lsp/LspTypes.hpp>
+#include <lsp/MessageQueue.hpp>
+#include <lsp/Protocol.hpp>
 #include <lsp/StrictLspServer.hpp>
 
 #include <core/Utf8Path.hpp>
@@ -19,11 +21,9 @@
 #include <span>
 #include <utility>
 
-#include <format/StrictFormatter.hpp>
 #include <frontend/Fixes.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <ide/Completion.hpp>
-#include <ide/Definition.hpp>
 #include <ide/Documentation.hpp>
 #include <ide/Hover.hpp>
 
@@ -35,82 +35,15 @@ using editor_protocol::ErrorCode;
 using editor_protocol::makeErrorResponse;
 using editor_protocol::makeNotification;
 using editor_protocol::makeResponse;
-using editor_protocol::readMessageBody;
 using editor_protocol::writeMessage;
-
-// {{{ Modules that are open
-
-void OpenModules::set(std::filesystem::path const& path, std::string text)
-{
-    _texts.insert_or_assign(_files.canonical(path), std::move(text));
-}
-
-void OpenModules::remove(std::filesystem::path const& path)
-{
-    _texts.erase(_files.canonical(path));
-}
-
-std::expected<LoadedModule, ImportError> OpenModules::load(std::string_view moduleName,
-                                                           std::filesystem::path const& importer)
-{
-    return _files.load(moduleName, importer).transform([this](LoadedModule module) {
-        if (auto const open = _texts.find(module.path); open != _texts.end())
-            module.source = open->second;
-        return module;
-    });
-}
-
-std::filesystem::path OpenModules::canonical(std::filesystem::path const& path) const
-{
-    return _files.canonical(path);
-}
-
-std::vector<std::string> OpenModules::namesIn(std::string_view folder, std::filesystem::path const& importer)
-{
-    return _files.namesIn(folder, importer);
-}
-
-void OpenModules::forgetFiles()
-{
-    _files.forgetFiles();
-}
-
-// }}}
 
 namespace
 {
     using Json = nlohmann::json;
 
-    // {{{ Places
-
-    [[nodiscard]] Position toProtocol(SourceLines const& lines, SourcePosition position)
-    {
-        auto const place = lines.toUtf16(position);
-        return { .line = static_cast<int>(place.line), .character = static_cast<int>(place.character) };
-    }
-
-    [[nodiscard]] Range toProtocol(SourceLines const& lines, SourceRange const& range)
-    {
-        return { .start = toProtocol(lines, startOf(range)), .end = toProtocol(lines, endOf(range)) };
-    }
-
-    /// @return The place that a request is about.
-    [[nodiscard]] SourcePosition positionIn(Json const& params, SourceLines const& lines)
-    {
-        auto const position = params.at("position").get<Position>();
-        return lines.fromUtf16({ .line = static_cast<uint32_t>(std::max(position.line, 0)),
-                                 .character = static_cast<uint32_t>(std::max(position.character, 0)) });
-    }
-
-    [[nodiscard]] std::string uriIn(Json const& params)
-    {
-        return params.at("textDocument").at("uri").get<std::string>();
-    }
-
-    // }}}
     // {{{ Diagnostics
 
-    [[nodiscard]] DiagnosticSeverity toProtocol(Severity severity) noexcept
+    [[nodiscard]] DiagnosticSeverity severityOf(Severity severity) noexcept
     {
         switch (severity)
         {
@@ -149,7 +82,7 @@ namespace
                 message += "\nhint: " + diagnostic.hint;
             result.push_back({ .source = &diagnostic,
                                .json = lsp::Diagnostic { .range = range,
-                                                         .severity = toProtocol(diagnostic.severity),
+                                                         .severity = severityOf(diagnostic.severity),
                                                          .source = "endo",
                                                          .message = std::move(message),
                                                          .data = {} } });
@@ -262,6 +195,25 @@ namespace
     }
 
     // }}}
+
+    /// @param params Those of `initialize`.
+    /// @return The folders that the editor works on.
+    [[nodiscard]] std::vector<std::filesystem::path> foldersIn(Json const& params)
+    {
+        auto uris = std::vector<std::string> {};
+        if (!params.is_object())
+            return {};
+        if (auto const folders = params.find("workspaceFolders");
+            folders != params.end() && folders->is_array())
+            for (auto const& folder: *folders)
+                uris.push_back(folder.at("uri").get<std::string>());
+        // What editors said before there could be several.
+        else if (auto const root = params.find("rootUri"); root != params.end() && root->is_string())
+            uris.push_back(root->get<std::string>());
+        return uris | std::views::transform(pathFromUri)
+               | std::views::filter([](std::filesystem::path const& path) { return !path.empty(); })
+               | std::ranges::to<std::vector>();
+    }
 } // namespace
 
 StrictLspServer::StrictLspServer(std::istream& input,
@@ -276,27 +228,29 @@ StrictLspServer::StrictLspServer(std::istream& input,
     _files { files, std::move(searchPaths) },
     _version { version },
     _modules { _files },
-    _analyzer { _catalogue, _modules, effects }
+    _analyzer { _catalogue, _modules, effects },
+    _workspace { files, _modules, _analyzer },
+    _effects { effects }
 {
 }
 
 int StrictLspServer::run()
 {
+    auto messages = MessageQueue { _input };
     auto isShutDown = false;
     while (_stage != Stage::Ended)
     {
-        auto const text = readMessageBody(_input);
-        if (!text)
+        auto const message = messages.next();
+        if (!message)
             break;
-        // The length is known also if the text makes no sense, so the next message can be read.
-        auto const message = Json::parse(*text, nullptr, false);
-        if (message.is_discarded())
+        if (message->is_discarded())
             writeMessage(_output, makeErrorResponse(nullptr, ErrorCode::ParseError, "This is no JSON"));
-        else if (!message.is_object())
+        else if (!message->is_object())
             writeMessage(_output,
                          makeErrorResponse(nullptr, ErrorCode::InvalidRequest, "A message is an object"));
-        else
-            dispatch(message);
+        // Whoever types faster than a document is analysed would wait for all texts in between.
+        else if (!messages.isOutdated(*message))
+            dispatch(*message);
         isShutDown = isShutDown || _stage == Stage::ShuttingDown;
     }
     return isShutDown ? 0 : 1;
@@ -306,8 +260,15 @@ int StrictLspServer::run()
 
 struct StrictLspServer::RequestRule
 {
-    std::string_view method;                      ///< The name of the request.
-    Json (StrictLspServer::*answer)(Json const&); ///< Makes the result from the parameters.
+    std::string_view method;                         ///< The name of the request.
+    Answer (*answer)(StrictLspServer&, Json const&); ///< Makes the result from the parameters.
+
+    /// Calls a function of the server that gives an Answer, or a result that is always there.
+    template <auto Function>
+    [[nodiscard]] static Answer call(StrictLspServer& server, Json const& params)
+    {
+        return (server.*Function)(params);
+    }
 };
 
 struct StrictLspServer::NotificationRule
@@ -319,14 +280,53 @@ struct StrictLspServer::NotificationRule
 Json StrictLspServer::answer(Json const& id, std::string const& method, Json const& params)
 {
     static constexpr auto Rules = std::to_array<RequestRule>({
-        { .method = "initialize", .answer = &StrictLspServer::initialize },
-        { .method = "shutdown", .answer = &StrictLspServer::shutdown },
-        { .method = "textDocument/hover", .answer = &StrictLspServer::hover },
-        { .method = "textDocument/codeAction", .answer = &StrictLspServer::codeAction },
-        { .method = "textDocument/definition", .answer = &StrictLspServer::definition },
-        { .method = "textDocument/completion", .answer = &StrictLspServer::completion },
-        { .method = "completionItem/resolve", .answer = &StrictLspServer::resolveCompletion },
-        { .method = "textDocument/formatting", .answer = &StrictLspServer::formatting },
+        { .method = "initialize", .answer = &RequestRule::call<&StrictLspServer::initialize> },
+        { .method = "shutdown", .answer = &RequestRule::call<&StrictLspServer::shutdown> },
+        { .method = "textDocument/hover", .answer = &RequestRule::call<&StrictLspServer::hover> },
+        { .method = "textDocument/codeAction", .answer = &RequestRule::call<&StrictLspServer::codeAction> },
+        { .method = "textDocument/definition", .answer = &RequestRule::call<&StrictLspServer::definition> },
+        { .method = "textDocument/typeDefinition",
+          .answer = &RequestRule::call<&StrictLspServer::typeDefinition> },
+        { .method = "textDocument/references", .answer = &RequestRule::call<&StrictLspServer::references> },
+        { .method = "textDocument/documentHighlight",
+          .answer = &RequestRule::call<&StrictLspServer::documentHighlight> },
+        { .method = "textDocument/prepareRename",
+          .answer = &RequestRule::call<&StrictLspServer::prepareRename> },
+        { .method = "textDocument/rename", .answer = &RequestRule::call<&StrictLspServer::rename> },
+        { .method = "textDocument/documentSymbol",
+          .answer = &RequestRule::call<&StrictLspServer::documentSymbol> },
+        { .method = "textDocument/completion", .answer = &RequestRule::call<&StrictLspServer::completion> },
+        { .method = "textDocument/signatureHelp",
+          .answer = &RequestRule::call<&StrictLspServer::signatureHelp> },
+        { .method = "textDocument/semanticTokens/full",
+          .answer = &RequestRule::call<&StrictLspServer::semanticTokens> },
+        { .method = "textDocument/semanticTokens/full/delta",
+          .answer = &RequestRule::call<&StrictLspServer::semanticTokensDelta> },
+        { .method = "textDocument/semanticTokens/range",
+          .answer = &RequestRule::call<&StrictLspServer::semanticTokensInRange> },
+        { .method = "textDocument/inlayHint", .answer = &RequestRule::call<&StrictLspServer::inlayHint> },
+        { .method = "textDocument/foldingRange",
+          .answer = &RequestRule::call<&StrictLspServer::foldingRange> },
+        { .method = "textDocument/selectionRange",
+          .answer = &RequestRule::call<&StrictLspServer::selectionRange> },
+        { .method = "textDocument/formatting", .answer = &RequestRule::call<&StrictLspServer::formatting> },
+        { .method = "textDocument/rangeFormatting",
+          .answer = &RequestRule::call<&StrictLspServer::rangeFormatting> },
+        { .method = "textDocument/onTypeFormatting",
+          .answer = &RequestRule::call<&StrictLspServer::onTypeFormatting> },
+        { .method = "textDocument/prepareCallHierarchy",
+          .answer = &RequestRule::call<&StrictLspServer::prepareCallHierarchy> },
+        { .method = "textDocument/documentLink",
+          .answer = &RequestRule::call<&StrictLspServer::documentLink> },
+        { .method = "textDocument/codeLens", .answer = &RequestRule::call<&StrictLspServer::codeLens> },
+        { .method = "completionItem/resolve",
+          .answer = &RequestRule::call<&StrictLspServer::resolveCompletion> },
+        { .method = "codeLens/resolve", .answer = &RequestRule::call<&StrictLspServer::resolveCodeLens> },
+        { .method = "callHierarchy/incomingCalls",
+          .answer = &RequestRule::call<&StrictLspServer::incomingCalls> },
+        { .method = "callHierarchy/outgoingCalls",
+          .answer = &RequestRule::call<&StrictLspServer::outgoingCalls> },
+        { .method = "workspace/symbol", .answer = &RequestRule::call<&StrictLspServer::workspaceSymbol> },
     });
     if (_stage == Stage::Connected && method != "initialize")
         return makeErrorResponse(id, ErrorCode::ServerNotInitialized, "Server not yet initialized");
@@ -340,7 +340,9 @@ Json StrictLspServer::answer(Json const& id, std::string const& method, Json con
     // The JSON library reports a member that is missing, or of another type, as an exception.
     try
     {
-        return makeResponse(id, (this->*rule->answer)(params));
+        auto result = rule->answer(*this, params);
+        return result ? makeResponse(id, *std::move(result))
+                      : makeErrorResponse(id, ErrorCode::RequestFailed, result.error());
     }
     catch (Json::exception const& error)
     {
@@ -398,6 +400,10 @@ Json StrictLspServer::initialize(Json const& params)
     _canWatchFiles = params.is_object() && params.value(watching, false);
     auto const versions = Json::json_pointer { "/capabilities/workspace/workspaceEdit/documentChanges" };
     _takesVersions = params.is_object() && params.value(versions, false);
+    auto const offsets = Json::json_pointer { "/capabilities/textDocument/signatureHelp/signatureInformation/"
+                                              "parameterInformation/labelOffsetSupport" };
+    _takesLabelOffsets = params.is_object() && params.value(offsets, false);
+    _workspace.setFolders(foldersIn(params));
     constexpr auto WholeText = 1;
     return Json {
         { "capabilities",
@@ -407,7 +413,28 @@ Json StrictLspServer::initialize(Json const& params)
               { "hoverProvider", true },
               { "codeActionProvider", Json { { "codeActionKinds", Json::array({ QuickFix }) } } },
               { "definitionProvider", true },
+              { "typeDefinitionProvider", true },
+              { "referencesProvider", true },
+              { "documentHighlightProvider", true },
+              { "renameProvider", Json { { "prepareProvider", true } } },
+              { "documentSymbolProvider", true },
+              { "workspaceSymbolProvider", true },
+              { "callHierarchyProvider", true },
+              { "documentLinkProvider", Json::object() },
+              { "codeLensProvider", Json { { "resolveProvider", true } } },
+              { "signatureHelpProvider", Json { { "triggerCharacters", Json::array({ " ", "(" }) } } },
+              { "semanticTokensProvider",
+                Json { { "legend", semanticLegend() },
+                       { "full", Json { { "delta", true } } },
+                       { "range", true } } },
+              { "inlayHintProvider", true },
+              { "foldingRangeProvider", true },
+              { "selectionRangeProvider", true },
               { "documentFormattingProvider", true },
+              { "documentRangeFormattingProvider", true },
+              { "documentOnTypeFormattingProvider",
+                Json { { "firstTriggerCharacter", "\n" },
+                       { "moreTriggerCharacter", Json::array({ "|" }) } } },
               { "completionProvider",
                 Json { { "triggerCharacters", Json::array({ ".", " " }) }, { "resolveProvider", true } } },
           } },
@@ -436,26 +463,6 @@ void StrictLspServer::initialized(Json const& /*params*/)
                           Json { { "watchers",
                                    Json::array({ Json { { "globPattern", "**/*.endo" } } }) } } } } }) } } },
         });
-}
-
-Json StrictLspServer::formatting(Json const& params)
-{
-    auto const* const document = documentOf(params);
-    if (document == nullptr)
-        return Json::array();
-    auto const& lines = document->analysis.lines();
-    auto const result = format::formatStrict(lines.source(), core::pathToUtf8(document->path));
-    // A text with a mistake stays as it is, without an error: an editor asks on every save.
-    if (!result || result->text == lines.source())
-        return Json::array();
-    // What the formatter got wrong is for the log of the editor.
-    if (!result->faults.empty())
-        writeMessage(
-            _output,
-            makeNotification("window/logMessage", Json { { "type", 2 }, { "message", result->faults } }));
-    auto const whole = Range { .start = { .line = 0, .character = 0 },
-                               .end = toProtocol(lines, lines.positionAt(lines.source().size())) };
-    return Json::array({ TextEdit { .range = whole, .newText = result->text } });
 }
 
 Json StrictLspServer::shutdown(Json const& /*params*/)
@@ -494,6 +501,7 @@ void StrictLspServer::update(std::string const& uri, std::string text, std::opti
     auto const file = _modules.canonical(path);
     _modules.set(path, text);
     _analyzer.textChanged(file);
+    _workspace.textChanged(file);
     analyse(uri, path, std::move(text), version);
 
     auto importers = std::vector<std::string> {};
@@ -549,6 +557,7 @@ void StrictLspServer::didChange(Json const& params)
 void StrictLspServer::didSave(Json const& /*params*/)
 {
     _analyzer.filesChanged();
+    _workspace.filesChanged();
     updateAll();
 }
 
@@ -556,11 +565,13 @@ void StrictLspServer::didClose(Json const& params)
 {
     auto const uri = uriIn(params);
     _documents.erase(uri);
+    _lastTokens.erase(uri);
     publish(uri, Json::array());
     if (auto const path = pathFromUri(uri); !path.empty())
     {
         _modules.remove(path);
         _analyzer.textChanged(path);
+        _workspace.filesChanged();
         updateAll();
     }
 }
@@ -571,6 +582,7 @@ void StrictLspServer::didChangeWatchedFiles(Json const& params)
     for (auto const& change: params.at("changes"))
         paths.push_back(pathFromUri(change.at("uri").get<std::string>()));
     _analyzer.filesChanged(paths);
+    _workspace.filesChanged();
     updateAll();
 }
 
@@ -614,15 +626,21 @@ Json StrictLspServer::hover(Json const& params)
                         .range = toProtocol(lines, found->range) };
 }
 
-Json StrictLspServer::editOf(std::string const& uri, Document const& document, Json edits) const
+Json StrictLspServer::editOf(std::map<std::string, Json> const& edits) const
 {
     if (!_takesVersions)
-        return Json { { "changes", Json { { uri, std::move(edits) } } } };
-    // With its version, the editor can refuse changes of a text that is no longer there.
-    auto const version = document.version ? Json(*document.version) : Json(nullptr);
-    return Json { { "documentChanges",
-                    Json::array({ Json { { "textDocument", Json { { "uri", uri }, { "version", version } } },
-                                         { "edits", std::move(edits) } } }) } };
+        return Json { { "changes", edits } };
+    auto changes = Json::array();
+    for (auto const& [uri, ofDocument]: edits)
+    {
+        // With its version, the editor can refuse changes of a text that is no longer there.
+        auto const document = _documents.find(uri);
+        auto const isKnown = document != _documents.end() && document->second.version;
+        auto const version = isKnown ? Json(*document->second.version) : Json(nullptr);
+        changes.push_back(Json { { "textDocument", Json { { "uri", uri }, { "version", version } } },
+                                 { "edits", ofDocument } });
+    }
+    return Json { { "documentChanges", std::move(changes) } };
 }
 
 Json StrictLspServer::codeAction(Json const& params)
@@ -648,29 +666,10 @@ Json StrictLspServer::codeAction(Json const& params)
                                         .data = {} });
         // As it was sent, so that the editor knows which one is meant.
         action["diagnostics"] = Json::array({ json });
-        action["edit"] = editOf(uri, *document, correctionOf(lines, *diagnostic));
+        action["edit"] = editOf({ { uri, correctionOf(lines, *diagnostic) } });
         actions.push_back(std::move(action));
     }
     return actions;
-}
-
-Json StrictLspServer::definition(Json const& params)
-{
-    auto const* const document = documentOf(params);
-    if (document == nullptr)
-        return nullptr;
-    auto const& analysis = document->analysis;
-    auto const place = ide::definitionAt(analysis, positionIn(params, analysis.lines()));
-    if (!place)
-        return nullptr;
-    if (place->file == analysis.path())
-        return Location { .uri = uriIn(params), .range = toProtocol(analysis.lines(), place->range) };
-    auto const& modules = analysis.modules().modules;
-    auto const module = std::ranges::find(modules, place->file, &ImportedModule::path);
-    if (module == modules.end())
-        return nullptr;
-    return Location { .uri = uriOf(place->file),
-                      .range = toProtocol(SourceLines { module->source }, place->range) };
 }
 
 Json StrictLspServer::completion(Json const& params)

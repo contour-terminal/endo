@@ -50,9 +50,9 @@ TEST_CASE("Lowering: declarations of types")
                      "(record \"\" \"Pair\" 2\n    (field \"second\" 0)\n    (field \"first\" 1))" } },
         // A type with a condition is its base type.
         { .source = "type Port = i64 where self > 0\ntype H = { port: Port; all: list<Port> }",
-          .parts = { "(0 i64)", "(1 (list 0))", R"((field "port" 0))", R"((field "all" 1))" } },
+          .parts = { "(0 i64)", "(3 (list 0))", R"((field "port" 0))", R"((field "all" 3))" } },
         { .source = "type Few<'a> = list<'a> where true\ntype H = { ports: Few<Few<str>> }",
-          .parts = { "(0 str)", "(1 (list 0))", "(2 (list 1))", R"((field "ports" 2))" } },
+          .parts = { "(4 str)", "(5 (list 4))", "(6 (list 5))", R"((field "ports" 6))" } },
         { .source = "module M =\n    type P = { x: i64 }\nlet f (p: M.P) = p.x",
           .parts = { R"((named "" "M.P"))", R"((record "" "M.P" 0)" } },
         // The fields can use built-in records.
@@ -219,16 +219,17 @@ TEST_CASE("Lowering: which case an option or result is")
     });
 }
 
-TEST_CASE("Lowering: conditions of types are noted where values are made")
+TEST_CASE("Lowering: conditions of fields and parts are checked where values are made")
 {
-    auto const notChecked = [&](std::string_view rest) {
+    auto const shapeFor = [&](std::string_view rest) {
         return shapeOf(std::string { "type P = { x: i64 where self > 0; y: i64 }\n" } + std::string { rest });
     };
-    CHECK(notChecked("let f (n: i64) = { x = n; y = n }").contains(R"((notChecked "where"))"));
-    CHECK(notChecked("let f (p: P) = { p with x = 1 }").contains(R"((notChecked "where"))"));
-    CHECK(notChecked("let f (p: P) = p.x").contains("(notChecked)"));
-    CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = B n")
-              .contains(R"((notChecked "where"))"));
+    constexpr auto Check = std::string_view { "(unit) (unreachable (marks (0 where))))" };
+    CHECK(shapeFor("let f (n: i64) = { x = n; y = n }").contains(Check));
+    CHECK(shapeFor("let f (p: P) = { p with x = 1 }").contains(Check));
+    CHECK(!shapeFor("let f (p: P) = { p with y = 1 }").contains("where)))"));
+    CHECK(shapeFor("let f (p: P) = p.x").contains("(notChecked)"));
+    CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = B n").contains(Check));
     CHECK(shapeOf("type S = | A of i64 | B of (i64 where self > 0)\nlet f (n: i64) = A n")
               .contains("(notChecked)"));
 }
@@ -276,7 +277,7 @@ TEST_CASE("Lowering: other modules")
              { R"((callDirect (import "Lib" "join"))", "(list " });
     // One entry for each line, and one name for a type in its own module.
     contains("import Lib\nimport Base\nlet p: Base.Port = Base.Port 1",
-             { "(module \"Lib\")\n    (module \"Base\")", R"((notChecked "where"))" });
+             { "(module \"Lib\")\n    (module \"Base\")", R"((callDirect (import "Base" "Port where"))" });
     CHECK(treeOf("type P = { x: i64 }\nlet f (p: P) = p.x", "Own.endo", endo::typedtree::FileKind::Module)
               .contains(R"((record "Own" "P" 0)"));
 }
@@ -325,7 +326,7 @@ TEST_CASE("Lowering: a value of another module that can change is read in its tu
     CHECK(read < bump);
 }
 
-TEST_CASE("Lowering: conditions of types from other modules are noted where values are made")
+TEST_CASE("Lowering: conditions of types from other modules are checked where values are made")
 {
     auto const modules = exportsOf({
         { .name = "Lib",
@@ -342,10 +343,11 @@ TEST_CASE("Lowering: conditions of types from other modules are noted where valu
     };
 
     auto const rows = std::vector<Row> {
-        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((notChecked "where"))" },
-        { .source = "let f (): Lib.Q = { x = 1 }", .expected = R"((notChecked "where"))" },
-        { .source = "let f (q: Lib.Q) = { q with x = 1 }", .expected = R"((notChecked "where"))" },
-        { .source = "let f () = Lib.B 1", .expected = R"((notChecked "where"))" },
+        { .source = "let f (): Lib.P = { x = 1 }", .expected = R"((callDirect (import "Lib" "P.x where"))" },
+        { .source = "let f (): Lib.Q = { x = 1 }", .expected = R"((callDirect (import "Lib" "Q where"))" },
+        { .source = "let f (q: Lib.Q) = { q with x = 1 }",
+          .expected = R"((callDirect (import "Lib" "Q where"))" },
+        { .source = "let f () = Lib.B 1", .expected = R"((callDirect (import "Lib" "S.B.0 where"))" },
         { .source = "let f () = Lib.A 1", .expected = "(captures) (notChecked)" },
         { .source = "let f (): Lib.R = { x = 1 }", .expected = "(captures) (notChecked)" },
         { .source = "let f (p: Lib.P) = p.x", .expected = "(captures) (notChecked)" },
@@ -437,8 +439,9 @@ TEST_CASE("Lowering: an exported value of any type is a text in the environment"
         CAPTURE(shape);
         CHECK(shape.contains(
             R"((callDirect (builtin "Env.set") (typeArgs) (string "X") (callDirect (builtin "toText") )"));
-        CHECK(shape.contains(R"((typeArgs 0) (topLevel 0 (typeArgs))))"));
-        CHECK(shape.contains(R"((value 0 "X" (type 0))"));
+        // The condition of the type is a function in front of it.
+        CHECK(shape.contains(R"((topLevel 1 (typeArgs))))"));
+        CHECK(shape.contains(R"((value 1 "X" (type )"));
     }
     checkSamples({
         // A text is one already.

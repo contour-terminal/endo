@@ -167,8 +167,8 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     leaveOut(clausesOf(parts));
     auto parameters = bindParameters(parts.parameters);
     auto const result = resultOf(typeOf(*binding.target), parameters.params.size());
-    auto const body =
-        within({ .target = {}, .type = result }, [&] { return functionBody(parameters, *parts.body); });
+    auto const body = within({ .target = {}, .type = result },
+                             [&] { return functionBody(parameters, *parts.body, &binding, result); });
 
     auto lowered = typedtree::Function { .params = std::move(parameters.params),
                                          .body = body,

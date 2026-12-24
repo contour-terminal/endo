@@ -258,8 +258,8 @@ TEST_CASE("PromptEffects: what is wrong in a typed line", "[frontend][prompt][ef
     // The second definition is not called 'show:2' in messages.
     CHECK(messagesOf({ "let show x = 1", "let show x = $\"{x}\"", "let total = ref 0", "show total" })
               .starts_with("1:6 'show' makes a text of this"));
-    CHECK(messagesOf({ "let f (g: unit -> unit uses net) (x: i64) uses net requires x > 0 = g ()" })
-          == "1:52 'requires' is not supported yet\n");
+    CHECK(messagesOf({ "let f (g: unit -> unit uses net) (x: i64) uses net requires x > \"a\" = g ()" })
+              .starts_with("1:61 "));
 }
 
 TEST_CASE("PromptEffects: modules that a line imports", "[frontend][prompt][effects]")

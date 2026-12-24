@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <tuple>
+#include <utility>
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
@@ -62,8 +64,13 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Unary const& node, Posit
 {
     switch (node.op)
     {
-        case syntax::UnaryOp::Negate:
-            return add(typedtree::NegateExpr {}, typeOf(expr), expr.range, { lower(*node.operand) });
+        case syntax::UnaryOp::Negate: {
+            auto const operand = lower(*node.operand);
+            return add(typedtree::NegateExpr {},
+                       typeOf(expr),
+                       expr.range,
+                       { sameNumbers(operand, operand, typeOf(expr)).first });
+        }
         case syntax::UnaryOp::Not:
             return add(typedtree::NotExpr {}, typeOf(expr), expr.range, { lower(*node.operand) });
         case syntax::UnaryOp::Propagate: break;
@@ -82,7 +89,10 @@ ExprId Lowerer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node,
     auto const op = std::get<ArithOp>(info->node);
     auto const* const quantity = typeAs<typedtree::NamedType>(type);
     if (quantity == nullptr)
-        return add(typedtree::ArithExpr { op }, type, expr.range, { left, right });
+    {
+        auto const [first, second] = sameNumbers(left, right, type);
+        return add(typedtree::ArithExpr { op }, type, expr.range, { first, second });
+    }
 
     // A size or time is a record with one number, and the arithmetic is that of the numbers. Its name is
     // read first, since the table of types can grow after that.
@@ -101,10 +111,28 @@ ExprId Lowerer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node,
     return add(typedtree::RecordExpr { { field } }, type, expr.range, { result });
 }
 
+std::pair<ExprId, ExprId> Lowerer::sameNumbers(ExprId left, ExprId right, TypeId computed)
+{
+    auto const converted = [&](ExprId operand) {
+        auto const& known = _tree.expr(operand);
+        auto const range = known.range;
+        return known.type == computed ? operand
+                                      : add(typedtree::ConvertExpr {}, computed, range, { operand });
+    };
+    auto const first = converted(left);
+    return { first, left == right ? first : converted(right) };
+}
+
 ExprId Lowerer::comparison(syntax::Expr const& expr, syntax::Binary const& node, Position /*position*/)
 {
-    auto const left = lower(*node.left);
-    auto const right = lower(*node.right);
+    auto left = lower(*node.left);
+    auto right = lower(*node.right);
+    // Only conditions mix whole numbers of different types.
+    auto const isNumber = [&](ExprId id) {
+        return typeAs<typedtree::PrimitiveType>(_tree.expr(id).type) != nullptr;
+    };
+    if (isNumber(left) && isNumber(right) && _tree.expr(left).type != _tree.expr(right).type)
+        std::tie(left, right) = sameNumbers(left, right, primitive(typedtree::Primitive::BigInt));
     auto const* const info = syntax::findRow(operators(), node.op, &OperatorInfo::op);
     return add(typedtree::CompareExpr { std::get<CompareOp>(info->node) },
                typeOf(expr),
@@ -236,7 +264,8 @@ ExprId Lowerer::pipe(syntax::Expr const& expr, syntax::Binary const& node, Posit
     give(application, value);
     // It is computed before all that stands behind the `|>`.
     std::ranges::rotate(application.given, application.given.end() - 1);
-    return finish(std::move(application), typeOf(expr), expr.range, position);
+    // The call stands for what is behind the `|>`: that is what fails, and where a debugger is.
+    return finish(std::move(application), typeOf(expr), node.right->range, position);
 }
 
 ExprId Lowerer::compose(syntax::Expr const& expr, syntax::Binary const& /*node*/, Position /*position*/)

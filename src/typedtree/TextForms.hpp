@@ -75,7 +75,7 @@ template <typename Enum>
 constexpr auto CountOf = WordsOf<Enum>.size();
 
 template <>
-inline constexpr auto CountOf<MarkKind> = std::size_t { std::to_underlying(MarkKind::Unreachable) } + 1;
+inline constexpr auto CountOf<MarkKind> = std::size_t { std::to_underlying(MarkKind::Known) } + 1;
 
 template <>
 inline constexpr auto CountOf<Primitive> = std::size_t { std::to_underlying(Primitive::Unit) } + 1;

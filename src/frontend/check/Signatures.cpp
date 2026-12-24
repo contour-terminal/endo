@@ -118,11 +118,14 @@ namespace
         /// @param prefix The names of the inline modules around the statements, with a dot behind each.
         void visitAll(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
         {
-            for (auto const& statement: statements)
+            for (auto const& [index, statement]: std::views::enumerate(statements))
             {
                 auto const line = statement->range.line;
                 if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
-                    addType(*type, statement->range, prefix);
+                    addType(*type,
+                            conditionsBehind(statements.subspan(static_cast<std::size_t>(index) + 1)),
+                            statement->range,
+                            prefix);
                 else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
                     addLet(*let, line, prefix);
                 else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
@@ -135,15 +138,38 @@ namespace
 
         // {{{ Entries
 
-        void addType(syntax::TypeDecl const& type, SourceRange const& range, std::string const& prefix)
+        /// @param behind The statements behind a type.
+        /// @return Its conditions that are in functions by now, see liftConditions().
+        [[nodiscard]] static std::vector<syntax::Expr const*> conditionsBehind(
+            std::span<syntax::StmtPtr const> behind)
+        {
+            auto conditions = std::vector<syntax::Expr const*> {};
+            for (auto const& statement: behind)
+            {
+                auto const* const let = std::get_if<syntax::Let>(&statement->node);
+                if (let == nullptr || let->bindings.front().purpose != syntax::BindingPurpose::Condition)
+                    break;
+                conditions.push_back(let->bindings.front().body.get());
+            }
+            return conditions;
+        }
+
+        /// @param conditions See conditionsBehind().
+        void addType(syntax::TypeDecl const& type,
+                     std::span<syntax::Expr const* const> conditions,
+                     SourceRange const& range,
+                     std::string const& prefix)
         {
             auto names = std::map<SourcePosition, Name> {};
             names.emplace(startOf(type.name.range),
                           Name { .length = type.name.name.size(), .full = prefix + type.name.name });
-            syntax::forEachChild(type, [&](auto const& child) {
+            auto const add = [&](auto const& child) {
                 addNames(child, names);
                 addLongTexts(child, names);
-            });
+            };
+            syntax::forEachChild(type, add);
+            for (auto const* const condition: conditions)
+                add(*condition);
             addComment(_types, range.line);
             _types += textOf(range, names, Comments::LeftOut) + "\n";
         }
@@ -154,6 +180,9 @@ namespace
                 return;
             for (auto const& binding: let.bindings)
             {
+                // It stands in the type, see liftConditions().
+                if (binding.purpose == syntax::BindingPurpose::Condition)
+                    continue;
                 auto const line = &binding == &let.bindings.front() ? firstLine : binding.range.line;
                 if (auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node))
                 {
@@ -204,7 +233,15 @@ namespace
                     for (auto const& parameter: function.parameters)
                         addCondition(std::format("{} {}", word, nameOf(parameter)), parameter.type);
                 for (auto const& clause: function.clauses.conditions)
-                    addRemark(std::format("{} {}", word, textOf(clause.range, namesIn(*clause.condition))));
+                {
+                    auto const text = textOf(clause.range, namesIn(*clause.condition));
+                    if (!clause.self)
+                        addRemark(std::format("{} {}", word, text));
+                    else if (isGet)
+                        addRemark(std::format("{}: {}", word, text));
+                    else
+                        addRemark(std::format("{} {}: {}", word, selfOf(function, *clause.self), text));
+                }
             }
             if (mayBe(_facts.names.at(path).isOfOthers))
                 addRemark(HiddenConditions);
@@ -301,7 +338,15 @@ namespace
             if (lambda != nullptr)
                 addCondition("result", lambda->type);
             for (auto const& clause: binding.clauses.conditions)
-                addRemark(textOf(clause.range, namesIn(*clause.condition)));
+            {
+                auto const text = textOf(clause.range, namesIn(*clause.condition));
+                if (!clause.self)
+                    addRemark(text);
+                else if (clause.kind != syntax::ClauseKind::Ensures)
+                    addRemark(std::format("{}: {}", selfOf(binding, *clause.self), text));
+                else
+                    addRemark(std::format("{}: {}", binding.parameters.empty() ? "type" : "result", text));
+            }
         }
 
         /// @return The function of this file that a value consists of, also through others, as `half` in
@@ -332,6 +377,15 @@ namespace
         [[nodiscard]] static bool hasWrittenCondition(syntax::Binding const& binding)
         {
             return binding.type && hasCondition(*binding.type);
+        }
+
+        /// @return The name of the parameter with a pattern.
+        [[nodiscard]] static std::string selfOf(syntax::Binding const& binding, syntax::NodeId pattern)
+        {
+            for (auto const& parameter: binding.parameters)
+                if (parameter.pattern->id == pattern)
+                    return nameOf(parameter);
+            return {};
         }
 
         /// Adds a type as written if it has a condition, which its Scheme does not have.

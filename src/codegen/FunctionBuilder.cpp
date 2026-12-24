@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <format>
 #include <iterator>
@@ -48,14 +49,19 @@ void detail::requireUtf8(std::string_view name)
 
 // ---- RangeScope and Temporary
 
-RangeScope::RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range) noexcept:
-    _builder { builder }, _previous { std::exchange(builder._range, range) }
+RangeScope::RangeScope(ExpressionBuilder& builder,
+                       typedtree::SourceRange range,
+                       InstructionRole role) noexcept:
+    _builder { builder },
+    _previous { std::exchange(builder._range, range) },
+    _previousRole { std::exchange(builder._role, role) }
 {
 }
 
 RangeScope::~RangeScope()
 {
     _builder._range = _previous;
+    _builder._role = _previousRole;
 }
 
 Temporary::~Temporary()
@@ -69,17 +75,67 @@ Temporary::~Temporary()
 
 // ---- ExpressionBuilder
 
+namespace
+{
+    /// Whether an instruction only opens, divides or closes a block.
+    bool isFrame(wasm::Opcode opcode) noexcept
+    {
+        using enum wasm::Opcode;
+        return std::ranges::contains(std::array { Block, Loop, TryTable, Else, End }, opcode);
+    }
+
+    /// Whether an instruction calls a function.
+    bool isCall(wasm::Opcode opcode) noexcept
+    {
+        using enum wasm::Opcode;
+        return std::ranges::contains(std::array { Call, CallRef, ReturnCall, ReturnCallRef }, opcode);
+    }
+} // namespace
+
 void ExpressionBuilder::append(wasm::Instruction const& instruction)
 {
     if (_stage == Stage::Ended)
         throw BuilderMisuse { std::format("{} was emitted after finish()",
                                           wasm::opcodeInfo(instruction.opcode).text) };
+    auto const role = _isAddedOnly || isFrame(instruction.opcode) ? InstructionRole::Added : _role;
+    checkBefore(instruction.opcode, role);
+    store(instruction, role);
+}
+
+void ExpressionBuilder::store(wasm::Instruction const& instruction, InstructionRole role)
+{
     _instructions.push_back(instruction);
     _ranges.push_back(_range);
+    _roles.push_back(role);
+}
+
+void ExpressionBuilder::checkBefore(wasm::Opcode opcode, InstructionRole role)
+{
+    if (!_check)
+        return;
+    // With its role the line begins with the check, so that a program that stops there has not passed it.
+    if (role != InstructionRole::Added && _begunLines.emplace(_range.line, role).second)
+        storeCheck(*_check, role);
+    else if ((role == InstructionRole::Work && isCall(opcode))
+             || (opcode == wasm::Opcode::Return && !_begunLines.empty()))
+        storeCheck(*_check, InstructionRole::Added);
+}
+
+void ExpressionBuilder::storeCheck(EndCheck const& check, InstructionRole role)
+{
+    using enum wasm::Opcode;
+    store({ .opcode = GlobalGet, .a = std::to_underlying(check.isWanted) }, role);
+    // Its `end` is the second one behind it.
+    auto const end = static_cast<uint32_t>(_instructions.size()) + 2;
+    store({ .opcode = If, .endIndex = end, .elseIndex = end }, InstructionRole::Added);
+    store({ .opcode = Call, .a = std::to_underlying(check.ask) }, InstructionRole::Added);
+    store({ .opcode = End }, InstructionRole::Added);
 }
 
 std::vector<wasm::Instruction> ExpressionBuilder::takeInstructions()
 {
+    // The end returns as well.
+    checkBefore(wasm::Opcode::Return, InstructionRole::Added);
     append({ .opcode = wasm::Opcode::End });
     _stage = Stage::Ended;
     return std::move(_instructions);
@@ -172,7 +228,8 @@ void ExpressionBuilder::constF64(double value)
 FunctionBuilder::FunctionBuilder(FunctionRef self,
                                  TypeRef type,
                                  wasm::FuncType const& signature,
-                                 std::string_view name):
+                                 std::string_view name,
+                                 std::optional<EndCheck> check):
     _self { self },
     _type { type },
     _parameterCount { static_cast<uint32_t>(signature.params.size()) },
@@ -180,6 +237,8 @@ FunctionBuilder::FunctionBuilder(FunctionRef self,
     _name { name }
 {
     detail::requireUtf8(name);
+    if (check)
+        checkWith(*check);
 }
 
 void FunctionBuilder::leaveEmpty()
@@ -300,8 +359,9 @@ Label FunctionBuilder::openWith(wasm::Instruction instruction, BlockShape shape)
     instruction.blockKind = type.kind;
     instruction.type = type.value;
     instruction.a = type.typeIndex;
-    auto const opener = static_cast<uint32_t>(instructions().size());
     append(instruction);
+    // Something can have been put in front of it.
+    auto const opener = static_cast<uint32_t>(instructions().size()) - 1;
     auto const number = _constructCount++;
     _open.push_back(Construct { .number = number, .opener = opener, .elseIndex = std::nullopt });
     return Label { *this, number };

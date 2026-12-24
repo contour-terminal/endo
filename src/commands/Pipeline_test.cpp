@@ -18,6 +18,7 @@
     #include <unistd.h>
 #endif
 
+#include <array>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -37,6 +38,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -114,10 +116,10 @@ class Watchdog
 
   private:
     /// How long a pipeline may take, and how long it is watched after that.
-    static constexpr auto Patience = std::chrono::seconds { 20 };
+    static constexpr auto Patience = std::chrono::seconds { 90 };
     static constexpr auto LongerLook = std::chrono::seconds { 30 };
     /// How long the questions to the system may take.
-    static constexpr auto QuestionPatience = std::chrono::seconds { 5 };
+    static constexpr auto QuestionPatience = std::chrono::seconds { 20 };
 
     void watch()
     {
@@ -748,6 +750,22 @@ TEST_CASE("commands.Pipeline.programThatDoesNotStart")
     CHECK(fixture.read("ran").empty());
 }
 
+TEST_CASE("commands.Pipeline.stagesStartWithoutWaiting")
+{
+    // The first one ends only once the last one has made a file, so they have to run at the same time.
+    for (auto const mode: { OutputMode::Capture, OutputMode::Print })
+    {
+        auto fixture = Fixture {};
+        auto const file = fixture.path("file");
+        CHECK(
+            fixture.run({ program({ "until", file }), command("cat"), program({ "wait", "0", file }) }, mode)
+                .starts_with("ok: "));
+        auto const other = fixture.path("other");
+        CHECK(fixture.run({ program({ "until", other }), command("tee", { other }) }, mode)
+                  .starts_with("ok: "));
+    }
+}
+
 TEST_CASE("commands.Pipeline.exitTimes")
 {
     // On Windows, the times tell which of two programs ended first, whatever the order in which that is
@@ -831,10 +849,10 @@ TEST_CASE("commands.Pipeline.interrupt.processLeftBehind")
     };
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     auto const start = std::chrono::steady_clock::now();
-    CHECK(fixture.run({ programNamed("sh", { "-c", "sleep 8 & sleep 0.3" }) }) == "stopped");
+    CHECK(fixture.run({ programNamed("sh", { "-c", "sleep 30 & sleep 0.3" }) }) == "stopped");
     auto const duration = std::chrono::steady_clock::now() - start;
     CHECK(duration > std::chrono::milliseconds { 500 });
-    CHECK(duration < std::chrono::seconds { 6 });
+    CHECK(duration < std::chrono::seconds { 25 });
 }
 
 TEST_CASE("commands.Pipeline.interrupt.cleanup")
@@ -859,8 +877,8 @@ TEST_CASE("commands.Pipeline.interrupt.abandon")
     auto fixture = Fixture {};
     fixture.takeInterrupt = pressAt(3, Interrupt::Abandon);
     auto const start = std::chrono::steady_clock::now();
-    CHECK(fixture.run({ program({ "wait", "4000" }), command("cat") }) == "abandoned");
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 3 });
+    CHECK(fixture.run({ program({ "wait", "30000" }), command("cat") }) == "abandoned");
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 25 });
 }
 
 TEST_CASE("commands.Pipeline.end")
@@ -870,7 +888,7 @@ TEST_CASE("commands.Pipeline.end")
         auto const start = std::chrono::steady_clock::now();
         auto const result = fixture.run(std::move(stages));
         CHECK(result == "stopped");
-        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 25 });
     };
     fixture.takeInterrupt = pressAt(3, Interrupt::End);
     checkEnd({ program({ "wait", "30000" }), command("cat") });

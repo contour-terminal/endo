@@ -574,14 +574,18 @@ TEST_CASE("Checker: what is not checked is listed with its place")
                                  "    assert n > 0\n"
                                  "    assume n > 1 because \"b\"\n"
                                  "    n\n"
-                                 "let call (f: i64 -> i64 uses net) = f 1\n");
+                                 "let call (f: i64 -> i64 uses net) = f 1\n"
+                                 "let all (xs: list<(i64 where self > 0)>) = xs\n");
     for (auto const& diagnostic: result.diagnostics)
         UNSCOPED_INFO(diagnostic.range.line << ": " << diagnostic.message);
     CHECK(result.diagnostics.empty());
-    CHECK(placesOf(result.waiting)
-          == std::vector<std::string> {
-              "2:23 where", "3:24 where", "4:5 requires", "5:5 ensures", "7:5 assert", "8:5 assume" });
-    CHECK(result.tree);
+    // The conditions have marks in the tree; only this one is a condition that nobody looks at.
+    CHECK(placesOf(result.waiting) == std::vector<std::string> { "11:30 where" });
+    REQUIRE(result.tree);
+    auto const kinds =
+        result.tree->marks() | std::views::transform(&typedtree::Mark::kind) | std::ranges::to<std::vector>();
+    using enum typedtree::MarkKind;
+    CHECK(kinds == std::vector { Requires, Requires, Assert, Assume, Ensures });
 }
 
 TEST_CASE("Checker: what waits for a proof once it is known what ends")
@@ -605,8 +609,7 @@ TEST_CASE("Checker: what waits for a proof once it is known what ends")
         return Checker { builtInLibrary().catalogue, loader, effects }.check(source, "/a.endo").front();
     };
     auto const on = with(EffectChecks::On);
-    CHECK(placesOf(on.waiting)
-          == std::vector<std::string> { "3:1 loop", "5:9 recursion down", "6:5 requires" });
+    CHECK(placesOf(on.waiting) == std::vector<std::string> { "3:1 loop", "5:9 recursion down" });
     auto const isDeclared = [](EffectUse const& use) {
         return std::format("{}:{} {}{}",
                            use.range.line,
@@ -620,7 +623,7 @@ TEST_CASE("Checker: what waits for a proof once it is known what ends")
 
     // Nobody has looked for loops, so the measure is what is left to say.
     auto const off = with(EffectChecks::Off);
-    CHECK(placesOf(off.waiting) == std::vector<std::string> { "6:5 requires", "7:5 decreases" });
+    CHECK(placesOf(off.waiting) == std::vector<std::string> { "7:5 decreases" });
     CHECK((off.unlimitedEffects | std::views::transform(isDeclared) | std::ranges::to<std::vector>())
           == std::vector<std::string> { "1:1 process declared", "11:5 diverge declared" });
 }
@@ -1040,12 +1043,13 @@ TEST_CASE("Checker: every program of the corpus")
         for (auto const& entry: result.waiting)
             ++listed[entry.word];
         CHECK(!listed.contains("uses"));
-        CHECK(listed["requires"] + listed["ensures"] + listed["invariant"]
-              == counter.clauses - counter.measures);
+        // These have a check that needs a proof, like others.
+        for (auto const* const word: { "requires", "ensures", "invariant", "assert", "assume" })
+            CHECK(!listed.contains(word));
         // One that is not needed, since only a part of a value is passed on, waits for nothing.
         CHECK(listed["decreases"] <= counter.measures);
-        CHECK(listed["where"] == counter.conditions);
-        CHECK(listed["assert"] + listed["assume"] == counter.claims);
+        // Most have a function that checks them.
+        CHECK(listed["where"] <= counter.conditions);
         CHECK(!listed.contains("command"));
         CHECK(std::ranges::is_sorted(result.waiting, {}, &Waiting::range));
         total.uses += counter.uses;
@@ -1072,7 +1076,7 @@ TEST_CASE("Checker: every program of the corpus")
     CHECK(total.uses > 0);
     CHECK(total.clauses > 0);
     CHECK(total.commands > 0);
-    CHECK(total.claims == 0); // The corpus has none; another test case does.
+    CHECK(total.claims > 0);
     CHECK(total.conditions > 0);
 }
 

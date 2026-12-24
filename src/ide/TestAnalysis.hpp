@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
 
 #include <frontend/Analysis.hpp>
+#include <ide/Occurrences.hpp>
 
 /// Helpers for the tests of the functions of editors.
 namespace endo::ide::testing
@@ -48,10 +50,38 @@ class Workspace
 
     [[nodiscard]] frontend::Analyzer& analyzer() noexcept { return _analyzer; }
 
+    [[nodiscard]] frontend::ModuleSource& modules() noexcept { return _modules; }
+
   private:
     core::platform::testing::InMemoryFileSystem _files;
     frontend::FileModuleSource _modules { _files, { "/lib" } };
     frontend::Analyzer _analyzer;
+};
+
+/// Files in memory that are searched together.
+class TestProject
+{
+  public:
+    explicit TestProject(std::vector<core::platform::testing::FileEntry> const& files): _workspace { files }
+    {
+        for (auto const& file: files)
+            _analyses.push_back(_workspace.analyzer().analyze(file.path, file.content));
+    }
+
+    /// @return The files, in the order in which they were given.
+    [[nodiscard]] std::vector<ProjectFile> files() const
+    {
+        return _analyses | std::views::transform([](frontend::Analysis const& each) {
+                   return ProjectFile { .path = each.path(), .analysis = &each };
+               })
+               | std::ranges::to<std::vector>();
+    }
+
+    [[nodiscard]] frontend::ModuleSource& modules() noexcept { return _workspace.modules(); }
+
+  private:
+    Workspace _workspace;
+    std::vector<frontend::Analysis> _analyses;
 };
 
 } // namespace endo::ide::testing

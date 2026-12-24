@@ -57,7 +57,7 @@ namespace
         [[nodiscard]] Lowered match(PatternId id, PushValue const& pushValue, Label fail)
         {
             auto const& pattern = _module.tree().pattern(id);
-            auto const scope = _code.within(pattern.range);
+            auto const scope = _code.within(pattern.range, InstructionRole::Work);
             return std::visit([&](auto const& kind) { return matchKind(pattern, kind, pushValue, fail); },
                               pattern.kind)
                 .transform_error([&](CompileError error) {

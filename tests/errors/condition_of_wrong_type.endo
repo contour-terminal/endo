@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition is a bool
+# expect-error: expected bool
+# mode: check
+
+let half (n: i64): i64
+    requires n
+  = n / 2

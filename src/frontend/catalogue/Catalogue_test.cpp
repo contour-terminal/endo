@@ -1036,7 +1036,9 @@ TEST_CASE("Catalogue: it has every name that the strict programs use", "[fronten
                               [&](auto const& statement) { NameCollector { names }(*statement); });
         INFO(program.name);
         for (auto const& name: names.used)
-            if (!isDefined(names, name) && !std::ranges::contains(LanguageNames, name))
+            // `tryPort` belongs to the type `Port`.
+            if (auto const isTry = name.starts_with("try") && syntax::isCapitalized(name.substr(3));
+                !isTry && !isDefined(names, name) && !std::ranges::contains(LanguageNames, name))
             {
                 INFO(name);
                 CHECK((catalogue.findFunction(name) != nullptr || catalogue.findProperty(name) != nullptr));

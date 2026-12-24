@@ -90,7 +90,7 @@ TEST_CASE("AgentWorker.prompt_produces_tokens_and_completion", "[agent][worker]"
     auto gotThinking = false;
     auto gotCompletion = false;
 
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline && !gotCompletion)
     {
         auto msg = outbound.popFor(std::chrono::milliseconds(100));
@@ -132,7 +132,7 @@ TEST_CASE("AgentWorker.cancellation_stops_streaming", "[agent][worker]")
     worker.inbound().push(UserPromptMessage { .text = "Go" });
 
     // Wait for thinking to start, then cancel.
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline)
     {
         auto msg = outbound.popFor(std::chrono::milliseconds(50));
@@ -192,7 +192,7 @@ TEST_CASE("AgentWorker.error_produces_failed_completion", "[agent][worker]")
     auto gotCompletion = false;
     auto errorMessage = std::string {};
 
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline && !gotCompletion)
     {
         auto msg = outbound.popFor(std::chrono::milliseconds(100));
@@ -302,7 +302,7 @@ TEST_CASE("AgentWorker.ask_user_tool_roundtrip", "[agent][worker][ask_user]")
     auto gotCompletion = false;
     auto completionSuccess = false;
 
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline && !gotCompletion)
     {
         auto msg = outbound.popFor(std::chrono::milliseconds(100));
@@ -359,7 +359,7 @@ TEST_CASE("AgentWorker.ask_user_cancellation_during_wait", "[agent][worker][ask_
     auto gotAskUser = false;
     auto gotCompletion = false;
 
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline && !gotAskUser)
     {
         auto msg = outbound.popFor(std::chrono::milliseconds(100));

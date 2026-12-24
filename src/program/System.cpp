@@ -61,7 +61,8 @@ System::System(Surroundings surroundings):
 
 std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
                                                                    runtime::ValueDisplay* display,
-                                                                   runtime::ShellProperties* properties)
+                                                                   runtime::ShellProperties* properties,
+                                                                   isoline::debug::Debugger* debugger)
 {
     commands::ignoreClosedPipes();
     auto options = runtime::SessionOptions {};
@@ -69,6 +70,7 @@ std::expected<runtime::Session, std::string> System::createSession(runtime::Host
     options.commands.emplace(services());
     options.display = display;
     options.properties = properties;
+    options.debugger = debugger;
     return runtime::Session::create(options, host);
 }
 
@@ -102,6 +104,7 @@ commands::Services System::services()
             [this](std::string_view name, std::string_view value) {
                 writeUserVariable(_surroundings.standard.output, _surroundings.variables, name, value);
             },
+        .programGroup = _surroundings.programGroup,
     };
 }
 

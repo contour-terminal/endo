@@ -102,7 +102,7 @@ A `while` loop goes on as long as its condition is true. What changes from one r
 
 A loop has to [end](effects.md#what-ends): something that its condition looks at grows or shrinks by a fixed amount in each
 round, or a `decreases` at the start of its body names what gets smaller. Otherwise the function or script says
-`uses diverge`. `invariant` is read, but not checked yet; a program with it does not run.
+`uses diverge`. An [`invariant`](contracts.md) there says what holds in front of each round.
 
 ## Leaving a Loop
 

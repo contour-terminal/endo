@@ -348,6 +348,8 @@ std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string
     auto names = std::make_shared<NameTable>(std::move(path), std::format("{}:", interface.name));
     for (auto const& [name, value]: interface.values)
     {
+        if (typedtree::isConditionName(name))
+            continue;
         auto const place = placeOf(*names, writtenName(name));
         auto const target = Target { ImportRef { .module = interface.name, .name = name } };
         auto const isRead = value.kind != ValueKind::WriteOnly;

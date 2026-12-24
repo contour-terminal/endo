@@ -270,6 +270,8 @@
   (global $interval i32 (i32.const 1024))
   ;; What is left of it until the next question.
   (global $countdown (export "countdown") (mut i32) (i32.const 1024))
+  ;; 1 once a debugger wants the program to end. Only programs that were compiled for one look at it.
+  (global $ask_everywhere (export "ask_everywhere") (mut i32) (i32.const 0))
   ;; How many cleanups are running, one within the other.
   (global $cleaning (mut i32) (i32.const 0))
   ;; 1 if Ctrl-C was pressed during cleanup, so that the program stops after it.
@@ -300,7 +302,8 @@
     ;; Abandon, or an answer the phase does not allow
     (unreachable))
 
-  ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
+  ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back. A program under a debugger
+  ;; calls it everywhere while $ask_everywhere is set: see InterruptChecks in ../../codegen/Compiler.hpp.
   (func $check (export "check")
     (call $ask (call $phase)))
 
@@ -1438,6 +1441,27 @@
       (local.set $tasks (struct.get $task $next (local.get $tasks)))
       (br $next))
     (unreachable))
+
+  ;; ---- Values shown by a debugger
+
+  ;; It calls these while the program is paused, so nothing here runs code of the program or changes anything
+  ;; that the program can see. A value can be large: the debugger puts its parts together itself, and stops
+  ;; when it has enough.
+
+  ;; What a value is, a DebuggedKind.
+  (func (export "debugged_kind") (param $value eqref) (result i32)
+    (if (ref.is_null (local.get $value)) (then (return (i32.const 0))))
+    (if (ref.test (ref $cell) (local.get $value)) (then (return (i32.const 1))))
+    (if (ref.test (ref $string) (local.get $value)) (then (return (i32.const 2))))
+    (if (ref.test (ref $ref) (local.get $value)) (then (return (i32.const 3))))
+    (if (ref.test (ref $object) (local.get $value)) (then (return (i32.const 4))))
+    (i32.const 5))
+  ;; The text of a value that has one without its parts, a string in quotes; else null.
+  (func (export "debugged_text") (param $value eqref) (result (ref null $string))
+    (call $simple_text (local.get $value)))
+  ;; The fields of an object, numbers in their boxes.
+  (func (export "debugged_fields") (param $value eqref) (result (ref $values))
+    (call $fields_of (ref.cast (ref $object) (local.get $value))))
 
   ;; ---- Values shown by the prompt
 

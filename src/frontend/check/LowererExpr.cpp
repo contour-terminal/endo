@@ -92,6 +92,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::UnitLit const& /*node*/,
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Name const& /*node*/, Position position)
 {
     if (auto const* const target = targetOf(expr.id);
+        target != nullptr && std::holds_alternative<ConditionRef>(*target) && _clauseResult)
+        return localAt(*_clauseResult, expr.range);
+    if (auto const* const target = targetOf(expr.id);
         target != nullptr && isProperty(*target, syntax::AccessorKind::Get))
         return readProperty(expr, *target, position);
     return finish(functionOf(expr), typeOf(expr), expr.range, position);
@@ -292,7 +295,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Record const& node, Posi
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
     auto [names, values] = fieldsOf(node.fields);
-    return add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values));
+    return checkedNew(add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values)));
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Update const& node, Position /*position*/)
@@ -300,7 +303,8 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Update const& node, Posi
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
     auto [names, values] = fieldsOf(node.fields, { lower(*node.base) });
-    return add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values));
+    return checkedNew(
+        add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values)));
 }
 
 // }}}

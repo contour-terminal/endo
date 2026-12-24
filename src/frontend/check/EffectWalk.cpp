@@ -218,8 +218,41 @@ void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::ModuleDecl con
         visitAll(block->statements, level);
 }
 
+void EffectWalk::visitCondition(syntax::Expr const& condition)
+{
+    auto const body = _shapes.limited({ .kind = EffectMismatch::Kind::Condition,
+                                        .allowed = {},
+                                        .taker = {},
+                                        .written = {},
+                                        .body = condition.range });
+    // It is no function of its own: what it reads of the code around it stays there.
+    within(body, [&] { std::ignore = walk(condition); });
+}
+
+void EffectWalk::visitConditions(syntax::Clauses const& clauses,
+                                 std::function<std::optional<ShapeId>(syntax::Clause const&)> const& valueOf)
+{
+    for (auto const& clause: clauses.conditions)
+    {
+        _clauseValue = valueOf ? valueOf(clause) : std::nullopt;
+        visitCondition(*clause.condition);
+        _clauseValue.reset();
+    }
+}
+
+void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::Assert const& node, Level /*level*/)
+{
+    visitCondition(*node.condition);
+}
+
+void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::Assume const& node, Level /*level*/)
+{
+    visitCondition(*node.condition);
+}
+
 void EffectWalk::visit(syntax::Stmt const& statement, syntax::While const& node, Level /*level*/)
 {
+    visitConditions(node.clauses);
     std::ignore = walk(*node.condition);
     std::ignore = walk(*node.body);
     if (_endings.loops.contains(statement.id))
@@ -231,6 +264,7 @@ void EffectWalk::visit(syntax::Stmt const& statement, syntax::While const& node,
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::For const& node, Level /*level*/)
 {
     bind(*node.pattern, elementsOf(*node.source));
+    visitConditions(node.clauses);
     std::ignore = walk(*node.body);
     if (auto const round = _ownership.loops.find(node.pattern->id); round != _ownership.loops.end())
         finishValues(*node.pattern, round->second);
@@ -528,6 +562,20 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     }
     swapLocals(head);
     inBody(head.body, [&] {
+        // What `self` is in the type of a parameter. The result is known only if its type is written.
+        visitConditions(binding.clauses, [&](syntax::Clause const& clause) -> std::optional<ShapeId> {
+            if (clause.kind == syntax::ClauseKind::Ensures)
+                return head.isResultKnown ? std::optional { head.result } : std::nullopt;
+            for (auto const& [parameter, shape]: std::views::zip(binding.parameters, head.parameters))
+                if (clause.self == parameter.pattern->id)
+                    return shape;
+            return std::nullopt;
+        });
+        if (binding.purpose == syntax::BindingPurpose::Condition)
+        {
+            visitCondition(*binding.body);
+            return head.result;
+        }
         auto const value =
             resultOf(*binding.body, typeOf(binding.body->id), [&] { return walk(*binding.body); });
         if (head.isResultKnown)
@@ -598,6 +646,10 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
     if (isLocalFunction)
         _functionsAround.push_back(target.id);
     auto shape = made ? made->first : walk(*binding.body).shape;
+    visitConditions(binding.clauses, [&](syntax::Clause const& clause) {
+        auto const isAboutValue = clause.kind == syntax::ClauseKind::Ensures && !isFunction;
+        return isAboutValue ? std::optional { shape } : std::nullopt;
+    });
     if (isLocalFunction)
         _functionsAround.pop_back();
     if (hasOwnLocals)

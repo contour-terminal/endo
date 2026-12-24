@@ -50,6 +50,17 @@ enum class EndingKind : uint8_t
     Failed = 5,
 };
 
+/// What the runtime module's `debugged_kind` says of a value.
+enum class DebuggedKind : uint8_t
+{
+    EmptyList = 0, ///< The empty list, which is null.
+    List = 1,      ///< Any other list: a cell with an element and the rest.
+    Text = 2,      ///< A string.
+    Ref = 3,       ///< A `ref`, whose first field is the content.
+    Object = 4,    ///< A tuple, a record or a case; `debugged_fields` gives its fields.
+    Simple = 5,    ///< Anything else, which `debugged_text` has a text for.
+};
+
 /// The module number in a `failure` that the runtime module throws itself.
 inline constexpr auto RuntimeModuleNumber = int32_t { -1 };
 

@@ -243,6 +243,8 @@ inline void to_json(nlohmann::json& j, SignatureHelp const& h)
 enum class SymbolKind : int // NOLINT(performance-enum-size)
 {
     File = 1,
+    Module = 2,   ///< Inline modules
+    Class = 5,    ///< Other names for types, often with a condition
     Property = 7, ///< Property bindings (get/set)
     Field = 8,    ///< Record fields
     Enum = 10,    ///< Discriminated union types

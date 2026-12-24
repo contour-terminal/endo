@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the verifier says about whole programs. Each program that is right stands beside one that is wrong in
+// the same way: a proof for the second one would be the worst mistake of all.
+#include <core/platform/NativeFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include <frontend/check/TestLowering.hpp>
+#include <verifier/Proofs.hpp>
+#include <verifier/Questions.hpp>
+#include <verifier/TestSolver.hpp>
+
+using namespace endo::verifier;
+
+namespace
+{
+
+/// @return For each mark of a program its kind, and `!` for one that is not proven.
+[[nodiscard]] std::string verdictsOn(std::string_view source)
+{
+    auto& solver = testing::theSolver();
+    auto const lowered = endo::frontend::testing::lowered(source);
+    INFO(endo::frontend::testing::textOf(lowered));
+    REQUIRE(lowered.tree.has_value());
+    auto const about = questionsAbout(*lowered.tree);
+    auto text = std::string {};
+    for (auto const& question: about.questions)
+    {
+        if (question.kind == QuestionKind::Contradiction)
+        {
+            auto const answer = solver.decide(about.terms, question);
+            REQUIRE(answer.has_value());
+            if (answer->answer == Answer::Proven)
+                text += text.empty() ? "contradiction" : ", contradiction";
+            continue;
+        }
+        auto const verdict = question.claim ? solver.decide(about.terms, question)
+                                            : std::expected<Verdict, SolverError> { Verdict {} };
+        REQUIRE(verdict.has_value());
+        text += std::format("{}{}{}",
+                            text.empty() ? "" : ", ",
+                            question.mark ? toString(lowered.tree->mark(*question.mark).kind) : "elsewhere",
+                            verdict->answer == Answer::Proven ? "" : "!");
+    }
+    return text;
+}
+
+struct Row
+{
+    std::string_view source;
+    std::string_view verdicts;
+};
+
+} // namespace
+
+TEST_CASE("verifier.programs")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Conditions
+        { "let f (a: u8) (b: u8) = if b != 0 then a / b else 0\n", "divisionByZero" },
+        { "let f (a: u8) (b: u8) = if b != 1 then a / b else 0\n", "divisionByZero!" },
+        { "let f (a: u8) (b: u8) = if b == 0 then 0 else a % b\n", "divisionByZero" },
+        { "let f (a: u8) (b: u8) = if b == 0 then a % b else 0\n", "divisionByZero!" },
+        { "let f (a: u8) (b: u8) = b != 0 && a / b > 1\n", "divisionByZero" },
+        { "let f (a: u8) (b: u8) = b != 0 || a / b > 1\n", "divisionByZero!" },
+        { "let f (a: u8) (b: u8) = b == 0 || a / b > 1\n", "divisionByZero" },
+        { "let f (a: u8) (b: u8) = not (b == 0) && a / b > 1\n", "divisionByZero" },
+        // The limits of numbers
+        { "let f (n: i64) = if n < 100 then n + 1 else n\n", "overflow" },
+        { "let f (n: i64) = if n > 100 then n + 1 else n\n", "overflow!" },
+        { "let f (n: u8) = i64 n + 1\n", "overflow" },
+        { "let f (n: i64) = -n\n", "overflow!" },
+        { "let f (n: i64) = if n > 0 then -n else n\n", "overflow" },
+        { "let f (a: i64) (b: i64) = if b > 0 then a / b else 0\n", "overflow, divisionByZero" },
+        // The least number divided by -1 does not fit.
+        { "let f (a: i64) (b: i64) = if b < 0 then a / b else 0\n", "overflow!, divisionByZero" },
+        { "let f (n: i64) = if n >= 0 && n < 256 then u8 n else 0\n", "narrowing" },
+        { "let f (n: i64) = if n >= 0 && n <= 256 then u8 n else 0\n", "narrowing!" },
+        { "let f (a: bigint) (b: bigint) = a * b + a\n", "" },
+        // Lists
+        { "let f (xs: list<i64>) (i: i64) = if i >= 0 && i < length xs then xs[i] else 0\n", "index" },
+        { "let f (xs: list<i64>) (i: i64) = if i >= 0 && i <= length xs then xs[i] else 0\n", "index!" },
+        { "let f (xs: list<i64>) (i: i64) = if i < length xs then xs[i] else 0\n", "index!" },
+        { "let f (xs: list<str>) = if xs != [] then xs[0] else \"\"\n", "index" },
+        { "let f (xs: list<str>) = if xs == [] then xs[0] else \"\"\n", "index!" },
+        { "let f () = [1; 2; 3][2]\n", "index" },
+        { "let f () = [1; 2; 3][3]\n", "index!" },
+        { "let f (xs: list<i64>) = (0 :: xs)[0]\n", "index" },
+        { "let f (xs: list<i64>) = (0 :: xs)[1]\n", "index!" },
+        { "let f (xs: list<i64>) (ys: list<i64>) = if length xs > 2 then (xs @ ys)[2] else 0\n", "index" },
+        { "let f (xs: list<i64>) (ys: list<i64>) = if length xs > 2 then (xs @ ys)[3] else 0\n", "index!" },
+        // Patterns
+        { "let f (xs: list<i64>) =\n    match xs with\n    | [] -> 0\n    | _ -> xs[0]\n", "index" },
+        { "let f (xs: list<i64>) =\n    match xs with\n    | [] -> xs[0]\n    | _ -> 0\n", "index!" },
+        { "let f (xs: list<i64>) =\n    match xs with\n    | _ :: _ :: _ -> xs[1]\n    | _ -> 0\n", "index" },
+        { "let f (xs: list<i64>) =\n    match xs with\n    | _ :: _ -> xs[1]\n    | _ -> 0\n", "index!" },
+        { "let f (n: u8) =\n    match n with\n    | 0 -> 1\n    | d -> 100 / d\n", "divisionByZero" },
+        { "let f (n: u8) =\n    match n with\n    | 1 -> 1\n    | d -> 100 / d\n", "divisionByZero!" },
+        { "let f (n: u8) =\n    match n with\n    | d when d > 0 -> 100 / d\n    | _ -> 0\n",
+          "divisionByZero" },
+        { "let f (n: u8) =\n    match n with\n    | d when d > 0 -> 0\n    | d -> 100 / d\n",
+          "divisionByZero!" },
+        { "let f (o: option<u8>) =\n    match o with\n    | Some 0 -> 0\n    | Some d -> 100 / d\n    | None "
+          "-> 0\n",
+          "divisionByZero" },
+        { "let f (o: option<u8>) =\n    match o with\n    | Some 1 -> 0\n    | Some d -> 100 / d\n    | None "
+          "-> 0\n",
+          "divisionByZero!" },
+        { "let f (p: (u8, u8)) =\n    match p with\n    | (_, 0) -> 0\n    | (a, b) -> a / b\n",
+          "divisionByZero" },
+        { "let f (p: (u8, u8)) =\n    match p with\n    | (0, _) -> 0\n    | (a, b) -> a / b\n",
+          "divisionByZero!" },
+        { "let f (n: u8) =\n    match n with\n    | 0 | 1 -> 0\n    | d -> 100 / (d - 1)\n",
+          "divisionByZero, overflow" },
+        { "let f (n: u8) =\n    match n with\n    | 0 | 2 -> 0\n    | d -> 100 / (d - 1)\n",
+          "divisionByZero!, overflow" },
+        // Records
+        { "type R = { d: u8 }\nlet f (r: R) = if r.d != 0 then 1 / r.d else 0\n", "divisionByZero" },
+        { "type R = { d: u8; e: u8 }\nlet f (r: R) = if r.d != 0 then 1 / r.e else 0\n", "divisionByZero!" },
+        { "type R = { d: u8 }\nlet f () =\n    let r = { d = 2 }\n    1 / r.d\n", "divisionByZero" },
+        { "type R = { d: u8 }\nlet f (r: R) =\n    let s = { r with d = 0 }\n    if r.d != 0 then 1 / s.d "
+          "else 0\n",
+          "divisionByZero!" },
+        // A number that does not fit says nothing about the places that are reached without it.
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    if c then\n        let r = { d = 255 + n + 1 "
+          "}\n"
+          "        ignore r.d\n    100 / n\n",
+          "overflow!, overflow!, divisionByZero!" },
+        { "type R = { d: u8 }\nlet f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n"
+          "    if c then k <- { d = 255 + n + 1 }.d\n    assert n > 0\n    k\n",
+          "overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- [255 + n + 1][0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
+        { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n    if c then k <- (255 + n + 1 :: [k])[0]\n"
+          "    assert n > 0\n    k\n",
+          "index, overflow!, overflow!, assert!" },
+        // Loops
+        { "let f (xs: list<i64>) =\n    for i in 0 .. length xs - 1 do ignore xs[i]\n", "overflow, index" },
+        { "let f (xs: list<i64>) =\n    for i in 0 .. length xs do ignore xs[i]\n", "index!" },
+        { "let f () =\n    let mut n = 0\n    while n < 10 do\n        n <- n + 1\n    100 / n\n",
+          "overflow, overflow, divisionByZero" },
+        { "let f () =\n    let mut n = 0\n    while n < 10 do\n        n <- n + 1\n    100 / (n - 10)\n",
+          "overflow, overflow, divisionByZero!, overflow" },
+        { "let f () =\n    let mut n = 5\n    while n > 0 do\n        n <- n - 1\n    100 / n\n",
+          "overflow, overflow, divisionByZero!" },
+        { "let f () =\n    let mut n: u8 = 1\n    for _ in 1 .. 3 do n <- 0\n    100 / n\n",
+          "divisionByZero!" },
+        { "let f () =\n    let mut n: u8 = 1\n    for _ in 1 .. 3 do ()\n    100 / n\n", "divisionByZero" },
+        { "let f (stop: bool) =\n    let mut n: u8 = 1\n    while true do\n        n <- 0\n        if stop "
+          "then break\n"
+          "    100 / n\n",
+          "divisionByZero!" },
+        // Assignments
+        { "let f (c: bool) =\n    let mut n: u8 = 1\n    if c then n <- 2\n    100 / n\n", "divisionByZero" },
+        { "let f (c: bool) =\n    let mut n: u8 = 1\n    if c then n <- 0\n    100 / n\n",
+          "divisionByZero!" },
+        { "let f () =\n    let mut n: u8 = 0\n    n <- 1\n    100 / n\n", "divisionByZero" },
+        { "let f () =\n    let mut n: u8 = 1\n    n <- 0\n    100 / n\n", "divisionByZero!" },
+        // What has passed a check. The sum is at most `a`.
+        { "let f (a: u8) (b: u8) = a / b + a % b\n", "overflow, divisionByZero!, divisionByZero" },
+        // Leaving early
+        { "let f (o: option<u8>) (d: u8): option<u8> =\n    if d == 0 then None? else ()\n    Some (100 / "
+          "d)\n",
+          "divisionByZero" },
+        { "let f (o: option<u8>) (d: u8): option<u8> =\n    if d == 1 then None? else ()\n    Some (100 / "
+          "d)\n",
+          "divisionByZero!" },
+        { "let f (d: u8) =\n    if d == 0 then unreachable\n    100 / d\n", "unreachable!, divisionByZero" },
+        { "let f (n: u8) = if n > 255 then unreachable else n\n", "unreachable" },
+        // Code that runs later
+        { "let f (d: u8) = if d != 0 then fun (n: u8) -> n / d else fun (n: u8) -> n\n", "divisionByZero" },
+        { "let f (d: u8) = if d != 0 then fun (d: u8) -> 1 / d else fun (n: u8) -> n\n", "divisionByZero!" },
+        // A `finally` runs also if the check in the body has failed.
+        { "let f (d: u8) =\n    try ignore (100 / d)\n    finally ignore (50 / d)\n",
+          "divisionByZero!, divisionByZero!" },
+        { "let f (d: u8) =\n    try ignore (100 / d)\n    finally ()\n    50 / d\n",
+          "divisionByZero!, divisionByZero" },
+        // What functions give is not known, and what of the top level can change, neither.
+        { "let g (): u8 = 1\nlet f () = 100 / g ()\n", "divisionByZero!" },
+        { "let mut d: u8 = 1\nlet f () = if d != 0 then 100 / d else 0\n", "divisionByZero!" },
+        { "let r: ref<u8> = ref 1\nlet f () = if r.value != 0 then 100 / r.value else 0\n",
+          "divisionByZero!" },
+        // A value of the top level that nobody can change is known, also in the functions behind it.
+        { "let d: u8 = 5\nlet f (n: u8) = n / d\n", "divisionByZero" },
+        { "let d: u8 = 0\nlet f (n: u8) = n / d\n", "divisionByZero!" },
+        { "type R = { d: u8 }\nlet r = { d = 5 }\nlet x = 100 / r.d\n", "divisionByZero" },
+        { "type R = { d: u8 }\nlet r = { d = 0 }\nlet x = 100 / r.d\n", "divisionByZero!" },
+        { "type R = { d: ref<u8> }\nlet r = { d = ref 5 }\nlet x = 100 / r.d.value\n", "divisionByZero!" },
+        // Floats never are proven to be something.
+        { "let f (x: f64) = i64 x\n", "narrowing!" },
+        { "let f (x: f64) = if x == x then 1 else unreachable\n", "unreachable!" },
+        // Built-in functions
+        { "let f (n: i64) = if n > -5 then abs n else 0\n", "overflow" },
+        { "let f (n: i64) = abs n\n", "overflow!" },
+        { "let f (n: u8) = 100 / max n 1\n", "divisionByZero" },
+        { "let f (n: u8) = 100 / min n 1\n", "divisionByZero!" },
+        { "let f (xs: list<i64>) = if isEmpty xs then 0 else xs[0]\n", "index" },
+        { "let f (xs: list<i64>) = if isEmpty xs then xs[0] else 0\n", "index!" },
+        // Powers
+        { "let f (n: u8) = i64 n ** 3\n", "overflow, negativeExponent" },
+        { "let x = 2 ** 10\n", "overflow, negativeExponent" },
+        { "let x = 2 ** 62\n", "overflow, negativeExponent" },
+        { "let x = 2 ** 63\n", "overflow!, negativeExponent" },
+        { "let f (x: f64) = abs x\n", "overflow" },
+        { "let f (n: i64) (e: i64) = n ** e\n", "overflow!, negativeExponent!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.contracts")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Inside of a function, its `requires` is known.
+        { "let f (a: u8) (b: u8): u8\n    requires b > 0\n  = a / b\n", "divisionByZero" },
+        { "let f (a: u8) (b: u8): u8\n    requires a > 0\n  = a / b\n", "divisionByZero!" },
+        // Conditions that never hold together are told, since they prove everything.
+        { "let f (a: u8) (b: u8): u8\n    requires a > 9\n    requires a < 9\n  = a / b\n",
+          "contradiction, divisionByZero" },
+        { "let f (a: u8) (b: u8): u8\n    requires a > 9\n    requires a < 11\n  = a / b\n",
+          "divisionByZero!" },
+        // Who calls it has to make sure of it.
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", "requires" },
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 0\n", "requires!" },
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g (n: i64) = if n > 0 then f n else 0\n",
+          "requires" },
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g (n: i64) = if n > -1 then f n else 0\n",
+          "requires!" },
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1 + f 0\n",
+          "requires, requires!, overflow" },
+        // The arguments are those of the call, also if names are the same.
+        { "let f (a: i64) (b: i64): i64\n    requires a < b\n  = a\nlet g (a: i64) (b: i64) = if a < b then "
+          "f a b "
+          "else 0\n",
+          "requires" },
+        { "let f (a: i64) (b: i64): i64\n    requires a < b\n  = a\nlet g (a: i64) (b: i64) = if a < b then "
+          "f b a "
+          "else 0\n",
+          "requires!" },
+        { "let f ((a, b): (i64, i64)): i64\n    requires a < b\n  = a\nlet g () = f (1, 2)\n", "requires" },
+        { "let f ((a, b): (i64, i64)): i64\n    requires a < b\n  = a\nlet g () = f (2, 1)\n", "requires!" },
+        // As a value, it can get any argument.
+        { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = map f [1]\n", "requires!" },
+        { "let f (a: i64) (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", "requires!" },
+        // Local functions
+        { "let g () =\n    let f (n: i64): i64\n        requires n > 0\n      = n\n    f 1\n", "requires" },
+        { "let g () =\n    let f (n: i64): i64\n        requires n > 0\n      = n\n    f 0\n", "requires!" },
+        { "let g () =\n    let f (n: i64): i64\n        requires n > 0\n      = n\n    map f [1]\n",
+          "requires!" },
+        // What a function promises is proven in it, and known behind a call.
+        { "let f (n: i64): i64\n    ensures result >= n\n  = n\n", "ensures" },
+        { "let f (n: i64): i64\n    ensures result > n\n  = n\n", "ensures!" },
+        { "let f (n: i64): i64\n    ensures result >= 0 && result >= n\n  = if n > 0 then n else 0\n",
+          "ensures" },
+        { "let f (n: i64): i64\n    ensures result >= 0 && result >= n\n  = if n > 5 then n else 0\n",
+          "ensures!" },
+        { "let f (): u8\n    ensures result > 0\n  = 1\nlet g () = 100 / f ()\n", "ensures, divisionByZero" },
+        { "let f (): u8\n    ensures result < 9\n  = 1\nlet g () = 100 / f ()\n",
+          "ensures, divisionByZero!" },
+        // Also if it leaves early.
+        { "let f (n: option<u8>): option<i64>\n    ensures result != Some 1000\n  = Some (i64 n?)\n",
+          "ensures, ensures" },
+        { "let f (n: option<u8>): option<i64>\n    ensures result != None\n  = Some (i64 n?)\n",
+          "ensures!, ensures" },
+        // Numbers in conditions have no limits.
+        { "let f (n: i64): i64\n    requires n + 1 > n\n  = n\nlet g (n: i64) = f n\n", "requires" },
+        { "let f (a: i64) (b: i64): i64\n    requires a + b <= 100 && a >= 0 && b >= 0\n  = a + b\n",
+          "overflow" },
+        { "let f (a: i64) (b: i64): i64\n    requires a + b <= 100 && a >= 0\n  = b - 1\n", "overflow!" },
+        { "let f (a: u8) (b: i64): bool\n    requires a == b\n  = b < 256\nlet g () = f 7 7\n", "requires" },
+        // Recursion may use what the function promises.
+        { "let rec f (n: i64): i64\n    requires n >= 0\n    ensures result == n\n"
+          "  = if n == 0 then 0 else f (n - 1) + 1\n",
+          "requires, overflow, overflow, ensures" },
+        { "let rec f (n: i64): i64\n    requires n >= 0\n    ensures result == n\n"
+          "  = if n == 0 then 1 else f (n - 1) + 1\n",
+          "requires, overflow, overflow, ensures!" },
+        { "let rec f (n: i64): i64\n    requires n > 0\n  = if n == 0 then 0 else f (n - 1)\n",
+          "requires!, overflow" },
+        // Statements
+        { "let f (n: i64) =\n    assert n == n\n    ()\n", "assert" },
+        { "let f (n: u8) =\n    assert n > 0\n    100 / n\n", "assert!, divisionByZero" },
+        { "let f (n: u8) =\n    assume n > 0 because \"so\"\n    100 / n\n", "assume!, divisionByZero" },
+        { "let f (n: u8) =\n    assume n > 1 because \"so\"\n    100 / (n - 2)\n",
+          "assume!, divisionByZero!, overflow" },
+        { "let f () =\n    let mut n = 1\n    n <- 2\n    assert n == 2\n    n\n", "assert" },
+        { "let f () =\n    let mut n = 1\n    n <- 2\n    assert n == 1\n    n\n", "assert!" },
+        // An `invariant` holds in front of the loop, and each round keeps it.
+        { "let f () =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 10\n        n <- n + "
+          "1\n"
+          "    assert n == 10\n    n\n",
+          "invariant, invariant, overflow, assert" },
+        { "let f () =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 9\n        n <- n + 1\n"
+          "    n\n",
+          "invariant, invariant!, overflow" },
+        { "let f () =\n    let mut n = 11\n    while n < 10 do\n        invariant n <= 10\n        n <- n + "
+          "1\n"
+          "    n\n",
+          "invariant!, invariant, overflow" },
+        { "let f () =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 10\n        n <- n + "
+          "2\n"
+          "    n\n",
+          "invariant, invariant!, overflow" },
+        // Also if a round ends early.
+        { "let f (c: bool) =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 10\n"
+          "        if c then\n            n <- 10\n            continue\n        n <- n + 1\n    n\n",
+          "invariant, invariant, invariant, overflow" },
+        { "let f (c: bool) =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 10\n"
+          "        if c then\n            n <- 11\n            continue\n        n <- n + 1\n    n\n",
+          "invariant, invariant!, invariant, overflow" },
+        // Behind a `break` it need not hold.
+        { "let f (c: bool) =\n    let mut n = 0\n    while n < 10 do\n        invariant n <= 10\n"
+          "        if c then\n            n <- 11\n            break\n        n <- n + 1\n"
+          "    assert n <= 10\n    n\n",
+          "invariant, invariant, overflow, assert!" },
+        // In a `for` it holds in front of each round.
+        { "let f () =\n    let mut n = 0\n    for i in 1 .. 9 do\n        invariant n == i - 1\n"
+          "        n <- n + 1\n    n\n",
+          "invariant, invariant, invariant, overflow" },
+        { "let f () =\n    let mut n = 0\n    for i in 1 .. 9 do\n        invariant n == i\n"
+          "        n <- n + 1\n    n\n",
+          "invariant!, invariant, invariant, overflow" },
+        { "let f () =\n    let mut n = 0\n    for i in 1 .. 9 do\n        invariant n == i - 1\n"
+          "        n <- n + 2\n    n\n",
+          "invariant, invariant, invariant!, overflow" },
+        // One that does not name the element also holds behind the last round.
+        { "let f (xs: list<i64>) =\n    let mut n = 1\n    for x in xs do\n        invariant n > 0\n"
+          "        n <- max n x\n    100 / n\n",
+          "invariant, invariant, invariant, invariant, invariant, overflow, divisionByZero" },
+        { "let f (xs: list<i64>) =\n    let mut n = 1\n    for x in xs do\n        invariant n > 0\n"
+          "        n <- min n x\n    100 / n\n",
+          "invariant, invariant, invariant!, invariant, invariant!, overflow, divisionByZero" },
+        { "let f (xs: list<i64>) =\n    let mut n = 0\n    for x in xs do\n        invariant n > 0\n"
+          "        n <- max n x\n    100 / n\n",
+          "invariant!, invariant, invariant, invariant!, invariant, overflow, divisionByZero" },
+        // Not behind a `break`.
+        { "let f (xs: list<i64>) =\n    let mut n = 1\n    for x in xs do\n        invariant n > 0\n"
+          "        n <- 0\n        if x > 0 then break\n        n <- 1\n    100 / n\n",
+          "invariant, invariant, invariant, overflow, divisionByZero!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.types_with_a_condition")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Who makes a value has to make sure of the condition.
+        { "type P = i64 where self > 0\nlet f () = P 1\n", "where" },
+        { "type P = i64 where self > 0\nlet f () = P 0\n", "where!" },
+        { "type P = i64 where self > 0\nlet f (n: i64) = if n > 0 then P n else P 1\n", "where, where" },
+        { "type P = i64 where self > 0\nlet f (n: i64) = if n > -1 then P n else P 1\n", "where!, where" },
+        { "type P = i64 where self > 0\nlet f (n: i64) = tryP n\n", "" },
+        // Who gets one knows it.
+        { "type P = i64 where self > 0\nlet f (p: P): i64 = 100 / p\n", "overflow, divisionByZero" },
+        { "type P = i64 where self >= 0\nlet f (p: P): i64 = 100 / p\n", "overflow, divisionByZero!" },
+        { "type P = i64 where self > 0\nlet f (): P = P 1\nlet g () = 100 / f ()\n",
+          "where, overflow, divisionByZero" },
+        // The condition itself calls what stands in front of the type, with a value that nobody has looked at
+        // yet.
+        { "let isGood (p: P): bool = 100 / p != 7\ntype P = i64 where isGood self && self != 0\n",
+          "overflow, divisionByZero!" },
+        { "let isGood (p: P): bool = p != 0 && 100 / p != 7\ntype P = i64 where isGood self\n",
+          "overflow, divisionByZero" },
+        // In a signature, it belongs to the caller of the function, or to the function.
+        { "let f (p: i64 where self > 0): i64 = 100 / p\nlet g () = f 1\n",
+          "requires, overflow, divisionByZero" },
+        { "let f (p: i64 where p > 0): i64 = 100 / p\nlet g () = f 0\n",
+          "requires!, overflow, divisionByZero" },
+        { "let f (n: i64): (i64 where self >= n) = n\n", "ensures" },
+        { "let f (n: i64): (i64 where self > n) = n\n", "ensures!" },
+        { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = m\n", "ensures!" },
+        { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = n\n", "ensures" },
+        // The value of a definition
+        { "let x: (i64 where self > 0) = 5\nlet y = 100 / x\n", "ensures, overflow, divisionByZero" },
+        { "let x: (i64 where self >= 0) = 0\nlet y = 100 / x\n", "ensures, overflow, divisionByZero!" },
+        { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    100 / x\n",
+          "ensures!, overflow, divisionByZero" },
+        // Records and cases
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 1; b = 2 }\n", "where" },
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 2; b = 1 }\n", "where!" },
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f (r: R): bool =\n    assert r.b > r.a\n   "
+          " true\n",
+          "assert" },
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f (r: R) = { r with a = r.b }\n",
+          "where!" },
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f (r: R) = if r.b < 9 then { r with b = 9 "
+          "} else r\n",
+          "where" },
+        { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f (r: R) = if r.b > 9 then { r with b = 9 "
+          "} else r\n",
+          "where!" },
+        { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3; 4] }\n", "where" },
+        { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3] }\n", "where!" },
+        // Conditions of fields and of the parts of cases
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 1 }\n", "where" },
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 0 }\n", "where!" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with e = 0 }\n", "" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with d = r.e }\n", "where!" },
+        { "type R = { d: i64 where self > 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero" },
+        { "type R = { d: i64 where self >= 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A n -> 100 / n\n    | B _ -> 0\n",
+          "overflow, divisionByZero" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A _ -> 0\n    | B n -> 100 / n\n",
+          "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 1; B 0]\n", "where" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 0; B 1]\n", "where!" },
+        // Not in front of the type, since its condition can call that.
+        { "let isGood (r: R): bool = 100 / r.d != 7\ntype R = { d: i64 } where isGood self && self.d != 0\n",
+          "overflow, divisionByZero!" },
+        // A condition can use functions of which the bodies only compute something.
+        { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 9\n", "where" },
+        { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 10\n",
+          "where!" },
+        { "let isSmall (n: i64): bool = n < 10\nlet f (n: i64): i64\n    requires isSmall n\n  = n + 1\n",
+          "overflow" },
+        { "let isSmall (n: i64): bool = n > 10\nlet f (n: i64): i64\n    requires isSmall n\n  = n + 1\n",
+          "overflow!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.endings")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Recursion
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else f (n - 1)\n",
+          "decreases, overflow" },
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n == 0 then 0 else f (n - 1)\n",
+          "decreases!, overflow!" },
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else f n\n", "decreases!" },
+        { "let rec f (n: i64) (m: i64): i64\n    requires m >= n\n    decreases m - n\n"
+          "  = if n == m then 0 else f (n + 1) m\n",
+          "requires, decreases, overflow" },
+        { "let rec f (n: i64) (m: i64): i64\n    decreases m - n\n  = if n == m then 0 else f (n + 1) m\n",
+          "decreases!, overflow!" },
+        // Several numbers: the first one that changes counts.
+        { "let rec f (a: i64) (b: i64): i64\n    requires a >= 0 && b >= 0\n    decreases (a, b)\n"
+          "  = if a == 0 then 0\n    elif b == 0 then f (a - 1) 10\n    else f a (b - 1)\n",
+          "requires, requires, decreases, decreases, overflow, overflow" },
+        { "let rec f (a: i64) (b: i64): i64\n    requires a >= 0 && b >= 0\n    decreases (b, a)\n"
+          "  = if a == 0 then 0\n    elif b == 0 then f (a - 1) 10\n    else f a (b - 1)\n",
+          "requires, requires, decreases!, decreases, overflow, overflow" },
+        // Functions that call each other
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else g (n - 1)\n"
+          "and g (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else f (n - 1)\n",
+          "decreases, overflow, decreases, overflow" },
+        { "let rec f (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else g (n - 1)\n"
+          "and g (n: i64): i64\n    decreases n\n  = if n < 1 then 0 else f (n + 1)\n",
+          "decreases, overflow, decreases!, overflow!" },
+        // Local ones
+        { "let f (n: i64) =\n    let rec g (k: i64): i64\n        decreases k\n"
+          "      = if k < 1 then 0 else g (k - 1)\n    g n\n",
+          "decreases, overflow" },
+        { "let f (n: i64) =\n    let rec g (k: i64): i64\n        decreases k\n"
+          "      = if k < 1 then 0 else g (k + 1)\n    g n\n",
+          "decreases!, overflow!" },
+        // Loops
+        { "let f (n: i64) =\n    let mut k = n\n    while k > 0 do\n        decreases k\n        k <- k - "
+          "1\n    k\n",
+          "decreases, overflow" },
+        { "let f (n: i64) =\n    let mut k = n\n    while k > 0 do\n        decreases k\n        k <- k + "
+          "1\n    k\n",
+          "decreases!, overflow!" },
+        { "let f (n: i64) =\n    let mut k = n\n    while k != 0 do\n        decreases k\n        k <- k - "
+          "1\n    k\n",
+          "decreases!, overflow!" },
+        { "let f (n: i64) (c: bool) =\n    let mut k = n\n    while k > 0 do\n        decreases k\n"
+          "        if c then continue\n        k <- k - 1\n    k\n",
+          "decreases!, decreases, overflow" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.whole_programs")
+{
+    auto& solver = testing::theSolver();
+    // These have to stay proven, whatever changes in the questions.
+    auto const* const name = GENERATE("docs/contracts.endo",
+                                      "docs/verified_search.endo",
+                                      "clauses/contracts.endo",
+                                      "clauses/requires_a_range.endo",
+                                      "clauses/requires_and_decreases.endo",
+                                      "clauses/requires_before_a_countdown.endo");
+    CAPTURE(name);
+    auto const path = std::filesystem::path { ENDO_STRICT_TESTS_DIR } / name;
+    auto const source = core::platform::NativeFileSystem::instance().readFile(path);
+    REQUIRE(source.has_value());
+    auto const lowered = endo::frontend::testing::lowered(*source);
+    REQUIRE(lowered.tree.has_value());
+    auto const proofs = prove(*lowered.tree, {}, solver);
+    REQUIRE(proofs.has_value());
+    CHECK(proofs->size() > 3);
+    for (auto const& proof: *proofs)
+    {
+        auto const& mark = lowered.tree->mark(proof.mark.value());
+        CAPTURE(toString(mark.kind), mark.range.line);
+        // An `assume` is there because nothing proves it.
+        CHECK((mark.kind == endo::typedtree::MarkKind::Assume || !isMistake(proof)));
+    }
+}

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace endo::platform
@@ -29,6 +30,12 @@ enum class InputState : std::uint8_t
 /// @param timeout How long to wait at most. The wait may end earlier without any input.
 /// @return What the wait ended with.
 [[nodiscard]] InputState waitForInput(core::platform::NativeHandle input, std::chrono::milliseconds timeout);
+
+/// Reads what a pipe or file has at the moment, and never waits for more.
+/// @param input The handle to read from.
+/// @param bytes Receives the bytes.
+/// @return How many there were; 0 if nothing has arrived, the input has ended, or it cannot be read.
+[[nodiscard]] std::size_t readAvailable(core::platform::NativeHandle input, std::span<char> bytes);
 
 /// @param input An open handle.
 /// @return How many bytes a regular file has behind the current position; nothing for anything else, such as
@@ -64,5 +71,12 @@ enum class WriteResult : std::uint8_t
 [[nodiscard]] WriteResult writeAll(core::platform::NativeHandle output,
                                    std::string_view text,
                                    std::function<bool()> const& stop = {});
+
+/// The same without the signal: a pipe that nobody reads any more gives @ref WriteResult::Closed, whatever
+/// the process does with `SIGPIPE`.
+/// @param output The handle to write to.
+/// @param text The bytes to write.
+/// @return Whether they were written.
+[[nodiscard]] WriteResult writeAllUnsignalled(core::platform::NativeHandle output, std::string_view text);
 
 } // namespace endo::platform

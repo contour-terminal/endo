@@ -18,7 +18,8 @@ Source → Lexer → Parser → Checker → Typed tree → Code generator → We
 | `src/shell/` | Interactive shell: prompt, job control, completion, history, TTY abstraction. `engine/` runs the code, `interactive/` is the session at the prompt |
 | `src/frontend/` | Parser, names, types and rules of the language, and the translation into the typed tree. `prompt/` reads what is typed, and the files of a session. Knows neither the runtime nor the shell |
 | `src/typedtree/` | The typed tree, what the front end hands on: its data, text form and validator. Described in `docs/internals/typed-tree.md` |
-| `src/lsp/` | Language server: diagnostics, hover, completion, definitions and formatting |
+| `src/verifier/` | Proves that no check of a typed tree can fail: turns its marks into questions (`Questions`), writes them as SMT-LIB and asks Z3, a library that only another process of the same program loads (`WorkerSolver`, `SolverWorker`). Knows neither the front end nor the runtime. Each new row of `Questions_test.cpp` has a wrong twin that must not be proven |
+| `src/lsp/` | Language server: puts what `src/ide` knows into the words of the protocol. Described in `docs/language-server.md` |
 | `src/platform/` | endo's own OS abstraction: processes (`ProcessManager`), `Pipe`, `ProcessProvider`, `ProjectFileTree`, install paths. The generic layer is core-cpp's `core::platform` |
 | `src/agent/` | AI agent integration (LLM providers, MCP client) |
 | `src/editor-protocol/` | Editor communication abstractions (`DocumentStore`, JSON transport) |
@@ -28,7 +29,7 @@ Source → Lexer → Parser → Checker → Typed tree → Code generator → We
 | `src/runtime/library/` | The library of the language: `Natives.endoi` declares the built-in types and the functions that the runtime implements, `Prelude.endo` and `Seq.endo` are written in Endo |
 | `src/codegen/` | The code generator, from typed trees to WebAssembly modules for `src/runtime` |
 | `src/program/` | Compiles and runs whole programs: joins front end, code generator and runtime |
-| `src/ide/` | What the prompt and the language server share: completion, hover, definitions |
+| `src/ide/` | What the prompt and the language server share: completion, hover, definitions, references, rename, outline and the like. Knows no protocol and no terminal |
 | `src/format/` | `endo format` |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
@@ -112,7 +113,7 @@ Exceptions are reserved for truly exceptional, unrecoverable situations.
 - Code formatting rules are defined in `.clang-format`; run `clang-format` after changes
 - Do not suppress clang-tidy warnings with `NOLINT` comments; fix the underlying issue
 - Use smart pointers for ownership; do not use raw owning pointers
-- Do not introduce new third-party dependencies without strong justification
+- Do not introduce new third-party dependencies without strong justification; a new one needs a row in `cmake/ThirdPartyNotices.cmake` and its licence text in `packaging/licences/` (the configuration fails without)
 - Do not bypass the platform abstraction layer in `src/platform/`
 
 ---

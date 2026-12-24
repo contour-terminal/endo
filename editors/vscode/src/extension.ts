@@ -2,6 +2,8 @@ import * as vscode from "vscode";
 import {
   LanguageClient,
   LanguageClientOptions,
+  Location,
+  Position,
   ServerOptions,
   Trace,
 } from "vscode-languageclient/node";
@@ -13,7 +15,27 @@ function getEndoPath(): string {
   return vscode.workspace.getConfiguration("endo").get<string>("path", "endo");
 }
 
-export async function activate(): Promise<void> {
+/** Shows the places behind a code lens. The server sends them in the form of the protocol. */
+async function showReferences(
+  uri: string,
+  position: Position,
+  locations: Location[]
+): Promise<void> {
+  if (!client) {
+    return;
+  }
+  const converter = client.protocol2CodeConverter;
+  await vscode.commands.executeCommand(
+    "editor.action.showReferences",
+    converter.asUri(uri),
+    converter.asPosition(position),
+    locations.map((location) => converter.asLocation(location))
+  );
+}
+
+export async function activate(
+  context: vscode.ExtensionContext
+): Promise<void> {
   // --- LSP Client ---
   const lspEnabled = vscode.workspace
     .getConfiguration("endo")
@@ -48,10 +70,52 @@ export async function activate(): Promise<void> {
       );
     }
 
+    context.subscriptions.push(
+      vscode.commands.registerCommand("endo.showReferences", showReferences)
+    );
+
     client.start();
   }
 
-  // There is no debugger for now: https://github.com/contour-terminal/endo/issues/207
+  // --- DAP Adapter ---
+  context.subscriptions.push(
+    vscode.debug.registerDebugAdapterDescriptorFactory("endo", {
+      createDebugAdapterDescriptor(
+        _session: vscode.DebugSession
+      ): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
+        return new vscode.DebugAdapterExecutable(getEndoPath(), ["--dap"]);
+      },
+    })
+  );
+
+  // --- Debug Configuration Provider ---
+  context.subscriptions.push(
+    vscode.debug.registerDebugConfigurationProvider("endo", {
+      resolveDebugConfiguration(
+        _folder: vscode.WorkspaceFolder | undefined,
+        config: vscode.DebugConfiguration
+      ): vscode.ProviderResult<vscode.DebugConfiguration> {
+        // When the user presses F5 without a launch.json, config is nearly empty.
+        if (!config.type && !config.request && !config.name) {
+          const editor = vscode.window.activeTextEditor;
+          if (editor && editor.document.languageId === "endo") {
+            config.type = "endo";
+            config.request = "launch";
+            config.name = "Launch Endo Script";
+            config.program = "${file}";
+          }
+        }
+
+        if (!config.program) {
+          return vscode.window
+            .showErrorMessage("Cannot launch: no program specified")
+            .then(() => undefined);
+        }
+
+        return config;
+      },
+    })
+  );
 }
 
 export async function deactivate(): Promise<void> {

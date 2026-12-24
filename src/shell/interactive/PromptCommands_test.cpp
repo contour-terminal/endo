@@ -2,12 +2,15 @@
 #include <shell/interactive/TestPrompt.hpp>
 
 #include <core/platform/SystemInfo.hpp>
+#include <core/tui/EditAction.hpp>
+#include <core/tui/KeyBindings.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
 #include <format>
+#include <map>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -61,6 +64,72 @@ TEST_CASE("prompt.jobs_that_do_not_exist")
     }
 }
 
+TEST_CASE("prompt.bindings_of_a_directory_config")
+{
+    auto prompt = TestPrompt { TestPrompt::DirectoryConfigs::Followed };
+    std::filesystem::create_directory(prompt.home / "project");
+    auto const enter = [&](std::string_view config) {
+        prompt.write("project/.local-env.endo", config);
+        prompt("cd project")("dirconfig allow --yes");
+        INFO(prompt.output());
+        REQUIRE(prompt.exitCode == 0);
+    };
+    // What the keys do, by their names: the order of the bindings means nothing.
+    auto const bindings = [&] {
+        auto all = std::map<std::string, core::tui::EditAction> {};
+        for (auto const& [chord, action]: prompt.session->look().bindings.bindings())
+            all.emplace(chord.toString(), action);
+        return all;
+    };
+    using enum core::tui::EditAction;
+    constexpr auto Config = R"(uses state
+
+(Shell.bind "ctrl+y" "yank")?
+(Shell.unbind "ctrl+z")?
+(Shell.bind "f5" "undo")?
+)";
+    auto const before = bindings();
+    REQUIRE(before.at("ctrl+z") == Undo);
+
+    SECTION("what the config has replaced, removed and added is given back")
+    {
+        enter(Config);
+        auto const inside = bindings();
+        CHECK(inside.at("ctrl+y") == Yank);
+        CHECK(inside.at("f5") == Undo);
+        CHECK_FALSE(inside.contains("ctrl+z"));
+        prompt("cd ..");
+        CHECK(bindings() == before);
+    }
+
+    SECTION("what the user has changed since stays")
+    {
+        enter(Config);
+        prompt("bind ctrl+y transpose")("bind -r f5")("bind ctrl+z redo")("cd ..");
+        auto const after = bindings();
+        CHECK(after.at("ctrl+y") == Transpose);
+        CHECK(after.at("ctrl+z") == Redo);
+        CHECK_FALSE(after.contains("f5"));
+    }
+
+    SECTION("a config that resets the bindings gives back those of the user")
+    {
+        prompt("bind f6 undo")("bind -r ctrl+z");
+        auto const own = bindings();
+        enter("uses state\n\n(Shell.resetBindings ())?\n");
+        CHECK(bindings() == before);
+        prompt("cd ..");
+        CHECK(bindings() == own);
+    }
+
+    SECTION("a config that fails leaves nothing")
+    {
+        prompt.write("project/.local-env.endo", std::string { Config } + "(Shell.unbind \"nokey\")?\n");
+        prompt("cd project")("dirconfig allow --yes");
+        CHECK(bindings() == before);
+    }
+}
+
 TEST_CASE("prompt.did_you_mean")
 {
     auto prompt = TestPrompt {};
@@ -68,6 +137,22 @@ TEST_CASE("prompt.did_you_mean")
     CHECK_THAT(prompt.take(), ContainsSubstring("'ecoh' was not found, did you mean 'echo'?"));
     std::ignore = prompt("zzz_unlikely");
     CHECK_FALSE(prompt.take().contains("did you mean"));
+
+    std::filesystem::create_directory(prompt.home / "projects");
+    prompt.workingDirectory.addValidPath((prompt.home / "projects").generic_string());
+    CHECK(prompt("cd projcts").exitCode == 1);
+    CHECK_THAT(prompt.take(), ContainsSubstring(", did you mean 'projects'?"));
+    CHECK(prompt("cd zzz_unlikely").exitCode == 1);
+    CHECK_FALSE(prompt.take().contains("did you mean"));
+}
+
+TEST_CASE("prompt.a_command_that_was_meant_as_an_alias")
+{
+    auto prompt = TestPrompt {};
+    CHECK(prompt("let echo = & echo hi").exitCode == 0);
+    CHECK_THAT(prompt.take(), ContainsSubstring("this runs 'echo' once"));
+    CHECK(prompt("let said = & echo hi").exitCode == 0);
+    CHECK_FALSE(prompt.take().contains("once"));
 }
 
 TEST_CASE("prompt.set_user_var")

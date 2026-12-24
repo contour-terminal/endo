@@ -113,7 +113,17 @@ ExprId Lowerer::valueOrExit(ExprId wrapped, SourceRange range)
                              exit.type,
                              range,
                              std::move(parts));
-    auto const left = add(typedtree::ExitWithExpr { exit.target }, content, range, { leaving });
+    auto const left = [&] {
+        if (exit.promises == nullptr)
+            return add(typedtree::ExitWithExpr { exit.target }, content, range, { leaving });
+        auto const result = newLocal(exit.type);
+        auto statements = std::vector { add(
+            typedtree::LetExpr { .local = result, .name = "result" }, _unit, range, { leaving }) };
+        addPromises(statements, *exit.promises, result);
+        statements.push_back(
+            add(typedtree::ExitWithExpr { exit.target }, content, range, { localAt(result, range) }));
+        return add(typedtree::BlockExpr {}, content, range, std::move(statements));
+    }();
     return add(typedtree::MatchExpr { {
                    { .pattern = isValue, .guard = {}, .body = localAt(value, range) },
                    { .pattern = isOther, .guard = {}, .body = left },

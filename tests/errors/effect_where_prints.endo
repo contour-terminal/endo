@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The condition of a type cannot print
+# expect-error: a condition has to be pure, but this uses console
+# mode: check
+
+let private shown (n: i64): bool
+    uses console
+  =
+    println n
+    true
+
+type Port = i64 where shown self
+
+let p = Port 1

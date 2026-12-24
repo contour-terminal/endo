@@ -131,6 +131,15 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
     auto const unknown = [&](std::string_view what) {
         return applicationOfValue(lost(expr.range, what));
     };
+    auto const typeWithCondition = [&](CallKind kind, TypeRef const& ref) {
+        auto const condition = conditionOf(ref.module, ref.name);
+        if (!condition)
+            return kind == CallKind::Try ? unknown(not_lowered::TryToMake) : known(CallKind::Same, 1);
+        auto result = known(kind, 1);
+        result.target = *condition;
+        result.typeArguments = typeArgumentsOf(expr.id);
+        return result;
+    };
     return std::visit(
         Overloaded {
             [&](LocalRef const& ref) {
@@ -177,7 +186,7 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
             [&](TypeRef const& ref) {
                 if (ref.module == BuiltinModule)
                     return known(CallKind::Convert, 1);
-                return known(CallKind::Same, 1);
+                return typeWithCondition(CallKind::Checked, ref);
             },
             [&](ImportRef const& ref) {
                 auto const* const used = _uses.import(ref);
@@ -200,14 +209,15 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
                 if (count == 0)
                 {
                     leaveOutConditionOf(type, ref.name);
-                    return applicationOfValue(add(typedtree::CaseExpr { ref.name }, type, expr.range));
+                    return applicationOfValue(
+                        checkedNew(add(typedtree::CaseExpr { ref.name }, type, expr.range)));
                 }
                 auto result = known(CallKind::Case, 1);
                 result.caseName = ref.name;
                 result.caseParts = count;
                 return result;
             },
-            [&](TryRef const& /*ref*/) { return unknown(not_lowered::TryToMake); },
+            [&](TryRef const& ref) { return typeWithCondition(CallKind::Try, ref.type); },
             // Only conditions have it, and these are not lowered.
             [&](ConditionRef const& /*ref*/) { return applicationOfValue(unitAt(expr.range)); },
         },
@@ -308,6 +318,9 @@ ExprId Lowerer::fullCall(Application const& application,
             // Whether the value fulfils the condition is not checked.
             leaveOut({ typedtree::ClauseKind::Where });
             return arguments.front();
+        case CallKind::Checked:
+            return checkedValue(arguments.front(), application.target, application.typeArguments, range);
+        case CallKind::Try: return tryToMake(application, arguments.front(), type, range);
         case CallKind::Indirect: return arguments.front();
     }
     return add(typedtree::CallDirectExpr { .target = application.target,
@@ -318,11 +331,22 @@ ExprId Lowerer::fullCall(Application const& application,
                std::move(arguments));
 }
 
+ExprId Lowerer::tryToMake(Application const& application, ExprId argument, TypeId type, SourceRange range)
+{
+    auto const local = newLocal(_tree.expr(argument).type);
+    auto const let = add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { argument });
+    auto const holds = fulfils(localAt(local, range), application.target, application.typeArguments, range);
+    auto const some = add(typedtree::CaseExpr { "Some" }, type, range, { localAt(local, range) });
+    auto const none = add(typedtree::CaseExpr { "None" }, type, range);
+    auto const result = add(typedtree::IfExpr {}, type, range, { holds, some, none });
+    return add(typedtree::BlockExpr {}, type, range, { let, result });
+}
+
 ExprId Lowerer::makeCase(Application const& application, ExprId argument, TypeId type, SourceRange range)
 {
     leaveOutConditionOf(type, application.caseName);
     auto const make = [&](std::vector<ExprId> parts) {
-        return add(typedtree::CaseExpr { application.caseName }, type, range, std::move(parts));
+        return checkedNew(add(typedtree::CaseExpr { application.caseName }, type, range, std::move(parts)));
     };
     if (application.caseParts == 1)
         return make({ argument });

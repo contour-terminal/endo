@@ -19,12 +19,18 @@
 #include <codegen/CompiledModule.hpp>
 #include <commands/Pipeline.hpp>
 #include <isoline/api/Types.hpp>
+#include <runtime/DebugAccess.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/SharedModule.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
+
+namespace isoline::debug
+{
+class Debugger;
+} // namespace isoline::debug
 
 namespace endo::runtime
 {
@@ -174,6 +180,9 @@ struct SessionOptions
     ShellProperties* properties = nullptr;
     /// Shows the values of the prompt; must outlive the session. Without it, they are printed as text.
     ValueDisplay* display = nullptr;
+    /// Stops the programs; must outlive the session. With it they run with an interpreter, whatever `engine`
+    /// says, and much slower.
+    isoline::debug::Debugger* debugger = nullptr;
 };
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -292,6 +301,9 @@ class Session
     /// @param command The command.
     /// @return The function, for call(); null if there is none. Valid until the next program or call.
     [[nodiscard]] isoline::api::OwnedRoot const* completer(std::string_view command) const;
+
+    /// @return What a debugger needs to look at the values of this session's programs.
+    [[nodiscard]] DebugAccess debugAccess() const;
 
     /// Calls a function value that is kept alive, once the program that made it has ended. This is like
     /// running a program: it can end in all the same ways, and the same must not be done while it runs.

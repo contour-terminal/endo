@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Types with a condition; such a program is checked, but does not run yet
+# description: Types with a condition
 # expect: (true, 30)
 # expect:
 # mode: check

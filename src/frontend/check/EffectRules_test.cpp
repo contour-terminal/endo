@@ -1228,3 +1228,20 @@ TEST_CASE("EffectRules: a session offers each definition of a name", "[frontend]
     CHECK_FALSE(interface.values.contains("f:3"));
     CHECK(interface.values.at("n").effects.value().get.value().own == EffectSet { Effect::State });
 }
+
+TEST_CASE("EffectRules: conditions", "[frontend][effects]")
+{
+    auto const messagesFor = [](std::string_view source) {
+        return testing::messages(resultsOf(std::string { source }, "/a.endo", {}).front().diagnostics);
+    };
+    // One that only reads the variables around it is pure, also at the top level of a script.
+    CHECK(messagesFor(
+              "let mut n = 0\nwhile n < 3 do\n    invariant n <= 3\n    decreases 3 - n\n    n <- n + 1\n")
+              .empty());
+    CHECK(messagesFor("let r = ref 0\nassert r.value == 0\n").empty());
+    CHECK(messagesFor("let mut n = 0\nlet next () uses state =\n    n <- n + 1\n    assert n > 0\n    "
+                      "n\nignore (next ())\n")
+              .contains("a condition has to be pure, but this uses"));
+    CHECK(messagesFor("let g (): i64 uses net = 1\nlet f (n: i64): i64\n    requires g () > 0\n  = n\n")
+              .contains("a condition has to be pure, but this uses net"));
+}

@@ -35,6 +35,14 @@ struct SourcePosition
     return { .line = range.endLine, .column = range.endColumn };
 }
 
+/// @return The number of columns that a text takes.
+[[nodiscard]] uint32_t columnsOf(std::string_view text) noexcept;
+
+/// @param range A part of a source that starts with a name.
+/// @param name The name.
+/// @return Where the name stands.
+[[nodiscard]] SourceRange nameAtStart(SourceRange const& range, std::string_view name) noexcept;
+
 /// The same place as the language server protocol counts it.
 struct Utf16Position
 {

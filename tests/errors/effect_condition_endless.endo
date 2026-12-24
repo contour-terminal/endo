@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A program must not hang in a condition
+# expect-error: a condition has to end, but this may never finish
+# mode: check
+
+let rec search (n: i64): i64
+    uses diverge
+  =
+    if n * n == 2 then n
+    else search (n + 1)
+
+let half (n: i64): i64
+    requires search n > 0
+  = n / 2

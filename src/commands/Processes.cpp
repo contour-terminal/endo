@@ -239,12 +239,6 @@ namespace
         "| 127 | Command not found |\n"
         "| 128+N | Command was killed by signal N |\n"
     };
-
-    /// What sendSignal() takes for a whole group of processes.
-    [[nodiscard]] ProcessId groupOf(ProcessId leader)
-    {
-        return static_cast<ProcessId>(-static_cast<std::int64_t>(leader));
-    }
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -294,11 +288,11 @@ namespace
         auto const group = context.shell != nullptr ? context.shell->jobGroup(target.number) : std::nullopt;
         if (!group)
             return std::unexpected(std::format("kill: {}: no such job", target.name));
-        if (auto const sent = context.processes.sendSignal(groupOf(*group), signal); !sent)
+        if (auto const sent = context.processes.signalGroup(*group, signal); !sent)
             return std::unexpected(std::format("kill: {}: {}", target.name, toString(sent.error())));
         // A stopped job would get these only once it goes on. One that runs does not mind.
         if (signal == SIGTERM || signal == SIGHUP)
-            std::ignore = context.processes.sendSignal(groupOf(*group), SIGCONT);
+            std::ignore = context.processes.signalGroup(*group, SIGCONT);
         return {};
     }
 } // namespace
@@ -599,10 +593,11 @@ namespace
                 return;
             }
             // Windows knows no groups of this kind, but there the process stands for its console group.
-            auto const isGroup = processes.sendSignal(groupOf(_process), SIGINT).has_value();
+            auto const isGroup = processes.signalGroup(_process, SIGINT).has_value();
             if (!isGroup)
                 std::ignore = processes.sendSignal(_process, SIGINT);
-            std::ignore = processes.sendSignal(isGroup ? groupOf(_process) : _process, SIGCONT);
+            std::ignore =
+                isGroup ? processes.signalGroup(_process, SIGCONT) : processes.sendSignal(_process, SIGCONT);
         }
 
         Context* _context;

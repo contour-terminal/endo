@@ -18,6 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -491,3 +492,22 @@ TEST_CASE("WindowsProcessManager.batch_file_gets_its_arguments", "[platform]")
 }
 
 #endif
+
+TEST_CASE("ProcessManager.signalGroup", "[platform][process]")
+{
+    auto manager = endo::platform::testing::MockProcessManager {};
+    auto const signalled = [&](std::int64_t leader) {
+        return manager.signalGroup(static_cast<core::platform::ProcessId>(leader), 15).has_value();
+    };
+    // To kill(), -1 stands for everybody, 0 for the group of endo, and 5 for one process.
+    CHECK_FALSE(signalled(1));
+    CHECK_FALSE(signalled(0));
+    // On Windows, no process has a negative number: this would be a large one.
+    if constexpr (std::is_signed_v<core::platform::ProcessId>)
+        CHECK_FALSE(signalled(-5));
+    CHECK(manager.sentSignals().empty());
+
+    CHECK(signalled(2));
+    REQUIRE(manager.sentSignals().size() == 1);
+    CHECK(manager.sentSignals().front() == std::pair { static_cast<core::platform::ProcessId>(-2), 15 });
+}

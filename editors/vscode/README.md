@@ -1,12 +1,14 @@
 # Endo for Visual Studio Code
 
-Language support for the [Endo](https://github.com/contour-terminal/endo) shell language.
+Language support and debugging for the [Endo](https://github.com/contour-terminal/endo) shell language.
 
 ## Features
 
 - **Syntax highlighting** -- TextMate grammar covering keywords, strings (shell-style, literal, and F#-style interpolated), numbers, size/timespan literals, comments, operators, and types
-- **Language intelligence** (via LSP) -- mistakes, hover info, completions, go-to-definition, formatting
+- **Language intelligence** (via LSP) -- mistakes with quick fixes, hover info, completions, signature help, go-to-definition, references, rename, outline, call hierarchy, inlay hints, formatting
+- **Debugging** -- breakpoints on lines, steps, pause, the stack, and variables with their types
 - **Code snippets** -- common patterns like `let`, `fun`, `match`, `if`, `for`, `type`, `seq`, `try`
+- **Zero-config F5** -- press F5 on any `.endo` file to debug it immediately, no `launch.json` required
 
 ## Requirements
 
@@ -16,6 +18,7 @@ Language support for the [Endo](https://github.com/contour-terminal/endo) shell 
 
 1. Install the extension
 2. Open any `.endo` file
+3. Press **F5** to start debugging
 
 ## Settings
 
@@ -25,10 +28,27 @@ Language support for the [Endo](https://github.com/contour-terminal/endo) shell 
 | `endo.lsp.enable` | `true` | Enable the language server |
 | `endo.lsp.trace` | `"off"` | Trace LSP communication (`"off"`, `"messages"`, `"verbose"`) |
 
-## Debugging
+## launch.json Configuration
 
-There is no debugger for now, see [endo#207](https://github.com/contour-terminal/endo/issues/207).
+```json
+{
+  "type": "endo",
+  "request": "launch",
+  "name": "Launch Endo Script",
+  "program": "${file}",
+  "args": [],
+  "stopOnEntry": false,
+  "noDebug": false
+}
+```
+
+| Attribute | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `program` | string | *required* | Path to the `.endo` script |
+| `args` | string[] | `[]` | Arguments passed to the script |
+| `stopOnEntry` | boolean | `false` | Pause at the first line |
+| `noDebug` | boolean | `false` | Run without debugging |
 
 ## Documentation
 
-See the [full documentation](https://endo-lang.org/) of the Endo language.
+See the [documentation](https://endo-lang.org/debugging/) of the debugger and of the Endo language.

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <format>
 #include <ranges>
+#include <utility>
+#include <variant>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/syntax/Table.hpp>
 
 /// Functions and patterns.
 namespace endo::frontend
@@ -34,12 +40,146 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
     return result;
 }
 
-ExprId Lowerer::functionBody(Parameters const& parameters, syntax::Expr const& body)
+ExprId Lowerer::functionBody(Parameters const& parameters,
+                             syntax::Expr const& body,
+                             syntax::Binding const* definition,
+                             TypeId resultType)
 {
-    auto result = lower(body, Position::Tail);
+    auto result =
+        definition == nullptr ? lower(body, Position::Tail) : betweenClauses(body, *definition, resultType);
     for (auto const& part: parameters.parts | std::views::reverse)
         result = takeApart(localAt(part.local, part.range), part.pattern, result, body.range);
     return result;
+}
+
+ExprId Lowerer::betweenClauses(syntax::Expr const& body, syntax::Binding const& definition, TypeId result)
+{
+    using enum syntax::ClauseKind;
+    auto const& clauses = definition.clauses;
+    auto statements = std::vector<ExprId> {};
+    for (auto const& parameter: definition.parameters)
+        if (std::holds_alternative<syntax::NamePattern>(parameter.pattern->node))
+            if (auto const* const target = targetOf(parameter.pattern->id))
+                addKnown(statements, parameter.type, _body.names.at(std::get<LocalRef>(*target).local));
+    addChecks(statements, clauses, Requires);
+    addMeasures(statements, clauses);
+    // In front of a whole `fun`, `result` is not what that gives, see ClauseFinder.
+    if (definition.parameters.empty()
+        || (!std::ranges::contains(clauses.conditions, Ensures, &syntax::Clause::kind)
+            && !conditionOf(definition.type)))
+    {
+        if (statements.empty())
+            return lower(body, Position::Tail);
+        statements.push_back(lower(body, Position::Tail));
+        return add(typedtree::BlockExpr {}, result, body.range, std::move(statements));
+    }
+
+    // The result is looked at behind the body, so nothing in it is a tail call.
+    if (!_body.exits.empty())
+        _body.exits.back().promises = &clauses;
+    auto const value = lower(body, Position::Inner);
+    auto const local = newLocal(result);
+    statements.push_back(add(typedtree::LetExpr { .local = local, .name = "result", .isMutable = false },
+                             _unit,
+                             body.range,
+                             { value }));
+    addKnown(statements, definition.type, local);
+    addPromises(statements, clauses, local);
+    statements.push_back(localAt(local, body.range));
+    return add(typedtree::BlockExpr {}, result, body.range, std::move(statements));
+}
+
+void Lowerer::addPromises(std::vector<ExprId>& statements, syntax::Clauses const& clauses, LocalId local)
+{
+    auto const outside = std::exchange(_clauseResult, local);
+    addChecks(statements, clauses, syntax::ClauseKind::Ensures);
+    _clauseResult = outside;
+}
+
+void Lowerer::addChecks(std::vector<ExprId>& statements,
+                        syntax::Clauses const& clauses,
+                        syntax::ClauseKind kind)
+{
+    /// What the mark of a clause is.
+    struct Row
+    {
+        syntax::ClauseKind clause {};
+        typedtree::MarkKind mark {};
+    };
+
+    static constexpr auto Rows = std::to_array<Row>({
+        { .clause = syntax::ClauseKind::Requires, .mark = typedtree::MarkKind::Requires },
+        { .clause = syntax::ClauseKind::Ensures, .mark = typedtree::MarkKind::Ensures },
+        { .clause = syntax::ClauseKind::Invariant, .mark = typedtree::MarkKind::Invariant },
+    });
+    auto const* const row = syntax::findRow(Rows, kind, &Row::clause);
+    for (auto const& clause: clauses.conditions)
+    {
+        if (row == nullptr || clause.kind != kind)
+            continue;
+        auto const outside = _clauseResult;
+        // For a result it means the body, which can be the name of something else.
+        auto const isOfParameter = clause.self && kind == syntax::ClauseKind::Requires;
+        if (auto const* const parameter = isOfParameter ? targetOf(*clause.self) : nullptr)
+            _clauseResult = _body.names.at(std::get<LocalRef>(*parameter).local);
+        statements.push_back(checkOf(*clause.condition, row->mark, clause.range));
+        _clauseResult = outside;
+    }
+}
+
+void Lowerer::addMeasures(std::vector<ExprId>& statements, syntax::Clauses const& clauses)
+{
+    auto const bigint = primitive(typedtree::Primitive::BigInt);
+    auto const isWhole = [&](syntax::Expr const& expr) {
+        auto const* const known = typeAs<typedtree::PrimitiveType>(typeOf(expr));
+        auto const kind = known == nullptr ? typedtree::NumberClass::None
+                                           : typedtree::primitiveInfo(known->primitive).numberClass;
+        return kind != typedtree::NumberClass::None && kind != typedtree::NumberClass::Float;
+    };
+    for (auto const& clause: clauses.conditions)
+    {
+        if (clause.kind != syntax::ClauseKind::Decreases)
+            continue;
+        auto const* whole = clause.condition.get();
+        while (auto const* const paren = std::get_if<syntax::Paren>(&whole->node))
+            whole = paren->inner.get();
+        auto parts = std::vector<syntax::Expr const*> {};
+        if (auto const* const tuple = std::get_if<syntax::Tuple>(&whole->node))
+            for (auto const& element: tuple->elements)
+                parts.push_back(element.get());
+        else
+            parts.push_back(whole);
+        // Of a list or union, only a part is passed on, which needs no proof; or it stays without one.
+        if (!std::ranges::all_of(parts, [&](syntax::Expr const* part) { return isWhole(*part); }))
+            return;
+        for (auto const* const part: parts)
+        {
+            auto const value = lower(*part);
+            auto const number = sameNumbers(value, value, bigint).first;
+            auto const zero = add(typedtree::IntExpr { "0" }, bigint, clause.range);
+            auto const holds = add(typedtree::CompareExpr { typedtree::CompareOp::Ge },
+                                   primitive(typedtree::Primitive::Bool),
+                                   clause.range,
+                                   { number, zero });
+            statements.push_back(checkThat(holds, typedtree::MarkKind::Decreases, clause.range));
+        }
+    }
+}
+
+ExprId Lowerer::checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range)
+{
+    return checkThat(lower(condition), kind, range);
+}
+
+ExprId Lowerer::checkThat(ExprId holds, typedtree::MarkKind kind, SourceRange range)
+{
+    auto otherwise = typedtree::Expr {
+        .kind = typedtree::UnreachableExpr {}, .type = _unit, .range = range, .children = {}, .marks = {}
+    };
+    otherwise.marks.push_back(_tree.addMark({ .kind = kind, .range = range }));
+    ++_exprCount;
+    auto const stop = _tree.addExpr(std::move(otherwise));
+    return add(typedtree::IfExpr {}, _unit, range, { holds, unitAt(range), stop });
 }
 
 ExprId Lowerer::takeApart(ExprId value, PatternId pattern, ExprId body, SourceRange range)
@@ -83,9 +223,149 @@ ExprId Lowerer::lambda(std::span<syntax::Parameter const> parameters,
         }));
         auto bound = bindParameters(parameters);
         auto const exit = Exit { .target = {}, .type = resultOf(type, bound.params.size()) };
-        auto const lowered = within(exit, [&] { return functionBody(bound, body); });
+        auto const lowered = within(exit, [&] { return functionBody(bound, body, definition, exit.type); });
         return std::pair { std::move(bound.params), lowered };
     });
 }
+
+// {{{ Types with a condition
+
+std::optional<typedtree::Target> Lowerer::conditionOf(std::string const& module, std::string_view type)
+{
+    auto const name = typedtree::conditionName(type);
+    if (module.empty() || module == _declarations.ownModule())
+    {
+        auto const& bindings = _file.resolved.bindings;
+        auto const own = std::ranges::find(bindings, name, &ResolvedBinding::name);
+        if (own == bindings.end())
+            return std::nullopt;
+        auto const binding = typedtree::BindingId { static_cast<uint32_t>(own - bindings.begin()) };
+        // What stands in front of the type can be called by the condition, with a value that does not fulfil
+        // it. So it must not count on it, and a condition that makes a value of its own type would never end.
+        if (binding >= _tree.nextBindingId())
+            return std::nullopt;
+        return TopLevelRef { binding };
+    }
+    auto const* const home = _declarations.findModule(module);
+    if (home == nullptr || !home->values.contains(name))
+        return std::nullopt;
+    auto target = ImportRef { .module = module, .name = name };
+    if (_uses.import(target) == nullptr)
+        return std::nullopt;
+    return target;
+}
+
+ExprId Lowerer::fulfils(ExprId value,
+                        typedtree::Target const& condition,
+                        std::vector<TypeId> typeArguments,
+                        SourceRange range)
+{
+    return add(typedtree::CallDirectExpr { .target = condition,
+                                           .typeArguments = std::move(typeArguments),
+                                           .position = Position::Inner },
+               primitive(typedtree::Primitive::Bool),
+               range,
+               { value });
+}
+
+ExprId Lowerer::checkedValue(ExprId value,
+                             typedtree::Target const& condition,
+                             std::vector<TypeId> const& typeArguments,
+                             SourceRange range)
+{
+    auto const type = _tree.expr(value).type;
+    auto const local = newLocal(type);
+    auto const let = add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value });
+    auto const holds = fulfils(localAt(local, range), condition, typeArguments, range);
+    return add(typedtree::BlockExpr {},
+               type,
+               range,
+               { let, checkThat(holds, typedtree::MarkKind::Where, range), localAt(local, range) });
+}
+
+ExprId Lowerer::checkedNew(ExprId value)
+{
+    auto const type = _tree.expr(value).type;
+    auto const range = _tree.expr(value).range;
+    auto const* const known = typeAs<typedtree::NamedType>(type);
+    if (known == nullptr)
+        return value;
+    auto const named = *known;
+    auto statements = std::vector<ExprId> {};
+    auto const whole = withCheckedParts(value, named, statements);
+    if (!statements.empty())
+        statements.push_back(whole);
+    auto const checked =
+        statements.empty() ? value : add(typedtree::BlockExpr {}, type, range, std::move(statements));
+    auto const condition = conditionOf(named.module, named.name);
+    return condition ? checkedValue(checked, *condition, named.arguments, range) : checked;
+}
+
+ExprId Lowerer::withCheckedParts(ExprId value,
+                                 typedtree::NamedType const& type,
+                                 std::vector<ExprId>& statements)
+{
+    auto const expr = _tree.expr(value);
+    auto names = std::vector<std::string> {};
+    if (auto const* const record = std::get_if<typedtree::RecordExpr>(&expr.kind))
+        names = record->fields;
+    else if (auto const* const update = std::get_if<typedtree::UpdateRecordExpr>(&expr.kind))
+        names = update->fields;
+    else if (auto const* const choice = std::get_if<typedtree::CaseExpr>(&expr.kind))
+        for (auto const index: std::views::iota(std::size_t { 0 }, expr.children.size()))
+            names.push_back(std::format("{}.{}", choice->name, index));
+    auto conditions = std::vector<std::optional<typedtree::Target>> {};
+    for (auto const& name: names)
+        conditions.push_back(conditionOf(type.module, std::format("{}.{}", type.name, name)));
+    if (std::ranges::none_of(conditions, &std::optional<typedtree::Target>::has_value))
+        return value;
+
+    // All parts are computed first, in their order, and only then looked at.
+    auto locals = std::vector<ExprId> {};
+    auto const place = expr.range;
+    auto own = std::vector<LocalId> {};
+    for (auto const child: expr.children)
+    {
+        own.push_back(newLocal(_tree.expr(child).type));
+        statements.push_back(add(typedtree::LetExpr { .local = own.back(), .name = {} },
+                                 _unit,
+                                 _tree.expr(child).range,
+                                 { child }));
+        locals.push_back(localAt(own.back(), place));
+    }
+    // The first child of an update is the record itself.
+    auto const first = own.size() - names.size();
+    for (auto const& [index, condition]: std::views::enumerate(conditions))
+        if (condition)
+        {
+            auto const child = first + static_cast<std::size_t>(index);
+            auto const range = _tree.expr(expr.children[child]).range;
+            statements.push_back(checkThat(fulfils(localAt(own[child], range), *condition, {}, range),
+                                           typedtree::MarkKind::Where,
+                                           range));
+        }
+    return add(expr.kind, expr.type, expr.range, std::move(locals));
+}
+
+std::optional<typedtree::Target> Lowerer::conditionOf(syntax::TypePtr const& type)
+{
+    auto const* const target = type ? targetOf(type->id) : nullptr;
+    auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
+    // The arguments of a generic one would have to be found out first.
+    auto const* const written = type ? std::get_if<syntax::NamedType>(&type->node) : nullptr;
+    if (name == nullptr || name->module == BuiltinModule || written == nullptr || !written->arguments.empty())
+        return std::nullopt;
+    return conditionOf(name->module, name->name);
+}
+
+void Lowerer::addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local)
+{
+    if (auto const condition = conditionOf(type))
+        statements.push_back(checkThat(fulfils(localAt(local, type->range), *condition, {}, type->range),
+                                       typedtree::MarkKind::Known,
+                                       type->range));
+}
+
+// }}}
 
 } // namespace endo::frontend

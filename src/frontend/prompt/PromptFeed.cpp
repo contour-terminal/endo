@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <frontend/prompt/PromptFeed.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/PromptText.hpp>
 
@@ -72,8 +73,23 @@ std::optional<FeedItem> PromptFeed::endRefused()
     return FeedNotice { std::move(notice) };
 }
 
+/// @param line The next line below an open here-document.
+/// @return Whether it can be its end word. Any other line is a part of its text, whatever stands in it.
+bool PromptFeed::canEndText(std::string_view line) const
+{
+    line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
+    return _endWords.contains(line.substr(0, line.find_last_not_of(" \t\r") + 1));
+}
+
 std::optional<FeedItem> PromptFeed::next()
 {
+    // To look at the whole text again for each of its lines would take longer and longer.
+    if (_line && _state == State::Incomplete && !_endWords.empty() && !canEndText(*_line))
+    {
+        _text.append("\n").append(*std::exchange(_line, std::nullopt));
+        return std::nullopt;
+    }
+    _endWords.clear();
     if (!_line)
     {
         switch (_isAtEnd ? std::exchange(_state, State::Empty) : State::Empty)
@@ -117,7 +133,12 @@ std::optional<FeedItem> PromptFeed::next()
     switch (seen.status())
     {
         case InputStatus::Empty: _state = State::Empty; return std::nullopt;
-        case InputStatus::Incomplete: _state = State::Incomplete; return std::nullopt;
+        case InputStatus::Incomplete:
+            _state = State::Incomplete;
+            if (auto const unclosed = syntax::unclosedIn(_text);
+                unclosed && unclosed->what == "here-document")
+                _endWords = syntax::hereWordsIn(_text);
+            return std::nullopt;
         case InputStatus::Open: _state = State::Open; return std::nullopt;
         case InputStatus::Faulty:
             refuse(isTaken ? seen.diagnostics() : std::span<Diagnostic const> {});

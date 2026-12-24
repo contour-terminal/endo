@@ -15,7 +15,7 @@ the primary project; Endo development follows as resources permit.
 - **Modern UX**: Rich text editing, mouse support, LSP-like completions, and syntax highlighting
 - **AI-Powered**: Natural language command generation with provider abstraction (local LLMs and cloud APIs)
 - **Cross-Platform**: First-class Windows support alongside Linux/macOS
-- **Developer-Friendly**: Debug Adapter Protocol (DAP) integration for script debugging; not there now, see [endo#207](https://github.com/contour-terminal/endo/issues/207)
+- **Developer-Friendly**: Debug Adapter Protocol (DAP) integration for script debugging, see [ROADMAP-DAP.md](ROADMAP-DAP.md)
 
 ---
 
@@ -1486,8 +1486,7 @@ to perform syntax/semantic validation without executing code.
 
 **Dependency:** Milestone 1 (complete language), Phase 1.6 (functions)
 
-**Status:** Removed in version 0.3.0, as it worked on CoreVM. A new one is planned, see [endo#207](https://github.com/contour-terminal/endo/issues/207).
-`ROADMAP-DAP.md` describes the old one.
+**Status:** The one that worked on CoreVM was removed in version 0.3.0. The new one runs on Isoline, see [ROADMAP-DAP.md](ROADMAP-DAP.md).
 
 **Tasks of the old one:**
 - [x] Implement DAP server protocol handling, accessible via CLI `endo --dap`

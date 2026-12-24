@@ -36,17 +36,23 @@ namespace
 
 } // namespace
 
-SharedRuntime::SharedRuntime(api::ExecutionEngine kind):
-    engine { configFor(kind) }, module { loadRuntime(engine, kind, code) }
+SharedRuntime::SharedRuntime(api::ExecutionEngine kind, api::DebugCode debugCode):
+    engine { configFor(kind, debugCode) }, module { loadRuntime(engine, kind, code) }
 {
 }
 
-SharedRuntime const& sharedRuntime(api::ExecutionEngine kind)
+SharedRuntime const& sharedRuntime(api::ExecutionEngine kind, api::DebugCode debugCode)
 {
     if (kind == api::ExecutionEngine::Compiled)
     {
         static auto const compiled = SharedRuntime { api::ExecutionEngine::Compiled };
         return compiled;
+    }
+    if (debugCode == api::DebugCode::Emitted)
+    {
+        static auto const debugged =
+            SharedRuntime { api::ExecutionEngine::Interpreter, api::DebugCode::Emitted };
+        return debugged;
     }
     static auto const interpreted = SharedRuntime { api::ExecutionEngine::Interpreter };
     return interpreted;

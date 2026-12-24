@@ -97,7 +97,8 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           std::string source,
                                           frontend::ModuleSource& modules,
                                           LibraryModules& library,
-                                          frontend::EffectChecks effects)
+                                          frontend::EffectChecks effects,
+                                          codegen::InterruptChecks interrupts)
 {
     auto const files = checkAll(path, std::move(source), modules, effects);
     auto reported = std::vector<Diagnostic> {};
@@ -127,7 +128,7 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
     auto compiled = std::vector<codegen::CompiledModule> {};
     for (auto const& file: files)
     {
-        auto module = codegen::compile(*file.tree, {});
+        auto module = codegen::compile(*file.tree, {}, interrupts);
         if (!module)
             return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
         // The code generator only knows the name of the file, not the folders in front of it.

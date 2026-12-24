@@ -52,6 +52,12 @@ if(NOT _result EQUAL 0)
         "its INSTALL_RPATH.\n${_stdout}${_stderr}")
 endif()
 
+# Every package is made of what is installed, so this holds for all of them.
+file(GLOB_RECURSE _notices "${_prefix}/*/THIRD-PARTY-NOTICES.txt")
+if(NOT _notices)
+    message(FATAL_ERROR "installed-binary: the notices of the libraries are not installed.")
+endif()
+
 string(STRIP "${_stdout}" _stdout)
 if(NOT _stdout)
     message(FATAL_ERROR "installed-binary: '${_endo} --version' printed nothing.")

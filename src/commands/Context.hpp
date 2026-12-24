@@ -81,6 +81,9 @@ struct Context
     /// them.
     core::platform::ProcessEnvironment* variablesToChange = nullptr;
 
+    /// See Services::explainMissingFolder; empty or null if there is never more to say.
+    std::function<std::string(std::string_view folder)> const* explainMissingFolder = nullptr;
+
     ChildGroup childGroup = ChildGroup::Own; ///< Where `timeout` starts its program.
 
     /// What the last write() ended with, for whoever runs the command: writing to a pipe that nobody reads

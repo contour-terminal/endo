@@ -9,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -122,6 +123,12 @@ class ModuleBuilder
 
     // ---- Definitions
 
+    /// Has all functions check whether the program is to end: where a line of the source begins, before each
+    /// call that the source has, and before a function returns. Code that nothing in the source stands for
+    /// does not. Before the first function is added.
+    /// @param check The check.
+    void checkEverywhere(EndCheck check);
+
     /// Adds a function. It can be called and referred to before its body is written.
     /// @param type Its type, a function type.
     /// @param name Its name for debugging; may be empty.
@@ -194,6 +201,11 @@ class ModuleBuilder
     /// @param function The function.
     /// @return Its index, imported functions counted.
     [[nodiscard]] uint32_t indexOf(FunctionRef function) const;
+
+    /// The index of @p global in the module. Known only after finish().
+    /// @param global The global.
+    /// @return Its index, imported globals counted.
+    [[nodiscard]] uint32_t indexOf(GlobalRef global) const;
 
     /// The functions added, in the order of their indices, for their source ranges and names.
     /// @return The functions.
@@ -288,6 +300,7 @@ class ModuleBuilder
     IndexSpace _tagSpace;                                   ///< The tags.
     std::deque<FunctionBuilder> _functions;                 ///< The defined functions; never move.
     Stage _stage = Stage::Open;                             ///< Whether finish() was called.
+    std::optional<EndCheck> _check;                         ///< See checkEverywhere().
 };
 
 } // namespace endo::codegen

@@ -118,6 +118,7 @@ jobs:
         otool -L "$RUNNER_TEMP"/package/bin/endo "$RUNNER_TEMP"/package/lib/*.dylib | tee "$RUNNER_TEMP/needed.txt"
         if grep -E '^\s+(/opt/homebrew|/usr/local|@rpath|@loader_path)/' "$RUNNER_TEMP/needed.txt"; then exit 1; fi
         "$RUNNER_TEMP"/package/bin/endo --version
+        "$RUNNER_TEMP"/package/bin/endo check --prove tests/docs/verified_search.endo
 
     - name: Upload DMG installer
       if: runner.os == 'macOS'

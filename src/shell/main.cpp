@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include <commands/BuiltinProcess.hpp>
 
@@ -32,6 +33,8 @@
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
 #include "ModuleFolders.hpp"
+#include "SystemSolver.hpp"
+#include "engine/DebugCommand.hpp"
 #include "engine/EngineCommand.hpp"
 #include "interactive/InteractiveCommand.hpp"
 #include <format/StrictFormatter.hpp>
@@ -47,6 +50,8 @@
 #include <ranges>
 #include <utility>
 #include <vector>
+
+#include <verifier/SolverWorker.hpp>
 
 #if defined(_WIN32)
     #include <cstdio>
@@ -335,6 +340,11 @@ int main(int argc, char const* argv[])
         if (auto const exitCode = endo::commands::runBuiltinProcess(args.subspan(1)))
             return *exitCode;
 
+    // Another endo that proves something has started this one to ask Z3.
+    if (!args.empty())
+        if (auto const exitCode = endo::verifier::runSolverWorker(args.subspan(1)))
+            return *exitCode;
+
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
     {
@@ -354,6 +364,7 @@ int main(int argc, char const* argv[])
             auto const count = std::filesystem::hard_link_count(file, unknown);
             return unknown ? std::uintmax_t { 1 } : count;
         };
+        settings.solvers = endo::check::systemSolvers();
         return endo::check::runCheckCommand(
             args.subspan(2), core::platform::NativeFileSystem::instance(), std::cout, std::cerr, settings);
     }
@@ -444,9 +455,6 @@ int main(int argc, char const* argv[])
         { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
           .message = "compiling to WebAssembly is gone for now, see "
                      "https://github.com/contour-terminal/endo/issues/206" },
-        { .isGiven = parsed.launchDap,
-          .message =
-              "the debugger is gone for now, see https://github.com/contour-terminal/endo/issues/207" },
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
         { .isGiven = parsed.agentTracePath.has_value(),
           .message =
@@ -471,12 +479,17 @@ int main(int argc, char const* argv[])
         std::ignore = _setmode(_fileno(stdin), _O_BINARY);
         std::ignore = _setmode(_fileno(stdout), _O_BINARY);
 #endif
+        // The server reads in one thread and writes in another.
+        std::cin.tie(nullptr);
         auto const files = core::platform::NativeFileSystem {};
         return endo::lsp::StrictLspServer {
             std::cin, std::cout, files, moduleFoldersFor(parsed), endo::EndoVersionString
         }
             .run();
     }
+
+    if (parsed.launchDap)
+        return endo::engine::runDebugAdapter(moduleFoldersFor(parsed));
 
     return runShell(parsed);
 }

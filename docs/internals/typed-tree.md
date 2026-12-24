@@ -281,6 +281,8 @@ Nodes made from one literal share its range. In `$"…"`, each `concat` and each
 the range of the whole literal, and `toText` that of the expression in the braces. In `5MB`, the call and its
 number have the range of the literal.
 
+The call that a `|>` makes has the range of what stands behind the `|>`, so it does not cover its first argument.
+
 In the table, `n` is a local or binding number and `t` stands for `type @range`. "Marks" lists the marks
 a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 
@@ -789,6 +791,7 @@ A mark stands on a place that needs a proof. It has a number unique in its file 
 | `shiftAmount` | calls of built-ins that declare it, such as `shiftLeft` | the amount is below 0 or not below the type's width |
 | `negativeExponent` | `arith` `pow` on integers and `bigint`; calls of built-ins that declare it | the exponent is negative |
 | `unreachable` | `unreachable` | it is reached |
+| `requires`, `ensures`, `invariant`, `assert`, `assume` | `unreachable` in the check of a clause, see below | it is reached, so the condition is false |
 
 Integer `/` has the marks `divisionByZero` and, for signed types, `overflow`; `%` has only
 `divisionByZero`. `convert` has a mark only if it narrows; converting to `f32` or `f64` never has one,
@@ -803,10 +806,28 @@ Whether a mark is proven is not part of the tree. A separate table of proof resu
 `proven`. `keepCheck` is a proof that rests on something unproven. A failed check names its file, mark and
 location.
 
+### Clauses
+
+The check of a clause is `if condition then () else unreachable`, and the kind of the mark on the `unreachable` says
+which clause it is. It is computed at these places:
+
+- `requires`: in front of the body, behind the patterns that take the parameters apart.
+- `ensures`: behind the body, whose value is bound to a local, and in front of each `exitWith` that leaves the
+  function. So nothing in such a body is a tail call.
+- `invariant`: in front of the condition of a `while`. In a `for` in front of the body, and a second time behind the
+  loop, unless the condition names the element or a `break` leaves the loop.
+- `assert` and `assume`: where they stand.
+
+Whole numbers of different types in a condition are converted to `bigint`, and arithmetic on whole numbers is computed
+as `bigint`. A condition is pure and ends. So generated code leaves out the condition too if the mark is proven.
+
+A `requires` is a question about each use of the function, not about the place of its mark. In a module or session,
+others can use the function, so there it is `keepCheck` at best.
+
 ### Unchecked clauses
 
 Each function, and `main`, has a list `notChecked` of the kinds of clauses whose runtime checks are missing
-from the tree: `requires`, `ensures`, `where`, `invariant`, `assert`, `assume`. `uses` and `decreases` are not
+from the tree: `where` anywhere, `requires` and `ensures` of a value without parameters, and all clauses of a local generic function that nothing uses. `uses` and `decreases` are not
 listed: effects and measures that are not checked do not change what the code does. The text form also has the word
 `decreases`, but the front end no longer writes it. The Isoline port refuses to compile
 a function whose list is not empty, and refuses to compile the file if the list of `main` is not empty.

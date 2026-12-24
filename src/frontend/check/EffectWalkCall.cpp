@@ -124,7 +124,9 @@ EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, Sou
             [&](CaseRef const& ref) { return useCase(node, ref); },
             [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
             // It belongs to a condition.
-            [&](ConditionRef const& /*ref*/) { return Value {}; },
+            [&](ConditionRef const& /*ref*/) {
+                return _clauseValue ? Value { .shape = *_clauseValue } : unknownValue();
+            },
         },
         target);
 }

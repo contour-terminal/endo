@@ -181,7 +181,7 @@ namespace
     {
         auto const path = inner.empty() ? std::string {} : inner + ".";
         for (auto const& [whole, value]: interface.values)
-            if (value.visibility != syntax::Visibility::Private)
+            if (value.visibility != syntax::Visibility::Private && !typedtree::isConditionName(whole))
                 if (auto const name = nameIn(list, path, whole))
                     list.add(
                         { .name = std::string { *name },

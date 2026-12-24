@@ -108,11 +108,12 @@ struct EffectMismatch
     /// Where it is given.
     enum class Kind : uint8_t
     {
-        Argument, ///< To a function.
-        Written,  ///< As a value whose type is written.
-        Field,    ///< To a field of a record or a case of a union.
-        Lazy,     ///< It is called in a `lazy`.
-        Seq,      ///< It is called in a `seq`.
+        Argument,  ///< To a function.
+        Written,   ///< As a value whose type is written.
+        Field,     ///< To a field of a record or a case of a union.
+        Lazy,      ///< It is called in a `lazy`.
+        Seq,       ///< It is called in a `seq`.
+        Condition, ///< It is called in the condition of a clause.
         /// No function is given: the type at this place is too large, so that nothing is known about the
         /// functions in it. Only the first place is reported.
         TooLarge,

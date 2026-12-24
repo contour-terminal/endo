@@ -184,7 +184,14 @@ namespace
             auto const* const function = std::get_if<syntax::FunctionType>(&parameter->type->node);
             if (holdsFunction && (function == nullptr || !function->uses))
                 facts.furtherEffects = Answer::NotKnown;
-            facts.conditions = hasCondition(*parameter->type) ? Answer::Yes : Answer::No;
+            // That in the type of a parameter is a clause of the function by now, see liftConditions().
+            auto const isLifted =
+                std::ranges::any_of(places.definitions(), [&](EffectDefinition const& each) {
+                    return std::ranges::any_of(
+                        each.binding->clauses.conditions,
+                        [&](syntax::Clause const& clause) { return clause.self == parameter->pattern; });
+                });
+            facts.conditions = isLifted || hasCondition(*parameter->type) ? Answer::Yes : Answer::No;
             return facts;
         }
 

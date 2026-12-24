@@ -25,6 +25,12 @@ Endo has a new language, and files for older versions need changes.
   is a warning, and they run
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
 
+**Editors**
+
+- The [language server](language-server.md) is a new one on the new front end, with all that the old one had. References,
+  rename, symbols and the call hierarchy also look at files that are not open
+- A rename is refused if anything would mean something else with the new name
+
 **Shell**
 
 - A line is checked as a whole before anything of it runs
@@ -38,11 +44,15 @@ Endo has a new language, and files for older versions need changes.
 - On Windows, `~` follows `HOME`, which the shell sets if it is not set
 - Programs start faster on macOS if the limit of open files is high
 
+**In editors**
+
+- `endo --dap` stops scripts at a line, steps through them and shows their variables, see [Debugging](debugging.md)
+
 **Not available for now**
 
-- The debugger, compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
+- Compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
 - Process substitution (`<(…)`, `>(…)`)
-- In editors: everything but error messages, hover, completion, go to definition and formatting
+- In editors: everything but error messages, hover, completion, go to definition, formatting and debugging
 - The AI agent at the prompt
 - The playground on the website
 
@@ -124,6 +134,13 @@ instructions.
 On Linux, installing (from source or from the `.deb`/`.rpm`) also adds a desktop entry and
 the Endo icon to the freedesktop icon theme, so Endo shows up in application menus and
 launchers and opens in your terminal emulator.
+
+### Licences of the Libraries
+
+Every package has the licence of Endo and a file `THIRD-PARTY-NOTICES.txt` with those of the libraries that Endo
+contains or comes with. It is in `share/doc/endo` below the folder where Endo is installed, so in
+`/usr/share/doc/endo` with the `.deb`. For the Linux executable that is offered without a package, the file lies beside
+it on the release page, and the `.tar.gz` contains both.
 
 ### Windows Installer (.msi)
 

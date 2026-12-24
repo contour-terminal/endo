@@ -43,15 +43,25 @@ TermId TypeAliases::plain(TermId type) const
 {
     if (aliasOf(type) == nullptr)
         return _unifier.resolve(type);
-    auto const name = _unifier.parts(type).empty() ? std::optional { _unifier.nameOf(type) } : std::nullopt;
-    if (name)
-        if (auto const known = _plain.find(*name); known != _plain.end())
-            return known->second;
+    // All on the way have the same base type, so a long chain is followed once, and not once for each of
+    // them.
+    auto names = std::vector<TypeName> {};
     while (auto const* const alias = aliasOf(type))
+    {
+        if (_unifier.parts(type).empty())
+        {
+            if (auto const known = _plain.find(_unifier.nameOf(type)); known != _plain.end())
+            {
+                type = known->second;
+                break;
+            }
+            names.push_back(_unifier.nameOf(type));
+        }
         type = baseOf(type, *alias);
+    }
     type = _unifier.resolve(type);
-    if (name)
-        _plain.emplace(*name, type);
+    for (auto& name: names)
+        _plain.emplace(std::move(name), type);
     return type;
 }
 

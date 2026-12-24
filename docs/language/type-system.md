@@ -388,7 +388,6 @@ println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
 `T where condition` is a type with fewer values. `self` is the value.
 
 <!-- tests/docs/conditions.endo -->
-<!-- endo-no-check -->
 ```endo
 uses console
 
@@ -402,20 +401,14 @@ println (isPrivileged (Port 80), average [10; 20; 60])
 # => (true, 30)
 ```
 
-!!! warning "Conditions are read, but not checked"
-
-    `endo check` looks only at the names in a condition: an unknown one is an error. It does not look at types and
-    fields, so `i64 where self > "a"` is not reported. It lists the condition as `not checked yet`, and does not
-    prove it, nor does a running program test it yet. So a program with any type with a condition, or with another
-    contract, cannot run before contracts are checked. For a `Port`, neither way to get one works until then: a
-    program with `Port n` is refused, and one with `tryPort n` cannot be translated. This sample is the only one on
-    this page that was not run.
+The condition is computed where a value of the type is made, as by `Port 80`. If it is false, the program stops there,
+as with a division by zero. [`endo check --prove`](check.md#proving) can prove before that this never happens. What the
+condition can use is described under [Contracts](contracts.md#conditions).
 
 - `type Port = i64 where …` is a type of its own. A `Port` can be used as an `i64`. The other way needs `Port n`.
-- `tryPort n` will give an `option`. For now, `endo check` lists it as `not supported yet`.
+- `tryPort n` gives an `option`: `None` if the condition is false.
 - A condition directly on a parameter makes no new type: `average [1; 2]` passes an ordinary list.
 - `type Name = str` without a condition is an error; there are no plain aliases.
 - `requires` and `ensures` between the signature and the `=` of a function say the same about its parameters and its
-  `result`. `decreases`, `invariant`, `assert` and `assume … because "…"` are read as well. All of them are in the
-  same state.
+  `result`. These are checked, see [Contracts](contracts.md).
 - A condition on a whole record names its fields through `self`, as in `where self.low <= self.high`.

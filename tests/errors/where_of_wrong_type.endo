@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The condition of a type is checked like other code
+# expect-error: str
+# mode: check
+
+type Port = i64 where self > "a"

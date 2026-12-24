@@ -48,8 +48,16 @@ namespace
         "shiftAmount",
         "negativeExponent",
         "unreachable",
+        "requires",
+        "ensures",
+        "invariant",
+        "assert",
+        "assume",
+        "where",
+        "decreases",
+        "known",
     });
-    static_assert(MarkNames.size() == std::to_underlying(MarkKind::Unreachable) + 1);
+    static_assert(MarkNames.size() == std::to_underlying(MarkKind::Known) + 1);
 
     /// What users read about a check that failed, by MarkKind.
     constexpr auto MarkWords = std::to_array<std::string_view>({
@@ -60,6 +68,14 @@ namespace
         "shift amount out of range",
         "negative exponent",
         "a place was reached that is marked unreachable",
+        "the condition of a 'requires' does not hold",
+        "the condition of an 'ensures' does not hold",
+        "an 'invariant' does not hold",
+        "an 'assert' does not hold",
+        "what an 'assume' says does not hold",
+        "the condition of the type does not hold",
+        "a 'decreases' does not get smaller",
+        "a known condition does not hold",
     });
     static_assert(MarkWords.size() == MarkNames.size());
 
@@ -70,6 +86,17 @@ namespace
         return *std::visit([]<typename Node>(Node const& /*node*/) { return &Node::Info; }, kind);
     }
 } // namespace
+
+std::string conditionName(std::string_view type)
+{
+    return std::format("{} where", type);
+}
+
+bool isConditionName(std::string_view name)
+{
+    // The second one of a session has a number behind it.
+    return name.contains(" where");
+}
 
 std::string_view toString(MarkKind kind) noexcept
 {

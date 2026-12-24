@@ -76,6 +76,7 @@ nav:
     - Variables & Bindings: language/variables-and-bindings.md
     - Functions: language/functions.md
     - Effects: language/effects.md
+    - Contracts: language/contracts.md
     - Lists & Collections: language/lists-and-collections.md
     - Pattern Matching: language/pattern-matching.md
     - Operators & Pipelines: language/operators-and-pipelines.md
@@ -90,6 +91,7 @@ nav:
     - Grammar: language/grammar.md
     - Checking Files: language/check.md
     - Formatting: format.md
+    - Language Server: language-server.md
   - Examples:
     - Overview: examples/index.md
     - Basics: examples/basics.md
@@ -119,6 +121,7 @@ nav:
     - Completions: shell/completions.md
     - Structured Output: shell/structured-output.md
     - WebAssembly Compilation: shell/wasm-compilation.md
+  - Debugging: debugging.md
   - AI Agent:
     - Overview: agent/index.md
     - Configuration: agent/configuration.md

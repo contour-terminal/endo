@@ -210,6 +210,11 @@ struct PromptSession::State
             auto const meant = lines && lines->isRunningTyped() ? words.closestCommand(name) : std::string {};
             return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
         };
+        services.explainMissingFolder = [this](std::string_view missing) {
+            auto const meant =
+                lines && lines->isRunningTyped() ? words.closestFolder(missing) : std::string {};
+            return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
+        };
         // Now, since the file is written as a whole after a line: what is not known here would be lost.
         if (use == Use::Typed)
             history.load();
@@ -391,6 +396,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                                            .library = state->system.library(),
                                            .services = state->services,
                                            .properties = &state->settings,
+                                           .bindings = &state->bindings,
                                            .display = &state->display });
     if (!engine)
         return std::unexpected { std::move(engine.error()) };

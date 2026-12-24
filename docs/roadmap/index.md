@@ -15,8 +15,8 @@ functional programming.
 - **AI-Powered** -- Natural language command generation with provider abstraction (local
   LLMs and cloud APIs)
 - **Cross-Platform** -- Linux, macOS, and Windows support
-- **Developer-Friendly** -- Debug Adapter Protocol (DAP) integration for script debugging
-  (not there now, see [endo#207](https://github.com/contour-terminal/endo/issues/207))
+- **Developer-Friendly** -- Debug Adapter Protocol (DAP) integration for
+  [script debugging](../debugging.md)
 
 ## Status Overview
 
@@ -27,7 +27,7 @@ functional programming.
 | Terminal UX (Milestone 2) | Largely complete | Rich editor, mouse, completions, highlighting, prompt customization |
 | AI Integration (Milestone 3) | Not started | Provider abstraction, NL commands, intelligent assistance |
 | Windows Support (Milestone 4) | Stubs in place | Platform abstraction designed; Windows backends pending |
-| Developer Tools (Milestone 5) | Partial | LSP server with the main features; debugger and profiling pending |
+| Developer Tools (Milestone 5) | Partial | LSP server and debugger with the main features; profiling pending |
 | Structured Data (Milestone 6) | Largely complete | Structured builtins, pipeline integration |
 | [Language Features](language-features.md) | Not updated | The language of the versions before 0.3.0 |
 | [Structured Data](structured-data.md) | Not updated | Structured data in the versions before 0.3.0 |
@@ -63,10 +63,10 @@ stubs (CreateProcess, ConPTY, pipes) await implementation.
 
 ### Milestone 5: Developer Tools -- Partial
 
-The LSP server has diagnostics, hover, completion, go-to-definition and formatting. The debugger was removed in
-version 0.3.0 together with the virtual machine CoreVM; a new one is planned, see
-[endo#207](https://github.com/contour-terminal/endo/issues/207). Compiling to WebAssembly (`endo -o`) is planned
-again, too, see [endo#206](https://github.com/contour-terminal/endo/issues/206). Profiling tools are planned.
+The [language server](../language-server.md) has diagnostics, completion, references, rename and more. The
+[debugger](../debugging.md) has breakpoints, steps, the stack and variables; conditions of breakpoints and evaluating
+expressions are planned. Compiling to WebAssembly (`endo -o`) is planned again, see
+[endo#206](https://github.com/contour-terminal/endo/issues/206). Profiling tools are planned.
 
 ### Milestone 6: Structured Data -- Largely Complete
 

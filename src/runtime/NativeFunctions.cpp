@@ -770,6 +770,16 @@ namespace
         return askShell(call, "Shell.bind", "bind", { string { key }, string { action } });
     }
 
+    Stoppable<ShellResult> unbindKey(Call& call, Text key)
+    {
+        return askShell(call, "Shell.unbind", "bind", { "--remove", string { key } });
+    }
+
+    Stoppable<ShellResult> resetBindings(Call& call)
+    {
+        return askShell(call, "Shell.resetBindings", "bind", { "--reset" });
+    }
+
     Stoppable<ShellResult> loadEnvironment(Call& call, Text script, Texts arguments)
     {
         auto all = vector<string> { string { script } };
@@ -791,7 +801,9 @@ std::vector<NativeFunction> promptNatives()
         native("Prompt.expand", expandPattern),
         native("Shell.bind", bindKey),
         native("Shell.loadEnvironment", loadEnvironment),
+        native("Shell.resetBindings", resetBindings),
         native("Shell.setUserVariable", setUserVariable),
+        native("Shell.unbind", unbindKey),
     };
 }
 

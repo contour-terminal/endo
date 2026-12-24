@@ -258,10 +258,6 @@ namespace
         // Nothing of these runs.
         void visitStatement(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& /*node*/) {}
 
-        void visitStatement(syntax::Stmt const& /*statement*/, syntax::Assert const& /*node*/) {}
-
-        void visitStatement(syntax::Stmt const& /*statement*/, syntax::Assume const& /*node*/) {}
-
         void visitStatement(syntax::Stmt const& /*statement*/, syntax::ModuleDecl const& node)
         {
             if (auto const* const block = std::get_if<syntax::Block>(&node.body->node))
@@ -384,6 +380,7 @@ namespace
                 _found.functions[*number].measure = measureIn(binding.clauses);
                 _open.push_back({ .number = *number, .seqs = _seqs });
             }
+            visitConditions(binding.clauses);
             auto value =
                 visit(lambda == nullptr ? *binding.body : *std::get<syntax::Lambda>(lambda->node).body);
             if (number)
@@ -404,6 +401,7 @@ namespace
                     loop.compared.push_back({ .variable = *limit.variable, .bound = limit.bound });
             loop.certain = certainIn(*node.body);
             _loops.push_back(std::move(loop));
+            visitConditions(node.clauses);
             visit(*node.condition);
             visit(*node.body);
             closeLoop();
@@ -567,6 +565,14 @@ namespace
 
         // }}}
         // {{{ Measures
+
+        /// Visits the conditions that are computed while the program runs.
+        void visitConditions(syntax::Clauses const& clauses)
+        {
+            for (auto const& clause: clauses.conditions)
+                if (clause.kind != syntax::ClauseKind::Decreases)
+                    visit(*clause.condition);
+        }
 
         [[nodiscard]] std::optional<WrittenMeasure> measureIn(syntax::Clauses const& clauses)
         {

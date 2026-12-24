@@ -207,15 +207,16 @@ TEST_CASE("Inference of types with a condition: errors")
     CHECK(std::ranges::count(messages, '\n') == 1);
 }
 
-TEST_CASE("Inference of types with a condition: conditions are not looked at")
+TEST_CASE("Inference of types with a condition: conditions are inferred like other code")
 {
-    // A later plan does so. Until then, such a type is its base type with a constructor.
-    CHECK(lastType("type Even = i64 where self\nlet e = Even 2") == "Even");
-    CHECK(lastType("let f (x: i64 where self) = x") == "i64 -> i64");
-    CHECK(lastType("let f (x: i64 where self > 'n) = x") == "i64 -> i64");
-    CHECK(lastType("let f (x: option<i64>) requires x? > 1 = 1") == "option<i64> -> i64");
-    CHECK(lastType("type Span = { low: i64; high: i64 } where self.lo\nlet f (s: Span) = s.low")
+    CHECK(lastType("type Even = i64 where self % 2 == 0\nlet e = Even 2") == "Even");
+    CHECK(typeErrorsIn("type Even = i64 where self\nlet e = Even 2") == "1:23 expected bool, got Even\n");
+    CHECK(lastType("let f (x: i64 where self > 0) = x") == "i64 -> i64");
+    CHECK(typeErrorsIn("let f (x: i64 where self) = x") == "1:21 expected bool, got i64\n");
+    CHECK(lastType("type Span = { low: i64; high: i64 } where self.low < 9\nlet f (s: Span) = s.low")
           == "Span -> i64");
+    CHECK(typeErrorsIn("type Span = { low: i64; high: i64 } where self.lo")
+          == "1:43 'Span' has no field 'lo'\n");
 }
 
 TEST_CASE("Inference of types with a condition: expressions have the base type")
@@ -247,11 +248,9 @@ TEST_CASE("Inference of types with a condition: the time grows with the size of 
         for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, count))
             source += "Port 1; 80; ";
         source += "Port 2]\n";
-        // Each one is declared in front of the one that it is made of.
         for (auto const index: std::views::iota(std::size_t { 0 }, count / 10))
-            source += std::format("type T{} = (T{}, T{}) where true\n", index, index + 1, index + 1);
-        return source
-               + std::format("type T{} = i64 where true\nlet f (x: T{}): i64 = 1\n", count / 10, count / 10);
+            source += std::format("type T{} = (Port, list<Port>) where true\n", index);
+        return source + "let f (x: T1): i64 = 1\n";
     };
     auto const small = sourceWith(1000);
     auto const large = sourceWith(4000);

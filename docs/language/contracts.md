@@ -1,0 +1,119 @@
+---
+title: Contracts
+description: requires, ensures, invariant, assert and assume, how they are checked while a program runs, and how endo check --prove proves them.
+---
+
+# Contracts
+
+A contract says what a function needs and what it gives. The running program checks it, and
+[`endo check --prove`](check.md#proving) can prove before that no check fails.
+
+<!-- tests/docs/contracts.endo -->
+```endo
+uses console
+
+let gcd (a: i64) (b: i64): i64
+    requires a > 0 && b >= 0
+    ensures result > 0
+  =
+    let mut x = a
+    let mut y = b
+    while y > 0 do
+        invariant x > 0 && y >= 0
+        decreases y
+        let next = x % y
+        x <- y
+        y <- next
+    x
+
+println (gcd 48 18)
+# => 6
+```
+
+| Clause | Where it stands | What it says |
+|---|---|---|
+| `requires` | between the signature and the `=` of a function | what has to hold when the function is called |
+| `ensures` | the same | what holds when it gives its result, which is called `result`; also for a `None` or `Error` with which `?` leaves early |
+| `invariant` | first lines of the body of a loop | what holds in front of each round, and behind the last one. In a `for`, one that names the element holds only in front of a round |
+| `where` | in the type of a parameter, result, field or single value, or behind a [type](type-system.md#types-with-a-condition) | what holds for the value, which is called `self` |
+| `decreases` | a function or loop | what gets smaller, so that it [ends](effects.md#what-ends) |
+| `assert` | a line of its own | what holds there |
+| `assume … because "…"` | a line of its own | the same, but nobody has to prove it |
+
+`requires`, `ensures` and `invariant` can stand there several times.
+
+## Conditions
+
+- A condition is a `bool`. It can call functions, but these must be pure and must end.
+- `requires` and `ensures` see the parameters. `invariant` and `assert` see every name around them, also those of a
+  `let mut`.
+- **Whole numbers in a condition have no limits.** `requires a + b <= 100` never overflows, whatever `a` and `b` are.
+  A condition can also compare whole numbers of different types, such as an `i64` with a `u8`.
+
+## While a Program Runs
+
+Every condition is computed where it stands. If it is false, the program stops there, as with a division by zero:
+
+```text
+check failed: the condition of a 'requires' does not hold
+```
+
+`try … with` cannot catch this, but `finally` and `let use` still clean up. A `decreases` is not computed.
+
+## A Proven Program
+
+Of this search, [`endo check --prove`](check.md#proving) proves that it never reads outside of the list, that it ends, and
+that what it finds is what was asked for:
+
+<!-- tests/docs/verified_search.endo -->
+```endo
+uses console
+
+/// @return Where a value stands in a sorted list.
+let search (xs: list<i64>) (wanted: i64): option<i64>
+    ensures match result with
+    | Some at -> 0 <= at && at < length xs && xs[at] == wanted
+    | None -> true
+  =
+    let mut low = 0
+    let mut high = length xs
+    let mut found: option<i64> = None
+    while low < high do
+        invariant 0 <= low && low <= high && high <= length xs
+        invariant match found with
+        | Some at -> 0 <= at && at < length xs && xs[at] == wanted
+        | None -> true
+        decreases high - low
+        let middle = low + (high - low) / 2
+        if xs[middle] == wanted then
+            found <- Some middle
+            low <- high
+        elif xs[middle] < wanted then low <- middle + 1
+        else high <- middle
+    found
+
+let primes = [2; 3; 5; 7; 11; 13; 17; 19]
+
+println (search primes 13)
+println (search primes 4)
+# => Some 5
+# => None
+```
+
+With `low <- middle` instead of `low <- middle + 1`, a common mistake, it does not always end, and `--prove` says so:
+
+```text
+error: this can go on for ever, for example with wanted = 0, length xs = 1324, low = 1323, high = 1324
+```
+
+It does not prove that `None` is right: nothing in the contract asks for that.
+
+## What Does Not Work Yet
+
+- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, of a `let mut`, of a parameter of a `fun`, or of
+  a field of a generic type is read, but not checked. A program with one does not run. Give the type a name, as in
+  `type Port = i64 where …`.
+- A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
+- Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
+  type does not run.
+- `requires` belongs to functions, not to a plain value.

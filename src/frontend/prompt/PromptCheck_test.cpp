@@ -128,7 +128,7 @@ TEST_CASE("PromptCheck: mistakes", "[frontend][prompt][tree]")
                ContainsSubstring("not every value has an arm"));
     CHECK_THAT(shapeOfLine("let private x = 1"), ContainsSubstring("'private' has no meaning at the prompt"));
     CHECK_THAT(shapeOfLine("let f x requires x > 0 = x + 1"),
-               ContainsSubstring("'requires' is not supported yet"));
+               ContainsSubstring("(unreachable (marks (0 requires)))"));
     CHECK_THAT(shapeOfLine("read name"),
                ContainsSubstring("'read' does not set a variable") && !ContainsSubstring("files"));
 }

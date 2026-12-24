@@ -83,7 +83,38 @@ enum class MarkKind : uint8_t
     ShiftAmount,
     NegativeExponent,
     Unreachable,
+    // The clauses of the source. Such a mark stands on an `unreachable` that is reached if the condition is
+    // false.
+    Requires,
+    Ensures,
+    Invariant,
+    Assert,
+    Assume,
+    Where, ///< The condition of a type, where a value of it is made.
+    /// A `decreases`: the condition says that it is at least 0. A proof has to show that, and that it gets
+    /// smaller with each round or call. Nothing is computed. Several in a row are one measure, of which the
+    /// first that changes counts.
+    Decreases,
+    /// The condition of a type where a value is given. Whoever has made it has checked that, so nothing is
+    /// computed, and nothing needs a proof.
+    Known,
 };
+
+/// @return Whether a mark belongs to a clause.
+[[nodiscard]] constexpr bool isOfClause(MarkKind kind) noexcept
+{
+    return kind >= MarkKind::Requires;
+}
+
+/// @param type The name of a type.
+/// @return The name of the function that tells whether a value fulfils the condition of the type. No program
+/// can write
+///         it, since it has a space.
+[[nodiscard]] std::string conditionName(std::string_view type);
+
+/// @param name The name of a function.
+/// @return Whether it is such a function.
+[[nodiscard]] bool isConditionName(std::string_view name);
 
 /// @param kind A kind of mark.
 /// @return Its name in the text form.
@@ -92,6 +123,12 @@ enum class MarkKind : uint8_t
 /// @param kind A kind of mark.
 /// @return What users read if its check fails, such as `division by zero`.
 [[nodiscard]] std::string_view inWords(MarkKind kind) noexcept;
+
+/// @return Whether the program computes the condition of a clause.
+[[nodiscard]] constexpr bool isComputed(MarkKind kind) noexcept
+{
+    return kind != MarkKind::Decreases && kind != MarkKind::Known;
+}
 
 /// Whether the proof a mark asks for was found.
 enum class MarkState : uint8_t
@@ -627,7 +664,8 @@ struct ExitWithExpr
     std::optional<TryId> target; ///< The `tryWith` to go to; empty to leave the function.
 };
 
-/// A place that must not be reached.
+/// A place that must not be reached: written so, or behind the condition of a clause. The kind of its one
+/// mark tells which.
 struct UnreachableExpr
 {
     static constexpr NodeInfo Info { .name = "unreachable", .children = { .least = 0, .most = 0 } };

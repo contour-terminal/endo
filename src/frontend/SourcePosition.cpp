@@ -19,6 +19,25 @@ namespace
     }
 } // namespace
 
+uint32_t columnsOf(std::string_view text) noexcept
+{
+    auto count = uint32_t { 0 };
+    while (!text.empty())
+    {
+        text.remove_prefix(firstCharacterOf(text).length);
+        ++count;
+    }
+    return count;
+}
+
+SourceRange nameAtStart(SourceRange const& range, std::string_view name) noexcept
+{
+    return { .line = range.line,
+             .column = range.column,
+             .endLine = range.line,
+             .endColumn = range.column + columnsOf(name) };
+}
+
 SourceLines::SourceLines(std::string source): _source { std::move(source) }
 {
     _starts.push_back(_source.starts_with(ByteOrderMark) ? ByteOrderMark.size() : 0);

@@ -1062,7 +1062,8 @@ TEST_CASE("TextErrors.marks")
             .rule = "an unknown kind",
             .text = negate("(0 underflow)"),
             .message = "negate: expected one of overflow, divisionByZero, index, narrowing, shiftAmount, "
-                       "negativeExponent, unreachable, found 'underflow'",
+                       "negativeExponent, unreachable, requires, ensures, invariant, assert, assume, where, "
+                       "decreases, known, found 'underflow'",
             .line = 2,
             .column = 30,
         },
@@ -1351,7 +1352,8 @@ TEST_CASE("TextErrors.declarations")
             .rule = "marks of a built-in with numbers",
             .text = around.onlyUses("(builtin \"b\" (type 1) (arity 1) (generics) (marks (0 overflow)))"),
             .message = "builtin: expected one of overflow, divisionByZero, index, narrowing, shiftAmount, "
-                       "negativeExponent, unreachable, found '('",
+                       "negativeExponent, unreachable, requires, ensures, invariant, assert, assume, where, "
+                       "decreases, known, found '('",
             .line = 2,
             .column = 51,
         },

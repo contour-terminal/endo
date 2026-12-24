@@ -3,9 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -71,10 +74,13 @@ class PromptFeed
     void refuse(std::span<Diagnostic const> diagnostics);
     [[nodiscard]] bool isEndedBefore(std::string const& line) const;
     [[nodiscard]] std::optional<FeedItem> endRefused();
+    [[nodiscard]] bool canEndText(std::string_view line) const;
 
-    PromptFrontEnd const* _frontEnd;  ///< Never null.
-    std::string _text;                ///< The lines so far that belong together.
-    State _state {};                  ///< What they wait for.
+    PromptFrontEnd const* _frontEnd; ///< Never null.
+    std::string _text;               ///< The lines so far that belong together.
+    State _state {};                 ///< What they wait for.
+    /// If only the end word of a here-document is missing: all words that can be that. Else empty.
+    std::set<std::string, std::less<>> _endWords;
     std::optional<std::string> _line; ///< The newest line, if it is not in the text yet.
     bool _isAtEnd = false;            ///< Whether no line follows.
     std::size_t _lineCount = 0;       ///< How many lines were added.

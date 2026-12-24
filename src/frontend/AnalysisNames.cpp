@@ -41,31 +41,10 @@ namespace
         return name.substr(name.rfind('.') + 1);
     }
 
-    /// @return The number of columns that a text takes.
-    [[nodiscard]] uint32_t columnsOf(std::string_view text) noexcept
-    {
-        auto count = uint32_t { 0 };
-        while (!text.empty())
-        {
-            text.remove_prefix(firstCharacterOf(text).length);
-            ++count;
-        }
-        return count;
-    }
-
     [[nodiscard]] SourceRange rangeBetween(SourcePosition start, SourcePosition end) noexcept
     {
         end = std::max(start, end);
         return { .line = start.line, .column = start.column, .endLine = end.line, .endColumn = end.column };
-    }
-
-    /// @return Where a name stands that a part of the tree starts with.
-    [[nodiscard]] SourceRange nameAtStart(SourceRange const& range, std::string_view name) noexcept
-    {
-        return { .line = range.line,
-                 .column = range.column,
-                 .endLine = range.line,
-                 .endColumn = range.column + columnsOf(name) };
     }
 
     /// @return Where a name stands that a part of the tree ends with.
@@ -109,9 +88,12 @@ namespace
         void operator()(syntax::Let const& let) const
         {
             for (auto const& binding: let.bindings)
-                syntax::forEachName(*binding.target, [this](syntax::Pattern const& pattern) {
-                    add(DefinedKind::Value, std::get<syntax::NamePattern>(pattern.node).name, pattern.range);
-                });
+                if (binding.purpose == syntax::BindingPurpose::Program)
+                    syntax::forEachName(*binding.target, [this](syntax::Pattern const& pattern) {
+                        add(DefinedKind::Value,
+                            std::get<syntax::NamePattern>(pattern.node).name,
+                            pattern.range);
+                    });
         }
 
         void operator()(syntax::PropertyDecl const& property) const
@@ -779,9 +761,23 @@ namespace
             for (auto const index: std::views::iota(std::size_t { 0 }, let.bindings.size()))
             {
                 auto const& binding = let.bindings[index];
+                if (binding.purpose == syntax::BindingPurpose::Condition)
+                {
+                    walkCondition(binding, limit);
+                    continue;
+                }
                 walkPattern(*binding.target, visible);
                 walkRightSide(binding, limitBefore(let.bindings, index + 1, limit), isTopFunction(binding));
             }
+        }
+
+        /// Visits the condition of a type, see liftConditions(). The rest of its function is nowhere in the
+        /// source.
+        void walkCondition(syntax::Binding const& binding, SourcePosition limit)
+        {
+            auto const outside = std::exchange(_function, ++_functionCount);
+            walk(*binding.body, limit);
+            _function = outside;
         }
 
         /// @return Whether the locals of a definition are numbered on their own, see

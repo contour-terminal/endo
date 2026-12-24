@@ -274,6 +274,12 @@ namespace
                                             : api::ExecutionEngine::Interpreter;
     }
 
+    /// Which code a session with @p options runs.
+    api::DebugCode debugCodeFor(SessionOptions const& options)
+    {
+        return options.debugger != nullptr ? api::DebugCode::Emitted : api::DebugCode::Omitted;
+    }
+
     /// Keeps a value set for as long as it lives, and sets it back at the end.
     class Setting
     {
@@ -331,6 +337,7 @@ struct Session::State
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
     std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
     std::optional<api::Function> takeLastWords;    ///< Its `take_last_words`; the same.
+    api::DebugCode debugCode {};                   ///< Whether a debugger can stop its programs.
 
     std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
     std::vector<ModuleRecord> records;                            ///< By module number.
@@ -420,7 +427,7 @@ struct Session::State
 std::expected<std::unique_ptr<Session::State>, std::string> Session::State::create(
     EngineKind kind, SessionOptions const& options, Host& host)
 {
-    auto const& shared = sharedRuntime(executionEngine(kind));
+    auto const& shared = sharedRuntime(executionEngine(kind), debugCodeFor(options));
     if (!shared.module)
         return std::unexpected { std::format("cannot load the runtime module: {}",
                                              api::describe(shared.module.error())) };
@@ -433,6 +440,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     auto allocator = std::make_unique<api::HeapMemoryAllocator>();
     auto storeOptions = api::StoreOptions {};
     storeOptions.limits = options.limits;
+    storeOptions.debugger = options.debugger;
     // The main thread of a Windows program has a stack of 1 MiB, too small for the default depth of nested
     // calls.
     storeOptions.stackFit = api::StackFit::FitToThisThread;
@@ -455,6 +463,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .recover = std::nullopt,
         .enterKept = std::nullopt,
         .takeLastWords = std::nullopt,
+        .debugCode = debugCodeFor(options),
     });
 
     // The state does not move, and outlives its store and with it the host functions.
@@ -641,10 +650,8 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
         return std::unexpected { std::format("the module '{}' did not complete", *missing) };
 
     // The program may run for long, so its bytes go at once.
-    auto const loaded = shared != nullptr
-                            ? shared->loaded(kind == EngineKind::Compiled ? api::ExecutionEngine::Compiled
-                                                                          : api::ExecutionEngine::Interpreter)
-                            : engine.load(std::exchange(module.bytes, {}));
+    auto const loaded = shared != nullptr ? shared->loaded(executionEngine(kind), debugCode)
+                                          : engine.load(std::exchange(module.bytes, {}));
     if (!loaded)
         return std::unexpected { api::describe(loaded.error()) };
     if (!hasMain(*loaded))
@@ -955,6 +962,8 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
     };
     try
     {
+        if (options.debugger != nullptr)
+            return State::create(EngineKind::Interpreter, options, host).transform(asSession);
         if (options.engine)
             return State::create(*options.engine, options, host).transform(asSession);
         return State::create(EngineKind::Compiled, options, host)
@@ -1068,6 +1077,17 @@ ShellFunctions const& Session::completers() const noexcept
 void Session::setCompleters(ShellFunctions functions) noexcept
 {
     _state->hostSide->completers = std::move(functions);
+}
+
+DebugAccess Session::debugAccess() const
+{
+    // The runtime module is a part of endo, so it has them.
+    auto const& runtime = *_state->runtime;
+    return { .kind = runtime.function("debugged_kind").value(),
+             .text = runtime.function("debugged_text").value(),
+             .fields = runtime.function("debugged_fields").value(),
+             .countdown = runtime.global("countdown").value(),
+             .askEverywhere = runtime.global("ask_everywhere").value() };
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const

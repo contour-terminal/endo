@@ -286,6 +286,15 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "& bind ctrl+t transpose",
       .expected = "1:3 'bind' is only available at the prompt -> write (Shell.bind \"ctrl+t\" "
                   "\"transpose\")? in init.endo\n" },
+    { .source = "& bind -r ctrl+t",
+      .expected = "1:3 'bind' is only available at the prompt -> write (Shell.unbind \"ctrl+t\")? in "
+                  "init.endo\n" },
+    { .source = "& bind --reset",
+      .expected = "1:3 'bind' is only available at the prompt -> write (Shell.resetBindings ())? in "
+                  "init.endo\n" },
+    { .source = "& bind --list",
+      .expected = "1:3 'bind' is only available at the prompt -> files can only change bindings, with "
+                  "Shell.bind and Shell.unbind in init.endo\n" },
     { .source = "& source-env a.sh",
       .expected = "1:3 'source-env' is only available at the prompt -> write (Shell.loadEnvironment "
                   "\"script.sh\" [])? in init.endo\n" },

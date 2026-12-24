@@ -3,7 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -82,6 +84,12 @@ struct HereOperator
 /// quote, in every place outside of strings and comments, also where none is allowed.
 /// @param text The source from the operator on, which is not `<<<`.
 [[nodiscard]] HereOperator readHereOperator(std::string_view text);
+
+/// @param source Any source.
+/// @return The word behind each `<<` and `<<-` in it, also behind those that start no here-document. Each end
+/// word of a
+///         here-document is one of these.
+[[nodiscard]] std::set<std::string, std::less<>> hereWordsIn(std::string_view source);
 
 /// In a line that is refused, nobody knows what was meant. So a `<<` with blanks behind it starts a text,
 /// too, unless the word behind it is a name, so that it composes two functions.

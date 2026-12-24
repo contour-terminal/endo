@@ -363,9 +363,10 @@ namespace
         for (auto const& statement: file.statements)
             if (std::visit(isPrivate, statement->node))
                 diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
-        // A `decreases` runs without a proof, as in a file.
+        // A `decreases` runs without a proof, as in a file. Most of what is written with `where` is checked;
+        // the code generator refuses the rest.
         for (auto const& each: findClauses(file))
-            if (each.word != "decreases")
+            if (each.word != "decreases" && each.word != "where")
                 diagnostics.notSupported(each.range, std::format("'{}' is not supported yet", each.word));
     }
 

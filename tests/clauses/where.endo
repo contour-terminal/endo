@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Types with a condition: where a value is made, what a function takes and gives, and records
+# expect: 80 true
+# expect: Some 443
+# expect: None
+# expect: 30
+# expect: 3
+# expect: { low = 2; high = 5 }
+# expect: 4
+# expect:
+# mode: check
+
+uses console
+
+type Port = i64 where self >= 1 && self <= 65535
+
+let isPrivileged (port: Port): bool = port < 1024
+
+let web = Port 80
+
+println $"{web} {isPrivileged web}"
+println (tryPort 443)
+println (tryPort 0)
+
+// The condition of a parameter can be written with its own name, or with 'self'
+let average (xs: list<i64> where xs != []): i64 = sum xs / length xs
+
+println (average [10; 20; 60])
+
+// A result with a condition
+let clamp (n: i64): i64 where self >= 0 && self <= 3 =
+    if n < 0 then
+        0
+    elif n > 3 then 3
+    else n
+
+println (clamp 7)
+
+// A record whose fields belong together
+type Span = { low: i64; high: i64 } where self.low <= self.high
+
+let widen (span: Span) (by: i64): Span
+    requires by >= 0 && by <= 100 && span.high <= 1000
+  = { span with high = span.high + by }
+
+println (widen { low = 2; high = 4 } 1)
+
+type Pair<'a> = { items: list<'a> } where length self.items == 2
+
+let second (pair: Pair<i64>): i64 =
+    match pair.items with
+    | [_; b] -> b
+    | _ -> 0
+
+println (second { items = [3; 4] })

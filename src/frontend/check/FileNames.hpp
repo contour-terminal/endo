@@ -19,10 +19,13 @@ template <typename Visit>
 void forEachDefinedName(syntax::Stmt const& statement, Visit const& visit)
 {
     if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
+    {
         for (auto const& binding: let->bindings)
-            syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
-                visit(std::string_view { std::get<syntax::NamePattern>(pattern.node).name });
-            });
+            if (binding.purpose == syntax::BindingPurpose::Program)
+                syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
+                    visit(std::string_view { std::get<syntax::NamePattern>(pattern.node).name });
+                });
+    }
     else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement.node))
         visit(std::string_view { property->name.name });
 }

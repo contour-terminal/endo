@@ -184,7 +184,8 @@ the prompt are functions there. The functions give a `result`, so a `?` stands b
 |---|---|
 | `source work.endo` | `& source "work.endo"` |
 | `bind ctrl+t transpose` | `(Shell.bind "ctrl+t" "transpose")?` |
-| `bind -r ctrl+t`, `bind --reset` | only at the prompt |
+| `bind -r ctrl+t` | `(Shell.unbind "ctrl+t")?` |
+| `bind --reset` | `(Shell.resetBindings ())?` |
 | `source-env "vcvarsall.bat" x64` | `(Shell.loadEnvironment "vcvarsall.bat" ["x64"])?` |
 | `set-user-var NAME VALUE` | `& set-user-var NAME VALUE`, or `(Shell.setUserVariable "NAME" "VALUE")?` |
 | `jobs`, `fg`, `bg`, `wait`, `history`, `unset`, `dirconfig` | only at the prompt |
@@ -192,7 +193,8 @@ the prompt are functions there. The functions give a `result`, so a `?` stands b
 `source` without `&` is an error that shows how to write it. `& bind` and `& source-env` are errors that name the
 function. At the prompt, you type all these commands without `&`, as before.
 
-Scripts and modules do not have `Shell.bind` and `Shell.loadEnvironment`, since these change the session of the user.
+Scripts and modules do not have `Shell.bind`, `Shell.unbind`, `Shell.resetBindings` and `Shell.loadEnvironment`, since
+these change the session of the user.
 They do have `Shell.setUserVariable`.
 
 `source` and `.` can only be used in top-level code, also inside an `if`, `match`, `for` or `try`. In a function they
@@ -704,7 +706,6 @@ written, it stays as it was.
 
 - **Tables from commands** such as `docker ps` and `git log`, and your own definitions for them. You see the
   plain output of the command. `jobs |> …` goes with them: `jobs` lists the jobs as text and has no records.
-- **The debugger**, `endo --dap`.
 - **Compiling to WebAssembly**, `endo -o` and `--wasm-no-tail-call`.
 - **In editors:** at first there are error messages, hover, completion and go to definition. Other functions
   follow.

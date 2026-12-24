@@ -201,7 +201,9 @@ TEST_CASE("Resolver: types, cases and modules", "[frontend][resolver]")
           "1:5 top 0, 1:8 local 0, 1:11 type :Shape, 1:20 type builtin:f64" },
         { "type T = | A | B\nlet x = T.A\nlet y = B", "2:5 top 0, 2:9 case :T.A, 3:5 top 1, 3:9 case :T.B" },
         { "type Port = i64 where self > 0\nlet p = tryPort 1",
-          "1:13 type builtin:i64, 1:23 condition self, 2:5 top 0, 2:9 try :Port" },
+          "1:6 top 0, 1:13 type builtin:i64, 1:23 local 0, 1:23 local 0, 1:23 type :Port, 1:23 type "
+          "builtin:bool, "
+          "2:5 top 1, 2:9 try :Port" },
         // Inline modules see what is around them, and are seen with their name.
         { "module M =\n    let private a = 1\n    let b = a\nlet c = M.b",
           "2:17 top 0, 3:9 top 1, 3:13 top 0, 4:5 top 2, 4:9 top 1" },
@@ -396,7 +398,7 @@ TEST_CASE("Resolver: a name ends with its scope", "[frontend][resolver]")
                  "if true then\n    let zz = 1\n    println zz\nprintln zz");
     CAPTURE(source);
     auto const errors = errorsIn(source);
-    CHECK_THAT(errors, ContainsSubstring("unknown name 'zz'\n"));
+    CHECK_THAT(errors, ContainsSubstring("unknown name 'zz'"));
     CHECK(std::ranges::count(errors, '\n') == 1);
 }
 
@@ -575,16 +577,22 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
         { "import E\nopen E\nlet x = Port 1", "3:5 top 0, 3:9 type E:Port" },
         // A type that can be called counts like a value, so the innermost place decides.
         { "import P\nopen P\ntype Port = i64 where self > 0\nlet x = Port 1",
-          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 type :Port" },
+          "3:6 top 0, 3:13 type builtin:i64, 3:23 local 0, 3:23 local 0, 3:23 type :Port, 3:23 type "
+          "builtin:bool, "
+          "4:5 top 1, 4:9 type :Port" },
         { "import E\nopen E\ntype S =\n    | Port of i64\nlet x = Port 1",
           "4:15 type builtin:i64, 5:5 top 0, 5:9 case :S.Port" },
         { "import P\nopen P\ntype Port = { a: i64 }\nlet x = Port 1",
           "3:18 type builtin:i64, 4:5 top 0, 4:9 case P:S.Port" },
         // `tryPort` belongs to the type `Port`, and is found like it.
         { "import V\nopen V\ntype Port = i64 where self > 0\nlet x = tryPort 1",
-          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 try :Port" },
+          "3:6 top 0, 3:13 type builtin:i64, 3:23 local 0, 3:23 local 0, 3:23 type :Port, 3:23 type "
+          "builtin:bool, "
+          "4:5 top 1, 4:9 try :Port" },
         { "import W\nopen W\ntype Port = i64 where self > 0\nlet x = tryPort 1",
-          "3:13 type builtin:i64, 3:23 condition self, 4:5 top 0, 4:9 try :Port" },
+          "3:6 top 0, 3:13 type builtin:i64, 3:23 local 0, 3:23 local 0, 3:23 type :Port, 3:23 type "
+          "builtin:bool, "
+          "4:5 top 1, 4:9 try :Port" },
         { "import E\nopen E\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
         { "import E\nopen E with (Port)\nlet x = tryPort 1", "3:5 top 0, 3:9 try E:Port" },
         // With its module in front it is clear, whatever is opened.
@@ -593,8 +601,8 @@ TEST_CASE("Resolver: where a name is looked for", "[frontend][resolver]")
           "6:5 top 0, 6:9 try E:Port" },
         { "import E\nopen E\nlet tryPort = 1\nlet x = tryPort", "3:5 top 0, 4:5 top 1, 4:9 top 0" },
         { "let tryPort x = x\nmodule M =\n    type Port = i64 where self > 0\n    let x = tryPort 1",
-          "1:5 top 0, 1:13 local 0, 1:17 local 0, 3:17 type builtin:i64, 3:27 condition self, 4:9 top 1, "
-          "4:13 try :M.Port" },
+          "1:5 top 0, 1:13 local 0, 1:17 local 0, 3:10 top 1, 3:17 type builtin:i64, 3:27 local 0, "
+          "3:27 local 0, 3:27 type :M.Port, 3:27 type builtin:bool, 4:9 top 2, 4:13 try :M.Port" },
         { "import Both\nlet x = Both.tryPort 1", "2:5 top 0, 2:9 import Both:tryPort" },
         // 2: a case or type of its kind.
         { "import A\nopen A\nlet Here = 1\nlet f x =\n    match x with\n    | Here -> 1",
@@ -923,18 +931,18 @@ TEST_CASE("Resolver: a parameter in the condition of its own type", "[frontend][
 {
     auto const sample = GENERATE(values<Sample>({
         { "let f (i: i64 where i >= 0) = i",
-          "1:5 top 0, 1:8 local 0, 1:11 type builtin:i64, 1:21 condition i, 1:31 local 0" },
+          "1:5 top 0, 1:8 local 0, 1:11 type builtin:i64, 1:21 local 0, 1:31 local 0" },
         // It hides an outer name, and the parameters in front of it are known as well.
         { "let i = 1\nlet f n (i: i64 where i < n) = i",
-          "1:5 top 0, 2:5 top 1, 2:7 local 0, 2:10 local 1, 2:13 type builtin:i64, 2:23 condition i, "
+          "1:5 top 0, 2:5 top 1, 2:7 local 0, 2:10 local 1, 2:13 type builtin:i64, 2:23 local 1, "
           "2:27 local 0, 2:32 local 1" },
         { "let f = fun (i: i64 where i >= 0) -> i",
           "1:5 top 0, 1:14 local 0, 1:17 type builtin:i64, 1:27 condition i, 1:38 local 0" },
         // A name inside the condition hides that of the parameter.
         { "let g x = x\nlet f (i: i64 where g (fun (i: i64): (i64 where self > i) -> i)) = 1",
-          "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:8 local 1, 2:11 type builtin:i64, 2:21 top 0, "
-          "2:29 local 0, 2:32 type builtin:i64, 2:39 type builtin:i64, 2:49 condition self, 2:56 local 0, "
-          "2:62 local 0" },
+          "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:8 local 0, 2:11 type builtin:i64, 2:21 top 0, "
+          "2:29 local 1, 2:32 type builtin:i64, 2:39 type builtin:i64, 2:49 condition self, 2:56 local 1, "
+          "2:62 local 1" },
         { "let g (h: (i: i64 where i >= 0) -> i64) = h",
           "1:5 top 0, 1:8 local 0, 1:15 type builtin:i64, 1:25 condition i, 1:36 type builtin:i64, 1:43 "
           "local 0" },

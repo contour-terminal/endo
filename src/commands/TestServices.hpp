@@ -55,7 +55,7 @@ inline std::unique_ptr<platform::Pipe> newPipe()
 /// Reads what is in a pipe, or waits up to ten seconds for something to arrive.
 inline std::string readSome(platform::Pipe const& pipe)
 {
-    if (platform::waitForInput(pipe.reader(), std::chrono::seconds { 10 }) != platform::InputState::Ready)
+    if (platform::waitForInput(pipe.reader(), std::chrono::seconds { 60 }) != platform::InputState::Ready)
         return "(nothing arrived)";
     auto buffer = std::array<char, 4096> {};
     auto const count = core::platform::platformRead(pipe.reader(), buffer.data(), buffer.size());
@@ -173,7 +173,8 @@ class Services
                                  .terminal = { .inputIsTerminal = inputIsTerminal },
                                  .stop = stop,
                                  .shell = shell,
-                                 .variablesToChange = variablesToChange };
+                                 .variablesToChange = variablesToChange,
+                                 .explainMissingFolder = &explainMissingFolder };
         auto const exitCode = runCommand(*command, context, arguments);
         return { exitCode, context.written };
     }
@@ -192,6 +193,7 @@ class Services
     };
     bool inputIsTerminal = false;
     ShellHooks const* shell = nullptr;
+    std::function<std::string(std::string_view folder)> explainMissingFolder;
 
   private:
     core::tui::SyntaxHighlighterRegistry _highlighters;

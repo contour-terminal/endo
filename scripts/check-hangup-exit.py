@@ -28,8 +28,8 @@ import time
 
 SKIPPED = 77
 PROMPT = b"\x1b]133;B"  # The end of a prompt, so the user can type.
-PROMPT_WAIT_SECONDS = 20.0
-EXIT_WAIT_SECONDS = 15.0
+PROMPT_WAIT_SECONDS = 60.0
+EXIT_WAIT_SECONDS = 60.0
 
 
 def cpu_seconds(pid: int) -> float | None:

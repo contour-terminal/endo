@@ -23,17 +23,20 @@ SharedModule::SharedModule(codegen::CompiledModule module, std::span<std::byte c
     _compiled { std::move(module) },
     _object { object },
     _native { std::make_unique<Loaded>() },
-    _interpreted { std::make_unique<Loaded>() }
+    _interpreted { std::make_unique<Loaded>() },
+    _debugged { std::make_unique<Loaded>() }
 {
 }
 
 SharedModule::~SharedModule() = default;
 
-SharedModule::Loaded const& SharedModule::loadedFor(api::ExecutionEngine kind) const
+SharedModule::Loaded const& SharedModule::loadedFor(api::ExecutionEngine kind, api::DebugCode debugCode) const
 {
-    auto& loaded = kind == api::ExecutionEngine::Compiled ? *_native : *_interpreted;
+    auto const& interpreted = debugCode == api::DebugCode::Emitted ? _debugged : _interpreted;
+    auto const& place = kind == api::ExecutionEngine::Compiled ? _native : interpreted;
+    auto& loaded = *place;
     std::call_once(loaded.once, [&] {
-        auto const& engine = sharedRuntime(kind).engine;
+        auto const& engine = sharedRuntime(kind, debugCode).engine;
         if (kind == api::ExecutionEngine::Compiled)
         {
             if (auto embedded = loadEmbedded(engine, _object))
@@ -48,14 +51,15 @@ SharedModule::Loaded const& SharedModule::loadedFor(api::ExecutionEngine kind) c
     return loaded;
 }
 
-std::expected<api::Module, api::LoadError> const& SharedModule::loaded(api::ExecutionEngine kind) const
+std::expected<api::Module, api::LoadError> const& SharedModule::loaded(api::ExecutionEngine kind,
+                                                                       api::DebugCode debugCode) const
 {
-    return loadedFor(kind).module.value();
+    return loadedFor(kind, debugCode).module.value();
 }
 
 CodeOrigin SharedModule::origin(api::ExecutionEngine kind) const
 {
-    return loadedFor(kind).origin;
+    return loadedFor(kind, api::DebugCode::Omitted).origin;
 }
 
 } // namespace endo::runtime

@@ -70,6 +70,7 @@ cd -
 
 **Description:** Changes the shell's working directory. With no argument, changes to `$HOME`.
 Supports tilde expansion (`~`, `~user`). Use `cd -` to switch to the previous working directory (`$OLDPWD`).
+If you type a directory that does not exist, the message names one with a similar name, if there is one.
 
 **Example:**
 
@@ -1205,10 +1206,13 @@ bind --help
 See [Configuration: Key Bindings](configuration.md#key-bindings) for the full list of default
 bindings.
 
-In `init.endo`, bindings are made with the function `Shell.bind`:
+In `init.endo`, functions do the same as `bind KEY ACTION`, `bind -r KEY` and `bind --reset`. The file needs
+`uses state` at its start for them:
 
 ```endo-prompt
 (Shell.bind "ctrl+y" "yank")?
+(Shell.unbind "ctrl+z")?
+(Shell.resetBindings ())?
 ```
 
 ---

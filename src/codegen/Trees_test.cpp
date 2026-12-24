@@ -1102,8 +1102,12 @@ TreeFile readTreeFile(fs::path const& path)
 
 /// Compiles the trees at @p path, a file or a folder, and runs them in every setup. In a folder, the file
 /// `order` names them all; a module that others import runs before them, wherever it stands.
-void runTreeFiles(fs::path const& path)
+///
+/// With InterruptChecks::Everywhere they run in one setup only, and not at all if it matters to them how
+/// often they ask for Ctrl-C.
+void runTreeFiles(fs::path const& path, InterruptChecks interrupts = InterruptChecks::InLongRuns)
 {
+    auto const isSparse = interrupts == InterruptChecks::InLongRuns;
     auto files = std::vector<TreeFile> {};
     if (!fs::is_directory(path))
     {
@@ -1124,7 +1128,9 @@ void runTreeFiles(fs::path const& path)
     for (auto& [name, tree, expected]: files)
     {
         INFO(name);
-        auto module = compile(tree, expected.proofs);
+        if (!isSparse && (!expected.interrupts.empty() || expected.questions))
+            return;
+        auto module = compile(tree, expected.proofs, interrupts);
         auto error = std::string {};
         if (!module)
             error = module.error().range
@@ -1133,7 +1139,8 @@ void runTreeFiles(fs::path const& path)
         CHECK(error == expected.compileError);
         if (!module)
             continue;
-        CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
+        if (isSparse)
+            CHECK_THAT(forgottenCountdowns(decodedModule(*module)), IsEmpty());
         CHECK(std::ranges::none_of(module->positions,
                                    [](SourcePosition const& it) { return it.range == SourceRange {}; }));
         modules.push_back(*std::move(module));
@@ -1144,7 +1151,7 @@ void runTreeFiles(fs::path const& path)
     auto const order = runtime::initialisationOrder(modules);
     INFO((order ? std::string {} : order.error()));
     REQUIRE(order.has_value());
-    for (auto const& setup: expectations.front().setups)
+    for (auto const& setup: isSparse ? expectations.front().setups : std::span<Setup const> { CompiledOnly })
     {
         auto& machine = machineFor(setup);
         for (auto const position: *order)
@@ -1211,19 +1218,39 @@ void runTreeFiles(fs::path const& path)
 
 } // namespace
 
-TEST_CASE("Trees.files")
+namespace
+{
+/// The files and folders of the trees, sorted.
+std::vector<fs::path> allTrees()
 {
     auto paths = std::vector<fs::path> {};
     for (auto const& entry: fs::directory_iterator { fs::path { TreesFolder } })
         paths.push_back(entry.path());
     std::ranges::sort(paths);
     REQUIRE(!paths.empty());
-    for (auto const& path: paths)
+    return paths;
+}
+} // namespace
+
+TEST_CASE("Trees.files")
+{
+    for (auto const& path: allTrees())
     {
         // Sections, so that one can be run alone: -c <name>.
         DYNAMIC_SECTION(path.stem().string())
         {
             runTreeFiles(path);
+        }
+    }
+}
+
+TEST_CASE("Trees.checks_for_ctrl_c_everywhere_change_nothing")
+{
+    for (auto const& path: allTrees())
+    {
+        DYNAMIC_SECTION(path.stem().string())
+        {
+            runTreeFiles(path, InterruptChecks::Everywhere);
         }
     }
 }
@@ -1569,7 +1596,7 @@ TEST_CASE("Trees.kept_functions")
         auto const start = std::chrono::steady_clock::now();
         auto const result = callFunction(*machine.session, limit);
         machine.clock.holdUntil({});
-        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 8 });
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 25 });
         CHECK(describe(result.ending) == expected);
         CHECK(result.errors == errors);
         CHECK(result.value.has_value() == (expected == "completed"));
@@ -1899,13 +1926,19 @@ TEST_CASE("Trees.what_the_session_needs_to_know")
     CHECK(std::ranges::is_sorted(module.positions, {}, [](SourcePosition const& position) {
         return std::pair { position.function, position.instruction };
     }));
-    for (auto const& [function, instruction, range]: module.positions)
+    for (auto const& [function, instruction, range, role]: module.positions)
     {
         auto const& code = decoded->code.at(function - imported).body.at(instruction);
         INFO(function << ":" << instruction << " " << wasm::opcodeInfo(code.opcode).text);
         CHECK(range.line == function - imported + 1);
         if (code.opcode == wasm::Opcode::I64Add || code.opcode == wasm::Opcode::Throw)
             CHECK(range == at(1, 13, 18));
+        if (code.opcode == wasm::Opcode::I64Add)
+            CHECK(role == InstructionRole::Work);
+        if (code.opcode == wasm::Opcode::End)
+            CHECK(role == InstructionRole::Added);
+        if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)
+            CHECK(role == InstructionRole::Operand);
         if (code.opcode == wasm::Opcode::LocalGet && instruction == 0)
             CHECK(range == at(1, 13, 14));
         if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)

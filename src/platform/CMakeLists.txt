@@ -27,6 +27,7 @@ add_library(endo-platform STATIC
     ProgramSearch.cpp
     Signals.hpp
     Signals.cpp
+    Streams.cpp
     Streams.hpp
     SystemInformation.hpp
     InstallPaths.hpp

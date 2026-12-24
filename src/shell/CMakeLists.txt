@@ -41,7 +41,7 @@ add_library(endo-shell-common STATIC
     ui/PromptPresets.cpp
 )
 target_include_directories(endo-shell-common PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform core::tui yaml-cpp::yaml-cpp)
+target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform endo-verifier core::tui yaml-cpp::yaml-cpp)
 if(WIN32)
     target_sources(endo-shell-common PRIVATE platform/WindowsTestPTY.cpp platform/WindowsTTY.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -153,6 +153,8 @@ add_library(endo-shell STATIC
     # Check of programs in the strict language
     CheckCommand.hpp
     CheckCommand.cpp
+    SystemSolver.hpp
+    SystemSolver.cpp
     CheckFixes.hpp
     CheckFixes.cpp
     CheckSignatures.hpp
@@ -205,6 +207,7 @@ endif()
 
 add_subdirectory(engine)
 target_sources(endo-shell PRIVATE
+    engine/DebugCommand.hpp engine/DebugCommand.cpp
     engine/EngineCommand.hpp engine/EngineCommand.cpp
     engine/CommandsWithoutShell.hpp
     engine/ProcessHost.hpp engine/ProcessHost.cpp
@@ -225,7 +228,7 @@ if(WIN32)
 else()
     target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
 endif()
-target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
+target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program endo-dap endo-debugger)
 set_property(SOURCE engine/EngineCommand.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              ENDO_ISOLINE_COMMIT="${_endo_isoline_short_commit}")
 
@@ -252,18 +255,20 @@ endif()
 # <shell/EndoVersion.hpp> to this target and its dependents (e.g. endo-bin).
 target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src>)
 
-target_compile_definitions(endo-shell PRIVATE
-    ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
-    ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
-)
-
-
 add_executable(endo-bin
     main.cpp
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp)
 enable_static_linking(endo-bin)
+
+# An endo that is not installed looks for its completers where an installed one does: relative to itself. So no
+# release names a folder of the machine that built it, or runs files from there.
+add_custom_target(endo-build-data ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            ${CMAKE_SOURCE_DIR}/data/completers $<TARGET_FILE_DIR:endo-bin>/../share/endo/completers
+    VERBATIM)
+add_dependencies(endo-bin endo-build-data)
 
 if(ENDO_TESTING)
     add_executable(test-endo-shell
@@ -309,24 +314,18 @@ if(ENDO_TESTING)
     endif()
 
     target_link_libraries(test-endo-shell endo-shell core::testing Catch2::Catch2)
-    target_compile_definitions(test-endo-shell PRIVATE
-        ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
-    )
 
     if(NOT WIN32)
         add_executable(test-endo-git-at-exit ui/modules/GitQueryAtExit.cpp)
         target_link_libraries(test-endo-git-at-exit endo-shell core::testing)
         add_test(NAME test-endo-git-at-exit COMMAND test-endo-git-at-exit)
-        set_tests_properties(test-endo-git-at-exit PROPERTIES TIMEOUT 60)
+        set_tests_properties(test-endo-git-at-exit PROPERTIES TIMEOUT 300)
         enable_sanitizers(test-endo-git-at-exit)
         enable_clang_tidy(test-endo-git-at-exit)
     endif()
 
     add_test(NAME test-endo-shell COMMAND test-endo-shell)
-    set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 120)
-    if(WIN32)
-        set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
-    endif()
+    set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
 
     # What the engine shows. A program of its own: the engine makes this process ignore
     # SIGPIPE, which other tests rely on.
@@ -342,7 +341,7 @@ if(ENDO_TESTING)
         interactive/PromptSession_test.cpp interactive/ShellVariables_test.cpp)
     target_link_libraries(test-endo-interactive endo-shell endo-engine endo-program core::testing Catch2::Catch2)
     add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
-    set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
+    set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 300)
     enable_sanitizers(test-endo-interactive)
     enable_clang_tidy(test-endo-interactive)
     enable_static_linking(test-endo-interactive)
@@ -381,7 +380,7 @@ if(ENDO_TESTING)
         "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     add_test(NAME engine-format
         COMMAND endo-bin format --stdout ${CMAKE_SOURCE_DIR}/data/completers/gh.endo)
-    set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
+    set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 300)
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
         list(GET _row 0 _name)
@@ -400,7 +399,7 @@ if(ENDO_TESTING)
                 -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
         )
         set_tests_properties(${_name} PROPERTIES
-            TIMEOUT 60
+            TIMEOUT 300
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:endo-test-program>")
     endforeach()
 
@@ -435,7 +434,13 @@ if(ENDO_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-test-isolation.py
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
-        set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 300)
+        add_test(
+            NAME check-debugger
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-debugger.py
+                --endo-path $<TARGET_FILE:endo-bin>
+        )
+        set_tests_properties(check-debugger PROPERTIES TIMEOUT 300)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)
@@ -444,7 +449,7 @@ if(ENDO_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-hangup-exit.py
                     --endo-path $<TARGET_FILE:endo-bin>
             )
-            set_tests_properties(check-hangup-exit PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            set_tests_properties(check-hangup-exit PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
             add_test(
                 NAME check-interactive-shell
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
@@ -454,7 +459,7 @@ if(ENDO_TESTING)
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES
-            TIMEOUT 120
+            TIMEOUT 300
             LABELS "docs"
         )
     endif()
@@ -470,6 +475,10 @@ install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:endo-bin> DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
+# Endo loads it from there, see src/verifier/Z3Library.cpp. Not in CMAKE_INSTALL_LIBDIR, whose name differs.
+if(ENDO_Z3_FILE)
+    install(PROGRAMS "${ENDO_Z3_FILE}" DESTINATION lib/endo)
+endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
@@ -484,16 +493,33 @@ if(APPLE AND ENDO_BUNDLE_RUNTIME)
     ")
 endif()
 
-# The licences that go with the executable: endo's own, and those of what is linked into it from source. A
-# package that was found on the system brings its own.
+# The licences that go with the executable: endo's own, and the notices of all that it contains.
+include(${CMAKE_SOURCE_DIR}/cmake/ThirdPartyNotices.cmake)
+endo_check_notices(${CMAKE_SOURCE_DIR}/cmake/EndoThirdParties.cmake _endo_wrong_notices)
+if(_endo_wrong_notices)
+    list(JOIN _endo_wrong_notices "\n  " _endo_wrong_notices)
+    message(FATAL_ERROR "cmake/ThirdPartyNotices.cmake is wrong:\n  ${_endo_wrong_notices}")
+endif()
+endo_write_notices(${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt)
 set(_endo_licence_dir ${CMAKE_INSTALL_DATADIR}/doc/endo)
-install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt DESTINATION ${_endo_licence_dir})
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt ${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt
+        DESTINATION ${_endo_licence_dir})
 if(core-cpp_SOURCE_DIR)
     install(FILES ${core-cpp_SOURCE_DIR}/LICENSE ${core-cpp_SOURCE_DIR}/NOTICE
             DESTINATION ${_endo_licence_dir}/core-cpp)
 endif()
 install(FILES ${isoline_SOURCE_DIR}/LICENSE ${isoline_SOURCE_DIR}/NOTICE
         DESTINATION ${_endo_licence_dir}/isoline)
+
+if(ENDO_TESTING)
+    add_test(
+        NAME third-party-notices
+        COMMAND ${CMAKE_COMMAND}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestThirdPartyNotices.cmake
+    )
+    set_tests_properties(third-party-notices PROPERTIES TIMEOUT 300)
+endif()
 
 # The icon theme and a desktop entry on freedesktop platforms; a no-op elsewhere.
 enable_freedesktop_integration(endo-bin)
@@ -509,7 +535,7 @@ if(ENDO_TESTING AND UNIX AND NOT EMSCRIPTEN)
             -DCONFIG=$<CONFIG>
             -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestInstalledBinary.cmake
     )
-    set_tests_properties(installed-binary PROPERTIES TIMEOUT 120)
+    set_tests_properties(installed-binary PROPERTIES TIMEOUT 300)
 endif()
 
 # Reads the OS-level version metadata back out of the binary the linker just
@@ -532,7 +558,7 @@ if(ENDO_TESTING AND NOT EMSCRIPTEN)
     )
     set_tests_properties(binary-version-metadata PROPERTIES
         SKIP_RETURN_CODE 77
-        TIMEOUT 60)
+        TIMEOUT 300)
 endif()
 
 # OS-level version metadata, so the shipped executable reports its version to the

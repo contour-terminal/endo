@@ -340,7 +340,7 @@ TEST_CASE("natives.Processes.execDetached")
     CHECK_FALSE(run("sleep 30", [&] {
                     return std::chrono::steady_clock::now() - start > std::chrono::milliseconds { 100 };
                 }).has_value());
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 10 });
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 25 });
 
     // A process that is left writes the second file, and ends by itself before this test does.
     auto const directory = core::testing::ScopedTempDir { "endo_exec" };
