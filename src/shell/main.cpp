@@ -9,6 +9,7 @@
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 
+#include <array>
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
@@ -36,11 +37,9 @@
 #include "HelpPrinter.hpp"
 #include "ModuleFolders.hpp"
 #include "Shell.hpp"
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include "engine/EngineCommand.hpp"
     #include "interactive/InteractiveCommand.hpp"
     #include <format/StrictFormatter.hpp>
-#endif
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <agent/RunCommand.hpp>
     #include <agent/auth/LoginCommand.hpp>
@@ -48,7 +47,6 @@
     #include <agent/tracing/TraceReplay.hpp>
 #endif
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include <lsp/StrictLspServer.hpp>
 
     #include <filesystem>
@@ -63,7 +61,6 @@
         #include <fcntl.h>
         #include <io.h>
     #endif
-#endif
 
 using namespace std::string_view_literals;
 
@@ -154,7 +151,6 @@ bool isOptionOfShells(std::string_view arg, std::string_view last = "")
     return !letters.empty() && letters.find_first_not_of("il") == std::string_view::npos;
 }
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
 /// @param parsed The options.
 /// @return The folders where modules are looked for.
 std::vector<std::filesystem::path> moduleFoldersFor(ParsedArgs const& parsed)
@@ -196,7 +192,6 @@ int runOnIsoline(ParsedArgs const& parsed)
         return endo::engine::runInput(texts(parsed.scriptArgs), folders);
     return endo::interactive::runInteractive(options);
 }
-#endif
 
 ParsedArgs parseArguments(std::span<char const* const> args)
 {
@@ -274,7 +269,6 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         {
             result.wasmNoTailCall = true;
         }
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
         else if (arg == "--engine=isoline")
         {
             result.isIsoline = true;
@@ -288,7 +282,6 @@ ParsedArgs parseArguments(std::span<char const* const> args)
             // Nothing to do: endo has no files that only a login shell reads, and it knows by itself whether
             // a user types.
         }
-#endif
         else if ((arg == "-c" || (result.isIsoline && isOptionOfShells(arg, "c"))) && i + 1 < args.size())
         {
             result.command = args[++i];
@@ -396,11 +389,7 @@ int main(int argc, char const* argv[])
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
     {
         auto const& files = core::platform::NativeFileSystem::instance();
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
         return endo::format::runFormatCommand(args.subspan(2), files, endo::format::formatStrict);
-#else
-        return endo::format::runFormatCommand(args.subspan(2), files);
-#endif
     }
 
     // Handle `endo check <files>` before general argument parsing. The option --check is something else.
@@ -488,9 +477,7 @@ int main(int argc, char const* argv[])
     if (parsed.showVersion)
     {
         endo::printVersion();
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
         std::print("{}\n", endo::engine::describeEngine());
-#endif
         return EXIT_SUCCESS;
     }
 
@@ -500,10 +487,34 @@ int main(int argc, char const* argv[])
         return EXIT_SUCCESS;
     }
 
+    // Options that the new language does not have, or does not have yet.
+    struct GoneOption
+    {
+        bool isGiven;
+        std::string_view message;
+    };
+
+    auto const gone = std::to_array<GoneOption>({
+        { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
+          .message = "compiling to WebAssembly is gone for now, see "
+                     "https://github.com/contour-terminal/endo/issues/206" },
+        { .isGiven = parsed.launchDap,
+          .message =
+              "the debugger is gone for now, see https://github.com/contour-terminal/endo/issues/207" },
+        { .isGiven = parsed.checkOnly, .message = "--check is replaced by: endo check FILE" },
+        { .isGiven = parsed.unusedDetection,
+          .message = "--unused-detection is replaced by: endo check FILE" },
+    });
+    for (auto const& option: gone)
+        if (option.isGiven)
+        {
+            std::print(stderr, "endo: {}\n", option.message);
+            return EXIT_FAILURE;
+        }
+
     // Handle --lsp mode (launch LSP server over stdio)
     if (parsed.launchLsp)
     {
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #if defined(_WIN32)
         // The protocol counts bytes, and Windows writes each line feed as two of them otherwise.
         std::ignore = _setmode(_fileno(stdin), _O_BINARY);
@@ -514,9 +525,6 @@ int main(int argc, char const* argv[])
             std::cin, std::cout, files, moduleFoldersFor(parsed), endo::EndoVersionString
         }
             .run();
-#else
-        return endo::lsp::LspServer {}.run();
-#endif
     }
 
     // Handle --dap mode (launch DAP server over stdio)
@@ -528,10 +536,8 @@ int main(int argc, char const* argv[])
         return server.run();
     }
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     if (parsed.isIsoline)
         return runOnIsoline(parsed);
-#endif
 
     // Validate --check requires -c or script file
     if (parsed.checkOnly && parsed.command.empty() && parsed.scriptFile.empty())

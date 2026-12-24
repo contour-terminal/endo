@@ -7,8 +7,7 @@
 #include <vector>
 
 /// @file EngineCommand.hpp
-/// What the program endo does with the option --engine=isoline. It is there only if endo is built with
-/// ENDO_ISOLINE_SHELL.
+/// What the program endo does with the option --engine=isoline.
 
 namespace endo
 {

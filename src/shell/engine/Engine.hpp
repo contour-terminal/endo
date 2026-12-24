@@ -17,7 +17,7 @@
 
 /// @file Engine.hpp
 /// Runs the trees of a prompt on Isoline, in one session. The shell knows nothing of src/codegen and
-/// src/runtime but this; both are in endo only if it is built with ENDO_ISOLINE_SHELL.
+/// src/runtime but this.
 
 namespace endo::runtime
 {

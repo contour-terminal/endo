@@ -43,11 +43,9 @@ if(ENDO_TESTING)
         ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>"
     )
     add_dependencies(endo-test endo-test-printenv)
-    # For tests with `# needs-endo`: only an endo with its future runtime has `--engine=isoline`.
-    if(ENDO_ISOLINE_SHELL)
-        target_compile_definitions(endo-test PRIVATE ENDO_TEST_ENDO_PATH="$<TARGET_FILE:endo-bin>")
-        add_dependencies(endo-test endo-bin)
-    endif()
+    # For tests with `# needs-endo`.
+    target_compile_definitions(endo-test PRIVATE ENDO_TEST_ENDO_PATH="$<TARGET_FILE:endo-bin>")
+    add_dependencies(endo-test endo-bin)
     add_test(NAME endo-test COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests")
     add_test(NAME endo-examples COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/examples")
     # The programs in the strict language, on Isoline. Those that it cannot compile yet are skipped.

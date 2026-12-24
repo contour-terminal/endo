@@ -1,5 +1,4 @@
-# The engine of the prompt on Isoline, a library of its own so that its tests need neither today's shell nor CoreVM.
-# Only with ENDO_ISOLINE_SHELL.
+# The engine of the prompt on Isoline, a library of its own so that its tests do not need the shell.
 add_library(endo-engine STATIC
     ConfigTrust.cpp
     ConfigTrust.hpp

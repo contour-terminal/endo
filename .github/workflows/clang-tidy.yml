@@ -52,7 +52,6 @@ jobs:
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_BUILD_TYPE=RelWithDebInfo
-        -DENDO_ISOLINE_SHELL=ON
         -GNinja
         -S ${{ github.workspace }}
 

@@ -1,5 +1,4 @@
-# Runs strict source files: joins the front end, the code generator and the runtime on Isoline. endo itself
-# links it only with ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
+# Runs strict source files: joins the front end, the code generator and the runtime on Isoline. See ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 if(ENDO_USE_ISOLINE)
     # A library of its own, since the build tool below needs it to make a part of endo-program.
     add_library(endo-library-compiler STATIC Library.cpp Library.hpp)
