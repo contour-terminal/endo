@@ -50,6 +50,8 @@
 #include <utility>
 #include <vector>
 
+#include <verifier/SolverWorker.hpp>
+
 #if defined(_WIN32)
     #include <cstdio>
     #include <tuple>
@@ -337,6 +339,11 @@ int main(int argc, char const* argv[])
         if (auto const exitCode = endo::commands::runBuiltinProcess(args.subspan(1)))
             return *exitCode;
 
+    // Another endo that proves something has started this one to ask Z3.
+    if (!args.empty())
+        if (auto const exitCode = endo::verifier::runSolverWorker(args.subspan(1)))
+            return *exitCode;
+
     // Handle `endo format <files>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
     {
@@ -356,7 +363,7 @@ int main(int argc, char const* argv[])
             auto const count = std::filesystem::hard_link_count(file, unknown);
             return unknown ? std::uintmax_t { 1 } : count;
         };
-        settings.openSolver = endo::check::openSystemSolver;
+        settings.solvers = endo::check::systemSolvers();
         return endo::check::runCheckCommand(
             args.subspan(2), core::platform::NativeFileSystem::instance(), std::cout, std::cerr, settings);
     }

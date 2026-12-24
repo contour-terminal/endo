@@ -19,6 +19,7 @@ set(ENDO_NOTICES
     "yaml-cpp|https://github.com/jbeder/yaml-cpp|in endo, or beside it on Windows, but the .deb uses that of the system|yaml-cpp.txt"
     "CURL|https://curl.se|in the static endo for Linux, and beside endo on Windows, but others use that of the system|curl.txt"
     "mbedtls|https://github.com/Mbed-TLS/mbedtls|in the static endo for Linux|mbedtls.txt"
+    "z3|https://github.com/Z3Prover/z3|in the static endo for Linux, and beside every other endo|z3.txt"
     "llama_cpp|https://github.com/ggml-org/llama.cpp|only if endo was built with its agent, which no package is|llama-cpp.txt"
 )
 

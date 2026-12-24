@@ -91,4 +91,10 @@ WriteResult writeAll(core::platform::NativeHandle output,
     return WriteResult::Complete;
 }
 
+WriteResult writeAllUnsignalled(core::platform::NativeHandle output, std::string_view text)
+{
+    // There is no such signal.
+    return writeAll(output, text);
+}
+
 } // namespace endo::platform

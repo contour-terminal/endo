@@ -5,6 +5,7 @@
 
     #include <array>
     #include <chrono>
+    #include <csignal>
     #include <cstdlib>
     #include <string_view>
 
@@ -87,6 +88,21 @@ TEST_CASE("Streams.readAvailable.never_waits", "[platform]")
 
     (*pipe)->closeWriter();
     CHECK(endo::platform::readAvailable(input, bytes) == 0);
+}
+
+TEST_CASE("Streams.writeAllUnsignalled.survives_a_closed_pipe", "[platform]")
+{
+    // With the default action, the signal would end the process.
+    auto* const before = std::signal(SIGPIPE, SIG_DFL);
+    auto const pipe = endo::platform::createPipe();
+    REQUIRE(pipe.has_value());
+    CHECK(endo::platform::writeAllUnsignalled((*pipe)->writer(), "a")
+          == endo::platform::WriteResult::Complete);
+    (*pipe)->closeReader();
+    CHECK(endo::platform::writeAllUnsignalled((*pipe)->writer(), "b") == endo::platform::WriteResult::Closed);
+    // Nor does it come later.
+    CHECK(endo::platform::writeAllUnsignalled((*pipe)->writer(), "c") == endo::platform::WriteResult::Closed);
+    std::signal(SIGPIPE, before);
 }
 
 #endif

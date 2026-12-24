@@ -28,6 +28,7 @@ file imports are checked too.
 | `--fix` | writes what corrects a missing or wrong `uses` into the files, see [below](#correcting-files) |
 | `--signatures` | writes for each module `Tools.endo` a file `Tools.endoi` with what it offers, see [below](#signatures) |
 | `--prove` | proves that no check can fail while the files run, see [below](#proving) |
+| `--solver NAME` | with `--prove`: asks this solver, see [below](#proving) |
 | `--json` | prints one JSON object with all results instead of text |
 | `--tree` | prints the typed tree of one file, see [below](#the-typed-tree) |
 | `-h`, `--help` | prints a short help |
@@ -103,8 +104,10 @@ not verified: 2 places still need a proof
 What the function needs is a [contract](contracts.md): with `requires people > 0`, the function is proven, and each call
 has to show that it gives a positive number.
 
-- It needs the solver [Z3](https://github.com/Z3Prover/z3), found as `z3` in the `PATH` or named in the variable
-  `ENDO_Z3`. Without it, the command ends with status 2.
+- Behind it is the solver [Z3](https://github.com/Z3Prover/z3), which comes with endo; there is nothing to install. A
+  question that takes it too long or too much memory counts as not proven.
+- `--solver z3` runs it in another process of endo, and is what happens without the option: if Z3 crashes, only one proof
+  is missing. `--solver z3-direct` runs it in the same process, for a system that allows no other one, or to debug it.
 - An `assume` is not proven. The running program checks it, and what follows from it counts as proven.
 - Of a function that is called, only its contract is known, not its body. Of a loop, only its `invariant` is known.
 - If the `requires` of a function contradict each other, nobody can call it, and that is an error.

@@ -106,6 +106,7 @@ namespace
         Fix fix {};                                     ///< Whether to correct the files.
         Signatures signatures {};                       ///< Whether to write signatures.
         Prove prove {};                                 ///< Whether to prove that nothing can fail.
+        std::string solver;                             ///< The name of the solver; empty for the first one.
         Help help {};                                   ///< Whether the help was asked for.
 
         /// @return What to print.
@@ -145,6 +146,11 @@ namespace
           .value = {},
           .help = "Prove that no check can fail while the files run; what is not proven is an error",
           .apply = [](CheckOptions& options, std::string_view) { options.prove = Prove::Yes; } },
+        { .name = "--solver",
+          .shortName = {},
+          .value = "NAME",
+          .help = "Ask this solver for the proofs, see below",
+          .apply = [](CheckOptions& options, std::string_view value) { options.solver = value; } },
         { .name = "--json",
           .shortName = {},
           .value = {},
@@ -229,9 +235,19 @@ namespace
             "'{}' is a {}, and has no signatures", frontend::pathForMessage(name), other->name);
     }
 
+    /// @return The solver that the options name, or null if there is none of that name.
+    [[nodiscard]] SolverChoice const* chosenSolver(CheckOptions const& options,
+                                                   std::span<SolverChoice const> solvers)
+    {
+        auto const chosen = options.solver.empty()
+                                ? solvers.begin()
+                                : std::ranges::find(solvers, options.solver, &SolverChoice::name);
+        return chosen == solvers.end() ? nullptr : &*chosen;
+    }
+
     /// @return The options, or what is wrong with them together.
-    [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(CheckOptions options,
-                                                                           FileSystem const& fs)
+    [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(
+        CheckOptions options, FileSystem const& fs, std::span<SolverChoice const> solvers)
     {
         if (options.help == Help::Yes)
             return options;
@@ -242,6 +258,15 @@ namespace
             return std::unexpected(std::format("'{}' and '{}' exclude each other",
                                                options.fix == Fix::Yes ? "--fix" : "--signatures",
                                                options.output() == Output::Json ? "--json" : "--tree"));
+        if (!options.solver.empty() && options.prove == Prove::No)
+            return std::unexpected("'--solver' needs '--prove'");
+        if (!options.solver.empty() && chosenSolver(options, solvers) == nullptr)
+        {
+            auto names = std::string {};
+            for (auto const& each: solvers)
+                names += std::format("{}'{}'", names.empty() ? "" : ", ", each.name);
+            return std::unexpected(std::format("there is no solver '{}', only {}", options.solver, names));
+        }
         if (options.paths.empty())
             return std::unexpected("no file or folder is given");
         if (options.output() == Output::Tree
@@ -255,7 +280,7 @@ namespace
     }
 
     /// @return The text for `--help`.
-    [[nodiscard]] std::string helpText()
+    [[nodiscard]] std::string helpText(std::span<SolverChoice const> solvers)
     {
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
@@ -277,6 +302,10 @@ namespace
                                            def.value);
             text += std::format("  {:<18} {}\n", names, def.help);
         }
+        if (!solvers.empty())
+            text += "\nSolvers, of which the first one is asked without --solver:\n";
+        for (auto const& each: solvers)
+            text += std::format("  {:<18} {}\n", each.name, each.help);
         text += "\n"
                 "Modules are looked for next to the file that imports them, then in the folders of\n"
                 "--module-path, then in ~/.config/endo/modules, then among those that come with Endo.\n"
@@ -1272,14 +1301,14 @@ namespace
     }
 
     /// Adds an error for each place of the files that is not proven.
+    /// @param choice The solver to ask, or null if there is none.
     /// @return Why nothing could be proven; nothing if the solver was asked.
-    [[nodiscard]] std::optional<std::string> proveAll(std::span<Report> reports,
-                                                      CheckSettings const& settings)
+    [[nodiscard]] std::optional<std::string> proveAll(std::span<Report> reports, SolverChoice const* choice)
     {
-        auto solver =
-            settings.openSolver ? settings.openSolver() : std::unexpected(verifier::SolverError::NotFound);
+        auto solver = choice != nullptr ? choice->open() : std::unexpected(verifier::SolverError::NotFound);
         if (!solver)
-            return "'--prove' needs the solver Z3, which was not found; install it, or name it in ENDO_Z3";
+            return "'--prove' needs the solver Z3, which comes with endo but is missing or does not start; "
+                   "install endo again";
         auto modules = verifier::Modules {};
         for (auto const& report: reports)
             for (auto const& name: report.modules)
@@ -1636,7 +1665,7 @@ namespace
                                  CheckSettings const& settings)
     {
         auto const options = parseOptions(args).and_then(
-            [&](CheckOptions parsed) { return validateOptions(std::move(parsed), fs); });
+            [&](CheckOptions parsed) { return validateOptions(std::move(parsed), fs, settings.solvers); });
         if (!options)
         {
             err << std::format("endo check: {}\nTry 'endo check --help' for more information.\n",
@@ -1645,7 +1674,7 @@ namespace
         }
         if (options->help == Help::Yes)
         {
-            out << helpText();
+            out << helpText(settings.solvers);
             return EXIT_SUCCESS;
         }
 
@@ -1690,7 +1719,7 @@ namespace
         warnOfOldSignatures(fs, checker, *inputs, reports);
 
         if (options->prove == Prove::Yes)
-            if (auto const reason = proveAll(reports, settings))
+            if (auto const reason = proveAll(reports, chosenSolver(*options, settings.solvers)))
             {
                 err << std::format("endo check: {}\n", *reason);
                 return ExitUsage;

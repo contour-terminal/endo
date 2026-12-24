@@ -72,4 +72,11 @@ enum class WriteResult : std::uint8_t
                                    std::string_view text,
                                    std::function<bool()> const& stop = {});
 
+/// The same without the signal: a pipe that nobody reads any more gives @ref WriteResult::Closed, whatever
+/// the process does with `SIGPIPE`.
+/// @param output The handle to write to.
+/// @param text The bytes to write.
+/// @return Whether they were written.
+[[nodiscard]] WriteResult writeAllUnsignalled(core::platform::NativeHandle output, std::string_view text);
+
 } // namespace endo::platform

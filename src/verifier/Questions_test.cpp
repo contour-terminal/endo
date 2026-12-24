@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the verifier says about whole programs. Each program that is right stands beside one that is wrong in
 // the same way: a proof for the second one would be the worst mistake of all.
-#include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
-#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -16,38 +14,19 @@
 #include <string_view>
 
 #include <frontend/check/TestLowering.hpp>
-#include <platform/CaptureOutput.hpp>
 #include <verifier/Proofs.hpp>
 #include <verifier/Questions.hpp>
-#include <verifier/Z3Solver.hpp>
+#include <verifier/TestSolver.hpp>
 
 using namespace endo::verifier;
 
 namespace
 {
 
-std::optional<std::string> runProgram(std::string const& program, std::span<std::string const> arguments)
-{
-    auto output = endo::platform::captureOutput(program, arguments, core::LiveEnvironment {});
-    return output ? std::optional { std::move(output->standardOutput) } : std::nullopt;
-}
-
-/// @return The solver; the test is skipped if there is none. Its folder goes away with it, so there is one
-/// for all.
-[[nodiscard]] Z3Solver& theSolver()
-{
-    static auto const folder = core::testing::ScopedTempDir { "endo_verifier" };
-    static auto const solver =
-        Z3Solver::open(ENDO_TEST_Z3, runProgram, core::platform::NativeFileSystem::instance(), folder.path());
-    if (!solver)
-        SKIP("ENDO_TEST_Z3 names no Z3");
-    return **solver;
-}
-
 /// @return For each mark of a program its kind, and `!` for one that is not proven.
 [[nodiscard]] std::string verdictsOn(std::string_view source)
 {
-    auto& solver = theSolver();
+    auto& solver = testing::theSolver();
     auto const lowered = endo::frontend::testing::lowered(source);
     INFO(endo::frontend::testing::textOf(lowered));
     REQUIRE(lowered.tree.has_value());
@@ -508,7 +487,7 @@ TEST_CASE("verifier.endings")
 
 TEST_CASE("verifier.whole_programs")
 {
-    auto& solver = theSolver();
+    auto& solver = testing::theSolver();
     // These have to stay proven, whatever changes in the questions.
     auto const* const name = GENERATE("docs/contracts.endo",
                                       "docs/verified_search.endo",

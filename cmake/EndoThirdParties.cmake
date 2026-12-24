@@ -43,6 +43,7 @@ macro(EndoThirdPartiesSummary2)
     if(NOT EMSCRIPTEN)
         message(STATUS "nlohmann_json       ${THIRDPARTY_BUILTIN_nlohmann_json}")
         message(STATUS "CURL                ${THIRDPARTY_BUILTIN_CURL}")
+        message(STATUS "Z3                  ${THIRDPARTY_BUILTIN_z3}")
         if(ENABLE_STATIC_LINKING)
             message(STATUS "mbedTLS             ${THIRDPARTY_BUILTIN_mbedtls}")
         endif()
@@ -278,6 +279,82 @@ if(NOT EMSCRIPTEN)
             )
             set(THIRDPARTY_BUILTIN_CURL "CPM (v8.9.1)")
         endif()
+    endif()
+endif()
+
+# ==============================================================================
+# Z3 - the solver behind `endo check --prove`
+# ==============================================================================
+# Its own builds, since compiling it takes longer than all of endo. They are libraries that endo loads from
+# <prefix>/lib/endo, see src/verifier/Z3Library.cpp. The digests are those of Z3's release page. For Linux, the
+# plain archives need a newer glibc than our packages do; those for Python have the same library for older ones.
+#
+# A static endo cannot load a library, and for some systems there is no build. There, Z3 is compiled and linked in.
+if(NOT EMSCRIPTEN)
+    set(_endo_z3_version "5.5.0")
+    # One row for each system: name and processor | file | its SHA-256 | library | headers
+    set(_endo_z3_builds
+        "Linux-x86_64|z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl|fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060|z3/lib/libz3.so.5.5|z3/include"
+        "Linux-aarch64|z3_solver-5.5.0.0-py3-none-manylinux_2_38_aarch64.whl|c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4|z3/lib/libz3.so.5.5|z3/include"
+        "Darwin-arm64|z3-5.5.0-arm64-osx-13.3.zip|ee0afc8a316653cf3b81a6aeb715d69fe910b761465d2e9f0d8d42de2e6bc44b|bin/libz3.dylib|include"
+        "Darwin-x86_64|z3-5.5.0-x64-osx-13.3.zip|20039fc7c6d9298da5deca1bee8d2f38a5ab820080fbaa9b3df02875f2c286f1|bin/libz3.dylib|include"
+        "Windows-AMD64|z3-5.5.0-x64-win.zip|973a2821a7df4e4f2df78ca689f8380cad98a7a119f4449f80aa141d6001ee5a|bin/libz3.dll|include"
+    )
+    set(_endo_z3_build "")
+    if(NOT ENABLE_STATIC_LINKING)
+        foreach(_row IN LISTS _endo_z3_builds)
+            if(_row MATCHES "^${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}\\|")
+                string(REPLACE "|" ";" _endo_z3_build "${_row}")
+            endif()
+        endforeach()
+    endif()
+    add_library(endo-z3 INTERFACE)
+    if(_endo_z3_build)
+        list(GET _endo_z3_build 1 _endo_z3_file)
+        list(GET _endo_z3_build 2 _endo_z3_digest)
+        list(GET _endo_z3_build 3 _endo_z3_library)
+        list(GET _endo_z3_build 4 _endo_z3_headers)
+        CPMAddPackage(
+            NAME z3
+            VERSION ${_endo_z3_version}
+            URL https://github.com/Z3Prover/z3/releases/download/z3-${_endo_z3_version}/${_endo_z3_file}
+            URL_HASH SHA256=${_endo_z3_digest}
+            DOWNLOAD_ONLY YES
+        )
+        # Where endo and its tests look for it, <build>/src/lib/endo beside <build>/src/shell.
+        get_filename_component(_endo_z3_name "${_endo_z3_library}" NAME)
+        set(ENDO_Z3_FILE "${CMAKE_BINARY_DIR}/src/lib/endo/${_endo_z3_name}")
+        if(NOT EXISTS "${ENDO_Z3_FILE}" OR "${z3_SOURCE_DIR}/${_endo_z3_library}" IS_NEWER_THAN "${ENDO_Z3_FILE}")
+            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/endo")
+            file(COPY_FILE "${z3_SOURCE_DIR}/${_endo_z3_library}" "${ENDO_Z3_FILE}")
+            # Its symbols are of no use without its sources, and would have to go into the package with ours.
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_STRIP)
+                execute_process(COMMAND "${CMAKE_STRIP}" --strip-unneeded "${ENDO_Z3_FILE}" COMMAND_ERROR_IS_FATAL ANY)
+            endif()
+        endif()
+        target_include_directories(endo-z3 SYSTEM INTERFACE "${z3_SOURCE_DIR}/${_endo_z3_headers}")
+        target_compile_definitions(endo-z3 INTERFACE ENDO_Z3_LIBRARY="${_endo_z3_name}")
+        target_link_libraries(endo-z3 INTERFACE ${CMAKE_DL_LIBS})
+        set(THIRDPARTY_BUILTIN_z3 "CPM (v${_endo_z3_version}, its own build)")
+    else()
+        CPMAddPackage(
+            NAME z3
+            VERSION ${_endo_z3_version}
+            URL https://github.com/Z3Prover/z3/archive/refs/tags/z3-${_endo_z3_version}.tar.gz
+            URL_HASH SHA256=9de78863789c12a2ff50e6498634aee51590b022593cddbf03c5b645c53c9ff2
+            EXCLUDE_FROM_ALL YES
+            SYSTEM YES
+            OPTIONS
+                "BUILD_SHARED_LIBS OFF"
+                "Z3_INCLUDE_GIT_HASH OFF"
+                "Z3_INCLUDE_GIT_DESCRIBE OFF"
+                "Z3_BUILD_EXECUTABLE OFF"
+                "Z3_BUILD_TEST_EXECUTABLES OFF"
+                "Z3_ENABLE_EXAMPLE_TARGETS OFF"
+        )
+        target_include_directories(endo-z3 SYSTEM INTERFACE "${z3_SOURCE_DIR}/src/api")
+        target_link_libraries(endo-z3 INTERFACE libz3)
+        set(THIRDPARTY_BUILTIN_z3 "CPM (v${_endo_z3_version}, static)")
     endif()
 endif()
 

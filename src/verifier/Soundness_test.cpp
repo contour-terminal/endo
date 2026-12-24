@@ -5,7 +5,6 @@
 #include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/testing/InMemoryFileSystem.hpp>
-#include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -28,13 +27,12 @@
 
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/TestLowering.hpp>
-#include <platform/CaptureOutput.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
 #include <verifier/Proofs.hpp>
-#include <verifier/Z3Solver.hpp>
+#include <verifier/TestSolver.hpp>
 
 using namespace endo;
 
@@ -282,12 +280,6 @@ class SilentHost final: public runtime::Host
     return *std::move(ending);
 }
 
-std::optional<std::string> runProgram(std::string const& program, std::span<std::string const> arguments)
-{
-    auto output = platform::captureOutput(program, arguments, core::LiveEnvironment {});
-    return output ? std::optional { std::move(output->standardOutput) } : std::nullopt;
-}
-
 /// @return A number from the environment, so that somebody can try other programs, and more of them.
 [[nodiscard]] std::uint32_t numberFrom(std::string_view variable, std::uint32_t otherwise)
 {
@@ -303,11 +295,7 @@ using Place = std::pair<typedtree::MarkKind, typedtree::SourceRange>;
 
 TEST_CASE("verifier.what_is_proven_does_not_fail")
 {
-    auto const folder = core::testing::ScopedTempDir { "endo_soundness" };
-    auto const solver = verifier::Z3Solver::open(
-        ENDO_TEST_Z3, runProgram, core::platform::NativeFileSystem::instance(), folder.path());
-    if (!solver)
-        SKIP("ENDO_TEST_Z3 names no Z3");
+    auto& solver = verifier::testing::theSolver();
 
     constexpr auto CallsEach = 4;
     auto programs = 0;
@@ -322,7 +310,7 @@ TEST_CASE("verifier.what_is_proven_does_not_fail")
         auto const lowered = frontend::testing::lowered(function);
         INFO(frontend::testing::textOf(lowered));
         REQUIRE(lowered.tree.has_value());
-        auto const proofs = verifier::prove(*lowered.tree, {}, **solver);
+        auto const proofs = verifier::prove(*lowered.tree, {}, solver);
         REQUIRE(proofs.has_value());
 
         // A place can have several marks of a kind, as both loops have that share a line.

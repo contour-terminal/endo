@@ -24,8 +24,8 @@ The language since version 0.3.0. Design:
 - [x] Every recursion and loop ends, or says `uses diverge`
 - [~] Contracts: `requires`, `ensures`, `invariant`, `assert`, `assume` and `where` are checked when a program runs. Missing:
   a `where` in the type of an element, value parameters, lemmas
-- [~] Verification: `endo check --prove` proves with Z3 that no check fails and that what repeats ends. Missing: Z3 in
-  the packages, runs that leave out what is proven, conditions that contradict each other
+- [~] Verification: `endo check --prove` proves with Z3 that no check fails and that what repeats ends. Missing:
+  runs that leave out what is proven, conditions that contradict each other
 - [x] Running programs in it, on Isoline. The files `skipped.txt` in `tests/` name the tests that cannot run yet
 - [x] Prompt, and `endo format`
 - [x] Language server: all that the one before 0.3.0 had, and references and rename in several files; see
