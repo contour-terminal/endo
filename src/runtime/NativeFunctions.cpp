@@ -26,8 +26,8 @@
 #include <commands/Pipeline.hpp>
 #include <commands/SystemText.hpp>
 #include <runtime/NativeFunctions.hpp>
+#include <runtime/PureFunctions.hpp>
 #include <runtime/Values.hpp>
-#include <runtime/natives/Json.hpp>
 #include <runtime/natives/Library.hpp>
 #include <runtime/natives/SystemText.hpp>
 #include <runtime/natives/Text.hpp>
@@ -220,7 +220,7 @@ namespace
         }
         else if constexpr (Crossing<T>::Way == Passing::Direct)
         {
-            results[0] = Crossing<T>::direct(value);
+            results[0] = direct(value);
         }
         else
         {
@@ -323,9 +323,10 @@ namespace
     api::FuncType hostType()
     {
         using Written = Crossing<ResultOf<Result>>;
-        auto type = api::FuncType { .params = { Crossing<Stored<Arguments>>::Type... }, .results = {} };
+        auto type =
+            api::FuncType { .params = { typeOf(Crossing<Stored<Arguments>>::Kind)... }, .results = {} };
         if constexpr (Written::Way == Passing::Direct)
-            type.results.push_back(Written::Type);
+            type.results.push_back(typeOf(Written::Kind));
         else if constexpr (Written::Way == Passing::Object)
             type.results.push_back(AnyArray);
         return type;
@@ -394,14 +395,6 @@ namespace
     using std::string;
     using std::vector;
 
-    /// The result, or out of memory if there is none because it would be too long.
-    string orOutOfMemory(optional<string> text)
-    {
-        if (!text)
-            throw std::bad_alloc {};
-        return *std::move(text);
-    }
-
     int64_t httpServe(Call& call, int64_t port, FunctionValue<string(string)> handler)
     {
         if (port < 1 || !std::in_range<uint16_t>(port))
@@ -430,7 +423,7 @@ namespace
 template <typename Result, typename... Arguments>
 struct Crossing<FunctionValue<Result(Arguments...)>>
 {
-    static constexpr auto Type = AnyStruct;
+    static constexpr auto Kind = Carrier::Object;
 
     static std::string name()
     {
@@ -447,79 +440,17 @@ struct Crossing<FunctionValue<Result(Arguments...)>>
 
 std::vector<NativeFunction> pureFunctions()
 {
-    using namespace natives;
-    // In the order of the catalogue.
-    return {
-        native("trim", trim),
-        native("toLower", toLower),
-        native("toUpper", toUpper),
-        native("contains", contains),
-        native("startsWith", startsWith),
-        native("endsWith", endsWith),
-        native(
-            "replace", +[](Text part, Text by, Text text) { return orOutOfMemory(replace(part, by, text)); }),
-        native("split", split),
-        native("lines", lines),
-        native(
-            "join", +[](Text separator, Texts texts) { return orOutOfMemory(join(separator, texts)); }),
-        native(
-            "repeat", +[](int64_t count, Text text) { return orOutOfMemory(repeat(count, text)); }),
-        native("bytes", bytes),
-        native("codepoints", codepoints),
-        native("graphemes", graphemes),
-        native("grapheme_length", graphemeLength),
-        native("parseI64", parseI64),
-        native("parseF64", parseF64),
-        native("formatNumber", formatNumber),
-        native("formatDateTime", formatDateTime),
-        native(
-            "formatMode", +[](FileMode mode) { return formatMode(mode.bits); }),
-        native(
-            "formatTimeSpan", +[](TimeSpan time) { return formatTimeSpan(time.milliseconds); }),
-        native(
-            "markdown", +[](Text text) { return Markdown { string { text } }; }),
-        native(
-            "Markdown.toHtml", +[](Markdown const& text) { return markdownToHtml(text.content); }),
-        native(
-            "Markdown.toText", +[](Markdown const& text) { return markdownToText(text.content); }),
-        native("Json.query", jsonQuery),
-        native("charRange", charRange),
-        native(
-            "isReadable", +[](FileMode mode) { return isReadable(mode.bits); }),
-        native(
-            "isWritable", +[](FileMode mode) { return isWritable(mode.bits); }),
-        native(
-            "isExecutable", +[](FileMode mode) { return isExecutable(mode.bits); }),
-        native("DateTime.fromEpoch", dateTimeFromEpoch),
-        keeping(native(
-            "Completion.register",
-            +[](Call& call,
-                Text command,
-                FunctionValue<vector<Completion>(vector<string>, string)> function) {
-                call.keepCompleter(string { command }, function.value);
-            })),
-        native(
-            "Completion.entry",
-            +[](Text text) {
-                return Completion { .text = string { text }, .description = {}, .detail = {} };
-            }),
-        native(
-            "Completion.described",
-            +[](Text text, Text description) {
-                return Completion { .text = string { text },
-                                    .description = string { description },
-                                    .detail = {} };
-            }),
-        native(
-            "Completion.detailed",
-            +[](Text text, Text description, Text detail) {
-                return Completion { .text = string { text },
-                                    .description = string { description },
-                                    .detail = string { detail } };
-            }),
-        native(
-            "Completion.text", +[](Completion const& completion) { return completion.text; }),
-    };
+    auto functions = std::vector<NativeFunction> {};
+    forEachPureFunction(
+        [&](std::string_view name, auto function) { functions.push_back(native(name, function)); });
+    functions.push_back(keeping(native(
+        "Completion.register",
+        +[](Call& call,
+            Text command,
+            FunctionValue<vector<natives::Completion>(vector<string>, string)> function) {
+            call.keepCompleter(string { command }, function.value);
+        })));
+    return functions;
 }
 
 std::vector<NativeFunction> systemFunctions()

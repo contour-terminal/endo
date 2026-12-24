@@ -82,6 +82,10 @@ if(ENDO_USE_ISOLINE AND NOT CMAKE_CROSSCOMPILING)
             add_test(NAME endo-assemble-wat-${name}-fails COMMAND ${command})
             set_tests_properties(endo-assemble-wat-${name}-fails PROPERTIES WILL_FAIL ON)
         endforeach()
+        # The page of the playground loads such a file.
+        add_test(NAME endo-assemble-wat-writes-wasm
+            COMMAND endo-assemble-wat "${CMAKE_SOURCE_DIR}/src/playground/values.wat"
+                "${CMAKE_CURRENT_BINARY_DIR}/values.wasm")
     endif()
 endif()
 
@@ -90,6 +94,7 @@ endif()
 add_library(endo-runtime-module STATIC
     Bigint.cpp
     Bigint.hpp
+    RuntimeModule.cpp
     RuntimeModule.hpp
     ValueDisplay.hpp
 )
@@ -98,6 +103,28 @@ target_link_libraries(endo-runtime-module PUBLIC core::platform)
 endo_embed_wat(endo-runtime-module module/runtime.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
+
+# The built-in functions that only compute, and what their values are for a program. Knows nothing of Isoline either.
+add_library(endo-natives STATIC
+    Descriptions.cpp
+    Descriptions.hpp
+    FloatText.cpp
+    FloatText.hpp
+    PureFunctions.hpp
+    natives/Calendar.cpp
+    natives/Calendar.hpp
+    natives/Json.cpp
+    natives/Json.hpp
+    natives/Markdown.cpp
+    natives/Markdown.hpp
+    natives/Records.hpp
+    natives/Text.cpp
+    natives/Text.hpp
+)
+target_link_libraries(endo-natives PUBLIC endo-runtime-module
+    PRIVATE nlohmann_json::nlohmann_json unicode::unicode)
+enable_sanitizers(endo-natives)
+enable_clang_tidy(endo-natives)
 
 if(ENDO_USE_ISOLINE)
     add_library(endo-runtime STATIC
@@ -132,8 +159,6 @@ if(ENDO_USE_ISOLINE)
         SharedRuntime.hpp
         Values.cpp
         Values.hpp
-        natives/Calendar.cpp
-        natives/Calendar.hpp
         natives/Clock.cpp
         natives/Clock.hpp
         natives/Environment.cpp
@@ -142,23 +167,16 @@ if(ENDO_USE_ISOLINE)
         natives/Fetch.hpp
         natives/Files.cpp
         natives/Files.hpp
-        natives/Json.cpp
-        natives/Json.hpp
         natives/Library.cpp
         natives/Library.hpp
-        natives/Markdown.cpp
-        natives/Markdown.hpp
         natives/Paths.cpp
         natives/Paths.hpp
         natives/Processes.cpp
         natives/Processes.hpp
-        natives/Records.hpp
         natives/RequestServer.cpp
         natives/RequestServer.hpp
         natives/System.hpp
         natives/SystemText.hpp
-        natives/Text.cpp
-        natives/Text.hpp
     )
     if(WIN32)
         target_sources(endo-runtime PRIVATE natives/windows/System.cpp)
@@ -166,7 +184,7 @@ if(ENDO_USE_ISOLINE)
         target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
     endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-runtime-module endo-commands endo-http endo-platform endo-typedtree isoline::core
+    target_link_libraries(endo-runtime PUBLIC endo-natives endo-commands endo-http endo-platform endo-typedtree isoline::core
         PRIVATE core::net nlohmann_json::nlohmann_json unicode::unicode)
     if(CMAKE_CROSSCOMPILING)
         # endo-precompile compiles only for the machine it runs on, so there is no code. These lines are written
