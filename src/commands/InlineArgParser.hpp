@@ -96,10 +96,18 @@ struct ParsedInlineArgs
 /// @return Whether it has at least one letter after a single dash.
 [[nodiscard]] bool isShortOptions(CommandWord const& argument) noexcept;
 
+/// @brief Finds a word from a value that the program of the system would not take for the text that it is.
+/// @param command The command; its `systemProgram` must be set.
+/// @param words Its arguments, without its name.
+/// @return The first such word, or null if the program can get all of them as they are.
+[[nodiscard]] CommandWord const* findWordNotPassedOn(CommandDescription const& command,
+                                                     std::span<CommandWord const> words);
+
 /// @brief Tells whether the program of the system is to run instead of a command, if there is one.
 /// @param command The command.
 /// @param words Its arguments, without its name.
-/// @return Whether it can take over and the command does not know all of the words.
+/// @return Whether it can take over and the command does not know all of the written words. Words from values
+/// do not decide that, since to the command they are never options.
 [[nodiscard]] bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord const> words);
 
 /// @brief What a command says about a word that it does not know, if a program of the system has its name.

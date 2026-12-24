@@ -76,9 +76,23 @@ struct SystemProgram
         Known, ///< It can still refuse it, and says why.
     };
 
+    /// What the program makes of a word that is no option by its `-`.
+    enum class PlainWords : std::uint8_t
+    {
+        Operands,
+        Options, ///< As `aux` is for `ps`.
+    };
+
     Operands operands = Operands::Anywhere;
     ShortHelp shortHelp = ShortHelp::Known;
     ValueInWord valueInWord = ValueInWord::Unknown;
+
+    // A program of the system takes each word for what it reads as. So it is not given a word from a value
+    // that it would read as anything but a text, which is what these say.
+
+    std::string_view dataBeginnings = "-"; ///< It reads a word that begins with one of these as an option.
+    std::string_view dataSigns = {};       ///< It reads a word that is one of these as a part of its syntax.
+    PlainWords plainWords = PlainWords::Operands;
 
     /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
     /// come without the name. Null for all others.

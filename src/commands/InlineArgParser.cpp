@@ -226,7 +226,10 @@ namespace
 std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
                                                 std::span<CommandWord const> words)
 {
-    auto const& [operands, shortHelp, valueInWord, refuses] = command.systemProgram.value();
+    auto const& program = command.systemProgram.value();
+    auto const operands = program.operands;
+    auto const shortHelp = program.shortHelp;
+    auto const valueInWord = program.valueInWord;
     while (!words.empty())
     {
         auto const& word = takeNext(words);
@@ -304,17 +307,39 @@ bool isShortOptions(CommandWord const& argument) noexcept
     return argument.isOption() && argument.text[1] != '-';
 }
 
+namespace
+{
+    /// Whether @p program would read @p word, which comes from a value, as anything but a text.
+    bool isReadAsSyntax(SystemProgram const& program, CommandWord const& word)
+    {
+        if (word.origin != WordOrigin::Data || word.text.empty())
+            return false;
+        return program.plainWords == SystemProgram::PlainWords::Options
+               || program.dataBeginnings.contains(word.text.front())
+               || (word.text.size() == 1 && program.dataSigns.contains(word.text.front()));
+    }
+} // namespace
+
+CommandWord const* findWordNotPassedOn(CommandDescription const& command, std::span<CommandWord const> words)
+{
+    auto const& program = command.systemProgram.value();
+    auto const word =
+        std::ranges::find_if(words, [&](CommandWord const& each) { return isReadAsSyntax(program, each); });
+    return word != words.end() ? &*word : nullptr;
+}
+
 bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord const> words)
 {
     if (!command.systemProgram)
         return false;
-    // The program of the system takes a word for what it looks like, so it gets no value that could be taken
-    // for an option or for another part of its syntax. The command then says itself what it does not know.
-    if (std::ranges::any_of(words, &CommandWord::readsLikeSyntax))
-        return false;
+    // Such a word is no option to the command, so it asks about its words with a plain one in its place.
+    auto asked = std::vector<CommandWord> { words.begin(), words.end() };
+    for (auto& word: asked)
+        if (isReadAsSyntax(*command.systemProgram, word))
+            word.text = "x";
     if (command.systemProgram->refuses != nullptr)
-        return command.systemProgram->refuses(words);
-    return findUnknownWord(command, words).has_value();
+        return command.systemProgram->refuses(asked);
+    return findUnknownWord(command, asked).has_value();
 }
 
 std::string unknownWordMessage(std::string_view command, std::string_view word)

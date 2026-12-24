@@ -152,14 +152,46 @@ TEST_CASE("data words: cd takes `-` for a directory", "[commands]")
     CHECK(services.environment.get("PWD").value_or("").ends_with("-"));
 }
 
-TEST_CASE("data words: no program of the system takes over if one could be taken for an option", "[commands]")
+TEST_CASE("data words: what a program of the system would read as syntax is not passed to it", "[commands]")
 {
-    for (auto const& [name, option]: { std::pair { "grep", "-P" }, std::pair { "find", "-exec" } })
+    struct Row
     {
-        CAPTURE(name);
-        auto const& command = *findCommand(name);
-        CHECK(wantsSystemProgram(command, std::vector { written(option), data("x") }));
-        CHECK_FALSE(wantsSystemProgram(command, std::vector { written(option), data("-r") }));
-        CHECK_FALSE(wantsSystemProgram(command, std::vector { written(option), data("!") }));
+        std::string_view command;
+        std::string_view option; ///< A written word that hands the command over to the system.
+        std::string_view value;  ///< A word from a value, behind it.
+        bool isRefused = false;
+    };
+
+    for (auto const& [command, option, value, isRefused]: {
+             Row { .command = "grep", .option = "-P", .value = "-r", .isRefused = true },
+             Row { .command = "grep", .option = "-P", .value = "-", .isRefused = true },
+             // Also behind an option that takes a value: the options of the program are not known.
+             Row { .command = "grep", .option = "-Pm", .value = "-1", .isRefused = true },
+             Row { .command = "grep", .option = "-P", .value = "a+" },
+             Row { .command = "grep", .option = "-P", .value = "+1" },
+             Row { .command = "grep", .option = "-P", .value = "!" },
+             Row { .command = "head", .option = "-q", .value = "+3", .isRefused = true },
+             Row { .command = "tail", .option = "-q", .value = "+3", .isRefused = true },
+             Row { .command = "sort", .option = "-g", .value = "+1", .isRefused = true },
+             Row { .command = "sort", .option = "-g", .value = "a+" },
+             Row { .command = "find", .option = "-exec", .value = "!", .isRefused = true },
+             Row { .command = "find", .option = "-exec", .value = "(", .isRefused = true },
+             Row { .command = "find", .option = "-exec", .value = ")", .isRefused = true },
+             Row { .command = "find", .option = "-exec", .value = ",", .isRefused = true },
+             Row { .command = "find", .option = "-exec", .value = "a!" },
+             Row { .command = "ps", .option = "-f", .value = "aux", .isRefused = true },
+         })
+    {
+        CAPTURE(command, option, value);
+        auto const& row = *findCommand(command);
+        auto const words = std::vector { written(option), data(value) };
+        CHECK(wantsSystemProgram(row, words));
+        CHECK((findWordNotPassedOn(row, words) != nullptr) == isRefused);
+        // The same text as a written word is for the program to judge.
+        CHECK(findWordNotPassedOn(row, std::vector { written(option), written(value) }) == nullptr);
     }
+    // A word from a value does not hand a command over by looking like an option of it.
+    CHECK_FALSE(wantsSystemProgram(*findCommand("grep"), std::vector { data("-P"), written("file") }));
+    CHECK_FALSE(wantsSystemProgram(*findCommand("find"), std::vector { written("."), data("-delete") }));
+    CHECK_FALSE(wantsSystemProgram(*findCommand("ls"), std::vector { data("-l") }));
 }
