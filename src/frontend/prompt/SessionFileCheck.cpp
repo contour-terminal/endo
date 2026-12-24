@@ -203,6 +203,22 @@ namespace
         std::string_view _session;
     };
 
+    /// Parses a file.
+    /// @return Its statements. Left out is what the parser only adds to tell that the statement in front of
+    /// it
+    ///         has a mistake: it stands where the next statement starts, and defines nothing.
+    [[nodiscard]] syntax::File parseStatements(std::string source,
+                                               std::string const& name,
+                                               Diagnostics& diagnostics)
+    {
+        auto file = syntax::parse(std::move(source), name, diagnostics);
+        std::erase_if(file.statements, [](syntax::StmtPtr const& statement) {
+            auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node);
+            return lost != nullptr && lost->names.empty();
+        });
+        return file;
+    }
+
     /// Checks a file again and again, each time without the statements that turned out to be faulty.
     class FileChecker
     {
@@ -224,7 +240,7 @@ namespace
             _texts { texts }
         {
             auto diagnostics = Diagnostics { _name };
-            auto const file = syntax::parse(source, _name, diagnostics);
+            auto const file = parseStatements(source, _name, diagnostics);
             _verdicts.resize(file.statements.size());
             for (auto const& statement: file.statements)
             {
@@ -409,7 +425,7 @@ namespace
         [[nodiscard]] syntax::File remainingFile() const
         {
             auto ignored = Diagnostics { _name };
-            auto file = syntax::parse(_lines.source(), _name, ignored);
+            auto file = parseStatements(_lines.source(), _name, ignored);
             for (auto const& [index, statement]: std::views::enumerate(file.statements))
                 if (auto const at = static_cast<std::size_t>(index);
                     _verdicts[at] != Verdict::Runs && !staysInFile(*statement, _verdicts[at]))
