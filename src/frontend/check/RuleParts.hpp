@@ -63,6 +63,9 @@ void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 /// marks that are not needed. Counting who holds a value never frees one that holds itself.
 void checkCollectedTypes(RuleInput const& input, Reports& reports);
 
+/// Reports calculations with numbers alone whose result is not a number, such as `0.0 / 0.0`.
+void checkConstantFloats(RuleInput const& input, Reports& reports);
+
 /// Reports functions that a module exports without their types.
 void checkExportedFunctions(RuleInput const& input, Reports& reports);
 

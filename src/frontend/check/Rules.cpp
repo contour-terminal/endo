@@ -14,10 +14,10 @@ namespace
 {
     /// Of several errors at one place, the first one stays; so the rule that says more stands first.
     constexpr auto Rules = std::array {
-        &checkClosedValues,      &checkClosedResults, &checkUnusedValues, &checkLostResults,
-        &checkCapturedVariables, &checkPlaces,        &checkYields,       &checkRecursiveTypes,
-        &checkExportedFunctions, &checkOptionValues,  &checkAliases,      &checkReservedNames,
-        &checkCollectedTypes,
+        &checkClosedValues,      &checkClosedResults,  &checkUnusedValues, &checkLostResults,
+        &checkCapturedVariables, &checkPlaces,         &checkYields,       &checkRecursiveTypes,
+        &checkExportedFunctions, &checkOptionValues,   &checkAliases,      &checkReservedNames,
+        &checkCollectedTypes,    &checkConstantFloats,
     };
 } // namespace
 

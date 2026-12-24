@@ -99,6 +99,31 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "module M =\n    type N = { n: ref<option<N>> }",
       .message = "2:10 a 'N' can reach itself through 'n'",
       .right = "module M =\n    gc type N = { n: ref<option<N>> }" },
+    // Constants that are not a number
+    { .wrong = "println (0.0 / 0.0)",
+      .message = "1:10 this is not a number -> test the operands first, as in: if b == 0.0 then",
+      .right = "println (1.0 / 0.0, 1e308 * 10.0)" },
+    { .wrong = "println (1.0 + (0.0 / -0.0))",
+      .message = "1:17 this is not a number",
+      .right = "println (1.0 + (0.0 / -1.0))" },
+    { .wrong = "println (1.0 / 0.0 - 1.0 / 0.0)",
+      .message = "1:10 this is not a number",
+      .right = "println (1.0 / 0.0 + 1.0 / 0.0)" },
+    { .wrong = "println (0.0 * (1.0 / 0.0))",
+      .message = "1:10 this is not a number",
+      .right = "println (2.0 * (1.0 / 0.0))" },
+    { .wrong = "println (5.0 % 0.0)",
+      .message = "1:10 this is not a number",
+      .right = "println (5.0 % 2.0)" },
+    { .wrong = "println ((-1.0) ** 0.5)",
+      .message = "1:10 this is not a number",
+      .right = "println ((-1.0) ** 2.0)" },
+    { .wrong = "let x: f32 = 0.0 / 0.0\nprintln x",
+      .message = "1:14 this is not a number",
+      .right = "let x: f32 = 1.0 / 3.0\nprintln x" },
+    { .wrong = "println (-(0.0 / 0.0))",
+      .message = "1:12 this is not a number",
+      .right = "let zero = 0.0\nprintln (zero / zero)" },
     // Names that a later version needs
     { .wrong = "type own = { x: i64 }",
       .message = "1:6 'own' is reserved for a later version of the language -> choose another name",
@@ -956,6 +981,11 @@ TEST_CASE("Rules: types of other modules on a circle through a ref")
              "correct the module 'Tools' first\n");
     CHECK(with("gc type Loop = { self: Tools.Cell<Loop> }").empty());
     CHECK(with("type Tree = { below: list<Tree>; name: Tools.Cell<str> }").empty());
+}
+
+TEST_CASE("Rules: a division of whole numbers by zero is not about floats")
+{
+    CHECK_FALSE(checked("println (0 / 0)").contains("this is not a number"));
 }
 
 TEST_CASE("Rules: a reserved name is reported where it is declared, not where it is used")
