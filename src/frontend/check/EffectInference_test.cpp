@@ -370,6 +370,20 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
     CHECK(textOf(effectsWith("n").effects) == "diverge");
 }
 
+TEST_CASE("EffectInference: where 'process' is allowed, 'state' is not", "[frontend][effects]")
+{
+    auto const mismatchWith = [](std::string_view function) {
+        return mismatchesOf(analysed(std::format("let mut n = 0\n"
+                                                 "let run (f: unit -> unit uses process) = f ()\n"
+                                                 "run (fun () -> {})\n",
+                                                 function)));
+    };
+    // It implies all others.
+    CHECK(mismatchWith("ignore (File.exists \"a\")").empty());
+    CHECK(mismatchWith("ignore (fetch \"a\")").empty());
+    CHECK(mismatchWith("n <- 1") == "3:5 Argument given state allowed process taker run\n");
+}
+
 TEST_CASE("EffectInference: what is shared is state", "[frontend][effects]")
 {
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n <- 1\n"), "f") == "state");
