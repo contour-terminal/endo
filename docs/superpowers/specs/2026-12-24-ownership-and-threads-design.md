@@ -12,7 +12,7 @@ Endo stays the language of the shell, and becomes one for servers and systems to
 
 <!-- endo-no-check -->
 ```endo
-type Person = { name: str; age: i64 }                       // 1. a value: as today, freed when nobody uses it
+type Person = { name: str; age: i64 }                       // 1. a value: as today
 
 own type Connection closed by Connection.close =            // 2. one owner; closed when the owner is done
     { socket: Socket; mut received: i64 }
@@ -46,22 +46,25 @@ No use after closing, no change behind somebody's back, no data race and no circ
 script that uses none of these words looks as it does today. **The price of this simplicity: a reference cannot be kept
 or returned.**
 
-**What it costs.** The runtime module and the data part of the code generator are written anew, since values move from
-WebAssembly's collected objects to linear memory. Afterwards a mistake of *our compiler* can corrupt the memory of the
-program, which is impossible today. Level 2 can be built before that, threads cannot.
+**What it costs, and when.** Owned types, and threads that *copy* what they are given, work on today's collected
+objects. Counting instead of collecting, and sharing without a copy, come later, and only if a trial shows that they
+pay: values then move to linear memory, the data part of the engine is written anew, and a mistake of *our compiler* can
+corrupt the program's memory, which is impossible today. The [stages](#stages) are called (a) to (f).
 
 ## Goals and non-goals
 
-- A program that does not say `gc` never runs a collector while it runs. **Decided.** At the prompt, something very much
-  like one runs *between* commands after a failure, see [Costs](#costs).
+- A program that does not say `gc` never runs a collector while it runs. **Decided; true of the running program from
+  stage (e) on.** Until then it is a promise about its types and `uses` lines, while Isoline's collector runs for all
+  values (question 6). At the prompt, a collection *between* commands remains, see [Costs](#costs).
 - What cannot be shown stays a check at run time, also in native code. **Decided.** All that is trusted can be listed.
 - Not a goal: to express all that Rust can without a copy; threads that outlive their call; `async`; weak references;
   promises about time; to prove the checker, the compiler, the allocator or Isoline correct.
 
 ## Level 1: values that are counted
 
-Each object has a count of its users. A function that only looks does not count, and at its last use a value is handed
-on. This is the method of Koka (Perceus) and Lean 4. The type tells whether counting is enough, by one invariant:
+From stage (e) on, each object has a count of its users; until then, Isoline collects. Programs cannot tell. A function
+that only looks does not count, and at its last use a value is handed on. This is the method of Koka (Perceus) and Lean
+4. The type tells whether counting is enough, by one invariant:
 
 > **A value whose type shows no `ref` and no function with `state` reaches no `ref`.**
 
@@ -180,9 +183,11 @@ like Hylo's can be added later, as syntax for "pass a function".
 
 ### Finishing
 
-**The end of the owner finishes the value, without a word, on every way out**, also through `?`, a failed check, `exit`
-and Ctrl-C, in the reverse order of making (question 1). `closed by f` names the function that does it, as `File.close`
-in today's catalogue; without it, only memory is freed. There is no second notion beside 1.2's ownership (D14, D19).
+**The end of the owner finishes the value, without a word**, also when leaving through `?`, a failed check, `exit` or
+the first Ctrl-C, in the reverse order of making (question 1). **Not after a trap:** when stack or memory runs out, or a
+second Ctrl-C abandons cleanup, no code of the program runs any more, as in the spec. The runtime or the system then
+closes open files, and a transaction is just left. `closed by f` names the function that does it, as `File.close` in
+today's catalogue; without it, only memory is freed. There is no second notion beside 1.2's ownership (D14, D19).
 
 - The owner is a name, an `own` parameter, or whatever holds the value: a pair of two files closes both.
 - A value that is handed over on some ways only is finished on the others. Where the ways meet again, its name is gone.
@@ -250,10 +255,10 @@ with an owned field has to say `own type`. A `ref`, `lazy`, `seq` or `gc` type c
 ## Level 3: `gc`
 
 A `gc` type is used like any other. Its values are counted too, and a collector of our own finds the circles that
-counting leaves behind. It runs only when a value of a `gc` type is *made*. That is the effect `gc`, so **a `uses` line
-without `gc` is the promise not to use the collector**. The effect does not make a function impure; the table of effects
-gets a column for that. Why not Isoline's collector: [appendix B](#b-whose-collector). In short: it has no finalizers,
-so a collected `Node` could never release the text that it holds.
+counting leaves behind. It comes last, in stage (f), and runs only when a value of a `gc` type is *made*. That is the
+effect `gc`, so **a `uses` line without `gc` is the promise not to use the collector**. The effect does not make a
+function impure; the table of effects gets a column for that. Why not Isoline's collector: [appendix
+B](#b-whose-collector).
 
 ## How the levels meet
 
@@ -281,8 +286,8 @@ let (users, orders) = Thread.both (fun () -> loadUsers ()) (fun () -> loadOrders
 
 - `Thread.serve count next handle` calls `next` in the calling thread until it gives `None`, while `count` threads
   handle the values.
-- What this cannot say: start here, await there. `Thread.scope` with handles can follow later. It needs one more rule:
-  what a thread borrows stays lent until the *scope* ends.
+- `Thread.scope`, to start here and await there, can follow. What a thread borrows then stays lent until the *scope*
+  ends.
 - Results come in the order of the input. Starting threads has the effect `threads`. Jobs at the prompt are processes,
   and have nothing to do with this.
 
@@ -293,7 +298,7 @@ The limit `crosses` stands at a type variable or a function parameter:
 
 | Value | Crosses? |
 |---|---|
-| Level 1 without a `ref`; `Lock`, `Atomic` | yes, shared without a copy. An owned lock is lent |
+| Level 1 without a `ref`; `Lock`, `Atomic` | yes; a value is copied in (c) and shared from (e) on. An owned lock is lent |
 | `ref`, `gc`, and whatever contains one | no; the hint names `Lock` |
 | A function | if it has no `state`; by the invariant it then holds no `ref` |
 | Owned, handed over | yes, if its parts cross and its closing function has no `state` |
@@ -309,30 +314,40 @@ For this, `process` must not imply `state`: a function that says `uses process` 
 That is now part of plan 1.2. The commands that change the session, such as `source`, get `state`. And two threads share
 one working directory and one environment, so `cd` and `Env.set` should have `state` as well (question 3).
 
-### How values are shared
+### Copied first, shared later
 
-Counting with atomic operations is slow, so an object is counted that way only after it was **marked** as shared, as in
-Lean and Koka. Every way to a second thread has to mark; each of these four is a test:
+There are four ways to a second thread. Each is a test, in both stages:
 
-1. **Crossing.** The value and all it holds are marked before a thread gets it, handed over or only lent, also while
-   threads run, as in `Thread.serve`: a thread that takes a `str` out of a lent `Buffer<str>` counts that `str`.
-2. **Into a `Lock`.** What a change put into the content is marked before the lock is released.
-3. **A `lazy` that was marked.** One thread takes the body out with one atomic exchange and computes; others wait. The
-   value is marked before it is stored. If the body fails a check, it goes back, and the program stops. The wait cannot
-   be part of a circle, see appendix C.
-4. **What a thread reaches without crossing.** Each thread has its own copy of the top-level *names*; the objects are
-   the same. They are marked when a thread is started, those that are new since the last time. Constants in the code and
-   the library's data are never counted.
+| Way | Stage (c) copies | Stage (e) shares; what it must *mark* as shared |
+|---|---|---|
+| Crossing, handed over or lent, also while threads run, as in `Thread.serve` | before a thread gets it. What was handed over is gone for the giver, and not closed there; a copy of a lent value is never closed | the value and all it holds. Also if it is lent: who takes a `str` out of a lent `Buffer<str>` counts it |
+| The content of a `Lock` | in when the lock is taken, out before it is released, also after a failed check | what a change put in, before the release |
+| A `lazy` | does not cross yet | the value, before it is stored. One thread takes the body out by an atomic exchange and computes, others wait. If the body fails a check, it goes back |
+| Top-level names that the thread's function uses, also through other functions | into the new store | the objects; the names are copied. Constants in the code are never counted |
 
-`Atomic` exists for whole numbers and `bool`, with sequentially consistent operations only.
+A marked object is counted with atomic operations, all others without, as in Lean and Koka.
+
+**What is written for (c) stays right in (e).** All rules above hold from (c) on: `crosses`, no `state`, what a `Lock`
+may contain, levels, and "holding counts as using", since a hidden `ref` would silently become two cells. A copy of an
+immutable value cannot be told from the value. Only (c) is stricter, and (e) lifts that:
+
+- Nothing that is copied may contain a function, `lazy` or `seq`, be it an argument, a result, or a name from outside
+  that the thread's function uses.
+- The function for the threads is written at the call or defined at the top level. Passing on a parameter, as in
+  `let work f xs = Thread.map f xs`, has to wait.
+
+What cannot be kept is the cost: in (c), each `Thread.map` over a large table and each `Lock.change` copies all of it.
+`Atomic` for whole numbers and `bool`, sequentially consistent only, comes with shared memory in (d).
 
 ### A mistake in a thread
 
 - An `Error` is a value: `Thread.map` gives a `list<result<…>>`, and an unused `result` is an error already.
 - A failed check stops the program, as everywhere (the spec): the other threads are stopped as by Ctrl-C, and values are
   finished. So one failed check in a handler ends a server (question 2).
-- A `Lock.change` that is stopped in the middle leaves the lock *broken*. Only cleanup code can still ask for it, and
-  gets an error that is printed. Nobody sees half a change.
+- A `Lock.change` that is stopped in the middle leaves the lock *broken*, and nobody sees half a change. After a failed
+  check, the program marks it. **After a trap, the host has to**, for every lock that the thread held; otherwise the
+  others would wait forever. Whoever waits for a broken lock or asks for it, also cleanup code, gets this error. An
+  owned lock still closes its content at its end after a failed check, but not after a trap.
 
 ### Locks
 
@@ -403,8 +418,8 @@ operator.
 | roots, logarithms, `**`, sine and the like | outside of their domain |
 | negation, `abs`, `min`, `max`, rounding, from a whole number; `x + c`, `x * c`, `x / c` with a literal `c` that is not 0 | never |
 
-- All others are duties to prove, and until then a check. It passes through `+ - * /` and negation, so **the check
-  stands where the value leaves them**: before a comparison, a call, a conversion, a store. It cannot stand later:
+- All others are duties to prove, and until then a check. Not-a-number passes through `+ - * /` and negation, so **the
+  check stands where the value leaves them**: before a comparison, a call, a conversion, a store. It cannot stand later:
   `(0.0 / 0.0) > 1.0` is `false`, and C's `pow(nan, 0)` is 1.
 - Every `f64` that comes from the host is checked too, such as `ProcessInfo.cpu`.
 - `ieee64` and `ieee32` are the raw types, for bytes, for C, and where not-a-number is wanted. `f64 x` converts with a
@@ -415,45 +430,45 @@ operator.
 - With infinity, proving `a - b` needs `isFinite` in a `requires`. Until then an average of variables is one more "place
   that needs a proof", and `sum xs / f64 (length xs)` stops for an empty list instead of giving `nan`.
 
-## Raw memory
-
-Left out until there is native code; only the words `unsafe` and `extern` are reserved. Whatever comes will weaken the
-spec's "`assume` is the only way round a proof", so it needs a decision of its own.
-
 ## What the runtime needs
 
-**ASSUMPTION, to be confirmed by the engine's session:** threads share linear memory only, each thread is a store of its
-own, collected objects stay in their store, the host starts threads. Isoline's `docs/threads.md` and
-`docs/garbage-collection.md` agree with this at `16bb7f7cf`.
+**The engine's rules are confirmed** by its session, against Isoline at our pin `29830117c`: threads share linear memory
+only, and a thread is a store of its own (`docs/threads.md`, lines 22 to 31; `docs/embedding.md`, 156 to 166); collected
+objects stay in their store (`docs/garbage-collection.md`, 58); the host starts threads. One module can use both heaps,
+but neither can refer into the other. Two things are open:
 
-- An allocator in linear memory, with a heap for each thread and freeing from another thread. `runtime.wat`, the data
-  part of `src/codegen`, and how the host reads values are written anew.
-- Today's code generator stays as a second engine for tests, and a test build fills freed memory and counts what is
-  left.
-- A closing function runs after a jump, so each owned value with one needs code for that way out.
-- Stopping a thread wakes it and lets it throw; `Store::interrupt()` is a trap and would skip cleanup. Functions of the
-  host are called by several threads at once.
-- Whether every module uses shared memory, or the library exists twice, is decided by a measurement.
-- Pointers have 4 bytes: at most 4 GiB for a program with all its threads. Native code can decide anew.
+- **How to wake a thread that waits inside a host function**, for a file, the network or a command. Each such function
+  needs a way of its own. Waiting for a lock is solved: the host wakes the thread, which looks at a flag and throws.
+- **What a store with thousands of instances costs**, as at a long prompt. A session without a program takes 0.4 ms.
+
+| Stage | Needs |
+|---|---|
+| (b) | the cleanup that `let use` has; a `mut` parameter is a value in and a value out |
+| (c) | copying between stores without recursion, and moving a host handle to another store; the same modules in the same order in each; files, environment and output made safe in the host; locks in the host |
+| (d) | an allocator; a shared memory, which reserves its maximum at once. An import must match it, so the library exists with and without sharing. Buffers are freed after a failed check too, and free lists built anew after a trap |
+| (e) | [appendix E](#e-what-stage-e-has-to-build) |
+
+Natives, commands and the shell stay as they are in all stages, since they see C++ types only.
 
 ### Costs
 
-Nothing here was measured for Endo. A trial has to compare time, size and start before level 1 moves.
+Of stage (c): the copies; a store with every module of the session for each thread, which needs a pool that stays ready;
+and a lock that nobody uses any more is only given back when the session ends, since collected objects have no
+finalizers.
 
-- **The prompt gets a collector.** After a failed check or Ctrl-C, the calls that were left have counts that nobody
-  gives back. So before the next command, the shell walks through *all* values of the session, counts them anew, and
-  frees the rest. That is a full mark and sweep, also for users who never write `gc`. A script just ends.
-- **Shared is for ever.** A marked object is counted with atomic operations and never reused in place, also after the
-  threads have ended. So one `Thread.map` over a table makes later changes of its parts copy. The same holds for level 1
-  values in a `Lock`; only owned content changes in place there.
-- **Marking takes time** in proportion to the value. For an owned buffer it is not "once": what was added since has to
-  be marked at the next call, so the buffer keeps a flag or is looked through again.
-- **Each thread is a store with every module of the session**, at the prompt one for each command so far. That needs a
-  pool of threads that stay ready.
-- Counting itself, and a branch at each count. The Koka paper reports a tree benchmark within 10 % of C++'s `std::map`,
-  but through a C compiler and a tuned allocator; here all goes through Isoline's compiler.
-- Freeing a long list takes time in proportion to its length, where its last user is done, and must not recurse. In
-  return, an element of a `list<i64>` would take 24 bytes instead of 40 (computed from the layouts).
+Of stage (e), none of it measured, which is why a trial with closures and a trap in it comes first:
+
+- **The prompt gets a collection of its own.** After a failed check, Ctrl-C or a trap, the calls that were left have
+  counts that nobody gives back. So before the next command, the shell walks through *all* values of the session, counts
+  them anew, and frees the rest, also for users who never write `gc`. A script just ends.
+- **Shared is for ever.** A marked object is never reused in place, also after the threads have ended. So one
+  `Thread.map` over a table makes later changes of its parts copy; the same holds for level 1 values in a `Lock`.
+- **Marking takes time** in proportion to the value, for an owned buffer again after it grew.
+- Counting takes a branch each time, and an atomic operation if marked. On arm64 that is a loop, because endo is
+  compiled for processors without LSE; to require LSE is a decision about old processors. The Koka paper reports a tree
+  benchmark within 10 % of C++'s `std::map`, but through a C compiler and a tuned allocator.
+- Freeing a long list takes time in proportion to its length. In return, an element of a `list<i64>` would take 24 bytes
+  instead of 40, and a collection no second copy of everything.
 
 ## Rules that come early
 
@@ -461,8 +476,8 @@ So that no program is written that has to change later:
 
 | # | Rule | When | Who meets it |
 |---|---|---|---|
-| E1 | The mark `gc` on types that can form a circle. The effect comes with level 3 | with the switch | nobody in the repository |
-| E2 | Holding counts as using, with the limit `crosses` | Task 4c of 1.2, or later with a run of `--fix` | functions that hold a `ref` without `state` |
+| E1 | The mark `gc` on types that can form a circle, and the effect `gc` | with the switch | nobody in the repository |
+| E2 | Holding counts as using, with the limit `crosses` | Task 4c of 1.2, or with a run of `--fix`, but before stage (c) | functions that hold a `ref` without `state` |
 | E3 | `ieee32`, `ieee64` reserved; a constant such as `0.0 / 0.0` is an error; `parseF64 "nan"` gives an `Error` | with the switch. The checks need the engine and come later | two tests |
 | E4 | `Some (h, h)` is an error, `'h' is given on twice` | Task 3 of 1.2, which accepts it today | nobody |
 | E5 | Reserved: `own`, `gc`, `crosses`, `lent`, `unsafe`, `extern`, where each can stand | with the switch | nobody |
@@ -476,14 +491,17 @@ the word. None of this may hold up the switch.
 
 | | Part | Needs |
 |---|---|---|
-| A | The early rules, the page on trust | 1.2; E3's checks: a new mark in the tree, and the engine |
-| B | `own`, `mut`, `closed by`, `Buffer`, on today's collected objects | A, and the engine for `mut` parameters and `Buffer` |
-| C | Levels 1 and 2 in linear memory, the collector and the effect `gc` | A, and a trial that shows it is worth it |
-| D | Threads and locks with written levels; later `Atomic`, computed levels, `Thread.scope`, channels | B, C, limits on effects |
-| E | Proofs for floats, indices and levels; `old n` in `ensures` for `mut` parameters | 1.3 and the verifier |
-| F | Raw memory | native code, and a decision |
+| (a) | The early rules, the page on trust | 1.2; the float checks of E3: a new mark in the tree, and the engine |
+| (b) | `own`, `mut`, `closed by`, `Buffer`, on today's collected objects | (a) |
+| (c) | Threads that copy what crosses, each with a store; locks with written levels that copy in and out | (b), limits on effects |
+| (d) | `Buffer` of numbers and bytes in linear memory, lent to threads without a copy; `Atomic` | (c) |
+| (e) | Level 1 with counts, and sharing without a copy | (d), and a trial that shows that it pays |
+| (f) | The collector for `gc`, for long scripts with many circles | (e) |
 
-If the trial for C fails, B stays, and threads could only copy.
+After (c), and in any order: `Thread.scope`, computed levels, channels. With 1.3 and the verifier: proofs for floats,
+indices and levels, and `old n` in `ensures`. Raw memory waits for native code: only the words `unsafe` and `extern` are
+reserved. It will weaken the spec's "`assume` is the only way round a proof", so it needs a decision of its own. If the
+trial for (e) fails, all before it stays.
 
 **From the comparison with Rattle:** own types that must be finished are here, as `closed by`. Limits on effects (paths,
 hosts, programs) and on imports get a plan of their own after 1.2, on D18; lock levels use it, so it comes first.
@@ -494,6 +512,8 @@ page of the documentation, started now.
 
 - Two correct locked steps with a gap in between are still a mistake in logic. A thread may wait long for a lock. Memory
   and stack can run out, and a list can keep growing.
+- After a trap (out of stack, out of memory, the second Ctrl-C) nothing is finished: no closing function runs, and locks
+  that were held are broken.
 - The checker is trusted. Its rules are argued here, not proven; each refused program here becomes a test.
 
 ## Questions for the owner
@@ -512,6 +532,11 @@ page of the documentation, started now.
    added so: they would break the argument about locks.
 5. **Does infinity stay a value of `f64`?** Recommended: yes. Without it, each `+` and `*` could fail by overflow. With
    it, some proofs need `isFinite`.
+6. **Until stage (e), Isoline's collector runs for all values, also in a program without `gc`. Is that acceptable?** You
+   decided that the collector is not the default. Until (e), only the types keep that promise, not yet the running
+   program. Recommended: accept it, since the mark and the effect are checked from the beginning, and no program has to
+   change later. The alternative is (e) before threads: the largest and riskiest part first, and without a trial that
+   could stop it.
 
 <!-- endo-no-check -->
 ```endo
@@ -558,19 +583,23 @@ in the result, through a callback, in a declared type such as `{ get: lazy<i64> 
 | A `Node` that holds a `str` | the standard has no finalizers, so nobody lowers the count: a leak, or each text is copied | works |
 | `list<Node>` | linear memory cannot hold a collected reference: a second kind of list | works |
 | How it finds garbage | from the roots, exact | takes counts away along the edges, and looks at what reaches zero ("trial deletion", Bacon and Rajan). It never looks at the stack |
-| Many circles | faster | slower; how much is not known |
-| Native code | needs that collector there | the same code |
+| Many circles; native code | faster; needs that collector there, too | slower, by how much is not known; the same code |
 
 Ours only needs to look at objects that can lie on a circle, by one bit in the header. The bit is set on every `ref` and
 every value of a `gc` type when it is made, and on whatever is made holding an object with the bit. A `ref` needs it
 even when it is empty, since it can be filled later, by code that does not know the type. The cost is one more look at
 the parts of each new object, in every program.
 
+**It can come last.** Until (e), Isoline's collector frees circles. From (e) on, the collection at the prompt walks
+through everything between two commands, when no function runs, and frees circles as well. So only a long script that
+makes many needs a second collector; before (f) its circles stay until it ends. Trial deletion must not run where counts
+were lost: not in the cleanup after a failed check, and at the prompt only after the counts were made anew.
+
 ### C. Why levels are enough
 
 Suppose some threads wait in a circle. A thread waits for threads that it started, for a lock, or for a `lazy` that
-another one computes. The last needs no level, even while a lock is held: the body of a `lazy` is pure, so whoever
-computes it takes no lock and starts no thread, and waits at most for a `lazy` that is older. This rests on the
+another one computes. The last, from (e) on, needs no level, even while a lock is held: the body of a `lazy` is pure, so
+whoever computes it takes no lock and starts no thread, and waits at most for a `lazy` that is older. This rests on the
 invariant of level 1. If the body has a measure that is not proven yet, it may run forever, and those who wait for it
 hang, too; that is no circle, but it hangs. Whoever waits for its threads holds no lock, because `threads` is refused
 while one is held. So only the thread that started *it* can wait for it, and that one holds no lock either; this leads
@@ -587,7 +616,6 @@ thread that waits for its own runs them itself.
 <!-- endo-no-check -->
 ```endo
 // A buffer that moves while somebody has a place in it: the lambda enters itself through 'again'.
-// (The plain form, 'Buffer.each rows (fun row -> append (mut rows) row)', is refused by rule 3.)
 let twist (f: (unit -> unit) -> unit): unit = f (fun () -> f ignore)
 twist (fun again -> Buffer.update (mut rows) 0 (fun row -> again ()))
 // error: a function that changes 'rows' cannot be given a function
@@ -601,3 +629,23 @@ Thread.serve 8 (fun () -> (append (mut seen) 1; accept listener))
 Lock.change journal (fun j -> (let lease = takeLease (); append (mut j) "taken"))
 // error: 'lease' ends here, and 'giveBack' takes locks from level 10; 'journal' with level 20 is held
 ```
+
+### E. What stage (e) has to build
+
+- **A pass that finds last uses and releases, on every way out.** The typed tree does not have them. It stands in front
+  of the code generator, and is the largest part. Tail calls must release before the call, and a traversal that is left
+  early at its exit.
+- **Objects in linear memory:** about 700 of the 2,440 lines of `runtime.wat`, nine files with 3,700 lines in
+  `src/codegen`, and the inside of `src/runtime/Values.*`. C++ code that holds values gives its counts back, also when a
+  call fails.
+- **Function values as numbers in a table**, since linear memory cannot hold a reference to code. Tables are not shared.
+  So all stores must load the same modules in the same order, at the prompt each command, or a function that crosses
+  would be another one.
+- **Constants that are copied once.** Usual data segments are written at each start of a module, over what others use.
+  Top-level names are copied by code of each module, without running its statements.
+- **A heap that survives a trap**, which can come in the middle of `allocate`. Free lists are then built anew from the
+  live objects; stage (d) needs this already. A top-level `Buffer` or lock is changed in an order that is right at every
+  point, or counts as broken.
+- **Tests:** a build that fills freed memory and counts what is left. Today's engine stays for comparison, and until it
+  goes, each new feature is written twice.
+- Pointers have 4 bytes: at most 4 GiB for a program with all its threads. Native code can decide anew.
