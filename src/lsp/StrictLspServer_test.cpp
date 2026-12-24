@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <editor-protocol/TestHelpers.hpp>
-
 #include <lsp/FileUri.hpp>
-#include <lsp/StrictLspServer.hpp>
-
-#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <lsp/TestSession.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -12,10 +8,8 @@
 #include <cstddef>
 #include <format>
 #include <ranges>
-#include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -25,107 +19,14 @@
 
 using namespace endo::editor_protocol;
 using core::platform::testing::FileEntry;
-using core::platform::testing::InMemoryFileSystem;
 using endo::frontend::applyFixes;
 using endo::frontend::EffectChecks;
 using endo::ide::testing::marked;
 using endo::lsp::pathFromUri;
-using endo::lsp::StrictLspServer;
-using Json = nlohmann::json;
+using namespace endo::lsp::testing;
 
 namespace
 {
-
-constexpr auto Uri = std::string_view { "file:///p/t.endo" };
-
-/// What a server answers to some messages, and how it ends.
-struct Session
-{
-    std::vector<Json> answers;
-    int exitCode = 0;
-
-    /// @return The result of a request; null if there is none.
-    [[nodiscard]] Json resultOf(int id) const
-    {
-        for (auto const& each: answers)
-            if (each.contains("result") && each["id"] == id)
-                return each["result"];
-        return nullptr;
-    }
-
-    /// @return The diagnostics that were sent last for a document.
-    [[nodiscard]] Json diagnosticsOf(std::string_view uri) const
-    {
-        auto last = Json {};
-        for (auto const& each: answers)
-            if (each.value("method", "") == "textDocument/publishDiagnostics"
-                && each["params"]["uri"].get<std::string>() == uri)
-                last = each["params"]["diagnostics"];
-        return last;
-    }
-};
-
-/// Runs a server over what an editor writes.
-[[nodiscard]] Session runText(std::string const& text,
-                              std::vector<FileEntry> const& files = {},
-                              EffectChecks effects = EffectChecks::Off)
-{
-    auto fs = InMemoryFileSystem {};
-    for (auto const& file: files)
-        std::ignore = fs.writeFile(file.path, file.content);
-    auto input = std::istringstream { text };
-    auto output = std::ostringstream {};
-    auto const exitCode = StrictLspServer { input, output, fs, { "/lib" }, "1.2.3", effects }.run();
-    auto written = std::istringstream { output.str() };
-    return { .answers = readAllMessages(written), .exitCode = exitCode };
-}
-
-/// Runs a server over messages as they are.
-[[nodiscard]] Session runRaw(std::vector<Json> const& messages,
-                             std::vector<FileEntry> const& files = {},
-                             EffectChecks effects = EffectChecks::Off)
-{
-    auto text = std::string {};
-    for (auto const& message: messages)
-        text += makeRpcMessage(message);
-    return runText(text, files, effects);
-}
-
-/// Runs a server over messages between the usual first and last ones.
-[[nodiscard]] Session run(std::vector<Json> messages,
-                          std::vector<FileEntry> const& files = {},
-                          EffectChecks effects = EffectChecks::Off)
-{
-    messages.insert(
-        messages.begin(),
-        { sendRequest("initialize", Json::object(), 1), sendNotification("initialized", Json::object()) });
-    messages.push_back(sendRequest("shutdown", Json::object(), 99));
-    messages.push_back(sendNotification("exit", Json::object()));
-    return runRaw(messages, files, effects);
-}
-
-[[nodiscard]] Json opened(std::string_view source, std::string_view uri = Uri)
-{
-    return sendNotification(
-        "textDocument/didOpen",
-        Json { { "textDocument",
-                 Json { { "uri", uri }, { "languageId", "endo" }, { "version", 1 }, { "text", source } } } });
-}
-
-[[nodiscard]] Json changed(std::string_view source, std::string_view uri = Uri)
-{
-    return sendNotification("textDocument/didChange",
-                            Json { { "textDocument", Json { { "uri", uri }, { "version", 2 } } },
-                                   { "contentChanges", Json::array({ Json { { "text", source } } }) } });
-}
-
-[[nodiscard]] Json asked(std::string const& method, int line, int character, int id = 2)
-{
-    return sendRequest("textDocument/" + method,
-                       Json { { "textDocument", Json { { "uri", Uri } } },
-                              { "position", Json { { "line", line }, { "character", character } } } },
-                       id);
-}
 
 /// Opens a source and asks about the place of its `^`, which is in a source without other characters than
 /// those of ASCII in front of it on its line.
@@ -254,12 +155,28 @@ TEST_CASE("Server: it announces the functions that it has", "[lsp][lifecycle]")
     for (auto const& [name, value]: capabilities.items())
         names.push_back(name);
     CHECK(names
-          == std::vector<std::string> { "codeActionProvider",
+          == std::vector<std::string> { "callHierarchyProvider",
+                                        "codeActionProvider",
+                                        "codeLensProvider",
                                         "completionProvider",
                                         "definitionProvider",
                                         "documentFormattingProvider",
+                                        "documentHighlightProvider",
+                                        "documentLinkProvider",
+                                        "documentOnTypeFormattingProvider",
+                                        "documentRangeFormattingProvider",
+                                        "documentSymbolProvider",
+                                        "foldingRangeProvider",
                                         "hoverProvider",
-                                        "textDocumentSync" });
+                                        "inlayHintProvider",
+                                        "referencesProvider",
+                                        "renameProvider",
+                                        "selectionRangeProvider",
+                                        "semanticTokensProvider",
+                                        "signatureHelpProvider",
+                                        "textDocumentSync",
+                                        "typeDefinitionProvider",
+                                        "workspaceSymbolProvider" });
     CHECK(capabilities["textDocumentSync"]["change"] == 1);
     CHECK(capabilities.value("codeActionProvider", Json {})
           == Json { { "codeActionKinds", Json::array({ "quickfix" }) } });
@@ -285,7 +202,7 @@ TEST_CASE("Server: the start and the end of a connection", "[lsp][lifecycle]")
 
 TEST_CASE("Server: requests that it cannot answer", "[lsp][lifecycle]")
 {
-    auto const session = run({ asked("references", 0, 0, 2),
+    auto const session = run({ asked("nothing", 0, 0, 2),
                                sendRequest("textDocument/hover", Json::object(), 3),
                                sendRequest("textDocument/hover", Json(nullptr), 4),
                                sendNotification("textDocument/didOpen", Json::object()),

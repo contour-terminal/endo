@@ -3,8 +3,14 @@ add_library(endo-lsp STATIC
     FileUri.hpp
     FileUri.cpp
     LspTypes.hpp
+    Protocol.hpp
+    Protocol.cpp
+    StrictLspEditing.cpp
+    StrictLspNavigation.cpp
     StrictLspServer.hpp
     StrictLspServer.cpp
+    Workspace.hpp
+    Workspace.cpp
 )
 target_link_libraries(endo-lsp PUBLIC endo-ide core::platform nlohmann_json::nlohmann_json
                                       PRIVATE endo-editor-protocol endo-format core::base)
@@ -16,6 +22,8 @@ enable_clang_tidy(endo-lsp)
 if(ENDO_TESTING)
     add_executable(test-endo-lsp
         test_main.cpp
+        StrictLspEditing_test.cpp
+        StrictLspNavigation_test.cpp
         StrictLspServer_test.cpp
     )
     target_link_libraries(test-endo-lsp endo-lsp endo-editor-protocol core::testing Catch2::Catch2)

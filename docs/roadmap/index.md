@@ -63,7 +63,7 @@ stubs (CreateProcess, ConPTY, pipes) await implementation.
 
 ### Milestone 5: Developer Tools -- Partial
 
-The LSP server has diagnostics, hover, completion, go-to-definition and formatting. The
+The [language server](../language-server.md) has diagnostics, completion, references, rename and more. The
 [debugger](../debugging.md) has breakpoints, steps, the stack and variables; conditions of breakpoints and evaluating
 expressions are planned. Compiling to WebAssembly (`endo -o`) is planned again, see
 [endo#206](https://github.com/contour-terminal/endo/issues/206). Profiling tools are planned.

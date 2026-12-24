@@ -91,6 +91,7 @@ nav:
     - Grammar: language/grammar.md
     - Checking Files: language/check.md
     - Formatting: format.md
+    - Language Server: language-server.md
   - Examples:
     - Overview: examples/index.md
     - Basics: examples/basics.md

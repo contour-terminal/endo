@@ -16,18 +16,21 @@ add_library(endo-format STATIC
     LayoutStmt.cpp
     LineWriter.hpp
     LineWriter.cpp
+    PartFormatter.hpp
+    PartFormatter.cpp
     StrictFormatter.hpp
     StrictFormatter.cpp
     Verification.hpp
     Verification.cpp
 )
-target_link_libraries(endo-format PUBLIC endo-format-config PRIVATE endo-frontend)
+target_link_libraries(endo-format PUBLIC endo-format-config endo-frontend)
 enable_sanitizers(endo-format)
 enable_clang_tidy(endo-format)
 
 if(ENDO_TESTING)
     add_executable(test-endo-format
         test_main.cpp
+        PartFormatter_test.cpp
         StrictFormatter_test.cpp
     )
     target_link_libraries(test-endo-format endo-format endo-frontend core::testing Catch2::Catch2)

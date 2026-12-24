@@ -21,6 +21,7 @@ enum class ErrorCode : int
     InternalError = -32603,
     ServerNotInitialized = -32002,
     RequestCancelled = -32800,
+    RequestFailed = -32803, ///< The request is right, but what it asks for cannot be done.
 };
 
 /// Reads the text of a single message from the input stream, whatever it is.
