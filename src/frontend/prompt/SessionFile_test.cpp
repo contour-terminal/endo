@@ -1523,3 +1523,196 @@ TEST_CASE("Session files: the 'uses' of a file is compared once with all of its 
     CHECK(saidOf("uses procss\nlet x = 1\n& source \"base.endo\"\nlet y = 2\n")
           == "init.endo:1: unknown effect 'procss'\n");
 }
+
+TEST_CASE("Session files: an effect that is not declared is not lost where a function is limited",
+          "[frontend][prompt][files][effects]")
+{
+    constexpr auto Functions = std::string_view { "let wrong () uses none = println 1\n"
+                                                  "let quiet (g: unit -> unit uses none) = g ()\n"
+                                                  "type Limited = { act: unit -> unit uses none }\n"
+                                                  "type Box = Hold of (unit -> unit uses none)\n"
+                                                  "type Action = (unit -> unit uses none) where true\n"
+                                                  "let slot with set (f: unit -> unit uses none) = f ()\n" };
+    for (auto const code: std::to_array<std::string_view>({
+             "force (lazy (wrong ()))",
+             "force (lazy (force (lazy (wrong ()))))",
+             "for x in seq { wrong (); yield 1 } do ()",
+             "for x in seq { yield! seq { wrong (); yield 1 } } do ()",
+             "quiet wrong",
+             "quiet (fun () -> wrong ())",
+             "quiet (fun () -> force (lazy (wrong ())))",
+             "(fun () -> wrong ()) |> quiet",
+             "(let h: unit -> unit uses none = wrong in h ())",
+             "(let h (): unit uses none = wrong () in h ())",
+             "(let r = { act = wrong } in r.act ())",
+             "[1] |> each (fun _ -> force (lazy (wrong ())))",
+             "(let hs: list<(unit -> unit uses none)> = [wrong] in hs |> each (fun h -> h ()))",
+             "(let hs: list<(unit -> unit uses none)> = [fun () -> wrong ()] in hs |> each (fun h -> h ()))",
+             "(match Hold (fun () -> wrong ()) with | Hold f -> f ())",
+             "ignore (Action (fun () -> wrong ()))",
+             "(let give (): unit -> unit uses none = (fun () -> wrong ()) in give () ())",
+             "slot <- (fun () -> wrong ())",
+         }))
+    {
+        CAPTURE(code);
+        // Typed.
+        auto typed = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(typed.runFile(std::string { Functions }).empty());
+        CAPTURE(typed.messages);
+        CHECK(typed.messages.size() == 1);
+        auto const effects = typed.effectsOf(std::string { code });
+        CAPTURE(effects);
+        CHECK(effects.contains("console"));
+
+        // In a function that is called later.
+        CHECK(typed.effectsOf(std::format("let later () = {}", code)) == "none");
+        CHECK(typed.effectsOf("later ()") != "none");
+
+        // Inside of init.endo.
+        auto init = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(init.runFile(std::format("{}{}\n", Functions, code)).empty());
+        CAPTURE(init.messages);
+        REQUIRE(init.effects.size() == 1);
+        CHECK(init.effects.front().contains("console"));
+    }
+
+    // What runs later is not lost either.
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile(
+                  std::format("{}let l = lazy (wrong ())\nlet s = seq {{ wrong (); yield 1 }}\n", Functions))
+              .empty());
+    for (auto const* const line: { "force l", "for x in s do ()" })
+    {
+        CHECK(test.effectsOf(line).contains("process, state"));
+    }
+}
+
+TEST_CASE("Session files: an effect that does not exist, at a function", "[frontend][prompt][files][effects]")
+{
+    constexpr auto Source = std::string_view { "uses console\n"
+                                               "let f () uses consle = println 1\n"
+                                               "let g (h: unit -> unit uses consle) = h ()\n"
+                                               "f ()\n"
+                                               "g f\n"
+                                               "g (fun () -> println 2)\n" };
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+    {
+        auto test = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(test.runFile(std::string { Source }, kind).empty());
+        CHECK(test.messages
+              == std::vector<std::string> { "2: unknown effect 'consle'", "3: unknown effect 'consle'" });
+        // It can be any effect that was meant.
+        CHECK(test.effects == std::vector<std::string> { "console, process, state" });
+        CHECK(test.effectsOf("f ()").contains("process, state"));
+    }
+    for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
+    {
+        auto test = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(test.runFile(std::string { Source }, kind).starts_with("nothing runs"));
+    }
+}
+
+TEST_CASE("Session files: an effect that does not exist, in a type", "[frontend][prompt][files][effects]")
+{
+    constexpr auto Base =
+        std::string_view { "let g (h: unit -> unit uses consle) = h ()\n"
+                           "let relay (f: unit -> unit) = g f\n"
+                           "type Slot = { act: unit -> unit uses consle }\n"
+                           "let k: unit -> unit uses consle = println\n"
+                           "let strict (h: unit -> unit uses consle) (i: unit -> unit uses none) =\n"
+                           "    h ()\n    i ()\n" };
+    auto const calls = std::to_array<std::string_view>({
+        "g (fun () -> println 2)",
+        "relay (fun () -> println 2)",
+        "(let r = { act = fun () -> println 2 } in r.act ())",
+        "k ()",
+    });
+    for (auto const call: calls)
+    {
+        CAPTURE(call);
+        for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+        {
+            // In the file itself. Its warnings are only those about the name.
+            auto one = TestFiles { { .checks = EffectChecks::On } };
+            CHECK(one.runFile(std::format("uses console\n{}{}\n", Base, call), kind).empty());
+            CAPTURE(one.messages);
+            CHECK(std::ranges::all_of(one.messages,
+                                      [](auto const& each) { return each.contains("unknown effect"); }));
+            CHECK(one.messages.size() == 4);
+            REQUIRE(one.effects.size() == 1);
+            CHECK(one.effects.front().contains("process, state"));
+        }
+
+        // Typed.
+        auto typed = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(typed.runFile(std::string { Base }).empty());
+        CHECK(typed.effectsOf(std::string { call }).contains("process, state"));
+
+        // Behind a `source`, in init.endo and in a sourced file. What follows runs.
+        for (auto const isNested: { false, true })
+        {
+            auto test = SourcingFiles { { .checks = EffectChecks::On } };
+            test.others["base"] = Base;
+            auto const user =
+                std::format("uses process, state\n& source \"base.endo\"\n{}\nlet last = 1\n", call);
+            if (isNested)
+                test.others["outer"] = user;
+            CHECK(test.runInit(isNested ? "uses process, state\n& source \"outer.endo\"\n" : user)
+                  == PartEnd::Succeeded);
+            CAPTURE(test.said);
+            CHECK(std::ranges::count(test.said, '\n') == 4);
+            CHECK(test.typeOf("last") == "i64");
+            CHECK(test.effects.back().contains("process, state"));
+        }
+    }
+
+    // What is certain is asked for, and not what may have been meant.
+    auto plain = TestFiles { { .checks = EffectChecks::On } };
+    for (auto const* const source:
+         { "let g (h: unit -> unit uses consle) = h ()\nprintln 1\ng (fun () -> println 2)\n",
+           "let f () uses consle = println 1\nprintln 1\nf ()\n" })
+    {
+        CAPTURE(source);
+        CHECK(plain.runFile(source).empty());
+        REQUIRE(plain.hints.size() == 2);
+        CHECK(plain.hints.back() == "write before the first statement: uses console");
+    }
+
+    // Beside it, a limit that is right still counts.
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile(std::string { Base }).empty());
+    CHECK(test.effectsOf("strict (fun () -> println 1) (fun () -> println 2)")
+          == "line: this function uses console, but 'strict' accepts only functions without effects here");
+    // In a typed line, the name itself is the only error.
+    CHECK(test.effectsOf("let own (h: unit -> unit uses consle) = h ()") == "line: unknown effect 'consle'");
+    CHECK(test.effectsOf("(let own (h: unit -> unit uses consle) = h () in own (fun () -> println 1))")
+          == "line: unknown effect 'consle'");
+    for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
+    {
+        auto config = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(config
+                  .runFile(
+                      "uses console\nlet g (h: unit -> unit uses consle) = h ()\ng (fun () -> println 2)\n",
+                      kind)
+                  .starts_with("nothing runs"));
+        CHECK(config.messages == std::vector<std::string> { "2: unknown effect 'consle'" });
+    }
+}
+
+TEST_CASE("Session files: a value without code has no effects of its own",
+          "[frontend][prompt][files][effects]")
+{
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile("let count () uses none =\n    println 1\n    3\n"
+                       "let first = count ()\n"
+                       "let after = first + 1\n"
+                       "let wrapped = [fun () -> count ()]\n")
+              .empty());
+    CHECK(test.effectsOf("let n = count ()") == "console");
+    for (auto const* const line: { "n + 1", "first", "after" })
+    {
+        CAPTURE(line);
+        CHECK(test.effectsOf(line) == "none");
+    }
+    CHECK(test.effectsOf("length wrapped") == "process, state");
+}

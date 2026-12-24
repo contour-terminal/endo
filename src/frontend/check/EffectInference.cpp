@@ -9,9 +9,10 @@ EffectsOfFile inferEffects(TypedFile const& file,
                            Ownership const& ownership,
                            Endings const& endings,
                            Catalogue const& catalogue,
-                           ModuleExports const& imported)
+                           ModuleExports const& imported,
+                           UnknownNames names)
 {
-    return EffectWalk { file, ownership, endings, catalogue, imported }.run();
+    return EffectWalk { file, ownership, endings, catalogue, imported, names }.run();
 }
 
 } // namespace endo::frontend

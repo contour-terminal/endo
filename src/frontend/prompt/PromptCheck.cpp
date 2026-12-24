@@ -20,6 +20,7 @@
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
+#include <frontend/check/Reports.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
@@ -362,8 +363,6 @@ namespace
         for (auto const& statement: file.statements)
             if (std::visit(isPrivate, statement->node))
                 diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
-        if (file.uses)
-            diagnostics.error(file.uses->range, "a typed line declares no effects", "leave it out");
         // A `decreases` runs without a proof, as in a file.
         for (auto const& each: findClauses(file))
             if (each.word != "decreases")
@@ -526,7 +525,14 @@ CheckedPart checkPart(syntax::File file,
     checkExhaustiveness(typed, catalogue, known, diagnostics);
     auto ownership = checkRules(typed, catalogue, known, diagnostics, &part);
     // What has the wrong type can seem to have any effects, or none.
-    if (!diagnostics.hasErrors())
+    if (effects == EffectChecks::Off)
+    {
+        // Such a name can only be a slip.
+        auto reports = Reports {};
+        checkEffectNames(typed.resolved.file, typedtree::FileKind::Session, reports);
+        std::move(reports).moveTo(diagnostics);
+    }
+    else if (!diagnostics.hasErrors())
         examineEffects(typed,
                        ownership,
                        { .checks = effects,

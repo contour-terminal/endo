@@ -50,6 +50,9 @@ enum class EffectEdgeKind : uint8_t
     Flow,  ///< A function goes from one place to another.
     Call,  ///< Something is done.
     Grant, ///< What a set may have grows. Only this passes something into a fixed set.
+    /// What `from` really has although it does not declare it: such effects go on where a fixed set stops all
+    /// others.
+    Undeclared,
 };
 
 /// `from` is contained in `to`.

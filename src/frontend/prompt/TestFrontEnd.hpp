@@ -126,6 +126,18 @@ struct TestFrontEnd
         }
     }
 
+    /// Reads a line and "runs" it.
+    /// @return What each of its parts does, separated by `; `, or the message if there is an error.
+    std::string effectsOf(std::string const& line)
+    {
+        effects.clear();
+        auto const result = run(line);
+        auto text = std::string {};
+        for (auto const& each: effects)
+            text += std::format("{}{}", text.empty() ? "" : "; ", each);
+        return result.contains("line: ") ? result : text;
+    }
+
     /// Remembers what was said, without the places.
     void note(std::span<Diagnostic const> diagnostics)
     {

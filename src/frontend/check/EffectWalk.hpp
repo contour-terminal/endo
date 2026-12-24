@@ -41,11 +41,13 @@ class EffectWalk
     /// @param endings Which of its functions and loops end.
     /// @param catalogue The built-in functions.
     /// @param imported The modules that it imports.
+    /// @param names What the name of an effect that does not exist means.
     EffectWalk(TypedFile const& file,
                Ownership const& ownership,
                Endings const& endings,
                Catalogue const& catalogue,
-               ModuleExports const& imported);
+               ModuleExports const& imported,
+               UnknownNames names);
 
     /// @return The effects.
     [[nodiscard]] EffectsOfFile run() &&;
@@ -528,6 +530,7 @@ class EffectWalk
 
     TypedFile const& _file;
     Ownership const& _ownership;
+    UnknownNames _unknownNames;
     Endings const& _endings;
     Catalogue const& _catalogue;
     EffectGraph _graph;

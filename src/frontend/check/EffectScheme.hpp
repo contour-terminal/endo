@@ -30,6 +30,10 @@ struct LatentEffects
 {
     typedtree::EffectSet own;           ///< Its effects.
     std::vector<uint32_t> ofParameters; ///< And those of these parameters of the function, ascending, from 0.
+    /// Whether its `uses` names an effect that does not exist, which is not in `own`. In a file that the
+    /// prompt runs all the same, that can be any effect: such a place takes every function, and passing the
+    /// arrow counts as NotKnownEffects.
+    bool hasUnknownName = false;
     bool operator==(LatentEffects const&) const = default;
 };
 
