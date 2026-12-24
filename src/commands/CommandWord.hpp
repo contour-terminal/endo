@@ -65,8 +65,13 @@ struct CommandWord
     /// @return How to pass it as an option after all, for a message.
     [[nodiscard]] std::string howToPassAsOption() const
     {
-        return origin == WordOrigin::Split ? std::string { R"(...(split " " $(…)))" }
-                                           : "...([\"" + text + "\"])";
+        if (origin == WordOrigin::Split)
+            return R"(...(split " " $(…)))";
+        // Between quotes such a character would end the text, or make another one of it.
+        auto const isPlain = std::ranges::none_of(text, [](char each) {
+            return each == '"' || each == '\\' || (each >= 0 && each < ' ') || each == '\x7f';
+        });
+        return isPlain ? "...([\"" + text + "\"])" : "...([option])";
     }
 
     /// Whether two are the same text of the same origin.

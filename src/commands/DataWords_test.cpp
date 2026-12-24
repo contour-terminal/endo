@@ -94,6 +94,18 @@ TEST_CASE("data words: those of `$(...)` are told apart only in what is said", "
         "...(split \" \" $(\xe2\x80\xa6))\n"));
 }
 
+TEST_CASE("data words: what is proposed for one can be written in a source", "[commands]")
+{
+    CHECK(data("--color=always").howToPassAsOption() == R"(...(["--color=always"]))");
+    CHECK(data("-\xc3\xa4").howToPassAsOption() == "...([\"-\xc3\xa4\"])");
+    // Between quotes these would be another text, or end it.
+    for (auto const* const word: { "-a\"b", "-a\\b", "-a\nb", "-a\033[31m", "-a\177" })
+    {
+        CAPTURE(word);
+        CHECK(data(word).howToPassAsOption() == "...([option])");
+    }
+}
+
 TEST_CASE("data words: `-` is a file, not the standard input", "[commands]")
 {
     auto services = Services {};
