@@ -1,7 +1,24 @@
 # Debug Adapter Protocol (DAP) Roadmap
 
-> There is no debugger now. The one of the versions before 0.3.0 (`endo --dap`, `src/dap/`) worked on CoreVM and was removed with
-> it. A new one is planned, see [endo#207](https://github.com/contour-terminal/endo/issues/207). This document describes the old one, and is not updated any more.
+`endo --dap` debugs `.endo` files from an editor, see [Debugging](docs/debugging.md). It runs the program on Isoline
+under `isoline::debug`; `src/debugger/` turns instructions into lines and variables, and `src/dap/` speaks the protocol.
+
+| Feature | Status |
+|---|---|
+| Breakpoints on lines, also while the program runs | Complete |
+| Continue, step over, into and out, pause | Complete |
+| Stack, scopes, variables and their parts | Complete; the fields of records and cases have no type |
+| Output and end of the program as events | Complete |
+| Ending the program: nothing more of it runs but cleanup | Complete |
+| `launch` with arguments, `stopOnEntry`, `noDebug` | Complete |
+| Conditions, hit counts and log messages of breakpoints | Not yet |
+| Breakpoints on functions and on errors | Not yet |
+| Evaluating expressions, watches, changing variables | Not yet |
+| Input for the program | Not yet |
+| `attach`, and debugging what is typed at the prompt | Not yet |
+
+The rest of this document describes the debugger of the versions before 0.3.0, which worked on CoreVM and was removed with
+it. It is not updated any more.
 
 ## Infrastructure of the old debugger
 

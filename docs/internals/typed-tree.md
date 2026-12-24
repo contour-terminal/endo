@@ -281,6 +281,8 @@ Nodes made from one literal share its range. In `$"…"`, each `concat` and each
 the range of the whole literal, and `toText` that of the expression in the braces. In `5MB`, the call and its
 number have the range of the literal.
 
+The call that a `|>` makes has the range of what stands behind the `|>`, so it does not cover its first argument.
+
 In the table, `n` is a local or binding number and `t` stands for `type @range`. "Marks" lists the marks
 a node of this kind can have; see [Marks](#marks). Calls are in the table above.
 

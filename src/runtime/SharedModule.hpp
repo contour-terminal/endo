@@ -35,10 +35,12 @@ class SharedModule
     [[nodiscard]] codegen::CompiledModule const& compiled() const noexcept { return _compiled; }
 
     /// @param kind The kind of engine that runs it.
-    /// @return It, for any store of an engine with the configuration that configFor() gives for that kind; or
-    ///         why it cannot be loaded.
+    /// @param debugCode Whether a debugger can stop it there, see configFor().
+    /// @return It, for any store of an engine with the configuration that configFor() gives for both; or why
+    ///         it cannot be loaded.
     [[nodiscard]] std::expected<isoline::api::Module, isoline::api::LoadError> const& loaded(
-        isoline::api::ExecutionEngine kind) const;
+        isoline::api::ExecutionEngine kind,
+        isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted) const;
 
     /// @param kind The kind of engine that runs it.
     /// @return Where its machine code comes from. Loads the module if nobody has done so before.
@@ -48,12 +50,14 @@ class SharedModule
     struct Loaded;
 
     /// @return The module as this kind of engine has loaded it.
-    [[nodiscard]] Loaded const& loadedFor(isoline::api::ExecutionEngine kind) const;
+    [[nodiscard]] Loaded const& loadedFor(isoline::api::ExecutionEngine kind,
+                                          isoline::api::DebugCode debugCode) const;
 
     codegen::CompiledModule _compiled;
     std::span<std::byte const> _object;   ///< Its machine code; may be empty.
     std::unique_ptr<Loaded> _native;      ///< For compiled code.
     std::unique_ptr<Loaded> _interpreted; ///< For the interpreter.
+    std::unique_ptr<Loaded> _debugged;    ///< For the interpreter with a debugger.
 };
 
 } // namespace endo::runtime

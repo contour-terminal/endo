@@ -23,12 +23,16 @@ inline constexpr auto FixedCpuFeatures = [] {
 /// The configuration of an engine of kind @p engine. Compiled code may use FixedCpuFeatures; on a machine
 /// that lacks one of them, what that machine has.
 /// @param engine The kind of engine.
+/// @param debugCode Whether a debugger can stop its programs. Only the interpreter can do that, so nothing
+///                  comes of it for compiled code. Such programs are much slower.
 /// @return Its configuration.
-[[nodiscard]] inline isoline::api::EngineConfig configFor(isoline::api::ExecutionEngine engine)
+[[nodiscard]] inline isoline::api::EngineConfig configFor(
+    isoline::api::ExecutionEngine engine,
+    isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted)
 {
     namespace api = isoline::api;
     if (engine != api::ExecutionEngine::Compiled)
-        return api::EngineConfig { .engine = engine };
+        return api::EngineConfig { .engine = engine, .debugCode = debugCode };
     auto const available = api::HostCpuFeatureProbe {}.features();
     auto const hasFixed = FixedCpuFeatures.without(available) == isoline::compiler::machine::CpuFeatures {};
     return api::EngineConfig { .features = api::compiledFeatures(),

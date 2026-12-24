@@ -33,6 +33,7 @@
 #include "HelpPrinter.hpp"
 #include "ModuleFolders.hpp"
 #include "SystemSolver.hpp"
+#include "engine/DebugCommand.hpp"
 #include "engine/EngineCommand.hpp"
 #include "interactive/InteractiveCommand.hpp"
 #include <format/StrictFormatter.hpp>
@@ -446,9 +447,6 @@ int main(int argc, char const* argv[])
         { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
           .message = "compiling to WebAssembly is gone for now, see "
                      "https://github.com/contour-terminal/endo/issues/206" },
-        { .isGiven = parsed.launchDap,
-          .message =
-              "the debugger is gone for now, see https://github.com/contour-terminal/endo/issues/207" },
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
         { .isGiven = parsed.agentTracePath.has_value(),
           .message =
@@ -479,6 +477,9 @@ int main(int argc, char const* argv[])
         }
             .run();
     }
+
+    if (parsed.launchDap)
+        return endo::engine::runDebugAdapter(moduleFoldersFor(parsed));
 
     return runShell(parsed);
 }

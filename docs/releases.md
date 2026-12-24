@@ -38,11 +38,15 @@ Endo has a new language, and files for older versions need changes.
 - On Windows, `~` follows `HOME`, which the shell sets if it is not set
 - Programs start faster on macOS if the limit of open files is high
 
+**In editors**
+
+- `endo --dap` stops scripts at a line, steps through them and shows their variables, see [Debugging](debugging.md)
+
 **Not available for now**
 
-- The debugger, compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
+- Compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
 - Process substitution (`<(…)`, `>(…)`)
-- In editors: everything but error messages, hover, completion, go to definition and formatting
+- In editors: everything but error messages, hover, completion, go to definition, formatting and debugging
 - The AI agent at the prompt
 - The playground on the website
 

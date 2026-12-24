@@ -297,6 +297,7 @@ void printHelp()
     h.option("-v, --version", "Show version information and exit");
     h.option("-c COMMAND", "Execute COMMAND and exit");
     h.option("--lsp", "Launch Language Server Protocol server");
+    h.option("--dap", "Let an editor debug a script (Debug Adapter Protocol)");
     h.option("--log-file=FILE", "Log protocol messages to FILE");
     h.option("--no-profile", "Skip loading ~/.config/endo/init.endo on startup");
     h.option("--module-path=DIR", "Add DIR to module search path");
@@ -325,7 +326,6 @@ void printHelp()
     h.muted("With -c, the arguments after the command are in 'args' too.");
     h.header("GONE FOR NOW");
     h.muted("Compiling to WebAssembly (-o), see https://github.com/contour-terminal/endo/issues/206");
-    h.muted("The debugger (--dap), see https://github.com/contour-terminal/endo/issues/207");
 
     // Examples
     h.header("EXAMPLES");

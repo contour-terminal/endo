@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
+#include <codegen/Compiler.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/check/EffectRules.hpp>
 #include <frontend/check/Modules.hpp>
@@ -55,13 +56,15 @@ struct Rejection
 /// @param modules Finds the modules.
 /// @param library Has the modules of the library. It is only asked for those that the program uses.
 /// @param effects Whether effects and endings are checked.
+/// @param interrupts Where the program asks for Ctrl-C. The library always does so only in long runs.
 /// @return The program, or why there is none.
 [[nodiscard]] std::expected<Program, Rejection> compile(
     std::filesystem::path const& path,
     std::string source,
     frontend::ModuleSource& modules,
     LibraryModules& library,
-    frontend::EffectChecks effects = frontend::DefaultEffectChecks);
+    frontend::EffectChecks effects = frontend::DefaultEffectChecks,
+    codegen::InterruptChecks interrupts = codegen::InterruptChecks::InLongRuns);
 
 /// Makes a program of compiled modules.
 /// @param modules The modules in the order in which they run.

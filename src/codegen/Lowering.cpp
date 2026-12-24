@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <format>
 #include <map>
 #include <optional>
@@ -48,6 +49,10 @@ namespace
                     throw BuilderMisuse { std::format("node kind {} has two rules", rule.kind) };
         return table;
     }
+
+    /// Whether @p Node is one of @p Nodes.
+    template <typename Node, typename... Nodes>
+    constexpr auto IsOneOf = (std::same_as<Node, Nodes> || ...);
 
     using BuiltinTable = std::map<std::string_view, LowerFunction>;
 
@@ -236,6 +241,17 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
     _values.insert_or_assign(binding, LocalStorage { place, representation });
 }
 
+void ModuleContext::noteLocal(typedtree::LocalId local,
+                              FunctionBuilder const& code,
+                              LocalStorage const& storage)
+{
+    _boundLocals.push_back({ .owner = _owner,
+                             .local = local,
+                             .function = code.ref(),
+                             .place = storage.placeIn(code),
+                             .runtimeType = storage.representation().runtimeType });
+}
+
 LocalStorage const& ModuleContext::value(typedtree::BindingId binding) const
 {
     return _values.at(binding);
@@ -272,6 +288,19 @@ wasm::ValueType LocalStorage::slotType(Representation const& representation) noe
     if (type.kind == wasm::ValueKind::Ref)
         type.nullable = wasm::Nullable::Yes;
     return type;
+}
+
+VariablePlace LocalStorage::placeIn(FunctionBuilder const& code) const
+{
+    return std::visit(
+        core::Overloaded {
+            [&](Local local) -> VariablePlace { return InLocal { .local = code.indexOf(local) }; },
+            [&](FrameSlot const& slot) -> VariablePlace {
+                return InFrame { .local = code.indexOf(slot.frame), .field = slot.field };
+            },
+            [](auto const&) -> VariablePlace { return std::monostate {}; },
+        },
+        _place);
 }
 
 std::optional<GlobalRef> LocalStorage::global() const noexcept
@@ -356,6 +385,34 @@ typedtree::ExprId Lowering::invent(typedtree::Expr expr)
     return typedtree::ExprId { FirstInvented + static_cast<uint32_t>(_invented.size() - 1) };
 }
 
+InstructionRole roleOf(typedtree::ExprKind const& kind) noexcept
+{
+    using namespace typedtree;
+    return std::visit(
+        []<typename Node>(Node const&) {
+            if constexpr (IsOneOf<Node,
+                                  IntExpr,
+                                  FloatExpr,
+                                  StringExpr,
+                                  BoolExpr,
+                                  UnitExpr,
+                                  LocalExpr,
+                                  TopLevelExpr,
+                                  ImportExpr,
+                                  BuiltinExpr,
+                                  LambdaExpr,
+                                  SeqExpr>)
+                return InstructionRole::Operand;
+            // They store what their children compute, or put it together.
+            else if constexpr (
+                IsOneOf<Node, BlockExpr, LetExpr, LetRecExpr, InitTopLevelExpr, TryWithExpr, TryFinallyExpr>)
+                return InstructionRole::Added;
+            else
+                return InstructionRole::Work;
+        },
+        kind);
+}
+
 Lowered Lowering::lower(typedtree::ExprId id)
 {
     return lower(expr(id));
@@ -364,7 +421,7 @@ Lowered Lowering::lower(typedtree::ExprId id)
 Lowered Lowering::lower(typedtree::Expr const& node)
 {
     static auto const rules = makeRuleTable();
-    auto const scope = _code.within(node.range);
+    auto const scope = _code.within(node.range, roleOf(node.kind));
     auto const lowerNode = rules.at(node.kind.index());
     if (lowerNode == nullptr)
         return notSupported(typedtree::nodeInfo(node.kind).name, node.range);
@@ -393,6 +450,7 @@ Lowered Lowering::lowerAs(typedtree::ExprId id, Representation const& wanted)
 void Lowering::bind(typedtree::LocalId local, LocalStorage const& storage)
 {
     _locals.insert_or_assign(local, storage);
+    _module.noteLocal(local, _code, storage);
 }
 
 LocalStorage const& Lowering::declareLocal(typedtree::LocalId local,

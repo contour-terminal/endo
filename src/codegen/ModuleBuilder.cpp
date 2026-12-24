@@ -165,7 +165,15 @@ FunctionBuilder& ModuleBuilder::addFunction(TypeRef type, std::string_view name)
     requireOpen();
     auto const& signature = signatureOf(type);
     auto const self = FunctionRef { _functionSpace.add(Origin::Defined) };
-    return _functions.emplace_back(self, type, signature, name);
+    return _functions.emplace_back(self, type, signature, name, _check);
+}
+
+void ModuleBuilder::checkEverywhere(EndCheck check)
+{
+    requireOpen();
+    if (!_functions.empty())
+        throw BuilderMisuse { "checks were asked for after the first function" };
+    _check = check;
 }
 
 GlobalRef ModuleBuilder::addGlobal(wasm::GlobalType const& type, ExpressionBuilder& expression)
@@ -257,6 +265,13 @@ uint32_t ModuleBuilder::indexOf(FunctionRef function) const
     if (_stage == Stage::Open)
         throw BuilderMisuse { "the index of a function is known only after finish()" };
     return _functionSpace.indexOf(std::to_underlying(function));
+}
+
+uint32_t ModuleBuilder::indexOf(GlobalRef global) const
+{
+    if (_stage == Stage::Open)
+        throw BuilderMisuse { "the index of a global is known only after finish()" };
+    return _globalSpace.indexOf(std::to_underlying(global));
 }
 
 ModuleBuilder::IndexSpace const& ModuleBuilder::spaceOf(wasm::ExternKind kind) const

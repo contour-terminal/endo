@@ -25,8 +25,8 @@ A cross-platform shell with F#-inspired functional programming.
     Feedback and contributions are very welcome!
 
 !!! note "Missing for a while"
-    Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps`,
-    the debugger and compiling to WebAssembly are not available yet. What else changes is on the
+    Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps`
+    and compiling to WebAssembly are not available yet. What else changes is on the
     page [Moving to the New Language](migration.md).
 
 ## What Is Endo?

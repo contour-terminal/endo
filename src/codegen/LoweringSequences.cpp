@@ -524,7 +524,7 @@ namespace
         Path startingWith(Expr const& expr, WriteCode piece, Path path)
         {
             path.pieces.emplace_back([this, &expr, write = std::move(piece)] {
-                auto const scope = _code.within(expr.range);
+                auto const scope = _code.within(expr.range, roleOf(expr.kind));
                 return write();
             });
             path.target = std::nullopt;

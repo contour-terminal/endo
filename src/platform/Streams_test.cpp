@@ -3,8 +3,10 @@
 
     #include <catch2/catch_test_macros.hpp>
 
+    #include <array>
     #include <chrono>
     #include <cstdlib>
+    #include <string_view>
 
     #include <sys/ioctl.h>
     #include <sys/wait.h>
@@ -12,6 +14,7 @@
     #include <fcntl.h>
     #include <unistd.h>
 
+    #include <platform/Pipe.hpp>
     #include <platform/Streams.hpp>
 
 using namespace std::chrono_literals;
@@ -65,6 +68,25 @@ TEST_CASE("Streams.waitForInput.in_the_background", "[platform]")
           == static_cast<int>(InputState::Ready));
     close(terminal);
     close(keyboard);
+}
+
+TEST_CASE("Streams.readAvailable.never_waits", "[platform]")
+{
+    auto const pipe = endo::platform::createPipe();
+    REQUIRE(pipe.has_value());
+    auto const input = (*pipe)->reader();
+    auto bytes = std::array<char, 3> {};
+    CHECK(endo::platform::readAvailable(input, bytes) == 0);
+
+    REQUIRE(endo::platform::writeAll((*pipe)->writer(), "abcd") == endo::platform::WriteResult::Complete);
+    CHECK(endo::platform::readAvailable(input, bytes) == 3);
+    CHECK(std::string_view { bytes.data(), 3 } == "abc");
+    CHECK(endo::platform::readAvailable(input, bytes) == 1);
+    CHECK(bytes.front() == 'd');
+    CHECK(endo::platform::readAvailable(input, bytes) == 0);
+
+    (*pipe)->closeWriter();
+    CHECK(endo::platform::readAvailable(input, bytes) == 0);
 }
 
 #endif
