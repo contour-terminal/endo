@@ -6,6 +6,7 @@
 #include <shell/engine/TestSurroundings.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -127,7 +128,7 @@ struct Fixture
     }
 };
 
-constexpr auto Changed = std::string_view { "directory config has changed since you trusted it" };
+constexpr auto Changed = std::string_view { "it has changed since you allowed it" };
 
 } // namespace
 
@@ -136,7 +137,7 @@ TEST_CASE("RealConfigs.what_was_shown_is_what_runs")
     auto fixture = Fixture {};
     fixture.write("a/.local-env.endo", "import Tools\nopen Tools\n");
     fixture.write("a/Tools.endo", "let shown = 1\n");
-    CHECK(fixture.enter("a").contains("found but not trusted"));
+    CHECK(fixture.enter("a").contains("it does not run until you allow it"));
     CHECK_FALSE(fixture.hasName("shown"));
 
     // The answer is about the text that was there before the question.
@@ -235,8 +236,8 @@ TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
     fixture.allow("a");
     CHECK(fixture.enter("a").empty());
     fixture.allow("a/b");
-    CHECK(fixture.asked.contains("  mine: i64   <- hides what this name means now\n"));
-    CHECK(fixture.asked.contains("  outer: i64   <- hides what this name means now\n"));
+    CHECK(fixture.asked.contains("  mine: i64   <- replaces your value\n"));
+    CHECK(fixture.asked.contains("  outer: i64   <- replaces your value\n"));
 
     // A module or type of the library is an earlier name too.
     fixture.write("c/.local-env.endo", "import Env\ntype Option = A | B\n");
@@ -244,6 +245,26 @@ TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
     fixture.allow("c");
     CHECK(fixture.asked.contains("  Env: module   <- hides what this name means now\n"));
     CHECK(fixture.asked.contains("  Option: type   <- hides what this name means now\n"));
+
+    // `let export` is one thing for people. A value that was there is replaced, and the config's own is not
+    // taken for the user's.
+    REQUIRE(fixture.around.system.variables.setAndExport("EDITOR", "mine").has_value());
+    fixture.write(
+        "d/.local-env.endo",
+        "let export EDITOR = \"d\"\nlet export NEW = \"d\"\nlet export ls = \"d\"\nlet build x = x + 1\n");
+    for (auto const* const state: { "not active", "active" })
+    {
+        CAPTURE(state);
+        fixture.allow("d");
+        CHECK(fixture.asked.contains(
+            "It defines:\n"
+            "  EDITOR: environment variable   <- replaces your value\n"
+            "  NEW: environment variable\n"
+            "  ls: environment variable   <- hides the command or function of this name\n"
+            "  build: function\n"
+            "Trust it"));
+        CHECK(fixture.enter("d").empty());
+    }
 
     // It is active, and hides nothing by its own names.
     fixture.allow("a");
@@ -254,10 +275,25 @@ TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
 TEST_CASE("RealConfigs.where_a_config_was_stopped")
 {
     auto fixture = Fixture {};
-    fixture.write("a/.local-env.endo",
-                  "let export A = \"1\"\nlet rec deep (n: i64) : i64 = 1 + deep (n + 1)\nlet r = deep 1\n");
+    fixture.write(
+        "a/.local-env.endo",
+        "let export A = \"1\"\nlet b = 1\nlet rec deep (n: i64) : i64 = 1 + deep (n + 1)\nlet r = deep 1\n");
     fixture.allow("a");
     // What was defined before counts for the place, although nothing of it stays.
-    CHECK(fixture.enter("a").contains("stopped at line 3"));
+    CHECK(fixture.enter("a").contains("stopped at line 4"));
     CHECK(fixture.around.system.variables.get("A") == std::nullopt);
+}
+
+TEST_CASE("RealConfigs.names_of_commands_are_compared_exactly")
+{
+    auto const fixture = Fixture {};
+    fixture.write("bin/tool", "");
+    std::filesystem::permissions(fixture.home / "bin" / "tool", std::filesystem::perms::owner_all);
+    auto variables = core::platform::testing::TestProcessEnvironment {};
+    REQUIRE(variables.set("PATH", (fixture.home / "bin").string()).has_value());
+#if !defined(_WIN32)
+    CHECK(isCommand("tool", variables, fixture.files));
+#endif
+    // Also where the disk finds the file by this name.
+    CHECK_FALSE(isCommand("Tool", variables, fixture.files));
 }

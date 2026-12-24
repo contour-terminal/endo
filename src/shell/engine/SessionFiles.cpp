@@ -85,7 +85,7 @@ namespace
         return std::unexpected { CommandError { .code = EXIT_FAILURE, .message = std::move(text) } };
     }
 
-    /// @return The command that allows a config. The folder is named only if it can be copied as it is, since
+    /// @return What to do to allow a config. The folder is named only if it can be copied as it is, since
     /// its name can be made by somebody else.
     [[nodiscard]] std::string howToAllow(std::filesystem::path const& config)
     {
@@ -93,8 +93,8 @@ namespace
                                                      "0123456789/._-:\\" };
         auto const folder = shown(std::string_view { commands::fromSystemPath(config.parent_path()) });
         if (folder.find_first_not_of(Harmless) == std::string::npos)
-            return std::format("run 'dirconfig allow {}' to trust it", folder);
-        return "run 'dirconfig allow' in its folder to trust it";
+            return std::format("read it first, then run 'dirconfig allow {}'", folder);
+        return "read it first, then run 'dirconfig allow' in its folder";
     }
 
     /// What a definition is, for people.
@@ -106,7 +106,7 @@ namespace
     };
 
     constexpr auto KindTexts = std::array {
-        KindText { .kind = frontend::DefinedKind::Function, .text = "", .canHideCommand = true },
+        KindText { .kind = frontend::DefinedKind::Function, .text = "function", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Value, .text = "", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Type, .text = "type", .canHideCommand = false },
@@ -176,9 +176,21 @@ bool isCommand(std::string_view name,
                core::Environment const& environment,
                core::platform::FileSystem const& files)
 {
+    // On a disk that does not tell `W` from `w`, a search for one finds the other.
+    auto const hasThisName = [&](std::filesystem::path const& program) {
+        auto const entries = files.listDirectory(program.parent_path());
+        return !entries || std::ranges::any_of(*entries, [&](auto const& entry) {
+            auto const file = commands::fromSystemPath(entry.path.filename());
+            // On Windows, `w` can be `w.exe`.
+            return file == name
+                   || (file.starts_with(name) && file.substr(name.size()).starts_with('.')
+                       && commands::fromSystemPath(program.filename()) != name);
+        });
+    };
     return commands::findCommand(name) != nullptr || commands::isPromptCommand(name)
            || frontend::Catalogue::builtIn().findFunction(name) != nullptr
-           || !platform::searchPath(environment, files, name, platform::SearchExtent::First).empty();
+           || std::ranges::any_of(platform::searchPath(environment, files, name, platform::SearchExtent::All),
+                                  hasThisName);
 }
 
 SessionFiles::SessionFiles(Parts parts, SessionPlaces places):
@@ -455,10 +467,16 @@ std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::pat
         return std::move(judged->config);
     if (judged->trust == Trust::Changed || (judged->trust == Trust::Undecided && mention == Mention::Yes))
     {
-        say(std::format("endo: directory config {}: {}",
-                        judged->trust == Trust::Changed ? "has changed since you trusted it"
-                                                        : "found but not trusted",
-                        inQuotes(config)));
+        // The path of a config has no links in it, unlike that of the folder.
+        auto const isHere = _folder && _parts.files.weaklyCanonical(*_folder) == config.parent_path();
+        auto const what = std::format("{} has a file with settings for the shell, {}",
+                                      isHere ? "this folder" : "a folder above this one",
+                                      inQuotes(config));
+        say(judged->trust == Trust::Changed
+                ? std::format("endo: {}; it has changed since you allowed it, and does not run until you "
+                              "allow it again",
+                              what)
+                : std::format("endo: {}; it does not run until you allow it", what));
         say(std::format("endo: {}", WhatItCanDo));
         say(std::format("endo: {}", howToAllow(config)));
     }
@@ -709,10 +727,11 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
         auto const& file = texts->files().front().path;
         auto const link =
             file == config ? std::string {} : std::format("endo: it is a link to {}\n", inQuotes(file));
-        auto text = std::format("endo: {}\n{}endo: {}\nendo: read the file before you agree\n{}",
+        auto text = std::format("endo: {}\n{}endo: {}\n{}{}",
                                 inQuotes(config),
                                 link,
                                 WhatItCanDo,
+                                consent == Consent::Asked ? "endo: read the file before you agree\n" : "",
                                 describe(config, *names));
         if (consent == Consent::Asked)
         {
@@ -812,22 +831,44 @@ std::string SessionFiles::describe(std::filesystem::path const& config,
         return "It defines no names, but what it runs can still change the shell.\n";
     auto const active = std::ranges::find(_configs, config, &Config::path);
     auto const ownLayer = active != _configs.end() ? active->layer : std::nullopt;
+    // `let export` defines a variable and a value with its name; people know that as one thing.
+    auto const isVariable = [&](std::string_view name) {
+        return std::ranges::any_of(names, [&](frontend::DefinedName const& each) {
+            return each.kind == frontend::DefinedKind::EnvironmentVariable && each.name == name;
+        });
+    };
+    auto const hasValue = [&](std::string_view name) {
+        return std::ranges::any_of(names, [&](frontend::DefinedName const& each) {
+            return each.kind == frontend::DefinedKind::Value && each.name == name;
+        });
+    };
+    constexpr auto Replaces = "   <- replaces your value";
+    auto const hasVariable = [&](std::string const& name) {
+        auto const before = ownLayer ? _parts.engine.hadVariable(*ownLayer, name) : std::nullopt;
+        return before.value_or(_parts.variables.get(name).has_value());
+    };
     auto harmless = std::vector<std::string> {};
     auto text = std::string { "It defines:\n" };
     for (auto const& [name, kind, type]: names)
     {
+        auto const isEnvironment = kind == frontend::DefinedKind::EnvironmentVariable;
+        if (kind == frontend::DefinedKind::Value && isVariable(name))
+            continue;
         auto const& row = textOf(kind);
         auto line =
             std::format("  {}: {}",
                         shown(std::string_view { name }),
                         row.text.empty() ? shown(std::string_view { type }) : std::string { row.text });
         // A project can put any number of names in front, so what matters does not count with them.
-        if (kind == frontend::DefinedKind::EnvironmentVariable)
-            text += line + '\n';
-        else if (row.canHideCommand && _parts.isTaken(name))
+        if ((row.canHideCommand || (isEnvironment && hasValue(name))) && _parts.isTaken(name))
             text += line + "   <- hides the command or function of this name\n";
+        else if (isEnvironment)
+            text += line + (hasVariable(name) || _parts.isDefined(name, ownLayer) ? Replaces : "") + '\n';
         else if (_parts.isDefined(name, ownLayer))
-            text += line + "   <- hides what this name means now\n";
+            text +=
+                line
+                + (kind == frontend::DefinedKind::Value ? Replaces : "   <- hides what this name means now")
+                + '\n';
         else
             harmless.push_back(std::move(line));
     }

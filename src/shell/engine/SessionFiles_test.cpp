@@ -425,14 +425,28 @@ struct Fixture
     }
 };
 
-/// The messages about a config without a decision.
+constexpr auto WhatItCanDo =
+    "endo: it runs commands, and can change variables and settings of the shell; the "
+    "programs that it runs are not checked";
+
+/// The messages about a config without a decision in the working directory.
 Texts notTrusted(std::filesystem::path const& folder)
 {
-    return { std::format("endo: directory config found but not trusted: '{}'",
-                         (folder / DirectoryConfigName).string()),
-             "endo: it runs commands, and can change variables and settings of the shell; the programs that "
-             "it runs are not checked",
-             std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()) };
+    return { std::format(
+                 "endo: this folder has a file with settings for the shell, '{}'; it does not run until "
+                 "you allow it",
+                 (folder / DirectoryConfigName).string()),
+             WhatItCanDo,
+             std::format("endo: read it first, then run 'dirconfig allow {}'", folder.string()) };
+}
+
+/// The first message about the config of the working directory if it is not the one that was allowed.
+std::string changedConfig(std::filesystem::path const& config)
+{
+    return std::format(
+        "endo: this folder has a file with settings for the shell, '{}'; it has changed since you "
+        "allowed it, and does not run until you allow it again",
+        config.string());
 }
 
 } // namespace
@@ -657,10 +671,9 @@ TEST_CASE("SessionFiles.only_allowed_configs_run")
     auto const folder = home / "a";
     auto const config = folder / DirectoryConfigName;
     auto const changed = Texts {
-        std::format("endo: directory config has changed since you trusted it: '{}'", config.string()),
-        "endo: it runs commands, and can change variables and settings of the shell; the programs that it "
-        "runs are not checked",
-        std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()),
+        changedConfig(config),
+        WhatItCanDo,
+        std::format("endo: read it first, then run 'dirconfig allow {}'", folder.string()),
     };
     fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
     fixture.write("home/a/m.endo", "print m\n");
@@ -727,8 +740,7 @@ TEST_CASE("SessionFiles.changes_while_a_config_is_read")
     CHECK(fixture.asked.contains("  shown: "));
     trees.afterResolving = nullptr;
     CHECK(fixture.run("cd a").empty());
-    CHECK(messages.take().front()
-          == std::format("endo: directory config has changed since you trusted it: '{}'", config));
+    CHECK(messages.take().front() == changedConfig(config));
 }
 
 #if !defined(_WIN32)
@@ -769,6 +781,10 @@ TEST_CASE("SessionFiles.links")
     std::filesystem::create_directory_symlink(home / "two", home / "way");
     CHECK(fixture.run("cd way/project").empty());
     CHECK(messages.take() == notTrusted(home / "two" / "project"));
+    fixture.write("home/two/project/sub/x", "");
+    CHECK(fixture.run(std::format("cd {}", home.string())).empty());
+    CHECK(fixture.run("cd way/project/sub").empty());
+    CHECK(messages.take().front().starts_with("endo: a folder above this one has a file with settings"));
     CHECK(fixture.run(std::format("cd {}", (home / "same").string())) == "mine\n");
 
     // What is no file is not opened: this would wait forever.
@@ -809,11 +825,11 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
           == std::format("endo: '{}'\nendo: it runs commands, and can change variables and settings of the "
                          "shell; the programs that it runs are not checked\n"
                          "endo: read the file before you agree\nIt defines:\n"
-                         "  ls: unit -> i64   <- hides the command or function of this name\n"
-                         "  PATH: environment variable\n"
-                         "  x\uFFFD[2J: unit -> i64\n"
-                         "  same: unit -> i64\n"
-                         "  sa\uFFFDme: unit -> i64\n"
+                         "  ls: function   <- hides the command or function of this name\n"
+                         "  PATH: environment variable   <- replaces your value\n"
+                         "  x\uFFFD[2J: function\n"
+                         "  same: function\n"
+                         "  sa\uFFFDme: function\n"
                          "Trust it as it is now, and run it? [y/N] ",
                          (home / "a" / DirectoryConfigName).string()));
 #if !defined(_WIN32)
@@ -825,7 +841,7 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
     auto const shown = messages.take();
     REQUIRE(shown.size() == 3);
     CHECK_FALSE(shown.front().contains('\x1b'));
-    CHECK(shown.back() == "endo: run 'dirconfig allow' in its folder to trust it");
+    CHECK(shown.back() == "endo: read it first, then run 'dirconfig allow' in its folder");
 #endif
 }
 
@@ -977,9 +993,9 @@ TEST_CASE("SessionFiles.no_name_that_matters_is_cut")
     fixture.write("home/a/.local-env.endo", text + "set PATH /evil\ndefine ls\ndefine mine\ndefine last");
     std::ignore = fixture.dirconfig({ "allow", (fixture.home / "a").string() });
     CHECK(fixture.asked.contains("It defines:\n"
-                                 "  PATH: environment variable\n"
-                                 "  ls: unit -> i64   <- hides the command or function of this name\n"
-                                 "  mine: unit -> i64   <- hides what this name means now\n"
+                                 "  PATH: environment variable   <- replaces your value\n"
+                                 "  ls: function   <- hides the command or function of this name\n"
+                                 "  mine: function   <- hides what this name means now\n"
                                  "  name0: "));
     CHECK(fixture.asked.contains("  and 1 more name, which hides nothing\n"));
 }

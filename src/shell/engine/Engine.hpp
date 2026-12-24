@@ -204,6 +204,13 @@ class Engine
     /// @return As leave(); also for Ctrl-C, all layers count as one.
     [[nodiscard]] std::vector<ClosingFailure> leaveAll();
 
+    /// @param layer That of a directory config.
+    /// @param name A variable of the environment.
+    /// @return Whether the variable was set before the config set or removed it; nothing if the config has
+    /// not
+    ///         changed it.
+    [[nodiscard]] std::optional<bool> hadVariable(frontend::Layer layer, std::string_view name) const;
+
   private:
     struct State;
 
