@@ -2,12 +2,14 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <csignal>
 
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 
 #include <poll.h>
+#include <pthread.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -133,6 +135,31 @@ WriteResult writeAll(core::platform::NativeHandle output,
             return errno == EPIPE ? WriteResult::Closed : WriteResult::Failed;
     }
     return WriteResult::Complete;
+}
+
+WriteResult writeAllUnsignalled(core::platform::NativeHandle output, std::string_view text)
+{
+    // The signal goes to the thread that writes. So this thread holds it back, and takes it away afterwards
+    // if it was not there before.
+    auto pipeSignal = sigset_t {};
+    sigemptyset(&pipeSignal);
+    sigaddset(&pipeSignal, SIGPIPE);
+    auto before = sigset_t {};
+    if (pthread_sigmask(SIG_BLOCK, &pipeSignal, &before) != 0)
+        return WriteResult::Failed;
+    auto const isPending = [] {
+        auto pending = sigset_t {};
+        return sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) == 1;
+    };
+    auto const wasPending = isPending();
+    auto const result = writeAll(output, text);
+    if (!wasPending && isPending())
+    {
+        auto signal = 0;
+        sigwait(&pipeSignal, &signal);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    return result;
 }
 
 } // namespace endo::platform

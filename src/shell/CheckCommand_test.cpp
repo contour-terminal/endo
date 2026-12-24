@@ -1327,9 +1327,10 @@ class ScriptedSolver final: public endo::verifier::Solver
 [[nodiscard]] CheckSettings withSolver(endo::verifier::Verdict const& verdict, int& questions)
 {
     auto settings = CheckSettings {};
-    settings.openSolver = [&questions, verdict] {
-        return std::make_unique<ScriptedSolver>(verdict, questions);
-    };
+    settings.solvers.push_back(
+        { .name = "scripted", .help = "Always says the same", .open = [&questions, verdict] {
+             return std::make_unique<ScriptedSolver>(verdict, questions);
+         } });
     return settings;
 }
 
@@ -1391,6 +1392,35 @@ TEST_CASE("CheckCommand: what is not proven is an error")
     auto const missing = run(files, { "/p/a.endo", "--prove" }, CheckSettings {});
     CHECK(missing.status == 2);
     CHECK(missing.err.contains("needs the solver Z3"));
+}
+
+TEST_CASE("CheckCommand: which solver is asked")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "uses console\nlet half (n: i64): i64 = n / 2\nprintln (half 4)\n");
+    auto ofFirst = 0;
+    auto ofSecond = 0;
+    auto settings = withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, ofFirst);
+    auto other =
+        withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, ofSecond).solvers.front();
+    other.name = "other";
+    settings.solvers.push_back(std::move(other));
+
+    CHECK(run(files, { "/p/a.endo", "--prove" }, settings).status == 0);
+    CHECK((ofFirst > 0 && ofSecond == 0));
+    ofFirst = 0;
+    CHECK(run(files, { "/p/a.endo", "--prove", "--solver", "other" }, settings).status == 0);
+    CHECK((ofFirst == 0 && ofSecond > 0));
+
+    auto const unknown = run(files, { "/p/a.endo", "--prove", "--solver=cvc5" }, settings);
+    CHECK(unknown.status == 2);
+    CHECK(unknown.err.contains("there is no solver 'cvc5', only 'scripted', 'other'"));
+    // It would do nothing.
+    auto const alone = run(files, { "/p/a.endo", "--solver=other" }, settings);
+    CHECK(alone.status == 2);
+    CHECK(alone.err.contains("'--solver' needs '--prove'"));
+    CHECK(run(files, { "--help" }, settings).out.contains("  other              Always says the same\n"));
 }
 
 TEST_CASE("CheckCommand: what no proof is about is an error too")

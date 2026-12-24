@@ -35,6 +35,7 @@ struct Verdict
     Answer answer {};
     std::vector<ExampleValue> example; ///< For Disproven.
     std::string reason;                ///< For Unknown.
+    bool operator==(Verdict const&) const = default;
 };
 
 /// Why a solver gives no answer at all.

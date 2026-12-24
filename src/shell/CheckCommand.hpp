@@ -33,6 +33,15 @@ enum class ErrorTarget : uint8_t
     Terminal, ///< To a terminal.
 };
 
+/// A solver that `--solver` can name.
+struct SolverChoice
+{
+    std::string name; ///< Its name for the option.
+    std::string help; ///< What it is, for the help.
+    /// Gives the solver, or says why it cannot be asked.
+    std::function<std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError>()> open;
+};
+
 /// What `endo check` takes from its surroundings.
 struct CheckSettings
 {
@@ -44,8 +53,8 @@ struct CheckSettings
     /// Tells how many names a file has (hard links), since `--fix` gives only one of them the new text.
     /// Empty: nobody knows.
     std::function<std::uintmax_t(std::filesystem::path const&)> namesOf;
-    /// Gives the solver for `--prove`. Empty: there is none.
-    std::function<std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError>()> openSolver;
+    /// The solvers that `--prove` can ask. The first one is asked unless `--solver` names another.
+    std::vector<SolverChoice> solvers;
 };
 
 /// @param environment Read for the folder of the user's modules, see moduleFolders(), and for `NO_COLOR`.

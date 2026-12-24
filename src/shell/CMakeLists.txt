@@ -475,6 +475,10 @@ install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:endo-bin> DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
+# Endo loads it from there, see src/verifier/Z3Library.cpp. Not in CMAKE_INSTALL_LIBDIR, whose name differs.
+if(ENDO_Z3_FILE)
+    install(PROGRAMS "${ENDO_Z3_FILE}" DESTINATION lib/endo)
+endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
