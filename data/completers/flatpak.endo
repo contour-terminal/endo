@@ -1,4 +1,20 @@
-let flatpak_complete args prefix =
+// Completer for flatpak, with the installed applications and the remotes
+
+uses process, state
+
+/// @return An entry for each line that is not empty. No entries if the command failed.
+let entries (output: result<list<str>, Error>) =
+    match output with
+    | Ok names -> names |> filter (_ != "") |> map Completion.entry
+    | Error _ -> []
+
+let installed_apps () = entries (& flatpak list --app --columns=application | (lines))
+
+let installed_refs () = entries (& flatpak list --columns=application | (lines))
+
+let remotes () = entries (& flatpak remotes --columns=name | (lines))
+
+let flatpak_complete (args: list<str>) (prefix: str) =
     let subcommands = [
         Completion.described "run" "Run an application";
         Completion.described "install" "Install an application";
@@ -55,15 +71,9 @@ let flatpak_complete args prefix =
     | [] when startsWith "-" prefix -> options
     | [] -> subcommands
     | ["run"] when startsWith "-" prefix -> run_options
-    | ["run"] | ["kill"] | ["override"] -> $(flatpak list --app --columns=application)
-        |> split "\n"
-        |> filter (_ != "")
-    | ["uninstall"] | ["update"] | ["info"] -> $(flatpak list --columns=application)
-        |> split "\n"
-        |> filter (_ != "")
-    | ["remote-delete"] | ["remote-modify"] | ["remote-ls"] | ["remote-info"] -> $(flatpak remotes --columns=name)
-        |> split "\n"
-        |> filter (_ != "")
+    | ["run"] | ["kill"] | ["override"] -> installed_apps ()
+    | ["uninstall"] | ["update"] | ["info"] -> installed_refs ()
+    | ["remote-delete"] | ["remote-modify"] | ["remote-ls"] | ["remote-info"] -> remotes ()
     | _ -> []
 
 Completion.register "flatpak" flatpak_complete

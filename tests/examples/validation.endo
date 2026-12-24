@@ -16,5 +16,5 @@
 # expect: try Some 42 = 42
 # expect: try None = 99
 # expect:
-# source-file: data/strict/examples/validation.endo
+# source-file: examples/validation.endo
 # mode: check

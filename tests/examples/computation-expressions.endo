@@ -5,5 +5,5 @@
 # expect: true
 # expect: 20
 # expect:
-# source-file: data/strict/examples/computation-expressions.endo
+# source-file: examples/computation-expressions.endo
 # mode: check

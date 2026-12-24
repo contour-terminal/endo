@@ -6,7 +6,7 @@
 # expect: -R
 # expect: --repo
 # expect:
-# source-file: data/strict/completers/gh.endo
+# source-file: data/completers/gh.endo
 # mode: check
 
 uses console

@@ -18,5 +18,5 @@
 # expect: double 3.5 = 7.0
 # expect: area = 78.53975
 # expect:
-# source-file: data/strict/examples/floats.endo
+# source-file: examples/floats.endo
 # mode: check

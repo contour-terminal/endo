@@ -9,5 +9,5 @@
 # expect: swap (1, 2) = (2, 1)
 # expect: (5, 10) |> get_first = 5
 # expect:
-# source-file: data/strict/examples/tuples.endo
+# source-file: examples/tuples.endo
 # mode: check

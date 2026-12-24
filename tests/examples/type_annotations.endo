@@ -19,5 +19,5 @@
 # expect: 42
 # expect: 100
 # expect:
-# source-file: data/strict/examples/type_annotations.endo
+# source-file: examples/type_annotations.endo
 # mode: check

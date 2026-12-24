@@ -15,5 +15,5 @@
 # expect: 3
 # expect: 3
 # expect:
-# source-file: data/strict/examples/basics.endo
+# source-file: examples/basics.endo
 # mode: check

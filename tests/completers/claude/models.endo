@@ -8,7 +8,7 @@
 # expect: claude-sonnet-4-6
 # expect: claude-haiku-4-5-20251001
 # expect:
-# source-file: data/strict/completers/claude.endo
+# source-file: data/completers/claude.endo
 # mode: check
 
 uses console

@@ -11,5 +11,5 @@
 # expect: Line 2
 # expect: Line 3
 # expect:
-# source-file: data/strict/examples/file_io.endo
+# source-file: examples/file_io.endo
 # mode: check

@@ -13,7 +13,7 @@
 # expect: trigger
 # expect: view
 # expect:
-# source-file: data/strict/completers/glab.endo
+# source-file: data/completers/glab.endo
 # mode: check
 
 uses console

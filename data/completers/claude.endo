@@ -1,4 +1,8 @@
-let claude_complete args prefix =
+// Completer for claude
+
+uses state
+
+let claude_complete (args: list<str>) (prefix: str) =
     let subcommands = [
         Completion.described "mcp" "Manage MCP servers";
         Completion.described "auth" "Manage authentication";
@@ -70,11 +74,11 @@ let claude_complete args prefix =
     match args with
     | [] when startsWith "-" prefix -> options
     | [] -> subcommands
-    | ["--model"] | ["--fallback-model"] | [_; "--model"] | [_; "--fallback-model"] -> models
-    | ["--permission-mode"] | [_; "--permission-mode"] -> permission_modes
-    | ["--output-format"] | [_; "--output-format"] -> output_formats
-    | ["--input-format"] | [_; "--input-format"] -> input_formats
-    | ["--effort"] | [_; "--effort"] -> effort_levels
+    | ["--model"] | ["--fallback-model"] | [_; "--model"] | [_; "--fallback-model"] -> models |> map Completion.entry
+    | ["--permission-mode"] | [_; "--permission-mode"] -> permission_modes |> map Completion.entry
+    | ["--output-format"] | [_; "--output-format"] -> output_formats |> map Completion.entry
+    | ["--input-format"] | [_; "--input-format"] -> input_formats |> map Completion.entry
+    | ["--effort"] | [_; "--effort"] -> effort_levels |> map Completion.entry
     | [_] when startsWith "-" prefix -> options
     | ["mcp"] -> mcp_subcommands
     | ["auth"] -> auth_subcommands

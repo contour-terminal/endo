@@ -5,7 +5,7 @@
 # expect: logout
 # expect: status
 # expect:
-# source-file: data/strict/completers/claude.endo
+# source-file: data/completers/claude.endo
 # mode: check
 
 uses console

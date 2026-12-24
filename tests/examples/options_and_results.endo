@@ -18,5 +18,5 @@
 # expect: try Some 42 = 42
 # expect: try None = 99
 # expect:
-# source-file: data/strict/examples/options_and_results.endo
+# source-file: examples/options_and_results.endo
 # mode: check

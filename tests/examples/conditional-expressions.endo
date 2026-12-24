@@ -6,5 +6,5 @@
 # expect: 5 equals 5.
 # expect: 5 is less than 10.
 # expect:
-# source-file: data/strict/examples/conditional-expressions.endo
+# source-file: examples/conditional-expressions.endo
 # mode: check

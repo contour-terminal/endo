@@ -1,5 +1,7 @@
 // Basic arithmetic and variable bindings
 
+uses console
+
 let x = 42
 
 let y = 10
@@ -30,8 +32,8 @@ let greeting = "hello" + " world"
 
 println greeting
 
-// Auto-coercion in string concatenation
-let msg = "count: " + 42
+// Other values become text in an interpolated string
+let msg = $"count: {x}"
 
 println msg
 

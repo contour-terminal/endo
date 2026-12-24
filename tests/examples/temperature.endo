@@ -14,5 +14,5 @@
 # expect: 20C (68F) is comfortable
 # expect: -10C (14F) is freezing
 # expect:
-# source-file: data/strict/examples/temperature.endo
+# source-file: examples/temperature.endo
 # mode: check

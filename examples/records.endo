@@ -1,11 +1,11 @@
-// Records: named product types with field access, update, and pattern matching
+// Named product types with field access, update, and pattern matching
+
+uses console
 
 // Define a record type
+type Person = { name: str; age: i64 }
 
 // Create record values
-
-type Person = { name: string; age: int }
-
 let alice = { name = "Alice"; age = 30 }
 
 let bob = { name = "Bob"; age = 25 }
@@ -37,18 +37,19 @@ print "bob next birthday age = "
 println next_birthday.age
 
 // Records passed to functions
-let greet p = $"Hello, {p.name}!"
+let greet (p: Person) = $"Hello, {p.name}!"
 
 println (greet alice)
 println (greet bob)
 
+// p must be a Person: no other visible record has a field age
 let is_adult p = p.age >= 18
 
 print "alice is adult: "
 println (is_adult alice)
 
 // Record pattern matching
-let get_name p =
+let get_name (p: Person) =
     match p with
     | { name; age } -> name
 
@@ -56,7 +57,7 @@ print "get_name alice = "
 println (get_name alice)
 
 // Pattern matching with guards
-let describe p =
+let describe (p: Person) =
     match p with
     | { name; age } when age >= 30 -> $"{name} is experienced"
     | { name; age } -> $"{name} is young"

@@ -19,5 +19,5 @@
 # expect: 4
 # expect: 6
 # expect:
-# source-file: data/strict/examples/lazy_sequences.endo
+# source-file: examples/lazy_sequences.endo
 # mode: check

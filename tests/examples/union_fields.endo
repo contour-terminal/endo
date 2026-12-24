@@ -18,5 +18,5 @@
 # expect: sq area = 25
 # expect: tri area = 12
 # expect:
-# source-file: data/strict/examples/union_fields.endo
+# source-file: examples/union_fields.endo
 # mode: check

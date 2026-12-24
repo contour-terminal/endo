@@ -1,4 +1,8 @@
-let gh_complete args prefix =
+// Completer for gh
+
+uses state
+
+let gh_complete (args: list<str>) (prefix: str) =
     let commands = [
         Completion.described "auth" "Authenticate with GitHub";
         Completion.described "browse" "Open repo in browser";

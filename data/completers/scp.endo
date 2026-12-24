@@ -1,4 +1,10 @@
-let scp_complete args prefix =
+// Completer for scp
+
+uses fs.read, env, state
+
+import SshHosts
+
+let scp_complete (args: list<str>) (prefix: str) =
     let scp_options = [
         Completion.described "-P" "Port number"; Completion.described "-i" "Identity file";
         Completion.described "-F" "Config file"; Completion.described "-o" "SSH option";
@@ -9,6 +15,6 @@ let scp_complete args prefix =
     ]
     match args with
     | _ when startsWith "-" prefix -> scp_options
-    | _ -> ssh_hosts ()
+    | _ -> SshHosts.ssh_hosts () |> map Completion.entry
 
 Completion.register "scp" scp_complete

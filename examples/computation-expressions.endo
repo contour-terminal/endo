@@ -1,22 +1,23 @@
-# Computation Expressions
-# Block arguments { ... } are automatically passed as thunks to functions.
+// Blocks in braces as the body of a function
 
-# The `time` builtin measures execution time
+uses console, clock
+
+// The `time` builtin measures how long a function runs
 let elapsed = time fun () ->
-    { let data = [1; 2; 3; 4; 5]; map (_ * 2) data }
+    { let data = [1.0; 2.0; 3.0; 4.0; 5.0]; map (_ * 2.0) data }
 
-println (formatTimeSpan elapsed)
+println (elapsed >= 0ms)
 
-# time with let binding and field access
+// time with let binding and field access
 let t = time fun () ->
     { let x = 10; x * 2 }
 
-println t.milliseconds
+println (t.milliseconds >= 0)
 
-# User-defined functions accepting computation expressions
-let run (f: unit -> int) = f ()
+// User-defined functions accepting computation expressions
+let run (f: unit -> i64) = f ()
 
-let result = run fun () ->
+let answer = run fun () ->
     { let x = 10; x * 2 }
 
-println result
+println answer

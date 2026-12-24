@@ -35,7 +35,7 @@
 # expect: permission-set
 # expect: permission-show
 # expect:
-# source-file: data/strict/completers/flatpak.endo
+# source-file: data/completers/flatpak.endo
 # mode: check
 
 uses console

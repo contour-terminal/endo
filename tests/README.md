@@ -102,7 +102,7 @@ Not converted from these folders:
 
 From `examples/` and `data/completers/`, every file was converted. In them:
 
-The programs themselves are in `data/strict/`, as they are shipped. The files in `examples/` and in the folders of
+The programs themselves are in `examples/` and `data/completers/`, as they are shipped. The files in `examples/` and in the folders of
 `completers/` load them with `# source-file:`, so what users get is what is tested. `clauses/` has the forms of five
 examples with `requires`, `decreases` and `where`, which are not shipped as long as clauses are not supported.
 

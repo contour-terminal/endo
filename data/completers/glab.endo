@@ -1,4 +1,8 @@
-let glab_complete args prefix =
+// Completer for glab
+
+uses state
+
+let glab_complete (args: list<str>) (prefix: str) =
     let commands = [
         Completion.described "alias" "Manage aliases";
         Completion.described "api" "Make API requests";

@@ -1,4 +1,6 @@
-// Floating-point arithmetic and mixed-type operations
+// Floating-point arithmetic and conversions
+
+uses console
 
 let pi = 3.14
 
@@ -24,25 +26,26 @@ println (2.0 ** 3.0)
 print "-3.14 = "
 println (-3.14)
 
-// Mixed int/float arithmetic (auto-promotes to float)
-print "1 + 2.5 = "
-println (1 + 2.5)
-print "2.5 + 1 = "
-println (2.5 + 1)
+// A whole number must be converted before it meets a float
+let one = 1
+
+print "f64 one + 2.5 = "
+println (f64 one + 2.5)
+print "2.5 + f64 one = "
+println (2.5 + f64 one)
 
 // Comparisons
-print "2.5 < 3.0 ? "
-println (if 2.5 < 3.0 then "yes"
-else "no")
-print "3.0 > 2.5 ? "
-println (if 3.0 > 2.5 then "yes"
-else "no")
-print "2.5 == 2.5 ? "
-println (if 2.5 == 2.5 then "yes"
-else "no")
+let yesOrNo condition = if condition then "yes" else "no"
 
-// Float-to-string coercion in concatenation
-println ("pi=" + 3.14)
+print "2.5 < 3.0 ? "
+println (yesOrNo (2.5 < 3.0))
+print "3.0 > 2.5 ? "
+println (yesOrNo (3.0 > 2.5))
+print "2.5 == 2.5 ? "
+println (yesOrNo (2.5 == 2.5))
+
+// Floats in an interpolated string
+println $"pi={pi}"
 
 // Functions with float arguments
 let double x = x * 2.0

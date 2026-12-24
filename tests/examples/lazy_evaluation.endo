@@ -8,5 +8,5 @@
 # expect: Same result:  true
 # expect: 42
 # expect:
-# source-file: data/strict/examples/lazy_evaluation.endo
+# source-file: examples/lazy_evaluation.endo
 # mode: check

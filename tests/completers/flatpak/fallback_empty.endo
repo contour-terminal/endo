@@ -3,7 +3,7 @@
 # description: Flatpak completer: fallback returns empty
 # expect-exit: 0
 # expect:
-# source-file: data/strict/completers/flatpak.endo
+# source-file: data/completers/flatpak.endo
 # mode: check
 
 uses console

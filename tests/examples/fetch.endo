@@ -2,5 +2,5 @@
 #
 # description: Download a file with fetch
 # skip: requires network access
-# source-file: data/strict/examples/fetch.endo
+# source-file: examples/fetch.endo
 # mode: check

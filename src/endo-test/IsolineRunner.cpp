@@ -91,7 +91,7 @@ namespace
     constexpr auto StandardLibraryPath = std::string_view { "STDLIB" };
 
     /// That folder, for the strict language.
-    constexpr auto StrictLibraryFolder = std::string_view { "data/strict/stdlib" };
+    constexpr auto StrictLibraryFolder = std::string_view { "data/stdlib" };
 
     /// The message if a source is accepted that should not be.
     constexpr auto ErrorNotFound = std::string_view { "Expected an error, but the source has none" };

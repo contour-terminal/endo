@@ -1,21 +1,23 @@
-// Recursive functions with tail-call optimization
+// Recursive functions with tail calls
 
-// Factorial with accumulator
-let rec factorial n acc =
-    match n with
-    | 0 -> acc
-    | _ -> factorial (n - 1) (n * acc)
+uses console
+
+// Factorial with accumulator; None if the result does not fit
+let rec factorial (n: i64) (acc: i64): option<i64> =
+    if n <= 0 then Some acc
+    else factorial (n - 1) (checkedMul n acc)?
 
 print "5! = "
 println (factorial 5 1)
 print "10! = "
 println (factorial 10 1)
+print "21! = "
+println (factorial 21 1)
 
-// Fibonacci with two accumulators
-let rec fib n a b =
-    match n with
-    | 0 -> a
-    | _ -> fib (n - 1) b (a + b)
+// Fibonacci with two accumulators that have no limits
+let rec fib (n: i64) (a: bigint) (b: bigint): bigint =
+    if n <= 0 then a
+    else fib (n - 1) b (a + b)
 
 print "fib(10) = "
 println (fib 10 0 1)
@@ -23,7 +25,7 @@ print "fib(20) = "
 println (fib 20 0 1)
 
 // Greatest common divisor (Euclidean algorithm)
-let rec gcd a b =
+let rec gcd (a: i64) (b: i64): i64 =
     match b with
     | 0 -> a
     | _ -> gcd b (a % b)
@@ -34,32 +36,28 @@ print "gcd(100, 75) = "
 println (gcd 100 75)
 
 // Sum 1..n
-let rec sum n acc =
-    match n with
-    | 0 -> acc
-    | _ -> sum (n - 1) (acc + n)
+let rec sumTo (n: i64) (acc: bigint): bigint =
+    if n <= 0 then acc
+    else sumTo (n - 1) (acc + bigint n)
 
 print "sum(1..100) = "
-println (sum 100 0)
+println (sumTo 100 0)
 
-// Countdown to zero (tests deep tail recursion)
-let rec countdown n =
-    match n with
-    | 0 -> 0
-    | _ -> countdown (n - 1)
+// Countdown to zero. A call at the end of a function needs no memory, however deep it goes.
+let rec countdown (n: i64) =
+    if n <= 0 then 0
+    else countdown (n - 1)
 
 print "countdown(1000) = "
 println (countdown 1000)
 
-// Mutual recursion: `and` links two functions into a joint definition
-let rec isEven n =
-    match n with
-    | 0 -> 1
-    | _ -> isOdd (n - 1)
-and isOdd n =
-    match n with
-    | 0 -> 0
-    | _ -> isEven (n - 1)
+// Mutual recursion: `and` links two functions into a joint definition. These two are for numbers from 0.
+let rec isEven (n: i64): bool =
+    if n < 2 then n == 0
+    else isOdd (n - 1)
+and isOdd (n: i64): bool =
+    if n < 2 then n == 1
+    else isEven (n - 1)
 
 print "isEven(4) = "
 println (isEven 4)
@@ -70,10 +68,11 @@ println (isOdd 5)
 print "isOdd(8) = "
 println (isOdd 8)
 
-// Recursion with if-then-else instead of match
-let rec fact n acc =
-    if n <= 1 then acc
-    else fact (n - 1) (acc * n)
+// Recursion with match instead of if-then-else
+let rec fact (n: i64) (acc: i64): option<i64> =
+    match n with
+    | _ when n <= 1 -> Some acc
+    | _ -> fact (n - 1) (checkedMul acc n)?
 
 print "fact(6) = "
 println (fact 6 1)

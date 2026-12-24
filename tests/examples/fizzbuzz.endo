@@ -12,5 +12,5 @@
 # expect: FizzBuzz
 # expect: FizzBuzz
 # expect:
-# source-file: data/strict/examples/fizzbuzz.endo
+# source-file: examples/fizzbuzz.endo
 # mode: check

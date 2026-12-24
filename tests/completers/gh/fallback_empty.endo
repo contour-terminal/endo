@@ -2,7 +2,7 @@
 #
 # description: GH completer: empty completions for unknown context
 # expect-exit: 0
-# source-file: data/strict/completers/gh.endo
+# source-file: data/completers/gh.endo
 # mode: check
 
 uses console

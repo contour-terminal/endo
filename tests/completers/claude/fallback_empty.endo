@@ -2,7 +2,7 @@
 #
 # description: Claude completer: empty completions for unknown context
 # expect-exit: 0
-# source-file: data/strict/completers/claude.endo
+# source-file: data/completers/claude.endo
 # mode: check
 
 uses console

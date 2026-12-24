@@ -17,5 +17,5 @@
 # expect: fact(6) = Some 720
 # expect: countdown via pipe = 0
 # expect:
-# source-file: data/strict/examples/recursion.endo
+# source-file: examples/recursion.endo
 # mode: check

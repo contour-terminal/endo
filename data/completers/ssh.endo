@@ -1,4 +1,10 @@
-let ssh_complete args prefix =
+// Completer for ssh
+
+uses fs.read, env, state
+
+import SshHosts
+
+let ssh_complete (args: list<str>) (prefix: str) =
     let ssh_options = [
         Completion.described "-p" "Port number"; Completion.described "-i" "Identity file";
         Completion.described "-l" "Login name";
@@ -16,6 +22,6 @@ let ssh_complete args prefix =
     ]
     match args with
     | _ when startsWith "-" prefix -> ssh_options
-    | _ -> ssh_hosts ()
+    | _ -> SshHosts.ssh_hosts () |> map Completion.entry
 
 Completion.register "ssh" ssh_complete

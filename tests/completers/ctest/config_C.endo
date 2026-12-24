@@ -6,7 +6,7 @@
 # expect: RelWithDebInfo
 # expect: MinSizeRel
 # expect:
-# source-file: data/strict/completers/ctest.endo
+# source-file: data/completers/ctest.endo
 # mode: check
 
 uses console

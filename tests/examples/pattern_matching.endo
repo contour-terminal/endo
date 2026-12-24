@@ -20,5 +20,5 @@
 # expect: 1
 # expect: 0
 # expect:
-# source-file: data/strict/examples/pattern_matching.endo
+# source-file: examples/pattern_matching.endo
 # mode: check

@@ -21,7 +21,7 @@
 # expect: -4
 # expect: -6
 # expect:
-# source-file: data/strict/completers/ssh.endo
+# source-file: data/completers/ssh.endo
 # mock-env: HOME=.
 # mode: check
 # aux-file: .ssh/config

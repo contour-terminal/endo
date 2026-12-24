@@ -1,15 +1,17 @@
 // Type annotations for variables, function parameters, and return types
 
+uses console
+
 // Annotated variable bindings
-let x: int = 42
+let x: i64 = 42
 
 println x
 
-let name: string = "Alice"
+let name: str = "Alice"
 
 println name
 
-let pi: float = 3.14159
+let pi: f64 = 3.14159
 
 println pi
 
@@ -18,36 +20,36 @@ let active: bool = true
 println active
 
 // Function with annotated parameters and return type
-let add (x: int) (y: int): int = x + y
+let add (x: bigint) (y: bigint): bigint = x + y
 
 println (add 3 4)
 
 // Mixed annotated and bare parameters
-let scale (factor: int) n = factor * n
+let scale (factor: bigint) n = factor * n
 
 println (scale 3 7)
 
-// Return type annotation only
-let square x: int = x * x
+// Types of the parameter and the result
+let square (x: i64): i64 = x * x
 
 println (square 6)
 
 // Annotated lambda expressions
-let double = fun (x: int) -> x * 2
+let double = fun (x: bigint) -> x * 2
 
 println (double 5)
 
-let greet = fun (name: string) -> "Hello, " + name
+let greet = fun (name: str) -> "Hello, " + name
 
 println (greet "Bob")
 
 // Multi-parameter annotated lambda
-let mul = fun (x: int) (y: int) -> x * y
+let mul = fun (x: bigint) (y: bigint) -> x * y
 
 println (mul 4 5)
 
 // Function type annotation on binding
-let inc: int -> int = _ + 1
+let inc: bigint -> bigint = _ + 1
 
 println (inc 9)
 
@@ -57,25 +59,24 @@ let add10 = add 10
 println (add10 20)
 
 // Recursive function with annotations
-let rec factorial (n: int) (acc: int): int =
-    match n with
-    | 0 -> acc
-    | _ -> factorial (n - 1) (acc * n)
+let rec factorial (n: i64) (acc: bigint): bigint =
+    if n <= 0 then acc
+    else factorial (n - 1) (acc * bigint n)
 
 println (factorial 6 1)
 
 // Annotated let-in expressions
-let result = let a: int = 10 in a * a
+let hundred = let a: i64 = 10 in a * a
 
-println result
+println hundred
 
 // Pipelines with annotated functions
-let negate (x: int): int = 0 - x
+let negate (x: bigint): bigint = 0 - x
 
 println (5 |> double |> negate)
 
 // Option and result type annotations
-let maybe: option<int> = Some 42
+let maybe: option<i64> = Some 42
 
 let m =
     match maybe with
@@ -84,7 +85,7 @@ let m =
 
 println m
 
-let ok_val: result<int, string> = Ok 100
+let ok_val: result<i64, str> = Ok 100
 
 let r =
     match ok_val with

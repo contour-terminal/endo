@@ -13,5 +13,5 @@
 # expect: 3 |> square |> double = 18
 # expect: sum 1..10 = 55
 # expect:
-# source-file: data/strict/examples/calculator.endo
+# source-file: examples/calculator.endo
 # mode: check

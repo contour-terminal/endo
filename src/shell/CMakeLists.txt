@@ -244,7 +244,7 @@ target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_
 
 target_compile_definitions(endo-shell PRIVATE
     ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
-    ENDO_STRICT_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/strict/completers"
+    ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
 )
 
 if(ENDO_TRACE_VM)
@@ -372,7 +372,7 @@ if(ENDO_TESTING)
         "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
         "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
     add_test(NAME engine-format
-        COMMAND endo-bin format --stdout ${CMAKE_SOURCE_DIR}/data/strict/completers/gh.endo)
+        COMMAND endo-bin format --stdout ${CMAKE_SOURCE_DIR}/data/completers/gh.endo)
     set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
@@ -464,10 +464,6 @@ if(WIN32)
 endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/completers/
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/completers)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/stdlib/
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/stdlib)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 
