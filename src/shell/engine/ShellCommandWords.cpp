@@ -8,8 +8,12 @@
 #include <shell/engine/ShellCommandWords.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <ranges>
 #include <utility>
+
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/check/ClosestName.hpp>
 
 namespace endo::engine
 {
@@ -22,6 +26,24 @@ namespace
     constexpr auto KeepsAnswer = std::chrono::seconds { 5 };
     /// How likely an answer of such a function is meant, before the word so far counts.
     constexpr auto RegisteredScore = 60;
+    /// How many files in the search path may be read just to say what a command could have been.
+    constexpr auto MostFilesToRead = std::size_t { 5000 };
+
+    /// How likely a built-in command is meant: less than a name of the user, but more than a program.
+    constexpr auto BuiltinCommandScore = 80;
+
+    /// @return The commands that Endo implements itself.
+    [[nodiscard]] std::vector<CompletionCandidate> builtinCommands()
+    {
+        return frontend::BuiltinCommands | std::views::transform([](auto const& builtin) {
+                   return CompletionCandidate { .text = std::string { builtin.name },
+                                                .displayText = std::string { builtin.name },
+                                                .description = "built-in command",
+                                                .detail = {},
+                                                .kind = CompletionKind::Command };
+               })
+               | std::ranges::to<std::vector>();
+    }
 
     /// @return The kind of the place as today's completers call it.
     [[nodiscard]] CompletionContextType typeOf(ide::CompletionSpot const& spot)
@@ -49,7 +71,8 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
     _earlierLines { std::make_unique<HistoryCompleter>(history, environment, workingDirectory, files) },
     _registered { std::move(registered) }
 {
-    _providers.push_back(std::make_unique<CommandCompleter>(_programs, environment, history));
+    _providers.push_back(std::make_unique<CommandCompleter>(
+        _programs, environment, history, builtinCommands(), BuiltinCommandScore));
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
     _providers.push_back(createCommandSpecCompleter(
         *_processes, _programs, environment, commands::Availability::StrictLanguage));
@@ -123,6 +146,17 @@ std::optional<std::string> ShellCommandWords::earlierLine(std::string_view text)
         if (item.text.starts_with(text) && item.text.size() > text.size())
             return std::move(item.text);
     return std::nullopt;
+}
+
+std::string ShellCommandWords::closestCommand(std::string_view name) const
+{
+    // The first of several equally close ones counts.
+    auto closest = frontend::ClosestName { name };
+    for (auto const& builtin: frontend::BuiltinCommands)
+        closest.consider(builtin.name);
+    for (auto const& [program, path]: _programs.entriesIfFast(MostFilesToRead))
+        closest.consider(program);
+    return closest.best();
 }
 
 std::vector<Completion> const& ShellCommandWords::offeredFor(ide::CompletionSpot const& spot)

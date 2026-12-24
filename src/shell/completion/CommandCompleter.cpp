@@ -13,8 +13,13 @@ namespace endo
 CommandCompleter::CommandCompleter(PathCommandIndex const& pathCommands,
                                    core::platform::ProcessEnvironment const& env,
                                    History const& history,
-                                   std::vector<CompletionCandidate> builtins):
-    _pathCommands(pathCommands), _env(env), _history(history), _builtins(std::move(builtins))
+                                   std::vector<CompletionCandidate> builtins,
+                                   int builtinScore):
+    _pathCommands(pathCommands),
+    _env(env),
+    _history(history),
+    _builtins(std::move(builtins)),
+    _builtinScore(builtinScore)
 {
 }
 
@@ -36,7 +41,7 @@ std::vector<CompletionItem> CommandCompleter::complete(CompletionContext const& 
                                                        .kind = CompletionKind::Command });
 
     // Apply fuzzy scoring: builtins at higher base score
-    auto results = applyFuzzyScoring(_builtins, prefix, 100);
+    auto results = applyFuzzyScoring(_builtins, prefix, _builtinScore);
 
     // Apply fuzzy scoring: PATH commands at lower base score, merge in
     auto pathResults = applyFuzzyScoring(pathCandidates, prefix, 50);
