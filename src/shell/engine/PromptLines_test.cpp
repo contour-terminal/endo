@@ -253,7 +253,9 @@ struct RealPrompt
         // As while the line is typed; it must not change anything.
         std::ignore = frontEnd.look(line);
         std::ignore = frontEnd.examine(line, { .line = 1, .column = 1 }, "/");
-        auto text = std::format("{} ", lines.runLine(line).exitCode) + around.output.take();
+        // A statement of its own: in `f(run) + take()`, a compiler may take before the line has run.
+        auto const result = lines.runLine(line);
+        auto text = std::format("{} ", result.exitCode) + around.output.take();
         for (auto const& message: messages.take())
             text += message + "; ";
         return text;
