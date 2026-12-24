@@ -537,27 +537,36 @@ namespace
         }
 
         /// @return What a `uses` has to have after the correction. The mistake of another function counts
-        ///         only if that one is corrected too: its `uses` may be right, and what it does wrong. What
-        ///         a `decreases` can make unnecessary is not there, unless it is declared.
+        ///         only if that one is corrected too: its `uses` may be right, and what it does wrong. Where
+        ///         a loop or recursion is not shown to end, `diverge` is never added, since that would hide a
+        ///         mistake for good. It only goes from a function that declares it to those that call it.
         [[nodiscard]] EffectSet neededBy(Declaration const& declaration)
         {
             auto const& body = declaration.body;
-            auto needed = body.complete;
+            auto const diverge = EffectSet { Effect::Diverge };
+            // The one of its own is added below, if it has to be.
+            auto needed =
+                body.effects.own.contains(Effect::Diverge) ? body.complete - diverge : body.complete;
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect))
                     if (auto const mistake = mistakeIn(body, info.effect);
-                        mistake && !_mistakes.at(*mistake).canWiden)
+                        mistake
+                        && (!_mistakes.at(*mistake).canWiden
+                            || (info.effect == Effect::Diverge && _endless.contains(*mistake))))
                         needed = needed - EffectSet { info.effect };
-            auto const diverge = EffectSet { Effect::Diverge };
             auto const isDeclared = allowedBy(declaration.uses).contains(Effect::Diverge);
-            auto const isOfOthers = declaration.missing.contains(Effect::Diverge)
-                                    && !(declaration.definition ? _endless.contains(*declaration.definition)
-                                                                : repetitionIn(body) != nullptr);
             // As long as anything may never end without saying so, a declaration can be about that.
-            if (isOfOthers
+            if ((declaration.missing.contains(Effect::Diverge) && !mayRepeatForever(declaration))
                 || (isDeclared && (body.effects.own.contains(Effect::Diverge) || !_endless.empty())))
                 needed = needed | diverge;
             return needed;
+        }
+
+        /// @return Whether a loop or recursion in some code itself is not shown to end.
+        [[nodiscard]] bool mayRepeatForever(Declaration const& declaration) const
+        {
+            return declaration.definition ? _endless.contains(*declaration.definition)
+                                          : repetitionIn(declaration.body) != nullptr;
         }
 
         void report(Declaration const& declaration)
@@ -570,7 +579,11 @@ namespace
             }
             auto const reasons = reasonsFor(causesOf(declaration), declaration.missing);
             auto const severity = _place == EffectPlace::LoadedSession ? Severity::Warning : Severity::Error;
-            auto fix = declaration.corrected(neededBy(declaration)).fix;
+            // Only a person can say why something ends, or that it is meant not to.
+            auto const isForPerson =
+                declaration.missing == EffectSet { Effect::Diverge } && mayRepeatForever(declaration);
+            auto fix =
+                isForPerson ? std::vector<TextEdit> {} : declaration.corrected(neededBy(declaration)).fix;
             auto notes = notesFor(reasons, _effects, _places);
             auto const others =
                 declaration.definition ? _others.find(*declaration.definition) : _others.end();
@@ -633,16 +646,18 @@ namespace
             auto const others = declaration.missing - diverge;
             auto const isInFix = others.empty() || !(others - (others - corrected)).empty();
             auto const needed = isInFix ? corrected : corrected | others;
-            auto const text = declaration.corrected(needed).text;
             auto const endless = std::ranges::find_if(reasons, &EffectReason::isEndless);
             if (endless == reasons.end())
-                return std::format(
-                    "write{}: {}", declaration.uses ? std::string_view {} : declaration.place, text);
+                return std::format("write{}: {}",
+                                   declaration.uses ? std::string_view {} : declaration.place,
+                                   declaration.corrected(needed).text);
             auto const measure = measureAt(endless->cause.range);
-            if (reasons.size() > 1)
-                return measure.empty() ? std::format("write: {}", text)
-                                       : std::format("write: {}, and: decreases {}", text, measure);
             auto const otherwise = declaration.corrected(needed | diverge).text;
+            if (reasons.size() > 1)
+                return measure.empty() ? std::format("write: {}", otherwise)
+                                       : std::format("write: {}, and: decreases {}",
+                                                     declaration.corrected(needed).text,
+                                                     measure);
             if (!measure.empty())
                 return std::format("write: decreases {}, or: {}", measure, otherwise);
             return std::format("write 'decreases …' {}, or: {}",

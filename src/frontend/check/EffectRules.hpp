@@ -49,6 +49,7 @@ enum class ImportedModules : uint8_t
 /// @param reports Receives errors, with notes on the way to the cause and with fixes. One mistake is reported
 ///                once, where it is; its fix also corrects the functions in this file that depend on it.
 ///                No fix takes back what somebody has promised: `uses none`, or what a type allows.
+///                And none adds `diverge` where a loop or recursion is not shown to end.
 void checkEffects(RuleInput const& input,
                   EffectsOfFile const& effects,
                   Endings const& endings,

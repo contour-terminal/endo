@@ -279,8 +279,7 @@ TEST_CASE("EffectRules: what may never finish", "[frontend][effects]")
             { "let rec f (n: i64): i64 =\n    if n == 7 then 0\n    else f (n * 3 % 11)\n",
               "1:9 'f' may never finish, since it calls itself in line 3 and nothing shows that this ends | "
               "write 'decreases …' with what gets smaller, or: uses diverge\n",
-              "let rec f (n: i64): i64\n    uses diverge\n  =\n    if n == 7 then 0\n"
-              "    else f (n * 3 % 11)\n" },
+              "" },
             { "let rec gcd (a: i64) (b: i64): i64 = if b == 0 then a else gcd b (a % b)\n"
               "let g (a: i64): i64 = gcd a 2\n",
               "1:9 'gcd' may never finish, since it calls itself in line 1 and nothing shows that this ends "
@@ -289,16 +288,15 @@ TEST_CASE("EffectRules: what may never finish", "[frontend][effects]")
             { "let f (): unit =\n    while true do ()\n",
               "1:5 'f' may never finish, since nothing shows that the loop in line 2 ends | "
               "write 'decreases …' at the start of its body, or: uses diverge\n",
-              "let f (): unit\n    uses diverge\n  =\n    while true do ()\n" },
+              "" },
             { "let f (): unit =\n    println 1\n    while true do ()\n",
               "1:5 'f' uses console, since it calls 'println' in line 2 | write: uses console, diverge\n"
               "note 3:5 it may also never finish, since nothing shows that the loop in line 3 ends\n",
-              "let f (): unit\n    uses console, diverge\n  =\n    println 1\n    while true do ()\n" },
+              "let f (): unit\n    uses console\n  =\n    println 1\n    while true do ()\n" },
             { "let private f () =\n    while true do ()\nlet g (): unit = f ()\n",
               "1:13 'f' may never finish, since nothing shows that the loop in line 2 ends | write "
               "'decreases …' at the start of its body, or: uses diverge\n",
-              "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit\n"
-              "    uses diverge = f ()\n" },
+              "" },
             { "let private f ()\n    uses diverge\n  =\n    while true do ()\nlet g (): unit = f ()\n",
               "5:5 'g' may never finish, since it calls 'f' in line 5, and nothing shows that 'f' ends | "
               "write: uses diverge\n"
@@ -309,6 +307,14 @@ TEST_CASE("EffectRules: what may never finish", "[frontend][effects]")
               "1:5 'f' may never finish, since it goes through a seq in line 2, and nothing shows that the "
               "seq ends | write: uses diverge\n",
               "let f (xs: seq<i64>): unit\n    uses diverge\n  =\n    for x in xs do ()\n" },
+            // What is declared goes on like any other effect, also to those that call the caller.
+            { "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit = f ()\n"
+              "let h (): unit = g ()\n",
+              "4:5 'g' may never finish, since it calls 'f' in line 4, and nothing shows that 'f' ends | "
+              "write: uses diverge\n"
+              "note 3:5 'f' may never finish, since nothing shows that the loop in line 3 ends\n",
+              "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n"
+              "    uses diverge = f ()\nlet h (): unit\n    uses diverge = g ()\n" },
             // A call of itself is no cause of anything else.
             { "let rec f (xs: list<i64>): unit =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n"
               "        f rest\n        println x\n",
@@ -420,7 +426,7 @@ TEST_CASE("EffectRules: a function where its effects are not allowed", "[fronten
           "1:13 'loop' may never finish, since nothing shows that the loop in line 1 ends | write "
           "'decreases …' at the start of its body, or: uses diverge\n"
           "2:26 a 'lazy' has to end, but this may never finish | make it a function: fun () -> …\n",
-          "let private loop ()\n    uses diverge = while true do ()\nlet private x () = lazy (loop ())\n" },
+          "" },
         { "let private run (f: unit -> unit uses net) = f ()\nlet private go () = run (fun () -> while "
           "true do ())\n",
           "2:25 this function may never finish, but 'run' takes one that uses only net | add diverge to the "
@@ -725,6 +731,34 @@ TEST_CASE("EffectRules: nothing that may never end is silent", "[frontend][effec
     CHECK(reportsOf(results.back().diagnostics) == message("1:17"));
 }
 
+TEST_CASE("EffectRules: no fix hides a loop that never ends", "[frontend][effects][fixes]")
+{
+    constexpr auto Wrong = std::string_view { "let mut i = 9\nwhile i > 5 do i <- i + 1\n" };
+    auto const reportsAt = [](std::string_view place, std::string_view line, std::string_view uses) {
+        return std::format(
+            "{} this script may never finish, since nothing shows that the loop in line {} ends | "
+            "write 'decreases …' at the start of its body, or: uses {}\n",
+            place,
+            line,
+            uses);
+    };
+    auto const alone = reportsAt("2:1", "2", "diverge");
+    // What it lacks besides is added. A `uses` with nothing to add stays as it is.
+    auto const printing = std::format("{}println i\n", Wrong);
+    auto const unused = std::format("uses net\n\n{}", Wrong);
+    auto const ofUnused = reportsAt("1:1", "4", "diverge");
+    auto const both =
+        std::string { "2:1 this script may never finish, since nothing shows that the loop in line 2 "
+                      "ends | write: uses console, diverge\n"
+                      "note 3:1 it also uses console, since it calls 'println' in line 3\n" };
+    auto const fixed = std::format("uses console\n\n{}", printing);
+    check(Script,
+          { { Wrong, alone, "" },
+            { unused, ofUnused, "" },
+            { printing, both, fixed },
+            { fixed, reportsAt("1:1", "4", "console, diverge"), "" } });
+}
+
 TEST_CASE("EffectRules: a declared 'diverge' is used by what has a measure", "[frontend][effects]")
 {
     check(
@@ -828,13 +862,11 @@ TEST_CASE("EffectRules: a circle is one mistake", "[frontend][effects]")
               "1:9 'ping' may never finish, since it and 'pong' call each other, and nothing shows that this "
               "ends | write 'decreases …' with what gets smaller, or: uses diverge\n"
               "note 2:5 'pong' calls itself through the others too\n",
-              "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64\n"
-              "    uses diverge = ping n\n" },
+              "" },
             { "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64 = ping n\n",
               "3:5 'pong' may never finish, since it calls itself in line 3 and nothing shows that this ends "
               "| write 'decreases …' with what gets smaller, or: uses diverge\n",
-              "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64\n"
-              "    uses diverge = ping n\n" },
+              "" },
         });
 }
 

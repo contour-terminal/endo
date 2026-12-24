@@ -86,8 +86,8 @@ struct BodyEffects
     /// it does with the parameters of the function around it counts there.
     LatentEffects effects;
     /// The same, but with what the definitions of this file really do. Of an exported one, what it declares
-    /// counts too. A fix writes these, so that few passes are enough. The `diverge` of an EndingOf with a
-    /// `measure` is not in it.
+    /// counts too. A fix writes these, so that few passes are enough, but `diverge` only where a called
+    /// function declares it. The `diverge` of an EndingOf with a `measure` is not in it.
     typedtree::EffectSet complete;
     /// The first in the source for each effect, in the order of the places. The end of a block counts only if
     /// nothing else has the effect. For `diverge`, a loop or recursion of the body itself comes first.
