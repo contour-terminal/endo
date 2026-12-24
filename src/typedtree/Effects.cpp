@@ -11,12 +11,15 @@ namespace endo::typedtree
 
 namespace
 {
-    constexpr auto AllEffects = [] {
-        auto all = EffectSet {};
+    /// @return What some effects imply; not these themselves, unless another one implies them.
+    [[nodiscard]] EffectSet impliedBy(EffectSet effects) noexcept
+    {
+        auto implied = EffectSet {};
         for (auto const& info: EffectInfos)
-            all = all | EffectSet { info.effect };
-        return all;
-    }();
+            if (effects.contains(info.effect))
+                implied = implied | info.implies;
+        return implied;
+    }
 } // namespace
 
 std::optional<Effect> effectNamed(std::string_view name) noexcept
@@ -27,12 +30,12 @@ std::optional<Effect> effectNamed(std::string_view name) noexcept
 
 EffectSet withImplied(EffectSet effects) noexcept
 {
-    return effects.contains(Effect::Process) ? AllEffects : effects;
+    return effects | impliedBy(effects);
 }
 
 EffectSet shortest(EffectSet effects) noexcept
 {
-    return effects.contains(Effect::Process) ? EffectSet { Effect::Process } : effects;
+    return effects - impliedBy(effects);
 }
 
 std::string toString(EffectSet effects)

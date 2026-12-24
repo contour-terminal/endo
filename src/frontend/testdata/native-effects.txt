@@ -37,7 +37,7 @@ Prompt.get: state
 Prompt.set: state
 Prompt.setFunction: state
 Shell.bind: state
-Shell.loadEnvironment: fs.read, process, env
+Shell.loadEnvironment: fs.read, process, env, state
 Shell.setUserVariable: console
 Size.fromBytes: none
 Size.fromGB: none
