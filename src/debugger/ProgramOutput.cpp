@@ -113,9 +113,17 @@ commands::StandardHandles ProgramOutput::streams() const noexcept
              .errors = _channels[1].pipe->writer() };
 }
 
+ProgramOutput::Turn::Turn(ProgramOutput& output): _lock { output._mutex, std::defer_lock }
+{
+    ++output._waiting;
+    _lock.lock();
+    --output._waiting;
+    output._waiting.notify_all();
+}
+
 platform::WriteResult ProgramOutput::write(runtime::Stream stream, std::string_view text) noexcept
 {
-    auto const lock = std::scoped_lock { _mutex };
+    auto const turn = Turn { *this };
     drain();
     auto decoder = TextDecoder {};
     if (auto const whole = decoder.decode(text) + decoder.finish(); !whole.empty() && !_hasEnded)
@@ -146,14 +154,14 @@ void ProgramOutput::interrupt(Ending ending) noexcept
 
 void ProgramOutput::tell(Stop const& stop) noexcept
 {
-    auto const lock = std::scoped_lock { _mutex };
+    auto const turn = Turn { *this };
     drain();
     _events->onStopped(stop);
 }
 
 void ProgramOutput::tell(ProgramEnd const& end) noexcept
 {
-    auto const lock = std::scoped_lock { _mutex };
+    auto const turn = Turn { *this };
     drain();
     for (auto& channel: _channels)
         if (auto const rest = channel.decoder.finish(); !rest.empty())
@@ -190,6 +198,8 @@ void ProgramOutput::pump(std::stop_token const& stop, Channel& channel) noexcept
         {
             case platform::InputState::Waiting: break;
             case platform::InputState::Ready: {
+                while (auto const waiting = _waiting.load())
+                    _waiting.wait(waiting);
                 auto const lock = std::scoped_lock { _mutex };
                 drain();
                 break;
