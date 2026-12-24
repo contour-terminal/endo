@@ -549,6 +549,7 @@ def check_directory_config(endo: str, home: str) -> None:
     config = os.path.join(project, ".local-env.endo")
     os.mkdir(project)
     text = (
+        "uses env, state\n"
         "let harmless = 1\n"
         "let ls (x: str): str = x\n"
         "let say_config ...words = & echo config says ...words\n"

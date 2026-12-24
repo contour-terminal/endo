@@ -90,7 +90,7 @@ constexpr auto Failed = End { .end = PartEnd::Failed, .counted = {} };
 TEST_CASE("Session files: init.endo", "[frontend][prompt][files]")
 {
     auto test = TestFiles {};
-    CHECK(test.runFile("uses process, state\n"
+    CHECK(test.runFile("uses env, state\n"
                        "let ll ...args = & ls -l ...args\n"
                        "let export EDITOR = \"nvim\"\n"
                        "let greet (name: str): str = $\"Hello {name}\"\n")
@@ -619,6 +619,7 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         "/work/Tools.endo",
         "let ls (x: str): str = x\nlet limit = 3\nlet private hidden = 1\ntype Row = { a: i64 }\n");
     test.files.addFile(TestConfig::Config,
+                       "uses env, state\n"
                        "import Tools\n"
                        "let ls ...a = & echo ...a\n"
                        "let private k = 1\n"
@@ -663,10 +664,10 @@ TEST_CASE("Session files: what runs other files", "[frontend][prompt][files]")
 {
     // Only in top-level code, as at the prompt. A mistake leaves the statement out.
     constexpr auto Correct = std::to_array<std::string_view>({
-        "& source \"a.endo\"\n",
-        "& . \"a.endo\"\n",
-        "if true then & source \"a.endo\"\n",
-        "for x in [\"a.endo\"] do & source (x)\n",
+        "uses process, state\n& source \"a.endo\"\n",
+        "uses process, state\n& . \"a.endo\"\n",
+        "uses process, state\nif true then & source \"a.endo\"\n",
+        "uses process, state\nfor x in [\"a.endo\"] do & source (x)\n",
     });
 
     /// A statement, and a part of the message about it.
@@ -784,7 +785,7 @@ TEST_CASE("Session files: a sourced file runs at its line", "[frontend][prompt][
     auto test = SourcingFiles {};
     test.others["base"] = "let word = \"base\"\nlet other = 1\nlet private hidden = 1\nlet seen = "
                           "hidden\ntype Row = { a: i64 }\n";
-    CHECK(test.runInit("let first = 1\n"
+    CHECK(test.runInit("uses process, state\nlet first = 1\n"
                        "let private own = 2\n"
                        "let mut count = 0\n"
                        "module M =\n"
@@ -799,7 +800,7 @@ TEST_CASE("Session files: a sourced file runs at its line", "[frontend][prompt][
           == PartEnd::Succeeded);
     CAPTURE(test.said);
     CHECK(test.said.empty());
-    CHECK(test.log == "init 1-7; base 1-5; init 8-12; ");
+    CHECK(test.log == "init 2-8; base 1-5; init 9-13; ");
     CHECK(test.typeOf("word") == "i64");
     CHECK(test.typeOf("sum") == "i64");
     CHECK(test.typeOf("f") == "Row -> i64");
@@ -828,7 +829,7 @@ TEST_CASE("Session files: mistakes in a file that runs others", "[frontend][prom
 {
     auto test = SourcingFiles {};
     test.others["base"] = "let other = 1\nlet late = 2\n";
-    test.runInit("let bad: i64 = \"x\"\n"
+    test.runInit("uses process, state\nlet bad: i64 = \"x\"\n"
                  "let late: i64 = \"x\"\n"
                  "let needy = bad\n"
                  "& source \"base.endo\"\n"
@@ -838,11 +839,11 @@ TEST_CASE("Session files: mistakes in a file that runs others", "[frontend][prom
                  "let last = 1 +\n"
                  "let ok = other\n");
     CAPTURE(test.said);
-    CHECK(test.log == "init 1-4; base 1-2; init 5-9; ");
+    CHECK(test.log == "init 2-5; base 1-2; init 6-10; ");
     // One sentence about the whole file.
-    CHECK(test.said.contains("init.endo: 6 statements did not run: lines 1, 2, 3, 5, 7, 8\n"));
+    CHECK(test.said.contains("init.endo: 6 statements did not run: lines 2, 3, 4, 6, 8, 9\n"));
     CHECK(std::ranges::count(test.said, '\n') == 7);
-    CHECK(test.said.contains(":5: this does not run, since the statement that brings 'bad' has a mistake"));
+    CHECK(test.said.contains(":6: this does not run, since the statement that brings 'bad' has a mistake"));
     CHECK(test.typeOf("fine") == "i64");
     CHECK(test.typeOf("ok") == "i64");
     CHECK(test.TestFrontEnd::run("user").contains("its definition in init.endo had a mistake"));
@@ -941,10 +942,10 @@ TEST_CASE("Session files: a part that fails ends the file", "[frontend][prompt][
     auto test = SourcingFiles {};
     test.others["base"] = "let other = 1\n";
     test.failing = "marked";
-    CHECK(test.runInit(
-              "let one = 1\n& source \"base.endo\"\n& echo marked\n& source \"base.endo\"\nlet two = 2\n")
+    CHECK(test.runInit("uses console, process, state\nlet one = 1\n& source \"base.endo\"\n& echo marked\n& "
+                       "source \"base.endo\"\nlet two = 2\n")
           == PartEnd::Failed);
-    CHECK(test.log == "init 1-2; base 1-1; init 3-4; ");
+    CHECK(test.log == "init 2-3; base 1-1; init 4-5; ");
     CHECK(test.said.empty());
     CHECK(test.typeOf("one") == "i64");
     CHECK(test.TestFrontEnd::run("two").contains("init.endo stopped before it was defined"));
@@ -1332,19 +1333,20 @@ TEST_CASE("Session files: an empty line ends what is open", "[frontend][prompt][
 TEST_CASE("Session files: a '&' that is first on its line starts a command", "[frontend][prompt][files]")
 {
     auto test = TestFiles {};
-    CHECK(test.runFile("& echo one\n& echo two\r\n& echo three\n").empty());
+    CHECK(test.runFile("uses console\n& echo one\n& echo two\r\n& echo three\n").empty());
     CHECK(test.messages.empty());
     CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
-    CHECK(test.runFile("let a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
+    CHECK(
+        test.runFile("uses console\nlet a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
     CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
     // An empty line ends a loop with a command behind its `do`.
     CHECK(test.runFile("for x in a; do & echo mark\n\n& echo free\n") == "1-1 faulty");
     CHECK(test.runs("free"));
     // Below a definition with a mistake that leaves nothing open, too.
-    CHECK(test.runFile("let a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runFile("uses console\nlet a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
     CHECK(test.typeOf("ok") == "i64");
     CHECK(test.runs("free"));
-    CHECK(test.runFile("let a = nowhere\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runFile("uses console\nlet a = nowhere\n& echo free\n") == "1-1 faulty");
     CHECK(test.runs("free"));
 }
 

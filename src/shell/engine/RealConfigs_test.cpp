@@ -328,12 +328,12 @@ TEST_CASE("RealConfigs.a_module_of_the_shell")
 TEST_CASE("RealConfigs.where_a_config_was_stopped")
 {
     auto fixture = Fixture {};
-    fixture.write(
-        "a/.local-env.endo",
-        "let export A = \"1\"\nlet b = 1\nlet rec deep (n: i64) : i64 = 1 + deep (n + 1)\nlet r = deep 1\n");
+    fixture.write("a/.local-env.endo",
+                  "uses env, state, diverge\nlet export A = \"1\"\nlet b = 1\nlet rec deep (n: i64) : i64 "
+                  "uses diverge = 1 + deep (n + 1)\nlet r = deep 1\n");
     fixture.allow("a");
     // What was defined before counts for the place, although nothing of it stays.
-    CHECK(fixture.enter("a").contains("stopped at line 4"));
+    CHECK(fixture.enter("a").contains("stopped at line 5"));
     CHECK(fixture.around.system.variables.get("A") == std::nullopt);
 }
 

@@ -32,9 +32,7 @@ let withLines (path: str): option<(FileHandle, (unit -> list<result<option<str>,
     uses fs.read, fs.write
   =
     match File.open path "r" with
-    | Ok file ->
-        let lines () = [File.readLine file; File.readLine file]
-        Some (file, lines)
+    | Ok file -> Some (file, fun () -> [File.readLine file; File.readLine file])
     | Error _ -> None
 
 match withFile path (fun file -> File.readLine file) with
