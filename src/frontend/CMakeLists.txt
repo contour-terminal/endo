@@ -141,6 +141,8 @@ add_library(endo-frontend-objects OBJECT
     check/NotLowered.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/OpenFacts.hpp
+    check/OpenFacts.cpp
     check/PatternMatrix.hpp
     check/PatternMatrix.cpp
     check/PatternShape.hpp

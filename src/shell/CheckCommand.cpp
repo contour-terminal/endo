@@ -1276,15 +1276,13 @@ namespace
     // }}}
     // {{{ Signatures
 
-    /// Calls a function for each module that was asked for and that has a report without an error, once.
+    /// Calls a function for each module that was asked for, once, with its report.
     template <typename Visit>
-    void forEachCorrectModule(std::span<InputFile const> inputs,
-                              std::span<Report> reports,
-                              Visit const& visit)
+    void forEachModule(std::span<InputFile const> inputs, std::span<Report> reports, Visit const& visit)
     {
         for (auto& report: reports)
         {
-            if (report.origin != Origin::Asked || report.count(Severity::Error) > 0)
+            if (report.origin != Origin::Asked)
                 continue;
             auto const input = std::ranges::find_if(inputs, [&](InputFile const& each) {
                 return frontend::pathForMessage(each.path) == report.result.file;
@@ -1305,7 +1303,9 @@ namespace
                                           ErrorStyle style)
     {
         auto signatures = std::vector<ModuleSignatures> {};
-        forEachCorrectModule(inputs, reports, [&](InputFile const& module, Report const&) {
+        forEachModule(inputs, reports, [&](InputFile const& module, Report const& report) {
+            if (report.count(Severity::Error) > 0)
+                return;
             if (auto known = signaturesFor(checker, module))
                 signatures.push_back(*std::move(known));
         });
@@ -1317,22 +1317,40 @@ namespace
         return outcome.failures.empty() ? EXIT_SUCCESS : ExitUsage;
     }
 
-    /// Adds a warning to the report on each module whose signatures were written before it changed.
+    /// What to say about signatures that do not fit their module.
+    struct SignatureWarning
+    {
+        SignatureState state {};  ///< Why they do not fit.
+        std::string_view message; ///< What stands behind the name of their file.
+        std::string_view option;  ///< The option of `endo check` that helps.
+    };
+
+    constexpr auto SignatureWarnings = std::to_array<SignatureWarning>({
+        { .state = SignatureState::OutOfDate, .message = "is out of date", .option = "--signatures" },
+        { .state = SignatureState::NotKnown, .message = "may be out of date", .option = "--fix" },
+    });
+
+    /// Adds a warning to the report on each module with signatures that it does not have now, or that cannot
+    /// be compared with it because of an error.
     void warnOfOldSignatures(FileSystem const& fs,
                              frontend::Checker& checker,
                              std::span<InputFile const> inputs,
                              std::span<Report> reports)
     {
-        forEachCorrectModule(inputs, reports, [&](InputFile const& module, Report& report) {
-            if (isOutOfDate(fs, checker, module))
+        forEachModule(inputs, reports, [&](InputFile const& module, Report& report) {
+            auto const rows = std::span { SignatureWarnings };
+            auto const row =
+                std::ranges::find(rows, stateOfSignatures(fs, checker, module), &SignatureWarning::state);
+            if (row != rows.end())
                 report.result.diagnostics.push_back(
                     { .severity = Severity::Warning,
                       .message =
-                          std::format("'{}' is out of date",
-                                      frontend::pathForMessage(signatureFileOf(module.path).filename())),
+                          std::format("'{}' {}",
+                                      frontend::pathForMessage(signatureFileOf(module.path).filename()),
+                                      row->message),
                       .file = report.result.file,
                       .range = {},
-                      .hint = std::format("run: endo check --signatures {}", report.result.file) });
+                      .hint = std::format("run: endo check {} {}", row->option, report.result.file) });
         });
     }
 
@@ -1397,8 +1415,8 @@ namespace
         if (isWritingSignatures)
             status = std::max(
                 status, writeSignatureFiles(out, err, fs, checker, *inputs, reports, settings.errorStyle));
-        else
-            warnOfOldSignatures(fs, checker, *inputs, reports);
+        // One that has just been written fits; that of a module with an error can be an old one.
+        warnOfOldSignatures(fs, checker, *inputs, reports);
 
         switch (options->output())
         {

@@ -3,6 +3,7 @@
 
 #include <core/platform/FileSystem.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -58,14 +59,20 @@ struct SignatureOutcome
 [[nodiscard]] SignatureOutcome writeSignatures(core::platform::FileSystem const& fs,
                                                std::span<ModuleSignatures const> signatures);
 
+/// Whether the file beside a module says what the module offers.
+enum class SignatureState : uint8_t
+{
+    Current,   ///< It does, or `endo check --signatures` has written none.
+    OutOfDate, ///< It does not.
+    NotKnown,  ///< The module, or one that it needs, has an error, so there is nothing to compare it with.
+};
+
 /// @param fs Where the files are.
 /// @param checker See signaturesFor().
 /// @param module A module.
-/// @return Whether `endo check --signatures` has written a file for it that has another text than it would
-/// write
-///         now. Without such a file, and if the module has an error, it is not out of date.
-[[nodiscard]] bool isOutOfDate(core::platform::FileSystem const& fs,
-                               frontend::Checker& checker,
-                               InputFile const& module);
+/// @return How the file with its signatures compares with it.
+[[nodiscard]] SignatureState stateOfSignatures(core::platform::FileSystem const& fs,
+                                               frontend::Checker& checker,
+                                               InputFile const& module);
 
 } // namespace endo::check

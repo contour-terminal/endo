@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -17,9 +19,12 @@
 #include <frontend/DocComment.hpp>
 #include <frontend/SourcePosition.hpp>
 #include <frontend/check/EffectScheme.hpp>
+#include <frontend/check/OpenFacts.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <frontend/check/Target.hpp>
+#include <frontend/check/TypeConditions.hpp>
 #include <frontend/syntax/LostNames.hpp>
+#include <frontend/syntax/StringEscape.hpp>
 
 namespace endo::frontend
 {
@@ -29,33 +34,75 @@ namespace
     /// What a line starts with that says something about the entry above it.
     constexpr auto RemarkStart = std::string_view { "#   " };
 
+    /// Says that a name has more conditions than those that are written below it.
+    constexpr auto HiddenConditions = std::string_view { "has conditions that are not shown here" };
+
     /// Joins the entries of a file.
     class SignatureWriter
     {
       public:
         /// @param file The module; must outlive this object.
+        /// @param imported The modules that it imports.
         /// @param source Its text.
-        SignatureWriter(TypedFile const& file, std::string_view source):
+        SignatureWriter(TypedFile const& file, ModuleExports const& imported, std::string_view source):
             _file { file },
             _lines { std::string { source } },
             // Without a name, the types of the file are written without the module in front of them.
-            _interface { interfaceOf(file, {}, {}) }
+            _interface { interfaceOf(file, {}, imported) },
+            _facts { openFactsOf(file, imported) }
         {
             for (auto const& binding: file.resolved.bindings)
                 _last.insert_or_assign(binding.name, binding.node);
+            collect(file.resolved.file.statements);
         }
 
         [[nodiscard]] std::string run() &&
         {
             visitAll(_file.resolved.file.statements, {});
             auto text = std::format("{}\n", SignatureHeader);
+            if (mayBe(_facts.importWaits))
+                text += "# Whether the code that runs at the import ends waits for a proof.\n";
             for (auto const& part: { _types, _values })
                 if (!part.empty())
                     text += "\n" + part;
-            return text;
+            return onPlainLines(text);
         }
 
       private:
+        /// Some programs begin a line at other characters than the line feed too. A text that is copied could
+        /// look like an entry there.
+        [[nodiscard]] static std::string onPlainLines(std::string_view text)
+        {
+            constexpr auto Breaks =
+                std::to_array<std::string_view>({ "\r", "\v", "\f", "\u0085", "\u2028", "\u2029" });
+            auto plain = std::string {};
+            while (!text.empty())
+            {
+                auto const found =
+                    std::ranges::find_if(Breaks, [&](auto const each) { return text.starts_with(each); });
+                auto const isBreak = found != Breaks.end();
+                plain += isBreak ? ' ' : text.front();
+                text.remove_prefix(isBreak ? found->size() : 1);
+            }
+            return plain;
+        }
+
+        /// Notes the definitions of the names that a value can stand for.
+        void collect(std::span<syntax::StmtPtr const> statements)
+        {
+            for (auto const& statement: statements)
+            {
+                if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+                {
+                    for (auto const& binding: let->bindings)
+                        _definitions.emplace(binding.target->id, &binding);
+                }
+                else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                    if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                        collect(block->statements);
+            }
+        }
+
         /// @param prefix The names of the inline modules around the statements, with a dot behind each.
         void visitAll(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
         {
@@ -81,9 +128,12 @@ namespace
             auto names = std::map<SourcePosition, Name> {};
             names.emplace(startOf(type.name.range),
                           Name { .length = type.name.name.size(), .full = prefix + type.name.name });
-            syntax::forEachChild(type, [&](auto const& child) { addNames(child, names); });
+            syntax::forEachChild(type, [&](auto const& child) {
+                addNames(child, names);
+                addLongTexts(child, names);
+            });
             addComment(_types, range.line);
-            _types += textOf(range, names) + "\n";
+            _types += textOf(range, names, Comments::LeftOut) + "\n";
         }
 
         void addLet(syntax::Let const& let, uint32_t firstLine, std::string const& prefix)
@@ -100,13 +150,21 @@ namespace
                         continue;
                     addComment(_values, line);
                     addDefinition(path, parametersOf(binding));
-                    addConditions(binding);
+                    addReading(path);
+                    addConditions(path, binding);
+                    addEnding(path);
                     continue;
                 }
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
                     auto const path = prefix + std::get<syntax::NamePattern>(pattern.node).name;
-                    if (!isHidden(path, pattern.id))
-                        addDefinition(path, {});
+                    if (isHidden(path, pattern.id))
+                        return;
+                    addDefinition(path, {});
+                    addReading(path);
+                    addCondition(std::format("type of {}", textOf(binding.target->range)), binding.type);
+                    if (mayBe(_facts.names.at(path).isOfOthers))
+                        addRemark(HiddenConditions);
+                    addEnding(path);
                 });
             }
         }
@@ -121,12 +179,37 @@ namespace
             addDefinition(path, {});
             for (auto const& [kind, function]: property.accessors)
             {
-                auto const* const word = kind == syntax::AccessorKind::Get ? "get" : "set";
-                if (function.clauses.uses && !function.clauses.uses->effects.empty())
-                    addRemark(std::format("{} {}", word, textOf(function.clauses.uses->range)));
+                auto const isGet = kind == syntax::AccessorKind::Get;
+                auto const word = std::string { isGet ? "get" : "set" };
+                auto const hasEffects = function.clauses.uses && !function.clauses.uses->effects.empty();
+                addRemark(hasEffects ? std::format("{} {}", word, textOf(function.clauses.uses->range))
+                                     : word);
+                if (isGet)
+                    addCondition(word, function.type);
+                else
+                    for (auto const& parameter: function.parameters)
+                        addCondition(std::format("{} {}", word, nameOf(parameter)), parameter.type);
                 for (auto const& clause: function.clauses.conditions)
-                    addRemark(std::format("{} {}", word, textOf(clause.range)));
+                    addRemark(std::format("{} {}", word, textOf(clause.range, namesIn(*clause.condition))));
             }
+            if (mayBe(_facts.names.at(path).isOfOthers))
+                addRemark(HiddenConditions);
+            addEnding(path);
+        }
+
+        /// Adds what reading a name does that is no property: what a `let mut` holds can change.
+        void addReading(std::string const& path)
+        {
+            auto const& effects = _interface.values.at(path).effects;
+            auto const own = effects && effects->get ? effects->get->own : typedtree::EffectSet {};
+            if (!own.empty())
+                addRemark(std::format("get uses {}", typedtree::toString(own)));
+        }
+
+        void addEnding(std::string const& path)
+        {
+            if (mayBe(_facts.names.at(path).waitsForProof))
+                addRemark("whether it ends waits for a proof");
         }
 
         /// Writes a name with its type, and says so if something about it is not known.
@@ -147,33 +230,76 @@ namespace
                                              count, { .own = NotKnownEffects, .ofParameters = {} }),
                                          .shown = {} };
             _values += std::format("val {}\n", declarationOf(path, *value.type, effects, parameters));
-            if (!isKnown && (count > 0 || value.kind != ValueKind::Value))
+            if (!isKnown)
                 addRemark("its effects are not known");
         }
 
-        /// Adds what the type of a definition does not say.
-        void addConditions(syntax::Binding const& binding)
+        /// Adds the conditions that the type of a definition does not have.
+        void addConditions(std::string const& path, syntax::Binding const& binding)
         {
-            auto const* const lambda = lambdaOf(binding);
+            addWritten(binding);
+            if (!mayBe(_facts.names.at(path).isOfOthers))
+                return;
+            // A value that is another function of the file has the conditions of that one.
+            if (auto const* const function = functionIn(binding))
+                addWritten(*function);
+            else
+                addRemark(HiddenConditions);
+        }
+
+        /// Adds the conditions that a definition states itself.
+        void addWritten(syntax::Binding const& binding)
+        {
+            auto const* const lambda = wholeLambdaOf(binding);
             for (auto const& parameter: lambda == nullptr ? binding.parameters : lambda->parameters)
             {
                 auto const name = nameOf(parameter);
+                if (parameter.kind == syntax::ParameterKind::Variadic)
+                    addRemark(std::format("{} takes all further arguments", name));
                 addCondition(name.empty() ? "a parameter" : name, parameter.type);
             }
-            auto const isFunction = lambda != nullptr || !binding.parameters.empty();
-            addCondition(isFunction ? "result" : "type", lambda == nullptr ? binding.type : lambda->type);
+            addCondition(binding.parameters.empty() ? "type" : "result", binding.type);
+            if (lambda != nullptr)
+                addCondition("result", lambda->type);
             for (auto const& clause: binding.clauses.conditions)
-                addRemark(textOf(clause.range));
+                addRemark(textOf(clause.range, namesIn(*clause.condition)));
+        }
+
+        /// @return The function of this file that a value consists of, also through others, as `half` in
+        ///         `let api = half`. Null if there is none, or if not all of its conditions are its own.
+        [[nodiscard]] syntax::Binding const* functionIn(syntax::Binding const& value) const
+        {
+            auto const* binding = &value;
+            while (binding->parameters.empty() && wholeLambdaOf(*binding) == nullptr)
+            {
+                auto const target = _file.resolved.targets.find(binding->body->id);
+                auto const* const own = target == _file.resolved.targets.end()
+                                            ? nullptr
+                                            : std::get_if<TopLevelRef>(&target->second);
+                if (own == nullptr)
+                    return nullptr;
+                auto const& named = _file.resolved.bindings.at(std::to_underlying(own->binding));
+                auto const known = _definitions.find(named.node);
+                // What stands in the type of a value in between would be lost.
+                if (known == _definitions.end() || (binding != &value && hasWrittenCondition(*binding)))
+                    return nullptr;
+                binding = known->second;
+                if (!binding->parameters.empty() || wholeLambdaOf(*binding) != nullptr)
+                    return mayBe(_facts.names.at(named.name).isOfOthers) ? nullptr : binding;
+            }
+            return nullptr;
+        }
+
+        [[nodiscard]] static bool hasWrittenCondition(syntax::Binding const& binding)
+        {
+            return binding.type && hasCondition(*binding.type);
         }
 
         /// Adds a type as written if it has a condition, which its Scheme does not have.
         void addCondition(std::string_view what, syntax::TypePtr const& type)
         {
-            if (!type || !hasCondition(*type))
-                return;
-            auto names = std::map<SourcePosition, Name> {};
-            addNames(*type, names);
-            addRemark(std::format("{}: {}", what, textOf(type->range, names)));
+            if (type && hasCondition(*type))
+                addRemark(std::format("{}: {}", what, textOf(type->range, namesIn(*type))));
         }
 
         /// Adds the `///` lines above a definition.
@@ -201,12 +327,25 @@ namespace
             std::string full;       ///< The name by which the reader of the signatures knows it.
         };
 
+        /// What happens to the comments in a part of the source.
+        enum class Comments : uint8_t
+        {
+            Kept,    ///< They are copied. Only for what becomes a comment as a whole.
+            LeftOut, ///< They are not, and neither are lines with nothing else.
+        };
+
         /// @return A part of the source as it is written, moved to the left as far as its first line starts.
         /// @param names The names in it that are written in another way.
+        /// @param comments What happens to the comments in it.
         [[nodiscard]] std::string textOf(SourceRange const& range,
-                                         std::map<SourcePosition, Name> const& names = {}) const
+                                         std::map<SourcePosition, Name> names = {},
+                                         Comments comments = Comments::Kept) const
         {
             auto const source = std::string_view { _lines.source() };
+            if (comments == Comments::LeftOut)
+                for (auto const& comment: _file.resolved.file.comments)
+                    if (startOf(range) <= startOf(comment.range) && endOf(comment.range) <= endOf(range))
+                        names.emplace(startOf(comment.range), withoutComment(comment.range));
             auto position = _lines.offsetOf(startOf(range));
             auto written = std::string {};
             auto const copyTo = [&](std::size_t end) {
@@ -215,6 +354,8 @@ namespace
             for (auto const& [place, name]: names)
             {
                 auto const start = _lines.offsetOf(place);
+                if (start < position)
+                    continue; // It is inside of what was replaced as a whole.
                 copyTo(start);
                 written += name.full;
                 position = start + name.length;
@@ -229,6 +370,12 @@ namespace
                 auto line = std::string_view { part };
                 if (line.ends_with('\r'))
                     line.remove_suffix(1);
+                if (comments == Comments::LeftOut)
+                {
+                    line = line.substr(0, line.find_last_not_of(" \t") + 1);
+                    if (line.empty())
+                        continue;
+                }
                 if (!text.empty())
                 {
                     text += '\n';
@@ -239,7 +386,59 @@ namespace
             return text;
         }
 
-        /// Collects the names of types in a node and below that a reader outside would not understand.
+        /// @return What stands in the place of a comment.
+        [[nodiscard]] Name withoutComment(SourceRange const& range) const
+        {
+            auto const source = std::string_view { _lines.source() };
+            auto const start = _lines.offsetOf(startOf(range));
+            auto const end = _lines.offsetOf(endOf(range));
+            // What is behind it stays on its line and in its column, since both can matter.
+            if (range.line != range.endLine)
+                return { .length = end - start,
+                         .full = std::format("\n{}", std::string(range.endColumn - 1, ' ')) };
+            // Otherwise one blank is left.
+            auto const isBlankInFront = start > 0 && source[start - 1] == ' ';
+            auto const isBlankBehind = end < source.size() && source[end] == ' ';
+            return { .length = end - start + (isBlankInFront && isBlankBehind ? 1 : 0),
+                     .full = isBlankInFront || isBlankBehind ? "" : " " };
+        }
+
+        /// Collects the strings in a node and below that go over several lines, to write them on one: a line
+        /// of a string could look like an entry.
+        template <typename Node>
+        void addLongTexts(Node const& node, std::map<SourcePosition, Name>& names) const
+        {
+            if constexpr (std::is_same_v<Node, syntax::Expr>)
+            {
+                auto const* const text = std::get_if<syntax::StringLit>(&node.node);
+                auto const isInterpolated = std::holds_alternative<syntax::Interpolation>(node.node);
+                if (node.range.line != node.range.endLine && (text != nullptr || isInterpolated))
+                {
+                    auto const start = _lines.offsetOf(startOf(node.range));
+                    auto const written = std::string_view { _lines.source() }.substr(
+                        start, _lines.offsetOf(endOf(node.range)) - start);
+                    names.insert_or_assign(
+                        startOf(node.range),
+                        Name { .length = written.size(),
+                               .full = text != nullptr
+                                           ? std::format("\"{}\"", syntax::escapedText(text->value))
+                                           : withEscapedBreaks(written) });
+                    return;
+                }
+            }
+            syntax::forEachChild(node, [&](auto const& child) { addLongTexts(child, names); });
+        }
+
+        [[nodiscard]] static std::string withEscapedBreaks(std::string_view text)
+        {
+            auto escaped = std::string {};
+            for (auto const character: text)
+                escaped += character == '\n' ? std::string { "\\n" } : std::string { character };
+            return escaped;
+        }
+
+        /// Collects the names of types and values in a node and below that mean something else outside of
+        /// their module.
         template <typename Node>
         void addNames(Node const& node, std::map<SourcePosition, Name>& names) const
         {
@@ -252,36 +451,44 @@ namespace
                                           Name { .length = named->name.size(),
                                                  .full = toString(TypeName { .module = type->module,
                                                                              .name = type->name }) });
+            if constexpr (std::is_same_v<Node, syntax::Expr>)
+                if (auto const* const used = std::get_if<syntax::Name>(&node.node))
+                    if (auto const full = fullNameOf(node.id))
+                        names.emplace(startOf(node.range),
+                                      Name { .length = used->name.size(), .full = *full });
             syntax::forEachChild(node, [&](auto const& child) { addNames(child, names); });
         }
 
-        [[nodiscard]] static bool hasCondition(syntax::TypeExpr const& type)
+        /// @return The name of a function or value with its modules; nothing for any other target.
+        [[nodiscard]] std::optional<std::string> fullNameOf(syntax::NodeId node) const
         {
-            auto found = std::holds_alternative<syntax::ConditionedType>(type.node);
-            syntax::forEachChild(type, [&](auto const& child) {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::TypeExpr>)
-                    found = found || hasCondition(child);
-            });
-            return found;
+            auto const target = _file.resolved.targets.find(node);
+            if (target == _file.resolved.targets.end())
+                return std::nullopt;
+            if (auto const* const own = std::get_if<TopLevelRef>(&target->second))
+                return _file.resolved.bindings.at(std::to_underlying(own->binding)).name;
+            if (auto const* const import = std::get_if<ImportRef>(&target->second))
+                return std::format("{}.{}", import->module, import->name);
+            return std::nullopt;
+        }
+
+        /// @return What addNames() finds.
+        template <typename Node>
+        [[nodiscard]] std::map<SourcePosition, Name> namesIn(Node const& node) const
+        {
+            auto names = std::map<SourcePosition, Name> {};
+            addNames(node, names);
+            return names;
         }
 
         // }}}
         // {{{ Definitions
 
-        /// @return The function that a definition without parameters and type consists of; null if it is
-        /// none.
-        ///         With a type, that one counts, and it has no names.
-        [[nodiscard]] static syntax::Lambda const* lambdaOf(syntax::Binding const& binding)
-        {
-            return binding.parameters.empty() && !binding.type
-                       ? std::get_if<syntax::Lambda>(&binding.body->node)
-                       : nullptr;
-        }
-
-        /// @return The names of the parameters, an empty one for a pattern; none for a value.
+        /// @return The names of the parameters, an empty one for a pattern; none for a value,
+        ///         and for a `fun` with a type in front: then that one counts, and it has no names.
         [[nodiscard]] static std::vector<std::string> parametersOf(syntax::Binding const& binding)
         {
-            auto const* const lambda = lambdaOf(binding);
+            auto const* const lambda = binding.type ? nullptr : wholeLambdaOf(binding);
             auto names = std::vector<std::string> {};
             for (auto const& parameter: lambda == nullptr ? binding.parameters : lambda->parameters)
                 names.push_back(nameOf(parameter));
@@ -306,6 +513,9 @@ namespace
         TypedFile const& _file;
         SourceLines _lines;
         ModuleInterface _interface;
+        OpenFactsOfFile _facts;
+        /// Each `let` outside of functions, by the node of its pattern.
+        std::unordered_map<syntax::NodeId, syntax::Binding const*> _definitions;
         std::unordered_map<std::string, syntax::NodeId> _last; ///< The last definition of each name.
         std::string _types;                                    ///< The entries of the types.
         std::string _values;                                   ///< And those of all else.
@@ -320,9 +530,9 @@ bool hasSignatureHeader(std::string_view text)
     return line == SignatureHeader;
 }
 
-std::string signaturesOf(TypedFile const& file, std::string_view source)
+std::string signaturesOf(TypedFile const& file, ModuleExports const& imported, std::string_view source)
 {
-    return SignatureWriter { file, source }.run();
+    return SignatureWriter { file, imported, source }.run();
 }
 
 } // namespace endo::frontend
