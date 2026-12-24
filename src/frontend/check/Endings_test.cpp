@@ -499,6 +499,19 @@ TEST_CASE("Endings: a loop that counts waits for a proof")
         { "let mut i = 0\nwhile i < 5 do\n    if i == 3 then i <- i + 1\n    i <- i + 1\n    if i == 4 then "
           "break",
           "while WaitsForProof" },
+        // Each branch counts.
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else i <- i + 2",
+          "while WaitsForProof" },
+        { "let mut i = 0\nwhile i < 9 do\n    println i\n    match i with\n    | 3 -> i <- i + 1\n"
+          "    | 4 ->\n        println 4\n        i <- i + 2\n    | _ -> i <- i + 3",
+          "while WaitsForProof" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then\n        i <- i + 1\n        continue\n"
+          "    else i <- i + 2",
+          "while WaitsForProof" },
+        // A `continue` of another loop.
+        { "let mut i = 0\nwhile i < 9 do\n    for k in 1..3 do\n        if k == 2 then continue\n"
+          "    i <- i + 1",
+          "while WaitsForProof" },
         // Two loops.
         { "let mut i = 0\nwhile i < 5 do\n    let mut j = 0\n    while j < i do\n        j <- j + 1\n    i "
           "<- i + 1",
@@ -515,6 +528,17 @@ TEST_CASE("Endings: any other loop is not known to end")
         { "let mut x = 9\nwhile x > 0 do x <- x / 2", "while NotShown (x)" },
         { "let mut i = 0\nwhile i < 5 do\n    if i != 3 then i <- i + 1", "while NotShown" },
         { "let mut i = 0\nwhile i < 5 do\n    if i == 3 then continue\n    i <- i + 1", "while NotShown" },
+        // One branch does not count, or it counts something else, or in the other direction.
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 elif i == 4 then i <- i + 2",
+          "while NotShown" },
+        { "let mut i = 0\nlet mut j = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else j <- j + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    match i with\n    | 3 -> println i\n    | _ -> i <- i + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then\n        if i > 1 then continue\n"
+          "        i <- i + 1\n    else i <- i + 2",
+          "while NotShown" },
         { "let mut i = 0\nwhile i < 5 do\n    i <- i + 1\n    i <- i - 1", "while NotShown" },
         { "let mut i = 0\nlet mut j = 0\nwhile i < 5 do j <- j + 1", "while NotShown" },
         { "let mut i = 0\nwhile i < 5 || true do i <- i + 1", "while NotShown" },

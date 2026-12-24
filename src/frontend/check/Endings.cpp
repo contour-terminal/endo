@@ -256,9 +256,7 @@ namespace
                 return leadsTo(step, compared.bound) && hasOnlyStep(loop, variable, step);
             };
             return (isStep(SizeRelation::Less) || isStep(SizeRelation::More))
-                   && std::ranges::any_of(loop.changes, [&](FoundChange const& change) {
-                          return change.variable == variable && change.isCertain;
-                      });
+                   && loop.certain.contains(variable);
         }
 
         /// @return The variable that a loop only divides; empty if there is none.

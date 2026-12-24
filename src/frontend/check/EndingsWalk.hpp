@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -81,19 +81,17 @@ struct FoundChange
 {
     std::size_t variable {}; ///< What is changed.
     SizeRelation step {};    ///< The new value, compared with the old one.
-    bool isCertain {};       ///< Whether it happens in each round that does not end the loop.
 };
 
 /// A `while` or `for`.
 struct FoundLoop
 {
-    std::optional<syntax::NodeId> whileNode;    ///< The statement, if it is a `while`.
-    SourceRange range;                          ///< Where it stands.
-    std::optional<WrittenMeasure> measure;      ///< Its `decreases`.
-    std::vector<VariableBound> compared;        ///< The variables that its condition compares.
-    std::vector<FoundChange> changes;           ///< The assignments in it.
-    std::unordered_set<syntax::NodeId> certain; ///< The assignments that are in no branch.
-    bool hasContinue {};                        ///< Whether a `continue` was found so far.
+    std::optional<syntax::NodeId> whileNode; ///< The statement, if it is a `while`.
+    SourceRange range;                       ///< Where it stands.
+    std::optional<WrittenMeasure> measure;   ///< Its `decreases`.
+    std::vector<VariableBound> compared;     ///< The variables that its condition compares.
+    std::vector<FoundChange> changes;        ///< The assignments in it.
+    std::set<std::size_t> certain; ///< The variables that each round assigns, unless it ends the loop.
 };
 
 /// Everything that decides about the endings of a file.

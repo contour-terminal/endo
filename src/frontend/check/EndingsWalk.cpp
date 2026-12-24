@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -393,7 +394,7 @@ namespace
             for (auto const& limit: limitsIn(*node.condition, true))
                 if (limit.variable)
                     loop.compared.push_back({ .variable = *limit.variable, .bound = limit.bound });
-            findCertain(*node.body, loop.certain);
+            loop.certain = certainIn(*node.body);
             _loops.push_back(std::move(loop));
             visit(*node.condition);
             visit(*node.body);
@@ -414,33 +415,96 @@ namespace
             closeLoop();
         }
 
-        void visitStatement(syntax::Stmt const& /*statement*/, syntax::Continue const& /*node*/)
-        {
-            if (!_loops.empty())
-                _loops.back().hasContinue = true;
-        }
-
         void closeLoop()
         {
             _found.loops.push_back(std::move(_loops.back()));
             _loops.pop_back();
         }
 
-        /// Collects the assignments that a body gets to unless something ends the round before.
-        static void findCertain(syntax::Expr const& body, std::unordered_set<syntax::NodeId>& certain)
+        /// Finds the variables from around a loop that every round assigns, unless something ends the loop.
+        /// @param body The body, or a part of it. It is not visited.
+        /// @return Their numbers.
+        [[nodiscard]] std::set<std::size_t> certainIn(syntax::Expr const& body)
         {
             auto const& expr = inside(body);
-            if (auto const* const binary = std::get_if<syntax::Binary>(&expr.node))
-            {
-                if (binary->op == syntax::BinaryOp::Assign)
-                    certain.insert(expr.id);
-            }
-            else if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
+            auto certain = std::set<std::size_t> {};
+            if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
             {
                 for (auto const& statement: block->statements)
+                {
                     if (auto const* const inner = std::get_if<syntax::ExprStmt>(&statement->node))
-                        findCertain(*inner->expr, certain);
+                        certain.merge(certainIn(*inner->expr));
+                    if (hasContinue(*statement))
+                        break;
+                }
             }
+            else if (auto const* const binary = std::get_if<syntax::Binary>(&expr.node))
+            {
+                if (binary->op == syntax::BinaryOp::Assign && !hasContinue(expr))
+                    if (auto const variable = variableWrittenBy(*binary->left))
+                        certain.insert(*variable);
+            }
+            else if (auto const* const branches = std::get_if<syntax::If>(&expr.node))
+            {
+                auto const isPlain =
+                    std::ranges::none_of(branches->branches, [](syntax::Branch const& branch) {
+                        return hasContinue(*branch.condition);
+                    });
+                if (branches->otherwise && isPlain)
+                {
+                    certain = certainIn(*branches->otherwise);
+                    for (auto const& branch: branches->branches)
+                        keepOnly(certain, certainIn(*branch.body));
+                }
+            }
+            else if (auto const* const match = std::get_if<syntax::Match>(&expr.node))
+            {
+                auto const isPlain = !hasContinue(*match->subject)
+                                     && std::ranges::none_of(match->arms, [](syntax::Arm const& arm) {
+                                            return arm.guard && hasContinue(*arm.guard);
+                                        });
+                if (isPlain)
+                {
+                    certain = certainIn(*match->arms.front().body);
+                    for (auto const& arm: match->arms | std::views::drop(1))
+                        keepOnly(certain, certainIn(*arm.body));
+                }
+            }
+            return certain;
+        }
+
+        /// Removes the variables that are not also in others.
+        static void keepOnly(std::set<std::size_t>& variables, std::set<std::size_t> const& others)
+        {
+            std::erase_if(variables, [&](std::size_t variable) { return !others.contains(variable); });
+        }
+
+        /// @return Whether a part of a loop has a `continue` for it, and not for a loop further inside.
+        template <typename Part>
+        [[nodiscard]] static bool hasContinue(Part const& part)
+        {
+            auto found = false;
+            auto const look = [&]<typename Node>(this auto const& self, Node const& node) -> void {
+                if constexpr (std::is_same_v<Node, syntax::Stmt>)
+                {
+                    found = found || std::holds_alternative<syntax::Continue>(node.node);
+                    if (std::holds_alternative<syntax::While>(node.node)
+                        || std::holds_alternative<syntax::For>(node.node))
+                        return;
+                }
+                syntax::forEachChild(node, self);
+            };
+            look(part);
+            return found;
+        }
+
+        /// @param target The left side of an assignment.
+        /// @return The variable that it changes. A ref can be changed by its name alone.
+        [[nodiscard]] std::optional<std::size_t> variableWrittenBy(syntax::Expr const& target)
+        {
+            auto const& left = inside(target);
+            auto const* const named = knownOf(left);
+            return named != nullptr && named->variable ? named->variable : variableReadBy(left);
         }
 
         /// @return The variable whose value an expression is: `x`, or `r.value`.
@@ -464,23 +528,17 @@ namespace
                        : nullptr;
         }
 
-        Value assign(syntax::Expr const& expr, syntax::Binary const& node)
+        Value assign(syntax::Binary const& node)
         {
-            auto const& left = inside(*node.left);
-            auto const* const named = knownOf(left);
-            // A ref can be changed by its name alone.
-            auto const variable =
-                named != nullptr && named->variable ? named->variable : variableReadBy(left);
+            auto const variable = variableWrittenBy(*node.left);
             if (!variable)
-                visit(left);
+                visit(*node.left);
             visit(*node.right);
             if (!variable)
                 return {};
             auto const step = stepIn(*node.right, *variable);
             for (auto& loop: _loops)
-                loop.changes.push_back({ .variable = *variable,
-                                         .step = step,
-                                         .isCertain = !loop.hasContinue && loop.certain.contains(expr.id) });
+                loop.changes.push_back({ .variable = *variable, .step = step });
             auto& changed = _found.variables[*variable];
             changed.isAssigned = true;
             changed.isAssignedElsewhere |= changed.functions != _functions;
@@ -873,7 +931,7 @@ namespace
             if (_file.resolved.withoutEffect.contains(expr.id))
                 return {};
             if (node.op == syntax::BinaryOp::Assign)
-                return assign(expr, node);
+                return assign(node);
             if (node.op == syntax::BinaryOp::Pipe)
                 return apply(*node.right, { { .expr = node.left.get() } }, expr.range);
             auto const left = visit(*node.left);
