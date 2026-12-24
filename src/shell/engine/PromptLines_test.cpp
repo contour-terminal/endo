@@ -1347,7 +1347,7 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         { .config = Config,
           .files = { { "p/.local-env.endo",
                        "import Tools\n"
-                       "let export PATH = Tools.path\n"
+                       "let export OWN = \"a\"\n"
                        "module M =\n"
                        "    let export INNER = \"b\"\n"
                        "    module Deep =\n"
