@@ -144,10 +144,17 @@ void PromptLines::forgetEarlierPress()
         _engine->forgetInterrupt();
 }
 
+void PromptLines::expectLine()
+{
+    forgetEarlierPress();
+    _isLineExpected = true;
+}
+
 PromptLines::Result PromptLines::runLine(std::string const& source)
 {
     // Before it is read, which takes a moment: from now on, Ctrl-C is meant for this line.
-    forgetEarlierPress();
+    if (!std::exchange(_isLineExpected, false))
+        forgetEarlierPress();
     auto const input = _trees->readLine(source, folder());
     return run(*input, { .file = {}, .text = source }, Ending::CanFollow);
 }

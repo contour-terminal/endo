@@ -90,6 +90,8 @@ int InteractiveShell::run()
 
 std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook const& look)
 {
+    // Until the terminal is in its normal mode, Ctrl-C is a key. From then on it is meant for this line.
+    _parts.session.expectLine();
     _parts.input.giveTerminal();
     setTitle(line);
     trying([&] { _parts.integration.commandStarted(line, look.directory); });

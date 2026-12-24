@@ -214,6 +214,10 @@ class PromptLines
     {
     }
 
+    /// Says that a line follows, which runLine() gets after some work of the caller: Ctrl-C is meant for it
+    /// from now on. Without this, from the call of runLine() on.
+    void expectLine();
+
     /// Reads and runs a typed line.
     /// @param source The line, or several that belong together.
     [[nodiscard]] Result runLine(std::string const& source);
@@ -309,6 +313,7 @@ class PromptLines
     PartFollower* _follower;                            ///< Null if there is none.
     int _depth = 0;               ///< How many files are running that `source` asked for.
     bool _isFollowing = false;    ///< Whether the follower is at work.
+    bool _isLineExpected = false; ///< See expectLine().
     bool _isRunningTyped = false; ///< See isRunningTyped().
 };
 
