@@ -38,23 +38,32 @@ namespace
     ///         different. All names and paths that dirconfig shows come from here.
     [[nodiscard]] std::string shown(std::string_view text)
     {
-        auto const printable = frontend::printable(text);
+        auto const printable = frontend::printable(text, frontend::Tabs::Replace);
         auto rest = std::string_view { printable };
         auto result = std::string {};
         while (!rest.empty())
         {
             auto const [character, length] = frontend::firstCharacterOf(rest);
-            auto const isHidden = character == U'\t' || character == U'\u2028' || character == U'\u2029'
-                                  || frontend::lookOf(character) == frontend::CharacterLook::Invisible;
+            auto const isHidden = frontend::lookOf(character) == frontend::CharacterLook::Invisible;
             result += isHidden ? "\uFFFD" : rest.substr(0, length);
             rest.remove_prefix(length);
         }
         return result;
     }
 
-    [[nodiscard]] std::string shown(std::filesystem::path const& path)
+    /// @return A path in quotes, so that everybody sees where it begins and ends, however many blanks it has.
+    ///         A quote in it is not shown as one.
+    [[nodiscard]] std::string inQuotes(std::string_view path)
     {
-        return shown(std::string_view { commands::fromSystemPath(path) });
+        auto result = std::string { "'" };
+        for (auto const character: shown(path))
+            result += character == '\'' ? std::string_view { "\uFFFD" } : std::string_view { &character, 1 };
+        return result + '\'';
+    }
+
+    [[nodiscard]] std::string inQuotes(std::filesystem::path const& path)
+    {
+        return inQuotes(std::string_view { commands::fromSystemPath(path) });
     }
 
     /// @return A text of several lines from somewhere else, each indented. It can quote the path of a
@@ -78,7 +87,7 @@ namespace
     {
         constexpr auto Harmless = std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
                                                      "0123456789/._-:\\" };
-        auto const folder = shown(config.parent_path());
+        auto const folder = shown(std::string_view { commands::fromSystemPath(config.parent_path()) });
         if (folder.find_first_not_of(Harmless) == std::string::npos)
             return std::format("run 'dirconfig allow {}' to trust it", folder);
         return "run 'dirconfig allow' in its folder to trust it";
@@ -240,7 +249,8 @@ std::optional<PromptLines::Result> SessionFiles::runTrusted(PromptLines& lines,
     auto const text = _parts.files.readFile(path);
     if (!text)
     {
-        say(std::format("endo: warning: cannot read {}: {}", shown(path), frontend::printable(text.error())));
+        say(std::format(
+            "endo: warning: cannot read {}: {}", inQuotes(path), frontend::printable(text.error())));
         return std::nullopt;
     }
     return lines.runFile(*text, path, kind, Layer::Prompt);
@@ -354,14 +364,14 @@ std::expected<SessionFiles::Judged, std::string> SessionFiles::judge(
     if (!entry)
         return std::unexpected { std::format(
             "{} does not run, since it is not known whether you trust it: {}",
-            shown(config),
+            inQuotes(config),
             frontend::printable(entry.error())) };
     if (!*entry)
         return Judged { .trust = Trust::Undecided, .config = nullptr };
     auto texts = _parts.trees.resolveConfig(config);
     if (!texts)
         return std::unexpected { std::format(
-            "warning: cannot read {}: {}", shown(config), frontend::printable(texts.error())) };
+            "warning: cannot read {}: {}", inQuotes(config), frontend::printable(texts.error())) };
     auto const isAllowed = (*entry)->decision == TrustDecision::Allowed;
     auto const isSame = hashOf(config.parent_path(), (*texts)->files()) == (*entry)->hash;
     auto const trust = isSame ? (isAllowed ? Trust::Allowed : Trust::Denied)
@@ -385,7 +395,7 @@ std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::pat
         say(std::format("endo: directory config {}: {}",
                         judged->trust == Trust::Changed ? "has changed since you trusted it"
                                                         : "found but not trusted",
-                        shown(config)));
+                        inQuotes(config)));
         say(std::format("endo: {}", WhatItCanDo));
         say(std::format("endo: {}", howToAllow(config)));
     }
@@ -411,7 +421,7 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     {
         forget();
         lines.show(input->diagnostics(), source);
-        say(std::format("endo: {} has mistakes, so nothing of it runs", shown(config.path)));
+        say(std::format("endo: {} has mistakes, so nothing of it runs", inQuotes(config.path)));
         return std::nullopt;
     }
     auto const result = [&] {
@@ -426,7 +436,7 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     // The engine has closed what it had opened.
     forget();
     if (result.end == PartEnd::Failed)
-        say(std::format("endo: warning: {} exited with code {}", shown(config.path), result.exitCode));
+        say(std::format("endo: warning: {} exited with code {}", inQuotes(config.path), result.exitCode));
     return result;
 }
 
@@ -565,7 +575,7 @@ std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
     {
         if (_parts.files.exists(path) && !_parts.files.isDirectory(path))
             return mistake(std::format("dirconfig: {} is no directory config, which is called {}",
-                                       shown(path),
+                                       inQuotes(path),
                                        DirectoryConfigName));
         path /= DirectoryConfigName;
     }
@@ -576,12 +586,30 @@ std::expected<std::unique_ptr<ResolvedConfig>, CommandError> SessionFiles::resol
     std::filesystem::path const& config) const
 {
     if (!_parts.files.isRegularFile(config))
-        return mistake(std::format("endo: config file not found: {}", shown(config)));
+        return mistake(std::format("endo: config file not found: {}", inQuotes(config)));
     return _parts.trees.resolveConfig(config).transform_error([&](std::string const& reason) {
         return CommandError { .code = EXIT_FAILURE,
-                              .message = std::format(
-                                  "endo: error reading {}: {}", shown(config), frontend::printable(reason)) };
+                              .message = std::format("endo: error reading {}: {}",
+                                                     inQuotes(config),
+                                                     frontend::printable(reason)) };
     });
+}
+
+std::optional<std::string> SessionFiles::moduleNotOnDisk(ResolvedConfig const& texts) const
+{
+    auto const files = texts.files();
+    for (auto const& module: files | std::views::drop(1))
+    {
+        // Read only to compare it: what is shown and what runs is the text that the shell has.
+        if (auto const now = _parts.files.readFile(module.path); now && *now == module.text)
+            continue;
+        auto const imports = files | std::views::transform(&frontend::NeededFile::imports) | std::views::join;
+        auto const import = std::ranges::find(imports, module.path, &frontend::NeededImport::path);
+        auto const name =
+            import != imports.end() ? import->name : commands::fromSystemPath(module.path.stem());
+        return std::format("the module {} ({})", inQuotes(std::string_view { name }), inQuotes(module.path));
+    }
+    return std::nullopt;
 }
 
 std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path const& config,
@@ -601,16 +629,22 @@ std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path con
 SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Consent consent)
 {
     return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
+        // Nobody can agree to a text that cannot be read any more.
+        if (auto const module = moduleNotOnDisk(*texts))
+            return mistake(std::format(
+                "endo: {} has changed since this shell read it; start a new shell, then allow it there",
+                *module));
         auto const names = texts->definedNames();
         if (!names)
-            return mistake(std::format(
-                "endo: {} cannot be trusted, as it does not run:{}", shown(config), indented(names.error())));
+            return mistake(std::format("endo: {} cannot be trusted, as it does not run:{}",
+                                       inQuotes(config),
+                                       indented(names.error())));
         // The file that was read. If somebody turns a link elsewhere now, this still names the right one.
         auto const& file = texts->files().front().path;
         auto const link =
-            file == config ? std::string {} : std::format("endo: it is a link to {}\n", shown(file));
+            file == config ? std::string {} : std::format("endo: it is a link to {}\n", inQuotes(file));
         auto text = std::format("endo: {}\n{}endo: {}\nendo: read the file before you agree\n{}",
-                                shown(config),
+                                inQuotes(config),
                                 link,
                                 WhatItCanDo,
                                 describe(*names));
@@ -622,11 +656,11 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
                     "dirconfig allow: there is no terminal to ask you; look at the config, and then use "
                     "'dirconfig allow --yes'");
             if (*answer != "y" && *answer != "Y" && *answer != "yes")
-                return mistake(std::format("endo: nothing has changed for {}", shown(config)));
+                return mistake(std::format("endo: nothing has changed for {}", inQuotes(config)));
             text.clear();
         }
         return decide(config, *texts, TrustDecision::Allowed).transform([&] {
-            return std::format("{}endo: trusted {}\n", text, shown(config));
+            return std::format("{}endo: trusted {}\n", text, inQuotes(config));
         });
     });
 }
@@ -637,7 +671,7 @@ SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
         .and_then([&](std::unique_ptr<ResolvedConfig> const& texts) {
             return decide(config, *texts, TrustDecision::Denied);
         })
-        .transform([&] { return std::format("endo: denied {}\n", shown(config)); });
+        .transform([&] { return std::format("endo: denied {}\n", inQuotes(config)); });
 }
 
 SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
@@ -648,9 +682,9 @@ SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
             std::format("endo: cannot forget the decision: {}", frontend::printable(wasThere.error())));
     if (!*wasThere)
         return mistake(
-            std::format("endo: there is no decision about {}, see 'dirconfig list'", shown(config)));
+            std::format("endo: there is no decision about {}, see 'dirconfig list'", inQuotes(config)));
     _redecided.push_back({ .path = config, .mention = Mention::No });
-    return std::format("endo: revoked trust for {}\n", shown(config));
+    return std::format("endo: revoked trust for {}\n", inQuotes(config));
 }
 
 SessionFiles::Answer SessionFiles::list() const
@@ -663,7 +697,7 @@ SessionFiles::Answer SessionFiles::list() const
     auto text = std::string {};
     for (auto const& [config, decision]: *all)
         text += std::format("{} [{}]\n",
-                            shown(std::string_view { config }),
+                            inQuotes(std::string_view { config }),
                             decision == TrustDecision::Allowed ? "allowed" : "denied");
     return text;
 }
@@ -686,10 +720,15 @@ SessionFiles::Answer SessionFiles::status() const
             return std::string { std::ranges::find(Texts, known.trust, &TrustText::trust)->text };
         });
         // What runs is what was there when the directory was entered.
-        text += std::format(
-            "{} [{}] {}\n", shown(path), state ? *state : "unknown", layer ? "is active" : "is not active");
+        text += std::format("{} [{}] {}\n",
+                            inQuotes(path),
+                            state ? *state : "unknown",
+                            layer ? "is active" : "is not active");
         if (!state)
             text += std::format("  {}\n", state.error());
+        else if (judged->config)
+            if (auto const module = moduleNotOnDisk(*judged->config))
+                text += std::format("  {} has changed on the disk; this shell keeps what it read\n", *module);
     }
     return text;
 }

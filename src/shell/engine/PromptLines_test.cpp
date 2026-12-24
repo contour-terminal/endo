@@ -159,11 +159,6 @@ class FakeTrees final: public PromptTrees
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
 
-        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
-        {
-            return {};
-        }
-
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -1289,6 +1284,26 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                      { "lib/Cloned/Near.endo", "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // It imports itself through the module folder.
+        { .config = "lib/Cloned/.local-env.endo",
+          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Mine\n" },
+                     { "lib/Cloned/Tools.endo", "import Cloned.Near\nlet ls = Cloned.Near.a\n" },
+                     { "lib/Cloned/Near.endo", "let a = 1\n" },
+                     { "lib/Mine.endo", "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // The same from a folder of the clone, and by way of a module of the user.
+        { .config = "lib/Cloned/sub/.local-env.endo",
+          .files = { { "lib/Cloned/sub/.local-env.endo", "import Mine\n" },
+                     { "lib/Mine.endo", "import Cloned.Tools\nlet b = Cloned.Tools.ls\n" },
+                     { "lib/Cloned/Tools.endo", "let ls = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Tools.endo" } },
+        // A module folder below the config.
+        { .config = ".local-env.endo",
+          .files = { { ".local-env.endo", "import Mine\n" }, { "lib/Mine.endo", "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Mine.endo" } },
         // Mistakes.
         { .config = Config,
           .files = { { "p/.local-env.endo", "let x = 1\nlet y: i64 = \"a\"\n" } },
@@ -1311,12 +1326,12 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         { .config = Config,
           .files = { { "p/.local-env.endo",
                        "import Tools\n"
-                       "let export OWN = \"a\"\n"
+                       "let export PATH = Tools.path\n"
                        "module M =\n"
                        "    let export INNER = \"b\"\n"
                        "    module Deep =\n"
                        "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet tool = Near.a\n" },
+                     { "p/Tools.endo", "import Near\nlet path = Near.a\n" },
                      { "p/Near.endo", "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },

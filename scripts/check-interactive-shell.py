@@ -29,7 +29,7 @@ except ImportError:
 
 PROMPT = b"\x1b]133;B"  # The end of a prompt, so the user can type.
 FINISHED = b"\x1b]133;D;"  # The end of a command, with `$?`.
-WAIT_SECONDS = 60.0
+WAIT_SECONDS = 240.0  # The first Tab compiles all completers, which takes long with the sanitizers.
 NORMAL_MODE = termios.ICANON | termios.ECHO | termios.ISIG
 
 
@@ -285,6 +285,45 @@ def check_jobs(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_init(endo: str, home: str) -> None:
+    """init.endo runs at the start, with a module from the user's folder. What is wrong in it is told, and the
+    rest of it counts. A line can import from that folder too."""
+    folder = os.path.join(home, ".config", "endo")
+    files = {
+        os.path.join(folder, "modules", "Mine.endo"): "let twice (n: i64): i64 = n * 2\n",
+        os.path.join(folder, "modules", "Other.endo"): "let thrice (n: i64): i64 = n * 3\n",
+        os.path.join(folder, "init.endo"): "import Mine\n"
+        'let wrong: i64 = "x"\n'
+        "let say ...words = & echo said ...words\n"
+        'let export FROM_INIT = "set"\n',
+    }
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+    shell = Shell(endo, home)
+    shown = shell.read_until(PROMPT)
+    for part in (b"init.endo: 1 statement did not run: line 2", b"init.endo:2:18"):
+        if part not in shown:
+            raise AssertionError(f"no {part!r} at the start in {shown!r}")
+    for line, output in (
+        (b"say it", b"said it"),
+        (b"echo $FROM_INIT", b"set"),
+        (b"println (Mine.twice 21)", b"42"),
+        (b"import Other; println (Other.thrice 5)", b"15"),
+    ):
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        if b"\\" + output + b"\r\n" not in shown:
+            raise AssertionError(f"{line!r} does not give {output!r}: {shown!r}")
+        shell.read_until(PROMPT)
+    for path in files:
+        os.remove(path)
+    shell.hang_up()
+    shell.has_ended()
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -320,7 +359,7 @@ def check_stop(endo: str, home: str) -> None:
 def check_start(endo: str, home: str) -> None:
     """A faulty init.endo is told and keeps nobody from the prompt; a SIGHUP ends a shell that waits there."""
     folder = os.path.join(home, ".config", "endo")
-    os.makedirs(folder)
+    os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "init.endo")
     with open(path, "w", encoding="utf-8") as file:
         file.write("let = 1\n")
@@ -368,7 +407,7 @@ def check_line_help(endo: str, home: str) -> None:
     """While a line is typed it has colors, and Tab completes it. The terminal is told the line as entered."""
     entered = b";cmdline_url="
     folder = os.path.join(home, "help")
-    os.makedirs(folder)
+    os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "number_one.txt"), "w", encoding="ascii") as file:
         file.write("one\n")
     shell = Shell(endo, folder)
@@ -419,6 +458,7 @@ def main() -> int:
         try:
             check_calls(endo, home)
             check_lines(endo, home)
+            check_init(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
             check_blocks(endo, home)

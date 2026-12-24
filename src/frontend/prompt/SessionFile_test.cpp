@@ -207,6 +207,12 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
              Row { "try\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-3 faulty" },
              Row { "try\n& echo mark\nfinally ()\nlet ok = 1\n", "1-3 faulty" },
+             Row { "try\n& a\nfinally\n& echo mark\n& echo mark\nlet ok = 1\n", "1-5 faulty" },
+             Row { "& nowhere (1 +) &&\n& echo a\n& echo mark\n\n& b\nlet ok = 1\n", "1-3 faulty" },
+             Row { "& nowhere (1 +); function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
+             Row { "function foo\nif true\n& echo (a)\nend\n& echo mark\nend\nlet ok = 1\n", "1-6 faulty" },
+             Row { "function foo\nif true\n& a\nend\n\n& echo mark\nend\nlet ok = 1\n", "1-7 faulty" },
+             Row { "function foo\nif true\n& a\nelse if true\n& b\nend\nend\nlet ok = 1\n", "1-7 faulty" },
              Row { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
              Row { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
              Row { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
@@ -420,7 +426,8 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         return names ? std::string {} : names.error();
     };
     CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
-    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Wrong\n")
+          == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
 

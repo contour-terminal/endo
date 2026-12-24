@@ -395,22 +395,23 @@ namespace
         /// @param start Where the text starts that has the mistake.
         void swallow(std::size_t start)
         {
-            auto isNext = true; // Whether nothing stands in between.
+            auto isOpen = false; // What takes a command along takes all up to an empty line.
+            auto isNext = true;  // Whether nothing stands in between.
             for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
             {
                 auto const next = startOfStatement(index);
                 if (next <= start)
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
-                // The end of the last line would count as an empty line, which ends what is open.
-                auto const lines = text.substr(0, text.find_last_not_of(" \t\r\n") + 1);
                 // `& a &&` and `[` take the next command along, but no definition.
-                auto const isElement =
-                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(lines);
+                // The end of the last line would count as an empty line, which ends what is open.
+                auto const lines = text.substr(0, text.size() - (text.ends_with('\n') ? 1 : 0));
+                isOpen = isOpen || syntax::isOpenAtEnd(lines);
+                auto const isElement = isOpen && !_isDefinition[index] && !hasEmptyLine(text);
                 // The body of `foo ()` as other shells write it. Alone, it would be a block.
                 auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
                 isNext = false;
-                if (!isElement && !isBody && !leavesTextOpen(text))
+                if (!isElement && !isBody && !leavesTextOpen(lines))
                     return;
                 _verdicts[index] = Verdict::Swallowed;
             }
@@ -783,39 +784,23 @@ CheckedSessionFile checkSessionFile(std::string const& source,
 
 namespace
 {
-    /// Adds the variables of the environment that a module or session sets when it runs.
-    /// @param prefix What the names there have to start with, or have to be.
+    /// Adds the variables of the environment that a definition of a session sets.
+    /// @param definition The name of a value or of an inline module. A module in a file sets none.
     void addVariables(ModuleInterface const& interface,
-                      std::string_view prefix,
+                      std::string_view definition,
                       std::vector<DefinedName>& names)
     {
         for (auto const& [name, value]: interface.values)
         {
             auto const path = writtenName(name);
             if (value.visibility != syntax::Visibility::Exported || value.arity != 0
-                || (!prefix.empty() && headOf(path) != prefix))
+                || headOf(path) != definition)
                 continue;
             auto const variable = DefinedName { .name = std::string { path.substr(path.rfind('.') + 1) },
                                                 .kind = DefinedKind::EnvironmentVariable,
                                                 .type = {} };
             if (!std::ranges::contains(names, variable))
                 names.push_back(variable);
-        }
-    }
-
-    /// Does the same for all modules that one imports, directly or not.
-    void addVariablesOfImports(ModuleInterface const& interface, std::vector<DefinedName>& names)
-    {
-        auto left = interface.imports;
-        auto seen = std::set<std::string> {};
-        while (!left.empty())
-        {
-            auto const module = left.back();
-            left.pop_back();
-            if (!seen.insert(module->name).second)
-                continue;
-            addVariables(*module, {}, names);
-            left.append_range(module->imports);
         }
     }
 } // namespace
@@ -859,7 +844,6 @@ std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const
             addVariables(*file.interface, name, names);
         }
     }
-    addVariablesOfImports(*file.interface, names);
     return names;
 }
 

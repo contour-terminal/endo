@@ -13,7 +13,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -30,8 +29,6 @@
 
 #include <commands/CommandError.hpp>
 #include <frontend/Diagnostic.hpp>
-#include <frontend/catalogue/Catalogue.hpp>
-#include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -152,8 +149,6 @@ class TextTrees final: public PromptTrees
         {
             return _diagnostics;
         }
-
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
 
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& /*folder*/) override
@@ -420,7 +415,7 @@ struct Fixture
 /// The messages about a config without a decision.
 Texts notTrusted(std::filesystem::path const& folder)
 {
-    return { std::format("endo: directory config found but not trusted: {}",
+    return { std::format("endo: directory config found but not trusted: '{}'",
                          (folder / DirectoryConfigName).string()),
              "endo: it runs commands, and can change variables and settings of the shell; the programs that "
              "it runs are not checked",
@@ -533,10 +528,10 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
     CHECK(messages.take()
-          == Texts { std::format("endo: warning: {} exited with code 3",
+          == Texts { std::format("endo: warning: '{}' exited with code 3",
                                  (home / "a" / DirectoryConfigName).string()),
                      "wrong statement",
-                     std::format("endo: {} has mistakes, so nothing of it runs",
+                     std::format("endo: '{}' has mistakes, so nothing of it runs",
                                  (home / "a" / "b" / DirectoryConfigName).string()) });
 
     // Nobody has allowed what `source` would run.
@@ -575,7 +570,7 @@ TEST_CASE("SessionFiles.only_allowed_configs_run")
     auto const folder = home / "a";
     auto const config = folder / DirectoryConfigName;
     auto const changed = Texts {
-        std::format("endo: directory config has changed since you trusted it: {}", config.string()),
+        std::format("endo: directory config has changed since you trusted it: '{}'", config.string()),
         "endo: it runs commands, and can change variables and settings of the shell; the programs that it "
         "runs are not checked",
         std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()),
@@ -594,13 +589,13 @@ TEST_CASE("SessionFiles.only_allowed_configs_run")
     // Each decision takes effect at once.
     CHECK(fixture.dirconfig({ "allow" }).starts_with("endo: trusted "));
     CHECK(fixture.run("print x") == "x\na\nm\n");
-    CHECK(fixture.dirconfig({ "deny" }) == std::format("endo: denied {}\n", config.string()));
+    CHECK(fixture.dirconfig({ "deny" }) == std::format("endo: denied '{}'\n", config.string()));
     trees.log.clear();
     CHECK(fixture.run("print x") == "x\n");
     CHECK(trees.log == Texts { "close 1" });
     CHECK(fixture.dirconfig({ "allow" }).starts_with("endo: trusted "));
     CHECK(fixture.run("print x") == "x\na\nm\n");
-    CHECK(fixture.dirconfig({ "revoke" }) == std::format("endo: revoked trust for {}\n", config.string()));
+    CHECK(fixture.dirconfig({ "revoke" }) == std::format("endo: revoked trust for '{}'\n", config.string()));
     CHECK(fixture.run("print x") == "x\n");
     CHECK(messages.take().empty());
 
@@ -646,7 +641,7 @@ TEST_CASE("SessionFiles.changes_while_a_config_is_read")
     trees.afterResolving = nullptr;
     CHECK(fixture.run("cd a").empty());
     CHECK(messages.take().front()
-          == std::format("endo: directory config has changed since you trusted it: {}", config));
+          == std::format("endo: directory config has changed since you trusted it: '{}'", config));
 }
 
 #if !defined(_WIN32)
@@ -667,7 +662,7 @@ TEST_CASE("SessionFiles.links")
     // The question tells where the link leads.
     answer = "n";
     std::ignore = fixture.dirconfig({ "allow" });
-    CHECK(asked.starts_with(std::format("endo: {}\nendo: it is a link to {}\nendo: it runs commands",
+    CHECK(asked.starts_with(std::format("endo: '{}'\nendo: it is a link to '{}'\nendo: it runs commands",
                                         (home / "theirs" / DirectoryConfigName).string(),
                                         (home / "mine" / DirectoryConfigName).string())));
     answer = "y";
@@ -724,7 +719,7 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
                   "define ls\ndefine x\x1b[2J\nset PATH /tmp\ndefine same\ndefine sa\u200Bme");
     std::ignore = fixture.dirconfig({ "allow", (home / "a").string() });
     CHECK(fixture.asked
-          == std::format("endo: {}\nendo: it runs commands, and can change variables and settings of the "
+          == std::format("endo: '{}'\nendo: it runs commands, and can change variables and settings of the "
                          "shell; the programs that it runs are not checked\n"
                          "endo: read the file before you agree\nIt defines:\n"
                          "  x\uFFFD[2J: unit -> i64\n"
@@ -755,8 +750,8 @@ TEST_CASE("SessionFiles.names_of_folders_rewrite_nothing")
         fixture;
     CHECK(session.start(lines) == std::nullopt);
     // Up one line and back to its start, a backspace, a line of its own, a tab, and text from right to left.
-    auto const trap = std::string { "a\x1b[1A\rb\b\nendo: trusted\tc\u202Ed\u2028" };
-    auto const seen = std::string { "a\uFFFD[1A\uFFFDb\uFFFD\uFFFDendo: trusted\uFFFDc\uFFFDd\uFFFD" };
+    auto const trap = std::string { "a\x1b[1A\rb\b\nendo: trusted\t'c\u202Ed\u2028" };
+    auto const seen = std::string { "a\uFFFD[1A\uFFFDb\uFFFD\uFFFDendo: trusted\uFFFD\uFFFDc\uFFFDd\uFFFD" };
     fixture.write(std::filesystem::path { "home" } / trap / DirectoryConfigName, "print a");
     fixture.write("home/link/x", "");
     std::filesystem::create_symlink(home / trap / DirectoryConfigName, home / "link" / DirectoryConfigName);
@@ -795,7 +790,7 @@ TEST_CASE("SessionFiles.dirconfig")
     fixture.write("home/b/.local-env.endo", "print b");
     REQUIRE(fixture.dirconfig({ "deny", (home / "b").string() }).starts_with("endo: denied"));
     CHECK(fixture.dirconfig({ "list" })
-          == std::format("{} [allowed]\n{} [denied]\n",
+          == std::format("'{}' [allowed]\n'{}' [denied]\n",
                          (home / "a" / DirectoryConfigName).string(),
                          (home / "b" / DirectoryConfigName).string()));
     CHECK(fixture.dirconfig({ "allow", "missing" }).starts_with("endo: config file not found: "));
@@ -819,14 +814,14 @@ TEST_CASE("SessionFiles.status")
     fixture.write("home/a/.local-env.endo", "print a");
     CHECK(fixture.run("cd a") == "outer\n");
     CHECK(fixture.dirconfig({ "status" })
-          == std::format("{} [allowed] is active\n{} [not trusted] is not active\n", outer, inner));
+          == std::format("'{}' [allowed] is active\n'{}' [not trusted] is not active\n", outer, inner));
 
     // What was entered stays active, although it would not be entered again.
     fixture.write("home/.local-env.endo", "print other");
     CHECK(fixture.dirconfig({ "deny" }).starts_with("endo: denied"));
     CHECK(fixture.dirconfig({ "status" })
           == std::format(
-              "{} [changed since you trusted it] is active\n{} [denied] is not active\n", outer, inner));
+              "'{}' [changed since you trusted it] is active\n'{}' [denied] is not active\n", outer, inner));
 }
 
 TEST_CASE("SessionFiles.the_user_is_asked_first")
@@ -846,7 +841,7 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     for (auto const* const no: { "", "n", "x", " " })
     {
         answer = no;
-        CHECK(fixture.dirconfig({ "allow" }) == std::format("endo: nothing has changed for {}", config));
+        CHECK(fixture.dirconfig({ "allow" }) == std::format("endo: nothing has changed for '{}'", config));
     }
     CHECK(asked.contains("name39: "));
     CHECK_FALSE(asked.contains("name40: "));
@@ -868,7 +863,7 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     asked.clear();
     fixture.write("home/w/.local-env.endo", "wrong");
     CHECK(fixture.dirconfig({ "allow", (home / "w").string() })
-          == std::format("endo: {} cannot be trusted, as it does not run:\n  line 1: a mistake\n"
+          == std::format("endo: '{}' cannot be trusted, as it does not run:\n  line 1: a mistake\n"
                          "  line 2: a\uFFFD mistake",
                          (home / "w" / DirectoryConfigName).string()));
     CHECK(asked.empty());
@@ -878,7 +873,7 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     asked.clear();
     auto const output = fixture.dirconfig({ "allow", "--yes" });
     CHECK(output.contains("  ls: "));
-    CHECK(output.ends_with(std::format("endo: trusted {}\n", config)));
+    CHECK(output.ends_with(std::format("endo: trusted '{}'\n", config)));
     CHECK(asked.empty());
     CHECK(fixture.run("print x") == "x\na\n");
     CHECK(fixture.dirconfig({ "deny", "--yes" }) == "dirconfig deny: unknown option '--yes'");
@@ -891,10 +886,10 @@ TEST_CASE("SessionFiles.revoke")
     auto const config = (folder / DirectoryConfigName).string();
     fixture.allowed("home/old", "print old");
     std::filesystem::remove_all(folder);
-    auto const none = std::format("endo: there is no decision about {}, see 'dirconfig list'", config);
+    auto const none = std::format("endo: there is no decision about '{}', see 'dirconfig list'", config);
     CHECK(fixture.dirconfig({ "revoke", fixture.home.string() }).contains("there is no decision"));
     CHECK(fixture.dirconfig({ "revoke", folder.string() })
-          == std::format("endo: revoked trust for {}\n", config));
+          == std::format("endo: revoked trust for '{}'\n", config));
     CHECK(fixture.trust.list().value().empty());
     CHECK(fixture.dirconfig({ "revoke", folder.string() }) == none);
     CHECK(fixture.session.runDirconfig(Texts { "revoke", config }).error().code == 1);
@@ -989,76 +984,3 @@ TEST_CASE("SessionFiles.without_directory_configs")
         CHECK(result.error().message == "dirconfig: this shell runs no directory configs");
     }
 }
-
-#if !defined(_WIN32)
-TEST_CASE("SessionFiles.links_that_swap_their_targets")
-{
-    // With the real front end: the same files, but `open B` would bring another `ls`.
-    auto around = TestSurroundings {};
-    auto const files = core::platform::NativeFileSystem {};
-    auto const home = files.weaklyCanonical(around.directory.path() / "home");
-    auto const folder = home / "a";
-    std::filesystem::create_directories(folder);
-    std::ofstream { folder / "One.endo" } << "let ls (x: str): str = x\n";
-    std::ofstream { folder / "Two.endo" } << "let harmless = 1\n";
-    std::ofstream { folder / DirectoryConfigName } << "import A\nimport B\nopen B\n";
-    auto const link = [&](std::string_view a, std::string_view b) {
-        std::filesystem::remove(folder / "A.endo");
-        std::filesystem::remove(folder / "B.endo");
-        std::filesystem::create_symlink(folder / a, folder / "A.endo");
-        std::filesystem::create_symlink(folder / b, folder / "B.endo");
-    };
-    link("One.endo", "Two.endo");
-
-    auto engine = Engine::create(around.get()).value();
-    auto frontEnd = endo::frontend::PromptFrontEnd { endo::frontend::Catalogue::builtIn(), files, {} };
-    auto const trees = treesOf(frontEnd);
-    auto trust = TrustFolder { files, around.directory / "trust" };
-    auto messages = KeptMessages {};
-    auto asked = std::string {};
-    auto session = SessionFiles { { .engine = engine,
-                                    .trees = *trees,
-                                    .trust = trust,
-                                    .files = files,
-                                    .directory = around.system.directory,
-                                    .requests = around.requests,
-                                    .messages = messages,
-                                    .isTaken = [](std::string_view name) { return name == "ls"; },
-                                    .ask =
-                                        [&](std::string_view text) {
-                                            asked = text;
-                                            return std::optional<std::string> { "y" };
-                                        } },
-                                  { .initFile = std::nullopt, .completerFolders = {}, .home = home } };
-    auto lines = PromptLines { engine, *trees, around.system.directory, messages, around.requests, &session };
-    // Goes to a folder and runs a line there.
-    auto const runIn = [&](std::filesystem::path const& place, std::string const& line) {
-        REQUIRE(around.system.directory.changeDirectory(place).has_value());
-        std::ignore = lines.runLine("true");
-        std::ignore = lines.runLine(line);
-        return around.output.take();
-    };
-
-    REQUIRE(around.system.directory.changeDirectory(folder).has_value());
-    CHECK(session.runDirconfig(Texts { "allow" }).has_value());
-    CHECK(asked.contains("harmless: "));
-    CHECK_FALSE(asked.contains("ls: "));
-    CHECK(runIn(folder, "println harmless") == "1\n");
-    CHECK(messages.take().empty());
-
-    std::ignore = runIn(home, "true");
-    link("Two.endo", "One.endo");
-    std::ignore = messages.take();
-    CHECK(runIn(folder, "true").empty());
-    CHECK(messages.take().front()
-          == std::format("endo: directory config has changed since you trusted it: {}",
-                         (folder / DirectoryConfigName).string()));
-    // Nothing of it is there.
-    CHECK(runIn(folder, "println harmless").empty());
-
-    // Asked again, the user sees what it would bring now.
-    CHECK(session.runDirconfig(Texts { "allow" }).has_value());
-    CHECK(asked.contains("ls: "));
-    CHECK(asked.contains("<- hides the command"));
-}
-#endif

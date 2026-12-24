@@ -216,6 +216,10 @@ class SessionFiles final: public PartFollower
     [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, commands::CommandError> resolved(
         std::filesystem::path const& config) const;
 
+    /// A shell keeps the first version of a module that it has read, also if the file changes.
+    /// @return Which module of a config is another one than on the disk, for a message; nothing if none is.
+    [[nodiscard]] std::optional<std::string> moduleNotOnDisk(ResolvedConfig const& texts) const;
+
     /// Keeps a decision about exactly these texts, and lets the next follow() act on it.
     [[nodiscard]] std::expected<void, commands::CommandError> decide(std::filesystem::path const& config,
                                                                      ResolvedConfig const& texts,

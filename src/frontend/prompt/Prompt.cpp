@@ -1072,14 +1072,16 @@ namespace
     }
 
     /// @return The errors, each on a line, with their places.
-    [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics)
+    /// @param file The file that they are about, for those without one.
+    [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics,
+                                       std::filesystem::path const& file)
     {
         auto text = std::string {};
         for (auto const& each: diagnostics)
             if (each.severity == Severity::Error)
                 text += std::format("{}{}:{}:{}: {}",
                                     text.empty() ? "" : "\n",
-                                    each.file,
+                                    each.file.empty() ? pathForMessage(file) : each.file,
                                     each.range.line,
                                     each.range.column,
                                     each.message);
@@ -1317,7 +1319,7 @@ std::expected<std::vector<DefinedName>, std::string> PromptConfig::definedNames(
                                     OnMistake::RunNothing,
                                     &_contents->read);
     if (!checked.checked.tree)
-        return std::unexpected { errorsIn(checked.checked.diagnostics) };
+        return std::unexpected { errorsIn(checked.checked.diagnostics, config.location) };
     if (filesOf(config.location, config.path, config.text, checked.loaded) != _contents->files)
         return std::unexpected { notAsReadMessage(config.location) };
     return namesBroughtBy(checked.checked, memory.catalogue);
