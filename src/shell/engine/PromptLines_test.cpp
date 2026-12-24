@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iostream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1800,43 +1799,3 @@ TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
     CAPTURE(typed.messages.all);
     CHECK(typed.around.output.take() == "C1\n");
 }
-// PROBE-BEGIN
-TEST_CASE("PROBE", "[.]")
-{
-    auto in = std::ifstream { "/private/tmp/claude-501/s/770765048184/scratchpad/here-fix/probe.txt" };
-    auto all = std::string { std::istreambuf_iterator<char> { in }, {} };
-    for (auto const part: all | std::views::split(std::string_view { "====\n" }))
-    {
-        auto text = std::string { std::string_view { part } };
-        if (text.ends_with('\n'))
-            text.pop_back();
-        std::cout << "######## " << text << "\n";
-        auto const show = [](std::string_view how, TypedLines& typed) {
-            auto diag = std::string {};
-            std::cout << "-- " << how << ": [" << typed.around.output.take() << "]\n";
-            for (auto const& message: typed.messages.all)
-                std::cout << "   ! " << message.substr(0, 230) << "\n";
-        };
-        {
-            auto typed = TypedLines {};
-            auto lines = std::vector<std::string> {};
-            for (auto const line: text | std::views::split('\n'))
-                lines.emplace_back(std::string_view { line });
-            typed.type(lines);
-            show("typed", typed);
-        }
-        {
-            auto typed = TypedLines {};
-            if (typed.lines.runLine(text).status == InputStatus::Incomplete)
-                typed.lines.refuseIncomplete(text);
-            show("pasted", typed);
-        }
-        {
-            auto typed = TypedLines {};
-            std::ignore = typed.lines.runFile(text + "\n", typed.around.directory / "init.endo",
-                                              endo::frontend::SessionFile::Init, Layer::Prompt);
-            show("init", typed);
-        }
-    }
-}
-// PROBE-END
