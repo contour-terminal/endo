@@ -360,7 +360,7 @@ f ()
 TEST_CASE("Values.looking_changes_nothing")
 {
     // Whoever asks the program to end is not overheard, however much is looked at.
-    auto const source = std::string { R"(uses console
+    auto const source = std::string { R"(uses console, diverge
 
 let mut n = 0
 while true do

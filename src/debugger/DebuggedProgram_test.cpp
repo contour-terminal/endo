@@ -133,7 +133,14 @@ std::string testProgram()
     return std::filesystem::path { ENDO_TEST_PROGRAM }.generic_string();
 }
 
+// Windows needs a drive for an absolute path.
+#if defined(_WIN32)
+constexpr auto File = std::string_view { "C:/work/program.endo" };
+constexpr auto OtherFile = std::string_view { "C:/work/other.endo" };
+#else
 constexpr auto File = std::string_view { "/work/program.endo" };
+constexpr auto OtherFile = std::string_view { "/work/other.endo" };
+#endif
 
 /// What programs run on, and who hears of them.
 struct World
@@ -367,7 +374,7 @@ TEST_CASE("Debugger.a_breakpoint_is_at_the_next_line_with_code")
 {
     auto debugged = Debugged { std::string { Calls } };
     CHECK(debugged.breakAt({ 1, 5, 6, 14 }) == Lines { 4, 5, 8, 0 });
-    auto const other = debugged.session().setBreakpoints("/work/other.endo", Lines { 1 });
+    auto const other = debugged.session().setBreakpoints(OtherFile, Lines { 1 });
     REQUIRE(other.size() == 1);
     CHECK(!other.front().line);
     CHECK(!other.front().message.empty());
@@ -376,7 +383,7 @@ TEST_CASE("Debugger.a_breakpoint_is_at_the_next_line_with_code")
 TEST_CASE("Debugger.stops_at_breakpoints_as_often_as_they_run")
 {
     auto debugged = Debugged { std::string { Calls } };
-    auto const set = debugged.session().setBreakpoints("/work/program.endo", Lines { 5, 13 });
+    auto const set = debugged.session().setBreakpoints(File, Lines { 5, 13 });
     REQUIRE(set.size() == 2);
     REQUIRE(debugged.session().start().has_value());
     for ([[maybe_unused]] auto const call: std::views::iota(0, 4))
@@ -429,7 +436,7 @@ TEST_CASE("Debugger.shows_who_called")
     CHECK(
         shown
         == std::vector<std::pair<std::string, uint32_t>> { { "inner", 5 }, { "outer", 8 }, { "main", 12 } });
-    CHECK(page->frames.front().place->file == "/work/program.endo");
+    CHECK(page->frames.front().place->file == File);
     CHECK(debugged.session().stack(1, 1)->frames == std::vector { page->frames.at(1) });
     CHECK(debugged.session().stack(3, 5)->frames.empty());
     CHECK(debugged.session().scopes(3) == std::unexpected { Refusal::NoSuchFrame });
@@ -779,7 +786,7 @@ TEST_CASE("Debugger.tells_how_a_program_failed")
     REQUIRE(end.has_value());
     CHECK(end->exitCode == 1);
     INFO(end->message);
-    CHECK(end->message.starts_with("/work/program.endo:2:"));
+    CHECK(end->message.starts_with(std::format("{}:2:", File)));
 }
 
 TEST_CASE("Debugger.a_failure_in_a_chain_is_at_its_stage")
@@ -793,15 +800,15 @@ TEST_CASE("Debugger.a_failure_in_a_chain_is_at_its_stage")
                                StopAtStart::Yes };
     CHECK(debugged.walk(ResumeKind::StepOver) == Lines { 2, 4, 5 });
     CHECK(debugged.events().end()
-          == ProgramEnd { .exitCode = 1,
-                          .message =
-                              "/work/program.endo:5:8: check failed: the number does not fit the new type" });
+          == ProgramEnd {
+              .exitCode = 1,
+              .message = std::format("{}:5:8: check failed: the number does not fit the new type", File) });
 }
 
 TEST_CASE("Debugger.a_program_with_mistakes_is_refused")
 {
     auto world = World { "let x: i64 = \"text\"\n" };
-    for (auto const* const file: { "/work/program.endo", "/work/none.endo" })
+    for (auto const file: { File, OtherFile })
     {
         auto const launched = world.launch(file);
         REQUIRE(!launched.has_value());
