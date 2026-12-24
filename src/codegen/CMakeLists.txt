@@ -10,6 +10,9 @@ if(ENDO_USE_ISOLINE)
         Compiler.hpp
         Countdown.cpp
         Countdown.hpp
+        DebugScopes.hpp
+        DebugTables.cpp
+        DebugTables.hpp
         Exits.hpp
         FunctionBuilder.cpp
         FunctionBuilder.hpp
@@ -66,6 +69,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-codegen
         ../runtime/test_main.cpp
         Builder_test.cpp
+        DebugTables_test.cpp
         Library_test.cpp
         Trees_test.cpp
     )

@@ -88,6 +88,7 @@ if(ENDO_USE_ISOLINE)
         ShellProperties.hpp
         ValueDisplay.hpp
         EmbeddedCode.cpp
+        DebugAccess.hpp
         EmbeddedCode.hpp
         EngineConfig.hpp
         FloatFunctions.cpp

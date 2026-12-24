@@ -195,6 +195,29 @@ class ModuleContext
     /// @return The function values of the module that capture nothing.
     [[nodiscard]] FunctionValues& functionValues() noexcept { return _functionValues; }
 
+    /// Says whose code is written from now on, with the lambdas inside.
+    /// @param function A top-level function; nothing for the top-level statements.
+    void startOwner(std::optional<typedtree::BindingId> function) noexcept { _owner = function; }
+
+    /// Where a local of the source lives in one function of the module.
+    struct BoundLocal
+    {
+        std::optional<typedtree::BindingId> owner; ///< See startOwner(); with it, the number is unique.
+        typedtree::LocalId local {};               ///< The local.
+        FunctionRef function {};                   ///< The function of the module.
+        VariablePlace place;                       ///< Where it lives there.
+        std::string_view runtimeType;              ///< As in Representation.
+    };
+
+    /// Notes where a local lives, for a debugger.
+    /// @param local The local.
+    /// @param code The function of the module.
+    /// @param storage Where it lives.
+    void noteLocal(typedtree::LocalId local, FunctionBuilder const& code, LocalStorage const& storage);
+
+    /// @return What noteLocal() was told, in that order.
+    [[nodiscard]] std::span<BoundLocal const> boundLocals() const noexcept { return _boundLocals; }
+
   private:
     /// The references looked up so far, by name.
     template <typename Reference>
@@ -216,6 +239,8 @@ class ModuleContext
     std::vector<TableDescription> _tables; ///< By their numbers.
     Objects _objects;
     FunctionValues _functionValues;
+    std::optional<typedtree::BindingId> _owner; ///< See startOwner().
+    std::vector<BoundLocal> _boundLocals;
 };
 
 /// Where a local or a top-level value of the source lives. All lowering reads and writes through this, so
@@ -249,6 +274,11 @@ class LocalStorage
     /// How the values look.
     /// @return The representation.
     [[nodiscard]] Representation const& representation() const noexcept { return _representation; }
+
+    /// Where it lives, as a debugger sees it.
+    /// @param code The function that uses it.
+    /// @return The place; std::monostate also for a global, which no local lives in.
+    [[nodiscard]] VariablePlace placeIn(FunctionBuilder const& code) const;
 
     /// The global it lives in.
     /// @return The global; nothing if it lives elsewhere or nowhere.

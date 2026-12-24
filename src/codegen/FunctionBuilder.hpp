@@ -503,6 +503,11 @@ class FunctionBuilder: public ExpressionBuilder
     /// @return Its reference.
     [[nodiscard]] FunctionRef ref() const noexcept { return _self; }
 
+    /// The index of @p local, after checking that it is one of this function's and not handed back.
+    /// @param local The local.
+    /// @return Its index, parameters counted.
+    [[nodiscard]] uint32_t indexOf(Local local) const;
+
     /// The function's name for debugging.
     /// @return The name; empty if it has none.
     [[nodiscard]] std::string const& name() const noexcept { return _name; }
@@ -747,8 +752,6 @@ class FunctionBuilder: public ExpressionBuilder
     [[nodiscard]] std::string described() const;
     /// Checks that the body can be ended.
     void requireComplete() const;
-    /// The index of @p local, after checking that it is one of this function's and not handed back.
-    [[nodiscard]] uint32_t indexOf(Local local) const;
     /// Ends the body and hands it out.
     [[nodiscard]] wasm::Function finish();
 
