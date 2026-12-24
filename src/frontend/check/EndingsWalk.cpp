@@ -66,6 +66,13 @@ namespace
             std::vector<Value> elements; ///< If it is written as a tuple: its elements.
         };
 
+        /// A list that a pattern `head :: tail` has taken apart.
+        struct TakenApart
+        {
+            Target head; ///< The name for its first element.
+            Size size;   ///< The size of the whole list.
+        };
+
         /// What is known about a name.
         struct Known
         {
@@ -74,6 +81,7 @@ namespace
             std::optional<std::size_t> function;      ///< The number of a RecursiveFunction.
             std::optional<std::size_t> variable;      ///< The number of a FoundVariable.
             std::optional<uint32_t> fixedArguments;   ///< The parameters in front of a `...rest`, if any.
+            std::optional<TakenApart> list;           ///< The list that it is the tail of.
         };
 
         /// A function whose body is being visited.
@@ -785,6 +793,8 @@ namespace
             auto* const known = knownOf(targetOf(pattern.id));
             if (known == nullptr)
                 return;
+            // Another alternative may take the list apart in another way.
+            known->list.reset();
             if (!_isLaterAlternative)
                 *known = { .definition = pattern.id, .value = value };
             else if (known->value.size != value.size)
@@ -816,10 +826,20 @@ namespace
                 bind(*element, { .size = sizeOfElement(value.size) });
         }
 
+        /// @return What a pattern defines, if it is only a name.
+        [[nodiscard]] Target const* nameIn(syntax::Pattern const& pattern) const
+        {
+            return std::holds_alternative<syntax::NamePattern>(pattern.node) ? targetOf(pattern.id) : nullptr;
+        }
+
         void bindNode(syntax::Pattern const& /*pattern*/, syntax::ConsPattern const& node, Value const& value)
         {
             bind(*node.head, { .size = sizeOfElement(value.size) });
             bind(*node.tail, { .size = sizeOfRest(value.size) });
+            auto const* const head = nameIn(*node.head);
+            auto* const tail = nameIn(*node.tail) == nullptr ? nullptr : knownOf(targetOf(node.tail->id));
+            if (head != nullptr && tail != nullptr && !_isLaterAlternative)
+                tail->list = { .head = *head, .size = value.size };
         }
 
         void bindNode(syntax::Pattern const& /*pattern*/,
@@ -943,6 +963,8 @@ namespace
                 return {};
             }
             auto const right = visit(*node.right);
+            if (node.op == syntax::BinaryOp::Cons)
+                return { .size = sizeOfCons(inside(*node.left), inside(*node.right)) };
             if (!wholeNumberType(expr.id))
                 return {};
             if (node.op == syntax::BinaryOp::Remainder && right.size.relation == SizeRelation::Same)
@@ -951,6 +973,18 @@ namespace
             return left.size.relation == SizeRelation::Same && step != SizeRelation::Unknown
                        ? Value { .size = { .relation = step, .parameter = left.size.parameter } }
                        : Value {};
+        }
+
+        /// @return The size of `head :: tail`. It is known if a pattern gave both names to the parts of one
+        ///         list, since then it has the same elements as that list.
+        [[nodiscard]] Size sizeOfCons(syntax::Expr const& head, syntax::Expr const& tail)
+        {
+            auto const* const first = targetOf(head.id);
+            auto const* const rest = knownOf(tail);
+            return first != nullptr && std::holds_alternative<syntax::Name>(head.node) && rest != nullptr
+                           && rest->list && rest->list->head == *first
+                       ? rest->list->size
+                       : Size {};
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::If const& node)

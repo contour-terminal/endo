@@ -61,6 +61,43 @@ TEST_CASE("Endings: a function that passes on a part of its argument ends")
     }));
 }
 
+TEST_CASE("Endings: a list that is put together again is as large as before")
+{
+    check(std::to_array<Sample>({
+        { "let rec dedupe (xs: list<i64>): list<i64> =\n    match xs with\n"
+          "    | a :: b :: rest -> if a == b then dedupe (b :: rest) else a :: dedupe (b :: rest)\n"
+          "    | _ -> xs",
+          "dedupe Shown" },
+        { "let rec merge (xs: list<i64>) (ys: list<i64>): list<i64> =\n    match xs, ys with\n"
+          "    | [], _ -> ys\n    | _, [] -> xs\n"
+          "    | x :: a, y :: b -> if x < y then x :: merge a (y :: b) else y :: merge (x :: a) b",
+          "merge Shown" },
+        // The whole list, another first element, another rest, and the wrong order.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | a :: r -> f (a :: r)",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (a :: r)\n    | _ -> "
+          "0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (a :: b :: r)\n"
+          "    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (b :: b :: r)\n"
+          "    | _ -> 0",
+          "f NotShown" },
+        // Another name of the same kind.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r ->\n        let b = [1]\n"
+          "        let r = b\n        f (a :: r)\n    | _ -> 0",
+          "f NotShown" },
+        // Only one alternative has them behind each other.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n"
+          "    | ([_; b] as r) | (_ :: b :: r) -> f (b :: r)\n    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n"
+          "    | (_ :: b :: r) | ([_; b] as r) -> f (b :: r)\n    | _ -> 0",
+          "f NotShown" },
+    }));
+}
+
 TEST_CASE("Endings: a part of the argument arrives through another function")
 {
     checkWithTree(std::to_array<Sample>({
