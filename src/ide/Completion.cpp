@@ -12,6 +12,7 @@
 #include <frontend/check/NameTable.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Members.hpp>
+#include <ide/Occurrences.hpp>
 #include <ide/Words.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -190,8 +191,8 @@ namespace
         void add(Candidate candidate)
         {
             // An earlier line of the prompt is imported by a name that nobody can write.
-            if (!candidate.text.contains(CompletionName) && !typedtree::isSessionName(candidate.text)
-                && _texts.insert(candidate.text).second)
+            if (isWritten(candidate.text) && !candidate.text.contains(CompletionName)
+                && !typedtree::isSessionName(candidate.text) && _texts.insert(candidate.text).second)
                 _candidates.push_back(std::move(candidate));
         }
 
