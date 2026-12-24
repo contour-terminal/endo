@@ -89,6 +89,7 @@ isExecutable: none
 isReadable: none
 isWritable: none
 join: none
+length: none
 lines: none
 ls: fs.read
 markdown: none

@@ -40,15 +40,6 @@ let trd (triple: ('a, 'b, 'c)): 'c =
 
 # --- Parts of a list ---
 
-/// @return `counted` plus the number of elements.
-let rec private lengthFrom (counted: i64) (xs: list<'a>): i64 =
-    match xs with
-    | [] -> counted
-    | _ :: rest -> lengthFrom (counted + 1) rest
-
-/// @return The number of elements.
-let length (xs: list<'a>): i64 = lengthFrom 0 xs
-
 /// @return Whether a list has no elements.
 let isEmpty (xs: list<'a>): bool =
     match xs with
@@ -84,13 +75,17 @@ let rec nth (index: i64) (xs: list<'a>): option<'a> =
         else nth (index - 1) rest
 
 /// @return The elements of `taken` in the opposite order, and then those of `behind`.
-let rec private reverseOnto (behind: list<'a>) (taken: list<'a>): list<'a> =
+let rec private reverseOnto (behind: list<'a>) (taken: list<'a>): list<'a>
+    ensures length result == length behind + length taken
+  =
     match taken with
     | [] -> behind
     | first :: rest -> reverseOnto (first :: behind) rest
 
 /// @return The elements in the opposite order.
-let reverse (xs: list<'a>): list<'a> = reverseOnto [] xs
+let reverse (xs: list<'a>): list<'a>
+    ensures length result == length xs
+  = reverseOnto [] xs
 
 let rec private takeOnto (taken: list<'a>) (count: i64) (xs: list<'a>): list<'a> =
     match xs with
@@ -113,7 +108,9 @@ let rec drop (count: i64) (xs: list<'a>): list<'a> =
 # --- New lists ---
 
 /// @return `count` times `value`, and then the elements of `behind`.
-let rec private replicateOnto (behind: list<'a>) (count: i64) (value: 'a): list<'a> =
+let rec private replicateOnto (behind: list<'a>) (count: i64) (value: 'a): list<'a>
+    decreases count
+  =
     if count <= 0 then behind
     else replicateOnto (value :: behind) (count - 1) value
 
@@ -245,7 +242,9 @@ let rec private mergeOnto (taken: list<('k, 'a)>) (left: list<('k, 'a)>) (right:
             else mergeOnto (second :: taken) left otherRight
 
 /// Merges each two neighbours of sorted lists, so that about half as many are left.
-let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, 'a)>>): list<list<('k, 'a)>> =
+let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, 'a)>>): list<list<('k, 'a)>>
+    ensures length result == length taken + (length runs + 1) / 2
+  =
     match runs with
     | [] -> reverse taken
     | [only] -> reverse (only :: taken)

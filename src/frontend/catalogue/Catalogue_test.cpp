@@ -839,7 +839,7 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .source = "val f : (i64 where self > 0) -> i64",
           .line = 1,
           .column = 10,
-          .message = "contracts in library files are not supported yet" },
+          .message = "a type in a library file cannot have a condition yet" },
         { .file = "Prelude.endo",
           .source = "let private f (x: i64): i64 = x\nlet private f (x: i64): i64 = x",
           .line = 2,
@@ -879,42 +879,18 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .source = "let f (x: i64): i64 requires x > 0 = x",
           .line = 1,
           .column = 21,
-          .message = "contracts in library files are not supported yet" },
-        { .file = "Prelude.endo",
-          .source = "let f (x: i64): i64 ensures result > 0 = x",
-          .line = 1,
-          .column = 21,
-          .message = "contracts in library files are not supported yet" },
+          .message =
+              "only a private library function can have a 'requires', as nothing tells programs about it" },
         { .file = "Prelude.endo",
           .source = "let f (x: i64 where self > 0): i64 = x",
           .line = 1,
           .column = 11,
-          .message = "contracts in library files are not supported yet" },
-        { .file = "Prelude.endo",
-          .source = "let private f (x: i64): i64 requires x > 0 = x",
-          .line = 1,
-          .column = 29,
-          .message = "contracts in library files are not supported yet" },
-        { .file = "Prelude.endo",
-          .source = "let f (x: i64): i64 =\n    let g (y: i64): i64 requires y > 0 = y\n    g x",
-          .line = 2,
-          .column = 25,
-          .message = "contracts in library files are not supported yet" },
-        { .file = "Prelude.endo",
-          .source = "let f (x: i64): unit =\n    while x > 0 do\n        invariant x > 0\n        ()",
-          .line = 3,
-          .column = 9,
-          .message = "contracts in library files are not supported yet" },
-        { .file = "Prelude.endo",
-          .source = "let f (x: i64): i64 =\n    assert x > 0\n    x",
-          .line = 2,
-          .column = 5,
-          .message = "contracts in library files are not supported yet" },
+          .message = "a type in a library file cannot have a condition yet" },
         { .file = "Prelude.endo",
           .source = "let f (x: i64): i64 =\n    assume x > 0 because \"it is\"\n    x",
           .line = 2,
           .column = 5,
-          .message = "contracts in library files are not supported yet" },
+          .message = "a library file cannot have an 'assume', as nothing proves it" },
         { .file = "Prelude.endo",
           .source = "module M =\n    type T = { x: i64 }",
           .line = 2,
@@ -930,6 +906,23 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
         CHECK(errors.starts_with(
             std::format("{}:{}:{}: {}", mistake.file, mistake.line, mistake.column, mistake.message)));
         CHECK(std::ranges::count(errors, '\n') == 1);
+    }
+}
+
+TEST_CASE("Catalogue: library files have the contracts that the build proves", "[frontend][catalogue]")
+{
+    static constexpr auto Sources = std::to_array<std::string_view>({
+        "let f (x: i64): i64 ensures result > 0 = x",
+        "let f (x: i64): i64 decreases x = x",
+        "let private f (x: i64): i64 requires x > 0 = x",
+        "let f (x: i64): i64 =\n    let g (y: i64): i64 requires y > 0 = y\n    g x",
+        "let f (x: i64): unit =\n    while x > 0 do\n        invariant x > 0\n        ()",
+        "let f (x: i64): i64 =\n    assert x > 0\n    x",
+    });
+    for (auto const source: Sources)
+    {
+        INFO(source);
+        CHECK(errorsOf({ { .name = "Prelude.endo", .content = std::string { source } } }).empty());
     }
 }
 

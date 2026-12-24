@@ -236,7 +236,7 @@ TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
             names.insert(name);
             auto const* const builtin = codegen::findBuiltin(name);
             REQUIRE(builtin != nullptr);
-            // `length` and `append` have faster code elsewhere.
+            // `append` has faster code elsewhere.
             if (builtin->home != codegen::BuiltinHome::Library)
                 continue;
             CHECK(builtin->module == codegen::libraryModuleOf(tree.fileName()));

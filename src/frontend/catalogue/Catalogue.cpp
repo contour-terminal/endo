@@ -55,7 +55,8 @@ namespace
     /// The types beside functions whose values can have code in them, or keep it.
     constexpr auto PlacesOfCode = std::to_array<std::string_view>({ "lazy", "ref", "seq" });
 
-    constexpr auto NoContracts = std::string_view { "contracts in library files are not supported yet" };
+    constexpr auto NoConditionedTypes =
+        std::string_view { "a type in a library file cannot have a condition yet" };
 
     constexpr auto RemovedFunctions = std::to_array<RemovedFunction>({
         { .name = "Markdown.content", .replacement = "md.content", .kind = ReplacementKind::Field },
@@ -136,19 +137,23 @@ namespace
         return std::nullopt;
     }
 
-    /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
-    /// yet. A `decreases` is allowed: it says why a function ends, and what the function does stays the same.
+    /// Reports what the proof of the library cannot rest on, in a part of a program and below it. The build
+    /// proves all other contracts, see endo-precompile-library.
     class ContractFinder
     {
       public:
         /// @param diagnostics Receives the errors.
         explicit ContractFinder(Diagnostics& diagnostics): _diagnostics { diagnostics } {}
 
-        void operator()(syntax::Clauses const& clauses) const
+        /// @param clauses The clauses of a function that programs can call.
+        void ofPublicFunction(syntax::Clauses const& clauses) const
         {
             for (auto const& clause: clauses.conditions)
-                if (clause.kind != syntax::ClauseKind::Decreases)
-                    _diagnostics.error(clause.range, std::string { NoContracts });
+                if (clause.kind == syntax::ClauseKind::Requires)
+                    _diagnostics.error(
+                        clause.range,
+                        "only a private library function can have a 'requires', as nothing tells "
+                        "programs about it");
         }
 
         void operator()(syntax::Expr const& expr) const { syntax::forEachChild(expr, *this); }
@@ -158,22 +163,15 @@ namespace
         void operator()(syntax::TypeExpr const& type) const
         {
             if (std::holds_alternative<syntax::ConditionedType>(type.node))
-                _diagnostics.error(type.range, std::string { NoContracts });
+                _diagnostics.error(type.range, std::string { NoConditionedTypes });
             syntax::forEachChild(type, *this);
         }
 
         void operator()(syntax::Stmt const& statement) const
         {
-            if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
-                for (auto const& binding: let->bindings)
-                    (*this)(binding.clauses);
-            if (std::holds_alternative<syntax::Assert>(statement.node)
-                || std::holds_alternative<syntax::Assume>(statement.node))
-                _diagnostics.error(statement.range, std::string { NoContracts });
-            if (auto const* const loop = std::get_if<syntax::While>(&statement.node))
-                (*this)(loop->clauses);
-            if (auto const* const loop = std::get_if<syntax::For>(&statement.node))
-                (*this)(loop->clauses);
+            if (std::holds_alternative<syntax::Assume>(statement.node))
+                _diagnostics.error(statement.range,
+                                   "a library file cannot have an 'assume', as nothing proves it");
             syntax::forEachChild(statement, *this);
         }
 
@@ -382,7 +380,7 @@ class Catalogue::Loader
 
         [[nodiscard]] TypeId convertNode(SourceRange range, syntax::ConditionedType const& /*type*/)
         {
-            return wrong(range, std::string { NoContracts });
+            return wrong(range, std::string { NoConditionedTypes });
         }
 
         [[nodiscard]] TypeId convertNode(SourceRange range, syntax::ValueArgument const& /*type*/)
@@ -757,7 +755,8 @@ class Catalogue::Loader
                                      "a library function is defined with 'let' or 'let private'");
         auto scheme = schemeOf(source, name->name, binding);
         auto const findContracts = ContractFinder { source.diagnostics };
-        findContracts(binding.clauses);
+        if (let.visibility != syntax::Visibility::Private)
+            findContracts.ofPublicFunction(binding.clauses);
         findContracts(*binding.body);
         auto fullName = qualified(module, name->name);
         // The other functions of the file can use a private one, but no program can.

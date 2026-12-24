@@ -82,10 +82,12 @@ Lowerer::Lowerer(TypedFile const& file,
                  ModuleExports const& imported,
                  Diagnostics& diagnostics,
                  SessionPart const* part,
-                 std::string moduleName):
+                 std::string moduleName,
+                 Promises promises):
     _file { file },
     _ownership { ownership },
     _part { part },
+    _promises { promises },
     _diagnostics { diagnostics },
     _imported { imported },
     _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file, part), std::move(moduleName) },

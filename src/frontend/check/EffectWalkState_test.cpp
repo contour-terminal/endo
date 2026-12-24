@@ -329,7 +329,7 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
                 return limits.empty();
             }))
             names += std::format("{}{} ", function.name, makesText(function.name) ? "!" : "");
-    CHECK(names == "Prompt.get Prompt.set Prompt.show! exit print! println! time toText! ");
+    CHECK(names == "Prompt.get Prompt.set Prompt.show! exit length print! println! time toText! ");
 
     // Those that are written in Endo make none.
     for (auto const& [name, file]: builtInLibrary().files)

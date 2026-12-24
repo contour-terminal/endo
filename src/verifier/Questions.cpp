@@ -1244,7 +1244,8 @@ namespace
                 // Who uses the function has to make sure of a `requires`, see askCaller().
                 _neededMarks.insert(mark);
                 assume(condition);
-                if (kind == MarkKind::Requires)
+                // Inside of what a condition calls, the way there may be one that no program takes.
+                if (kind == MarkKind::Requires && _mode == Mode::Follow && _depth == 0)
                     _lastNeed = Question { .kind = QuestionKind::Contradiction,
                                            .mark = mark,
                                            .path = _state.path,

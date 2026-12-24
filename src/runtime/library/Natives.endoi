@@ -279,6 +279,9 @@ val join : str -> list<str> -> str
 /// the program, as for `concat`.
 val repeat : i64 -> str -> str
 
+/// The number of elements.
+val length : list<'a> -> i64
+
 /// The bytes of a text in UTF-8.
 val bytes : str -> list<i64>
 

@@ -3,7 +3,7 @@ if(ENDO_USE_ISOLINE)
     # A library of its own, since the build tool below needs it to make a part of endo-program.
     add_library(endo-library-compiler STATIC Library.cpp Library.hpp)
     target_include_directories(endo-library-compiler PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-library-compiler PUBLIC endo-codegen endo-frontend endo-runtime)
+    target_link_libraries(endo-library-compiler PUBLIC endo-codegen endo-frontend endo-runtime endo-verifier)
     enable_sanitizers(endo-library-compiler)
     enable_clang_tidy(endo-library-compiler)
 
@@ -31,7 +31,7 @@ std::span<endo::program::EmbeddedModule const> endo::program::embeddedModules() 
 }
 ]])
     else()
-        # Compiles the library written in Endo ahead of time.
+        # Proves the library written in Endo, and compiles it ahead of time.
         add_executable(endo-precompile-library
             PrecompileLibrary.cpp ../runtime/module/Precompiling.cpp ../runtime/module/Precompiling.hpp)
         target_link_libraries(endo-precompile-library PRIVATE endo-library-compiler)
@@ -44,7 +44,7 @@ std::span<endo::program::EmbeddedModule const> endo::program::embeddedModules() 
             OUTPUT "${embedded}"
             COMMAND endo-precompile-library "${embedded}"
             DEPENDS endo-precompile-library
-            COMMENT "Compiling Prelude.endo and Seq.endo to machine code"
+            COMMENT "Proving Prelude.endo and Seq.endo, and compiling them to machine code"
             VERBATIM
         )
     endif()

@@ -19,9 +19,13 @@ std::optional<typedtree::Tree> lower(TypedFile const& file,
                                      ModuleExports const& imported,
                                      Diagnostics& diagnostics,
                                      SessionPart const* part,
-                                     std::string moduleName)
+                                     std::string moduleName,
+                                     Promises promises)
 {
-    return Lowerer { file, ownership, catalogue, imported, diagnostics, part, std::move(moduleName) }.run();
+    return Lowerer {
+        file, ownership, catalogue, imported, diagnostics, part, std::move(moduleName), promises
+    }
+        .run();
 }
 
 std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& diagnostics)
@@ -40,7 +44,7 @@ std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& dia
 }
 
 std::expected<std::vector<typedtree::Tree>, std::vector<Diagnostic>> lowerLibrary(
-    CheckedLibrary const& library)
+    CheckedLibrary const& library, Promises promises)
 {
     auto trees = std::vector<typedtree::Tree> {};
     auto const imported = ModuleExports {};
@@ -55,7 +59,7 @@ std::expected<std::vector<typedtree::Tree>, std::vector<Diagnostic>> lowerLibrar
                                                .ownership = nullptr },
                                              reports);
         std::move(reports).moveTo(diagnostics);
-        auto tree = lower(file, ownership, library.catalogue, imported, diagnostics);
+        auto tree = lower(file, ownership, library.catalogue, imported, diagnostics, nullptr, {}, promises);
         if (!tree)
             return std::unexpected { diagnostics.all() | std::ranges::to<std::vector>() };
         trees.push_back(*std::move(tree));

@@ -35,7 +35,9 @@ enum class InterruptChecks : uint8_t
 
 /// Compiles a file of the library that is written in Endo, for programs that use its functions.
 /// @param tree The tree of the file.
+/// @param proofs Which of its marks are proven.
 /// @return The module, with the name that libraryModuleOf() gives; or why the tree cannot be compiled.
-[[nodiscard]] std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree);
+[[nodiscard]] std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
+                                                                         typedtree::ProofTable const& proofs);
 
 } // namespace endo::codegen

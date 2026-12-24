@@ -525,9 +525,10 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
     }
 }
 
-std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree)
+std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
+                                                           typedtree::ProofTable const& proofs)
 {
-    return compile(tree, {}).transform([&](CompiledModule module) {
+    return compile(tree, proofs).transform([&](CompiledModule module) {
         module.name = libraryModuleOf(tree.fileName());
         return module;
     });

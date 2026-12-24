@@ -40,6 +40,8 @@ using typedtree::PatternId;
 using Position = typedtree::CallPosition;
 using typedtree::TypeId;
 
+enum class Promises : std::uint8_t; // See Lowering.hpp.
+
 /// Lowers one file. See Lowering.hpp.
 class Lowerer
 {
@@ -51,13 +53,15 @@ class Lowerer
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
     /// @param part See lower(); must outlive this object.
     /// @param moduleName See lower().
+    /// @param promises See lower().
     Lowerer(TypedFile const& file,
             Ownership const& ownership,
             Catalogue const& catalogue,
             ModuleExports const& imported,
             Diagnostics& diagnostics,
             SessionPart const* part,
-            std::string moduleName);
+            std::string moduleName,
+            Promises promises);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;
@@ -856,6 +860,7 @@ class Lowerer
     TypedFile const& _file;
     Ownership const& _ownership;
     SessionPart const* _part; ///< Null for a file.
+    Promises _promises;
     Diagnostics& _diagnostics;
     ModuleExports const& _imported;
     typedtree::Tree _tree;

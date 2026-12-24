@@ -7,6 +7,7 @@
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Functions and patterns.
@@ -64,7 +65,7 @@ ExprId Lowerer::betweenClauses(syntax::Expr const& body, syntax::Binding const& 
     addChecks(statements, clauses, Requires);
     addMeasures(statements, clauses);
     // In front of a whole `fun`, `result` is not what that gives, see ClauseFinder.
-    if (definition.parameters.empty()
+    if (definition.parameters.empty() || _promises == Promises::Proven
         || (!std::ranges::contains(clauses.conditions, Ensures, &syntax::Clause::kind)
             && !conditionOf(definition.type)))
     {

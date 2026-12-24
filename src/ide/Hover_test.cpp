@@ -111,8 +111,8 @@ TEST_CASE("Hover: what is built in", "[ide][hover]")
 {
     auto const println = hoverOf("print^ln \"a\"");
     CHECK(println.starts_with("let println: 'a -> unit\nuses console\n"));
-    CHECK(hoverOf("let n = length^ [1]") == "let length: list<'a> -> i64\n@return The number of elements.");
-    CHECK(hoverOf("let n = [1].length^") == "let length: list<'a> -> i64\n@return The number of elements.");
+    CHECK(hoverOf("let n = length^ [1]") == "let length: list<'a> -> i64\nThe number of elements.");
+    CHECK(hoverOf("let n = [1].length^") == "let length: list<'a> -> i64\nThe number of elements.");
     CHECK(hoverOf("let f (s: Si^ze) = s.bytes") == "type Size = { bytes: i64 }\nA number of bytes.");
     CHECK(hoverOf("let n = Opt^ion.map (_ + 1) (Some 1)") == "module Option");
 }

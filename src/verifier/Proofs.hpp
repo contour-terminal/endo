@@ -41,4 +41,8 @@ struct Proof
 ///         other files or later lines can break keeps its check.
 [[nodiscard]] typedtree::ProofTable tableOf(typedtree::Tree const& tree, std::span<Proof const> proofs);
 
+/// @param tree A tree of the library, for which the build of endo has proven everything.
+/// @return The same table without a look at the proofs.
+[[nodiscard]] typedtree::ProofTable tableOfProven(typedtree::Tree const& tree);
+
 } // namespace endo::verifier

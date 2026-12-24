@@ -13,6 +13,8 @@
 #include <string>
 #include <string_view>
 
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <verifier/Proofs.hpp>
 #include <verifier/Questions.hpp>
@@ -228,6 +230,9 @@ TEST_CASE("verifier.contracts")
           "contradiction, divisionByZero" },
         { "let f (a: u8) (b: u8): u8\n    requires a > 9\n    requires a < 11\n  = a / b\n",
           "divisionByZero!" },
+        // A call that breaks a condition does not make the condition a contradiction.
+        { "let same (n: i64): i64\n    requires n > 0\n  = n\nlet f () =\n    assert same 0 == 0\n    1\n",
+          "requires!, assert" },
         // Who calls it has to make sure of it.
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", "requires" },
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 0\n", "requires!" },
@@ -511,4 +516,63 @@ TEST_CASE("verifier.whole_programs")
         // An `assume` is there because nothing proves it.
         CHECK((mark.kind == endo::typedtree::MarkKind::Assume || !isMistake(proof)));
     }
+}
+
+TEST_CASE("verifier.the_library")
+{
+    auto& solver = testing::theSolver();
+    auto const trees =
+        endo::frontend::lowerLibrary(endo::frontend::builtInLibrary(), endo::frontend::Promises::Checked);
+    REQUIRE(trees.has_value());
+    for (auto const& tree: *trees)
+    {
+        CAPTURE(tree.fileName());
+        auto const proofs = prove(tree, {}, solver);
+        REQUIRE(proofs.has_value());
+        CHECK_FALSE(proofs->empty());
+        for (auto const& proof: *proofs)
+        {
+            auto const mark = proof.mark ? tree.mark(*proof.mark) : endo::typedtree::Mark {};
+            CAPTURE(toString(mark.kind), mark.range.line);
+            CHECK_FALSE(isMistake(proof));
+        }
+        // What the compiled library is made with says nothing that is not proven.
+        auto const proven = tableOf(tree, *proofs);
+        for (auto const& [mark, state]: tableOfProven(tree))
+        {
+            CAPTURE(toString(tree.mark(mark).kind), tree.mark(mark).range.line);
+            // A function that nothing calls has no question about its `requires`.
+            auto const found = proven.find(mark);
+            CHECK((found == proven.end() ? tree.mark(mark).kind == endo::typedtree::MarkKind::Requires
+                                         : found->second == state));
+        }
+    }
+}
+
+TEST_CASE("verifier.a_requires_that_others_can_break_keeps_its_check")
+{
+    using endo::typedtree::FileKind;
+    using endo::typedtree::MarkState;
+
+    struct TableRow
+    {
+        FileKind kind {};
+        std::string_view start;
+        MarkState state {};
+    };
+
+    auto const [kind, start, state] = GENERATE(values<TableRow>({
+        { .kind = FileKind::Script, .start = "let f", .state = MarkState::Proven },
+        { .kind = FileKind::Module, .start = "let f", .state = MarkState::KeepCheck },
+        { .kind = FileKind::Module, .start = "let private f", .state = MarkState::Proven },
+    }));
+    CAPTURE(kind, start);
+    auto const source = std::format("{} (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", start);
+    auto const lowered = endo::frontend::testing::lowered(source, "t.endo", kind);
+    REQUIRE(lowered.tree.has_value());
+    auto const proofs = prove(*lowered.tree, {}, testing::theSolver());
+    REQUIRE(proofs.has_value());
+    auto const table = tableOf(*lowered.tree, *proofs);
+    REQUIRE(table.size() == 1);
+    CHECK(table.begin()->second == state);
 }
