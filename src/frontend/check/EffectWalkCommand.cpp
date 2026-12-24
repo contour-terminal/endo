@@ -2,17 +2,25 @@
 #include <utility>
 #include <variant>
 
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/EffectWalk.hpp>
 
 /// Commands, properties, and what ends a block. All of them count as `process`, which implies every other
-/// effect: that is coarse, but never loses one.
+/// effect but `state`: that is coarse, but never loses one.
 namespace endo::frontend
 {
 
 namespace
 {
-    constexpr auto Anything = typedtree::EffectSet { typedtree::Effect::Process };
-}
+    using typedtree::Effect;
+    using typedtree::EffectSet;
+
+    /// What a program does.
+    constexpr auto OfPrograms = EffectSet { Effect::Process };
+
+    /// What the code of a property can do.
+    constexpr auto Anything = EffectSet { Effect::Process, Effect::State };
+} // namespace
 
 void EffectWalk::walkArgument(syntax::CommandArgument const& argument)
 {
@@ -23,7 +31,7 @@ void EffectWalk::walkArgument(syntax::CommandArgument const& argument)
 
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::CommandExpr const& node)
 {
-    countEffects(Anything, CauseKind::Command, {}, expr.range);
+    countEffects(OfPrograms, CauseKind::Command, {}, expr.range);
     for (auto const& variable: node.env)
         walkIfAny(variable.value);
     auto last = PlainShape;
@@ -37,6 +45,9 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::CommandExp
             continue;
         }
         auto const& program = std::get<syntax::ProgramStage>(stage);
+        // Such as `source`, which changes the session.
+        if (auto const* const builtin = builtinCommandOf(program))
+            countEffects(builtin->effects, CauseKind::Command, std::string { builtin->name }, program.range);
         walkArgument(program.program);
         for (auto const& argument: program.arguments)
             walkArgument(argument);
@@ -71,12 +82,12 @@ void EffectWalk::writeProperty(std::string name, ShapeId value, SourceRange rang
 
 void EffectWalk::finishLater(syntax::Pattern const& pattern)
 {
-    countEffects(Anything, CauseKind::Finishes, {}, pattern.range);
+    countEffects(OfPrograms, CauseKind::Finishes, {}, pattern.range);
 }
 
 void EffectWalk::exportVariable(syntax::Pattern const& pattern)
 {
-    countEffects(Anything, CauseKind::Export, {}, pattern.range);
+    countEffects(OfPrograms, CauseKind::Export, {}, pattern.range);
 }
 
 } // namespace endo::frontend

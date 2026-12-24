@@ -490,12 +490,13 @@ TEST_CASE("EffectInference: what stands for commands, properties and state never
 {
     checkMain({
         { "& git log\n", "process" },
+        { "ignore (& ls)\n", "fs.read, process" },
         { "let r = ref 0\nr <- 1\nprintln r.value\n", "console, state" },
     });
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n <- 1\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
-    CHECK(arrowsOf(analysed("let p with get () = 1\nlet f () = p\n"), "f") == "process");
+    CHECK(arrowsOf(analysed("let p with get () = 1\nlet f () = p\n"), "f") == "process, state");
 }
 
 TEST_CASE("EffectInference: a very large type has one set", "[frontend][effects]")

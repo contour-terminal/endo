@@ -79,9 +79,9 @@ void EffectGraph::pass(EffectEdgeId id)
     if (declared.empty() && real.empty() && !areUnknownsMissing)
         return;
 
-    for (auto const& [effect, name]: typedtree::EffectInfos)
-        if (added.contains(effect))
-            to.firstEdges.at(std::to_underlying(effect)) = std::to_underlying(id) + 1;
+    for (auto const& info: typedtree::EffectInfos)
+        if (added.contains(info.effect))
+            to.firstEdges.at(std::to_underlying(info.effect)) = std::to_underlying(id) + 1;
     to.value.declared = to.value.declared | declared;
     to.value.real = to.value.real | real;
     if (areUnknownsMissing)
