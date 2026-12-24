@@ -163,6 +163,7 @@ namespace
             case CompletionPlace::Program:
             case CompletionPlace::Argument:
             case CompletionPlace::Path:
+            case CompletionPlace::Variable:
             case CompletionPlace::Member:
             case CompletionPlace::Field:
             case CompletionPlace::Import: break;
@@ -291,7 +292,7 @@ std::vector<CompletionItem> StrictLineLanguage::candidatesIn(frontend::Analysis 
     // `open Tools` opens a module if there is one of that name, and otherwise runs the program `open`.
     if (spot.place == CompletionPlace::Argument && spot.command == "open" && spot.arguments.empty())
         addNames(with(CompletionPlace::Open));
-    if (isInCommand(spot.place))
+    if (isInCommand(spot.place) || spot.place == CompletionPlace::Variable)
         append(items, _words.complete(spot, text, cursor, purpose));
     else
         addNames(spot);
@@ -363,6 +364,11 @@ EditedLine StrictLineLanguage::inserted(std::string_view text, std::size_t curso
             else
                 insideOfQuote = 1;
         }
+    }
+    else if (spot.place == CompletionPlace::Variable && text.substr(0, start).ends_with("${")
+             && !behind.starts_with('}'))
+    {
+        word += '}';
     }
     auto const end = start + word.size() - insideOfQuote;
     return { .text = std::string { text.substr(0, start) }.append(word).append(behind), .cursor = end };

@@ -156,11 +156,6 @@ class FakeTrees final: public PromptTrees
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
 
-        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
-        {
-            return {};
-        }
-
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -1035,6 +1030,13 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                      { "p/Near.endo", "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
+        // A module cannot set one, so nothing of this runs.
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
+                     { "p/Tools.endo", "let export PATH = \"/nowhere\"\n" } },
+          .target = {},
+          .modules = { "p/Tools.endo" },
+          .isFaulty = true },
         // Types, with their cases and functions.
         { .config = Config,
           .files = { { "p/.local-env.endo",

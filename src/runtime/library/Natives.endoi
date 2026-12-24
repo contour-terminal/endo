@@ -466,6 +466,8 @@ val Path.temporary_directory : unit -> str uses env
 /// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
 /// On Windows, no separator is added behind a drive alone: `C:` with `b` is `C:b`, and with an empty path it
 /// stays `C:`, since `C:\` is another directory. A second path such as `\b` keeps the share of the first.
+/// In front of a second path that begins with `*` or `?`, the separator on Windows is `/`, so that the
+/// result is a pattern: a `\` there would make the character ordinary.
 val Path.join : str -> str -> str
 
 /// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,

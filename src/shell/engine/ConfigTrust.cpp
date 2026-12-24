@@ -130,24 +130,23 @@ ConfigHash hashOf(std::filesystem::path const& folder, std::span<frontend::Neede
     auto hasher = core::Sha256 {};
     auto const addPath = [&](std::filesystem::path const& path) {
         // Empty on another drive.
-        auto shown = path.lexically_relative(folder);
-        if (shown.empty())
-            shown = path;
-        addSized(hasher, bytesOf(shown.make_preferred()));
+        auto relative = path.lexically_relative(folder);
+        if (relative.empty())
+            relative = path;
+        addSized(hasher, bytesOf(relative.make_preferred()));
     };
-    auto const addText = [&](std::string const& text) {
-        addSized(hasher, std::as_bytes(std::span { text }));
-    };
-    // All members, so that none is forgotten when there is one more.
+    // All members by name, so that a new one does not compile before it is in the hash too.
     for (auto const& [path, text, location, imports]: files)
     {
         addPath(path);
-        addText(text);
+        addSized(hasher, std::as_bytes(std::span { text }));
         addPath(location);
-        addText(std::to_string(imports.size()));
+        auto const count =
+            std::bit_cast<std::array<std::byte, sizeof(uint64_t)>>(uint64_t { imports.size() });
+        hasher.update(std::span<std::byte const> { count });
         for (auto const& [name, found, target]: imports)
         {
-            addText(name);
+            addSized(hasher, std::as_bytes(std::span { name }));
             addPath(found);
             addPath(target);
         }

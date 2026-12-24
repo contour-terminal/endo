@@ -190,3 +190,33 @@ TEST_CASE("RealConfigs.links_that_swap_their_targets")
     fixture.allow("a");
     CHECK(fixture.asked.contains("ls"));
 }
+
+TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
+{
+    // The shell keeps the first version of a module that it has read. Nobody can agree to that one any more
+    // once the file is different, as the user would read the new one.
+    auto fixture = Fixture {};
+    fixture.write("a/.local-env.endo", "import Tools\nopen Tools\n");
+    fixture.write("a/Tools.endo", "let shown = 1\n");
+    fixture.allow("a");
+    CHECK(fixture.enter("a").empty());
+    auto const runDirconfig = [&](std::string const& command) {
+        auto const output = fixture.session.runDirconfig({ { command } });
+        return output ? *output : output.error().message;
+    };
+    CHECK_FALSE(runDirconfig("status").contains("on the disk"));
+
+    fixture.write("a/Tools.endo", "let hidden = 1\n");
+    fixture.asked.clear();
+    auto const answer = runDirconfig("allow");
+    CHECK(answer.starts_with("endo: the module 'Tools' ('"));
+    CHECK(answer.ends_with(
+        "Tools.endo') has changed since this shell read it; start a new shell, then allow it "
+        "there"));
+    CHECK(runDirconfig("status").contains("Tools.endo') has changed on the disk"));
+
+    // One that is gone is an error of the config.
+    REQUIRE(std::filesystem::remove(fixture.home / "a" / "Tools.endo"));
+    CHECK(runDirconfig("allow").contains("cannot be trusted"));
+    CHECK(fixture.asked.empty());
+}

@@ -370,6 +370,10 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
+        // As a pattern, it would search for something that nobody asked for.
+        if (arg.starts_with("--"))
+            return std::unexpected(std::format("grep: unrecognized option '{}'", arg));
+
         // Positional arguments: first is the pattern, rest are files
         if (!patternFromPositional && opts.patterns.empty())
         {

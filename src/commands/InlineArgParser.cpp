@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
+#include <format>
 #include <string>
 
 #include <commands/InlineArgParser.hpp>
@@ -179,6 +181,80 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
     return result;
 }
 
+namespace
+{
+    /// An option that a command knows.
+    struct KnownOption
+    {
+        InlineOptionDef const* valueOf = nullptr; ///< The option whose value is the next word; null if none.
+    };
+
+    /// @param word A word that begins with a dash and is longer than that.
+    /// @param valueInWord Whether the command knows values in the same word.
+    /// @return The option, or std::nullopt if the command does not know it.
+    std::optional<KnownOption> readOption(std::string_view word,
+                                          std::span<InlineOptionDef const> options,
+                                          SystemProgram::ValueInWord valueInWord)
+    {
+        auto const knowsValues = valueInWord == SystemProgram::ValueInWord::Known;
+        auto const* option = static_cast<InlineOptionDef const*>(nullptr);
+        if (isShortOptions(word))
+        {
+            for (auto const letter: word.substr(1))
+            {
+                if (option != nullptr && option->takesValue)
+                    return knowsValues ? std::optional { KnownOption {} } : std::nullopt;
+                option = findShortOption(letter, options);
+                if (option == nullptr)
+                    return std::nullopt;
+            }
+        }
+        else
+        {
+            auto const equals = std::min(word.find('='), word.size());
+            option = findLongOption(word.substr(0, equals), options);
+            if (option != nullptr && equals < word.size())
+                return option->takesValue && knowsValues ? std::optional { KnownOption {} } : std::nullopt;
+        }
+        if (option == nullptr)
+            return std::nullopt;
+        return KnownOption { .valueOf = option->takesValue ? option : nullptr };
+    }
+} // namespace
+
+std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
+                                                std::span<std::string const> words)
+{
+    auto const& [operands, shortHelp, valueInWord, refuses] = command.systemProgram.value();
+    while (!words.empty())
+    {
+        auto const word = takeNext(words);
+        if (word == "--")
+            return operands == SystemProgram::Operands::None && !words.empty()
+                       ? std::optional { std::string_view { words.front() } }
+                       : std::nullopt;
+        if (word == "--help" || (word == "-h" && shortHelp == SystemProgram::ShortHelp::Known))
+            continue;
+        if (!isOption(word))
+        {
+            if (operands == SystemProgram::Operands::None)
+                return word;
+            if (operands == SystemProgram::Operands::BehindFirst)
+                return std::nullopt;
+            continue;
+        }
+        auto const option = readOption(word, command.options, valueInWord);
+        if (!option)
+            return word;
+        if (option->valueOf == nullptr || words.empty())
+            continue;
+        if (auto const value = takeNext(words);
+            option->valueOf->knowsValue != nullptr && !option->valueOf->knowsValue(value))
+            return value;
+    }
+    return std::nullopt;
+}
+
 std::optional<int> parseNumber(std::string_view text) noexcept
 {
     auto value = 0;
@@ -186,6 +262,33 @@ std::optional<int> parseNumber(std::string_view text) noexcept
     if (error != std::errc {} || stoppedAt != text.data() + text.size())
         return std::nullopt;
     return value;
+}
+
+std::optional<std::size_t> parseLineCount(std::string_view text) noexcept
+{
+    auto const number = parseNumber(text);
+    return number && !text.starts_with('-') ? std::optional { static_cast<std::size_t>(*number) }
+                                            : std::nullopt;
+}
+
+std::optional<int> parseSortKey(std::string_view text) noexcept
+{
+    auto const comma = std::min(text.find(','), text.size());
+    auto const first = parseNumber(text.substr(0, comma));
+    auto const isOneField = comma == text.size() || parseNumber(text.substr(comma + 1)) == first;
+    return first && isOneField && *first > 0 ? first : std::nullopt;
+}
+
+std::optional<std::time_t> parseEpoch(std::string_view text) noexcept
+{
+    if (!text.starts_with('@'))
+        return std::nullopt;
+    text.remove_prefix(1);
+    auto seconds = 0LL;
+    auto const [stoppedAt, error] = std::from_chars(text.data(), text.data() + text.size(), seconds);
+    if (error != std::errc {} || stoppedAt != text.data() + text.size())
+        return std::nullopt;
+    return static_cast<std::time_t>(seconds);
 }
 
 std::string_view takeNext(std::span<std::string const>& rest)
@@ -198,6 +301,28 @@ std::string_view takeNext(std::span<std::string const>& rest)
 bool isShortOptions(std::string_view argument) noexcept
 {
     return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+}
+
+bool wantsSystemProgram(CommandDescription const& command, std::span<std::string const> words)
+{
+    if (!command.systemProgram)
+        return false;
+    if (command.systemProgram->refuses != nullptr)
+        return command.systemProgram->refuses(words);
+    return findUnknownWord(command, words).has_value();
+}
+
+bool isOption(std::string_view argument) noexcept
+{
+    return argument.starts_with('-') && argument.size() > 1;
+}
+
+std::string unknownWordMessage(std::string_view command, std::string_view word)
+{
+    return std::format("{0}: unknown {1} '{2}'; to run the {0} of the system, write \"{0}\" in quotes",
+                       command,
+                       word.starts_with('-') ? "option" : "argument",
+                       word);
 }
 
 std::optional<std::vector<std::string>> operandsUnlessHelp(std::span<std::string const> arguments)

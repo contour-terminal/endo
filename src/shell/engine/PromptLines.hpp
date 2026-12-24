@@ -59,9 +59,6 @@ class InputTrees
     /// @return What is wrong or suspicious.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> diagnostics() const = 0;
 
-    /// @return The statements of init.endo that do not run although it is Ready; none for anything else.
-    [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
-
     /// @return What to say once next() has given nothing.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> closing() const { return {}; }
 

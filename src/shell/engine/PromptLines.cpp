@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/PromptLines.hpp>
 
-#include <algorithm>
-#include <array>
 #include <cstdlib>
 #include <format>
 #include <tuple>
@@ -32,11 +30,6 @@ namespace
         [[nodiscard]] std::span<frontend::Diagnostic const> diagnostics() const override
         {
             return _input.diagnostics();
-        }
-
-        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override
-        {
-            return _input.leftOut();
         }
 
         [[nodiscard]] std::span<frontend::Diagnostic const> closing() const override

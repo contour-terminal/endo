@@ -92,7 +92,7 @@ namespace
     void print(Messages const& messages)
     {
         for (auto const& message: messages)
-            std::println(stderr, "{}", message);
+            std::println(stderr, "{}", frontend::printableLines(message));
     }
 
     /// Reads and compiles a file with a typed tree.
@@ -100,7 +100,8 @@ namespace
     {
         auto const text = compile::readScriptSource(path);
         if (!text)
-            return std::unexpected { Messages { std::format("endo: {}", text.error()) } };
+            return std::unexpected { Messages {
+                std::format("endo: {}", frontend::printable(text.error())) } };
 
         auto const tree = typedtree::fromText(*text);
         if (!tree)
@@ -117,8 +118,9 @@ namespace
         auto modules = std::vector<codegen::CompiledModule> {};
         modules.push_back(*std::move(module));
         return program::link(std::move(modules), program::EmbeddedLibrary::instance())
-            .transform_error(
-                [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
+            .transform_error([](std::string const& error) {
+                return Messages { std::format("endo: {}", frontend::printable(error)) };
+            });
     }
 
     /// Compiles source. A `#!` line stays: it is a comment, and the places count it.
@@ -142,7 +144,8 @@ namespace
         auto const path = std::filesystem::path { name };
         auto source = core::platform::NativeFileSystem::instance().readFile(path);
         if (!source)
-            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
+            return std::unexpected { Messages { std::format(
+                "endo: {}: {}", frontend::printable(name), frontend::printable(source.error())) } };
         return compileText(path, *std::move(source), moduleFolders);
     }
 

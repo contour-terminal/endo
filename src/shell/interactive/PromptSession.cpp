@@ -290,11 +290,14 @@ struct PromptSession::State
         std::ignore = host.flush();
         auto answer = commands::readSingleLine(
             services.standard.input, [this] { return host.takeInterrupt() == runtime::CtrlC::Pressed; });
-        if (!answer)
-            return std::string {};
-        if (answer->ends_with('\n'))
+        if (answer && answer->ends_with('\n'))
+        {
             answer->pop_back();
-        return *std::move(answer);
+            return *std::move(answer);
+        }
+        // Ctrl-C and Ctrl-D leave the cursor behind the question.
+        std::ignore = host.write(runtime::Stream::Output, "\n");
+        return std::string {};
     }
 
     Use use;

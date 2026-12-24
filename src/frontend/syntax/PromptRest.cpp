@@ -451,9 +451,13 @@ namespace
                 auto const inside = rest.substr(length);
                 auto step = std::size_t { 1 };
                 if (inside.front() == '\\' || (depth == 0 && inside.starts_with("{{")))
+                {
                     step = 2;
+                }
                 else if (inside.front() == '"' && depth == 0)
+                {
                     return length + 1;
+                }
                 else if (inside.front() == '"')
                 {
                     auto const string = quotedLength(inside.substr(1));
@@ -462,9 +466,13 @@ namespace
                     step = *string + 2;
                 }
                 else if (inside.front() == '{')
+                {
                     ++depth;
+                }
                 else if (inside.front() == '}' && depth > 0)
+                {
                     --depth;
+                }
                 length += step;
             }
             return std::nullopt;

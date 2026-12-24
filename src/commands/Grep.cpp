@@ -109,6 +109,11 @@ namespace
     }
 } // namespace
 
+bool refusesGrep(std::span<std::string const> words)
+{
+    return !grep::parseGrepArgs(words);
+}
+
 int runGrep(Context& context, std::span<std::string const> arguments)
 {
     auto const parsed = grep::parseGrepArgs(arguments.subspan(1));
