@@ -402,7 +402,9 @@ if(EMSCRIPTEN)
     set(ENDO_ISOLINE_LIBRARY isoline::binary)
     set(_endo_isoline_binary_only ON)
 endif()
-set(_endo_isoline_commit 29830117c9a4dcfde596d11b1351fb8f2f71633d)
+# 29830117 of Isoline's master, and on top of it only the build of isoline::binary, so the engines are the same. Back to a
+# commit of master that has isoline#510 at the next move of this pin.
+set(_endo_isoline_commit bb5a80b83cae7aa77d73fd7e1166743628e98f1b)
 # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
 # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
 set(_endo_isoline_sanitize "")
@@ -414,7 +416,7 @@ endif()
 CPMAddPackage(
     NAME isoline
     URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-    URL_HASH SHA256=f73580ae00a1c6bdae1f0cf56fb6db26bbab5bdf6c8022230091cff27a7eacb8
+    URL_HASH SHA256=4e2f557ce4d511aa0310f3bc33da3dfcd04692d281649cae12a967a044ef583c
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS
