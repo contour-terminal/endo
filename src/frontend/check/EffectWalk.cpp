@@ -119,8 +119,13 @@ std::vector<uint32_t> EffectWalk::variablesOf(syntax::NodeId pattern) const
 void EffectWalk::within(EffectNode body, std::function<void()> const& visit)
 {
     auto const around = std::exchange(_here, body);
+    // Only what the prompt runs can have a function that does more than it declares: elsewhere, that is an
+    // error.
+    auto const isCode = _file.resolved.kind == typedtree::FileKind::Session && !_graph.isFixed(body);
+    auto const codeAround = _shapes.codeAround(isCode ? body : _shapes.codeAround());
     visit();
     _here = around;
+    std::ignore = _shapes.codeAround(codeAround);
 }
 
 void EffectWalk::count(EffectNode effects, CauseKind kind, std::string name, SourceRange range)

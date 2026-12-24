@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -251,8 +252,19 @@ class EffectShapes
     /// @return The place of an edge.
     [[nodiscard]] EffectPlace const& placeOf(EffectEdge const& edge) const { return _places[edge.place]; }
 
-    /// Connects two sets, unless one is NoEffects.
+    /// Connects two sets, unless one is NoEffects. If the second one is limited, it takes nothing, and what
+    /// the first one has without declaring it goes to codeAround(). That includes every way into a `lazy`, a
+    /// `seq` and a type that is written, since all of them end here.
     void connect(EffectEdge const& edge);
+
+    /// @return The set of the code around the current place that is not limited itself; NoEffects if
+    /// undeclared
+    ///         effects do not matter.
+    [[nodiscard]] EffectNode codeAround() const noexcept { return _codeAround; }
+
+    /// @param code The set that takes the place of codeAround() from now on.
+    /// @return The former one.
+    EffectNode codeAround(EffectNode code) noexcept { return std::exchange(_codeAround, code); }
 
     /// A value goes where one of another shape is expected.
     /// @param range Where the value stands.
@@ -371,9 +383,17 @@ class EffectShapes
                                        std::span<ShapeId const> variables,
                                        EffectLimit const& limit);
 
+    /// Notes the function types whose `uses` names an effect that does not exist.
+    void findUnknownLimits();
+    /// Passes undeclared effects to codeAround().
+    /// @param edge An edge to a limited set.
+    void keepUndeclared(EffectEdge const& edge);
+
     TypedFile const& _file;
     EffectGraph& _graph;
-    SourceRange _place; ///< See lookAt().
+    EffectNode _codeAround { NoEffects };
+    std::set<SourceRange> _unknownLimits; ///< See findUnknownLimits().
+    SourceRange _place;                   ///< See lookAt().
     std::vector<SourceRange> _unknownPlaces;
     std::optional<SourceRange> _tooLargePlace;
     std::vector<Shape> _shapes;

@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <variant>
 
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/EffectShapes.hpp>
 
 namespace endo::frontend
@@ -192,6 +193,20 @@ EffectShapes::EffectShapes(TypedFile const& file, ModuleExports const& imported,
     declareOwn(file.resolved.file.statements, {});
     for (auto const& module: imported | std::views::values)
         declareImported(*module);
+    findUnknownLimits();
+}
+
+void EffectShapes::findUnknownLimits()
+{
+    auto const visit = [&](this auto const& self, auto const& node) -> void {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::TypeExpr>)
+            if (auto const* const function = std::get_if<syntax::FunctionType>(&node.node);
+                function != nullptr && function->uses && hasUnknownName(*function->uses))
+                _unknownLimits.insert(node.range);
+        syntax::forEachChild(node, self);
+    };
+    for (auto const& statement: _file.resolved.file.statements)
+        visit(*statement);
 }
 
 void EffectShapes::declareOwn(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
@@ -993,8 +1008,32 @@ uint32_t EffectShapes::addPlace(EffectPlace place)
 
 void EffectShapes::connect(EffectEdge const& edge)
 {
-    if (edge.from != NoEffects && edge.to != NoEffects)
-        _graph.connect(edge);
+    if (edge.from == NoEffects || edge.to == NoEffects)
+        return;
+    _graph.connect(edge);
+    if (_codeAround != NoEffects && edge.kind != EffectEdgeKind::Grant && _graph.isFixed(edge.to))
+        keepUndeclared(edge);
+}
+
+void EffectShapes::keepUndeclared(EffectEdge const& edge)
+{
+    auto const* const limit = limitOf(edge.to);
+    auto from = edge.from;
+    // Nobody knows what such a limit lets through, and there is no error about it.
+    if (limit == nullptr || !limit->written || !_unknownLimits.contains(*limit->written))
+    {
+        from = _graph.addNode();
+        _graph.connect({ .from = edge.from,
+                         .to = from,
+                         .kind = EffectEdgeKind::Undeclared,
+                         .count = EffectCount::Real,
+                         .place = edge.place });
+    }
+    _graph.connect({ .from = from,
+                     .to = _codeAround,
+                     .kind = EffectEdgeKind::Call,
+                     .count = EffectCount::Real,
+                     .place = edge.place });
 }
 
 void EffectShapes::link(EffectNode node, ShapeId shape, uint32_t place)

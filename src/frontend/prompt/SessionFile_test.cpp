@@ -1524,6 +1524,69 @@ TEST_CASE("Session files: the 'uses' of a file is compared once with all of its 
           == "init.endo:1: unknown effect 'procss'\n");
 }
 
+TEST_CASE("Session files: an effect that is not declared is not lost where a function is limited",
+          "[frontend][prompt][files][effects]")
+{
+    constexpr auto Functions = std::string_view { "let wrong () uses none = println 1\n"
+                                                  "let quiet (g: unit -> unit uses none) = g ()\n"
+                                                  "type Limited = { act: unit -> unit uses none }\n"
+                                                  "type Box = Hold of (unit -> unit uses none)\n"
+                                                  "type Action = (unit -> unit uses none) where true\n"
+                                                  "let slot with set (f: unit -> unit uses none) = f ()\n" };
+    for (auto const code: std::to_array<std::string_view>({
+             "force (lazy (wrong ()))",
+             "force (lazy (force (lazy (wrong ()))))",
+             "for x in seq { wrong (); yield 1 } do ()",
+             "for x in seq { yield! seq { wrong (); yield 1 } } do ()",
+             "quiet wrong",
+             "quiet (fun () -> wrong ())",
+             "quiet (fun () -> force (lazy (wrong ())))",
+             "(fun () -> wrong ()) |> quiet",
+             "(let h: unit -> unit uses none = wrong in h ())",
+             "(let h (): unit uses none = wrong () in h ())",
+             "(let r = { act = wrong } in r.act ())",
+             "[1] |> each (fun _ -> force (lazy (wrong ())))",
+             "(let hs: list<(unit -> unit uses none)> = [wrong] in hs |> each (fun h -> h ()))",
+             "(let hs: list<(unit -> unit uses none)> = [fun () -> wrong ()] in hs |> each (fun h -> h ()))",
+             "(match Hold (fun () -> wrong ()) with | Hold f -> f ())",
+             "ignore (Action (fun () -> wrong ()))",
+             "(let give (): unit -> unit uses none = (fun () -> wrong ()) in give () ())",
+             "slot <- (fun () -> wrong ())",
+         }))
+    {
+        CAPTURE(code);
+        // Typed.
+        auto typed = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(typed.runFile(std::string { Functions }).empty());
+        CAPTURE(typed.messages);
+        CHECK(typed.messages.size() == 1);
+        auto const effects = typed.effectsOf(std::string { code });
+        CAPTURE(effects);
+        CHECK(effects.contains("console"));
+
+        // In a function that is called later.
+        CHECK(typed.effectsOf(std::format("let later () = {}", code)) == "none");
+        CHECK(typed.effectsOf("later ()") != "none");
+
+        // Inside of init.endo.
+        auto init = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(init.runFile(std::format("{}{}\n", Functions, code)).empty());
+        CAPTURE(init.messages);
+        REQUIRE(init.effects.size() == 1);
+        CHECK(init.effects.front().contains("console"));
+    }
+
+    // What runs later is not lost either.
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile(
+                  std::format("{}let l = lazy (wrong ())\nlet s = seq {{ wrong (); yield 1 }}\n", Functions))
+              .empty());
+    for (auto const* const line: { "force l", "for x in s do ()" })
+    {
+        CHECK(test.effectsOf(line).contains("process, state"));
+    }
+}
+
 TEST_CASE("Session files: a value without code has no effects of its own",
           "[frontend][prompt][files][effects]")
 {
