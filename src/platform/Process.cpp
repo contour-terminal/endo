@@ -2,6 +2,7 @@
 #include "Process.hpp"
 
 #include <platform/EnvironmentBlock.hpp>
+#include <platform/KeptObject.hpp>
 #include <platform/Pipe.hpp>
 #if !defined(_WIN32)
     #include <platform/posix/DescriptorInheritance.hpp>
@@ -219,7 +220,8 @@ namespace
 
 PosixProcessManager& PosixProcessManager::instance()
 {
-    static PosixProcessManager pm;
+    // Threads wait with it for processes until the very end, see Jobs.
+    static auto& pm = makeKept<PosixProcessManager>();
     return pm;
 }
 

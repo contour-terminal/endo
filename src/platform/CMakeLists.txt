@@ -4,6 +4,7 @@
 
 add_library(endo-platform STATIC
     CaptureOutput.hpp
+    KeptObject.hpp
     PosixCompat.hpp
     WaitResult.hpp
     Process.hpp

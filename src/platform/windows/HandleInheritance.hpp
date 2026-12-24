@@ -17,7 +17,7 @@ namespace endo::platform
 ///
 /// Process-wide rather than injected, deliberately: the handle table it guards is the process's own,
 /// and there is one of it whatever the object graph looks like.
-/// @return The one lock, for the life of the process.
+/// @return The one lock. It is there until the process has ended, see makeKept().
 [[nodiscard]] std::mutex& handleInheritanceMutex() noexcept;
 
 } // namespace endo::platform
