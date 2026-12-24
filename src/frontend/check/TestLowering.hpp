@@ -9,9 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/CommandWords.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
+#include <frontend/check/RuleParts.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <typedtree/Text.hpp>
@@ -30,7 +32,7 @@ struct Lowered
     bool isChecked = false;
 };
 
-/// Resolves, infers and lowers a parsed file.
+/// Resolves, infers and lowers a parsed file. Of the rules, only those about words and owners are checked.
 /// @param parsed The file.
 /// @param diagnostics What was reported when it was parsed.
 /// @param kind What kind of file it is.
@@ -51,8 +53,20 @@ struct Lowered
     };
     result.isChecked =
         !diagnostics.hasErrors() && std::ranges::all_of(file.resolved.file.statements, isKnown);
-    if (result.isChecked)
-        result.tree = lower(file, catalogue, imported, diagnostics);
+    if (result.isChecked && areWordsCorrect(file.resolved.file, diagnostics))
+    {
+        auto reports = Reports {};
+        auto const ownership = findOwnership({ .file = file,
+                                               .catalogue = catalogue,
+                                               .imported = imported,
+                                               .part = nullptr,
+                                               .ownership = nullptr },
+                                             reports);
+        std::move(reports).moveTo(diagnostics);
+        result.tree = lower(file, ownership, catalogue, imported, diagnostics);
+        if (diagnostics.hasErrors())
+            result.tree.reset();
+    }
     auto const all = diagnostics.all();
     result.diagnostics.assign(all.begin(), all.end());
     return result;

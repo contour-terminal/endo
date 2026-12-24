@@ -169,6 +169,15 @@ TEST_CASE("Program.modules_run")
     CHECK(outcomeOf("import Tools.Text\nprintln (Tools.Text.hello ())") == "Ada!\nexit 0");
 }
 
+TEST_CASE("Program.a_function_with_a_measure_runs")
+{
+    // `sort` goes through one in the library, which is compiled ahead of time.
+    CHECK(outcomeOf("println (sort [3; 1; 2])") == "[1; 2; 3]\nexit 0");
+    CHECK(outcomeOf("let rec gcd (a: i64) (b: i64): i64\n    decreases b\n  =\n"
+                    "    if b == 0 then a else gcd b (a % b)\nprintln (gcd 48 18)")
+          == "6\nexit 0");
+}
+
 TEST_CASE("Program.functions_of_the_library_run")
 {
     CHECK(outcomeOf("println (map (fun x -> x + 1) [1; 2])") == "[2; 3]\nexit 0");

@@ -30,6 +30,14 @@ class Reports
         add(Severity::Warning, range, std::move(message), std::move(hint));
     }
 
+    /// Reports something with a fix or with notes.
+    /// @param diagnostic An error or a warning.
+    /// @param notes More about it. They stay behind it.
+    void add(Diagnostic diagnostic, std::vector<Diagnostic> notes = {})
+    {
+        _found.push_back({ .diagnostic = std::move(diagnostic), .notes = std::move(notes) });
+    }
+
     /// @return The number of reports so far.
     [[nodiscard]] std::size_t count() const noexcept { return _found.size(); }
 
@@ -37,36 +45,42 @@ class Reports
     /// from here or from an earlier check, is left out: it most likely comes from the same mistake.
     void moveTo(Diagnostics& diagnostics) &&
     {
-        std::ranges::stable_sort(_found, {}, [](Diagnostic const& each) {
-            return std::pair { each.range.line, each.range.column };
+        std::ranges::stable_sort(_found, {}, [](Report const& each) {
+            return std::pair { each.diagnostic.range.line, each.diagnostic.range.column };
         });
         auto places = std::set<std::pair<uint32_t, uint32_t>> {};
         for (auto const& each: diagnostics.all())
             if (each.severity == Severity::Error)
                 places.emplace(each.range.line, each.range.column);
-        for (auto& each: _found)
+        for (auto& [diagnostic, notes]: _found)
         {
-            if (each.severity == Severity::Error
-                && !places.emplace(each.range.line, each.range.column).second)
+            if (diagnostic.severity == Severity::Error
+                && !places.emplace(diagnostic.range.line, diagnostic.range.column).second)
                 continue;
-            if (each.severity == Severity::Error)
-                diagnostics.error(each.range, std::move(each.message), std::move(each.hint));
-            else
-                diagnostics.warning(each.range, std::move(each.message), std::move(each.hint));
+            diagnostics.add(std::move(diagnostic));
+            for (auto& note: notes)
+                diagnostics.add(std::move(note));
         }
     }
 
   private:
+    /// Something that was found, and more about it.
+    struct Report
+    {
+        Diagnostic diagnostic;
+        std::vector<Diagnostic> notes;
+    };
+
     void add(Severity severity, SourceRange range, std::string message, std::string hint)
     {
-        _found.push_back({ .severity = severity,
-                           .message = std::move(message),
-                           .file = {},
-                           .range = range,
-                           .hint = std::move(hint) });
+        add({ .severity = severity,
+              .message = std::move(message),
+              .file = {},
+              .range = range,
+              .hint = std::move(hint) });
     }
 
-    std::vector<Diagnostic> _found;
+    std::vector<Report> _found;
 };
 
 } // namespace endo::frontend

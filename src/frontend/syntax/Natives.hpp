@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,7 +13,14 @@
 namespace endo::frontend::syntax
 {
 
-/// `val private name<'a: limit> : type marks kind, kind`
+/// Whether a function still has something of its arguments when it has returned.
+enum class NativeKeeps : uint8_t
+{
+    Nothing,   ///< `keeps nothing`
+    Arguments, ///< `keeps`
+};
+
+/// `val private name<'a: limit> : type marks kind, kind gives new keeps`
 struct NativeValue
 {
     SourceRange range;                     ///< Where it stands.
@@ -19,6 +28,8 @@ struct NativeValue
     std::vector<TypeParameter> parameters; ///< The type variables that are limited, with the limit as type.
     TypePtr type;                          ///< The type; a FunctionType for a function.
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
+    bool givesNew = false;                 ///< With `gives new`: what must be closed in its result is new.
+    std::optional<NativeKeeps> keeps;      ///< With `keeps` or `keeps nothing`.
     Visibility visibility {};              ///< With `private`, programs cannot use it.
 };
 

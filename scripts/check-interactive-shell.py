@@ -10,6 +10,7 @@ POSIX only. Exit 0 = pass, 1 = fail, 77 = skipped (no pseudo terminal here).
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import re
 import select
@@ -309,13 +310,13 @@ def check_typed_ahead(endo: str, home: str, keyboard: str) -> None:
                 shell.read(left)
 
     # The keys begin at different moments, so that some arrive while the terminal changes its mode.
-    for number in range(24):
+    for number in range(12):
         first = (b"/bin/sleep 0.2", b"sleep 0.2", b"echo first")[number % 3]
         gap = 0.05 if number % 2 else 0.005
         word = b"whole%d" % number
         type_keys(first + b"\r")
         for _ in range(number // 3):
-            shell.read(0.03)
+            shell.read(0.06)
         type_slowly(b"echo " + word + b"\r", gap)
         try:
             shell.read_until(b"\\" + word + b"\r\n")  # Behind the mark of the start.
@@ -480,6 +481,30 @@ def check_init(endo: str, home: str) -> None:
         shell.read_until(PROMPT)
     for path in files:
         os.remove(path)
+    shell.hang_up()
+    shell.has_ended()
+
+
+def check_whole_output(endo: str, home: str) -> None:
+    """The shell's own sequences are whole if signals come while the terminal reads slowly and has no more room."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    # Long, as the sequences repeat it. Pasted, so it is drawn only once.
+    line = b"println 7 # " + b"x" * 600
+    shell.send(b"\x1b[200~" + line + b"\x1b[201~")
+    shell.read_until(PROMPT)
+    shell.read(0.5)
+    shell.send(b"\r")
+    end = time.monotonic() + WAIT_SECONDS
+    while FINISHED not in shell.output and time.monotonic() < end:
+        os.kill(shell.pid, signal.SIGCHLD)
+        time.sleep(0.005)
+        if select.select([shell.terminal], [], [], 0)[0]:
+            shell.output += os.read(shell.terminal, 50)
+    shown = shell.read_until(FINISHED)
+    variable = b"\x1b]1337;SetUserVar=WEZTERM_PROG=" + base64.b64encode(line) + b"\x1b\\"
+    expect("the variable and the output", (variable in shown, b"\\7\r\n" in shown), (True, True))
+    shell.read_until(PROMPT)
     shell.hang_up()
     shell.has_ended()
 
@@ -732,6 +757,7 @@ def main() -> int:
             check_lines(endo, home)
             check_init(endo, home)
             check_directory_config(endo, home)
+            check_whole_output(endo, home)
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)

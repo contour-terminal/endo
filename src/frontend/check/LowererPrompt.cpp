@@ -25,9 +25,9 @@ namespace
     /// How the properties of one form are set.
     struct SetterRow
     {
-        PropertyForm form;         ///< The form.
-        std::string_view function; ///< The built-in that sets them.
-        bool isGeneric;            ///< Whether it takes values of every type.
+        PropertyForm form;       ///< The form.
+        CalledFunction function; ///< The built-in that sets them.
+        bool isGeneric;          ///< Whether it takes values of every type.
     };
 
     constexpr auto Setters = std::to_array<SetterRow>({
@@ -35,7 +35,7 @@ namespace
         { .form = PropertyForm::Function, .function = "Prompt.setFunction", .isGeneric = false },
     });
 
-    constexpr auto Getter = std::string_view { "Prompt.get" };
+    constexpr auto Getter = CalledFunction { "Prompt.get" };
 } // namespace
 
 ExprId Lowerer::property(ShellProperty const& property,

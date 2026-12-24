@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <istream>
 #include <map>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -57,11 +58,13 @@ class StrictLspServer
     /// @param files The file system with the modules; must outlive this object.
     /// @param searchPaths The folders where modules are looked for besides that of the importing file.
     /// @param version The version of Endo, which the editor is told.
+    /// @param effects Whether effects and endings are checked.
     StrictLspServer(std::istream& input,
                     std::ostream& output,
                     core::platform::FileSystem const& files,
                     std::vector<std::filesystem::path> searchPaths,
-                    std::string_view version);
+                    std::string_view version,
+                    frontend::EffectChecks effects = frontend::DefaultEffectChecks);
 
     /// Answers messages until the editor ends the connection.
     /// @return 0 if it asked for the shutdown before, or else 1.
@@ -73,6 +76,7 @@ class StrictLspServer
     {
         std::filesystem::path path;  ///< Its file; empty if it has none.
         frontend::Analysis analysis; ///< What is known about its present text.
+        std::optional<int> version; ///< That of the text, as the editor counts; nothing if it did not say it.
     };
 
     using Json = nlohmann::json;
@@ -96,6 +100,7 @@ class StrictLspServer
     [[nodiscard]] Json initialize(Json const& params);
     [[nodiscard]] Json shutdown(Json const& params);
     [[nodiscard]] Json hover(Json const& params);
+    [[nodiscard]] Json codeAction(Json const& params);
     [[nodiscard]] Json definition(Json const& params);
     [[nodiscard]] Json completion(Json const& params);
     [[nodiscard]] Json resolveCompletion(Json const& params);
@@ -110,12 +115,16 @@ class StrictLspServer
     void didChangeWatchedFiles(Json const& params);
 
     /// Analyses a document with a new text, and those that import it.
-    void update(std::string const& uri, std::string text);
+    void update(std::string const& uri, std::string text, std::optional<int> version);
     /// Analyses all open documents again, after files have changed.
     void updateAll();
-    void analyse(std::string const& uri, std::filesystem::path const& path, std::string text);
+    void analyse(std::string const& uri,
+                 std::filesystem::path const& path,
+                 std::string text,
+                 std::optional<int> version);
+    /// @return Changes of one document as the editor takes them, with its version if possible.
+    [[nodiscard]] Json editOf(std::string const& uri, Document const& document, Json edits) const;
     void publish(std::string const& uri, Json diagnostics);
-    [[nodiscard]] Json diagnosticsOf(std::string const& uri, frontend::Analysis const& analysis) const;
     /// @return The document that a request is about; null if it is not open.
     [[nodiscard]] Document const* documentOf(Json const& params) const;
     /// @return The URI of a file, as the editor calls it if it is open.
@@ -131,6 +140,7 @@ class StrictLspServer
     std::map<std::string, Document> _documents; ///< By the URI.
     Stage _stage = Stage::Connected;
     bool _canWatchFiles = false; ///< Whether the editor can tell which files have changed.
+    bool _takesVersions = false; ///< Whether a change can say for which version of a document it is.
 };
 
 } // namespace endo::lsp

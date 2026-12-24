@@ -153,6 +153,16 @@ add_library(endo-shell STATIC
     # Check of programs in the strict language
     CheckCommand.hpp
     CheckCommand.cpp
+    CheckFixes.hpp
+    CheckFixes.cpp
+    CheckSignatures.hpp
+    CheckSignatures.cpp
+
+    # Used by both
+    ReplaceFile.hpp
+    ReplaceFile.cpp
+    SourceFolder.hpp
+    SourceFolder.cpp
 
 
     # Help
@@ -260,6 +270,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
         CheckCommand_test.cpp
+        CheckFixes_test.cpp
         FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp

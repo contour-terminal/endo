@@ -96,6 +96,25 @@ struct NameAt
     std::optional<syntax::NodeId> node; ///< The expression, pattern or type that is this name, if one is.
 };
 
+/// What is known about what a symbol does.
+struct SymbolFacts
+{
+    /// The effects in its type as defined, for a field in that of the field alone: as written, or as found
+    /// where nothing has to be written. Nothing if there is neither.
+    std::optional<EffectScheme> type;
+    /// What reading it does: for a property its `get`, for a `let mut` the effect `state`, nothing for any
+    /// other name. A property without a `get` has none here.
+    std::optional<LatentEffects> get;
+    std::optional<LatentEffects> set; ///< For a property, the same for writing it.
+    bool hasUses = false;             ///< Whether a `uses` is written at its definition.
+    typedtree::EffectSet undeclared;  ///< What it does besides, see ModuleValue::undeclared.
+    /// Whether it can have effects that are not in here. NotKnown also if nobody has looked, as after an
+    /// error.
+    Answer furtherEffects {};
+    Answer conditions {};    ///< See ModuleValue::conditions; for a local that is no function, of its type.
+    Answer waitsForProof {}; ///< See ModuleValue::waitsForProof.
+};
+
 /// The result of Analyzer::analyze(). It can be moved, and pointers into it stay valid then.
 class Analysis
 {
@@ -163,6 +182,21 @@ class Analysis
     ///         and if it is not known.
     [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol) const;
 
+    /// @return Whether effects were checked. Without that, factsOf() knows nothing.
+    [[nodiscard]] EffectChecks effectChecks() const noexcept;
+
+    /// @param symbol A symbol of this analysis.
+    /// @return What it does; nothing is known for a type or module.
+    [[nodiscard]] SymbolFacts factsOf(Symbol const& symbol) const;
+
+    /// Tells who closes the values that go into a function or property and come out. That does not depend on
+    /// effectChecks().
+    /// @param symbol A symbol of this analysis.
+    /// @param parameters The names of its parameters, as far as they are known.
+    /// @return See ownershipRemarks(); nothing for what makes a value of its arguments, as a case does.
+    [[nodiscard]] std::vector<std::string> ownersOf(Symbol const& symbol,
+                                                    std::span<std::string const> parameters) const;
+
   private:
     friend Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue);
     struct Data;
@@ -191,7 +225,8 @@ class Analyzer
   public:
     /// @param catalogue The built-in functions and types; must outlive this object and all results.
     /// @param modules Finds the modules; must outlive this object.
-    Analyzer(Catalogue const& catalogue, ModuleSource& modules);
+    /// @param effects Whether effects and endings are checked.
+    Analyzer(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects = DefaultEffectChecks);
     ~Analyzer() = default;
     Analyzer(Analyzer const&) = delete;
     Analyzer(Analyzer&&) = delete;

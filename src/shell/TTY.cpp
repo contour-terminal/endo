@@ -9,6 +9,8 @@
 #include <thread>
 #include <tuple>
 
+#include <platform/Streams.hpp>
+
 #if !defined(_WIN32)
     #include <sys/ioctl.h>
 
@@ -26,6 +28,17 @@ namespace endo
 {
 
 #if !defined(_WIN32)
+
+namespace
+{
+    /// Writes all of @p text to a terminal, or throws. A single `write()` can take only a part of it without
+    /// an error: when a signal comes while the terminal has no room, even with `SA_RESTART`.
+    void writeWhole(core::platform::NativeHandle terminal, std::string_view text)
+    {
+        if (platform::writeAll(terminal, text) != platform::WriteResult::Complete)
+            throw std::runtime_error("write: " + std::string(strerror(errno)));
+    }
+} // namespace
 
 void setRawMode(core::platform::NativeHandle fd)
 {
@@ -161,16 +174,12 @@ std::optional<char> RealTTY::readCharWithTimeout(std::chrono::milliseconds timeo
 
 void RealTTY::writeToStdout(std::string_view str) const
 {
-    ssize_t const result = ::write(STDOUT_FILENO, str.data(), str.size());
-    if (result == -1)
-        throw std::runtime_error("write: " + std::string(strerror(errno)));
+    writeWhole(STDOUT_FILENO, str);
 }
 
 void RealTTY::writeToStderr(std::string_view str) const
 {
-    ssize_t const result = ::write(STDERR_FILENO, str.data(), str.size());
-    if (result == -1)
-        throw std::runtime_error("write: " + std::string(strerror(errno)));
+    writeWhole(STDERR_FILENO, str);
 }
 
 bool RealTTY::isStderrTerminal() const noexcept
@@ -180,9 +189,7 @@ bool RealTTY::isStderrTerminal() const noexcept
 
 void RealTTY::writeToStdin(std::string_view str) const
 {
-    ssize_t const result = ::write(STDIN_FILENO, str.data(), str.size());
-    if (result == -1)
-        throw std::runtime_error("write: " + std::string(strerror(errno)));
+    writeWhole(STDIN_FILENO, str);
 }
 
 // TestPTY implementation
@@ -293,17 +300,13 @@ std::optional<char> TestPTY::readCharWithTimeout(std::chrono::milliseconds timeo
 
 void TestPTY::writeToStdout(std::string_view str) const
 {
-    ssize_t const result = ::write(_ptySlave, str.data(), str.size());
-    if (result == -1)
-        throw std::runtime_error("write: " + std::string(strerror(errno)));
+    writeWhole(_ptySlave, str);
 }
 
 void TestPTY::writeToStderr(std::string_view str) const
 {
     // In test mode, stderr output goes to the PTY to be captured alongside stdout.
-    ssize_t const result = ::write(_ptySlave, str.data(), str.size());
-    if (result == -1)
-        throw std::runtime_error("write: " + std::string(strerror(errno)));
+    writeWhole(_ptySlave, str);
 }
 
 bool TestPTY::isStderrTerminal() const noexcept

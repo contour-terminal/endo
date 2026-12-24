@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Effects.hpp>
 
 namespace endo::frontend
 {
@@ -35,6 +36,10 @@ struct ShellProperty
     std::string_view before;      ///< Its name before the language became strict, for error messages.
     std::string_view description; ///< What it is, for completion and help.
 };
+
+/// What reading or setting a property of the shell does. The lowering makes calls of `Prompt.get`,
+/// `Prompt.set` and `Prompt.setFunction` of it, whose effects these are.
+inline constexpr auto ShellPropertyEffects = typedtree::EffectSet { typedtree::Effect::State };
 
 /// All properties of the shell. The resolver, the checker, the lowering and completion read this table.
 ///

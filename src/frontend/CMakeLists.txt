@@ -5,10 +5,17 @@
 add_library(endo-frontend-objects OBJECT
     Analysis.hpp
     Analysis.cpp
+    AnalysisEffects.hpp
+    AnalysisEffects.cpp
+    AnalysisOwners.hpp
+    AnalysisOwners.cpp
     AnalysisNames.hpp
     AnalysisNames.cpp
     Diagnostic.hpp
     Diagnostic.cpp
+    DocComment.hpp
+    Fixes.hpp
+    Fixes.cpp
     KeptModules.hpp
     KeptModules.cpp
     SourcePosition.hpp
@@ -20,6 +27,8 @@ add_library(endo-frontend-objects OBJECT
     catalogue/EmbeddedLimits.hpp
     catalogue/EmbeddedLimits.cpp
     catalogue/LibraryFile.hpp
+    catalogue/OwnedKinds.hpp
+    catalogue/ResultSources.hpp
     catalogue/ShellProperties.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
@@ -40,6 +49,37 @@ add_library(endo-frontend-objects OBJECT
     check/CommandWords.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/EffectGraph.hpp
+    check/EffectGraph.cpp
+    check/EffectInference.hpp
+    check/EffectInference.cpp
+    check/EffectScheme.hpp
+    check/EffectScheme.cpp
+    check/EffectShapes.hpp
+    check/EffectShapes.cpp
+    check/EffectFixes.hpp
+    check/EffectFixes.cpp
+    check/EffectMessages.hpp
+    check/EffectMessages.cpp
+    check/EffectPlaces.hpp
+    check/EffectPlaces.cpp
+    check/EffectRules.hpp
+    check/EffectRules.cpp
+    check/EffectWalk.hpp
+    check/EffectWalk.cpp
+    check/EffectWalkCall.cpp
+    check/EffectWalkCommand.cpp
+    check/EffectWalkState.cpp
+    check/EffectWalkText.cpp
+    check/Endings.hpp
+    check/FileEffects.hpp
+    check/Endings.cpp
+    check/EndingsGroup.hpp
+    check/EndingsGroup.cpp
+    check/EndingsSizes.hpp
+    check/EndingsSizes.cpp
+    check/EndingsWalk.hpp
+    check/EndingsWalk.cpp
     check/Exhaustiveness.hpp
     check/Exhaustiveness.cpp
     check/FileKind.hpp
@@ -81,7 +121,6 @@ add_library(endo-frontend-objects OBJECT
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
-    check/LowererHandles.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
     check/LowererPrompt.cpp
@@ -105,9 +144,23 @@ add_library(endo-frontend-objects OBJECT
     check/NameTable.cpp
     check/NotChecked.hpp
     check/NotChecked.cpp
+    check/LoweringNames.hpp
     check/NotLowered.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/OpenFacts.hpp
+    check/OpenFacts.cpp
+    check/OwnedPaths.hpp
+    check/OwnedPaths.cpp
+    check/OwnedValues.hpp
+    check/OwnedValues.cpp
+    check/Ownership.hpp
+    check/Ownership.cpp
+    check/OwnershipAnalysis.hpp
+    check/OwnershipArms.cpp
+    check/OwnershipRemarks.hpp
+    check/OwnershipRemarks.cpp
+    check/OwnershipWarnings.cpp
     check/PatternMatrix.hpp
     check/PatternMatrix.cpp
     check/PatternShape.hpp
@@ -135,6 +188,9 @@ add_library(endo-frontend-objects OBJECT
     check/Rules.cpp
     check/Scheme.hpp
     check/Scheme.cpp
+    check/Signatures.hpp
+    check/Signatures.cpp
+    check/StoredValues.cpp
     check/Target.hpp
     check/TreeDeclarations.hpp
     check/TreeDeclarations.cpp
@@ -152,6 +208,8 @@ add_library(endo-frontend-objects OBJECT
     check/Unifier.cpp
     check/ValueParts.hpp
     check/ValueParts.cpp
+    check/ValueSources.hpp
+    check/ValueSources.cpp
     check/UnionCases.hpp
     check/UnionCases.cpp
     prompt/Prompt.hpp
@@ -290,6 +348,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Analysis_test.cpp
         Diagnostic_test.cpp
+        Fixes_test.cpp
         KeptModules_test.cpp
         LexerOptions_test.cpp
         SourcePosition_test.cpp
@@ -299,6 +358,14 @@ if(ENDO_TESTING)
         check/ClosestName_test.cpp
         check/CommandBraces_test.cpp
         check/CommandWords_test.cpp
+        check/EffectGraph_test.cpp
+        check/EffectInference_test.cpp
+        check/EffectRules_test.cpp
+        check/EffectScheme_test.cpp
+        check/EffectWalkCommand_test.cpp
+        check/EffectWalkState_test.cpp
+        check/EndingsGroup_test.cpp
+        check/Endings_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
@@ -317,7 +384,6 @@ if(ENDO_TESTING)
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp
-        check/LoweringHandles_test.cpp
         check/LoweringLibrary_test.cpp
         check/LoweringOrder_test.cpp
         check/LoweringProperty_test.cpp
@@ -325,16 +391,20 @@ if(ENDO_TESTING)
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/Ownership_test.cpp
+        check/OwnershipWarnings_test.cpp
         check/PromptCalls_test.cpp
         check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
         check/Rules_test.cpp
+        check/Signatures_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
         prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
+        prompt/PromptEffects_test.cpp
         prompt/PromptCommands_test.cpp
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
@@ -366,6 +436,7 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_NATIVE_EFFECTS="${CMAKE_CURRENT_SOURCE_DIR}/testdata/native-effects.txt"
         ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
         ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests"

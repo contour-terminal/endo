@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function lends a file to another one and closes it, and an arm closes a file after code next to it
+# expect: Ok Some "one"
+# expect: Some Ok Some "one"
+# expect: [Ok Some "one"; Ok Some "two"]
+# mode: check
+
+uses console, fs.read, fs.write, env
+
+let path = $"{Path.temporary_directory ()}/endo_test_file_lent.txt"
+
+ignore (File.writeAll path "one\ntwo\n")
+
+let withFile (path: str) (work: FileHandle -> 'a): result<'a, str>
+    uses fs.read, fs.write
+  =
+    let use file = (File.open path "r")?
+    Ok (work file)
+
+let closedByHand (path: str) (work: FileHandle -> 'a): option<'a>
+    uses fs.read, fs.write
+  =
+    match File.open path "r" with
+    | Ok file ->
+        let made = work file
+        File.close file
+        Some made
+    | Error _ -> None
+
+let withLines (path: str): option<(FileHandle, seq<result<option<str>, str>>)>
+    uses fs.read, fs.write
+  =
+    match File.open path "r" with
+    | Ok file ->
+        let lines = seq {
+            yield (File.readLine file)
+            yield (File.readLine file)
+        }
+        Some (file, lines)
+    | Error _ -> None
+
+match withFile path (fun file -> File.readLine file) with
+| Ok line -> println line
+| Error message -> println message
+println (closedByHand path (fun file -> File.readLine file))
+match withLines path with
+| Some (_file, lines) -> println (Seq.toList lines)
+| None -> ()
+ignore (File.delete path)

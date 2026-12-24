@@ -349,11 +349,14 @@ int main(int argc, char const* argv[])
         auto const target = core::platform::isTerminal(core::platform::standardError())
                                 ? endo::check::ErrorTarget::Terminal
                                 : endo::check::ErrorTarget::Other;
-        return endo::check::runCheckCommand(args.subspan(2),
-                                            core::platform::NativeFileSystem::instance(),
-                                            std::cout,
-                                            std::cerr,
-                                            endo::check::checkSettingsFor(core::LiveEnvironment {}, target));
+        auto settings = endo::check::checkSettingsFor(core::LiveEnvironment {}, target);
+        settings.namesOf = [](std::filesystem::path const& file) {
+            auto unknown = std::error_code {};
+            auto const count = std::filesystem::hard_link_count(file, unknown);
+            return unknown ? std::uintmax_t { 1 } : count;
+        };
+        return endo::check::runCheckCommand(
+            args.subspan(2), core::platform::NativeFileSystem::instance(), std::cout, std::cerr, settings);
     }
 
     // Handle `endo agent <subcommand>` before general argument parsing

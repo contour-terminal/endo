@@ -14,6 +14,7 @@
 
 #include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/Prompt.hpp>
@@ -138,6 +139,13 @@ namespace
         std::filesystem::path const& folder; ///< The working directory.
     };
 
+    /// What each check of a part needs.
+    struct Checking
+    {
+        Catalogue const& catalogue; ///< The built-in functions and types.
+        EffectChecks effects {};    ///< Whether effects and endings are checked.
+    };
+
     /// A part of a line that was checked, with the modules that it imports.
     struct PartWithModules
     {
@@ -150,13 +158,13 @@ namespace
     /// @param source The whole line.
     /// @param session The name of its tree.
     /// @param scope The names in scope.
-    /// @param catalogue The built-in functions and types.
+    /// @param checking What checks need.
     /// @param imports Where to look; nothing if it does not matter what the modules are.
     [[nodiscard]] PartWithModules checkWithModules(syntax::LinePart& part,
                                                    std::string_view source,
                                                    std::string session,
                                                    PromptScope const& scope,
-                                                   Catalogue const& catalogue,
+                                                   Checking const& checking,
                                                    std::optional<ImportPlace> const& imports)
     {
         auto const about = SessionPart { .session = std::move(session),
@@ -165,7 +173,15 @@ namespace
                                          .nameChange = part.nameChange };
         auto loaded = imports ? imports->modules.load(part.file, imports->folder, ImportOrigin::Typed)
                               : SessionModules::Loaded {};
-        auto checked = checkPart(std::move(part.file), source, about, scope, catalogue, loaded.imported);
+        auto checked = checkPart(std::move(part.file),
+                                 source,
+                                 about,
+                                 scope,
+                                 checking.catalogue,
+                                 loaded.imported,
+                                 checking.effects,
+                                 imports && !hasErrors(loaded.diagnostics) ? ImportedModules::Right
+                                                                           : ImportedModules::Faulty);
         checked.brought.nameChangers = loaded.nameChangers;
         if (hasErrors(loaded.diagnostics))
             checked.tree.reset();
@@ -186,19 +202,19 @@ namespace
     /// @param from Where to read.
     /// @param session The name of the tree.
     /// @param scope The names in scope.
-    /// @param catalogue The built-in functions and types.
+    /// @param checking What checks need.
     /// @param imports See checkWithModules().
     [[nodiscard]] ReadAndChecked readAndCheck(std::string_view source,
                                               NextPart const& from,
                                               std::string const& session,
                                               PromptScope const& scope,
-                                              Catalogue const& catalogue,
+                                              Checking const& checking,
                                               std::optional<ImportPlace> const& imports)
     {
         auto read = readPart(from, scope);
         if (!read.part)
             return { .read = std::move(read), .checked = std::nullopt };
-        auto whole = checkWithModules(*read.part, source, session, scope, catalogue, imports);
+        auto whole = checkWithModules(*read.part, source, session, scope, checking, imports);
         if (whole.checked.divided == DividedByType::Yes && from.joiner == syntax::Joiner::Always)
         {
             // Behind another part, every `&&` divides.
@@ -209,7 +225,7 @@ namespace
                 read = std::move(again);
                 // Each notice about a module comes only once, so those of the first time are kept.
                 auto notices = std::move(whole.loaded.notices);
-                whole = checkWithModules(*read.part, source, session, scope, catalogue, imports);
+                whole = checkWithModules(*read.part, source, session, scope, checking, imports);
                 whole.loaded.notices.insert_range(whole.loaded.notices.begin(), std::move(notices));
             }
         }
@@ -332,14 +348,14 @@ namespace
     /// Behind a part that can change the names in scope, only the syntax counts.
     /// @param source The line.
     /// @param scope The names in scope; a copy, which gets those of the line.
-    /// @param catalogue The built-in functions and types.
+    /// @param checking What checks need.
     /// @param imports Where to look for modules; gets those of the line. Without it, only the syntax counts
     ///                behind an `import`.
     /// @param highlighter Gets all parts, also those behind an error; null if nobody wants to see the line.
     ///                    If somebody does, not more than MostCheckedParts and MostCheckedBytes are checked.
     [[nodiscard]] ReadLine readThrough(std::string const& source,
                                        PromptScope scope,
-                                       Catalogue const& catalogue,
+                                       Checking const& checking,
                                        std::optional<ImportPlace> const& imports,
                                        PromptHighlighter* highlighter = nullptr)
     {
@@ -361,7 +377,7 @@ namespace
                                               *next,
                                               std::format("session:check-{}", ++count),
                                               scope,
-                                              catalogue,
+                                              checking,
                                               isSyntaxOnly ? std::nullopt : imports);
             next = std::move(read.next);
             auto const isBroken = hasErrors(read.diagnostics);
@@ -488,14 +504,14 @@ namespace
     /// @param source The line.
     /// @param position The place.
     /// @param scope The names in scope; a copy, which gets those of the line.
-    /// @param catalogue The built-in functions and types.
+    /// @param checking What checks need.
     /// @param modules The modules of the session; a copy, which gets those of the line.
     /// @param folder The working directory.
     /// @return The part; nothing if there is none.
     [[nodiscard]] std::optional<FoundPart> partAt(std::string const& source,
                                                   SourcePosition position,
                                                   PromptScope scope,
-                                                  Catalogue const& catalogue,
+                                                  Checking const& checking,
                                                   SessionModules modules,
                                                   std::filesystem::path const& folder)
     {
@@ -509,7 +525,7 @@ namespace
         {
             // No tree that runs has such a name.
             auto const session = std::format("session:check-{}", ++count);
-            auto [read, whole] = readAndCheck(source, *next, session, scope, catalogue, imports);
+            auto [read, whole] = readAndCheck(source, *next, session, scope, checking, imports);
             next = std::move(read.next);
             tokens.append_range(read.tokens);
             // Behind an error in the syntax nothing is read, so the part with it is the last one.
@@ -522,9 +538,9 @@ namespace
             // Only statements define names. An `import` or `open` is one, too.
             if (!isLast && part->role != syntax::PartRole::Statement)
                 continue;
-            auto [checked, loaded] =
-                whole ? *std::move(whole)
-                      : checkWithModules(*part, source, session, scope, catalogue, imports);
+            auto [checked, loaded] = whole
+                                         ? *std::move(whole)
+                                         : checkWithModules(*part, source, session, scope, checking, imports);
             if (checked.tree)
                 std::ignore = modules.giveOut(std::move(loaded));
             if (!isLast)
@@ -611,8 +627,12 @@ namespace
         /// See the constructor of PromptFrontEnd.
         PromptMemory(Catalogue const& builtIn,
                      core::platform::FileSystem const& files,
-                     std::vector<std::filesystem::path> moduleFolders):
-            catalogue { builtIn }, scope { builtIn }, modules { builtIn, files, std::move(moduleFolders) }
+                     std::vector<std::filesystem::path> moduleFolders,
+                     EffectChecks effects):
+            catalogue { builtIn },
+            checking { .catalogue = builtIn, .effects = effects },
+            scope { builtIn },
+            modules { builtIn, files, std::move(moduleFolders), effects }
         {
         }
 
@@ -729,6 +749,7 @@ namespace
         }
 
         Catalogue const& catalogue; ///< The built-in functions and types.
+        Checking checking;          ///< How parts of lines are checked.
         PromptScope scope;          ///< The names in scope.
         SessionModules modules;     ///< The modules that parts have imported.
 
@@ -842,7 +863,7 @@ namespace
                         ? std::nullopt
                         : std::optional { ImportPlace { .modules = _memory->modules, .folder = folder } };
                 auto [read, result] =
-                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue, imports);
+                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->checking, imports);
                 _next = std::move(read.next);
                 if (!read.part && !hasErrors(read.diagnostics))
                     break;
@@ -953,12 +974,14 @@ namespace
                             .layer = Layer::Prompt,
                             .missing = {} });
             _memory->give(_last, _source);
+            auto const effects = checked.typed ? topLevelEffectsOf(*checked.typed) : std::nullopt;
             return { .session = std::move(session),
                      .layer = Layer::Prompt,
                      .range = range,
                      .tree = *std::move(checked.tree),
                      .modules = std::move(modules),
-                     .notices = std::move(notices) };
+                     .notices = std::move(notices),
+                     .effects = effects };
         }
 
         PromptMemory* _memory;
@@ -1158,12 +1181,14 @@ namespace
                             .privateNames = std::move(file.privateNames),
                             .missing = {} });
             _memory->give(_given, _source);
+            auto const effects = checked.typed ? topLevelEffectsOf(*checked.typed) : std::nullopt;
             return PromptPart { .session = std::move(session),
                                 .layer = _use.layer,
                                 .range = file.range,
                                 .tree = *std::move(checked.tree),
                                 .modules = std::move(modules),
-                                .notices = std::move(notices) };
+                                .notices = std::move(notices),
+                                .effects = effects };
         }
 
         PromptMemory* _memory;
@@ -1269,9 +1294,10 @@ struct PromptFrontEnd::Contents
 
 PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
                                core::platform::FileSystem const& files,
-                               std::vector<std::filesystem::path> moduleFolders):
-    _contents { std::make_unique<Contents>(
-        Contents { .files = files, .memory = PromptMemory { catalogue, files, std::move(moduleFolders) } }) }
+                               std::vector<std::filesystem::path> moduleFolders,
+                               EffectChecks effects):
+    _contents { std::make_unique<Contents>(Contents {
+        .files = files, .memory = PromptMemory { catalogue, files, std::move(moduleFolders), effects } }) }
 {
 }
 
@@ -1279,15 +1305,19 @@ PromptFrontEnd::~PromptFrontEnd() = default;
 
 namespace
 {
-    /// @return What a file can do with the shell. A completer runs while a line is typed,
-    /// so
-    ///         it must not change them.
-    [[nodiscard]] FileAccess accessOf(SessionFile kind) noexcept
+    /// @return How a session file is checked. A completer runs while a line is typed, so it must not change
+    /// the
+    ///         shell. What nobody has trusted yet, or runs unseen, has to say what it does; the user's own
+    ///         files run in any case.
+    [[nodiscard]] SessionFileRules rulesFor(SessionFile kind, EffectChecks effects) noexcept
     {
         auto const isOwn = kind == SessionFile::Init || kind == SessionFile::Sourced;
-        return { .properties =
-                     kind == SessionFile::Completer ? PropertyAccess::ReadOnly : PropertyAccess::Full,
-                 .sources = isOwn ? SourceAccess::Allowed : SourceAccess::Refused };
+        return { .access = { .properties = kind == SessionFile::Completer ? PropertyAccess::ReadOnly
+                                                                          : PropertyAccess::Full,
+                             .sources = isOwn ? SourceAccess::Allowed : SourceAccess::Refused },
+                 .onMistake = kind == SessionFile::Init ? OnMistake::LeaveOut : OnMistake::RunNothing,
+                 .effects = effects,
+                 .place = isOwn ? EffectPlace::LoadedSession : EffectPlace::File };
     }
 
     /// @param path The file as it was given.
@@ -1315,7 +1345,8 @@ namespace
                            pathForMessage(path));
     }
 
-    /// @return The errors, each on a line, with their places.
+    /// @return The errors, each on a line with its place, and behind each its hint on a line of its own.
+    ///         Both can repeat code of a stranger, so nothing in them steers the terminal.
     /// @param file The file that they are about, for those without one.
     [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics,
                                        std::filesystem::path const& file)
@@ -1323,12 +1354,14 @@ namespace
         auto text = std::string {};
         for (auto const& each: diagnostics)
             if (each.severity == Severity::Error)
-                text += std::format("{}{}:{}:{}: {}",
+                text += std::format("{}{}:{}:{}: {}{}{}",
                                     text.empty() ? "" : "\n",
-                                    each.file.empty() ? pathForMessage(file) : each.file,
+                                    printable(each.file.empty() ? pathForMessage(file) : each.file),
                                     each.range.line,
                                     each.range.column,
-                                    each.message);
+                                    printable(each.message),
+                                    each.hint.empty() ? "" : "\nfix: ",
+                                    printable(each.hint));
         return text;
     }
 } // namespace
@@ -1346,7 +1379,7 @@ PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path c
     auto& memory = _contents->memory;
     auto modules = memory.modules;
     auto read = readThrough(
-        source, memory.scope, memory.catalogue, ImportPlace { .modules = modules, .folder = folder });
+        source, memory.scope, memory.checking, ImportPlace { .modules = modules, .folder = folder });
     // Whoever has to go on typing sees nothing yet.
     if (read.status != InputStatus::Incomplete)
         memory.modules.noteShown(modules);
@@ -1385,13 +1418,11 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
         return PromptInput { std::move(contents) };
 
     auto& memory = _contents->memory;
-    auto const onMistake = kind == SessionFile::Init ? OnMistake::LeaveOut : OnMistake::RunNothing;
     auto parts = std::make_unique<SessionFileParts>(source,
                                                     path,
                                                     memory.catalogue,
                                                     memory.modules,
-                                                    accessOf(kind),
-                                                    onMistake,
+                                                    rulesFor(kind, memory.checking.effects),
                                                     config == nullptr ? nullptr : &config->read);
     auto names = parts->runsOthers()
                      ? std::make_unique<FileNames>(FileNames { .scope = PromptScope { memory.catalogue } })
@@ -1473,7 +1504,7 @@ PromptView PromptFrontEnd::look(std::string_view source) const
     auto const& memory = _contents->memory;
     auto highlighter = PromptHighlighter { std::string { source } };
     auto read =
-        readThrough(std::string { source }, memory.scope, memory.catalogue, std::nullopt, &highlighter);
+        readThrough(std::string { source }, memory.scope, memory.checking, std::nullopt, &highlighter);
     if (read.status != InputStatus::Incomplete)
         highlighter.addErrors(read.diagnostics);
     auto contents = std::make_unique<PromptView::Contents>();
@@ -1491,7 +1522,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return true;
     auto const& memory = _contents->memory;
     auto const read = [&](std::string const& text) {
-        return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
+        return readThrough(text, memory.scope, memory.checking, std::nullopt);
     };
     auto const before = read(std::string { source });
     // The text of a here-document never runs, whatever its line is refused for.
@@ -1515,7 +1546,7 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
                                                     std::filesystem::path const& folder) const
 {
     auto const& memory = _contents->memory;
-    auto found = partAt(source, position, memory.scope, memory.catalogue, memory.modules, folder);
+    auto found = partAt(source, position, memory.scope, memory.checking, memory.modules, folder);
     if (!found || !found->checked.typed)
         return std::nullopt;
     auto& [checked, kept, diagnostics] = *found;
@@ -1537,10 +1568,12 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
     return ExaminedFile { .name = {},
                           .source = std::move(source),
                           .typed = *std::move(checked.typed),
+                          .ownership = std::move(checked.ownership),
                           .imported = std::move(checked.imported),
                           .modules = std::move(modules),
                           .diagnostics = std::move(diagnostics),
-                          .faultyModules = {} };
+                          .faultyModules = {},
+                          .effects = memory.checking.effects };
 }
 
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view session) const
@@ -1574,8 +1607,7 @@ std::expected<std::vector<DefinedName>, std::string> PromptConfig::definedNames(
                                     "session:check-names",
                                     memory.catalogue,
                                     modules,
-                                    accessOf(SessionFile::DirectoryConfig),
-                                    OnMistake::RunNothing,
+                                    rulesFor(SessionFile::DirectoryConfig, memory.checking.effects),
                                     &_contents->read);
     if (!checked.checked.tree)
         return std::unexpected { errorsIn(checked.checked.diagnostics, config.location) };
