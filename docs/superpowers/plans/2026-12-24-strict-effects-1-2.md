@@ -41,7 +41,7 @@ The new errors stay off behind one constant until the programs in the repository
 | D19 | **Ownership is about values that have to be finished**, not about files. The kind of value is data: today each type `closed by f`. Lending, giving on and finishing are the notions; no name in the code and no fixed text says "file" or "handle" | Buffers, locks and transactions come later in the same analysis |
 | D20 | **A fix never widens a promise** (R167). Automatic: a missing line of a script, a missing `uses` at an exported function, a name more in the own `uses` line. Only a hint: `uses none`, the limits of parameters, fields and written types | What somebody has promised is changed by a person |
 | D21 | A function that makes a **text of a value of type `'a`**, itself or through another one, cannot get a type that holds a `ref` for `'a` (R164). It is found from the body, reported at the call, and written `'a: refFree` in a signature. With a known type, `println r` is allowed and has `state`; so has whatever changes with each command, such as `Prompt.lastExitCode` (R168) | The text reads the ref, and the type of the function could not say so |
-| D22 | What the inference **does not know** counts as `process, state` or is an error, never as nothing (R161) | A lost effect is the one mistake that nobody would notice |
+| D22 | What the inference **does not know** counts as `process, state` or is an error, never as nothing (R161). From stage (a) of the ownership design on, `gc` belongs to it as well: what is not known counts as `process, state, gc`, since `process` implies neither of the other two | A lost effect is the one mistake that nobody would notice |
 
 ## Global Constraints
 
@@ -56,6 +56,7 @@ The new errors stay off behind one constant until the programs in the repository
   `--signatures` use `EffectChecks::On`.
 - The effects, in this order everywhere: `console`, `fs.read`, `fs.write`, `net`, `process`, `env`, `clock`, `random`,
   `state`, `diverge`.
+  Stage (a) of the ownership design adds `gc` at the end; the ten keep their order.
 - `AGENT.md` applies: `std::expected`, no C-style loops, Doxygen on public declarations, `CamelCase` constants without
   `k`, no `NOLINT`, warnings are errors, dependencies through constructors, **tables instead of repeated branches**,
   `clang-format`.
@@ -1318,7 +1319,9 @@ one golden file, `src/frontend/check/{LowererTop.cpp,LowererFunction.cpp,Lowerin
   that the set is the one that was inferred, and that `process` implies all others but `state`; that a consumer may
   ignore the clause; that types do not carry effects, and why (D17); that `refFree` (D21) is no restriction of a
   generic in the tree, since it is checked before. Versions 3 and 4 can still be read. Send it to the engine's session
-  and wait for its agreement.
+  and wait for its agreement. The list of effects in the document has eleven names if Task 4 of
+  [stage (a)](2026-12-24-ownership-stage-a.md) is on the main line by then: `gc` stands last, behind `diverge`, and
+  `process` implies neither `state` nor `gc`.
 - [ ] **Step 2: Write failing tests:** the text form both ways; `(effects "disk")` gives `unknown effect 'disk'`; a
   parameter number that does not exist; every golden tree of version 4 reads as before; the tree of `println (inc 41)`
   has `(effects "console")` in `main` and `(effects)` in `inc`; a typed line's tree has the set of
