@@ -49,11 +49,13 @@ class OpenModules final: public frontend::ModuleSource
 /// It takes the place of LspServer when the strict language does, and announces nothing that it does not
 /// have.
 ///
-/// It speaks JSON-RPC 2.0 over two streams. Documents are sent as a whole at each change.
+/// It speaks JSON-RPC 2.0 over two streams. Documents are sent as a whole at each change. A change is skipped
+/// if a newer one of the same document already waits.
 class StrictLspServer
 {
   public:
-    /// @param input Where the messages of the editor come from; must outlive this object.
+    /// @param input Where the messages of the editor come from; must outlive this object. run() reads it in
+    ///              another thread, so it must not be tied to the output.
     /// @param output Where the answers go; must outlive this object.
     /// @param files The file system with the modules; must outlive this object.
     /// @param searchPaths The folders where modules are looked for besides that of the importing file.
