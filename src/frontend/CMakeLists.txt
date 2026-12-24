@@ -9,6 +9,7 @@ add_library(endo-frontend-objects OBJECT
     AnalysisNames.cpp
     Diagnostic.hpp
     Diagnostic.cpp
+    DocComment.hpp
     Fixes.hpp
     Fixes.cpp
     KeptModules.hpp
