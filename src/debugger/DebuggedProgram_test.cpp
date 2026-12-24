@@ -34,6 +34,13 @@ namespace
 /// How long a test waits for something that has to come.
 constexpr auto Patience = 60s;
 
+/// Whether whoever prints has to wait.
+enum class Hold : uint8_t
+{
+    No,
+    Yes,
+};
+
 /// Keeps the events, and lets a test wait for them.
 class Listener final: public IDebugEvents
 {
@@ -47,9 +54,10 @@ class Listener final: public IDebugEvents
 
     void onOutput(OutputKind kind, std::string_view text) noexcept override
     {
-        auto const lock = std::scoped_lock { _mutex };
+        auto lock = std::unique_lock { _mutex };
         (kind == OutputKind::Output ? _output : _errors) += text;
         _changed.notify_all();
+        _changed.wait(lock, [&] { return _hold == Hold::No; });
     }
 
     void onEnded(ProgramEnd const& end) noexcept override
@@ -57,6 +65,14 @@ class Listener final: public IDebugEvents
         auto const lock = std::scoped_lock { _mutex };
         _end = end;
         ++_ends;
+        _changed.notify_all();
+    }
+
+    /// Holds the program where it prints, or lets it go on.
+    void holdOutput(Hold hold)
+    {
+        auto const lock = std::scoped_lock { _mutex };
+        _hold = hold;
         _changed.notify_all();
     }
 
@@ -108,6 +124,7 @@ class Listener final: public IDebugEvents
     std::string _errors;
     std::optional<ProgramEnd> _end;
     int _ends = 0;
+    Hold _hold = Hold::No;
 };
 
 /// The external program that debugged programs run, as they write its path.
@@ -689,6 +706,20 @@ TEST_CASE("Debugger.the_end_of_the_session_ends_the_program")
     }
     CHECK(world.events.ends() == 1);
     CHECK(std::chrono::steady_clock::now() - begin < 30s);
+}
+
+TEST_CASE("Debugger.a_running_program_ends_at_its_next_line")
+{
+    auto debugged = Debugged { "uses console\nprintln \"one\"\nprintln \"two\"\nprintln \"three\"\n" };
+    debugged.events().holdOutput(Hold::Yes);
+    REQUIRE(debugged.session().start().has_value());
+    // The program is within its first line until the output goes on.
+    debugged.events().waitForOutput("one");
+    debugged.session().terminate();
+    debugged.events().holdOutput(Hold::No);
+    CHECK(!debugged.events().nextStop());
+    CHECK(debugged.events().output() == "one\n");
+    CHECK(debugged.events().end() == ProgramEnd { .exitCode = 130, .message = {} });
 }
 
 TEST_CASE("Debugger.nothing_more_runs_once_the_session_of_a_stopped_program_ends")

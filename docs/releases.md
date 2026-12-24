@@ -40,7 +40,7 @@ Endo has a new language, and files for older versions need changes.
 
 - Compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
 - Process substitution (`<(…)`, `>(…)`)
-- In editors: everything but error messages, hover, completion, go to definition and formatting
+- In editors: everything but error messages, hover, completion, go to definition, formatting and debugging
 - The AI agent at the prompt
 - The playground on the website
 
