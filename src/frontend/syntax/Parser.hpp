@@ -602,6 +602,7 @@ class Parser
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
     [[nodiscard]] bool isDefinedHere();
+    [[nodiscard]] bool isPartOfPattern();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);

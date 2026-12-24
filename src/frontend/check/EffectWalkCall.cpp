@@ -737,9 +737,9 @@ EffectWalk::Value EffectWalk::member(syntax::Expr const& expr,
     if (std::holds_alternative<typedtree::TupleType>(known))
     {
         constexpr auto Names = std::to_array<std::string_view>({ "fst", "snd", "trd" });
-        auto const named = std::ranges::find(Names, node.name);
-        auto index = static_cast<std::size_t>(std::ranges::distance(Names.begin(), named));
-        if (named == Names.end())
+        auto index = static_cast<std::size_t>(
+            std::ranges::distance(Names.begin(), std::ranges::find(Names, node.name)));
+        if (index == Names.size())
             std::from_chars(node.name.data(), node.name.data() + node.name.size(), index);
         return { .shape = _shapes.part(base, index) };
     }

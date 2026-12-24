@@ -2,6 +2,7 @@
 #include <core/platform/testing/InMemoryFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1589,7 +1590,7 @@ TEST_CASE("Ownership: each definition of a session has its own sources")
     auto diagnostics = Diagnostics { "t.endo" };
     auto const file = infer(std::move(names.file), catalogue, {}, diagnostics);
     auto const ownership = checkRules(file, catalogue, {}, diagnostics);
-    CHECK(messages({ diagnostics.all().begin(), diagnostics.all().end() }) == "");
+    CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Catch::Matchers::IsEmpty());
     auto const session = interfaceOf(file, "session:1", {}, &ownership);
     CHECK_FALSE(session.values.contains("hidden"));
     auto const& first = session.values.at("f").sources;

@@ -176,7 +176,9 @@ void EffectWalk::countRecursion(syntax::NodeId function, SourceRange range)
                     callee && *callee != function ? _recursive[*callee] : std::string {});
     }
     else if (_recursive.contains(function) && !_endings.straight.contains(function))
+    {
         countEffects({ Effect::Diverge }, CauseKind::Recursion, {}, range);
+    }
 }
 
 ShapeId EffectWalk::join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values)
@@ -278,7 +280,9 @@ void EffectWalk::define(syntax::Pattern const& pattern, SharedName name)
         _locals.insert_or_assign(local->local, std::move(name));
     }
     else if (std::holds_alternative<TopLevelRef>(*target))
+    {
         _names.emplace_back(&pattern, name.shape);
+    }
 }
 
 void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding binding)
@@ -301,9 +305,13 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
                { .shape = own, .variables = variablesOf(pattern.id), .kind = {}, .fixedArguments = {} });
     }
     else if (auto const* const tuple = std::get_if<syntax::TuplePattern>(&pattern.node))
+    {
         bindAll(tuple->elements, [&](std::size_t index) { return _shapes.part(shape, index); });
+    }
     else if (auto const* const list = std::get_if<syntax::ListPattern>(&pattern.node))
+    {
         bindAll(list->elements, [&](std::size_t /*index*/) { return _shapes.part(shape, 0); });
+    }
     else if (auto const* const cons = std::get_if<syntax::ConsPattern>(&pattern.node))
     {
         bind(*cons->head, _shapes.part(shape, 0), binding);
@@ -321,17 +329,23 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
         }
     }
     else if (auto const* const constructor = std::get_if<syntax::ConstructorPattern>(&pattern.node))
+    {
         bindContent(pattern, *constructor, shape);
+    }
     else if (auto const* const alternatives = std::get_if<syntax::OrPattern>(&pattern.node))
+    {
         bindAlternatives(*alternatives, shape);
+    }
     else if (auto const* const as = std::get_if<syntax::AsPattern>(&pattern.node))
     {
         bind(*as->pattern, shape, binding);
         bind(*as->name, shape, binding);
     }
     else
+    {
         // The others define nothing.
         static_assert(std::variant_size_v<syntax::Pattern::Node> == 11);
+    }
 }
 
 void EffectWalk::bindContent(syntax::Pattern const& pattern,

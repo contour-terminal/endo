@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -889,7 +890,7 @@ TEST_CASE("CheckCommand: --fix writes what is missing, once")
     files.addFile(path, before);
     auto const outcome = run(files, { "--fix", path.c_str() });
     CHECK(textOf(files, path) == after);
-    CHECK(outcome.err == "");
+    CHECK_THAT(outcome.err, Catch::Matchers::IsEmpty());
     CHECK(outcome.out.starts_with(std::format("corrected: {}\nok: 1 file, no errors\n", path)));
     CHECK(outcome.status == 0);
 
@@ -915,7 +916,7 @@ TEST_CASE("CheckCommand: --fix corrects a module before what imports it, in any 
           == "uses console\n\nimport Tools\nimport More\nTools.say \"a\"\nMore.shout \"b\"\n");
     CHECK(outcome.out.starts_with(
         "corrected: /p/Tools.endo\ncorrected: /p/More.endo\ncorrected: /p/main.endo\nok: "));
-    CHECK(outcome.err == "");
+    CHECK_THAT(outcome.err, Catch::Matchers::IsEmpty());
     CHECK(outcome.status == 0);
     CHECK(run(files, args).out.starts_with("ok: "));
 }
@@ -1103,7 +1104,7 @@ TEST_CASE("CheckCommand: --signatures writes a file for each module")
     files.addFile("/p/deploy.endo", WithTypeError);
     constexpr auto Header = endo::frontend::SignatureHeader;
     auto const outcome = run(files, { "--signatures", "/p", "/p/Tools.endo" });
-    CHECK(outcome.err == "");
+    CHECK_THAT(outcome.err, Catch::Matchers::IsEmpty());
     CHECK(outcome.out
           == "written: /p/Tools.endoi\nwritten: /p/sub/More.endoi\nwritten: /p/sub/Tools.endoi\n"
              "ok: 3 files, no errors\n");
@@ -1116,7 +1117,7 @@ TEST_CASE("CheckCommand: --signatures writes a file for each module")
 
     // The second time, nothing is new.
     CHECK(run(files, { "--signatures", "/p" }).out == "ok: 3 files, no errors\n");
-    CHECK(run(files, { "/p/Tools.endo", "/p/sub" }).err == "");
+    CHECK_THAT(run(files, { "/p/Tools.endo", "/p/sub" }).err, Catch::Matchers::IsEmpty());
 }
 
 TEST_CASE("CheckCommand: signatures that are out of date")
@@ -1134,7 +1135,7 @@ TEST_CASE("CheckCommand: signatures that are out of date")
     CHECK(outcome.out == complete("ok: 1 file, no errors, 1 warning\n"));
     CHECK(outcome.status == 0);
     // Who only imports it is not told.
-    CHECK(run(files, { "/p/main.endo" }).err == "");
+    CHECK_THAT(run(files, { "/p/main.endo" }).err, Catch::Matchers::IsEmpty());
 
     auto const old = textOf(files, "/p/Tools.endoi");
     constexpr auto MayBe =
@@ -1143,7 +1144,7 @@ TEST_CASE("CheckCommand: signatures that are out of date")
     SECTION("they can be written again")
     {
         CHECK(run(files, { "--signatures", "/p" }).out.starts_with("written: /p/Tools.endoi\n"));
-        CHECK(run(files, { "/p" }).err == "");
+        CHECK_THAT(run(files, { "/p" }).err, Catch::Matchers::IsEmpty());
     }
     SECTION("a module with an error keeps them")
     {

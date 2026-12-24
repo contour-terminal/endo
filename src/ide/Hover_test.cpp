@@ -651,7 +651,7 @@ TEST_CASE("Hover: the functions of the test programs, local ones too, and who ca
             auto const places = EffectPlaces { analysis.tree(), endo::typedtree::FileKind::Script };
             // The innermost function around a place.
             auto const around = [&](SourceRange const& range) {
-                auto found = static_cast<EffectDefinition const*>(nullptr);
+                auto const* found = static_cast<EffectDefinition const*>(nullptr);
                 for (auto const& each: places.definitions())
                     if (!each.binding->parameters.empty()
                         && startOf(each.binding->body->range) <= startOf(range)

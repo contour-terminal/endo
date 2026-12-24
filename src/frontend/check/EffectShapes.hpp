@@ -386,7 +386,7 @@ class EffectShapes
                                                   std::string_view taker);
     [[nodiscard]] ShapeId limitedShape(Scheme const& function,
                                        DeclaredArrows const& arrows,
-                                       std::span<ShapeId const> variables,
+                                       std::span<ShapeId const> arguments,
                                        EffectLimit const& limit);
 
     /// Notes the function types whose `uses` names an effect that does not exist.

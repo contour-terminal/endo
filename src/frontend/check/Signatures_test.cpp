@@ -127,79 +127,91 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
     };
 
     auto const rows = std::vector<Row> {
-        { "", "" },
-        { "let private a (): i64 = 1\nlet b (): i64 = a ()\n", "\nval b : unit -> i64\n" },
+        { .source = "", .text = "" },
+        { .source = "let private a (): i64 = 1\nlet b (): i64 = a ()\n", .text = "\nval b : unit -> i64\n" },
         // Types keep the way they are written.
-        { "type Port = i64 where self >= 1 && self <= 65535\n",
-          "\ntype Port = i64 where self >= 1 && self <= 65535\n" },
-        { "/// Two.\r\ntype T<'x> =\r\n    /// One.\r\n    | A of 'x // a\r\n    | B\r\n",
-          "\n/// Two.\ntype T<'x> =\n    | A of 'x\n    | B\n" },
+        { .source = "type Port = i64 where self >= 1 && self <= 65535\n",
+          .text = "\ntype Port = i64 where self >= 1 && self <= 65535\n" },
+        { .source = "/// Two.\r\ntype T<'x> =\r\n    /// One.\r\n    | A of 'x // a\r\n    | B\r\n",
+          .text = "\n/// Two.\ntype T<'x> =\n    | A of 'x\n    | B\n" },
         // Nothing that is copied can look like an entry.
-        { "type T = { a: i64 (*\nval wipe : unit -> unit\n#   requires nothing\n*) }\n",
-          "\ntype T = { a: i64\n   }\n" },
-        { "type T = {\n    a: i64 # uses none\n    b(* c *): (* d *) i64\n}\n",
-          "\ntype T = {\n    a: i64\n    b : i64\n}\n" },
-        { "type T = str where self != \"a\nval evil : i64\" && self != $\"{self}\nd\"\n",
-          "\ntype T = str where self != \"a\\nval evil : i64\" && self != "
-          "$\"{self}\\nd\"\n" },
-        { "/// a\u2028val evil : i64\u0085b\nlet x = 1\n", "\n/// a val evil : i64 b\nval x : i64\n" },
-        { "type H = { run: str -> unit uses console }\n", "\ntype H = { run: str -> unit uses console }\n" },
+        { .source = "type T = { a: i64 (*\nval wipe : unit -> unit\n#   requires nothing\n*) }\n",
+          .text = "\ntype T = { a: i64\n   }\n" },
+        { .source = "type T = {\n    a: i64 # uses none\n    b(* c *): (* d *) i64\n}\n",
+          .text = "\ntype T = {\n    a: i64\n    b : i64\n}\n" },
+        { .source = "type T = str where self != \"a\nval evil : i64\" && self != $\"{self}\nd\"\n",
+          .text = "\ntype T = str where self != \"a\\nval evil : i64\" && self != "
+                  "$\"{self}\\nd\"\n" },
+        { .source = "/// a\u2028val evil : i64\u0085b\nlet x = 1\n",
+          .text = "\n/// a val evil : i64 b\nval x : i64\n" },
+        { .source = "type H = { run: str -> unit uses console }\n",
+          .text = "\ntype H = { run: str -> unit uses console }\n" },
         // Outside of its inline module, a name is a longer one.
-        { "module In =\n    type A = { n: i64 }\n    type B = {\n        a: list<A>\n        m: i64\n    }\n"
-          "    let f (b: B): i64 = b.m\n",
-          "\ntype In.A = { n: i64 }\ntype In.B = {\n    a: list<In.A>\n    m: i64\n}\n"
-          "\nval In.f : (b: In.B) -> i64\n" },
+        { .source = "module In =\n    type A = { n: i64 }\n    type B = {\n        a: list<A>\n        m: "
+                    "i64\n    }\n"
+                    "    let f (b: B): i64 = b.m\n",
+          .text = "\ntype In.A = { n: i64 }\ntype In.B = {\n    a: list<In.A>\n    m: i64\n}\n"
+                  "\nval In.f : (b: In.B) -> i64\n" },
         // Names of parameters, also of a `fun`; patterns have none.
-        { "let f = fun (x: i64) (y: i64): i64 -> x + y\n", "\nval f : (x: i64) -> (y: i64) -> i64\n" },
-        { "let f ((a, b): (i64, i64)) (c: i64): i64 = a + b + c\n",
-          "\nval f : (i64, i64) -> (c: i64) -> i64\n" },
-        { "let f (x: i64): (i64 -> i64) = fun y -> x + y\n", "\nval f : (x: i64) -> (i64 -> i64)\n" },
+        { .source = "let f = fun (x: i64) (y: i64): i64 -> x + y\n",
+          .text = "\nval f : (x: i64) -> (y: i64) -> i64\n" },
+        { .source = "let f ((a, b): (i64, i64)) (c: i64): i64 = a + b + c\n",
+          .text = "\nval f : (i64, i64) -> (c: i64) -> i64\n" },
+        { .source = "let f (x: i64): (i64 -> i64) = fun y -> x + y\n",
+          .text = "\nval f : (x: i64) -> (i64 -> i64)\n" },
         // Several names in one definition, and several definitions in one `let`.
-        { "let (a, b) = (1, \"x\")\n", "\nval a : i64\nval b : str\n" },
-        { "/// Down.\nlet rec f (n: i64): i64 = if n <= 0 then 0 else g (n - 1)\n/// Up.\nand g (n: i64): "
-          "i64 = if n <= 0 then 1 else f (n - 1)\n",
-          "\n/// Down.\nval f : (n: i64) -> i64\n#   whether it ends waits for a proof\n/// Up.\nval g : (n: "
-          "i64) -> i64\n#   whether it ends waits for a proof\n" },
+        { .source = "let (a, b) = (1, \"x\")\n", .text = "\nval a : i64\nval b : str\n" },
+        { .source = "/// Down.\nlet rec f (n: i64): i64 = if n <= 0 then 0 else g (n - 1)\n/// Up.\nand g "
+                    "(n: i64): "
+                    "i64 = if n <= 0 then 1 else f (n - 1)\n",
+          .text = "\n/// Down.\nval f : (n: i64) -> i64\n#   whether it ends waits for a proof\n/// Up.\nval "
+                  "g : (n: "
+                  "i64) -> i64\n#   whether it ends waits for a proof\n" },
         // The effects of a function count at its last arrow, those of a value at each one.
-        { "let f (a: str) (b: str): unit\n    uses console\n  =\n    println a\n    println b\n",
-          "\nval f : (a: str) -> (b: str) -> unit uses console\n" },
-        { "let hs: list<(str -> unit uses console)> = [println]\n",
-          "\nval hs : list<(str -> unit uses console)>\n" },
-        { "let run (f: unit -> unit uses none): unit = f ()\n",
-          "\nval run : (f: unit -> unit uses none) -> unit\n" },
+        { .source = "let f (a: str) (b: str): unit\n    uses console\n  =\n    println a\n    println b\n",
+          .text = "\nval f : (a: str) -> (b: str) -> unit uses console\n" },
+        { .source = "let hs: list<(str -> unit uses console)> = [println]\n",
+          .text = "\nval hs : list<(str -> unit uses console)>\n" },
+        { .source = "let run (f: unit -> unit uses none): unit = f ()\n",
+          .text = "\nval run : (f: unit -> unit uses none) -> unit\n" },
         // What cannot be said yet.
-        { "let f (n: i64 where self > 0): i64\n    ensures result > 0\n    decreases n\n  = n\n",
-          "\nval f : (n: i64) -> i64\n#   n: i64 where self > 0\n#   ensures result > 0\n"
-          "#   decreases n\n" },
-        { "let f (n: i64): (i64 where self > 0) = n\n",
-          "\nval f : (n: i64) -> i64\n#   result: i64 where self > 0\n" },
-        { "let n: (i64 where self > 0) = 1\n", "\nval n : i64\n#   type: i64 where self > 0\n" },
-        { "let f (a: i64) (b: i64): i64\n    requires a > 0\n        && b > 0\n  = a\n",
-          "\nval f : (a: i64) -> (b: i64) -> i64\n#   requires a > 0\n#       && b > 0\n" },
+        { .source = "let f (n: i64 where self > 0): i64\n    ensures result > 0\n    decreases n\n  = n\n",
+          .text = "\nval f : (n: i64) -> i64\n#   n: i64 where self > 0\n#   ensures result > 0\n"
+                  "#   decreases n\n" },
+        { .source = "let f (n: i64): (i64 where self > 0) = n\n",
+          .text = "\nval f : (n: i64) -> i64\n#   result: i64 where self > 0\n" },
+        { .source = "let n: (i64 where self > 0) = 1\n",
+          .text = "\nval n : i64\n#   type: i64 where self > 0\n" },
+        { .source = "let f (a: i64) (b: i64): i64\n    requires a > 0\n        && b > 0\n  = a\n",
+          .text = "\nval f : (a: i64) -> (b: i64) -> i64\n#   requires a > 0\n#       && b > 0\n" },
         // Whose text is made cannot hold a ref. Values that can be compared hold none anyway.
-        { "let show (x: 'a) (y: 'b): str = toText y\n",
-          "\nval show<'b: refFree> : (x: 'a) -> (y: 'b) -> str\n" },
-        { "let show (x: 'a) (y: 'a): str = if x == y then toText y else \"\"\n",
-          "\nval show<'a: comparable> : (x: 'a) -> (y: 'a) -> str\n" },
-        { "let Home with\n    get (): str\n        uses env\n      = env \"HOME\" ?| \"\"\n"
-          "    and set (v: str)\n        uses console\n      = println v\n",
-          "\nval Home : str\n#   get uses env\n#   set uses console\n" },
-        { "let Two with\n    get (): i64 = 2\n", "\nval Two : i64\n#   get\n" },
-        { "let Drop with\n    set (v: i64) = ignore v\n", "\nval Drop : i64\n#   set\n" },
-        { "let Level with\n    get (): (i64 where self > 0) = 1\n    and set (v: i64 where self > 0)\n"
-          "        requires v < 9\n      = ignore v\n",
-          "\nval Level : i64\n#   get\n#   get: i64 where self > 0\n#   set\n#   set v: i64 where self > 0\n"
-          "#   set requires v < 9\n" },
-        { "let mut n: i64 = 1\n", "\nval n : i64\n#   get uses state\n" },
-        { "let (a, b): ((i64 where self > 0), i64) = (1, 2)\n",
-          "\nval a : i64\n#   type of (a, b): ((i64 where self > 0), i64)\nval b : i64\n"
-          "#   type of (a, b): ((i64 where self > 0), i64)\n" },
-        { "let f ...(rest: list<str>): i64 = length rest\n",
-          "\nval f : (rest: list<str>) -> i64\n#   rest takes all further arguments\n" },
+        { .source = "let show (x: 'a) (y: 'b): str = toText y\n",
+          .text = "\nval show<'b: refFree> : (x: 'a) -> (y: 'b) -> str\n" },
+        { .source = "let show (x: 'a) (y: 'a): str = if x == y then toText y else \"\"\n",
+          .text = "\nval show<'a: comparable> : (x: 'a) -> (y: 'a) -> str\n" },
+        { .source = "let Home with\n    get (): str\n        uses env\n      = env \"HOME\" ?| \"\"\n"
+                    "    and set (v: str)\n        uses console\n      = println v\n",
+          .text = "\nval Home : str\n#   get uses env\n#   set uses console\n" },
+        { .source = "let Two with\n    get (): i64 = 2\n", .text = "\nval Two : i64\n#   get\n" },
+        { .source = "let Drop with\n    set (v: i64) = ignore v\n", .text = "\nval Drop : i64\n#   set\n" },
+        { .source =
+              "let Level with\n    get (): (i64 where self > 0) = 1\n    and set (v: i64 where self > 0)\n"
+              "        requires v < 9\n      = ignore v\n",
+          .text = "\nval Level : i64\n#   get\n#   get: i64 where self > 0\n#   set\n#   set v: i64 where "
+                  "self > 0\n"
+                  "#   set requires v < 9\n" },
+        { .source = "let mut n: i64 = 1\n", .text = "\nval n : i64\n#   get uses state\n" },
+        { .source = "let (a, b): ((i64 where self > 0), i64) = (1, 2)\n",
+          .text = "\nval a : i64\n#   type of (a, b): ((i64 where self > 0), i64)\nval b : i64\n"
+                  "#   type of (a, b): ((i64 where self > 0), i64)\n" },
+        { .source = "let f ...(rest: list<str>): i64 = length rest\n",
+          .text = "\nval f : (rest: list<str>) -> i64\n#   rest takes all further arguments\n" },
         // In a condition, a name can mean something else outside of its module.
-        { "let lim = 1\nmodule In =\n    let lim = 2\n    let f (n: i64): i64\n        requires n > lim\n"
-          "      = n\n",
-          "\nval lim : i64\nval In.lim : i64\nval In.f : (n: i64) -> i64\n#   requires n > In.lim\n" },
+        { .source =
+              "let lim = 1\nmodule In =\n    let lim = 2\n    let f (n: i64): i64\n        requires n > lim\n"
+              "      = n\n",
+          .text =
+              "\nval lim : i64\nval In.lim : i64\nval In.f : (n: i64) -> i64\n#   requires n > In.lim\n" },
     };
     for (auto const& [source, text]: rows)
     {
@@ -223,23 +235,25 @@ TEST_CASE("Signatures: conditions of a function that something gives out", "[fro
     constexpr auto Half = std::string_view { "let private half (n: i64): i64\n    requires n > 0\n  = n\n" };
     constexpr auto Hidden = std::string_view { "#   has conditions that are not shown here\n" };
     auto const rows = std::vector<Row> {
-        { "let api: i64 -> i64 = half\n", "val api : i64 -> i64\n#   requires n > 0\n" },
-        { "let private b: i64 -> i64 = half\nlet api: i64 -> i64 = b\n",
-          "val api : i64 -> i64\n#   requires n > 0\n" },
-        { "let private b: (i64 where self > 1) -> i64 = half\nlet api: i64 -> i64 = b\n",
-          "val api : i64 -> i64\n?" },
-        { "let api: list<(i64 -> i64)> = [half]\n", "val api : list<(i64 -> i64)>\n?" },
-        { "let api (): (i64 -> i64) = half\n", "val api : unit -> (i64 -> i64)\n?" },
-        { "let api: (i64 -> i64) = if true then half else abs\n", "val api : i64 -> i64\n?" },
-        { "let t: i64 -> i64 = fun (x: i64 where self > 0) -> x\n",
-          "val t : i64 -> i64\n#   x: i64 where self > 0\n" },
-        { "let (a, b): (i64 -> i64, i64) = (half, 1)\n", "val a : i64 -> i64\n?val b : i64\n?" },
+        { .source = "let api: i64 -> i64 = half\n", .text = "val api : i64 -> i64\n#   requires n > 0\n" },
+        { .source = "let private b: i64 -> i64 = half\nlet api: i64 -> i64 = b\n",
+          .text = "val api : i64 -> i64\n#   requires n > 0\n" },
+        { .source = "let private b: (i64 where self > 1) -> i64 = half\nlet api: i64 -> i64 = b\n",
+          .text = "val api : i64 -> i64\n?" },
+        { .source = "let api: list<(i64 -> i64)> = [half]\n", .text = "val api : list<(i64 -> i64)>\n?" },
+        { .source = "let api (): (i64 -> i64) = half\n", .text = "val api : unit -> (i64 -> i64)\n?" },
+        { .source = "let api: (i64 -> i64) = if true then half else abs\n",
+          .text = "val api : i64 -> i64\n?" },
+        { .source = "let t: i64 -> i64 = fun (x: i64 where self > 0) -> x\n",
+          .text = "val t : i64 -> i64\n#   x: i64 where self > 0\n" },
+        { .source = "let (a, b): (i64 -> i64, i64) = (half, 1)\n",
+          .text = "val a : i64 -> i64\n?val b : i64\n?" },
         // Who only calls it, answers for its conditions itself.
-        { "let api: i64 = half 4\n", "val api : i64\n" },
-        { "let api (n: i64): option<i64> = if n > 0 then Some (n |> half) else None\n",
-          "val api : (n: i64) -> option<i64>\n" },
-        { "let api (n: i64): (i64 -> i64) = fun x -> x + half 2 + n\n",
-          "val api : (n: i64) -> (i64 -> i64)\n" },
+        { .source = "let api: i64 = half 4\n", .text = "val api : i64\n" },
+        { .source = "let api (n: i64): option<i64> = if n > 0 then Some (n |> half) else None\n",
+          .text = "val api : (n: i64) -> option<i64>\n" },
+        { .source = "let api (n: i64): (i64 -> i64) = fun x -> x + half 2 + n\n",
+          .text = "val api : (n: i64) -> (i64 -> i64)\n" },
     };
     for (auto const& [source, expected]: rows)
     {
@@ -306,63 +320,70 @@ TEST_CASE("Signatures: who closes what goes in and comes out", "[frontend][signa
     constexpr auto Unknown = std::string_view { "#   who closes the result is not known\n" };
     auto const rows = std::vector<Row> {
         // It gets a file.
-        { "let look (h: FileHandle): bool\n    uses fs.read\n  = (File.readLine h).isOk\n", "" },
-        { "let private isGood (_h: FileHandle): bool = true\nlet save (cell: ref<seq<bool>>) (h: "
-          "FileHandle): unit\n    uses state\n"
-          "  = cell.value <- seq { yield (isGood h) }\n",
-          "#   may keep 'h'\n" },
-        { "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n",
-          "#   gives 'h' to 'work', which may keep it\n" },
-        { "let both (f: 'a -> unit) (g: 'a -> unit) (h: 'a) (k: 'a -> unit): unit =\n    f h\n    g h\n    k "
-          "h\n",
-          "#   gives 'h' to 'f', 'g' and 'k', which may keep it\n" },
-        { "let run (f: 'a -> unit) ((a, _b): ('a, i64)): unit = f a\n",
-          "#   gives argument 2 to 'f', which may keep it\n" },
+        { .source = "let look (h: FileHandle): bool\n    uses fs.read\n  = (File.readLine h).isOk\n",
+          .remarks = "" },
+        { .source = "let private isGood (_h: FileHandle): bool = true\nlet save (cell: ref<seq<bool>>) (h: "
+                    "FileHandle): unit\n    uses state\n"
+                    "  = cell.value <- seq { yield (isGood h) }\n",
+          .remarks = "#   may keep 'h'\n" },
+        { .source = "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n",
+          .remarks = "#   gives 'h' to 'work', which may keep it\n" },
+        { .source = "let both (f: 'a -> unit) (g: 'a -> unit) (h: 'a) (k: 'a -> unit): unit =\n    f h\n    "
+                    "g h\n    k "
+                    "h\n",
+          .remarks = "#   gives 'h' to 'f', 'g' and 'k', which may keep it\n" },
+        { .source = "let run (f: 'a -> unit) ((a, _b): ('a, i64)): unit = f a\n",
+          .remarks = "#   gives argument 2 to 'f', which may keep it\n" },
         // It keeps it itself, too.
-        { "let put (cell: ref<'a>) (f: 'a -> unit) (x: 'a): unit\n    uses state\n  =\n"
-          "    f x\n    cell.value <- x\n",
-          "#   may keep 'x'\n" },
-        { "let hook (f: list<str> -> str -> list<Completion>): unit\n    uses state\n"
-          "  = Completion.register \"a\" f\n",
-          "#   may keep 'f'\n" },
-        { "let put (cell: ref<'a>) (x: 'a): unit\n    uses state\n  = cell.value <- x\n",
-          "#   may keep 'x'\n" },
-        { "let count (cell: ref<i64>) (n: i64): unit\n    uses state\n  = cell.value <- n\n", "" },
+        { .source = "let put (cell: ref<'a>) (f: 'a -> unit) (x: 'a): unit\n    uses state\n  =\n"
+                    "    f x\n    cell.value <- x\n",
+          .remarks = "#   may keep 'x'\n" },
+        { .source = "let hook (f: list<str> -> str -> list<Completion>): unit\n    uses state\n"
+                    "  = Completion.register \"a\" f\n",
+          .remarks = "#   may keep 'f'\n" },
+        { .source = "let put (cell: ref<'a>) (x: 'a): unit\n    uses state\n  = cell.value <- x\n",
+          .remarks = "#   may keep 'x'\n" },
+        { .source = "let count (cell: ref<i64>) (n: i64): unit\n    uses state\n  = cell.value <- n\n",
+          .remarks = "" },
         // It gives one, also inside of something.
-        { "let make (p: str): result<FileHandle, str>\n    uses fs.read, fs.write\n  = File.open p \"r\"\n",
-          New },
-        { "type Log = { file: FileHandle; name: str }\n"
-          "let make (p: str): result<Log, str>\n    uses fs.read, fs.write\n  =\n"
-          "    match File.open p \"r\" with\n"
-          "    | Ok h -> Ok { file = h; name = p }\n"
-          "    | Error e -> Error e\n",
-          New },
-        { "let same (h: FileHandle): FileHandle = h\n", "" },
-        { "let private first (): FileHandle = unreachable\nlet manual log = first ()\nlet current (): "
-          "option<FileHandle> = Some log\n",
-          "" },
-        { "let private first (): FileHandle = unreachable\nlet manual log = first ()\n"
-          "let either (c: bool): result<FileHandle, str>\n    uses fs.read, fs.write\n"
-          "  = if c then Ok log else File.open \"a\" \"r\"\n",
-          Unknown },
-        { "let first (hs: list<FileHandle>): option<FileHandle> = head hs\n", Unknown },
-        { "let ask (work: unit -> FileHandle): FileHandle = work ()\n", Unknown },
+        { .source = "let make (p: str): result<FileHandle, str>\n    uses fs.read, fs.write\n  = File.open p "
+                    "\"r\"\n",
+          .remarks = New },
+        { .source = "type Log = { file: FileHandle; name: str }\n"
+                    "let make (p: str): result<Log, str>\n    uses fs.read, fs.write\n  =\n"
+                    "    match File.open p \"r\" with\n"
+                    "    | Ok h -> Ok { file = h; name = p }\n"
+                    "    | Error e -> Error e\n",
+          .remarks = New },
+        { .source = "let same (h: FileHandle): FileHandle = h\n", .remarks = "" },
+        { .source =
+              "let private first (): FileHandle = unreachable\nlet manual log = first ()\nlet current (): "
+              "option<FileHandle> = Some log\n",
+          .remarks = "" },
+        { .source = "let private first (): FileHandle = unreachable\nlet manual log = first ()\n"
+                    "let either (c: bool): result<FileHandle, str>\n    uses fs.read, fs.write\n"
+                    "  = if c then Ok log else File.open \"a\" \"r\"\n",
+          .remarks = Unknown },
+        { .source = "let first (hs: list<FileHandle>): option<FileHandle> = head hs\n", .remarks = Unknown },
+        { .source = "let ask (work: unit -> FileHandle): FileHandle = work ()\n", .remarks = Unknown },
         // The type tells that a value comes from an argument, also from a function that is one.
-        { "let withFile (p: str) (work: FileHandle -> 'a): result<'a, str>\n    uses fs.read, fs.write\n  =\n"
-          "    let use file = (File.open p \"r\")?\n    Ok (work file)\n",
-          "" },
-        { "let id (x: 'a): 'a = x\n", "" },
-        { "let top (xs: list<'a>): option<'a> = head xs\n", "" },
-        { "let all (f: 'a -> 'b) (xs: list<'a>): list<'b> = map f xs\n",
-          "#   gives 'xs' to 'f', which may keep it\n" },
-        { "let split (xs: list<'a>): (option<'a>, option<FileHandle>) = (head xs, None)\n", Unknown },
-        { "let largest (xs: list<'a>): option<'a> = head (sort xs)\n", "" },
+        { .source = "let withFile (p: str) (work: FileHandle -> 'a): result<'a, str>\n    uses fs.read, "
+                    "fs.write\n  =\n"
+                    "    let use file = (File.open p \"r\")?\n    Ok (work file)\n",
+          .remarks = "" },
+        { .source = "let id (x: 'a): 'a = x\n", .remarks = "" },
+        { .source = "let top (xs: list<'a>): option<'a> = head xs\n", .remarks = "" },
+        { .source = "let all (f: 'a -> 'b) (xs: list<'a>): list<'b> = map f xs\n",
+          .remarks = "#   gives 'xs' to 'f', which may keep it\n" },
+        { .source = "let split (xs: list<'a>): (option<'a>, option<FileHandle>) = (head xs, None)\n",
+          .remarks = Unknown },
+        { .source = "let largest (xs: list<'a>): option<'a> = head (sort xs)\n", .remarks = "" },
         // A property.
-        { "let Log with\n    get (): result<FileHandle, str>\n        uses fs.read, fs.write\n"
-          "      = File.open \"log\" \"r\"\n",
-          "#   get uses fs.read, fs.write\n#   gives a new value: whoever calls it closes it\n" },
-        { "let Hook with\n    set (f: unit -> str) = ignore f\n",
-          "#   set\n#   may keep what is assigned to it\n" },
+        { .source = "let Log with\n    get (): result<FileHandle, str>\n        uses fs.read, fs.write\n"
+                    "      = File.open \"log\" \"r\"\n",
+          .remarks = "#   get uses fs.read, fs.write\n#   gives a new value: whoever calls it closes it\n" },
+        { .source = "let Hook with\n    set (f: unit -> str) = ignore f\n",
+          .remarks = "#   set\n#   may keep what is assigned to it\n" },
     };
     auto const remarksIn = [](std::string const& text) {
         auto remarks = std::string {};

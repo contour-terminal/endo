@@ -680,6 +680,17 @@ TEST_CASE("Mistakes in patterns", "[frontend][parser]")
         { "match x with | a :: -> 1", 1, 21, "expected a name or pattern, but found '->'", "" },
         { "match x with | 1 | -> 1", 1, 20, "expected a name or pattern, but found '->'", "" },
         { "match x with | 1 as 2 -> 1", 1, 21, "expected a name after 'as', but found '2'", "" },
+        { "match x with | 1 as _ -> 1",
+          1,
+          21,
+          "expected a name after 'as', but found '_'",
+          "leave out 'as _'" },
+        { "match x with | (1 | 2 as _) -> 1", 1, 26, "expected a name after 'as'", "leave out 'as _'" },
+        { "match x with | (a, b as _) -> 1", 1, 25, "expected a name after 'as'", "leave out 'as _'" },
+        { "match x with | [a; b as _] -> 1", 1, 25, "expected a name after 'as'", "leave out 'as _'" },
+        { "let (y as _) = 2", 1, 11, "expected a name after 'as'", "leave out 'as _'" },
+        { "let f (y as _) = 2", 1, 13, "expected a name after 'as'", "leave out 'as _'" },
+        { "fun (y as _) -> 2", 1, 11, "expected a name after 'as'", "leave out 'as _'" },
     })));
 }
 
@@ -735,7 +746,9 @@ TEST_CASE("The parser goes on after an error", "[frontend][parser]")
                                         "let f x = 'a",
                                         "let f x = \"a",
                                         "let f x = (\n    1 +\n)",
-                                        "let f x =\n    match x with\n    | 1 = 2\n    | 3 -> 4");
+                                        "let f x =\n    match x with\n    | 1 = 2\n    | 3 -> 4",
+                                        "let f x =\n    match x with\n    | 1 as _ -> 2\n    | 3 -> 4",
+                                        "let f (x as _) = x");
     auto const source = std::string { broken } + "\nlet g y = y + 1\ng 2\n";
     auto const result = parsed(source);
     CAPTURE(source, shown(result, source), print(result.file));

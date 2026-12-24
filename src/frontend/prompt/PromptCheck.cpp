@@ -533,6 +533,7 @@ CheckedPart checkPart(syntax::File file,
         std::move(reports).moveTo(diagnostics);
     }
     else if (!diagnostics.hasErrors())
+    {
         examineEffects(typed,
                        ownership,
                        { .checks = effects,
@@ -542,6 +543,7 @@ CheckedPart checkPart(syntax::File file,
                        catalogue,
                        known,
                        diagnostics);
+    }
 
     if (!diagnostics.hasErrors())
         result.tree = lower(typed, ownership, catalogue, known, diagnostics, &part);
