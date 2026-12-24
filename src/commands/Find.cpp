@@ -144,6 +144,7 @@ int runFind(Context& context, std::span<CommandWord const> arguments)
     };
 
     auto stop = StopCheck { context.stop };
+    auto exitCode = 0;
     for (auto const& root: options.searchPaths)
     {
         if (minDepth <= 0)
@@ -152,6 +153,7 @@ int runFind(Context& context, std::span<CommandWord const> arguments)
             {
                 context.error(std::format("find: '{}': No such file or directory",
                                           core::platform::normalizePath(root)));
+                exitCode = 1;
                 continue;
             }
             if (!visit({ .path = root,
@@ -170,7 +172,7 @@ int runFind(Context& context, std::span<CommandWord const> arguments)
                 return 0;
         }
     }
-    return 0;
+    return exitCode;
 }
 
 } // namespace endo::commands
