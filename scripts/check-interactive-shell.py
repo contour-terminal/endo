@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.parse
 
 try:
@@ -48,9 +49,12 @@ class Shell:
         """With @p hold it runs below a process that says on the terminal when it is stopped, as a shell in a
         shell does. The system stops no process that nobody could continue."""
         self.output = b""
+        self.typed = b""  # All keys so far, for messages.
         self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
+            # Whoever runs this can ignore it, as `nohup` does, and the shell would, too.
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
             signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
@@ -107,12 +111,13 @@ class Shell:
         end = time.monotonic() + WAIT_SECONDS
         while mark not in self.output:
             if time.monotonic() > end:
-                raise AssertionError(f"no {mark!r} in {self.output[-600:]!r}")
+                raise AssertionError(f"after the keys {self.typed[-120:]!r}: no {mark!r} in {self.output[-600:]!r}")
             self.read()
         found, _, self.output = self.output.partition(mark)
         return found + mark
 
     def send(self, keys: bytes) -> None:
+        self.typed += keys
         os.write(self.terminal, keys)
 
     def has_ended(self) -> str:
@@ -164,8 +169,10 @@ def check_lines(endo: str, home: str) -> None:
 def check_programs(endo: str, home: str) -> None:
     """Lines run; Ctrl-C ends a program and Ctrl-Z stops it; a hang-up ends what is stopped."""
     started = b"\x1b]133;C"  # The start of a command.
-    # Without `exec`: macOS lets a process go on that is stopped in the middle of it.
-    waiting = b"sh -c 'echo $$ > number; echo ready; while :; do sleep 1; done'"
+    # It waits by itself and starts nothing. macOS lets a process go on that is stopped in the middle of `exec`. And
+    # some shells, such as dash, start a program with vfork(): if Ctrl-Z stops that before its `exec`, they hang in
+    # vfork() without being stopped, and no shell learns of it; Ctrl-C ends them.
+    waiting = b"sh -c 'echo $$ > number; echo ready; read line'"
     shell = Shell(endo, home)
     shell.read_until(PROMPT)
 
@@ -188,10 +195,12 @@ def check_programs(endo: str, home: str) -> None:
     # Also right behind Enter, while the line is still read.
     expect("$? after an early Ctrl-C", run(b"sleep 60", b"\x03", b"\x1b\\")[1], b"130")
 
-    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines.
-    code = run(b"sleep 1", b"\x1a", b"\x1b\\")[1]
-    if code not in (b"0", b"148"):
-        raise AssertionError(f"$? after an early Ctrl-Z: {code!r}")
+    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines. The
+    # first of these is a command of endo and runs in the shell itself, the second one is a program.
+    for line in (b"sleep 1", b"/bin/sleep 1"):
+        code = run(line, b"\x1a", b"\x1b\\")[1]
+        if code not in (b"0", b"148"):
+            raise AssertionError(f"$? after an early Ctrl-Z in {line!r}: {code!r}")
 
     _, code, news = run(waiting, b"\x1a")
     expect("$? after Ctrl-Z", (code, b"Stopped" in news), (b"148", True))
@@ -580,7 +589,12 @@ def main() -> int:
             check_hang_up(endo, home, f"signal {int(signal.SIGHUP)}", blocked=(signal.SIGHUP,))
             check_hang_up(endo, home, "exit 0", ignored=(signal.SIGHUP,))
         except AssertionError as failure:
-            print(f"FAIL: {failure}")
+            places = [
+                f"{frame.name}:{frame.lineno}"
+                for frame in traceback.extract_tb(failure.__traceback__)
+                if frame.name.startswith("check_")
+            ]
+            print(f"FAIL in {', '.join(places)}: {failure}")
             return 1
     print("the interactive shell works on a terminal")
     return 0
