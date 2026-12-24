@@ -91,17 +91,28 @@ class Terms
     /// @param function Its name. One name always has the same sorts.
     [[nodiscard]] TermId apply(std::string function, Sort sort, std::vector<TermId> arguments);
 
+    /// @param term A term.
+    /// @param parts As many as it has.
+    /// @return The same operation on other parts.
+    [[nodiscard]] TermId withParts(TermId term, std::vector<TermId> parts);
+
     /// Says something that is always true about a term, such as the limits of its type. It belongs to each
     /// question that has the term.
     /// @param term A Symbol or an Apply.
     void always(TermId term, TermId fact);
+
+    /// @return How many terms there are. The next new one has this number.
+    [[nodiscard]] std::size_t size() const noexcept { return _terms.size(); }
 
     [[nodiscard]] Term const& operator[](TermId id) const { return _terms[static_cast<std::size_t>(id)]; }
 
     /// @return What always() said about a term.
     [[nodiscard]] std::span<TermId const> factsAbout(TermId term) const;
 
-    /// @param term A Symbol.
+    /// Gives a term the name that the program has for it.
+    /// @param term A Symbol or an Apply.
+    void call(TermId term, std::string_view name) { _names.insert_or_assign(term, name); }
+
     /// @return What the program calls it; empty if it has no name there.
     [[nodiscard]] std::string_view nameOf(TermId term) const;
 

@@ -8,6 +8,8 @@ add_library(endo-verifier STATIC
     InstalledSolver.hpp
     KeptProofs.cpp
     KeptProofs.hpp
+    Lists.cpp
+    Lists.hpp
     Messages.cpp
     Messages.hpp
     Proofs.cpp

@@ -413,6 +413,6 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     CHECK(outcomeOf("type Port<'n: i64> = i64 where self > 'n\nlet p: option<Port<5>> = tryPort 1")
               .starts_with("rejected 1\n/w/t.endo:2:"));
     // Those that only the code generator refuses.
-    CHECK(kindOf("let x: list<(i64 where self > 0)> = [5]\nprintln x")
+    CHECK(kindOf("let x: option<(i64 where self > 0)> = Some 5\nprintln x")
           == program::RejectionKind::NotSupported);
 }

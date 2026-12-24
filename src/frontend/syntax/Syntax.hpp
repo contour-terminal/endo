@@ -657,6 +657,13 @@ struct Field
     static constexpr auto Children = std::tuple { &Field::base };
 };
 
+/// What a `fun` is for.
+enum class LambdaPurpose : uint8_t
+{
+    Program, ///< It is written in the program.
+    Element, ///< It is the condition of an element, see liftConditions(). The parser never sets it.
+};
+
 /// `fun x y: type -> body`
 struct Lambda
 {
@@ -664,6 +671,7 @@ struct Lambda
     TypePtr type;                      ///< The type of the result; null if not written.
     Clauses clauses;                   ///< What its types ask for, see liftConditions(). It has no others.
     ExprPtr body;                      ///< The body.
+    LambdaPurpose purpose {};          ///< What it is for.
 
     static constexpr auto Children =
         std::tuple { &Lambda::parameters, &Lambda::type, &Lambda::clauses, &Lambda::body };

@@ -1446,7 +1446,7 @@ TEST_CASE("CheckCommand: what no proof is about is an error too")
     // Who says so may go on for ever.
     CHECK(outputFor("let rec f (n: i64): i64 uses diverge\n  = f (n + 1)\n").empty());
     // Conditions that the running program does not check either
-    CHECK(outputFor("let f (xs: list<(i64 where self > 0)>) = xs\n")
+    CHECK(outputFor("let f (xs: option<(i64 where self > 0)>) = xs\n")
           == "error: nothing can be proven here, since a condition is not checked yet");
 }
 

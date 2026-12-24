@@ -182,6 +182,8 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
                   "#   decreases n\n" },
         { .source = "let f (n: i64): (i64 where self > 0) = n\n",
           .text = "\nval f : (n: i64) -> i64\n#   result: i64 where self > 0\n" },
+        { .source = "let f (xs: list<(i64 where self > 0)>): i64 = 1\n",
+          .text = "\nval f : (xs: list<i64>) -> i64\n#   xs: list<(i64 where self > 0)>\n" },
         { .source = "let n: (i64 where self > 0) = 1\n",
           .text = "\nval n : i64\n#   type: i64 where self > 0\n" },
         { .source = "let f (a: i64) (b: i64): i64\n    requires a > 0\n        && b > 0\n  = a\n",

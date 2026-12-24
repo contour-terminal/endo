@@ -75,6 +75,7 @@ TEST_CASE("Rename: what can get another name", "[ide][rename]")
     CHECK(targetAt("^println 1") == "`println` is built in");
     CHECK(targetAt("let x = ^Some 1") == "`Some` is built in");
     CHECK(targetAt("let x: ^i64 = 1") == "`i64` is built in");
+    CHECK(targetAt("let f (xs: list<(i64 where ^self > 0)>) = xs") == "`self` is a name of the language");
     CHECK(targetAt("let x = 1 ^+ 1") == "there is no name here");
     CHECK(targetAt("let export ^EDITOR = \"vi\"") == "`EDITOR` is also a variable of the environment");
 }

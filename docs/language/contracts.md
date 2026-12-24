@@ -48,8 +48,36 @@ println (gcd 48 18)
 - `requires` and `ensures` see the parameters. `invariant` and `assert` see every name around them, also those of a
   `let mut`.
 - The `where` in the type of a `let mut` holds for each value that is assigned to it.
+- A `where` in the type of the elements of a list holds for each of them, see [below](#elements-of-a-list).
 - **Whole numbers in a condition have no limits.** `requires a + b <= 100` never overflows, whatever `a` and `b` are.
   A condition can also compare whole numbers of different types, such as an `i64` with a `u8`.
+
+## Elements of a List
+
+<!-- tests/docs/conditions_on_elements.endo -->
+```endo
+uses console
+
+let shares (parts: list<(i64 where self > 0)>): i64 =
+    let mut all = 0
+    for part in parts do
+        all <- all + 100 / part
+    all
+
+println (shares [1; 2; 4])
+# => 175
+```
+
+`list<(i64 where self > 0)>` says the same as `list<i64> where forall (fun x -> x > 0) self`. It can stand in the type of
+a parameter, result, single value or field, and the elements can be lists with such a type themselves.
+
+- The running program looks at each element, so a check takes as long as the list is. That happens at each call, and
+  each time that a `let mut` with such a type gets a new list: a loop that adds to it looks at the whole list in each round.
+- The condition can use what the condition of the whole list could, but not a `let mut` of the block around it.
+- `--prove` counts on the condition for an element that is read with `xs[i]`, by a pattern or in a `for`, and for the rest
+  of a list behind `::`. It proves it for `[a; b]`, `x :: rest` and `xs @ ys` from what is known about their parts.
+  All of this also works for a `forall` with a `fun` that the program writes, as in `requires forall (_ > 0) xs` or
+  `if forall (_ > 0) xs then`. What `map`, `filter` and other functions do with the elements is not known.
 
 ## While a Program Runs
 
@@ -156,9 +184,10 @@ share.endo:4:61: this can divide by zero, for example with total = 0, people = 0
 
 - A `fun` that is passed on, as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`, checks its condition each time it is
   called. `--prove` cannot say that it always holds, since it does not know with what `map` calls it.
-- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, or of a field of a
+- A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or in the type of a field of a
   generic type is read, but not checked. A program with one does not run. Give the type a name, as in
-  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt.
+  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt, and for the
+  elements of a list in a file that declares a type `list` of its own.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
   type does not run.
