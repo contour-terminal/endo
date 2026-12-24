@@ -3,11 +3,13 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Unifier.hpp>
+#include <typedtree/Effects.hpp>
 
 namespace endo::frontend
 {
@@ -18,6 +20,12 @@ namespace endo::frontend
 /// @param limit Comparable, Ordered or FunctionFree.
 /// @return Whether the type meets it.
 [[nodiscard]] bool builtinTypeMeets(Catalogue const& catalogue, TypeName const& type, TypeLimit limit);
+
+/// @param name A name that is a part of the language: `ref`, `force`, `args`, or one of the cases `Some`,
+/// `None`,
+///             `Ok` and `Error`.
+/// @return What its use or call does; nothing for any other name.
+[[nodiscard]] std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name);
 
 /// The types of all built-in names. Each one is made when it is first asked for.
 class BuiltinSchemes

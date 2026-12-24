@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include <frontend/check/EffectGraph.hpp>
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectShapes.hpp>
+#include <frontend/check/Target.hpp>
+
+/// @file EffectWalk.hpp
+/// The walk over a file that finds out its effects.
+
+namespace endo::frontend
+{
+
+/// Goes over a file once, in the order of the source, and builds the graph of its effects. A definition at
+/// the top level is solved before what follows, and each use of it gets sets of its own.
+///
+/// Each kind of node has a function here. One without does not compile, so that none is forgotten.
+class EffectWalk
+{
+  public:
+    /// @param file The file; must outlive this object, like all others.
+    /// @param endings Which of its functions and loops end.
+    /// @param catalogue The built-in functions.
+    /// @param imported The modules that it imports.
+    EffectWalk(TypedFile const& file,
+               Endings const& endings,
+               Catalogue const& catalogue,
+               ModuleExports const& imported);
+
+    /// @return The effects.
+    [[nodiscard]] EffectsOfFile run() &&;
+
+  private:
+    // {{{ What is known
+
+    /// Which arrows the next argument passes.
+    enum class Passing : uint8_t
+    {
+        /// All up to the first result that is no function. The value can be any function, and the first call
+        /// may do something already.
+        All,
+        Next,    ///< Only the next one: the function is known.
+        Counted, ///< None that has not been counted.
+    };
+
+    /// The value of an expression.
+    struct Value
+    {
+        ShapeId shape { PlainShape };     ///< Its type.
+        Passing passing { Passing::All }; ///< What calling it does.
+    };
+
+    /// Whether something is a function by its definition.
+    enum class DefinitionKind : uint8_t
+    {
+        Value,    ///< It may be one, but which one is not known.
+        Function, ///< It has parameters, or its whole right side is a `fun`.
+    };
+
+    /// A ref or variable: an index in `_cells`.
+    enum class CellId : std::size_t
+    {
+    };
+
+    /// A name whose uses share its sets: a local one, or a function in its own group.
+    struct SharedName
+    {
+        ShapeId shape { PlainShape };           ///< Its type.
+        std::vector<uint32_t> variables;        ///< The numbers of its type variables.
+        DefinitionKind kind {};                 ///< What it is.
+        std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
+        std::optional<CellId> cell {};          ///< The ref that a `let r = ref …` has made.
+    };
+
+    /// A name whose uses each get sets of their own.
+    struct KnownName
+    {
+        EffectType type;                          ///< Its type.
+        std::vector<uint32_t> variables;          ///< The numbers of its type variables.
+        DefinitionKind kind {};                   ///< What it is.
+        std::optional<uint32_t> fixedArguments;   ///< See ResolvedBinding::fixedArguments.
+        std::optional<syntax::NodeId> definition; ///< Its NamePattern, if it is in this file.
+    };
+
+    /// The locals of a function at the top level, or those outside of all functions.
+    using Locals = std::unordered_map<typedtree::LocalId, SharedName>;
+
+    /// Whether a definition is at the top level of the file or of an inline module.
+    enum class Level : uint8_t
+    {
+        Local,
+        Top,
+    };
+
+    /// A ref that a `let r = ref …` makes, or a `let mut` at the top level.
+    struct Cell
+    {
+        EffectNode uses {};     ///< Is contained in every place that uses it. Has `state` if it is shared.
+        EffectNode home {};     ///< The body in which it is made.
+        uint32_t firstNode = 0; ///< See Home.
+        CauseKind kind {};      ///< Ref or Variable.
+        std::string name;       ///< Its name.
+        Level level {};         ///< Where it is defined.
+    };
+
+    /// A body that is being looked at, to which the refs in it belong: that of a function, `lazy` or `seq`,
+    /// or the code at the top level.
+    struct Home
+    {
+        EffectNode body {};        ///< Its set.
+        uint32_t firstNode = 0;    ///< The first set that belongs to something in it.
+        std::vector<CellId> cells; ///< What it makes.
+    };
+
+    /// How a pattern takes the shape of what it matches.
+    enum class Binding : uint8_t
+    {
+        Direct, ///< A name has the shape itself.
+        Copied, ///< A name has a shape of its own, into which more can flow.
+    };
+
+    /// A function while its group is being looked at.
+    struct Head
+    {
+        syntax::NodeId pattern {};              ///< Its NamePattern.
+        std::string name;                       ///< Its name.
+        std::vector<ShapeId> parameters;        ///< The shapes of its parameters.
+        ShapeId result { PlainShape };          ///< That of the result.
+        bool isResultKnown = false;             ///< Whether `result` is there before the body is looked at.
+        EffectNode body { NoEffects };          ///< What its body does.
+        EffectNode arrow { NoEffects };         ///< What callers count.
+        std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
+        std::optional<Locals> locals;           ///< Its own locals, if it is at the top level.
+        ShapeId shape { PlainShape };           ///< Its type, once it is finished.
+    };
+
+    /// Where a program stands in a command.
+    enum class StagePlace : uint8_t
+    {
+        First, ///< It has the input of the shell, unless a redirect gives it another one.
+        Later, ///< It gets the output of what stands in front of it.
+    };
+
+    /// What a function or `try` can be left with before its end.
+    struct Exit
+    {
+        std::vector<std::pair<ShapeId, SourceRange>>
+            values; ///< Options and results; only their errors count.
+    };
+
+    /// A body whose effects are asked for.
+    struct Body
+    {
+        syntax::NodeId pattern {};                ///< Its key in EffectsOfFile::bodies.
+        EffectNode node {};                       ///< Its set.
+        std::optional<syntax::NodeId> definition; ///< The definition at the top level around it.
+    };
+
+    // }}}
+    // {{{ Helpers (EffectWalk.cpp)
+
+    [[nodiscard]] std::optional<typedtree::TypeId> typeOf(syntax::NodeId node) const;
+    [[nodiscard]] typedtree::Type const* typeAt(syntax::NodeId node) const;
+    [[nodiscard]] Target const* targetOf(syntax::NodeId node) const;
+    [[nodiscard]] std::vector<uint32_t> variablesOf(syntax::NodeId pattern) const;
+
+    /// Runs a function whose effects go into another set.
+    void within(EffectNode body, std::function<void()> const& visit);
+
+    /// What is done here has the effects of a set.
+    void count(EffectNode effects, CauseKind kind, std::string name, SourceRange range);
+
+    /// What is done here has some effects.
+    void countEffects(typedtree::EffectSet effects,
+                      CauseKind kind,
+                      std::string name,
+                      SourceRange range,
+                      EffectCount count = EffectCount::Both);
+
+    /// Something may never end.
+    void countEnding(std::unordered_map<syntax::NodeId, EndingOf> const& endings,
+                     syntax::NodeId node,
+                     CauseKind kind,
+                     std::string name);
+
+    /// @return The shape of an expression whose value is one of several.
+    [[nodiscard]] ShapeId join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values);
+
+    // }}}
+    // {{{ Definitions (EffectWalk.cpp)
+
+    void visitAll(std::span<syntax::StmtPtr const> statements, Level level);
+    void define(syntax::Pattern const& pattern, SharedName name);
+    void bind(syntax::Pattern const& pattern, ShapeId shape, Binding binding = Binding::Direct);
+    void bindContent(syntax::Pattern const& pattern, syntax::ConstructorPattern const& node, ShapeId shape);
+    void bindAlternatives(syntax::OrPattern const& node, ShapeId shape);
+    [[nodiscard]] ShapeId parameterShape(syntax::Parameter const& parameter);
+    void swapLocals(Head& head);
+    [[nodiscard]] Head headOf(syntax::Binding const& binding, syntax::Let const& let, Level level);
+    [[nodiscard]] bool isExported(syntax::Let const& let, Level level) const;
+    void visitFunction(syntax::Binding const& binding, Head& head);
+    void visitValue(syntax::Binding const& binding, syntax::Let const& let, Level level);
+    [[nodiscard]] ShapeId functionShape(Head const& head);
+    [[nodiscard]] ShapeId resultOf(syntax::Expr const& body,
+                                   std::optional<typedtree::TypeId> type,
+                                   std::function<Value()> const& visit);
+    /// @return A definition at the top level whose shape is finished. The graph has to be solved.
+    [[nodiscard]] KnownName knownName(syntax::Pattern const& pattern,
+                                      ShapeId shape,
+                                      typedtree::TypeId type,
+                                      DefinitionKind kind) const;
+    /// Reads off the types of finished definitions at the top level.
+    void finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
+    void define(syntax::Let const& let, Level level);
+
+    template <typename Node>
+        requires std::same_as<Node, syntax::TypeDecl> || std::same_as<Node, syntax::ImportStmt>
+                 || std::same_as<Node, syntax::OpenStmt> || std::same_as<Node, syntax::Break>
+                 || std::same_as<Node, syntax::Continue>
+                 || std::same_as<Node, syntax::ErrorStmt>
+                 // Conditions have no types yet, and they must be pure.
+                 || std::same_as<Node, syntax::Assert> || std::same_as<Node, syntax::Assume>
+    void visit(syntax::Stmt const& /*statement*/, Node const& /*node*/, Level /*level*/)
+    {
+    }
+
+    void visit(syntax::Stmt const& statement, syntax::ExprStmt const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::Let const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::PropertyDecl const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::ModuleDecl const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::While const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::For const& node, Level level);
+    void visit(syntax::Stmt const& statement, syntax::Yield const& node, Level level);
+
+    // }}}
+    // {{{ Expressions (EffectWalkCall.cpp)
+
+    [[nodiscard]] Value walk(syntax::Expr const& expr);
+    void walkIfAny(syntax::ExprPtr const& expr);
+
+    /// @return The shape of the elements of what a `for` or generator runs over. Going through a `seq` may
+    /// not end.
+    [[nodiscard]] ShapeId elementsOf(syntax::Expr const& source);
+
+    template <typename Node>
+        requires std::same_as<Node, syntax::NumberLit> || std::same_as<Node, syntax::StringLit>
+                 || std::same_as<Node, syntax::BoolLit> || std::same_as<Node, syntax::UnitLit>
+                 || std::same_as<Node, syntax::ValueParameter> || std::same_as<Node, syntax::ErrorExpr>
+    [[nodiscard]] Value visit(syntax::Expr const& /*expr*/, Node const& /*node*/)
+    {
+        return {};
+    }
+
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Unreachable const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Name const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::BuiltinName const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Placeholder const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Paren const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Tuple const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::List const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Range const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Comprehension const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Record const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Update const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Interpolation const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Unary const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Binary const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Call const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Index const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Field const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Lambda const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::If const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Match const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::TryWith const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::TryFinally const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Lazy const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Seq const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::LetIn const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Block const& node);
+
+    /// Gives a function an argument.
+    /// @param argument The shape of the argument, and where it stands.
+    /// @param function What is called, for messages.
+    [[nodiscard]] Value pass(Value function,
+                             std::pair<ShapeId, SourceRange> const& argument,
+                             syntax::Expr const& callee);
+    [[nodiscard]] std::optional<uint32_t> fixedArgumentsOf(syntax::Expr const& callee);
+    [[nodiscard]] static std::string nameOf(syntax::Expr const& callee);
+
+    [[nodiscard]] Value use(syntax::NodeId node, Target const& target, SourceRange range);
+    [[nodiscard]] Value useShared(syntax::NodeId node, SharedName const& name);
+    [[nodiscard]] Value useKnown(syntax::NodeId node, KnownName const& name, std::string_view text);
+    [[nodiscard]] Value useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range);
+    [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
+    [[nodiscard]] Value useLanguageFunction(syntax::NodeId node, typedtree::EffectSet effects);
+    [[nodiscard]] Value useCase(syntax::NodeId node, CaseRef const& target);
+    [[nodiscard]] Value useConversion(syntax::NodeId node, TypeRef const& type, ShapeKind result);
+    [[nodiscard]] KnownName const* importedName(ImportRef const& import);
+    [[nodiscard]] ModuleValue const* valueOf(ImportRef const& import) const;
+    [[nodiscard]] bool isProperty(ImportRef const& import) const;
+
+    [[nodiscard]] Value member(syntax::Expr const& expr,
+                               syntax::Field const& node,
+                               std::optional<typedtree::TypeId> type,
+                               ShapeId base);
+    [[nodiscard]] Value memberFunction(syntax::Expr const& expr, MemberUse const& use, ShapeId base);
+    [[nodiscard]] Value compose(syntax::Binary const& node);
+    [[nodiscard]] Value assign(syntax::Expr const& expr, syntax::Binary const& node);
+    void walkFields(std::span<syntax::FieldInit const> fields,
+                    std::optional<typedtree::TypeId> type,
+                    ShapeId whole);
+    /// @param subject The expression that the arms look at, or the body of a `try`.
+    /// @param shape The shape of what they get.
+    void walkArms(std::span<syntax::Arm const> arms,
+                  syntax::Expr const& subject,
+                  ShapeId shape,
+                  std::vector<std::pair<ShapeId, SourceRange>>& values);
+
+    // }}}
+    // {{{ Commands and properties (EffectWalkCommand.cpp)
+
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::CommandExpr const& node);
+    void walkArgument(syntax::CommandArgument const& argument);
+
+    /// @return What the program itself does.
+    typedtree::EffectSet walkProgram(syntax::ProgramStage const& stage, StagePlace place);
+
+    /// Reads a property of this file: calls its `get`.
+    /// @param node The name in the expression.
+    [[nodiscard]] Value readOwnProperty(syntax::NodeId node, typedtree::BindingId binding, SourceRange range);
+    /// Sets a property of this file: gives the value to its `set`.
+    /// @param value The shape of the value, and where it stands.
+    /// @param property The name in front of the `<-`.
+    void writeOwnProperty(typedtree::BindingId binding,
+                          std::pair<ShapeId, SourceRange> const& value,
+                          syntax::Expr const& property);
+    [[nodiscard]] Value readShellProperty(syntax::NodeId node, std::string name, SourceRange range);
+    void writeShellProperty(std::string const& name, ShapeId value, SourceRange range);
+    [[nodiscard]] Value readImportedProperty(syntax::NodeId node, ImportRef const& import, SourceRange range);
+    void writeImportedProperty(ImportRef const& import, ShapeId value, SourceRange range);
+    /// Reads a property of which nothing is known, nor what a function in it does.
+    [[nodiscard]] Value readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range);
+    /// Sets a property whose code is not in this file.
+    /// @param effects What its `set` does, without the functions in the value.
+    void writeForeignProperty(std::string const& name,
+                              typedtree::EffectSet effects,
+                              ShapeId value,
+                              SourceRange range);
+
+    /// @return What finishing the value of a name does; nothing if nobody has to finish it, or if its type is
+    /// not known.
+    [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfFinishing(syntax::NodeId pattern) const;
+    /// `let use`: something is finished when the block ends.
+    void finishLater(syntax::Pattern const& pattern);
+    /// An arm finishes the values that it names, unless something else still has them. Whether the arm gives
+    /// them on is not looked at.
+    void finishNewValues(syntax::Pattern const& pattern, syntax::Expr const& subject);
+    /// `let export`: the value is also an environment variable.
+    void exportVariable(syntax::Pattern const& pattern);
+
+    // }}}
+    // {{{ State (EffectWalkState.cpp)
+
+    /// Looks at a body to which refs can belong.
+    /// @param visit Looks at it and returns the shape of its result.
+    void inBody(EffectNode body, std::function<ShapeId()> const& visit);
+
+    CellId addCell(CauseKind kind, std::string name, Level level);
+
+    [[nodiscard]] Cell const& cellAt(CellId cell) const { return _cells[std::to_underlying(cell)]; }
+
+    /// @return What stands behind the `ref`, if an expression is a call of it.
+    [[nodiscard]] syntax::Expr const* contentOfNewRef(syntax::Expr const& expr) const;
+    /// @return The shape and the ref of `let r = ref …`; nothing for any other definition.
+    [[nodiscard]] std::optional<std::pair<ShapeId, CellId>> newRef(syntax::Binding const& binding,
+                                                                   syntax::Let const& let,
+                                                                   Level level);
+    /// A `let mut` at the top level.
+    void defineVariable(typedtree::BindingId binding, syntax::Pattern const& pattern);
+
+    [[nodiscard]] std::optional<CellId> cellOf(Target const& target) const;
+    void useCell(CellId cell, std::string name, SourceRange range);
+    /// `r.value`, or `r <- …`.
+    void useRef(syntax::Expr const& ref);
+    void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
+    /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have
+    /// the ref from now on.
+    void mention(syntax::NodeId node, Target const& target);
+    [[nodiscard]] bool isVariable(Target const& target) const;
+
+    /// Every use of a ref or variable has the effect `state`.
+    void share(CellId cell);
+    /// Follows a ref to all places that use it, and notes each `lazy` and `seq` among them.
+    /// @param outside Sets that are not inside of its home.
+    /// @return Whether one of the places is not inside.
+    [[nodiscard]] bool leavesHome(CellId cell, std::unordered_set<EffectNode> const& outside);
+    [[nodiscard]] std::unordered_set<EffectNode> arrowsIn(ShapeId shape) const;
+    /// A body is finished: shares what leaves it.
+    /// @param result The shape of its result.
+    void settle(ShapeId result);
+    /// Shares the refs of the top-level code that are in functions at the top level.
+    /// @param names The definitions that are to be finished.
+    void shareUsedIn(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
+
+    // }}}
+    // {{{ Results (EffectWalk.cpp)
+
+    [[nodiscard]] BodyEffects effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const;
+    [[nodiscard]] EffectCause causeOf(EffectEdgeId edge, typedtree::Effect effect) const;
+    [[nodiscard]] std::vector<EffectMismatch> mismatches() const;
+    [[nodiscard]] std::string helperBehind(EffectEdgeId edge,
+                                           typedtree::Effect effect,
+                                           SourceRange const& inside) const;
+
+    // }}}
+
+    TypedFile const& _file;
+    Endings const& _endings;
+    Catalogue const& _catalogue;
+    EffectGraph _graph;
+    EffectShapes _shapes;
+    std::map<std::string_view, ModuleInterface const*> _modules; ///< The imported ones, by their own names.
+
+    EffectNode _here { NoEffects }; ///< What the code that is being looked at does.
+    Locals _locals;
+    std::vector<std::optional<KnownName>> _topLevel;             ///< By BindingId.
+    std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
+    std::vector<Cell> _cells;
+    std::unordered_map<typedtree::BindingId, CellId> _topLevelCells;
+    std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
+    std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().
+    std::optional<syntax::NodeId> _refInPlace; ///< The name in the `r.value` or `r <- …` at hand.
+    std::unordered_map<EffectEdgeId, std::string> _refsInBodies; ///< The refs used in a `lazy` or `seq`.
+    std::map<std::string, KnownName, std::less<>> _builtins;
+    std::map<ImportRef, std::optional<KnownName>> _imports;
+    std::vector<ShapeId> _placeholders; ///< The parameters of the functions with `_` around the code.
+    std::vector<Exit> _exits;           ///< The functions and `try` around the code.
+    std::vector<ShapeId> _sequences;    ///< The elements of the `seq` around the code.
+    std::map<std::string_view, ShapeId> const* _alternatives = nullptr; ///< The names of an OrPattern.
+    std::optional<syntax::NodeId> _definition; ///< The definition at the top level around the code.
+    std::optional<std::pair<syntax::NodeId, std::string>> _lambdaName; ///< The name of the next lambda.
+    std::vector<std::pair<syntax::Pattern const*, ShapeId>> _names;    ///< Names at the top level to finish.
+
+    std::vector<Body> _bodies;
+    std::unordered_map<EffectNode, syntax::NodeId> _sharedArrows; ///< The definitions with these sets.
+    std::unordered_map<EffectNode, std::string>
+        _helperParameters; ///< Arrows in parameters of local functions.
+    EffectsOfFile _result;
+};
+
+} // namespace endo::frontend

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -22,16 +23,18 @@ namespace
     /// The type of a name that is a part of the language.
     struct LanguageScheme
     {
-        std::string_view name; ///< The name.
-        std::size_t variables; ///< The number of its type variables.
-        LimitSet limits;       ///< The limits of each variable.
-        MakeType make;         ///< Makes the type.
+        std::string_view name;        ///< The name.
+        std::size_t variables;        ///< The number of its type variables.
+        LimitSet limits;              ///< The limits of each variable.
+        typedtree::EffectSet effects; ///< What its use, or its call, does.
+        MakeType make;                ///< Makes the type.
     };
 
     constexpr auto LanguageValues = std::to_array<LanguageScheme>({
         { .name = "args",
           .variables = 0,
           .limits = {},
+          .effects = {},
           .make =
               [](Unifier& unifier, std::span<TermId const>) {
                   return unifier.make(TermKind::List, { unifier.primitive(typedtree::Primitive::Str) });
@@ -39,6 +42,7 @@ namespace
         { .name = "force",
           .variables = 1,
           .limits = {},
+          .effects = {},
           .make =
               [](Unifier& unifier, std::span<TermId const> of) {
                   return unifier.function(unifier.make(TermKind::Lazy, { of[0] }), of[0]);
@@ -46,6 +50,7 @@ namespace
         { .name = "ref",
           .variables = 1,
           .limits = { TypeLimit::FunctionFree },
+          .effects = { typedtree::Effect::State },
           .make =
               [](Unifier& unifier, std::span<TermId const> of) {
                   return unifier.function(of[0], unifier.make(TermKind::Ref, { of[0] }));
@@ -56,6 +61,7 @@ namespace
         { .name = "Some",
           .variables = 1,
           .limits = {},
+          .effects = {},
           .make =
               [](Unifier& unifier, std::span<TermId const> of) {
                   return unifier.function(of[0], unifier.make(TermKind::Option, { of[0] }));
@@ -63,11 +69,13 @@ namespace
         { .name = "None",
           .variables = 1,
           .limits = {},
+          .effects = {},
           .make = [](Unifier& unifier,
                      std::span<TermId const> of) { return unifier.make(TermKind::Option, { of[0] }); } },
         { .name = "Ok",
           .variables = 2,
           .limits = {},
+          .effects = {},
           .make =
               [](Unifier& unifier, std::span<TermId const> of) {
                   return unifier.function(of[0], unifier.make(TermKind::Result, { of[0], of[1] }));
@@ -75,6 +83,7 @@ namespace
         { .name = "Error",
           .variables = 2,
           .limits = {},
+          .effects = {},
           .make =
               [](Unifier& unifier, std::span<TermId const> of) {
                   return unifier.function(of[1], unifier.make(TermKind::Result, { of[0], of[1] }));
@@ -103,6 +112,14 @@ bool builtinTypeMeets(Catalogue const& catalogue, TypeName const& type, TypeLimi
         return true; // No type of the catalogue holds a function.
     auto const* const known = catalogue.findType(type.name);
     return known != nullptr && known->declaration != nullptr;
+}
+
+std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name)
+{
+    auto const* const value = syntax::findRow(LanguageValues, name, &LanguageScheme::name);
+    auto const* const row =
+        value != nullptr ? value : syntax::findRow(LanguageCases, name, &LanguageScheme::name);
+    return row == nullptr ? std::nullopt : std::optional { row->effects };
 }
 
 InferredScheme const* BuiltinSchemes::value(std::string_view name)

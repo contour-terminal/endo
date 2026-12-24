@@ -70,7 +70,7 @@ namespace
 
         [[nodiscard]] TypePart operator()(TypePart const& part) const
         {
-            return { .name = part.name, .type = (*this)(part.type) };
+            return { .name = part.name, .type = (*this)(part.type), .effects = part.effects };
         }
 
         [[nodiscard]] CaseParts operator()(CaseParts const& each) const
@@ -82,7 +82,8 @@ namespace
         {
             return { .base = (*this)(parts.base),
                      .make = (*this)(parts.make),
-                     .tryToMake = (*this)(parts.tryToMake) };
+                     .tryToMake = (*this)(parts.tryToMake),
+                     .effects = parts.effects };
         }
 
         [[nodiscard]] TypeParts operator()(TypeParts const& type) const
