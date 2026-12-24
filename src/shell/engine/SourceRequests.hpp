@@ -38,8 +38,8 @@ class SourceRequests
     }
 
     /// Reads a file and notes it: what commands::PromptCommands::run() does for `source`.
-    /// @param file Its path, in UTF-8.
-    /// @return What the command prints, which is nothing; or why the file cannot be read.
+    /// @param file Its path, in UTF-8. If it does not end with `.endo`, nothing is read.
+    /// @return What the command prints, which is nothing; or why the file cannot run.
     [[nodiscard]] std::expected<std::string, commands::CommandError> add(std::string_view file);
 
     /// Decides whether `source` works from now on.

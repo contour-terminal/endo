@@ -755,6 +755,25 @@ TEST_CASE("PromptLines.init_file_runs_others")
     CHECK_FALSE(prompt.run("println good").starts_with("0 "));
 }
 
+TEST_CASE("PromptLines.source_of_another_shell")
+{
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    std::ofstream { folder / "two.endo", std::ios::binary } << "& echo two\n";
+    // What only the run shows gets the same message as a written name, and no file is looked for.
+    constexpr auto Message = std::string_view { "runs a file of Endo, whose name ends with '.endo'" };
+    CHECK(prompt.run("source nowhere.sh").contains(Message));
+    CHECK(prompt.run("let export F = \"nowhere.sh\"") == "0 ");
+    auto const shown = prompt.run("source $F");
+    CAPTURE(shown);
+    CHECK(shown.starts_with("1 "));
+    CHECK(shown.contains(Message));
+    CHECK(shown.contains("source-env"));
+    CHECK(prompt.run("let export F = \"two.endo\"") == "0 ");
+    CHECK(prompt.run("source $F") == "0 two\n");
+}
+
 TEST_CASE("PromptLines.init_file_with_mistakes")
 {
     auto const folder = core::testing::ScopedTempDir { "endo_init" };

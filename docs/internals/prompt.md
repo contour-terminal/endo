@@ -178,7 +178,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | `exit`, `exit 3`, `exit $?` | the built-in `exit`; without a number with `$?` (as in shells) |
 | `agent_x <- …` | a warning: the AI features are not available yet, and the line has no effect. It is no mistake of the file |
 | `unset`, `jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `.`, `source-env`, `set-user-var` | `builtinCommand`. All but `jobs` and `history` are the only stage of their command |
-| `source f`, `. f` | the shell runs the file after this part, which is the whole file in `init.endo` and in a sourced file. If the name does not end with `.endo`, it is an error that names `source-env` for files of other shells |
+| `source f`, `. f` | the shell runs the file after this part, which is the whole file in `init.endo` and in a sourced file. If the name does not end with `.endo`, it is an error that names `source-env` for files of other shells: in the check if the name is written out, else when it runs, before anything is read |
 | `cmd &` | `command` with `background`; an error with a function stage |
 
 **`& { A = "1" } x && y`** sets `A` for `x` only. Today it holds for the whole line. (`A=1 x && y` in a shell)
