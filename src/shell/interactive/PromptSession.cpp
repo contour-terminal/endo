@@ -133,6 +133,17 @@ class SessionMessages final: public engine::PromptMessages
 /// Each member refers to some before it.
 struct PromptSession::State
 {
+    /// What the programs of a session with @p parts get.
+    [[nodiscard]] static program::System::Surroundings surroundings(Parts const& parts,
+                                                                    SixelCapabilityProvider& sixel)
+    {
+        auto result = engine::surroundingsOf(
+            parts.tty, sixel, parts.variables, parts.workingDirectory, parts.arguments);
+        if (!parts.endoProgram.empty())
+            result.endoProgram = parts.endoProgram;
+        return result;
+    }
+
     explicit State(Parts const& parts):
         use { parts.use },
         settings { core::tui::ColorScheme::Dark, parts.use == Use::Typed },
@@ -141,8 +152,7 @@ struct PromptSession::State
         directory { &parts.workingDirectory },
         integration { &parts.integration },
         sixel { parts.tty, parts.variables },
-        system { engine::surroundingsOf(
-            parts.tty, sixel, parts.variables, parts.workingDirectory, parts.arguments) },
+        system { surroundings(parts, sixel) },
         services { system.services() },
         host { services.standard },
         jobTerminal { use == Use::Typed ? commands::nativeJobTerminal(services.standard.input) : nullptr },

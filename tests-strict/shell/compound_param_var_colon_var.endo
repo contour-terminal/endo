@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: $LINES:$COLUMNS should be a single word, not three separate arguments
-# mock-env: LINES=35
-# mock-env: COLUMNS=127
+# description: $TEST_ROWS:$TEST_WIDTH should be a single word, not three separate arguments
+# mock-env: TEST_ROWS=35
+# mock-env: TEST_WIDTH=127
 # expect: 35:127
 # expect: 
 # mode: prompt
 
-echo "$LINES:$COLUMNS"
+echo "$TEST_ROWS:$TEST_WIDTH"
