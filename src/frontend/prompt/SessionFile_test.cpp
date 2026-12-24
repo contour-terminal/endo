@@ -5,6 +5,8 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <functional>
+#include <map>
 #include <ranges>
 #include <span>
 #include <string>
@@ -499,6 +501,220 @@ TEST_CASE("Session files: what runs other files", "[frontend][prompt][files]")
         auto test = TestFiles {};
         CHECK(test.runFile(std::string { source }, SessionFile::Completer).starts_with("nothing runs: "));
     }
+}
+
+namespace
+{
+
+/// Runs files that run others with `source`, as the shell does: behind the part that asks for it.
+struct SourcingFiles: TestFrontEnd
+{
+    std::map<std::string, std::string, std::less<>> others; ///< The texts of the other files.
+    std::string log;   ///< For each part that ran the file and its lines, as `init 1-3`, and what fails.
+    std::string trees; ///< All that ran, as text.
+    std::string said;  ///< All messages, each on a line, as `init.endo:3: text`.
+    std::vector<LeftOutStatement> leftOut; ///< What did not run of the last file.
+    std::string failing;                   ///< A part whose tree has this text fails.
+
+    void say(std::span<Diagnostic const> diagnostics)
+    {
+        for (auto const& each: diagnostics)
+            said += std::format(
+                "{}:{}: {}\n", each.file.substr(each.file.rfind('/') + 1), each.range.line, each.message);
+    }
+
+    PartEnd run(std::string const& name, std::string const& source, SessionFile kind = SessionFile::Sourced)
+    {
+        auto input = frontEnd.readFile(source, "/home/" + name + ".endo", kind, Layer::Prompt);
+        say(input.diagnostics());
+        auto end = input.status() == InputStatus::Faulty ? PartEnd::Failed : PartEnd::Succeeded;
+        while (input.status() == InputStatus::Ready)
+        {
+            auto part = input.next(end, folder);
+            if (!part)
+            {
+                say(part.error());
+                end = PartEnd::Failed;
+                continue;
+            }
+            if (!*part)
+                break;
+            say((*part)->notices);
+            log += std::format("{} {}-{}; ", name, (*part)->range.line, (*part)->range.endLine);
+            CHECK(endo::frontend::testing::mistakesOf((*part)->tree).empty());
+            auto const text = endo::typedtree::toText((*part)->tree);
+            trees += text;
+            auto const fails = !failing.empty() && text.contains(failing);
+            end = fails ? PartEnd::Failed : PartEnd::Succeeded;
+            finish(**part, { .end = end, .counted = {} });
+            for (auto const& [other, content]: others)
+                if (!fails && text.contains(std::format("(string \"{}.endo\"", other)))
+                    end = run(other, std::string { content });
+        }
+        say(input.closing());
+        leftOut = input.leftOut() | std::ranges::to<std::vector>();
+        return end;
+    }
+
+    PartEnd runInit(std::string const& source) { return run("init", source, SessionFile::Init); }
+};
+
+} // namespace
+
+TEST_CASE("Session files: a sourced file runs at its line", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let word = \"base\"\nlet other = 1\nlet private hidden = 1\nlet seen = "
+                          "hidden\ntype Row = { a: i64 }\n";
+    CHECK(test.runInit("let first = 1\n"
+                       "let private own = 2\n"
+                       "let mut count = 0\n"
+                       "module M =\n"
+                       "    let inner = 3\n"
+                       "open M\n"
+                       "if true then & source \"base.endo\"\n"
+                       "let sum = first + own + other + inner + M.inner\n"
+                       "let row = { a = sum }\n"
+                       "let f (r: Row) = r.a\n"
+                       "count <- count + 1\n"
+                       "let word = 5\n")
+          == PartEnd::Succeeded);
+    CAPTURE(test.said);
+    CHECK(test.said.empty());
+    CHECK(test.log == "init 1-7; base 1-5; init 8-12; ");
+    CHECK(test.typeOf("word") == "i64");
+    CHECK(test.typeOf("sum") == "i64");
+    CHECK(test.typeOf("f") == "Row -> i64");
+    // Private names stay in their file, although later parts use them.
+    CHECK(test.typeOf("own").empty());
+    CHECK(test.typeOf("hidden").empty());
+    CHECK(test.TestFrontEnd::run("f row + first") == "1-14");
+
+    // The rest of a file does not see the prompt either.
+    CHECK(test.TestFrontEnd::run("let typed = 1") == "1-14");
+    CHECK(test.runInit("& source \"base.endo\"\nlet a = typed\nlet b = hidden\nlet ok = other\n")
+          == PartEnd::Succeeded);
+    CHECK(test.leftOut.size() == 2);
+    CHECK(test.typeOf("ok") == "i64");
+}
+
+TEST_CASE("Session files: a file without 'source' is one part", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.runInit("let a = 1\nlet b = a +\nlet c = 1\n");
+    CHECK(test.log == "init 1-3; ");
+    CHECK(test.said.starts_with("init.endo:0: init.endo: 1 statement did not run: line 2\n"));
+}
+
+TEST_CASE("Session files: mistakes in a file that runs others", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\nlet late = 2\n";
+    test.runInit("let bad: i64 = \"x\"\n"
+                 "let late: i64 = \"x\"\n"
+                 "let needy = bad\n"
+                 "& source \"base.endo\"\n"
+                 "let user = bad\n"
+                 "let fine = late\n"
+                 "let wrong: i64 = \"y\"\n"
+                 "let last = 1 +\n"
+                 "let ok = other\n");
+    CAPTURE(test.said);
+    CHECK(test.log == "init 1-4; base 1-2; init 5-9; ");
+    // One sentence about the whole file.
+    CHECK(test.said.contains("init.endo: 6 statements did not run: lines 1, 2, 3, 5, 7, 8\n"));
+    CHECK(std::ranges::count(test.said, '\n') == 7);
+    CHECK(test.said.contains(":5: this does not run, since the statement that brings 'bad' has a mistake"));
+    CHECK(test.typeOf("fine") == "i64");
+    CHECK(test.typeOf("ok") == "i64");
+    CHECK(test.TestFrontEnd::run("user").contains("its definition in init.endo had a mistake"));
+    CHECK(test.TestFrontEnd::run("bad").contains("its definition in init.endo had a mistake"));
+
+    SECTION("a faulty 'source' ends no part")
+    {
+        test.log.clear();
+        test.runInit("let x: i64 = \"x\"\nif x > 1 then & source \"base.endo\"\nlet good = 1\n");
+        CHECK(test.log == "init 1-3; ");
+        CHECK(test.typeOf("good") == "i64");
+    }
+    SECTION("a sourced file stops at its first mistake")
+    {
+        test.log.clear();
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two: i64 = \"x\"\nlet three = 1\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet behind = 1\n") == PartEnd::Failed);
+        CHECK(test.log == "init 1-1; outer 1-2; base 1-2; ");
+        CHECK(test.typeOf("one") == "i64");
+        CHECK(test.TestFrontEnd::run("three").contains("its definition in outer.endo had a mistake"));
+        CHECK(test.TestFrontEnd::run("behind").contains("its definition in init.endo failed"));
+    }
+    SECTION("a mistake in the syntax is known before anything runs")
+    {
+        test.log.clear();
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two = 1 +\n";
+        CHECK(test.runInit("& source \"outer.endo\"\n") == PartEnd::Failed);
+        CHECK(test.log == "init 1-1; ");
+    }
+}
+
+TEST_CASE("Session files: a part that fails ends the file", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\n";
+    test.failing = "marked";
+    CHECK(test.runInit(
+              "let one = 1\n& source \"base.endo\"\n& echo marked\n& source \"base.endo\"\nlet two = 2\n")
+          == PartEnd::Failed);
+    CHECK(test.log == "init 1-2; base 1-1; init 3-4; ");
+    CHECK(test.said.empty());
+    CHECK(test.typeOf("one") == "i64");
+    CHECK(test.TestFrontEnd::run("two").contains("its definition in init.endo failed"));
+}
+
+TEST_CASE("Session files: every line of a file with 'source' runs, or is named", "[frontend][prompt][files]")
+{
+    constexpr auto Openings = std::to_array<std::string_view>({ "& cat <<EOF",
+                                                                "cat <<EOF",
+                                                                "let q = [",
+                                                                "nowhere (",
+                                                                "& nowhere (1 +) &&",
+                                                                "if true; then",
+                                                                "let q = nowhere",
+                                                                "let q = \"open",
+                                                                ")",
+                                                                "try" });
+    for (auto const opening: Openings)
+        for (auto const at: std::views::iota(1, 9))
+            for (auto const sourceAt: { 3, 6 })
+            {
+                if (at == sourceAt)
+                    continue;
+                auto source = std::string {};
+                for (auto const line: std::views::iota(1, 10))
+                    source += line == at         ? std::format("{}\n", opening)
+                              : line == at + 3   ? "EOF\n"
+                              : line == sourceAt ? std::string { "& source \"base.endo\"\n" }
+                              : line % 2 == 0    ? std::format("& echo mark{}\n", line)
+                                                 : std::format("let mark{} = {}\n", line, line);
+                CAPTURE(source);
+                auto test = SourcingFiles {};
+                test.others["base"] = "let other = 1\n";
+                std::ignore = test.runInit(source);
+                CAPTURE(test.said, test.log);
+                auto named = std::vector<int>(13, 0);
+                for (auto const& [range, reason]: test.leftOut)
+                    for (auto const line: std::views::iota(range.line, range.endLine + 1))
+                        ++named.at(line);
+                for (auto const line: std::views::iota(1, 10))
+                {
+                    CAPTURE(line);
+                    auto const isSource = line == sourceAt && line != at + 3;
+                    auto const hasMark = line != at && line != at + 3 && !isSource;
+                    auto const isRun = (hasMark && test.trees.contains(std::format("mark{}", line)))
+                                       || (isSource && test.trees.contains("base.endo"));
+                    CHECK(named.at(static_cast<std::size_t>(line)) == (isRun ? 0 : 1));
+                }
+                CHECK(std::ranges::count(test.said, '\n') >= 2);
+            }
 }
 
 TEST_CASE("Session files: a config cannot run other files", "[frontend][prompt][files]")

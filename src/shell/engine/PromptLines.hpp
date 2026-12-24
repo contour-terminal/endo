@@ -62,6 +62,9 @@ class InputTrees
     /// @return The statements of init.endo that do not run although it is Ready; none for anything else.
     [[nodiscard]] virtual std::span<frontend::LeftOutStatement const> leftOut() const = 0;
 
+    /// @return What to say once next() has given nothing.
+    [[nodiscard]] virtual std::span<frontend::Diagnostic const> closing() const { return {}; }
+
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now.
     /// @return The next part to run, nothing at the end, or errors that appeared only now.
@@ -294,6 +297,13 @@ class PromptLines
     /// Calls the follower, unless it is this that runs the part.
     void follow(Result& result);
 
+    /// @param file A file that `source` asks for.
+    /// @return How it runs itself, as `a.endo -> b.endo -> a.endo`; empty if it does not.
+    [[nodiscard]] std::string circleOf(SourcedFile const& file) const;
+
+    /// Ends the last part as a failure.
+    void fail(Result& result, std::string_view message);
+
     void show(std::string const& message, std::optional<FailurePlace> const& place);
     /// @return The working directory; empty if it was deleted, so that only imports of a typed line fail.
     [[nodiscard]] std::filesystem::path folder() const;
@@ -304,7 +314,10 @@ class PromptLines
     PromptMessages* _messages;                          ///< Never null.
     SourceRequests* _requests;                          ///< Never null.
     PartFollower* _follower;                            ///< Null if there is none.
-    int _depth = 0;            ///< How many files are running that `source` asked for.
+    int _depth = 0; ///< How many files are running that `source` asked for.
+    /// The files that are running, each one run by the one in front of it. For comparing, see
+    /// SourceRequests::identityOf().
+    std::vector<std::filesystem::path> _files;
     bool _isFollowing = false; ///< Whether the follower is at work.
 };
 

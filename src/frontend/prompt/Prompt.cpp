@@ -527,6 +527,13 @@ namespace
     // }}}
     // {{{ What outlives a line
 
+    /// What the parts of one session file see of each other, and of the files that they run.
+    struct FileNames
+    {
+        PromptScope scope;                            ///< The names.
+        std::set<std::string, std::less<>> fromFiles; ///< Those that other files have defined, up to now.
+    };
+
     /// A part that next() gave out.
     struct GivenPart
     {
@@ -538,6 +545,9 @@ namespace
         std::vector<std::optional<std::string>> exportedNames; ///< See typedtree::exportNamesOf().
         Layer layer {};                                        ///< Where its names belong.
         std::optional<SessionFile> file = std::nullopt; ///< What file it is; nothing for a part of a line.
+        FileNames const* fileNames = nullptr; ///< Of a file with several parts what these see; else null.
+        /// What only the parts of that file see, by the names in the interface.
+        std::vector<std::string> privateNames = {};
         ModuleInterface missing; ///< What it should have defined but did not, once it is finished.
     };
 
@@ -628,12 +638,34 @@ namespace
             }
             if (names.empty())
                 _sources.erase(part->session);
+            // The files that have run this one see what it defines, but not its private names.
+            auto publicNames = names;
+            std::erase_if(publicNames, [&](std::string const& name) {
+                return std::ranges::contains(part->privateNames, name);
+            });
+            // A directory config can come in between, but it is none of these.
+            auto const isOfFiles = part->file != SessionFile::DirectoryConfig;
+            for (auto* const file: isOfFiles ? _openFiles : std::vector<FileNames*> {})
+            {
+                auto const isOwn = file == part->fileNames;
+                std::ignore = file->scope.define(
+                    defined, isOwn ? names : publicNames, part->uses, part->layer, part->brought);
+                if (!isOwn)
+                    addNames(*defined, publicNames, part->brought, file->fromFiles);
+            }
             // Also if nothing counts: it can hold on to what others define.
-            auto released = scope.define(defined, names, std::move(part->uses), part->layer, part->brought);
+            auto released =
+                scope.define(defined, publicNames, std::move(part->uses), part->layer, part->brought);
             if (end != PartEnd::Succeeded && !isKeptOut)
                 scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
             return released;
         }
+
+        /// From now on, a session file sees what parts define: its own, and those of files that it runs.
+        void openFile(FileNames& names) { _openFiles.push_back(&names); }
+
+        /// The opposite, once the file has ended.
+        void closeFile(FileNames const& names) { std::erase(_openFiles, &names); }
 
         [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const
         {
@@ -650,6 +682,21 @@ namespace
         SessionModules modules;     ///< The modules that parts have imported.
 
       private:
+        /// Adds the names that a part defines, as they are written.
+        /// @param counted Those of its values that count.
+        static void addNames(ModuleInterface const& interface,
+                             std::span<std::string const> counted,
+                             BroughtNames const& brought,
+                             std::set<std::string, std::less<>>& names)
+        {
+            auto visible = interface;
+            std::erase_if(visible.values,
+                          [&](auto const& value) { return !std::ranges::contains(counted, value.first); });
+            names.insert_range(definedNamesOf(visible));
+            names.insert_range(brought.names());
+        }
+
+        std::vector<FileNames*> _openFiles;  ///< The files with several parts that run, the outermost first.
         uint32_t _lastSession = 0;           ///< The number of the newest session. None is used twice.
         uint32_t _lastLayer = 0;             ///< The number of the newest layer.
         std::shared_ptr<GivenPart> _running; ///< The part that is not finished; null if there is none.
@@ -871,41 +918,124 @@ namespace
         bool _unknownOpen = false; ///< Whether there was an `open` among it whose names are not known.
     };
 
-    /// The run of a session file, which is one part.
+    /// How a session file is to run.
+    struct FileUse
+    {
+        SessionFile kind {};
+        Layer layer {}; ///< Where its names belong.
+        std::filesystem::path path;
+    };
+
+    /// Notes what a mistake in a session file leaves without a definition. A name of the user that is missing
+    /// must not become a program. A config has no such say.
+    void noteUndefinedIn(PromptMemory& memory,
+                         FileUse const& use,
+                         std::span<std::string const> names,
+                         UndefinedReason reason)
+    {
+        if (use.kind == SessionFile::Init || use.kind == SessionFile::Sourced)
+            memory.scope.noteUndefined(names, reason, use.layer, pathForMessage(use.path.filename()));
+    }
+
+    /// The run of a session file. It is one part, unless it runs others with `source`.
     class FileRun
     {
       public:
         /// @param memory What the front end remembers; must outlive this object.
         /// @param source The file.
-        /// @param kind What kind of file it is.
-        /// @param layer Where its names belong.
-        /// @param file The file, with its tree.
+        /// @param use How it is to run.
+        /// @param first Its first part, with a tree.
+        /// @param parts Gives the other ones; null if there are none.
+        /// @param names What they see; null as well then.
         FileRun(PromptMemory& memory,
                 PromptSource source,
-                SessionFile kind,
-                Layer layer,
-                CheckedSessionFile file):
+                FileUse use,
+                CheckedSessionFile first,
+                std::unique_ptr<SessionFileParts> parts,
+                std::unique_ptr<FileNames> names):
             _memory { &memory },
             _source { std::make_shared<PromptSource const>(std::move(source)) },
-            _kind { kind },
-            _layer { layer },
-            _file { std::move(file) }
+            _use { std::move(use) },
+            _first { std::move(first) },
+            _parts { std::move(parts) },
+            _names { std::move(names) }
         {
         }
 
-        /// See PromptInput::next().
-        [[nodiscard]] std::optional<PromptPart> next(PartEnd previous)
+        FileRun(FileRun const&) = delete;
+        FileRun(FileRun&&) = delete;
+        FileRun& operator=(FileRun const&) = delete;
+        FileRun& operator=(FileRun&&) = delete;
+
+        ~FileRun()
         {
-            if (_given)
+            if (_names)
+                _memory->closeFile(*_names);
+        }
+
+        /// See PromptInput::next().
+        [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(PartEnd previous)
+        {
+            // Whoever does not say how it ended gets none of its names.
+            if (_given && _memory->isRunning(*_given))
+                std::ignore = _memory->finish(_given->session, std::nullopt, PartEnd::Failed);
+            if (_first && previous != PartEnd::Stopped)
             {
-                // Whoever does not say how it ended gets none of its names.
-                if (_memory->isRunning(*_given))
-                    std::ignore = _memory->finish(_given->session, std::nullopt, PartEnd::Failed);
-                return std::nullopt;
+                if (_names)
+                    _memory->openFile(*_names);
+                return give(*std::exchange(_first, std::nullopt), {});
             }
-            if (!_file || previous == PartEnd::Stopped)
+            _first.reset();
+            if (!_parts)
                 return std::nullopt;
-            auto file = *std::exchange(_file, std::nullopt);
+
+            auto shown = std::vector<Diagnostic> {};
+            if (previous != PartEnd::Succeeded)
+                noteUndefinedIn(*_memory, _use, _parts->restOfNames(), UndefinedReason::Failure);
+            else
+                while (!_parts->isAtEnd())
+                {
+                    _parts->noteDefined(std::exchange(_names->fromFiles, {}));
+                    auto part = _parts->next(_memory->newSession(), &_names->scope);
+                    noteUndefinedIn(*_memory, _use, part.undefined, UndefinedReason::Mistake);
+                    shown.append_range(part.loaded.notices);
+                    shown.append_range(part.checked.diagnostics);
+                    if (part.checked.tree)
+                        return give(std::move(part), std::move(shown));
+                    if (_use.kind != SessionFile::Init)
+                    {
+                        end({});
+                        return std::unexpected { std::move(shown) };
+                    }
+                }
+            end(std::move(shown));
+            return std::nullopt;
+        }
+
+        /// See PromptInput::closing().
+        [[nodiscard]] std::span<Diagnostic const> closing() const noexcept { return _closing; }
+
+        /// @return What did not run, once the file has ended; nothing before, or if it was one part.
+        [[nodiscard]] std::optional<std::vector<LeftOutStatement>> const& leftOut() const noexcept
+        {
+            return _leftOut;
+        }
+
+      private:
+        /// @param shown What was found in a part that does not run, and was not shown yet.
+        void end(std::vector<Diagnostic> shown)
+        {
+            auto summary = _parts->end();
+            _leftOut = std::move(summary.leftOut);
+            _closing = std::move(shown);
+            _closing.append_range(summary.diagnostics);
+            _memory->closeFile(*_names);
+            _parts.reset();
+            _names.reset();
+        }
+
+        [[nodiscard]] PromptPart give(CheckedSessionFile file, std::vector<Diagnostic> notices)
+        {
             auto& checked = file.checked;
             auto modules = _memory->modules.giveOut(std::move(file.loaded));
             auto session = std::string { checked.tree->sessionName() };
@@ -917,25 +1047,29 @@ namespace
                                        | std::ranges::to<std::vector<std::string>>(),
                             .uses = std::move(checked.uses),
                             .exportedNames = typedtree::exportNamesOf(*checked.tree),
-                            .layer = _layer,
-                            .file = _kind,
+                            .layer = _use.layer,
+                            .file = _use.kind,
+                            .fileNames = _names.get(),
+                            .privateNames = std::move(file.privateNames),
                             .missing = {} });
             _memory->give(_given, _source);
             return PromptPart { .session = std::move(session),
-                                .layer = _layer,
+                                .layer = _use.layer,
                                 .range = file.range,
                                 .tree = *std::move(checked.tree),
                                 .modules = std::move(modules),
-                                .notices = {} };
+                                .notices = std::move(notices) };
         }
 
-      private:
         PromptMemory* _memory;
         std::shared_ptr<PromptSource const> _source; ///< The file and its text.
-        SessionFile _kind;
-        Layer _layer;
-        std::optional<CheckedSessionFile> _file; ///< Nothing once it was given out.
-        std::shared_ptr<GivenPart> _given;       ///< The part, once it was given out.
+        FileUse _use;
+        std::optional<CheckedSessionFile> _first; ///< Nothing once it was given out.
+        std::unique_ptr<SessionFileParts> _parts; ///< Null if there is only one, and at the end.
+        std::unique_ptr<FileNames> _names;        ///< The same.
+        std::shared_ptr<GivenPart> _given;        ///< The part that was given out last.
+        std::vector<Diagnostic> _closing;
+        std::optional<std::vector<LeftOutStatement>> _leftOut;
     };
 } // namespace
 
@@ -970,7 +1104,14 @@ std::span<Diagnostic const> PromptInput::diagnostics() const noexcept
 
 std::span<LeftOutStatement const> PromptInput::leftOut() const noexcept
 {
+    if (_contents->fileRun && _contents->fileRun->leftOut())
+        return *_contents->fileRun->leftOut();
     return _contents->leftOut;
+}
+
+std::span<Diagnostic const> PromptInput::closing() const noexcept
+{
+    return _contents->fileRun ? _contents->fileRun->closing() : std::span<Diagnostic const> {};
 }
 
 std::span<NeededFile const> PromptInput::neededFiles() const noexcept
@@ -1116,14 +1257,22 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
 
     auto& memory = _contents->memory;
     auto const onMistake = kind == SessionFile::Init ? OnMistake::LeaveOut : OnMistake::RunNothing;
-    auto file = checkSessionFile(source,
-                                 path,
-                                 memory.newSession(),
-                                 memory.catalogue,
-                                 memory.modules,
-                                 accessOf(kind),
-                                 onMistake,
-                                 config == nullptr ? nullptr : &config->read);
+    auto parts = std::make_unique<SessionFileParts>(source,
+                                                    path,
+                                                    memory.catalogue,
+                                                    memory.modules,
+                                                    accessOf(kind),
+                                                    onMistake,
+                                                    config == nullptr ? nullptr : &config->read);
+    auto names = parts->canBeSeveral()
+                     ? std::make_unique<FileNames>(FileNames { .scope = PromptScope { memory.catalogue } })
+                     : nullptr;
+    auto file = parts->next(memory.newSession(), names ? &names->scope : nullptr);
+    if (parts->isAtEnd())
+    {
+        parts.reset();
+        names.reset();
+    }
     contents->diagnostics = std::move(file.checked.diagnostics);
     contents->diagnostics.append_range(file.loaded.notices);
     contents->leftOut = std::move(file.leftOut);
@@ -1142,16 +1291,15 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
         return PromptInput { std::move(contents) };
     }
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
-    // A name of the user that is missing must not become a program. A config has no such say.
-    if (kind == SessionFile::Init || kind == SessionFile::Sourced)
-        memory.scope.noteUndefined(
-            file.undefined, UndefinedReason::Mistake, layer, pathForMessage(path.filename()));
+    auto use = FileUse { .kind = kind, .layer = layer, .path = path };
+    noteUndefinedIn(memory, use, file.undefined, UndefinedReason::Mistake);
     if (file.checked.tree)
         contents->fileRun.emplace(memory,
                                   PromptSource { .file = pathForMessage(path), .text = std::move(source) },
-                                  kind,
-                                  layer,
-                                  std::move(file));
+                                  std::move(use),
+                                  std::move(file),
+                                  std::move(parts),
+                                  std::move(names));
     return PromptInput { std::move(contents) };
 }
 

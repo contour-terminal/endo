@@ -39,6 +39,11 @@ namespace
             return _input.leftOut();
         }
 
+        [[nodiscard]] std::span<frontend::Diagnostic const> closing() const override
+        {
+            return _input.closing();
+        }
+
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -156,8 +161,11 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
-    return runRead(*readFile(source, path, kind, layer),
-                   { .file = frontend::pathForMessage(path), .text = source });
+    _files.push_back(_requests->identityOf(path));
+    auto const result = runRead(*readFile(source, path, kind, layer),
+                                { .file = frontend::pathForMessage(path), .text = source });
+    _files.pop_back();
+    return result;
 }
 
 std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
@@ -214,7 +222,10 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
             continue;
         }
         if (!*part)
+        {
+            show(input.closing(), source);
             return result;
+        }
 
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
@@ -248,18 +259,15 @@ void PromptLines::runRequested(Result& result)
     auto const files = _requests->take();
     if (result.end != PartEnd::Succeeded)
         return;
-    for (auto const& [path, text]: files)
+    for (auto const& file: files)
     {
+        if (auto const circle = circleOf(file); !circle.empty())
+            return fail(result, std::format("source: a file cannot run itself: {}", circle));
         if (_depth == DeepestSource)
-        {
-            _messages->show(std::format("source: more than {} files run each other", DeepestSource));
-            _engine->setLastExitCode(EXIT_FAILURE);
-            result.exitCode = EXIT_FAILURE;
-            result.end = PartEnd::Failed;
-            return;
-        }
+            return fail(result, std::format("source: more than {} files run each other", DeepestSource));
         ++_depth;
-        auto const ended = runFile(text, path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
+        auto const ended =
+            runFile(file.text, file.path, frontend::SessionFile::Sourced, frontend::Layer::Prompt);
         --_depth;
         result.exitCode = ended.exitCode;
         result.end = ended.end;
@@ -267,6 +275,26 @@ void PromptLines::runRequested(Result& result)
         if (result.end == PartEnd::Stopped)
             return;
     }
+}
+
+std::string PromptLines::circleOf(SourcedFile const& file) const
+{
+    auto const identity = _requests->identityOf(file.path);
+    auto const start = std::ranges::find(_files, identity);
+    if (start == _files.end())
+        return {};
+    auto circle = std::string {};
+    for (auto const& each: std::ranges::subrange(start, _files.end()))
+        circle += frontend::pathForMessage(each.filename()) + " -> ";
+    return circle + frontend::pathForMessage(identity.filename());
+}
+
+void PromptLines::fail(Result& result, std::string_view message)
+{
+    _messages->show(message);
+    _engine->setLastExitCode(EXIT_FAILURE);
+    result.exitCode = EXIT_FAILURE;
+    result.end = PartEnd::Failed;
 }
 
 void PromptLines::show(std::span<frontend::Diagnostic const> diagnostics,

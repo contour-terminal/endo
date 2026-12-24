@@ -42,6 +42,13 @@ class SourceRequests
     /// @return What the command prints, which is nothing; or why the file cannot run.
     [[nodiscard]] std::expected<std::string, commands::CommandError> add(std::string_view file);
 
+    /// @param path The path of a file.
+    /// @return The one path by which it is told apart from others, whatever links lead to it.
+    [[nodiscard]] std::filesystem::path identityOf(std::filesystem::path const& path) const
+    {
+        return _files->weaklyCanonical(path);
+    }
+
     /// Decides whether `source` works from now on.
     /// @param reason Why it does not, for people; nothing if it does, as at the start.
     void setRefusal(std::optional<std::string> reason) { _refusal = std::move(reason); }

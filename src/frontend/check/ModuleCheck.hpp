@@ -2,7 +2,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -14,6 +16,7 @@
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -63,6 +66,16 @@ enum class Readable : uint8_t
 /// @return Whether there is an error among diagnostics.
 [[nodiscard]] bool haveErrors(std::span<Diagnostic const> diagnostics);
 
+/// What a part of a session file sees of the parts in front of it.
+struct EarlierNames
+{
+    NameTable const& table; ///< The names.
+    /// Gives the sessions and modules among them that a file uses.
+    std::function<ModuleExports(ResolvedFile const&)> exportsFor;
+    std::set<TypeName> const& types; ///< The types among them.
+    ModuleExports const& records;    ///< The sessions that define the records among those.
+};
+
 /// Runs the steps between the loading of the imports and the lowering.
 /// @param file The file.
 /// @param source Its text.
@@ -71,6 +84,8 @@ enum class Readable : uint8_t
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
 /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
+/// @param earlier If the file is a part of a session file, what it sees of the others; else null. Then its
+///                private names are there for the later parts, and are not reported as unused.
 /// @return The file with its types.
 [[nodiscard]] TypedFile checkFile(syntax::File file,
                                   std::string_view source,
@@ -78,7 +93,8 @@ enum class Readable : uint8_t
                                   FileAccess access,
                                   Catalogue const& catalogue,
                                   ModuleExports const& imported,
-                                  Diagnostics& diagnostics);
+                                  Diagnostics& diagnostics,
+                                  EarlierNames const* earlier = nullptr);
 
 /// Runs these steps for a module.
 /// @param module The module. Gets all its diagnostics, and loses its syntax tree to the result.

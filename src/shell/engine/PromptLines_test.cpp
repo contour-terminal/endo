@@ -493,12 +493,18 @@ TEST_CASE("PromptLines.source")
     CHECK(fixture.run({ { printing("alone", "alone") } }).exitCode == 0);
     CHECK(around.output.take() == "alone\n");
 
-    // One that runs itself comes to an end.
-    auto count = 0;
-    file("loop").parts.emplace_back(std::function<Tree()> {
-        [&] { return runningBuiltin(std::format("loop-{}", ++count), "source", "loop.endo"); } });
-    CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
-    CHECK(count == 50);
+    // One that runs itself comes to an end, and the message shows how.
+    file("a").parts.emplace_back(runningBuiltin("h-a", "source", "b.endo"));
+    file("b").parts.emplace_back(runningBuiltin("h-b", "source", "a.endo"));
+    CHECK(fixture.run({ { runningBuiltin("h", "source", "a.endo") } }).exitCode == 1);
+    CHECK(messages.take() == Texts { "source: a file cannot run itself: a.endo -> b.endo -> a.endo" });
+
+    // The stack has an end, too.
+    for (auto const number: std::views::iota(1, 60))
+        file(std::format("deep-{}", number))
+            .parts.emplace_back(runningBuiltin(
+                std::format("deep-{}", number), "source", std::format("deep-{}.endo", number + 1)));
+    CHECK(fixture.run({ { runningBuiltin("i", "source", "deep-1.endo") } }).exitCode == 1);
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
 }
 
@@ -746,9 +752,37 @@ TEST_CASE("PromptLines.init_file_runs_others")
     };
     write("one.endo", "let one = 1\n& . \"two.endo\"\n& echo one\n");
     write("two.endo", "let two = 2\n& echo two\n");
-    // A file is one part, so another one runs when it is at its end.
-    CHECK(prompt.runFile("& source \"one.endo\"\n& echo init\n") == "0 init\none\ntwo\n");
+    // Each file runs at the line that asks for it, and what follows sees its names.
+    CHECK(prompt.runFile("& echo first\n& source \"one.endo\"\n& echo (one + two)\n")
+          == "0 first\ntwo\none\n3\n");
     CHECK(prompt.run("println (one + two)") == "0 3\n");
+
+    // The base first, and the own settings behind it.
+    write("base.endo", "let export WORD = \"base\"\nlet ll ...args = & echo base ...args\n");
+    CHECK(prompt.runFile("let private mine = \"own\"\n"
+                         "& source \"base.endo\"\n"
+                         "let export WORD = mine\n"
+                         "let ll ...args = & echo (mine) ...args\n")
+          == "0 ");
+    CHECK(prompt.run("ll $WORD") == "0 own own\n");
+    CHECK(prompt.run("mine").starts_with("127 "));
+
+    // A failure ends the file, and one in a sourced file does too.
+    write("failing.endo", "& echo before\n& false\n& echo never\n");
+    auto const failed = prompt.runFile("& source \"failing.endo\"\nlet behind = 1\n& echo never\n");
+    CAPTURE(failed);
+    CHECK_FALSE(failed.starts_with("0 "));
+    CHECK(failed.contains(" before\n"));
+    CHECK_FALSE(failed.contains("never"));
+    CHECK(prompt.run("behind").contains("its definition in init.endo failed"));
+
+    // A mistake behind the `source` is shown with its line in the whole file, and one sentence at the end.
+    auto const mistake =
+        prompt.runFile("let one: i64 = \"x\"\n& source \"base.endo\"\nlet three: i64 = \"x\"\n& echo end\n");
+    CAPTURE(mistake);
+    CHECK(mistake.starts_with("0 end\n"));
+    CHECK(mistake.contains("init.endo: 2 statements did not run: lines 1, 3"));
+    CHECK(prompt.run("three").contains("its definition in init.endo had a mistake"));
 
     write("wrong.endo", "let good = 1\nlet bad: i64 = \"x\"\n");
     CHECK(prompt.runFile("& source \"wrong.endo\"\n").starts_with("1 "));

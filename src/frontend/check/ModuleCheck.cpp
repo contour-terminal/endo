@@ -72,14 +72,33 @@ TypedFile checkFile(syntax::File file,
                     FileAccess access,
                     Catalogue const& catalogue,
                     ModuleExports const& imported,
-                    Diagnostics& diagnostics)
+                    Diagnostics& diagnostics,
+                    EarlierNames const* earlier)
 {
     auto const name = file.name;
-    auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access.properties);
+    auto names = resolve(std::move(file),
+                         kind,
+                         catalogue,
+                         imported,
+                         diagnostics,
+                         access.properties,
+                         earlier == nullptr ? nullptr : &earlier->table);
     names.sources = access.sources;
-    auto typed = infer(std::move(names), catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, catalogue, imported, diagnostics);
-    checkRules(typed, catalogue, imported, diagnostics);
+    auto known = imported;
+    if (earlier != nullptr)
+    {
+        for (auto& binding: names.bindings)
+            if (!binding.name.empty() && !binding.name.contains('.')
+                && binding.visibility == syntax::Visibility::Private)
+                binding.visibility = syntax::Visibility::Plain;
+        names.unused.clear();
+        known.insert_range(earlier->exportsFor(names));
+        known.insert_range(earlier->records);
+    }
+    auto typed = infer(
+        std::move(names), catalogue, known, diagnostics, earlier == nullptr ? nullptr : &earlier->types);
+    checkExhaustiveness(typed, catalogue, known, diagnostics);
+    checkRules(typed, catalogue, known, diagnostics);
     if (auto const place = findWrongByte(source))
     {
         // Nothing else is worth reporting, since the file can be of any kind.

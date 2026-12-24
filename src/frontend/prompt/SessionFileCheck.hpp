@@ -3,7 +3,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -12,6 +15,7 @@
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
+#include <frontend/prompt/PromptScope.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/prompt/SessionModules.hpp>
 
@@ -25,15 +29,18 @@ enum class OnMistake : uint8_t
     RunNothing, ///< The file does not run.
 };
 
-/// A session file that was checked.
+/// A session file that was checked, or a part of one.
 struct CheckedSessionFile
 {
     /// The file as one part. It has no tree if nothing of it runs.
     CheckedPart checked;
-    SessionModules::Loaded loaded;         ///< The modules that it imports.
-    std::vector<LeftOutStatement> leftOut; ///< What does not run, in the order of the places.
+    SessionModules::Loaded loaded; ///< The modules that it imports.
+    /// What does not run, in the order of the places. Of one part among several, see SessionFileParts::end().
+    std::vector<LeftOutStatement> leftOut;
     /// The names that the statements that do not run would define.
     std::vector<std::string> undefined;
+    /// The values that only the later parts of the file see, by their names in the interface.
+    std::vector<std::string> privateNames;
     SourceRange range; ///< From its first statement to its last one.
 };
 
@@ -43,7 +50,67 @@ struct CheckedSessionFile
 ///         private ones, and what it imports and opens.
 [[nodiscard]] std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue);
 
-/// Checks a session file. It sees neither the names of the prompt nor those of other session files.
+/// A session file that is checked part by part. A part ends behind each statement of the top level that runs
+/// other files with `source`, so that the rest sees what these define. All others are one part.
+///
+/// The mistakes in the syntax are known from the start, with all that they take along. The other ones show
+/// when their part is checked.
+class SessionFileParts
+{
+  public:
+    /// See checkSessionFile(). All references but the text and the path must outlive this object.
+    SessionFileParts(std::string const& source,
+                     std::filesystem::path const& path,
+                     Catalogue const& catalogue,
+                     SessionModules& modules,
+                     FileAccess access,
+                     OnMistake onMistake,
+                     ReadImports const* read = nullptr);
+    SessionFileParts(SessionFileParts const&) = delete;
+    SessionFileParts(SessionFileParts&&) = delete;
+    SessionFileParts& operator=(SessionFileParts const&) = delete;
+    SessionFileParts& operator=(SessionFileParts&&) = delete;
+    ~SessionFileParts();
+
+    /// @return Whether there can be several parts.
+    [[nodiscard]] bool canBeSeveral() const noexcept;
+
+    /// Checks the next part.
+    /// @param session The name of its tree.
+    /// @param earlier The names of the parts in front of it, and of the files that these have run. Only
+    /// needed
+    ///                if there can be several parts.
+    /// @return The part. If a mistake means that nothing runs, that is about the whole rest.
+    [[nodiscard]] CheckedSessionFile next(std::string session, PromptScope const* earlier);
+
+    /// @return Whether next() has checked all of the file.
+    [[nodiscard]] bool isAtEnd() const noexcept;
+
+    /// Tells what the files that the last part has run define.
+    /// @param names Their names.
+    void noteDefined(std::set<std::string, std::less<>> names);
+
+    /// @return The names that the parts would define that were not checked.
+    [[nodiscard]] std::vector<std::string> restOfNames() const;
+
+    /// What can only be said about the whole file, if it had several parts.
+    struct Summary
+    {
+        std::vector<LeftOutStatement> leftOut;
+        std::vector<Diagnostic> diagnostics;
+    };
+
+    /// For the end, also if the file ends early.
+    [[nodiscard]] Summary end();
+
+  private:
+    struct Contents;
+
+    std::unique_ptr<Contents> _contents; ///< Never null.
+};
+
+/// Checks a session file that is one part, since it can run no others. It sees neither the names of the
+/// prompt nor those of other session files.
 ///
 /// A name that a faulty statement defines means nothing from there on, also if an earlier statement has
 /// defined it, or an earlier `open` brings it: whoever uses it is left out as well. So are the statements

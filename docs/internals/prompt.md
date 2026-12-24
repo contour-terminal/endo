@@ -178,7 +178,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | `exit`, `exit 3`, `exit $?` | the built-in `exit`; without a number with `$?` (as in shells) |
 | `agent_x <- …` | a warning: the AI features are not available yet, and the line has no effect. It is no mistake of the file |
 | `unset`, `jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `.`, `source-env`, `set-user-var` | `builtinCommand`. All but `jobs` and `history` are the only stage of their command |
-| `source f`, `. f` | the shell runs the file after this part, which is the whole file in `init.endo` and in a sourced file. If the name does not end with `.endo`, it is an error that names `source-env` for files of other shells: in the check if the name is written out, else when it runs, before anything is read |
+| `source f`, `. f` | the shell runs the file after this part. If the name does not end with `.endo`, it is an error that names `source-env` for files of other shells: in the check if the name is written out, else when it runs, before anything is read |
 | `cmd &` | `command` with `background`; an error with a function stage |
 
 **`& { A = "1" } x && y`** sets `A` for `x` only. Today it holds for the whole line. (`A=1 x && y` in a shell)
@@ -263,6 +263,14 @@ Messages in files that promise something of the first table "at the prompt" lose
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. `env "x"` reads the environment itself, so it gives that older value, and so does a program that is started. Later lines see the older definition again.
 - **No definition is replaced by a program.** If a line has a mistake, or a definition in it fails, and nothing else defines the name, then a later use of the name is an error: `'clean' is not defined, since its definition had a mistake`. So `clean build` never runs a program `clean` then; `& clean build` does. A built-in command such as `ls` does not count as another definition, but a function of the library such as `println` does. Words that would not be a value or call of the name, such as `clean-all`, stay programs. A definition that was skipped, as in `which bat && let cat ...args = & bat ...args`, changes nothing.
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in, nor does what an earlier `open` brings if a later `open` does not run. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
+- **Parts of a session file.** `init.endo` and a sourced file end a part behind each top-level statement that has a
+  `source` in it, also inside of an `if` or `for`; a file without one is one part. A part is checked when the parts in
+  front of it and the files that they sourced have run, and it sees the names of both, private ones of its own file
+  included, but not those of the prompt. What a mistake leaves out stays out for all later parts, and so do the lines
+  that it leaves open. The mistakes in the syntax are known before anything runs; a sourced file with one of those does
+  not run at all. Another mistake in a later part is shown when its turn comes: `init.endo` leaves the statement out, a
+  sourced file stops. The one sentence about what did not run comes at the end of such a file. A part that fails ends the
+  file, and so does a sourced file that fails. All places are those in the whole file.
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
   can be its lines. So are the lines below a `try` or `function foo`, and a `{ … }` right below, as below `foo ()`. Without an end, that is the rest of the file. Behind an open bracket, or behind
