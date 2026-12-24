@@ -156,6 +156,9 @@ class Engine
     /// @param definitions The definitions, as the front end names them.
     void release(std::span<frontend::ReleasedDefinition const> definitions);
 
+    /// @return Whether a program has registered a function that completes the arguments of a command.
+    [[nodiscard]] bool completes(std::string_view command) const;
+
     /// Lets the function complete that a program has registered for a command.
     /// @param command The command.
     /// @param arguments Its arguments in front of the cursor, without the one that is being typed.

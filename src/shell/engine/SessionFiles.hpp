@@ -38,8 +38,11 @@ constexpr std::string_view DirectoryConfigName = ".local-env.endo";
 struct SessionPlaces
 {
     std::optional<std::filesystem::path> initFile; ///< `init.endo`; nothing if it is not wanted.
-    /// The folders of completers. Of two files with the same name, that in the earlier folder runs.
+    /// The folders of the user's completers. Of two files with the same name, that in the earlier folder
+    /// runs.
     std::vector<std::filesystem::path> completerFolders;
+    /// The same for the completers that Endo ships. Each is named like the only command that it is for.
+    std::vector<std::filesystem::path> shippedCompleterFolders;
     /// The last folder in which configs are looked for on the way up; without it there are none, and
     /// `dirconfig` refuses to work.
     std::optional<std::filesystem::path> home;
@@ -94,10 +97,14 @@ class SessionFiles final: public PartFollower
     /// @return The exit code if one of them ends the shell.
     [[nodiscard]] std::optional<int> start(PromptLines& lines);
 
-    /// Runs the completers that have not run yet. For each completion of arguments. `$?` stays. After Ctrl-C
-    /// the next call goes on with the one that was stopped.
+    /// Runs the completers that a command needs and that have not run yet. For each completion of arguments.
+    ///
+    /// If one of the user's is named like the command, it is that one only. Otherwise all of the user's run,
+    /// as each can be for any command, and then the shipped one of this name, unless there is a function for
+    /// the command by then. `$?` stays. After Ctrl-C the next call goes on with the one that was stopped.
     /// @param lines Runs them.
-    void needCompleters(PromptLines& lines);
+    /// @param command The command, as it is typed.
+    void needCompleters(PromptLines& lines, std::string_view command);
 
     /// Leaves and enters directory configs if the part has changed the working directory or the trust.
     /// @param lines Runs them.
@@ -161,6 +168,19 @@ class SessionFiles final: public PartFollower
     std::optional<PromptLines::Result> change(PromptLines& lines,
                                               std::vector<std::filesystem::path> const& wanted,
                                               std::span<Redecided const> redecided);
+
+    /// Runs the first file of a name in some folders, unless it has run.
+    /// @return Whether there is one.
+    bool runCompleterOf(PromptLines& lines,
+                        std::span<std::filesystem::path const> folders,
+                        std::filesystem::path const& name);
+
+    /// Runs all completers of the user that have not run yet.
+    void runOwnCompleters(PromptLines& lines);
+
+    /// Runs a completer, unless one with its name has run.
+    /// @return How it ended.
+    frontend::PartEnd runCompleter(PromptLines& lines, std::filesystem::path const& path);
 
     void leave(PromptLines& lines, Config const& config);
 
@@ -238,7 +258,7 @@ class SessionFiles final: public PartFollower
     std::vector<Redecided> _redecided;            ///< What the next follow() has to enter again.
     bool _isReloadWanted = false;                 ///< Whether it has to enter all of them again.
     bool _isRunningFiles = false;                 ///< Whether follow() was called by a file that runs here.
-    bool _haveCompletersRun = false;              ///< Whether all of them have.
+    bool _haveOwnCompletersRun = false;           ///< Whether all those of the user have.
     std::set<std::filesystem::path> _completers;  ///< The file names of those that have run.
 };
 

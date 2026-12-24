@@ -560,6 +560,11 @@ void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
                             | std::ranges::to<std::vector>());
 }
 
+bool Engine::completes(std::string_view command) const
+{
+    return _state->session.completer(command) != nullptr;
+}
+
 std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_view command,
                                                                  std::vector<std::string> const& arguments,
                                                                  std::string const& prefix,

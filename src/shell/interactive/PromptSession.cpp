@@ -235,9 +235,9 @@ struct PromptSession::State
         engine->forgetInterrupt();
         auto answer = engine::RegisteredAnswer {
             .suggestions = {},
-            .errors = messages.keepDuring([this] {
-                std::ignore = guarded(0, [this] {
-                    sessionFiles->needCompleters(*lines);
+            .errors = messages.keepDuring([&] {
+                std::ignore = guarded(0, [&] {
+                    sessionFiles->needCompleters(*lines, command);
                     return 0;
                 });
             }),
