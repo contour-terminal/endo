@@ -115,7 +115,8 @@ namespace
                                   .kind = kind,
                                   .type = type ? toString(*type) : std::string {},
                                   .range = range,
-                                  .nameRange = nameRange });
+                                  .nameRange = nameRange,
+                                  .children = {} });
             return &_entries->back();
         }
 
