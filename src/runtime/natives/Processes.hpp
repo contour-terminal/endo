@@ -94,8 +94,11 @@ class Processes
         StopQuestion const& stop,
         std::string& errors);
 
-    /// @return The running processes, by their number. The own one is always there.
-    [[nodiscard]] std::vector<ProcessInfo> list() const;
+    /// @param stop Is asked before and, where the system is asked about one process after the other, between
+    ///             them.
+    /// @return The running processes, by their number, the own one always among them; nothing if it was
+    ///         stopped.
+    [[nodiscard]] std::optional<std::vector<ProcessInfo>> list(StopQuestion const& stop) const;
 
     /// Asks a process to end; on Windows it ends at once.
     /// @param process The number of the process.
