@@ -616,6 +616,7 @@ ExprPtr Parser::makeFixedArgument(CommandArgument argument, std::string const& n
         return part.kind != WordPartKind::Glob && part.kind != WordPartKind::Braces;
     };
     auto const range = argument.range;
+    makeOneWord(argument, name);
     if (argument.kind != ArgumentKind::Splat && std::ranges::all_of(argument.parts, isPlain))
         return makeText(std::move(argument));
     auto const quoted = quotedExpansion(range);
@@ -653,10 +654,12 @@ Parser::Item Parser::parseStructuredList()
         return itemOf(errorExpr());
 
     auto* const stage = std::get_if<ProgramStage>(&command.stages.front());
+    auto const isPiped = at(Token::ForwardPipe);
+    if (isPiped && stage != nullptr && stage->arguments.size() == 1)
+        makeOneWord(stage->arguments.front(), list.name);
     auto const isCall = command.stages.size() == 1 && stage != nullptr && stage->redirects.empty()
                         && stage->arguments.size() <= (list.takesFolder ? 1U : 0U)
                         && std::ranges::all_of(stage->arguments, isText);
-    auto const isPiped = at(Token::ForwardPipe);
     if (!isCall && !isPiped)
         return itemOf(make<Expr>(range, std::move(command)));
     if (!isCall)

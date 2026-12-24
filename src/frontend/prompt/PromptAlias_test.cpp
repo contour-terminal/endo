@@ -162,12 +162,13 @@ TEST_CASE("PromptAlias: parameters in front of the list", "[frontend][prompt][al
         CAPTURE(line);
         CHECK(prompt.read(line) == tree);
     }
-    for (auto const* const line: { "at *.c", "at $DIR a", "at $(pwd)", "at {a,b}", "at ...([\"a\"])" })
+    for (auto const* const line: { "at *.c", "at $(pwd)", "at {a,b}", "at ...([\"a\"])" })
     {
         CAPTURE(line);
         CHECK_THAT(prompt.read(line), ContainsSubstring("'at' takes one argument here"));
     }
     CHECK_FALSE(prompt.read("at \"$DIR\" a").contains("->"));
+    CHECK_THAT(prompt.read("at $DIR a"), ContainsSubstring("needs one word here, but $DIR is empty"));
 
     // Words are texts, so another type does not fit.
     auto const numbers = Prompt { "let twice (n: i64) ...rest = n * 2 + length (rest: list<str>)\n" };
