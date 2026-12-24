@@ -70,6 +70,18 @@ TEST_CASE("PromptEffects: forms that only the prompt has", "[frontend][prompt][e
              { "let x = (& echo a)", "none" },
              { "let x = (& echo a >&2)", "console" },
              { "let x = (& echo a 2>&1)", "none" },
+             // The words of a `$NAME` or `$(command)` are names, but there may be none.
+             { "let x = (& cat $(ls) a.txt)", "fs.read" },
+             { "let x = (& cat $f a.txt)", "fs.read, env" },
+             { "let x = (& cat $(ls))", "console, fs.read" },
+             { "let x = (& cat a.txt $(ls))", "fs.read" },
+             { "let x = (& cat - $(ls) a.txt)", "console, fs.read" },
+             { "let x = (& cat ...([\"a\"]) $(ls) a.txt)", "console, fs.read" },
+             { "let x = (& cat -- $(ls) a.txt)", "fs.read" },
+             { "let x = (& head -n $(echo 5) a.txt)", "console, fs.read" },
+             { "let x = (& head -n $(echo 5) a.txt b.txt)", "fs.read" },
+             { "let x = (& head -n 5 $(echo a) a.txt)", "fs.read" },
+             { "let x = (& grep $(echo a) a.txt)", "console, fs.read" },
              // A job belongs to the session.
              { "sleep 5 &", "console, process, clock, state" },
              { "make &", "process, state" },
