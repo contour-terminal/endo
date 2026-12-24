@@ -2,6 +2,9 @@
 #
 # description: Mutable assignment basic
 # expect: 42
+# mode: check
+
+uses console
 
 let mut x = 1
 

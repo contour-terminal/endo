@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ShellQuoting.hpp"
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <algorithm>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

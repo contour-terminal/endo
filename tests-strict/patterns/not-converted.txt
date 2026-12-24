@@ -1,1 +1,0 @@
-match_bare_tuple_with_which: runs programs, and needs a mock of `which`

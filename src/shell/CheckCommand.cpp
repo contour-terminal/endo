@@ -176,7 +176,7 @@ namespace
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
             "\n"
-            "Checks programs in the strict language without running them.\n"
+            "Checks programs without running them.\n"
             "FILE can be a folder: then every .endo file in it and below is checked, except in hidden\n"
             "folders and in those named build or node_modules.\n"
             "\n"

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Variadic parameter collects extra args into a list
-# mode: ir-only
+# mode: check
+
+uses console
 
 let f ...xs = xs
 
-f 1 2 3
+let collected = f 1 2 3

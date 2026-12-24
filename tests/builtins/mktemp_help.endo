@@ -2,5 +2,8 @@
 #
 # description: mktemp --help shows usage
 # expect-nonempty
+# mode: check
 
-mktemp --help
+uses console, process
+
+& mktemp --help

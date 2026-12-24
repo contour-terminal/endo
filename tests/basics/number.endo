@@ -2,6 +2,9 @@
 #
 # description: Number
 # expect: 42
-# expect: 
+# expect:
+# mode: check
 
-42
+uses console
+
+println 42

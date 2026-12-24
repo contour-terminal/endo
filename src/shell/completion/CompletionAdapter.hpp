@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/ide/CompletionItem.hpp>
-
 #include <core/tui/completer/CompletionItem.hpp>
 
 #include <string_view>
 #include <vector>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: startsWith with data-last convention, no match
-# expect: false
-# mode: check
-
-uses console
-
-print (startsWith "-" "run")

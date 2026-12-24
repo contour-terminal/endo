@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: $HOME/bin should be a single word
-# mock-env: HOME=/home/test
-# expect: /home/test/bin
-# expect: 
-# mode: prompt
-
-echo "$HOME/bin"

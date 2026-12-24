@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: fetch result works with ? operator
-# mode: ir-only
-
-let body = (fetch "https://example.com")?

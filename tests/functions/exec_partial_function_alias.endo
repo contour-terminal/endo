@@ -2,8 +2,11 @@
 #
 # description: Zero-arg partial application (function aliasing): let f = add
 # expect: 7
+# mode: check
 
-let add x y = x + y
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
 
 let f = add
 

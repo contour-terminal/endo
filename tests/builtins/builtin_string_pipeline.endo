@@ -3,5 +3,8 @@
 # description: Builtin string pipeline
 # expect: 42
 # expect: 
+# mode: check
 
-42 |> string |> println
+uses console
+
+42 |> toText |> println

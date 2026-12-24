@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Lambda with two args applied directly
-# expect: 7.0
-# mode: check
-
-uses console
-
-print ((fun x y -> x + y) 3.0 4.0)

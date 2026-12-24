@@ -49,16 +49,6 @@ struct InlinePositionalQuery
     std::string_view overrideQueryTag; ///< Query tag used while overrideFlag is present
 };
 
-/// Where a command can be used.
-enum class Availability : std::uint8_t
-{
-    Everywhere,
-
-    /// Only in commands of the strict language. The prompt of today's shell has a function of this name that
-    /// does something else, and must not take this one.
-    StrictLanguage,
-};
-
 /// Says that the program of the system with the name of a command takes over if the command does not know one
 /// of its words, and which words it knows. All its options have to be in the table, unless it has `refuses`.
 struct SystemProgram
@@ -112,7 +102,6 @@ struct CommandDescription
     /// Whether the command changes something of the process it runs in, as `cd` does. It has no effect in a
     /// process of its own, so it never gets one.
     bool changesProcess = false;
-    Availability availability = Availability::Everywhere; ///< Where it can be used.
     /// When a program of the system takes over in a pipeline. Never for a command that changes files or ends
     /// processes: who does that must not depend on an option.
     std::optional<SystemProgram> systemProgram = std::nullopt;

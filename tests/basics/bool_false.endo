@@ -2,6 +2,9 @@
 #
 # description: Bool false
 # expect: false
-# expect: 
+# expect:
+# mode: check
 
-(false)
+uses console
+
+println false

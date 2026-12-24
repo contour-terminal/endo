@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Tree recursion: two non-tail recursive calls
-# expect: 55
+# expect: Some 55
+# mode: check
 
-let rec fib n =
-    if n <= 1 then n
-    else fib (n - 1) + fib (n - 2)
+uses console
+
+let rec fib (n: i64): option<i64> =
+    if n <= 1 then Some n
+    else checkedAdd (fib (n - 1))? (fib (n - 2))?
 
 print (fib 10)

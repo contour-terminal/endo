@@ -6,11 +6,10 @@
 namespace endo
 {
 
-CommandSpec createDirconfigSpec(commands::Availability language)
+CommandSpec createDirconfigSpec()
 {
     auto allowOptions = std::vector<OptionDef> {};
-    if (language == commands::Availability::StrictLanguage)
-        allowOptions.push_back({ .longName = "--yes", .shortName = {}, .description = "Do not ask" });
+    allowOptions.push_back({ .longName = "--yes", .shortName = {}, .description = "Do not ask" });
     return CommandSpec {
         .command = "dirconfig",
         .description = "Manage per-directory configuration and trust decisions",

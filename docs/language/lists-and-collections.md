@@ -1,166 +1,166 @@
-# Lists & Collections
-
-### 6.1 List Literals
-
-<!-- endo-no-check -->
-```endo
-# Homogeneous lists with semicolon separators
-let nums = [1; 2; 3; 4; 5]
-let strs = ["apple"; "banana"; "cherry"]
-let bools = [true; false; true]
-let empty: list<int> = []
-
-# Nested lists
-let matrix = [
-    [1; 2; 3]
-    [4; 5; 6]
-    [7; 8; 9]
-]
-
-# Range syntax (brackets optional)
-let oneToTen = [1..10]                # [1; 2; 3; 4; 5; 6; 7; 8; 9; 10]
-let alsoOneToTen = 1..10              # Same — bare range works as standalone expression
-let evens = [2; 4..20]                # [2; 4; 6; 8; ... 20]
-let countdown = [10..-1..0]           # [10; 9; 8; ... 0]
-let countdown2 = 10..-1..0            # Same without brackets
-let letters = ['a'..'z']              # All lowercase letters
-
-# List comprehensions
-let squares = [for x in 1..10 -> x * x]
-let filtered = [for x in items when x > 5 -> x * 2]
-
-# Nested comprehensions (cartesian product, flat result)
-let pairs = [for x in [1;2] -> for y in [3;4] -> x * 10 + y]   # [13; 14; 23; 24]
-let grid = [for x in [1;2] -> for y in [1;2] -> for z in [1;2] -> x * 100 + y * 10 + z]
-let diag = [for x in [1;2;3] -> for y in [1;2;3] when y == x -> y]   # [1; 2; 3]
-```
-
-### 6.2 List Operations
-
-<!-- endo-no-check -->
-```endo
-# Basic operations
-let first = head [1; 2; 3]             # 1 (or None if empty)
-let rest = tail [1; 2; 3]              # [2; 3]
-let len = length [1; 2; 3]             # 3
-let empty = isEmpty []                 # true
-let last_ = last [1; 2; 3]             # 3
-
-# Construction
-let prepend = 0 :: [1; 2; 3]           # [0; 1; 2; 3]
-let concat = [1; 2] @ [3; 4]           # [1; 2; 3; 4]
-let replicated = replicate 3 "x"       # ["x"; "x"; "x"]
-let singleton = [42]                   # Single-element list
-
-# Access
-let third = nth 2 items                # Zero-indexed access
-let slice = items[2..5]                # Slice from index 2 to 5
-let firstThree = take 3 items
-let afterThree = drop 3 items
-
-# Searching
-let found = find (fun x -> x > 5) nums           # Some 6
-let exists_ = exists (fun x -> x > 100) nums     # false
-let all_ = forall (fun x -> x > 0) nums          # true
-let index = findIndex (fun x -> x == 3) nums     # Some 2
-
-# Transformation
-let doubled = map (fun x -> x * 2) nums          # Double each
-let evens = filter (fun x -> x % 2 == 0) nums    # Keep evens
-let sum = fold 0 (fun acc x -> acc + x) nums     # Sum all
-let product = reduce (fun a b -> a * b) nums     # Multiply all
-let sorted = sort nums                           # Ascending order
-let reversed = reverse nums
-let unique = distinct nums                       # Remove duplicates
-
-# Combination
-let zipped = zip [1; 2; 3] ["a"; "b"; "c"]       # [(1,"a"); (2,"b"); (3,"c")]
-let flattened = flatten [[1;2]; [3;4]; [5;6]]   # [1; 2; 3; 4; 5; 6]
-let grouped = groupBy (fun x -> x % 2) nums     # Group by odd/even
-```
-
-### 6.3 Pipeline Style (Preferred)
-
-<!-- endo-no-check -->
-```endo
-# Pipelines make transformations readable
-nums
-|> filter (fun x -> x > 0)
-|> map (fun x -> x * 2)
-|> fold 0 (+)
-
-# Complex data processing
-let topErrors =
-    readFile "/var/log/app.log"
-    |> lines
-    |> filter (fun l -> contains l "ERROR")
-    |> map (fun l -> extractErrorCode l)
-    |> groupBy id
-    |> map (fun (code, occurrences) -> (code, length occurrences))
-    |> sortByDescending snd
-    |> take 10
-
-# With partial application
-let processUsers =
-    filter isActive
-    >> map normalizeEmail
-    >> sortBy lastName
-    >> take 100
-```
-
-### 6.3.1 List Dot Properties
-
-Lists and strings support dot notation for common queries.
-
-<!-- endo-no-check -->
-```endo
-let nums = [1; 2; 3; 4; 5]
-print nums.length                     # 5
-print nums.isEmpty                    # false
-print nums.head                       # Some 1
-print nums.tail                       # [2; 3; 4; 5]
-print nums.last                       # Some 5
-
-let empty: list<int> = []
-print empty.isEmpty                   # true
-print empty.head                      # None
-
-let s = "hello"
-print s.length                        # 5
-```
-
-### 6.4 Working with Command Output
-
-<!-- endo-no-check -->
-```endo
-# Convert command output to list
-let files = ls | lines                 # list<str>
-let procs = ps aux | lines | drop 1    # Skip header line
-
-# Process each item
-files |> each (fun f -> println $"File: {f}")
-
-# Filter and transform shell output
-ls -la
-|> lines
-|> filter (fun l -> contains l ".txt")
-|> map (fun l -> words l |> last)      # Get filename column
-|> each (fun f -> println $"Text file: {f}")
-
-# Combine shell commands with functional processing
-let largeLogFiles =
-    find /var/log -name "*.log"
-    |> lines
-    |> filter (fun f -> {
-        let size = stat -c%s $f |> parseInt
-        size > 1000000
-    })
-    |> map (fun f -> { path = f; size = stat -c%s $f })
-    |> sortByDescending (fun r -> r.size)
-
-# Parallel processing
-files |> parallel 4 (fun f -> gzip $f)
-```
-
 ---
-**See also:** [Type System](type-system.md) | [Operators & Pipelines](operators-and-pipelines.md) | [Pattern Matching](pattern-matching.md)
+title: Lists and Collections
+description: Lists, ranges, comprehensions, the functions for lists, and tuples.
+---
+
+# Lists and Collections
+
+The one type for several values is `list<'a>`. All its elements have the same type, and a list never changes;
+functions give new lists. There are no arrays, maps or sets.
+
+## Lists
+
+<!-- tests/docs/lists.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let xs = [10; 20; 30]
+
+println (0 :: xs, xs @ [40; 50])
+# => ([0; 10; 20; 30], [10; 20; 30; 40; 50])
+
+println (xs[1], length xs, isEmpty xs)
+# => (20, 3, false)
+
+println (head xs, last xs, nth 7 xs)
+# => (Some 10, Some 30, None)
+
+println (tail xs, take 2 xs, drop 2 xs)
+# => ([20; 30], [10; 20], [30])
+```
+
+- Elements are separated by `;`, also at the end of a line. Commas work too, so `[1, 2]` is the list `[1; 2]`; a
+  list with one pair is `[(1, 2)]`. Both signs in one list, as in `[1, 2; 3]`, are an error, since `[1; 2; 3]` or
+  `[(1, 2); 3]` can be meant.
+- `x :: xs` puts one element in front and `xs @ ys` joins two lists. `+` does not work on lists.
+- `xs[i]` counts from 0. An index outside of the list stops the program. `nth i xs` gives an `option` instead.
+- `head`, `last` and `nth` give an `option`. `tail` of an empty list is empty.
+- Lists are chains: the first element is reached at once, but `xs[i]`, `length` and `last` take time in proportion
+  to their way through the list.
+- `length xs` can also be written `xs.length`, and so on for `head`, `tail`, `last` and `isEmpty`.
+- An empty list whose type nothing tells needs an annotation: `let none: list<str> = []`.
+
+Lists are taken apart with [patterns](pattern-matching.md#patterns) such as `[]` and `first :: rest`.
+
+## Ranges
+
+<!-- tests/docs/ranges.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+println ([1..5], [5..1])
+# => ([1; 2; 3; 4; 5], [])
+
+println ([1..2..6], [10..-5..0])
+# => ([1; 3; 5], [10; 5; 0])
+
+println ['a'..'d']
+# => ["a"; "b"; "c"; "d"]
+```
+
+- Both ends are included. The number in the middle is the distance.
+- A range whose end cannot be reached is empty.
+- Ranges exist for whole numbers and for single characters, not for floating point numbers.
+
+## Comprehensions
+
+<!-- tests/docs/comprehensions.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+println [for x in [1..5] -> x * x]
+# => [1; 4; 9; 16; 25]
+
+println [for x in [1..10] when x % 3 == 0 -> x]
+# => [3; 6; 9]
+
+println [for x in [1; 2] -> for y in ["a"; "b"] -> $"{x}{y}"]
+# => ["1a"; "1b"; "2a"; "2b"]
+
+let numbers (texts: list<str>): result<list<i64>, str> =
+    Ok [for text in texts -> (parseI64 text)?]
+
+println (numbers ["1"; "2"], numbers ["1"; "x"])
+# => (Ok [1; 2], Error "not a whole number")
+```
+
+- `[for x in xs -> value]` computes a value for each element. `when` takes only some of them.
+- With two `for`, the second one runs completely for each element of the first.
+- The name can be a pattern that always fits: `[for (a, b) in pairs -> a * b]`.
+- `?` works in it as in any other expression, and ends the function around the list.
+
+## Functions
+
+<!-- tests/docs/list_functions.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let xs = [3; 1; 2; 3]
+
+println (xs |> filter (_ > 1) |> map (fun x -> x * 10))
+# => [30; 20; 30]
+
+println (sum xs, xs |> fold "" (fun text x -> text + toText x))
+# => (9, "3123")
+
+println (sort xs, sortBy (fun x -> -x) xs, reverse xs, distinct xs)
+# => ([1; 2; 3; 3], [3; 3; 2; 1], [3; 2; 1; 3], [3; 1; 2])
+
+println (exists (_ == 2) xs, forall (_ == 2) xs, find (_ < 3) xs)
+# => (true, false, Some 1)
+
+println (zip ["a"; "b"] [1; 2], flatten [[1]; [2; 3]])
+# => ([("a", 1); ("b", 2)], [1; 2; 3])
+
+println (["pear"; "fig"; "plum"] |> groupBy byte_length)
+# => [(4, ["pear"; "plum"]); (3, ["fig"])]
+```
+
+| Function | Result |
+|---|---|
+| `map f xs`, `filter p xs` | each element changed by `f`; only those for which `p` is true |
+| `each f xs` | nothing; calls `f` for each element |
+| `fold start f xs` | `f (f start a) b` and so on: one value from all elements |
+| `reduce f xs` | like `fold`, starting with the first element; an `option` |
+| `sum xs`, `checkedSum xs` | the sum; as an `option`, `None` if it does not fit |
+| `find p xs`, `exists p xs`, `forall p xs` | the first match as an `option`; whether there is one; whether all match |
+| `sort xs`, `sortBy key xs` | from small to large, by the element or by what `key` gives for it |
+| `groupBy key xs` | pairs of a key and all elements with it, keys in the order in which they first appear |
+| `distinct xs` | each value once, the first one stays |
+| `reverse`, `take n`, `drop n` | the other way round; the first `n`; all but the first `n` |
+| `zip xs ys`, `flatten lists` | pairs, as long as the shorter list; one list from several |
+| `join separator texts` | one text |
+| `range a b`, `rangeStep a step b`, `replicate n x` | the same as `[a..b]` and `[a..step..b]`; `n` times `x` |
+
+- The list is always the last argument, so that these functions work behind [`|>`](operators-and-pipelines.md).
+- They have no module in front: it is `map`, not `List.map`.
+- Functions that build a new list, such as `map`, `filter`, `sort` and `take`, need space on the stack for each
+  element, and so does a comprehension. In a trial they worked for 5,000 elements; with 20,000, the program stopped
+  with [`out of stack`](error-handling.md#when-a-program-stops). `for`, `each`, `fold` and `sum` have no such limit.
+- `sort` needs elements that have an order, see [Comparison](type-system.md#comparison). Tuples have none; use
+  `sortBy`.
+- `length` counts elements. For texts, there are `byte_length`, `codepoint_length` and `grapheme_length`.
+
+## Tuples
+
+<!-- tests/docs/tuples.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let pair = ("Ann", 30)
+let (name, age) = pair
+
+println (name, age, pair.fst, snd pair)
+# => ("Ann", 30, "Ann", 30)
+```
+
+A tuple has a fixed number of parts, which can have different types. `.fst`, `.snd` and `.trd` read the first three
+parts; the functions `fst` and `snd` take pairs only, and `trd` takes a tuple of three. Others are read with a
+pattern: `let (_, _, _, d) = q`.
+
+If the parts need names, use a [record](type-system.md#records).

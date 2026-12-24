@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: A float becomes text in an interpolated string
-# expect: pi=3.14
-# mode: check
-
-uses console
-
-print $"pi={3.14}"

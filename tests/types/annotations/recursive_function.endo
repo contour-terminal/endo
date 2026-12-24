@@ -2,8 +2,11 @@
 #
 # description: TypeAnnotation recursive function
 # expect: 120
+# mode: check
 
-let rec fact (n: int) (acc: int): int =
+uses console
+
+let rec fact (n: bigint) (acc: bigint): bigint =
     match n with
     | 0 -> acc
     | _ -> fact (n - 1) (acc * n)

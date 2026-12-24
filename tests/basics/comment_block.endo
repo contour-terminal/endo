@@ -2,6 +2,11 @@
 #
 # description: Comment block
 # expect: 42
+# mode: check
+
+# Left as written, since a comment between two words of a line.
+# endo format off
+uses console
 
 let x = (* inline *) 42
 

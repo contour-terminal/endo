@@ -2,7 +2,10 @@
 #
 # description: Identity function with type annotation compiles as function (UCALL/URET)
 # expect: 42
+# mode: check
 
-let id (x: int) = x
+uses console
+
+let id (x: i64) = x
 
 print (id 42)

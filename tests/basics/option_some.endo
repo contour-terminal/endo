@@ -2,6 +2,9 @@
 #
 # description: Option some
 # expect: Some 42
-# expect: 
+# expect:
+# mode: check
 
-Some 42
+uses console
+
+println (Some 42)

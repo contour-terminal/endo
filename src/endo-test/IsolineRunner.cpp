@@ -91,7 +91,7 @@ namespace
     constexpr auto StandardLibraryPath = std::string_view { "STDLIB" };
 
     /// That folder, for the strict language.
-    constexpr auto StrictLibraryFolder = std::string_view { "data/strict/stdlib" };
+    constexpr auto StrictLibraryFolder = std::string_view { "data/stdlib" };
 
     /// The message if a source is accepted that should not be.
     constexpr auto ErrorNotFound = std::string_view { "Expected an error, but the source has none" };
@@ -715,7 +715,7 @@ std::expected<fs::path, std::string> makeEndoFolder(fs::path const& parent)
     return files.createDirectories(folder)
         .and_then([&] {
             return files.writeFile(script,
-                                   std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
+                                   std::format("#!/bin/sh\nexec '{}' \"$@\"\n", path));
         })
         .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
         .transform([&] { return std::move(folder); })

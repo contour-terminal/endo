@@ -2,6 +2,9 @@
 #
 # description: Env match none
 # expect: fallback
+# mode: check
+
+uses console, env
 
 let r =
     match env "MISSING" with

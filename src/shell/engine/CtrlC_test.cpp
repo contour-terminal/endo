@@ -63,7 +63,7 @@ class Endo
         REQUIRE(unlockpt(_keyboard) == 0);
         auto const terminal = open(ptsname(_keyboard), O_RDWR | O_NOCTTY | O_CLOEXEC);
         REQUIRE(terminal >= 0);
-        auto texts = std::vector<std::string> { ENDO_PROGRAM, "--engine=isoline" };
+        auto texts = std::vector<std::string> { ENDO_PROGRAM };
         texts.insert(texts.end(), arguments.begin(), arguments.end());
         auto pointers = std::vector<char*> {};
         for (auto& text: texts)

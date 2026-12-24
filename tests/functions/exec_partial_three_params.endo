@@ -2,8 +2,11 @@
 #
 # description: Chained partial application of a 3-arg function
 # expect: 24
+# mode: check
 
-let mul x y z = x * y * z
+uses console
+
+let mul (x: bigint) (y: bigint) (z: bigint) = x * y * z
 
 let mul2 = mul 2
 

@@ -2,8 +2,11 @@
 #
 # description: AST-inlined function calls (no control-flow blocks)
 # expect: [11; 21]
+# mode: check
 
-let f x = x + 1
+uses console
+
+let f (x: bigint) = x + 1
 
 let r = [f 10; f 20]
 

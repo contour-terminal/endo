@@ -2,6 +2,9 @@
 #
 # description: Multi-expression else branch with let bindings
 # expect: 30
+# mode: check
+
+uses console
 
 let r =
     if false then

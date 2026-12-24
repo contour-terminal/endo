@@ -1,10 +1,13 @@
 // Discriminated unions with named fields and dot-access
 
-// --- Basic named field ---
+uses console
+
+// --- Named fields ---
+// Dot-access works for a field that every case has. For others, use match.
 
 type Shape =
-    | Circle of radius: int
-    | Point
+    | Circle of radius: i64
+    | Ring of radius: i64 * width: i64
 
 let c = Circle 42
 
@@ -13,15 +16,17 @@ println c
 print "c.radius = "
 println c.radius
 
-let p = Point
+let ring = Ring (10, 2)
 
-print "p = "
-println p
-
-type Rect =
-    | Rect of w: int * h: int
+print "ring = "
+println ring
+print "ring.radius = "
+println ring.radius
 
 // --- Multi-field variant ---
+
+type Rect =
+    | Rect of w: i64 * h: i64
 
 let r = Rect (10, 20)
 
@@ -32,12 +37,12 @@ println r.w
 print "r.h = "
 println r.h
 
-type Foo =
-    | A of x: int
-    | B of int
-    | C
-
 // --- Mixed variants (named, unnamed, and unit) ---
+
+type Foo =
+    | A of x: i64
+    | B of i64
+    | C
 
 let a = A 10
 
@@ -64,21 +69,21 @@ let doubled = Circle (c.radius * 2)
 print "doubled.radius = "
 println doubled.radius
 
-// --- Pattern matching still works ---
+// --- Pattern matching ---
 
 let describe_shape s =
     match s with
     | Circle radius -> $"circle with radius {radius}"
-    | Point -> "a point"
+    | Ring (radius, width) -> $"ring with radius {radius} and width {width}"
 
 println (describe_shape c)
-println (describe_shape p)
-
-type Figure =
-    | Sq of side: int
-    | Tri of base: int * height: int
+println (describe_shape ring)
 
 // --- Practical example: area computation ---
+
+type Figure =
+    | Sq of side: i64
+    | Tri of base: i64 * height: i64
 
 let fig_area f =
     match f with
@@ -93,11 +98,3 @@ print "sq area = "
 println (fig_area sq)
 print "tri area = "
 println (fig_area tri)
-
-// Dot-access for readability
-print "sq.side = "
-println sq.side
-print "tri.base = "
-println tri.base
-print "tri.height = "
-println tri.height

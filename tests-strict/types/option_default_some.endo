@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Some value ?| default → unwraps to the Some value
-# expect: 42
-# mode: check
-
-uses console
-
-print (Some 42 ?| 0)

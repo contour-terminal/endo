@@ -7,7 +7,7 @@
 #include <vector>
 
 /// @file InteractiveCommand.hpp
-/// `endo --engine=isoline` without a file, and with `-c`.
+/// `endo` without a file, and with `-c`.
 
 namespace endo::interactive
 {

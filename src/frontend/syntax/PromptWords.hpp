@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +10,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Syntax.hpp>
+#include <lexer/Lexer.hpp>
 
 /// What is special in the texts of a command at the prompt: rules D3 of docs/internals/prompt.md.
 namespace endo::frontend::syntax

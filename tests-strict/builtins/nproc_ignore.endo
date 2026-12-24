@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: nproc --ignore returns at least 1
-# expect-expr: (parseI64 _ ?| 0) > 0
-# mode: check
-
-uses console, process
-
-& nproc --ignore=99999

@@ -4,6 +4,7 @@
 # session-separator: ---
 # expect: 10
 # expect:
+# mode: prompt
 
 let double x = x * 2
 

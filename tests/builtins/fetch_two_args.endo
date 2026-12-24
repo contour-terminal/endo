@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: fetch with URL and headers list generates IR
-# mode: ir-only
-
-let r = fetch "https://example.com" ["Authorization: Bearer tok"]

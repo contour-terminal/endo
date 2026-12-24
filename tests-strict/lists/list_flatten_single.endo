@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List flatten single
-# expect: [1; 2; 3]
-# mode: check
-
-uses console
-
-print (flatten [[1; 2; 3]])

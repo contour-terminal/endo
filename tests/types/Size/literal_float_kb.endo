@@ -2,5 +2,8 @@
 #
 # description: Size literal with float kilobytes
 # expect: 3.5 KB
+# mode: check
+
+uses console
 
 print 3584B

@@ -2,8 +2,11 @@
 #
 # description: Calling a function twice triggers the second call in a non-entry block.
 # expect: 6 10
+# mode: check
 
-let double x = x * 2
+uses console
+
+let double (x: bigint) = x * 2
 
 print (double 3)
 print " "

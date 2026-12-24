@@ -33,7 +33,7 @@ struct TestResult
     std::chrono::microseconds duration = std::chrono::microseconds(0); ///< Wall-clock execution time
 };
 
-/// Executes .endo test files using the TestRuntime singleton.
+/// Executes .endo test files.
 class TestExecutor
 {
   public:

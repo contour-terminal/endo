@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Some with an expression
-# mode: ir-only
+# mode: check
 
 let a = 5
 

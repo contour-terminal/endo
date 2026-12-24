@@ -2,5 +2,8 @@
 #
 # description: String toUpper basic
 # expect: HELLO
+# mode: check
+
+uses console
 
 print (toUpper "hello")

@@ -4,6 +4,9 @@
 # expect: false
 # expect: true
 # expect:
+# mode: check
+
+uses console
 
 println (not true)
 println (not false)

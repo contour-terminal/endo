@@ -4,6 +4,7 @@
 # session-separator: ---
 # expect: 120
 # expect:
+# mode: prompt
 
 let rec factorial n acc =
     match n with

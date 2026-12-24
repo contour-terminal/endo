@@ -2,7 +2,12 @@
 #
 # description: Stmt for continue
 # expect: 13
+# mode: check
+
+uses console
 
 for x in [1; 2; 3] do
-    if x == 2 then continue
-    else print x
+    if x == 2 then
+        continue
+    else
+        print x

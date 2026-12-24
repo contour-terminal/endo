@@ -4,10 +4,13 @@
 # expect: true
 # expect: hahaha
 # expect:
+# mode: check
+
+uses console
 
 import String
 open String
 
-println ("hello" |> upper)
+println ("olleh" |> rev |> toUpper)
 println ("hello" |> startsWith "he")
 println ("ha" |> repeat 3)

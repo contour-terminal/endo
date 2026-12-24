@@ -2,6 +2,9 @@
 #
 # description: Let export list join
 # expect: /bin:/usr/bin
+# mode: check
+
+uses console, env
 
 let export X = ["/bin"; "/usr/bin"] |> join ":"
 

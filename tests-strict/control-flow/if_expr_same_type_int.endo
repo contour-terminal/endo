@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: If expr same type int
-# mode: check
-
-let x =
-    if true then 42
-    else 0

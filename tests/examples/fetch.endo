@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Download a file with fetch
+# skip: requires network access
+# source-file: examples/fetch.endo
+# mode: check

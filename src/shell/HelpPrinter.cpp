@@ -296,13 +296,7 @@ void printHelp()
     h.option("-h, --help", "Show this help message and exit");
     h.option("-v, --version", "Show version information and exit");
     h.option("-c COMMAND", "Execute COMMAND and exit");
-    h.option("-o, --output FILE", "Compile SCRIPT to WebAssembly (.wasm) or text format (.wat)");
-    h.option("-O", "Optimize the compiled WebAssembly output");
-    h.option("--wasm-no-tail-call", "Compile tail calls as plain calls (older WASM runtimes)");
-    h.option("--check", "Compile without executing (syntax and semantic check)");
-    h.option("--unused-detection", "Enable unused-value detection for F# bindings");
     h.option("--lsp", "Launch Language Server Protocol server");
-    h.option("--dap", "Launch Debug Adapter Protocol server");
     h.option("--log-file=FILE", "Log protocol messages to FILE");
     h.option("--no-profile", "Skip loading ~/.config/endo/init.endo on startup");
     h.option("--module-path=DIR", "Add DIR to module search path");
@@ -311,7 +305,7 @@ void printHelp()
 
     // Subcommands
     h.header("SUBCOMMANDS");
-    h.subcommand("check FILE...", "Check programs in the strict language (see: endo check --help)");
+    h.subcommand("check FILE...", "Check programs without running them (see: endo check --help)");
     h.subcommand("format FILE...", "Format Endo source files (see: endo format --help)");
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     h.subcommand("agent COMMAND", "Manage AI agent providers and models");
@@ -320,19 +314,18 @@ void printHelp()
     h.header("AGENT COMMANDS");
     h.subcommand("agent login [PROVIDER]", "Authenticate (claude, openai, gemini)");
     h.subcommand("agent status", "Show configured providers and active selection");
-    h.subcommand("agent switch [PROVIDER]", "Switch the active LLM provider");
     h.subcommand("agent logout [PROVIDER]", "Remove stored credentials");
     h.subcommand("agent models SUBCMD", "Manage local GGUF models (list, download, remove, info)");
-    h.subcommand("agent run", "Run agent in headless mode");
     h.subcommand("agent trace replay FILE", "Replay a tool trace JSONL file");
-    h.option("--agent-trace[=FILE]", "Enable tool I/O tracing (auto-generated path if omitted)");
 #endif
 
     // Script Execution
     h.header("SCRIPT EXECUTION");
-    h.muted("Arguments after the script file become positional parameters ($1, $2, ...).");
-    h.muted("The script path is available as $0. Shebang lines (#!/usr/bin/env endo) are ignored.");
-    h.muted("With -c, arguments after the command become $1, $2, ... and $0 is the program name.");
+    h.muted("A script has the arguments after its file in the list 'args'. A shebang line is ignored.");
+    h.muted("With -c, the arguments after the command are in 'args' too.");
+    h.header("GONE FOR NOW");
+    h.muted("Compiling to WebAssembly (-o), see https://github.com/contour-terminal/endo/issues/206");
+    h.muted("The debugger (--dap), see https://github.com/contour-terminal/endo/issues/207");
 
     // Examples
     h.header("EXAMPLES");
@@ -351,8 +344,6 @@ void printHelp()
     h.blank();
     h.example("Execute a script with arguments:", "endo script.endo arg1 arg2");
     h.blank();
-    h.example("Compile a script to WebAssembly and run it:",
-              "endo -o script.wasm script.endo && wasmtime script.wasm");
 
     // Learn More
     h.header("LEARN MORE");

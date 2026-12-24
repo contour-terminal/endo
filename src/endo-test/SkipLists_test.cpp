@@ -53,7 +53,7 @@ TEST_CASE("SkipLists.only_listed_tests_may_be_skipped")
     auto const nested = testAt("lists/Deep/z.endo");
     auto const other = testAt("lists/a.endo");
     auto const passing = testAt("types/p.endo");
-    auto const shell = testAt("types/s.endo", TestMode::Shell);
+    auto const shell = testAt("types/s.endo", TestMode::Prompt);
     auto const results = std::vector { resultOf(nested, TestOutcome::Skip),
                                        resultOf(other, TestOutcome::Skip),
                                        resultOf(passing, TestOutcome::Pass),

@@ -2,9 +2,12 @@
 #
 # description: Closure used in pipeline
 # expect: 15
+# mode: check
 
-let n = 10
+uses console
 
-let add_n = _ + n
+let n: bigint = 10
+
+let add_n: bigint -> bigint = _ + n
 
 print (5 |> add_n)

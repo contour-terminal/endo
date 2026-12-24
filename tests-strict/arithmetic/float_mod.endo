@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Float mod
-# expect: 1.5
-# mode: check
-
-uses console
-
-print (7.5 % 2.0)

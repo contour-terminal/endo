@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Fstring adjacent holes
-# expect: 123
-# mode: check
-
-uses console
-
-print $"{1}{2}{3}"

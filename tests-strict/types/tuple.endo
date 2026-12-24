@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Tuple construction
-# mode: check
-
-let t = (3, 7)

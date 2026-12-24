@@ -1,6 +1,7 @@
-# description: String.bytes returns list of byte values
-# module-path: STDLIB
+# description: bytes returns list of byte values
 # expect: [104; 105]
+# mode: check
 
-import String
-print (String.bytes "hi")
+uses console
+
+print (bytes "hi")

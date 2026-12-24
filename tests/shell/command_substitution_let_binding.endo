@@ -2,6 +2,7 @@
 #
 # description: Command substitution as a let binding value
 # expect: world
+# mode: prompt
 
 let x = $(echo world)
 

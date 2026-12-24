@@ -2,5 +2,8 @@
 #
 # description: String endsWith true
 # expect: true
+# mode: check
+
+uses console
 
 print (endsWith "llo" "hello")

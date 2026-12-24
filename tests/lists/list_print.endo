@@ -3,5 +3,8 @@
 # description: Print a list of integers
 # expect: [1; 2; 3]
 # expect:
+# mode: check
+
+uses console
 
 println [1; 2; 3]

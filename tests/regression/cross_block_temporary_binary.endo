@@ -5,6 +5,9 @@
 #   basic-block boundary, so a chained binary like `a + b + (opt ?| d)` crashed codegen.
 #   Fixed by the reg2mem materialization pass.
 # expect: a-X
+# mode: check
+
+uses console
 
 let r = "a" + "-" + (head ["X"; "Y"] ?| "z")
 

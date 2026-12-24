@@ -2,5 +2,10 @@
 #
 # description: List util map flatten
 # expect: [1; 10; 2; 20; 3; 30]
+# mode: check
 
-print (flatten (map ([_; _ * 10]) [1; 2; 3]))
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print (flatten (map ([_; _ * 10]) numbers))

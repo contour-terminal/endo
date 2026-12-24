@@ -2,5 +2,8 @@
 #
 # description: String repeat basic
 # expect: hahaha
+# mode: check
 
-print ("ha" * 3)
+uses console
+
+print (repeat 3 "ha")

@@ -2,6 +2,9 @@
 #
 # description: ?| in a let binding
 # expect: 7
+# mode: check
+
+uses console
 
 let x = Some 7 ?| 0
 

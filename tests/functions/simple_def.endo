@@ -3,7 +3,10 @@
 # description: Simple function definition and call
 # expect: 10
 # expect:
+# mode: check
 
-let double x = x * 2
+uses console
+
+let double (x: bigint) = x * 2
 
 println (double 5)

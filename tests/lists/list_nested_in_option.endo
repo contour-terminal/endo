@@ -2,6 +2,9 @@
 #
 # description: List inside Some/None
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 let x = Some [1; 2; 3]
 

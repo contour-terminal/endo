@@ -2,6 +2,9 @@
 #
 # description: Return a list from a function
 # expect: [99]
+# mode: check
+
+uses console
 
 let make x = x :: []
 

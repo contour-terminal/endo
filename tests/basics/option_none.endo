@@ -2,6 +2,11 @@
 #
 # description: Option none
 # expect: None
-# expect: 
+# expect:
+# mode: check
 
-None
+uses console
+
+let nothing: option<i64> = None
+
+println nothing

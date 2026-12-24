@@ -19,7 +19,7 @@ stated otherwise. Most were not verified by running Endo in that terminal.
 ## What is sent
 
 All sequences are terminated with ST (`ESC \`). Nothing is sent unless the shell is interactive
-and attached to a terminal, and `shell_integration` is on (see [below](#turning-it-off)).
+and attached to a terminal, and `Shell.integration` is on (see [below](#turning-it-off)).
 
 ### OSC 133: semantic prompt marks
 
@@ -86,7 +86,8 @@ own shell integration uses:
 | `WEZTERM_HOST` | The host name. | After every prompt is drawn. |
 | `WEZTERM_IN_TMUX` | `1` inside tmux, `0` otherwise. | After every prompt is drawn. |
 
-Scripts can set their own with the [`set-user-var`](builtins.md#set-user-var) builtin.
+You can set your own with the [`set-user-var`](builtins.md#set-user-var) builtin at the prompt or in a
+script. `init.endo` can also use `Shell.setUserVariable`.
 
 Contour does not currently understand `SetUserVar`
 ([contour-terminal/contour#2161](https://github.com/contour-terminal/contour/issues/2161)).
@@ -96,14 +97,14 @@ Contour does not currently understand `SetUserVar`
 A prompt is drawn as a block of rows, top to bottom:
 
 ```text
-blank spacer row          (shell_prompt_spacing)         not marked
+blank spacer row          (Prompt.spacing)               not marked
 aurora row, if enabled                                   not marked
 first visible prompt row                                 133;A (and, for the
                                                          single-line layout, also
                                                          133;B at the input text)
   second row onwards: further chrome rows                133;P;k=s
   input row(s)                                           133;P;k=s, then 133;B at the input text
-blank spacer row          (shell_prompt_spacing)         part of the prompt
+blank spacer row          (Prompt.spacing)               part of the prompt
 ```
 
 The mark goes on the first visible prompt row, not on the spacer or aurora row above it. This
@@ -115,7 +116,7 @@ next command's output starts below it.
 
 ### Transient prompts
 
-With `shell_prompt_transient` enabled, the prompt collapses to a one-line (or arrow) version
+With `Prompt.transient` enabled, the prompt collapses to a one-line (or arrow) version
 after Enter. The collapse keeps the mark on the line that becomes the transient line:
 
 - the top spacer rows are cleared;
@@ -145,23 +146,23 @@ enough, because some terminals send no release. kitty does this, and Ghostty doe
 
 ## Turning it off
 
-```endo
+```endo-prompt
 # Disable terminal shell integration
-shell_integration <- false
+Shell.integration <- false
 
 # Re-enable (default)
-shell_integration <- true
+Shell.integration <- true
 ```
 
 Off suppresses OSC 133, OSC 7, OSC 3008 and the automatic `SetUserVar` updates. It does not
-affect OSC 2 (window title), OSC 8 hyperlinks (`shell_hyperlinks`), or the
+affect OSC 2 (window title), OSC 8 hyperlinks (`Shell.hyperlinks`), or the
 [`set-user-var`](builtins.md#set-user-var) builtin, which is an explicit request.
 
 Setting it in `init.endo` takes effect before the first prompt, and the session's first OSC 3008
 `start=` is only sent after the first prompt is drawn. Switching it off later ends the open
 shell context and then sends nothing; switching it on starts a new shell context with a new id at
 the next prompt. A command that runs while the setting changes (such as
-`shell_integration <- false` typed at the prompt) is finished the way it was started: if its
+`Shell.integration <- false` typed at the prompt) is finished the way it was started: if its
 `133;C` was sent, its command context's `end=` and its `133;D` follow; if not, neither does.
 
 ## Terminal-specific behaviour

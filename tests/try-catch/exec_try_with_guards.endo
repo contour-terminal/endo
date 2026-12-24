@@ -2,6 +2,9 @@
 #
 # description: try-with with guard conditions on error patterns.
 # expect: 100
+# mode: check
+
+uses console
 
 let getErr x = Error x
 

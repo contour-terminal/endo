@@ -2,5 +2,8 @@
 #
 # description: FormatNumber zero
 # expect: 0
+# mode: check
+
+uses console
 
 print (formatNumber "," 0)

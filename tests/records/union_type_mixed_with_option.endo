@@ -2,6 +2,9 @@
 #
 # description: Ensure Option/Result still works alongside user ADTs
 # expect: 42
+# mode: check
+
+uses console
 
 type Color =
     | Red

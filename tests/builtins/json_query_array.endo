@@ -4,9 +4,12 @@
 # expect: alpha
 # expect: beta
 # expect:
+# mode: check
+
+uses console
 
 let json = "{\"items\":[{\"name\":\"alpha\"},{\"name\":\"beta\"}]}"
-
 let r = Json.query ".items[].name" json
-
-r |> each println
+match r with
+| Ok found -> found |> each println
+| Error e -> println e

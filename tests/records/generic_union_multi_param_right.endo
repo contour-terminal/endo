@@ -2,12 +2,15 @@
 #
 # description: Multi-parameter generic union, Right variant with int
 # expect: 99
+# mode: check
+
+uses console
 
 type Either<'a, 'b> =
     | Left of 'a
     | Right of 'b
 
-let e = Right 99
+let e: Either<str, i64> = Right 99
 
 match e with
 | Left _ -> print 0

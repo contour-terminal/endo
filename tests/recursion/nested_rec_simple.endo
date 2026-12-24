@@ -2,9 +2,12 @@
 #
 # description: Simple nested recursive function
 # expect: 0
+# mode: check
 
-let f (n: int) =
-    let rec g (i: int) =
+uses console
+
+let f (n: i64) =
+    let rec g (i: i64) =
         if i <= 0 then 0
         else g (i - 1)
     print (g n)

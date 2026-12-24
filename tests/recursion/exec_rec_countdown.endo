@@ -2,8 +2,13 @@
 #
 # description: Simple recursive countdown to 0
 # expect: 0
+# mode: check
 
-let rec countdown n =
+uses console
+
+let rec countdown (n: i64)
+    requires n >= 0
+  =
     match n with
     | 0 -> 0
     | _ -> countdown (n - 1)

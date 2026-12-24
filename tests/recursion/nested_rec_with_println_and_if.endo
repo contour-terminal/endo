@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Exact user script pattern: nested let rec with println + if-then-else
+# description: Nested recursive function that prints in each step
 # expect: step 1
 # expect: step 2
 # expect: step 3
 # expect: done
-# expect: 
+# expect:
+# mode: check
 
-let process (n: int) =
-    let rec step (i: int) =
+uses console
+
+let process (n: i64)
+    requires n >= 1
+  =
+    let rec step (i: i64)
+        requires i <= n
+        decreases n - i
+      =
         println $"step {i}"
         if i >= n then println "done"
         else step (i + 1)

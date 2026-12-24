@@ -23,16 +23,19 @@
 > **Early Development** — Endo is under active development. The language, builtins, and APIs
 > may change. Feedback and contributions are very welcome!
 
+> **Missing for a while:** tables from the output of commands such as `docker ps`, the debugger
+> (`endo --dap`) and compiling to WebAssembly (`endo -o`).
+
 ## What Is Endo?
 
 Endo is an interactive shell and scripting language that combines familiar command-line
 conventions with ideas from functional programming — primarily F#. It runs natively on
 Linux, macOS, and Windows.
 
-- **Structured pipelines** — data flows as typed records, not only plain text
+- **Structured pipelines** — data flows as typed values, not only plain text
 - **Pattern matching and algebraic types** — `Option`, `Result`, discriminated unions
 - **Type inference** — types are checked but rarely need to be written
-- **Bash compatibility** — redirects, globs, `&&`/`||`, and command execution work as expected
+- **Familiar at the prompt** — redirects, globs, `&&`/`||`, and command execution work as expected
 
 ## Features
 
@@ -44,16 +47,16 @@ form the core of the language.
 ### Familiar Shell Conventions
 
 Run commands, redirect output, glob files, chain with `&&` and `||`. Everyday shell usage
-works the way you'd expect.
+works the way you'd expect at the prompt. In `.endo` files a command starts with `&`.
 
 ### Structured Pipelines
 
-Pipelines pass typed records between stages, so data stays intact from source to sink.
+Pipelines pass typed values between functions, so data stays intact from source to sink.
 
 ### Cross-Platform
 
-Runs natively on Linux, macOS, and Windows from the same source — scripts are portable
-without compatibility layers.
+Runs on Linux, macOS, and Windows without a compatibility layer. A script that starts other
+programs needs them on each of these systems.
 
 ### Context-Aware Completions
 
@@ -67,93 +70,100 @@ and composable.
 
 ## Examples
 
-**Basic usage:**
+**At the prompt:**
 
-```bash
-# It's still a shell — run anything
+```endo-prompt
+# It's still a shell -- run anything
 ls -la
 git status && echo "All clean"
-```
 
-```fsharp
-# F#-style bindings and string interpolation
+# Bindings and string interpolation
 let name = "world"
 println $"Hello, {name}!"
-```
 
-**Shell commands in functional pipelines:**
-
-```fsharp
 # Structured builtins return typed records — no text parsing needed
-ps |> filter (_.command |> contains "endo") |> length
+ps |> filter (fun p -> contains "endo" p.command) |> length
 |> fun n -> println $"Found {n} endo processes"
-
-# git log returns structured commit data
-git log |> take 5 |> each (fun c -> println c.message)
 ```
 
 **Functional data processing:**
 
-```fsharp
-# Placeholder lambdas keep pipelines concise
-[10; 25; 3; 42; 7] |> filter (_ > 10) |> map (_ * 2)   # [50; 84]
+```endo
+uses console
 
-# Curried functions and partial application
-let add x y = x + y
+// Placeholder lambdas keep pipelines concise
+println ([10; 25; 3; 42; 7] |> filter (_ > 10) |> map (fun (x: bigint) -> x * 2))
+# => [50; 84]
+
+// Curried functions and partial application
+let add (x: bigint) (y: bigint) = x + y
 let add10 = add 10
-[1; 2; 3] |> map add10              # [11; 12; 13]
+println ([1; 2; 3] |> map add10)
+# => [11; 12; 13]
 
-# Function composition
-let double = _ * 2
-let inc = _ + 1
+// Function composition
+let double: bigint -> bigint = _ * 2
+let inc: bigint -> bigint = _ + 1
 let doubleThenInc = double >> inc
-print (doubleThenInc 5)              # 11
+println (doubleThenInc 5)
+# => 11
 ```
 
-**Pattern matching at your prompt:**
+**Pattern matching:**
 
-```fsharp
-# Option types for safe value handling
+```endo
+uses console, env
+
+// Option types for safe value handling
 match (env "EDITOR") with
-| Some editor -> print $"Using {editor}"
-| None        -> print "No editor set"
+| Some editor -> println $"Using {editor}"
+| None        -> println "No editor set"
 
-# Result types for explicit error handling
-let safeDiv x y =
+// Result types for explicit error handling
+let safeDiv (x: bigint) (y: bigint) =
     if y == 0 then Error "division by zero"
     else Ok (x / y)
 
 match safeDiv 10 0 with
-| Ok n    -> print $"Result: {n}"
-| Error e -> print $"Failed: {e}"
+| Ok n    -> println $"Result: {n}"
+| Error e -> println $"Failed: {e}"
 ```
 
 **Lists, ranges, and comprehensions:**
 
-```fsharp
-# Ranges and comprehensions
+```endo
+uses console
+
+// Ranges and comprehensions
 let squares = [for x in [1..10] -> x * x]
 let evens = [for x in [1..20] when x % 2 == 0 -> x]
+println evens
+# => [2; 4; 6; 8; 10; 12; 14; 16; 18; 20]
 
-# Recursive processing with pattern matching
-let rec sum acc lst =
+// Recursive processing with pattern matching
+let rec sum (acc: bigint) (lst: list<bigint>): bigint =
     match lst with
     | [] -> acc
     | head :: tail -> sum (acc + head) tail
 
-print (sum 0 [1; 2; 3; 4; 5])       # 15
+println (sum 0 [1; 2; 3; 4; 5])
+# => 15
 ```
 
 **Cross-platform scripting:**
 
-```fsharp
-# Works the same on Linux, macOS, and Windows
+```endo
+uses console, env, fs.write
+
+// Works the same on Linux, macOS, and Windows
 let config_dir =
     match (env "OS") with
     | Some "Windows_NT" -> "C:/Users/endo/config"
-    | _                 -> $"{env "HOME" ?| "/tmp"}/.config/endo"
+    | _                 ->
+        let home = (env "HOME") ?| "/tmp"
+        $"{home}/.config/endo"
 
-mkdir -p $config_dir
+& mkdir -p (config_dir)
 ```
 
 ## Getting Started
@@ -217,7 +227,7 @@ Contributions are welcome — bug reports, feature ideas, documentation improvem
 3. Commit your changes
 4. Open a pull request
 
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
+Please see [CONTRIBUTING.md](docs/contributing.md) for detailed guidelines.
 
 ## License
 

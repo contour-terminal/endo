@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: List literals at statement start — [ is recognized as BracketOpen
+# description: List literal
 # expect: [1; 2; 3]
-# expect: 
+# expect:
+# mode: check
 
-[1; 2; 3]
+uses console
+
+println [1; 2; 3]

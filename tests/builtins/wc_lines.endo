@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: wc -l counts lines from pipe
-# skip: inline builtin not available in test runtime
 # expect: 3
+# mode: check
 
-echo "one\ntwo\nthree" | wc -l
+uses console, process
+
+& echo "one\ntwo\nthree" | wc -l

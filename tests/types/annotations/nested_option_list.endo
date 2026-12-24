@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Nested option with list type annotation (uses space to separate >>)
-# mode: ir-only
+# expect: Some [1; 2; 3]
+# mode: check
 
-let x: option<list<int> > = Some [1; 2; 3]
+# Left as written, since a blank stands between the two `>`.
+# endo format off
+uses console
+
+let x: option<list<i64> > = Some [1; 2; 3]
 
 print x

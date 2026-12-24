@@ -5,20 +5,22 @@ description: Configure the Endo shell -- startup file, prompt, aliases, key bind
 
 # Shell Configuration
 
-Endo can be customized through a startup configuration file, environment variables, prompt
-settings, aliases, and key bindings.
+You configure Endo with a startup file, properties of the shell, aliases and key bindings.
 
 ## Startup File
 
-Endo loads `~/.config/endo/init.endo` automatically on startup. This file is executed as
-regular Endo code, so you can use any shell commands or F# expressions.
+Endo runs `~/.config/endo/init.endo` when it starts. The file has the rules of every Endo file: commands
+begin with `&`, types are checked, and a `uses` line names what its top-level code does.
 
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
 # ~/.config/endo/init.endo
+uses state, env
 
-# Prompt configuration
-shell_prompt_preset <- "endo-signature"
-shell_prompt_layout <- "two-line"
+# Prompt
+Prompt.preset <- Prompt.Preset.EndoSignature
+Prompt.layout <- Prompt.Layout.TwoLine
 
 # Aliases
 let ll ...args = & exa -l ...args
@@ -26,487 +28,443 @@ let gs ...args = & git status ...args
 let gd ...args = & git diff ...args
 
 # Environment
-export EDITOR=nvim
-export PAGER=less
+let export EDITOR = "nvim"
+let export PAGER = "less"
 ```
 
-!!! tip
-    Changes to `init.endo` take effect the next time you start a new Endo session.
+`state` covers the properties of the shell, and `env` the variables of the environment. An alias runs
+nothing until you call it, so it needs no word there.
 
-To skip loading the startup file entirely, pass `--no-profile` on the command line:
+Changes take effect in the next session. What the file defines can be used at the prompt.
+
+**Mistakes.** A mistake does not keep the shell from starting. Endo prints its place and leaves out the
+faulty statement and those that use names from it. All others run.
+
+**Failures.** If a statement fails while it runs, the file stops there, as every script does. What came before it
+stays, and Endo prints the line and which lines did not run. Aliases behind it can be missing too, so put them in
+front of what can fail. To go on after a command that can fail, write `ignore (& cmd)`, or handle the error with
+`try`.
+
+If the file takes long, Endo says so after two seconds. Ctrl-C ends the file, not the shell. `exit` cannot be used in
+it; to skip a part, put that into an `if`.
+
+To start without the file:
 
 ```bash
 endo --no-profile
-endo --no-profile -c 'echo "no init.endo loaded"'
 ```
 
-This is useful for debugging, benchmarking, or when a broken `init.endo` prevents the
-shell from starting.
+Only the prompt runs `init.endo`. `endo -c`, scripts and input from a pipe do not, so they behave the same for
+everybody.
+
+## Directory Configurations
+
+A folder can have a file `.local-env.endo`. Endo runs it when you enter the folder or one below it, once you have
+allowed it with [`dirconfig allow`](builtins.md#dirconfig).
+
+The first time you enter, Endo only tells you that the file is there. Read the file, and then allow it:
+
+```
+$ cd project
+endo: this folder has a file with settings for the shell, '/home/me/project/.local-env.endo'; it does not run until you allow it
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: read it first, then run 'dirconfig allow /home/me/project'
+$ dirconfig allow
+endo: '/home/me/project/.local-env.endo'
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: read the file before you agree
+It defines:
+  EDITOR: environment variable   <- replaces your value
+  ls: function   <- hides the command or function of this name
+  port: i64
+Trust it as it is now, and run it? [y/N]
+```
+
+The list starts with the environment variables and with what hides a command or replaces an earlier name. These are always
+all there. Of the other names there are at most 40, and Endo counts the rest. The list does not tell what the file
+*runs*: any command in it runs with your rights as soon as you agree.
+
+- **Your approval is for the text that Endo has read.** It ends when the file changes, or a module that it
+  imports. Then Endo tells you on entering, and nothing runs until you allow it again. Modules from your own module
+  folder do not count, unless the project is in there. Programs and scripts that the file starts are not checked.
+- **You stay in the folder that you entered.** If the file changes the folder, Endo goes back and says so.
+- **It runs as a whole or not at all.** If it fails or you press Ctrl-C, nothing that it has set stays. Endo tells
+  you the line, and `dirconfig reload` tries again.
+- `dirconfig deny` keeps the file from running without telling you each time. `dirconfig revoke` forgets either
+  decision.
+- `dirconfig status` tells which files count in the current folder and whether they are active, and `dirconfig list`
+  all your decisions.
+- `dirconfig reload` runs the allowed files again.
+- If a module has changed since this shell read it, `dirconfig allow` refuses. Start a new shell, and allow it there.
+
+When you leave the folder, Endo takes back what the file has changed:
+
+- Variables get the value from before. One that the file has added is gone, and one that it has removed is back.
+- Properties of the shell, such as `Prompt.layout`, get the value from before too.
+- What the file defines, such as an alias, is gone.
+
+The same happens if the file fails while it runs.
+
+Some things stay:
+
+- What you have changed yourself since then. If you set `EDITOR` at the prompt after the file has set it, your
+  value stays.
+- The working directory, with `PWD` and `OLDPWD`.
+- Key bindings.
+
+**Modules run only once.** If the file imports a module, the module's top-level code runs the first time and not
+each time you enter the folder. Endo sets the variables of the module again, but not one that you have changed
+since you left. So if a module puts a folder in front of `PATH`, and you change `PATH` later, the folder is missing
+the next time. What must happen each time you enter belongs in `.local-env.endo` itself.
 
 ## Environment Variables
 
 ### Setting Variables
 
+In a file:
+
+<!-- strict -->
 <!-- endo-no-check -->
 ```endo
-# F#-style export binding
-let export PATH = $"/usr/local/bin:{(env 'PATH')?}"
+uses env
+
 let export EDITOR = "nvim"
-let export MY_VAR = "some value"
+let export PATH = $"/usr/local/bin{Path.delimiter}{env "PATH" ?| ""}"
 ```
+
+At the prompt you can also write `export EDITOR=nvim`.
+
+An exported value is a text, a truth value or a number.
 
 ### Reading Variables
 
-```endo
-# Shell-style substitution
-echo $HOME
-echo ${HOME}
+`env` gives an option, since a variable can be missing. `?|` gives a value for that case.
 
-# F#-style (returns Option type)
-match (env "HOME") with
+<!-- strict -->
+<!-- endo-no-check -->
+```endo
+uses console, env
+
+match env "HOME" with
 | Some dir -> println $"Home: {dir}"
-| None     -> println "HOME not set"
+| None -> println "HOME is not set"
+
+let editor = env "EDITOR" ?| "vi"
+println editor
 ```
 
-### Special Variables
+At the prompt, `$HOME` and `${HOME}` work too, and `$?` is the exit code of the last command. The forms
+`$$`, `$!`, `$0` and `$1` to `$9` do not exist.
 
-| Variable | Description |
-|----------|-------------|
-| `$?` | Exit code of the last command |
-| `$$` | PID of the current shell |
-| `$!` | PID of the last background process |
-| `$0` | Name of the shell or script |
-| `$1` - `$9` | Positional parameters |
+## Properties
 
-## Prompt Customization
+A property is a setting of the shell. You set it with `<-`. `init.endo`, directory configurations, files that
+you `source` and the prompt can set and read properties. A completer can only read them. Scripts and modules do
+not have them.
 
-Endo provides a modular prompt system with built-in presets and fine-grained controls.
-Prompt settings are **builtin properties** -- assign with `<-` and read as expressions.
+| Property | Type | What it is |
+|---|---|---|
+| `Prompt.preset` | `Prompt.Preset` | the look of the prompt as a whole |
+| `Prompt.layout` | `Prompt.Layout` | how the parts are arranged |
+| `Prompt.separator` | `Prompt.Separator` | what stands between the parts |
+| `Prompt.transient` | `Prompt.Transient` | what remains of the prompt once a command runs |
+| `Prompt.indicator` | `unit -> str` | the text in front of the input |
+| `Prompt.spacing` | `i64` | empty lines above and below the prompt, 0 or 1 |
+| `Prompt.durationThreshold` | `i64` | from how many milliseconds on the duration of a command is shown |
+| `Prompt.colorBackground` | `str` | the color behind the prompt |
+| `Prompt.color…` | `unit -> str` | 14 other colors, see [Colors](#colors) |
+| `Shell.exitConfirmTimeout` | `i64` | milliseconds for the second Ctrl+D |
+| `Shell.lsIcons` | `bool` | icons in the output of `ls` |
+| `Shell.lsDirectorySlash` | `bool` | a slash behind directories in the output of `ls` |
+| `Shell.hyperlinks` | `bool` | paths that can be clicked |
+| `Shell.integration` | `bool` | messages to the terminal about prompts and commands |
+| `Shell.isInteractive` | `bool` | whether a user types the commands; read-only |
+
+A wrong value is an error before the file runs. The cases of a type stand behind its name, as in
+`Prompt.Layout.TwoLine`.
 
 ### Presets
 
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-shell_prompt_preset <- "minimal-arrow"
-shell_prompt_preset <- "lambda-clean"
-shell_prompt_preset <- "powerline"
-shell_prompt_preset <- "endo-signature"
-shell_prompt_preset <- "dashboard"
+Prompt.preset <- Prompt.Preset.MinimalArrow
 ```
 
-Available presets: `minimal-arrow`, `lambda-clean`, `opencode-bar`, `powerline`,
-`transient`, `dashboard`, `boxed-module`, `gradient-glow`, `context-adaptive`,
-`endo-signature`.
+The presets are `MinimalArrow`, `LambdaClean`, `OpencodeBar`, `Powerline`, `Transient`, `Dashboard`,
+`BoxedModule`, `GradientGlow`, `ContextAdaptive` and `EndoSignature`. The default is `EndoSignature`. It has a
+transparent background; set `Prompt.colorBackground` to change that.
 
-The default `endo-signature` preset uses a transparent prompt background by
-default, so the prompt blends with the terminal's own background. Set
-`shell_prompt_color_background` to a color (or `"theme"`) to override it.
+**Set the preset first.** It sets all other `Prompt` properties, the colors too, and
+`Shell.exitConfirmTimeout`.
 
-### User and host
-
-Most presets begin the info line with the `hostname` module, which renders your
-identity as `user@host` (fish-style) to the left of the working directory --
-for example, `alice@web-prod-01`. It is shown in every session, so when you SSH
-into a remote machine the prompt makes the change of host obvious. The username
-is taken from `USER` (or `LOGNAME`, or `USERNAME` on Windows) and the hostname
-from the local machine. The minimal presets (`minimal-arrow`, `lambda-clean`)
-omit it to stay compact. The user and host portions are colored independently
-via `shell_prompt_color_username` and `shell_prompt_color_hostname`.
+Most presets begin the prompt with `user@host`, for example `alice@web-prod-01`. The user is taken from `USER`,
+`LOGNAME` or, on Windows, `USERNAME`. `MinimalArrow` and `LambdaClean` leave this out.
 
 ### Layout
 
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Single line prompt
-shell_prompt_layout <- "single-line"
+# Everything on one line
+Prompt.layout <- Prompt.Layout.SingleLine
 
-# Two-line prompt (info on top, input below)
-shell_prompt_layout <- "two-line"
+# Information above, the input below
+Prompt.layout <- Prompt.Layout.TwoLine
 
-# Boxed prompt with borders
-shell_prompt_layout <- "boxed"
+# In a frame
+Prompt.layout <- Prompt.Layout.Boxed
+
+# Segments with arrows between them
+Prompt.layout <- Prompt.Layout.Powerline
 ```
 
-### Prompt Indicator
+### Separator
 
-The indicator is the character(s) shown just before the input cursor. The string
-form is rendered verbatim -- there is no template expansion (for example,
-`"${pwd}"` prints the literal text `${pwd}`).
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Static string form: rendered verbatim, no substitution
-shell_prompt_indicator <- "> "
-shell_prompt_indicator <- "$ "
+Prompt.separator <- Prompt.Separator.Bar
 ```
 
-To produce an indicator that depends on live shell state, assign a
-zero-argument function that returns a string. It is invoked at each prompt
-render:
+The cases are `Hidden`, `Bar`, `Powerline`, `Rounded` and `Boxed`.
 
+### Indicator
+
+The indicator is a function that gives the text in front of the input. Write the blank at its end yourself.
+
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Dynamic form: named function
-let myPrompt () = $"{(env "PWD")?} => "
-shell_prompt_indicator <- myPrompt
-
-# Anonymous lambda literal also works
-shell_prompt_indicator <- fun () -> $"{(env "PWD")?} => "
+Prompt.indicator <- fun () -> "> "
 ```
 
-Notes and limitations:
+It can depend on the state of the shell:
 
-- Invocation runs synchronously on the main thread; results are cached and
-  re-evaluated only when the shell context changes (CWD, exit code, or last-
-  command duration). Within a single context, every keystroke reuses the cached
-  value so typing is never slowed by the callback.
-- For genuinely slow callbacks (network or heavy computation), a background-
-  thread execution path analogous to the git status module is still a
-  potential future enhancement. Until then, prefer callbacks that are fast
-  on the happy path.
-- If the function is unknown, throws, or returns an empty string, the static
-  `shell_prompt_indicator` value is used as a fallback and the shell stays alive.
-- The static and dynamic forms write to separate storage: assigning a string
-  clears any dynamic function; assigning a function leaves the static string
-  untouched as the fallback.
-
-### Separator Style
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-shell_prompt_separator <- "powerline"
-shell_prompt_separator <- "arrow"
-shell_prompt_separator <- "rounded"
-shell_prompt_separator <- "none"
+uses state
+
+let folder () = $"{env "PWD" ?| ""} => "
+Prompt.indicator <- folder
 ```
+
+The shell calls the function again when the working directory, the exit code or the duration of the last command
+has changed, not for each key. It waits for the function, so a slow one delays the prompt. If the function
+fails or gives an empty text, the indicator of the preset is shown.
 
 ### Transient Prompt
 
-When enabled, the full prompt is replaced with a compact indicator after a command is
-submitted, keeping the scrollback clean:
+Once a command runs, the prompt above it can shrink, so that the scrollback stays short.
 
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-shell_prompt_transient <- "enabled"
-shell_prompt_transient <- "disabled"
+# Only the indicator remains
+Prompt.transient <- Prompt.Transient.Minimal
+
+# An arrow remains
+Prompt.transient <- Prompt.Transient.Arrow
+
+# The whole prompt remains
+Prompt.transient <- Prompt.Transient.Off
 ```
 
-### Prompt Spacing
+### Spacing
 
-Control the number of blank lines above and below the prompt:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Add a blank line above and below the prompt (default)
-shell_prompt_spacing <- 1
-
-# No blank lines around the prompt
-shell_prompt_spacing <- 0
+# No empty lines around the prompt; the default is 1
+Prompt.spacing <- 0
 ```
 
-### Shell Integration
+### Duration of Commands
 
-Endo tells the terminal where prompts and commands start and end (OSC 133), the working
-directory (OSC 7), the shell and command contexts (OSC 3008), and a few user variables
-(OSC 1337 `SetUserVar`). This is on by default and can be turned off:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Disable terminal shell integration
-shell_integration <- false
-
-# Re-enable (default)
-shell_integration <- true
+# Show the duration from 5 seconds on; the default is 2000
+Prompt.durationThreshold <- 5000
 ```
 
-It does not affect the window title (OSC 2), clickable paths (`shell_hyperlinks`), or the
-`set-user-var` builtin. See [Shell Integration](shell-integration.md) for every sequence Endo
-sends and what is known about how terminals treat them.
+### Colors
 
-### Command Duration Threshold
+A color is a text:
 
-Control when the command duration module appears:
+- `"#FF6600"` is one color.
+- `"#5078FF:#00DCC8"` is a gradient, with two or more colors.
+- `"theme"` is the color of the preset.
+- `"transparent"` is the background of the terminal. Only `Prompt.colorBackground` has it.
 
+`Prompt.colorBackground` is a plain value and has no gradients. All other colors are functions, so that they can
+depend on something.
+
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Show duration for commands taking longer than 2 seconds
-shell_prompt_duration_threshold <- 2000
+Prompt.colorBackground <- "transparent"
+Prompt.colorPath <- fun () -> "#5078FF:#00DCC8"
+Prompt.colorIndicator <- fun () -> "#50FA7B"
 ```
 
-### Exit Confirmation
+A text that is no color has no effect for the background. For the others it means the color of the preset.
 
-Control the double Ctrl+D exit confirmation behavior. The first Ctrl+D press shows
-a hint; only a second press within the timeout exits the shell:
+| Property | Color of |
+|---|---|
+| `Prompt.colorBackground` | the background |
+| `Prompt.colorPath` | the working directory |
+| `Prompt.colorGitClean` | the git branch without changes |
+| `Prompt.colorGitDirty` | the git branch with changes |
+| `Prompt.colorGitStaged` | the git branch with staged changes |
+| `Prompt.colorIndicator` | the indicator |
+| `Prompt.colorIndicatorError` | the indicator after a command that failed |
+| `Prompt.colorExitCode` | the exit code |
+| `Prompt.colorDuration` | the duration of the last command |
+| `Prompt.colorHostname` | the host in `user@host` |
+| `Prompt.colorUsername` | the user in `user@host` |
+| `Prompt.colorSeparator` | the bar or separator |
+| `Prompt.colorBadge` | the background of a badge |
+| `Prompt.colorBadgeText` | the text of a badge |
+| `Prompt.colorClock` | the time of day |
 
+A complete example:
+
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Set a 2-second confirmation window
-shell_exit_confirm_timeout <- 2000
+uses state
 
-# Disable confirmation (immediate exit on first Ctrl+D)
-shell_exit_confirm_timeout <- 0
+Prompt.preset <- Prompt.Preset.OpencodeBar
+
+Prompt.colorBackground <- "#1A1B26"
+Prompt.colorPath <- fun () -> "#7AA2F7:#BB9AF7"
+Prompt.colorGitClean <- fun () -> "#9ECE6A"
+Prompt.colorGitDirty <- fun () -> "#F7768E"
+Prompt.colorSeparator <- fun () -> "#565F89"
+Prompt.colorIndicator <- fun () -> "#7DCFFF"
+Prompt.colorIndicatorError <- fun () -> "#F7768E"
 ```
 
-The default timeout is 1000 ms.
+### Leaving the Shell
 
-### File Listing Icons
+The first Ctrl+D shows a hint. A second one within the timeout ends the shell.
 
-When listing files with `ls`, Nerd Font icons are shown next to each filename by default.
-You can disable icons while keeping colors:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Disable file icons in ls output
-shell_ls_icons <- false
+# Two seconds; the default is 1000
+Shell.exitConfirmTimeout <- 2000
 
-# Re-enable file icons
-shell_ls_icons <- true
+# End at the first Ctrl+D
+Shell.exitConfirmTimeout <- 0
 ```
 
-This requires a [Nerd Font](https://www.nerdfonts.com/) to render icons correctly.
+### Output of `ls`
 
-### Directory Trailing Slash
-
-By default, directory names in `ls` output are shown with a trailing `/` suffix for easy identification:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Disable trailing slash on directories
-shell_ls_directory_slash <- false
-
-# Re-enable trailing slash (default)
-shell_ls_directory_slash <- true
+Shell.lsIcons <- false
+Shell.lsDirectorySlash <- false
 ```
 
-### Clickable Paths
+Both are on by default. The icons need a [Nerd Font](https://www.nerdfonts.com/).
 
-Endo emits [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
-hyperlinks so paths are clickable in terminals that support them, which is most modern
-ones (kitty, foot, WezTerm, VTE-based terminals, iTerm2, Windows Terminal, and the
-VS Code terminal). This covers:
+### Paths That Can Be Clicked
 
-- the working directory in the prompt
-- file and directory names in `ls` and `find` output
-- the `filename:line` prefixes in `grep` output
-
-It is on by default and can be turned off:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Disable clickable paths
-shell_hyperlinks <- false
-
-# Re-enable (default)
-shell_hyperlinks <- true
+Shell.hyperlinks <- false
 ```
 
-Links are only ever written to a terminal -- piping or redirecting output produces plain
-text, so `ls > files.txt` and `ls | grep foo` are unaffected. Turning `shell_ls_icons` off
-keeps names clickable, since that setting is only about icons. For `grep`, passing
-`--color=never` suppresses links along with the colors, as it is the conventional way to ask
-for wholly undecorated output.
+This is on by default. Endo then writes
+[OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda) links for the working directory in the
+prompt, the names in the output of `ls` and `find`, and `filename:line` in that of `grep`. Links go only to a
+terminal, never into a pipe or file. `grep --color=never` leaves them out too. Whether a click opens the file,
+and at the right line, depends on the terminal. Turn this off if your terminal or multiplexer shows the
+sequences as text.
 
-!!! note
-    How a click is handled is up to the terminal, and so is whether `grep`'s line-number
-    fragment (`file://host/path#42`) is honoured -- kitty, WezTerm and the VS Code terminal
-    jump to the line, while others ignore the fragment. Terminal multiplexers may also need
-    passthrough enabled to forward the sequences; turn this off if yours does not.
+### Terminal Integration
 
-### Interactive Mode Detection
-
-The read-only property `shell_is_interactive` indicates whether the shell is running
-interactively (REPL) or non-interactively (script or `-c` command):
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# In init.endo — only apply interactive settings when appropriate
-if shell_is_interactive then
-    shell_prompt_preset <- "endo-signature"
-    shell_prompt_layout <- "two-line"
+Shell.integration <- false
 ```
 
-This is useful in `init.endo` to conditionally apply settings that only make sense in
-interactive mode (prompt customization, key bindings, etc.). The property is read-only;
-attempting to assign to it produces a compile-time error.
+This is on by default. Endo tells the terminal where prompts and commands begin and end, which directory is current,
+and a few variables. It does not affect the window title, links or the `set-user-var` command. See
+[Shell Integration](shell-integration.md).
 
-### Prompt Color Customization
+### Reading Properties
 
-Endo's prompt colors can be fully customized. Each color property accepts:
-
-- **`"#RRGGBB"`** -- a solid hex color (e.g., `"#FF6600"`)
-- **`"#RRGGBB:#RRGGBB:..."`** -- a gradient with colon-separated color stops
-- **`"transparent"`** -- use the terminal's default background (background only)
-- **`"theme"`** -- reset to the current theme's default color
-
-#### Background Color
-
-The prompt background can be set to a solid color, made transparent (showing the
-terminal's default background), or reset to the theme default:
-
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
 ```endo
-# Transparent background (terminal default shows through)
-shell_prompt_color_background <- "transparent"
+uses console, state
 
-# Custom solid background
-shell_prompt_color_background <- "#1E1E2E"
+if Prompt.spacing == 0 then println "compact"
 
-# Reset to theme default
-shell_prompt_color_background <- "theme"
+if Shell.isInteractive then
+    Prompt.layout <- Prompt.Layout.TwoLine
+
+match Prompt.transient with
+| Prompt.Transient.Off -> println "the prompt stays"
+| Prompt.Transient.Minimal | Prompt.Transient.Arrow -> println "the prompt shrinks"
 ```
 
-!!! tip
-    Transparent backgrounds work best with the `minimal-arrow` preset or single-line
-    layouts. Multi-line presets with aurora gradients override the background with their
-    own gradient colors regardless of this setting.
-
-#### Solid Colors
-
-Set any prompt element to a solid hex color:
-
-```endo
-# Path in bright orange
-shell_prompt_color_path <- "#FF6600"
-
-# Green indicator
-shell_prompt_color_indicator <- "#50FA7B"
-
-# Red separator bar
-shell_prompt_color_separator <- "#FF5555"
-```
-
-#### Dynamic Colors
-
-Any color property (except background) also accepts a zero-argument function
-that returns a color-spec string. The function is invoked at each context
-change (cached between renders within the same context), so the color can
-depend on live shell state such as exit code or working directory:
-
-```endo
-# Indicator color that changes with the last exit code
-let indicatorColor () = "#FF5555"
-shell_prompt_color_indicator <- indicatorColor
-
-# Inline lambda form
-shell_prompt_color_path <- fun () -> "#5078FF:#00DCC8"
-```
-
-If the function returns an unparseable string or fails, the color falls back
-to the theme default (same behavior as `"theme"`).
-
-#### Gradient Colors
-
-Any color property (except background) can be set to a multi-stop gradient.
-Gradient stops are separated by colons. The gradient is interpolated linearly
-across the text of the corresponding prompt module:
-
-```endo
-# Blue-to-teal gradient on path (like endo-signature preset)
-shell_prompt_color_path <- "#5078FF:#00DCC8"
-
-# Three-stop rainbow gradient on git branch when clean
-shell_prompt_color_git_clean <- "#00FF00:#00FFFF:#0000FF"
-
-# Warm gradient for the duration badge
-shell_prompt_color_duration <- "#FFB86C:#FF5555"
-```
-
-#### Available Color Properties
-
-| Property | Description |
-|----------|-------------|
-| `shell_prompt_color_background` | Prompt background (supports `transparent`) |
-| `shell_prompt_color_path` | Current directory path text |
-| `shell_prompt_color_git_clean` | Git branch when repository is clean |
-| `shell_prompt_color_git_dirty` | Git branch when unstaged changes exist |
-| `shell_prompt_color_git_staged` | Git indicator when staged changes exist |
-| `shell_prompt_color_indicator` | Input line indicator (e.g., `|> `) |
-| `shell_prompt_color_indicator_error` | Indicator when last command failed |
-| `shell_prompt_color_exit_code` | Exit code badge |
-| `shell_prompt_color_duration` | Command duration badge |
-| `shell_prompt_color_hostname` | Host portion of the `user@host` identity |
-| `shell_prompt_color_username` | User portion of the `user@host` identity |
-| `shell_prompt_color_separator` | Left bar / separator |
-| `shell_prompt_color_badge` | Badge background (F# mode, structured output) |
-| `shell_prompt_color_badge_text` | Badge text |
-| `shell_prompt_color_clock` | Clock module text |
-
-#### Preset Interaction
-
-Color overrides are applied **on top of** the selected preset. When you switch presets,
-all color overrides are reset to the preset's defaults:
-
-```endo
-# Start with a preset, then customize individual colors
-shell_prompt_preset <- "endo-signature"
-shell_prompt_color_background <- "transparent"
-shell_prompt_color_path <- "#FF6600:#FFFF00"
-
-# Switching presets resets all overrides
-shell_prompt_preset <- "powerline"  # colors reset to powerline defaults
-```
-
-#### Example: Custom Theme
-
-```endo
-# ~/.config/endo/init.endo
-
-# Start with a clean base
-shell_prompt_preset <- "opencode-bar"
-
-# Custom color scheme
-shell_prompt_color_background <- "#1A1B26"
-shell_prompt_color_path <- "#7AA2F7:#BB9AF7"
-shell_prompt_color_git_clean <- "#9ECE6A"
-shell_prompt_color_git_dirty <- "#F7768E"
-shell_prompt_color_separator <- "#565F89"
-shell_prompt_color_indicator <- "#7DCFFF"
-shell_prompt_color_indicator_error <- "#F7768E"
-```
-
-### Reading Property Values
-
-All prompt properties can be read as expressions:
-
-```endo
-# Print current preset
-print shell_prompt_preset
-
-# Print current path color
-print shell_prompt_color_path
-
-# Use in conditionals
-if shell_prompt_spacing == 0 then println "Compact mode"
-```
+`Shell.isInteractive` is false for `endo -c`. It can only be read. The properties that are functions, which are the
+indicator and all colors but the background, can only be set.
 
 ## Aliases
 
-Endo uses F# function definitions with variadic parameters as aliases:
+An alias is a function that passes on its arguments:
 
+<!-- strict: commands -->
+<!-- endo-no-check -->
 ```endo
-# Define aliases with splat syntax
 let ll ...args = & exa --long --group --header ...args
 let la ...args = & exa -la ...args
 let gs ...args = & git status ...args
 let gco ...args = & git checkout ...args
 ```
 
-These aliases support argument passthrough -- any additional arguments you provide are
-forwarded to the underlying command.
+At the prompt:
 
+<!-- strict: unchecked -->
+<!-- endo-no-check -->
 ```endo
-# Usage:
-ll                      # runs: exa --long --group --header
-ll /tmp                 # runs: exa --long --group --header /tmp
-gs -s                   # runs: git status -s
+ll                      # exa --long --group --header
+ll /tmp                 # exa --long --group --header /tmp
+gs -s                   # git status -s
 ```
+
+An alias wins over a program of the same name. In its own definition, `&` always means the program or built-in
+command, so `let ls ...args = & ls -l ...args` does not call itself. An alias cannot be a stage of a pipeline.
 
 ## Key Bindings
 
-### The `bind` Builtin
+At the prompt, `bind` shows and changes the key bindings:
 
-Use the `bind` command to view and modify key bindings at runtime:
-
+<!-- strict: unchecked -->
+<!-- endo-no-check -->
 ```endo
-# List all current bindings
-bind
+bind                    # list all
+bind ctrl+y yank        # bind a key to an action
+bind -r ctrl+y          # remove a binding
+bind --reset            # back to the defaults
+bind --help             # actions and names of keys
+```
 
-# Bind a key to an action
-bind ctrl+y yank
+In `init.endo`, use the function. It gives a `result`, so a `?` stands behind it:
 
-# Remove a binding
-bind -r ctrl+y
-
-# Reset to defaults
-bind --reset
-
-# Show available actions and key format
-bind --help
+<!-- strict: stand-in -->
+<!-- endo-no-check -->
+```endo
+(Shell.bind "ctrl+y" "yank")?
 ```
 
 ### Key Format
@@ -582,15 +540,6 @@ Keys are specified as modifier+key combinations:
 !!! tip
     Transpose has no default binding. To bind it, run: `bind ctrl+t transpose`
 
-#### Agent Mode
-
-| Key | Action |
-|-----|--------|
-| `ctrl+t` | Enter agent mode |
-| `shift+tab` | Cycle agent sub-modes |
-| `ctrl+/` | Cycle thinking modes |
-| `ctrl+.` | Cycle model |
-
 #### Kill Ring
 
 | Key | Action |
@@ -626,9 +575,5 @@ All bindable action names for use with `bind`:
 | Kill Ring | `yank`, `yank-pop` |
 | Selection | `select-all` |
 | Clipboard | `cut`, `copy`, `paste` |
-| Control | `submit`, `abort`, `insert-newline`, `agent-mode`, `cycle-agent-mode`, `cycle-thinking-mode`, `cycle-model` |
+| Control | `submit`, `abort`, `insert-newline` |
 | History | `history-prev`, `history-next` |
-
-!!! note "Under Development"
-    Some configuration features (such as vi mode) are still under development.
-    See the [Roadmap](../roadmap/index.md) for planned features.

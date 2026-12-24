@@ -3,6 +3,9 @@
 # description: yield! at tail splices another seq
 # expect: [1; 2; 3; 4]
 # expect:
+# mode: check
+
+uses console, diverge
 
 let rest = seq { yield 3; yield 4 }
 
@@ -12,4 +15,4 @@ let s = seq {
     yield! rest
 }
 
-s |> toList |> println
+s |> Seq.toList |> println

@@ -4,6 +4,9 @@
 # expect: true
 # expect: false
 # expect:
+# mode: check
+
+uses console
 
 let a = true
 

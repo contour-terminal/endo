@@ -2,5 +2,8 @@
 #
 # description: TimeSpan literal in hours
 # expect: 1h
+# mode: check
+
+uses console
 
 print 1h

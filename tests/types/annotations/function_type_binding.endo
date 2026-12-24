@@ -2,7 +2,10 @@
 #
 # description: Function type as binding annotation
 # expect: 6
+# mode: check
 
-let f: int -> int = _ + 1
+uses console
+
+let f: bigint -> bigint = _ + 1
 
 print (f 5)

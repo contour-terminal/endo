@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Wildcard in head position
+# description: Recursive function over a list, with a wildcard in head position
 # expect: 30
+# mode: check
+
+uses console
 
 let rec last xs =
     match xs with

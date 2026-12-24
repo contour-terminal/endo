@@ -2,6 +2,9 @@
 #
 # description: Print works with numeric expressions
 # expect: 25
+# mode: check
+
+uses console
 
 let x = 10
 

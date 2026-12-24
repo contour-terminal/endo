@@ -2,7 +2,10 @@
 #
 # description: 2-param function called with exactly 2 args must succeed
 # expect: 7
+# mode: check
 
-let add x y = x + y
+uses console
+
+let add (x: bigint) (y: bigint): bigint = x + y
 
 print (add 3 4)

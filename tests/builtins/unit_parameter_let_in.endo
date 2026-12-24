@@ -2,5 +2,8 @@
 #
 # description: Unit parameter let in
 # expect: 42
+# mode: check
+
+uses console
 
 print (let f () = 42 in f ())

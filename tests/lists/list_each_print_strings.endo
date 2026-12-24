@@ -2,5 +2,8 @@
 #
 # description: List each print strings
 # expect: helloworld
+# mode: check
+
+uses console
 
 each print ["hello"; "world"]

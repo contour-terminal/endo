@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: String repeat basic
-# expect: hahaha
-# mode: check
-
-uses console
-
-print (repeat 3 "ha")

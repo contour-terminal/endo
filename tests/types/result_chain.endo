@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Multiple result bindings
-# mode: ir-only
+# mode: check
 
-let a = Ok 1
+let a: result<i64, str> = Ok 1
 
-let b = Error 2
+let b: result<str, i64> = Error 2
 
-let c = Ok 3
+let c: result<i64, str> = Ok 3
+
+ignore a
+ignore b
+ignore c

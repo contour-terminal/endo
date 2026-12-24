@@ -3,7 +3,10 @@
 # description: Lambda expression
 # expect: 42
 # expect:
+# mode: check
 
-let inc = _ + 1
+uses console
+
+let inc: bigint -> bigint = _ + 1
 
 println (inc 41)

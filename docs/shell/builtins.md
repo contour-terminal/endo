@@ -9,6 +9,28 @@ Endo provides a set of built-in commands that are executed directly by the shell
 spawning an external process. These builtins handle core shell operations, I/O, and
 environment management.
 
+The examples on this page are typed at the prompt. In a `.endo` file a command starts with `&`,
+and the top-level code declares its effects:
+
+```endo
+uses env, fs.write, console
+
+& mkdir -p build/logs
+& cd build
+& pwd
+```
+
+`jobs`, `fg`, `bg`, `wait`, `bind`, `history`, `dirconfig`, `source`, `source-env`,
+`unset` and `set` cannot be used in files.
+
+For some of them a file has another form: `& source "file.endo"` (only in top-level code),
+`(Shell.bind "ctrl+y" "yank")?` for [`bind`](#bind) and `(Shell.loadEnvironment "script" [])?` for
+[`source-env`](#source-env). `jobs`, `fg`, `bg`, `wait`, `history`, `unset` and `dirconfig` are for
+the prompt only.
+
+In a file, the built-ins such as `cd` and `rm` are commands: `& cd dir`, `& rm f`. There are no
+functions of these names.
+
 ---
 
 ## echo
@@ -25,10 +47,13 @@ echo [arguments...]
 
 **Example:**
 
-```endo
+```endo-prompt
 echo "Hello, World!"
-echo "The value is" $x
+echo "The value is" $HOME
 ```
+
+`$NAME` reads a variable of the environment. A value made with `let` is written in parentheses:
+`echo "The value is" (x)`.
 
 ---
 
@@ -48,7 +73,7 @@ Supports tilde expansion (`~`, `~user`). Use `cd -` to switch to the previous wo
 
 **Example:**
 
-```endo
+```endo-prompt
 cd /tmp
 cd ~
 cd ~/projects/endo
@@ -57,7 +82,7 @@ cd -          # returns to the previous directory
 
 **Tilde expansion for other users:**
 
-```endo
+```endo-prompt
 cd ~alice              # go to alice's home directory
 cd ~bob/Documents      # go to bob's Documents folder
 echo ~alice            # prints the resolved path
@@ -85,7 +110,7 @@ pwd
 
 **Example:**
 
-```endo
+```endo-prompt
 pwd
 # /home/alice/projects
 ```
@@ -107,7 +132,7 @@ if no code is provided.
 
 **Example:**
 
-```endo
+```endo-prompt
 exit
 exit 1
 ```
@@ -122,23 +147,23 @@ Export an environment variable.
 
 ```
 export NAME=VALUE
-export NAME
 ```
 
 **Description:** Sets an environment variable and marks it for export to child processes.
-When called with just a name, exports an existing variable.
+`export NAME` without a value is an error.
 
 **Example:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 export PATH="/usr/local/bin:$PATH"
 export EDITOR=nvim
 ```
 
-F#-style export is also supported:
+F#-style export is also supported, at the prompt and in scripts:
 
 ```endo
+uses env
+
 let export MY_VAR = "value"
 ```
 
@@ -146,23 +171,8 @@ let export MY_VAR = "value"
 
 ## set
 
-Set a shell variable.
-
-**Syntax:**
-
-```
-set NAME VALUE
-```
-
-**Description:** Sets a shell variable. Unlike `export`, this does not export the variable
-to child processes.
-
-**Example:**
-
-```endo
-set greeting "hello"
-echo $greeting
-```
+There is no `set` for shell variables. Use `export NAME=VALUE` for a variable of the environment,
+and `let name = value` for a value of your own.
 
 ---
 
@@ -180,7 +190,7 @@ unset NAME
 
 **Example:**
 
-```endo
+```endo-prompt
 unset MY_VAR
 ```
 
@@ -188,36 +198,35 @@ unset MY_VAR
 
 ## read
 
-Read input from the user or a file descriptor.
+Read a line of input.
 
 **Syntax:**
 
 ```
-read [options] [variable...]
+read
 ```
 
-**Description:** Reads a line of input and splits it into variables using `$IFS`.
-
-**Flags:**
-
-| Flag | Description |
-|------|-------------|
-| `-p PROMPT` | Display a prompt string before reading |
-| `-r` | Do not interpret backslash escapes |
-| `-s` | Silent mode (do not echo input, useful for passwords) |
-| `-n COUNT` | Read at most COUNT characters |
-| `-t SECONDS` | Timeout after SECONDS (returns failure if exceeded) |
-| `-d DELIM` | Use DELIM as the line delimiter instead of newline |
+**Description:** Reads a line of input and passes it on as its output. In parentheses it gives
+the line as a `result<str, Error>`. `read` sets no variables and has no options.
 
 **Example:**
 
+```endo-prompt
+print "Name: "
+let name = (& read)?
+echo $"Hello, {name}!"
+```
+
 ```endo
-read -p "Enter your name: " name
-echo "Hello, $name!"
+uses process, console
 
-read -s -p "Password: " password
-
-read -n 1 -p "Continue? (y/n) " answer
+/// Asks for a name and greets.
+let greet (): result<unit, Error>
+    uses process, console
+  =
+    print "Name: "
+    let name = (& read)?
+    Ok (println $"Hello, {name}!")
 ```
 
 ---
@@ -232,15 +241,21 @@ Return a successful (zero) exit code.
 true
 ```
 
-**Description:** Always returns exit code `0`. Useful in conditionals and loops.
+**Description:** Always returns exit code `0`. Typed alone at the prompt, or in front of `&&` and
+`||`, it is this command. In an expression, `true` is the truth value.
 
 **Example:**
 
+```endo-prompt
+true && echo "yes"
+```
+
 ```endo
+uses console
+
 while true do
-    echo "loop"
+    println "loop"
     break
-end
 ```
 
 ---
@@ -255,12 +270,18 @@ Return a failure (non-zero) exit code.
 false
 ```
 
-**Description:** Always returns exit code `1`. Useful in conditionals.
+**Description:** Always returns exit code `1`, under the same conditions as `true`.
 
 **Example:**
 
+```endo-prompt
+false || echo "no"
+```
+
 ```endo
-if false then println "unreachable"
+uses console
+
+if false then println "never printed"
 ```
 
 ---
@@ -269,15 +290,12 @@ if false then println "unreachable"
 
 Locate a command in `$PATH`.
 
-**Description:** `which` is a dual-mode builtin that searches the system `$PATH` for a given
-command. In **shell mode** (bare argument), it prints the resolved path to stdout and sets the
-exit code. In **F# mode** (quoted or parenthesized argument), it returns an `Option<string>`
-value suitable for pattern matching, pipelines, and functional composition.
+**Description:** `which` searches the system `$PATH` for a given command. At the start of a line
+at the prompt it is a **command**: it prints the resolved path and sets the exit code. In an
+expression it is a **function** that returns an `option<str>`, suitable for pattern matching,
+pipelines and composition.
 
-The mode is determined by syntax: bare identifiers like `which git` use shell mode, while
-quoted strings like `which "git"` or parenthesized expressions like `which (name)` use F# mode.
-
-### Shell form
+### Command
 
 **Syntax:**
 
@@ -300,7 +318,7 @@ Called with no program names, `which` prints its help.
 | `-i`, `--read-alias` | Also show aliases (not yet implemented -- warns and continues) |
 | `-h`, `--help` | Display help |
 
-Note that the shell form searches `$PATH` only: it does not report shell builtins, so
+Note that the command searches `$PATH` only: it does not report shell builtins, so
 `which cd` fails even though `cd` is a valid command.
 
 **Completion:** the argument completes to program names on `$PATH`, each annotated with the
@@ -308,7 +326,7 @@ path it resolves to. A path-shaped prefix (`./`, `/`, `~`) completes as a file p
 
 **Examples:**
 
-```endo
+```endo-prompt
 which git
 # /usr/bin/git
 
@@ -317,14 +335,9 @@ which git cargo
 
 which nonexistent
 # (returns exit code 1)
-
-# Use in a conditional
-match which "cargo" with
-| Some _ -> println "Rust toolchain available"
-| None -> ()
 ```
 
-### F# form
+### Function
 
 **Syntax:**
 
@@ -333,34 +346,31 @@ which "command"
 which (expr)
 ```
 
-**Return type:** `Option<string>`
+**Type:** `str -> option<str>`, with the effects `env` and `fs.read`.
 
 Returns `Some path` if the program is found in `$PATH`, or `None` otherwise. The returned
 path is the fully resolved absolute path to the executable.
 
 **Examples:**
 
-<!-- endo-no-check -->
 ```endo
-# Pattern match on the result
-match which "git" with
-| Some path -> println path
-| None -> println "git not found"
+uses env, fs.read, console
 
-# With default operator
+match which "cargo" with
+| Some _ -> println "Rust toolchain available"
+| None -> ()
+
+// With default operator
 let gitPath = which "git" ?| "/usr/bin/git"
+println gitPath
 
-# In a pipeline
-"ls" |> which |> fun opt -> match opt with | Some p -> println p | None -> println "not found"
+// In a pipeline
+println ("ls" |> which)
 
-# Bind to a variable
+// Bind to a variable
 let result = which "cargo"
+println result
 ```
-
-!!! tip
-    Use the shell form (`which git`) for quick interactive lookups.
-    Use the F# form (`which "git"`) when you need to branch on the result or compose it
-    into a larger expression.
 
 ---
 
@@ -469,7 +479,7 @@ Endo (`.endo`). A few well-known files are recognized by name rather than extens
 
 **Examples:**
 
-```endo
+```endo-prompt
 cat README.md                  # rendered: tables, links, titles, images
 cat --indent 4 README.md        # wider left margin
 cat --raw README.md            # the markdown source, verbatim
@@ -508,7 +518,7 @@ exists or if parent directories are missing.
 
 **Examples:**
 
-```endo
+```endo-prompt
 mkdir mydir
 mkdir -p path/to/nested/dir
 mkdir -pv project/src project/tests
@@ -529,8 +539,6 @@ cp [-rfnvR] [--recursive] [--force] [--no-clobber] [--verbose] [--] source... de
 
 **Description:** Copies SOURCE to DEST, or multiple SOURCE(s) to an existing DIRECTORY. By default,
 overwrites existing destination files. Copying a directory requires the `-r` flag.
-If DEST is an existing directory, a copied directory goes into it under its own name, also when SOURCE ends with a
-slash: `cp -r foo/ dir` makes `dir/foo`, as GNU `cp` does. `cp -r foo/. dir` copies only what is in `foo`.
 
 **Options:**
 
@@ -544,7 +552,7 @@ slash: `cp -r foo/ dir` makes `dir/foo`, as GNU `cp` does. `cp -r foo/. dir` cop
 
 **Examples:**
 
-```endo
+```endo-prompt
 cp file.txt backup.txt
 cp -r srcdir dstdir
 cp -rv project/ /tmp/project-backup/
@@ -579,10 +587,9 @@ By default, overwrites existing destination files without prompting.
 | `-i`, `--interactive` | Prompt before overwriting |
 | `--` | End of options; treat subsequent arguments as file names |
 
-<!-- endo-no-check -->
 **Examples:**
 
-```endo
+```endo-prompt
 mv file.txt renamed.txt
 mv file.txt /tmp/
 mv -v old.txt new.txt
@@ -621,7 +628,7 @@ Use `-r` to remove directories and their contents recursively. Refuses to recurs
 
 **Examples:**
 
-```endo
+```endo-prompt
 rm file.txt
 rm -f nonexistent.txt
 rm -rf build/
@@ -675,16 +682,16 @@ matched.
 | `-a`, `-and` | Logical AND (implicit between predicates) |
 | `-o`, `-or` | Logical OR |
 | `-not`, `!` | Logical NOT |
-| `( expr )` | Group expressions |
+| `\( expr \)` | Group expressions |
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 find . -name "*.cpp"
 find src -type f -name "*.hpp"
 find . -type f -size +1M
 find . -name "*.o" -o -name "*.tmp"
+find . \( -name "*.o" -o -name "*.tmp" \) -empty
 find /tmp -maxdepth 2 -empty
 ```
 
@@ -753,8 +760,7 @@ matches are found, and 2 if errors occurred.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 grep "TODO" src/*.cpp
 grep -rn "error" src/
 grep -i "pattern" file.txt
@@ -779,10 +785,19 @@ sleep seconds
 
 **Example:**
 
-```endo
+```endo-prompt
 sleep 1
 sleep 0.5
 echo "done"
+```
+
+In a file, `sleep` is also a function that takes a `TimeSpan`:
+
+```endo
+uses clock, console
+
+sleep 500ms
+println "done"
 ```
 
 ---
@@ -827,8 +842,7 @@ period if the command does not respond to the initial signal.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 timeout 5 sleep 100
 timeout 1.5m long-running-task
 timeout -s KILL 10 command
@@ -873,8 +887,7 @@ job table (see `jobs`).
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 kill 1234
 kill -9 1234
 kill -TERM 1234
@@ -923,8 +936,7 @@ targets the same field on all platforms.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 pgrep sleep
 pgrep -x sleep
 pgrep -l ssh
@@ -968,8 +980,7 @@ ignored (`pidof notepad` matches `notepad.exe`).
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 pidof sleep
 pidof -s sleep
 pidof -q sleep
@@ -1001,10 +1012,14 @@ command. The current job is marked with `+`, the previous job with `-`.
 | Done | Job completed normally |
 | Terminated | Job was killed by a signal |
 
+A command that you stop with Ctrl+Z has the exit code 148 on every system that can stop it.
+
+Closing the terminal window ends background jobs too. A program that you start with `nohup` lives
+on.
+
 **Example:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 sleep 100 &
 sleep 200 &
 jobs
@@ -1029,8 +1044,7 @@ complete. If no job ID is given, uses the current job (marked with `+` in `jobs`
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 sleep 100 &
 fg          # bring the current job to foreground
 fg 2        # bring job 2 to foreground
@@ -1054,8 +1068,7 @@ uses the current job.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 # After pressing Ctrl+Z to suspend a job:
 bg          # resume current job in background
 bg 1        # resume job 1 in background
@@ -1079,8 +1092,7 @@ running background jobs.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 sleep 5 &
 wait        # wait for all background jobs
 echo "all done"
@@ -1094,21 +1106,34 @@ echo $?     # prints the job's exit code
 
 ## fetch
 
-Perform HTTP requests.
+Download a file.
 
 **Syntax:**
 
 ```
-fetch URL
+fetch "URL"
 ```
 
-**Description:** Makes an HTTP GET request to the given URL and outputs the response body
-to stdout.
+**Description:** Downloads the URL into a file in the working directory, and returns the name of
+the file as a `result<str, str>`. A file with this name is replaced. It is a function, so the URL
+is written in quotes, and it needs the effects `net` and `fs.write`. Without quotes, as in
+`fetch https://…`, it is an error that shows `fetch "https://…"`.
 
 **Example:**
 
+```endo-prompt
+fetch "https://api.github.com/zen"
+```
+
 ```endo
-fetch https://api.github.com/zen
+uses net, fs.write, console
+
+/// Downloads the text, and says where it is.
+let download (): result<unit, str>
+    uses net, fs.write, console
+  =
+    let name = (fetch "https://api.github.com/zen")?
+    Ok (println $"Downloaded to: {name}")
 ```
 
 !!! note
@@ -1142,7 +1167,7 @@ immediately. Keys are specified as modifier+key combinations (e.g. `ctrl+a`, `al
 
 **Example:**
 
-```endo
+```endo-prompt
 # List all bindings
 bind
 
@@ -1175,6 +1200,12 @@ bind --help
 See [Configuration: Key Bindings](configuration.md#key-bindings) for the full list of default
 bindings.
 
+In `init.endo`, bindings are made with the function `Shell.bind`:
+
+```endo-prompt
+(Shell.bind "ctrl+y" "yank")?
+```
+
 ---
 
 ## history
@@ -1202,8 +1233,7 @@ arguments, lists all entries. Supports viewing a subset, searching, and clearing
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 history
 history 20
 history search git
@@ -1214,11 +1244,11 @@ history clear
 
 ## env
 
-Get an environment variable (F# style).
+Get an environment variable.
 
-**Syntax (F# expression):**
+**Syntax:**
 
-```endo
+```
 env "VARIABLE_NAME"
 ```
 
@@ -1227,27 +1257,29 @@ env "VARIABLE_NAME"
 
 **Example:**
 
-<!-- endo-no-check -->
 ```endo
-# Pattern match on the result
+uses env, console
+
+// Pattern match on the result
 match (env "HOME") with
 | Some dir -> println $"Home directory: {dir}"
 | None     -> println "HOME is not set"
 
-# Use with Option default
+// Use with Option default
 let editor = (env "EDITOR") ?| "vi"
 println $"Using editor: {editor}"
 
-# Use with the ? operator in a function
+// Use with the ? operator in a function
 let getHome () =
     let home = (env "HOME")?
-    Ok home
+    Some home
+
+println (getHome ())
 ```
 
 !!! tip
-    For shell-style access to environment variables, use `$VAR` or `${VAR}` substitution
-    syntax instead. The `env` function is designed for F# expressions where you want
-    type-safe `Option` handling.
+    At the prompt, `$VAR` and `${VAR}` give the value as text, empty if the variable is not set.
+    Files use `env`.
 
 ---
 
@@ -1282,8 +1314,7 @@ imported. Existing variables that the script does not modify are left unchanged.
 
 **Example:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 # Set up MSVC toolchain on Windows (PowerShell script)
 source-env "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1"
 
@@ -1297,6 +1328,13 @@ source-env /opt/tools/setup-env.sh
 source-env ./setup-toolchain.ps1
 ```
 
+In `init.endo`, this is the function `Shell.loadEnvironment`, with the script and a list of its
+arguments:
+
+```endo-prompt
+(Shell.loadEnvironment "vcvarsall.bat" ["x64"])?
+```
+
 **Return value:** The exit code of the sourced script (0 on success).
 
 ---
@@ -1308,14 +1346,13 @@ Execute a script in the current shell context.
 **Syntax:**
 
 ```
-source FILE [ARGS...]
-. FILE [ARGS...]
+source FILE
+. FILE
 ```
 
-**Description:** Reads and executes commands from FILE in the current shell environment.
-Unlike running a script as a subprocess, variables, functions, and other state changes
-made by the sourced script persist after it completes. The `.` command is a POSIX-compatible
-alias for `source`.
+**Description:** Runs an Endo script (`.endo`) at the prompt; what it defines stays available. The
+`.` command is a POSIX-compatible alias for `source`. A script of another shell is an error that
+names [`source-env`](#source-env).
 
 **Options:**
 
@@ -1325,51 +1362,37 @@ alias for `source`.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 source ~/.config/endo/utils.endo
 . ./setup-project.endo
 ```
 
-!!! tip
-    Use `source` for Endo scripts (`.endo` files) that should modify the current shell
-    environment. For importing environment variables from external shell scripts (bash, zsh,
-    PowerShell), use [`source-env`](#source-env) instead.
+At the prompt you type `source file.endo`. In `init.endo` and in a file that you `source`, write
+`& source "file.endo"`; without the `&` it is an error that shows this form. Both `source` and `.`
+work in top-level code only, also inside an `if`, `match`, `for` or `try`, and not in a function.
+A directory configuration cannot use `source`, and neither can a script or module: share code with
+`import`. A file with a mistake does not run at all. The file runs right after the line you typed. In
+`init.endo` and in a sourced file it runs right after the statement with the `source`, so what stands
+below can use its names, and can override what it sets:
+
+```endo-prompt
+& source "base.endo"
+Prompt.preset <- Prompt.Preset.MinimalArrow
+```
+
+If a sourced file has a mistake, `init.endo` leaves out that line and what needs the names of the file,
+and goes on; any other file stops there. If a sourced file fails while it runs, the file that asked for
+it stops as well. A file that runs itself, also by way of others, is an error.
 
 !!! note
-    You can also run `.endo` files directly in shell mode by typing their path:
-    `./script.endo` or `path/to/script.endo`. Endo detects the `.endo` extension and
-    executes the file in-process instead of spawning it as an external command.
+    A `.endo` file run by its path, such as `./script.endo`, runs in a process of its own and does
+    not change the session.
 
 ---
 
 ## run_script
 
-Execute an `.endo` script file in the current shell context (F# callable).
-
-**Syntax:**
-
-```endo
-run_script "path/to/file.endo"
-```
-
-**Description:** Reads and executes an `.endo` script file in the current shell context,
-similar to `source`. Unlike `source`, `run_script` is an F# function and can be called
-from within expressions, pipelines, and function bodies. Returns the exit code as an integer.
-
-Module imports within the executed script resolve relative to the script's location.
-
-**Examples:**
-
-<!-- endo-no-check -->
-```endo
-# Execute a script
-run_script "setup.endo"
-
-# Check exit code
-let result = run_script "tests/validate.endo"
-if result <> 0 then println "validation failed"
-```
+`run_script` is gone. Use `import` for a module, or run the script by its path.
 
 ---
 
@@ -1380,27 +1403,23 @@ Generate a random integer.
 **Syntax:**
 
 ```
-rand
 rand <min> <max>
 ```
 
-**Description:** Generates a random integer. With no arguments, returns a random positive
-integer greater than zero. With two arguments, returns a random integer in the inclusive
-range [min, max].
+**Description:** Returns a random integer in the inclusive range [min, max]. It is a function with
+the effect `random`. There is no form without arguments: name the range, as in `rand 0 1000000`.
 
 **Example:**
 
 ```endo
-# Random positive integer
-let n = rand
-print n
+uses random, console
 
-# Random integer between 1 and 6 (inclusive)
+// Random integer between 1 and 6 (inclusive)
 let roll = rand 1 6
-print $"You rolled a {roll}"
+println $"You rolled a {roll}"
 
-# Use in a pipeline
-rand 1 100 |> fun n -> print $"Random: {n}"
+// Use in a pipeline
+rand 1 100 |> (fun n -> println $"Random: {n}")
 ```
 
 ---
@@ -1421,6 +1440,13 @@ require explicit trust approval. The `dirconfig` command manages this trust data
 
 If no path is given, defaults to `.local-env.endo` in the current directory.
 
+`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, first the
+environment variables and what hides a command or an earlier name, and asks `y/N`; without a terminal
+it needs `--yes`. The names do not tell all that the file does, so read it first. The approval ends if
+the file changes, or a module that it imports. If a module has changed since the shell read it,
+`allow` refuses: start a new shell, and allow it there. More is on the page
+[Moving to the New Language](../migration.md#directory-configurations).
+
 **Subcommands:**
 
 | Subcommand | Description |
@@ -1429,6 +1455,7 @@ If no path is given, defaults to `.local-env.endo` in the current directory.
 | `deny [path]` | Deny a directory config |
 | `revoke [path]` | Remove the trust entry for a directory config |
 | `list` | List all registered directory config trust entries |
+| `status` | Tell which directory configs count here, and whether they are active |
 | `reload` | Reload all directory configs |
 
 **Options:**
@@ -1439,8 +1466,7 @@ If no path is given, defaults to `.local-env.endo` in the current directory.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 dirconfig allow                    # trust .local-env.endo in current dir
 dirconfig allow ~/project/.local-env.endo
 dirconfig deny /tmp/.local-env.endo
@@ -1466,8 +1492,7 @@ whoami
 
 **Example:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 whoami
 # alice
 ```
@@ -1488,8 +1513,7 @@ hostname
 
 **Example:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 hostname
 # my-laptop
 ```
@@ -1526,8 +1550,7 @@ date +FORMAT
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 date
 date --epoch
 date --iso
@@ -1572,7 +1595,7 @@ Color is suppressed automatically when output is piped or when `--no-color` is g
 
 **Examples:**
 
-```endo
+```endo-prompt
 cal
 cal 4 2026
 cal 2026
@@ -1608,8 +1631,7 @@ uname [OPTIONS]
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 uname
 # Linux
 uname -a
@@ -1644,8 +1666,7 @@ system. Cross-platform: uses `std::thread::hardware_concurrency()` on all suppor
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 nproc
 # 8
 
@@ -1673,7 +1694,7 @@ If a SUFFIX is provided and the filename ends with it, the suffix is removed.
 
 **Examples:**
 
-```endo
+```endo-prompt
 basename /usr/local/bin/endo
 # endo
 basename /usr/local/file.txt .txt
@@ -1699,7 +1720,7 @@ Returns `.` if the path contains no directory separators.
 
 **Examples:**
 
-```endo
+```endo-prompt
 dirname /usr/local/bin/endo
 # /usr/local/bin
 dirname file.txt
@@ -1725,8 +1746,7 @@ removing `.` and `..` components. Fails if the path does not exist.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 realpath ./README.md
 # /home/alice/projects/endo/README.md
 realpath ../other-project
@@ -1756,8 +1776,7 @@ does not exist (unless `-c` is given).
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 touch newfile.txt
 touch -c existing-only.txt
 touch a.txt b.txt c.txt
@@ -1803,8 +1822,7 @@ Operand handling follows GNU `ln`:
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 ln -s /usr/bin/python3 python
 ln original.txt hardlink.txt
 ln -sf newtarget existing-link              # replaces existing-link, even if dangling
@@ -1838,14 +1856,19 @@ system temp directory. Prints the path to stdout.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 mktemp
 # /tmp/tmp.a8Kx3mZq9p
 mktemp -d
 # /tmp/tmp.b7Lw2nYr8q
 mktemp -p /var/tmp
 ```
+
+---
+
+!!! note "Escapes in commands"
+    At the prompt, `"…"` in a command follows the shell: `"a\nb"` keeps the backslash. Write
+    `$"a\nb"` for a line break.
 
 ---
 
@@ -1871,11 +1894,10 @@ is `-`), reads from standard input. Default is 10 lines.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 head file.txt
 head -n 5 file.txt
-echo "line1\nline2\nline3" | head -n 2
+echo $"line1\nline2\nline3" | head -n 2
 ```
 
 ---
@@ -1903,11 +1925,10 @@ is `-`), reads from standard input. Default is 10 lines.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 tail file.txt
 tail -n 5 file.txt
-echo "line1\nline2\nline3" | tail -n 2
+echo $"line1\nline2\nline3" | tail -n 2
 tail -f /var/log/syslog
 ```
 
@@ -1937,12 +1958,11 @@ reads from standard input. With no options, prints all three counts.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 wc file.txt
 echo "hello world" | wc -w
 # 2
-echo "one\ntwo\nthree" | wc -l
+echo $"one\ntwo\nthree" | wc -l
 # 3
 ```
 
@@ -1973,10 +1993,9 @@ to standard output.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 sort names.txt
-echo "cherry\napple\nbanana" | sort
+echo $"cherry\napple\nbanana" | sort
 # apple
 # banana
 # cherry
@@ -2010,11 +2029,10 @@ Input should typically be sorted first for best results.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 sort names.txt | uniq
 sort names.txt | uniq -c
-echo "a\na\nb\na" | uniq
+echo $"a\na\nb\na" | uniq
 # a
 # b
 # a
@@ -2046,8 +2064,7 @@ cut [OPTIONS] [FILE...]
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 echo "hello:world" | cut -d : -f 1
 # hello
 echo "abcdef" | cut -c 1-3
@@ -2080,8 +2097,7 @@ to standard output. Character ranges like `a-z` and `A-Z` are expanded.
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 echo "hello world" | tr a-z A-Z
 # HELLO WORLD
 echo "hello" | tr -d l
@@ -2114,8 +2130,7 @@ more files simultaneously. Useful for capturing pipeline output while still seei
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 echo "hello" | tee output.txt
 echo "data" | tee -a log.txt
 echo "test" | tee file1.txt file2.txt
@@ -2147,7 +2162,7 @@ copies a file). Without arguments, standard input is read to its end and copied 
 so `echo hi | clip` copies `hi` followed by a newline. Typed alone, `clip` reads until Ctrl+D.
 
 The escape sequence goes to the controlling terminal, not to standard output, so `clip foo > file`
-and `x=$(clip foo)` still copy, and `clip` writes nothing to standard output.
+and `let x = $(clip foo)` still copy, and `clip` writes nothing to standard output.
 
 `clip` picks the protocol by asking the terminal once per session:
 
@@ -2178,8 +2193,7 @@ OSC 5522 terminal does not confirm the copy within 5 seconds, or when the input 
 
 **Examples:**
 
-<!-- endo-no-check -->
-```endo
+```endo-prompt
 echo "hello" | clip                  # copies "hello\n"
 clip hello world                     # copies "hello world"
 clip < notes.txt                     # copies a file
@@ -2206,8 +2220,8 @@ wrapped in a tmux passthrough (`DCS tmux ; ... ST`), which needs `set -g allow-p
 
 `set-user-var` writes to the shell's terminal whenever the shell is attached to one, even when
 its own standard output is redirected (like `clip`); otherwise it does nothing and succeeds. It
-is not affected by the `shell_integration` setting, and it works in scripts as well as at the
-prompt.
+is not affected by the `Shell.integration` setting. It works in files as well, like any built-in command:
+`& set-user-var NAME VALUE`. `init.endo` can also use the function `Shell.setUserVariable`.
 
 **Options:**
 
@@ -2221,7 +2235,15 @@ message on standard error when the number of arguments is not two, when `NAME` i
 
 **Examples:**
 
+```endo-prompt
+set-user-var MY_MODE production
+```
+
+In a file:
+
 <!-- endo-no-check -->
 ```endo
-set-user-var MY_MODE production
+uses console
+
+& set-user-var MY_MODE production
 ```

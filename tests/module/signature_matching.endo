@@ -1,9 +1,16 @@
 # description: Module with matching signature loads successfully
 # expect: 25
+# expect-warning: Checked.endoi
+# mode: check
+
 # aux-file: Checked.endo
-let square (x: int) : int = x * x
+let square (x: bigint): bigint = x * x
 # aux-file: Checked.endoi
-val square : int -> int
+val square : bigint -> bigint
 # main-file:
+
+uses console
+
 import Checked
+
 print (Checked.square 5)

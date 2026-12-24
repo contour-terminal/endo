@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Pass ADT to function, match inside function
+# description: Pass a union to a function and match inside it
 # expect: 25
+# mode: check
+
+uses console
 
 type Shape =
-    | Circle of int
+    | Circle of (i64 where self >= 0 && self <= 1000)
     | Point
 
 let area s =

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Type annotations for variables, function parameters, and return types
+# expect: 42
+# expect: Alice
+# expect: 3.14159
+# expect: true
+# expect: 7
+# expect: 21
+# expect: 36
+# expect: 10
+# expect: Hello, Bob
+# expect: 20
+# expect: 10
+# expect: 30
+# expect: 720
+# expect: 100
+# expect: -10
+# expect: 42
+# expect: 100
+# expect:
+# source-file: examples/type_annotations.endo
+# mode: check

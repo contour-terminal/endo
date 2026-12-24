@@ -1,166 +1,94 @@
-# Lazy Evaluation
-
-Lazy evaluation allows deferring computation until the result is actually needed. An expression wrapped in `lazy` is not evaluated immediately — instead, it creates a _thunk_ (a deferred computation). The thunk is only evaluated when `force` is called on it, and the result is cached (memoized) so subsequent `force` calls return the cached value without re-evaluation.
-
-## 12.1 Overview
-
-| Concept | Description |
-|---------|-------------|
-| `lazy expr` | Creates a deferred computation |
-| `force v` | Evaluates the thunk and caches the result |
-| Memoization | Once forced, the result is cached permanently |
-| Captures | Variables from enclosing scope are captured at creation time |
-
-Use cases:
-- **Expensive computations** that may not always be needed
-- **Conditional evaluation** — avoid computing values that are only used in certain branches
-- **Caching** — compute once, use many times
-
-## 12.2 Creating Lazy Values
-
-<!-- endo-no-check -->
-```endo
-# Simple lazy value
-let x = lazy 42
-
-# Lazy computation
-let expensive = lazy (computeHeavyResult data)
-
-# Lazy values capture variables from enclosing scope
-let base = 100
-let multiplier = 3
-let computed = lazy (base * multiplier)
-```
-
-The expression after `lazy` is not evaluated at binding time. It is stored as a thunk along with any captured variables from the enclosing scope.
-
-## 12.3 Forcing Lazy Values
-
-Use `force` to evaluate a lazy value:
-
-```endo
-# Direct force
-let x = lazy (1 + 2)
-println (force x)          # => 3
-
-# Pipeline force
-let x = lazy 42
-x |> force |> println      # => 42
-```
-
-## 12.4 Memoization Semantics
-
-The first `force` evaluates the deferred expression and caches the result. Subsequent `force` calls return the cached value without re-evaluation:
-
-```endo
-let x = lazy (1 + 2)
-let a = force x          # Evaluates the expression → 3
-let b = force x          # Returns cached result → 3 (no re-evaluation)
-# a == b == 3
-```
-
-## 12.5 Captures and Closures
-
-Variables referenced in the lazy body are captured at creation time:
-
-```endo
-let a = 10
-let b = 20
-let x = lazy (a + b)
-println (force x)           # => 30
-```
-
-Captured values are copies taken at the point where `lazy` is evaluated. Later changes to the original bindings do not affect the lazy value.
-
-## 12.6 Practical Examples
-
-<!-- endo-no-check -->
-```endo
-# Avoid expensive computation when not needed
-let config = lazy (parseConfig (cat "config.yml"))
-if needsConfig then
-    let c = force config
-    applyConfig c
-
-# Multiple lazy values with conditional forcing
-let data = lazy (fetchRemoteData url)
-let cachedData = lazy (readCache cacheFile)
-
-let result =
-    if cacheExists cacheFile
-    then force cachedData
-    else force data
-```
-
-## 12.7 Lazy Sequences
-
-Lazy sequences (`seq`) build on lazy evaluation to create sequences whose elements are computed on demand. Each `yield` produces an element, and `yield!` splices in another sequence.
-
-### Creating Sequences
-
-```endo
-# Basic sequence
-let s = seq { yield 1; yield 2; yield 3 }
-
-# Multi-line sequence
-let s = seq {
-    yield 10
-    yield 20
-    yield 30
-}
-
-# Empty sequence
-let empty = seq {}
-```
-
-### yield! (Splice)
-
-Use `yield!` to splice another sequence at the current position:
-
-```endo
-let rest = seq { yield 3; yield 4 }
-let all = seq { yield 1; yield 2; yield! rest }
-# all evaluates to: 1, 2, 3, 4
-```
-
-### Converting to Lists
-
-Lazy sequences are not eagerly evaluated. Use `toList` to force evaluation into a list:
-
-```endo
-let s = seq { yield 1; yield 2; yield 3 }
-s |> toList |> println       # => [1; 2; 3]
-```
-
-### Seq-Aware Operations
-
-The following operations work directly on sequences:
-
-| Operation | Description |
-|-----------|-------------|
-| `take n seq` | Takes the first N elements, returns a list |
-| `each f seq` | Applies f to each element for side effects |
-| `toList seq` | Forces the entire sequence into a list |
-| `for x in seq do ... done` | Iterates over sequence elements |
-
-```endo
-let s = seq { yield 1; yield 2; yield 3; yield 4; yield 5 }
-
-# Take first 3 elements
-s |> take 3 |> println              # => [1; 2; 3]
-
-# Iterate with each
-s |> each println
-# => 1
-# => 2
-# => 3
-# => 4
-# => 5
-
-# Convert to list, then use list operations
-s |> toList |> map (fun x -> x * 2) |> println   # => [2; 4; 6; 8; 10]
-```
-
+---
+title: Lazy Evaluation
+description: Values that are computed when they are needed, and sequences.
 ---
 
-**See also:** [Variables & Bindings](variables-and-bindings.md) | [Functions](functions.md) | [Error Handling](error-handling.md)
+# Lazy Evaluation
+
+Normally a value is computed where it is defined. There are two exceptions: `lazy` and `seq`.
+
+## Lazy Values
+
+<!-- tests/docs/lazy_values.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let answer = lazy {
+    println "computing"
+    42
+}
+
+println answer
+# => <lazy>
+
+println (force answer)
+# => computing
+# => 42
+
+println (force answer)
+# => 42
+```
+
+- `lazy (expression)` or `lazy { … }` gives a value of the type `lazy<'a>`. Nothing is computed yet.
+- `force x` computes it the first time, and gives the same value again after that.
+- A `lazy<i64>` is no `i64`: `answer + 1` is an error, `force answer + 1` works.
+- Printing one shows `<lazy>`, and does not compute it.
+- Lazy values cannot be compared.
+- Its body uses the names around it, but no `let mut` of the function it stands in. `?` and commands are not allowed
+  in it.
+- A `lazy` value whose body needs that value itself stops the program.
+
+The body is meant to have no effects, which `endo check` does not test yet. This sample prints in it only to show
+when it runs.
+
+## Sequences
+
+A sequence gives its elements one after another, each when it is asked for. So it can be without an end.
+
+<!-- tests/docs/sequences.endo -->
+<!-- endo-no-check -->
+```endo
+uses console, diverge
+
+let rec from (n: bigint): seq<bigint> = seq {
+    yield n
+    yield! from (n + 1)
+}
+
+println (from 5 |> Seq.take 3)
+# => [5; 6; 7]
+
+let odd = seq {
+    for n in from 1 do
+        if n % 2 == 1 then yield n
+}
+
+for n in odd do
+    if n > 5 then break
+    println n
+# => 1
+# => 3
+# => 5
+```
+
+- `seq { … }` gives a `seq<'a>`. `yield x` gives an element, `yield! other` all elements of another sequence.
+- The body can have `let`, `if`, `for` and `while`. `?` and commands are not allowed in it.
+- Unlike a `lazy` value, a sequence remembers nothing. Each use runs it from the start.
+- `for` goes through a sequence, and `break` stops asking for more.
+- Printing one shows `<seq>`.
+
+There are three functions:
+
+| Function | Result |
+|---|---|
+| `Seq.take n s` | a list of the first `n` elements, or of all if there are fewer |
+| `Seq.toList s` | a list of all elements. Never ends for a sequence without an end |
+| `Seq.each f s` | nothing; calls `f` for each element |
+
+`map`, `filter` and the other [functions for lists](lists-and-collections.md#functions) do not take a sequence. Make
+a list first, as in `s |> Seq.take 10 |> map f`, or write the step into a sequence of its own, like `odd` in the
+sample.
+
+Since a sequence may have no end, running one has the effect `diverge`. It belongs into the [`uses`
+line](modules-and-imports.md#the-uses-line); that is not checked yet.

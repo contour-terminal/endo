@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: DateTime.now returns a DateTime with a reasonable year
-# mode: structured
 # expect: true
+# mode: check
 
-let d = DateTime.now
+uses console, clock
+
+let d = DateTime.now ()
 
 print (d.year > 2020)

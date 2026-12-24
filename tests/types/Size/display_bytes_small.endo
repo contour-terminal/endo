@@ -2,5 +2,8 @@
 #
 # description: Size display for sub-KB values shows bytes
 # expect: 500 B
+# mode: check
+
+uses console
 
 print (Size.fromBytes 500)

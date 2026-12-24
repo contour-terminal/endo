@@ -2,6 +2,9 @@
 #
 # description: List groupBy named function
 # expect: [(1, [1; 3]); (0, [2; 4])]
+# mode: check
+
+uses console
 
 let parity x = x % 2
 

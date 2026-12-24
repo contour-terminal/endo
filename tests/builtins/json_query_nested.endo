@@ -3,9 +3,12 @@
 # description: Json.query extracts nested keys
 # expect: val
 # expect:
+# mode: check
+
+uses console
 
 let json = "{\"a\": {\"b\": \"val\"}}"
-
 let r = Json.query ".a.b" json
-
-r |> each println
+match r with
+| Ok found -> found |> each println
+| Error e -> println e

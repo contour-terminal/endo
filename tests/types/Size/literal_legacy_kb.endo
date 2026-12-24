@@ -2,5 +2,8 @@
 #
 # description: Size literal with legacy underscore KB syntax
 # expect: 1 KB
+# mode: check
+
+uses console
 
 print 1KB

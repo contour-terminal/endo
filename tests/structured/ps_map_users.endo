@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: map to extract user names
-# mode: structured
-# expect: [root; alice; bob]
+# expect: ["root"; "alice"; "bob"]
+# mock-system: structured
+# mode: check
 
-print (ps |> map (_.user))
+uses console, env
+
+print (ps () |> map (_.user))

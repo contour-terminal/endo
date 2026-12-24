@@ -4,8 +4,11 @@
 # expect: 1
 # expect: 2
 # expect: 3
+# mode: check
 
-let mut counter = 0
+uses console
+
+let mut counter: bigint = 0
 
 let next () =
     counter <- counter + 1

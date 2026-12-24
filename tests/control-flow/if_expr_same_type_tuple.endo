@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: If expr same type tuple
-# mode: ir-only
+# mode: check
 
 let x =
     if true then (1, 2)

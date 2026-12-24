@@ -2,7 +2,10 @@
 #
 # description: String concat number right
 # expect: count: 42
+# mode: check
 
-let s = "count: " + 42
+uses console
+
+let s = $"count: {42}"
 
 print s

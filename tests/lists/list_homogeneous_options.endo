@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Homogeneous list of options should still work
+# expect: [None; None]
+# mode: check
 
-let r = [(env "HOME"); (env "PATH")]
+uses console, env
+
+let r = [(env "ENDO_SURELY_UNSET_ONE"); (env "ENDO_SURELY_UNSET_TWO")]
 
 print r

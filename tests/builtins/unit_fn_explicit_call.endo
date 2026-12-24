@@ -2,6 +2,9 @@
 #
 # description: Explicit f () call still works alongside implicit calling
 # expect: 42
+# mode: check
+
+uses console
 
 let f () = 42
 

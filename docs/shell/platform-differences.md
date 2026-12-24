@@ -123,35 +123,15 @@ same way on both platforms.
 
 ## Process Substitution
 
-Process substitution (`<(command)` and `>(command)`) is implemented on POSIX but **not yet
-available on Windows**.
+Process substitution (`<(command)` and `>(command)`) is not available for now, on any platform.
+It is an error that says so, and may come later. Use a file, or a pipeline:
 
-### POSIX
-
-On Linux, process substitution uses `/dev/fd/<n>` or `/proc/self/fd/<n>` paths to expose a
-pipe as a file path. The shell forks a child process to run the substituted command, connects
-it to a pipe, and passes the file descriptor path to the parent command.
-
-```endo
-# Compare output of two commands
-diff <(ls dir1) <(ls dir2)
-
-# Use command output as input file
-sort <(cat file1 file2)
+```endo-prompt
+# Instead of: diff <(ls dir1) <(ls dir2)
+ls dir1 > list1.txt
+ls dir2 > list2.txt
+diff list1.txt list2.txt
 ```
-
-### Windows
-
-Process substitution is not yet implemented on Windows. Attempting to use `<(...)` or
-`>(...)` will produce an error message:
-
-```
-Process substitution not implemented on Windows
-```
-
-A future implementation may use Windows named pipes (`CreateNamedPipe`) to provide equivalent
-functionality. Named pipes on Windows can be opened by path (e.g. `\\.\pipe\endo-procsubst-<id>`)
-and would allow child processes to read from or write to the pipe as if it were a file.
 
 ---
 
@@ -190,7 +170,7 @@ Environment variable names are **case-sensitive** on POSIX and **case-insensitiv
 Windows. Endo's Windows environment provider uses case-insensitive comparison for lookups,
 matching native Windows behavior.
 
-```endo
+```endo-prompt
 # On Windows, these refer to the same variable:
 echo $PATH
 echo $Path
@@ -201,7 +181,7 @@ echo $path
 
 | Variable | POSIX | Windows |
 |----------|-------|---------|
-| Home directory | `$HOME` | `$USERPROFILE` (Endo also sets `$HOME`) |
+| Home directory | `$HOME` | `$HOME`; if it is not set, the shell sets it to `$USERPROFILE` when it starts |
 | Config directory | `$XDG_CONFIG_HOME` or `~/.config` | `$APPDATA` |
 
 ---
@@ -253,7 +233,7 @@ consistently across:
 
 So the following all behave the same on Linux, macOS, and Windows:
 
-```endo
+```endo-prompt
 echo hello | tee /dev/null          # tees to stdout only
 cat /dev/null                       # prints nothing
 grep pattern file > /dev/null       # discards stdout
@@ -286,7 +266,7 @@ they are passed to a file operation. The implementation lives in
 | Job control (`bg`, `fg`, `jobs`) | Full support | Full support (thread-based) |
 | Ctrl+C (interrupt) | Full support | Full support |
 | Ctrl+Z (suspend shell) | Full support | Not supported |
-| Process substitution | Full support | Not yet implemented |
+| Process substitution | Not available for now | Not available for now |
 | Tilde expansion (`~`) | Full support | Full support |
 | Tilde expansion (`~user`) | Full support | Heuristic-based |
 | Signal handling | Native signals | Windows API equivalents |

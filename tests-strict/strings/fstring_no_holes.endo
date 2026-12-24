@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Fstring no holes
-# expect: just text
-# mode: check
-
-uses console
-
-print $"just text"

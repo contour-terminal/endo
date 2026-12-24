@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Create Error value
-# mode: ir-only
+# mode: check
 
-let r = Error 42
+let r: result<str, i64> = Error 42
+
+ignore r

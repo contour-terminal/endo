@@ -2,12 +2,21 @@
 #
 # description: Call the second function in the mutual recursion
 # expect: 1
+# mode: check
 
-let rec isEven n =
+uses console
+
+let rec isEven (n: i64)
+    requires n >= 0
+    decreases n
+  =
     match n with
     | 0 -> 1
     | _ -> isOdd (n - 1)
-and isOdd n =
+and isOdd (n: i64)
+    requires n >= 0
+    decreases n
+  =
     match n with
     | 0 -> 0
     | _ -> isEven (n - 1)

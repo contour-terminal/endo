@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Float string concat
+# description: A float becomes text in an interpolated string
 # expect: pi=3.14
+# mode: check
 
-print ("pi=" + 3.14)
+uses console
+
+print $"pi={3.14}"

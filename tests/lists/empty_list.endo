@@ -3,6 +3,11 @@
 # description: Empty list
 # expect: []
 # expect:
+# mode: check
 
-print []
+uses console
+
+let empty: list<i64> = []
+
+print empty
 println ""

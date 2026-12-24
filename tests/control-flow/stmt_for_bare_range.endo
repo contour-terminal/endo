@@ -2,6 +2,9 @@
 #
 # description: Bare range expression (without brackets) in for-in loop
 # expect: 12345
+# mode: check
+
+uses console
 
 for i in [1..5] do
     print i

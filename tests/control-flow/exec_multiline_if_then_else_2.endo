@@ -2,6 +2,9 @@
 #
 # description: Exec multiline if then else 2
 # expect: 42
+# mode: check
+
+uses console
 
 let r =
     if true then 42

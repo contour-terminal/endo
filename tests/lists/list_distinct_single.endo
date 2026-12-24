@@ -2,5 +2,8 @@
 #
 # description: List distinct single
 # expect: [42]
+# mode: check
+
+uses console
 
 print (distinct [42])

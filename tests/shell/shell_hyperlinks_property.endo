@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: shell_hyperlinks is readable and settable from init.endo-style code
-# mode: shell
+# description: Shell.hyperlinks can be set
 # expect: ok
+# mode: check
+# session-file: init
 
-shell_hyperlinks <- false
-shell_hyperlinks <- true
+uses console, state
+
+Shell.hyperlinks <- false
+Shell.hyperlinks <- true
 println "ok"

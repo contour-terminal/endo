@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: f x |> ignore suppresses discarded return value
-# mode: check
-
-let f (x: bigint): bigint = x + 1
-
-f 5 |> ignore

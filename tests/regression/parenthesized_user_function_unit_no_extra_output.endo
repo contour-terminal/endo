@@ -3,6 +3,9 @@
 # description: User-defined function that returns unit via println
 # expect: hello
 # expect: 
+# mode: check
+
+uses console
 
 let greet name = println name
 

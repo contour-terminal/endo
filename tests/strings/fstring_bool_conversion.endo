@@ -2,5 +2,8 @@
 #
 # description: Fstring bool conversion
 # expect: flag=true
+# mode: check
+
+uses console
 
 print $"flag={true}"

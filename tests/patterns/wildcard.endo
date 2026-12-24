@@ -3,6 +3,9 @@
 # description: Wildcard pattern catches all
 # expect: matched
 # expect:
+# mode: check
+
+uses console
 
 match 99 with
 | _ -> println "matched"

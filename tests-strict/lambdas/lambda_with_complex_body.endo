@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Lambda with complex expression body
-# mode: check
-
-uses console
-
-let result: bigint = (_ * _ + _) 5

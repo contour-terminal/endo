@@ -2,5 +2,8 @@
 #
 # description: List drop more
 # expect: []
+# mode: check
+
+uses console
 
 print (drop 10 [1; 2; 3])

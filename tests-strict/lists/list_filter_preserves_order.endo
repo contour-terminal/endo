@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List filter preserves order
-# expect: [1; 2; 4; 5]
-# mode: check
-
-uses console
-
-print (filter (_ != 3) [1; 2; 3; 4; 5])

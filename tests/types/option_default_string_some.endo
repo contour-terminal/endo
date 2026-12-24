@@ -2,5 +2,8 @@
 #
 # description: String Some unwraps correctly
 # expect: hello
+# mode: check
+
+uses console
 
 print (Some "hello" ?| "world")

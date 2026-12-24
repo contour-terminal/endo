@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Statement-level shell command via alias function — normal I/O (no capture)
+# description: Alias function that passes its arguments on to a command and prints its output
 # expect: hi there
-# expect: 
+# expect:
+# mode: check
+
+uses console
 
 let say ...args = & echo hi ...args
 
-say "there"
+(say "there")?

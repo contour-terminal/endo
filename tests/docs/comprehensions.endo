@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Lists that are computed from other lists
+# expect: [1; 4; 9; 16; 25]
+# expect: [3; 6; 9]
+# expect: ["1a"; "1b"; "2a"; "2b"]
+# expect: (Ok [1; 2], Error "not a whole number")
+# expect:
+# mode: check
+
+uses console
+
+println [for x in [1..5] -> x * x]
+# => [1; 4; 9; 16; 25]
+
+println [for x in [1..10] when x % 3 == 0 -> x]
+# => [3; 6; 9]
+
+println [for x in [1; 2] -> for y in ["a"; "b"] -> $"{x}{y}"]
+# => ["1a"; "1b"; "2a"; "2b"]
+
+let numbers (texts: list<str>): result<list<i64>, str> = Ok [for text in texts -> (parseI64 text)?]
+
+println (numbers ["1"; "2"], numbers ["1"; "x"])
+# => (Ok [1; 2], Error "not a whole number")

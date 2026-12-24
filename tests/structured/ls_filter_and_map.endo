@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Pipeline: filter by size > 100 then map to name
-# mode: structured
-# expect: [docs; script.sh]
+# expect: ["docs"; "script.sh"]
+# mock-system: structured
+# mode: check
 
-let names = ls |> filter (_.size > 100) |> map (_.name)
+uses console, fs.read
+
+let names = (ls ".")? |> filter (_.size > 100B) |> map (_.name)
 
 print names

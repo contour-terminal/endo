@@ -2,6 +2,9 @@
 #
 # description: Parenthesized list should still work
 # expect: [1; 2; 3]
-# expect: 
+# expect:
+# mode: check
 
-([1; 2; 3])
+uses console
+
+println ([1; 2; 3])

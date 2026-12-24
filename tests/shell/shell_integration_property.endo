@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: shell_integration defaults to true and can be switched off and on again
+# description: Shell.integration is true at first, and can be switched off and on again
 # expect: true
 # expect: false
 # expect: true
-# mode: shell
+# mode: check
+# session-file: init
 
-println shell_integration
-shell_integration <- false
-println shell_integration
-shell_integration <- true
-println shell_integration
+uses console, state
+
+println Shell.integration
+Shell.integration <- false
+println Shell.integration
+Shell.integration <- true
+println Shell.integration

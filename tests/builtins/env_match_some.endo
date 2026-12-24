@@ -3,6 +3,9 @@
 # description: Env match some
 # mock-env: PATH=/usr/bin
 # expect: present
+# mode: check
+
+uses console, env
 
 let r =
     match env "PATH" with

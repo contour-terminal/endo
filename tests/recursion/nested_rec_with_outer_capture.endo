@@ -2,9 +2,17 @@
 #
 # description: Nested recursive function captures outer parameter
 # expect: 5
+# mode: check
 
-let f (n: int) =
-    let rec count (i: int) =
+uses console
+
+let f (n: i64)
+    requires n >= 0
+  =
+    let rec count (i: i64)
+        requires i <= n
+        decreases n - i
+      =
         if i >= n then i
         else count (i + 1)
     print (count 0)

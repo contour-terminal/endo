@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Option containing Result
-# mode: check
-
-let x: option<result<i64, str>> = Some (Ok 42)
-
-ignore x

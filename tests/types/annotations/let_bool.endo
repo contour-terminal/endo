@@ -2,6 +2,9 @@
 #
 # description: TypeAnnotation let bool
 # expect: true
+# mode: check
+
+uses console
 
 let b: bool = true
 

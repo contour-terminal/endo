@@ -2,5 +2,8 @@
 #
 # description: List reverse preserves length
 # expect: 5
+# mode: check
+
+uses console
 
 print (length (reverse [1; 2; 3; 4; 5]))

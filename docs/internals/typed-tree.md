@@ -588,7 +588,7 @@ arity 1, no generics and no marks.
 | Built-in | Meaning |
 |---|---|
 | `Command.quote` | Puts `\` in front of each `*`, `?`, `[`, `]` and `\`, so that a `pattern` matches the text itself. |
-| `Command.home` | The home directory of the user with that name. `""` is the current user, whose directory is the value of the variable `HOME`, on Windows of `USERPROFILE`. If there is none, the result is `~` followed by the name. |
+| `Command.home` | The home directory of the user with that name. `""` is the current user, whose directory is the value of the variable `HOME`, on Windows, if that is not set, of `USERPROFILE`. If there is none, the result is `~` followed by the name. |
 | `Command.endLine` | Adds a line feed, unless the text is empty or ends with one. |
 
 ### Example of a command

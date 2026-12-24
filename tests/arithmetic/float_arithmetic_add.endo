@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Float arithmetic add
-# expect: 4
+# expect: 4.0
+# mode: check
+
+uses console
 
 print (1.5 + 2.5)

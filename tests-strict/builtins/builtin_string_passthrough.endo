@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Builtin string passthrough
-# expect: hello
-# mode: check
-
-uses console
-
-print (toText "hello")

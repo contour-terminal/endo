@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: shell command capture in pipeline via & operator
-# expect: 1
-# mode: check
-
-uses console, process
-
-(& echo hello)? |> lines |> length |> print

@@ -7,8 +7,7 @@
 #include <vector>
 
 /// @file EngineCommand.hpp
-/// What the program endo does with the option --engine=isoline. It is there only if endo is built with
-/// ENDO_ISOLINE_SHELL.
+/// What the program endo does with a file.
 
 namespace endo
 {
@@ -18,7 +17,7 @@ class TTY;
 namespace endo::engine
 {
 
-/// Compiles and runs a file: the hidden command `endo --engine=isoline FILE ARGUMENTS`.
+/// Compiles and runs a file: `endo FILE ARGUMENTS`.
 ///
 /// A file whose name ends with `.tree` has a typed tree in its text form (typedtree/Text.hpp); every other
 /// one has source in the strict language.
@@ -56,7 +55,7 @@ namespace endo::engine
                            std::vector<std::filesystem::path> const& moduleFolders);
 
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
-/// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one, and an
+/// `endo --lines`. A line that is incomplete goes on in the next one, and an
 /// indented block waits for the line behind it, see frontend::PromptFeed. There is no prompt, and no
 /// init.endo or directory config is read.
 /// @param moduleFolders The folders where imports are looked for after the working directory.

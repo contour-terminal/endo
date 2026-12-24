@@ -2,5 +2,8 @@
 #
 # description: List length basic
 # expect: 3
+# mode: check
+
+uses console
 
 print (length [1; 2; 3])

@@ -2,6 +2,9 @@
 #
 # description: List filter partial
 # expect: [2; 4]
+# mode: check
+
+uses console
 
 let getEvens = filter (_ % 2 == 0)
 

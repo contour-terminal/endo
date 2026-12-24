@@ -2,6 +2,9 @@
 #
 # description: grapheme_length with combining characters
 # expect: 4
+# mode: check
+
+uses console
 
 let s = "noël"
 

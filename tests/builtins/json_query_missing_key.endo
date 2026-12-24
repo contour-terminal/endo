@@ -2,9 +2,12 @@
 #
 # description: Json.query returns empty list for missing key
 # expect-exit: 0
+# mode: check
+
+uses console
 
 let json = "{\"name\": \"hello\"}"
-
 let r = Json.query ".missing" json
-
-r |> each println
+match r with
+| Ok found -> found |> each println
+| Error e -> println e

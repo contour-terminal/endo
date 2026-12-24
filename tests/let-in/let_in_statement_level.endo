@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Let-in expression at statement level (the help example)
-# expect: [2; 4; 6]
+# expect: [2.0; 4.0; 6.0]
+# mode: check
 
-let xs = [1; 2; 3] in xs |> map (_ * 2) |> print
+uses console
+
+let xs = [1.0; 2.0; 3.0] in xs |> map (_ * 2.0) |> print

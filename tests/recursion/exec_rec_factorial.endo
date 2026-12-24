@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Tail-recursive factorial with accumulator
-# expect: 120
+# description: Tail-recursive factorial with a checked accumulator
+# expect: Some 120
+# mode: check
 
-let rec factorial n acc =
+uses console
+
+let rec factorial (n: i64) (acc: i64): option<i64>
+    requires n >= 0
+  =
     match n with
-    | 0 -> acc
-    | _ -> factorial (n - 1) (n * acc)
+    | 0 -> Some acc
+    | _ -> factorial (n - 1) (checkedMul n acc)?
 
 print (factorial 5 1)

@@ -2,6 +2,8 @@
 #
 # description: If expr float true
 # expect: 3.14
+# mode: check
 
-print (if true then 3.14
-else 2.81)
+uses console
+
+print (if true then 3.14 else 2.81)

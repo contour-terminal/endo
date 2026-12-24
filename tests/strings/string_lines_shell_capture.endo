@@ -2,5 +2,8 @@
 #
 # description: shell command capture in pipeline via & operator
 # expect: 1
+# mode: check
 
-(& echo hello) |> lines |> length |> print
+uses console, process
+
+(& echo hello)? |> lines |> length |> print

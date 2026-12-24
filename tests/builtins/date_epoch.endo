@@ -2,5 +2,8 @@
 #
 # description: date --epoch prints seconds since epoch
 # expect-nonempty
+# mode: check
 
-date --epoch
+uses console, process
+
+& date --epoch

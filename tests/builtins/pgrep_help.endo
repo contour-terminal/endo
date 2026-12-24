@@ -2,5 +2,8 @@
 #
 # description: pgrep --help shows usage
 # expect-nonempty
+# mode: check
 
-pgrep --help
+uses console, process
+
+& pgrep --help

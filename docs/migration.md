@@ -1,21 +1,25 @@
 ---
 title: Moving to the New Language
-description: What changes in init.endo, scripts and at the prompt when Endo gets its strict language.
+description: What changed in init.endo, scripts and at the prompt with version 0.3.0 of Endo.
 ---
 
 # Moving to the New Language
 
-!!! note "Not released yet"
-    This page describes the next version of Endo. In the current version, the examples under
-    "After" do not run yet.
-
-Endo gets a stricter language. Types are checked before anything runs, and a file states what it
-does to the world outside. The prompt keeps the syntax of a shell.
+Since version 0.3.0, Endo has a stricter language. Types are checked before anything runs, and a
+file states what it does to the world outside. The prompt keeps the syntax of a shell.
 
 There is no converter. When Endo finds something old in a file, the message names the line and what
 to write instead. This page lists the changes in one place.
 
-**Do this first:**
+## Staying with the old release
+
+The last release with the old language is 0.2.0. It stays on the
+[releases page](https://github.com/contour-terminal/endo/releases); where there is no package for your
+system, build it from the tag of that name. Both read the same files, and a file that you have changed
+for the new language does not run in the old release. So copy `~/.config/endo` aside before you change
+anything in it.
+
+## Do this first
 
 1. Correct `~/.config/endo/init.endo`, see [below](#initendo). Run `endo check ~/.config/endo/init.endo` until it finds
    nothing more. It shows the messages without starting a new shell, and runs nothing.
@@ -159,7 +163,7 @@ Shell.lsIcons <- false
 | `shell_prompt_color_badge_text` | `Prompt.colorBadgeText` |
 | `shell_prompt_color_clock` | `Prompt.colorClock` |
 
-[Shell Configuration](strict/configuration.md) describes each of them.
+[Shell Configuration](shell/configuration.md) describes each of them.
 
 Lines that set an `agent_…` property give a warning and have no effect. The AI features are not
 available for now.
@@ -207,13 +211,13 @@ always called `.local-env.endo`.
 
 - `dirconfig allow` shows the names that the file defines, first the environment variables and what hides a
   command or an earlier name. Then it asks `y/N`. Without a terminal it needs `--yes`.
-- The approval ends if the file changes, as today. Now it also ends if a module changes that the file imports.
+- The approval ends if the file changes, as before. Now it also ends if a module changes that the file imports.
   Modules from your own module folders and from the library do not count for that.
 - Programs that the file starts are not part of the approval. Endo does not notice if they change.
 - `source` cannot be used in a directory configuration. Use `import`.
 - With a mistake, nothing of the file runs. If a statement fails while it runs, nothing that it defined stays.
 - When you leave the folder, variables and properties get back the value from before, see
-  [Directory Configurations](strict/configuration.md#directory-configurations).
+  [Directory Configurations](shell/configuration.md#directory-configurations).
 
 ## At the prompt
 
@@ -238,15 +242,20 @@ Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-strings (`<<<`), `$NA
   be a division or a path.
 - **Enter on an unfinished line begins a new line**, for example after `|` or inside a bracket. On an empty last
   line it submits.
+- **Ctrl+C at the prompt gives up the line**, as in other shells. Before, it did nothing without a selection.
 - **Closing the terminal window ends background jobs too**, as in bash. Before, they went on. A program that you
   start with `nohup` lives on.
+- **`exit` and Ctrl+D warn once if a job is stopped**, as in bash. A second time right after that leaves.
+- **Times that the prompt shows on a terminal are local times**, as in the table of `ls`. In `println`, in a text and in what
+  goes to a file or a program, they are in UTC. See [The Prompt](shell/prompt.md).
+- **On Windows, `~` is the folder in `HOME`.** If that is not set, the shell sets it to `USERPROFILE` when it starts.
 - **The exit code of a command that you stop with Ctrl+Z is 148** on every system.
 - **`source` and `.` cannot be used in a function.** Write them in the line itself; inside an `if`, `match`, `for` or
   `try` they work.
 
 `endo -l` and `endo -i` are accepted, as programs start a login shell or an interactive shell with them.
 
-`… | endo` reads a strict script, with the rules of a file: commands need `&`. For a line as you would type it, use
+`… | endo` reads a script, with the rules of a file: commands need `&`. For a line as you would type it, use
 `endo -c`.
 
 Endo does not have these forms of other shells, and says what to write:
@@ -683,7 +692,7 @@ match Json.query ".name" "{\"name\": \"endo\"}" with
 
 ### Formatting
 
-`endo format` writes files in the new language, see [Formatting](strict/format.md). Comments stay. If a file cannot be
+`endo format` writes files in the new language, see [Formatting](format.md). Comments stay. If a file cannot be
 written, it stays as it was.
 
 ## What is missing for a while
@@ -702,4 +711,4 @@ written, it stays as it was.
 
 `endo --check` and `--unused-detection` are replaced by `endo check FILE`.
 
-If you depend on one of these, stay with the current version for now.
+If you depend on one of these, [stay with the old release](#staying-with-the-old-release) for now.

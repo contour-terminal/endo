@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: TimeSpan literal in minutes
-# expect: 2m
-# mode: check
-
-uses console
-
-print 2min

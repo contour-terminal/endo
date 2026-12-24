@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Multiple update fields each calling inlined match functions.
+# description: Several updated fields each call a function that matches on its argument
 # expect: { x = 6; y = 8 }
+# mode: check
 
-type Point = { x: int; y: int }
+uses console
 
-let double n =
+type Point = { x: i64; y: i64 }
+
+let double (n: i64)
+    requires n >= 0 && n <= 1000
+  =
     match n with
     | 0 -> 0
     | n -> n * 2

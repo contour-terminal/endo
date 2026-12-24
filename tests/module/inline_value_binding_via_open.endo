@@ -1,10 +1,12 @@
 # description: Value bindings accessible via open (unqualified)
-# session-separator: ---
 # expect: 5
+# mode: check
+
+uses console
+
 module Constants =
     let pi = 3
     let e = 2
-
 
 open Constants
 print (pi + e)

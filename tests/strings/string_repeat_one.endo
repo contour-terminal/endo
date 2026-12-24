@@ -2,5 +2,8 @@
 #
 # description: String repeat one
 # expect: y
+# mode: check
 
-print ("y" * 1)
+uses console
+
+print (repeat 1 "y")

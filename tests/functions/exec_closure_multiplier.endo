@@ -2,9 +2,12 @@
 #
 # description: Closure over a multiplier variable
 # expect: 21
+# mode: check
 
-let m = 3
+uses console
 
-let scale = _ * m
+let m: bigint = 3
+
+let scale: bigint -> bigint = _ * m
 
 print (scale 7)

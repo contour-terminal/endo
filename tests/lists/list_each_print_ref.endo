@@ -2,5 +2,8 @@
 #
 # description: List each print ref
 # expect: 123
+# mode: check
+
+uses console
 
 [1; 2; 3] |> each print |> ignore

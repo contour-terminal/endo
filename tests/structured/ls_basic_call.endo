@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ls returns a list — check length (3 mock files)
-# mode: structured
 # expect: 3
+# mock-system: structured
+# mode: check
 
-let files = ls
+uses console, fs.read
+
+let files = (ls ".")?
 
 print (length files)

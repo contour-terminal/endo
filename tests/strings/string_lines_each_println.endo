@@ -3,5 +3,8 @@
 # description: lines piped to each println
 # expect: hello
 # expect: world
+# mode: check
+
+uses console
 
 ("hello\nworld") |> lines |> each println

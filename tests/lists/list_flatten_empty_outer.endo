@@ -2,5 +2,10 @@
 #
 # description: List flatten empty outer
 # expect: []
+# mode: check
 
-print (flatten [])
+uses console
+
+let empty: list<list<i64>> = []
+
+print (flatten empty)

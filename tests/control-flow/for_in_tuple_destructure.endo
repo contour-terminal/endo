@@ -2,6 +2,9 @@
 #
 # description: For in tuple destructure
 # expect: 13
+# mode: check
+
+uses console
 
 for (x, y) in [(1, 2); (3, 4)] do
     print x

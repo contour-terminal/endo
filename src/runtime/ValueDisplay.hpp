@@ -83,6 +83,16 @@ class ValueDisplay
     /// @return As Host::write().
     [[nodiscard]] virtual platform::WriteResult markdown(std::string_view content) noexcept = 0;
 
+    /// What the prompt adds to a time in what it shows, so that a person reads it as their clock has it.
+    /// @param epoch The time, in seconds since the start of 1970.
+    /// @return The seconds that the reader's clock is ahead of UTC at that time; 0 if what is shown is read
+    /// by no person, as in a file or a pipe.
+    [[nodiscard]] virtual int64_t zoneOffset(int64_t epoch) noexcept
+    {
+        static_cast<void>(epoch);
+        return 0;
+    }
+
     /// Shows any other value.
     /// @param text The value as text, without a line end; a string is in quotes.
     /// @return As Host::write().

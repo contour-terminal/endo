@@ -2,8 +2,11 @@
 #
 # description: Record update preserves fields that aren't overridden
 # expect: 42
+# mode: check
 
-type Person = { name: int; age: int }
+uses console
+
+type Person = { name: i64; age: i64 }
 
 let p = { name = 42; age = 30 }
 

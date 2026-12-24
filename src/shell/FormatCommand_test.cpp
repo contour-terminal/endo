@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "FormatCommand.hpp"
+#include <format/StrictFormatter.hpp>
 
 #if !defined(_WIN32)
     #include <csignal>
@@ -40,7 +41,7 @@ constexpr auto FormattedLine = std::string_view { "let x = 1\n" };
     auto pointers = std::vector<char const*> {};
     for (auto const& arg: owned)
         pointers.push_back(arg.c_str());
-    return endo::format::runFormatCommand(pointers, files);
+    return endo::format::runFormatCommand(pointers, files, endo::format::formatStrict);
 }
 
 /// @return The number of entries in a folder.

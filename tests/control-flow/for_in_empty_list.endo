@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Empty list — body never executes
+# mode: check
 
-for (x, y) in [] do
+uses console
+
+let empty: list<(i64, i64)> = []
+
+for (x, y) in empty do
     print x

@@ -3,5 +3,8 @@
 # description: pwd prints the current working directory
 # mock-cwd: /home/alice/projects
 # expect: /home/alice/projects
+# mode: check
 
-pwd
+uses console, process
+
+& pwd

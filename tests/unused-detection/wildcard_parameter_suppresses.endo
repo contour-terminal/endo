@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Wildcard parameter suppresses unused error
-# unused-detection: true
 # expect: 2
+# mode: check
 
-let f (_: int) (y: int) = y
+uses console
+
+let f (_: i64) (y: i64) = y
 
 print (f 1 2)

@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Referencing a non-existent type should produce an error
-# expect-error: Unknown type
-
-open-json "test.json" as UnknownType

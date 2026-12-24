@@ -2,6 +2,9 @@
 #
 # description: Ok value should not trigger any error handler
 # expect: 42
+# mode: check
+
+uses console
 
 let getValue x = Ok x
 

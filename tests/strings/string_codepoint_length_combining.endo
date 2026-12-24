@@ -2,6 +2,9 @@
 #
 # description: codepoint_length with combining characters is greater than grapheme count
 # expect: 5
+# mode: check
+
+uses console
 
 let s = "noël"
 

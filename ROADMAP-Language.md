@@ -1,16 +1,16 @@
 # Endo Language — F# Feature Implementation Status
 
-This document tracks the implementation status of F# language features as defined in `docs/language/`.
+This document tracks the implementation status of the language that `docs/language/` describes, and below it that of
+the language before it.
 
 **Legend:** [x] Implemented | [~] Partial | [ ] Not yet implemented
 
 ---
 
-## The strict language
+## The language of Endo
 
-A new language for `.endo` files, beside the one described in the rest of this document, which stays what `endo FILE` runs
-until the switch. Design: `docs/superpowers/specs/2026-12-22-strict-verified-language-design.md`. Pages:
-`docs/strict/language/`.
+The language since version 0.3.0. Design:
+`docs/superpowers/specs/2026-12-22-strict-verified-language-design.md`. Pages: `docs/language/`.
 
 - [x] Parser for the whole grammar, also for the parts that are not checked yet
 - [x] Names, modules, imports and visibility
@@ -24,11 +24,17 @@ until the switch. Design: `docs/superpowers/specs/2026-12-22-strict-verified-lan
 - [ ] Every recursion and loop ends, or says `uses diverge`
 - [ ] Contracts: `requires`, `ensures`, `where` and the others are read, not checked, and a program with one does not run
 - [ ] Verification: nothing is proven
-- [~] Running programs in it: a part runs from the text form of the tree, in a build with `ENDO_ISOLINE_SHELL`
-- [ ] Prompt, formatter and LSP
-- [ ] The switch
+- [x] Running programs in it, on Isoline. The files `skipped.txt` in `tests/` name the tests that cannot run yet
+- [x] Prompt, and `endo format`
+- [~] LSP: diagnostics, hover, completion, definitions and formatting
+- [x] The switch: nothing runs on CoreVM any more
 
 ---
+
+# The language before
+
+From here on, this document describes the language of the versions up to 0.2.0, which ran on CoreVM. It is not updated any
+more. [Moving to the New Language](docs/migration.md) says what changed.
 
 ## Expressions
 

@@ -2,6 +2,9 @@
 #
 # description: List nth empty
 # expect: -1
+# mode: check
+
+uses console
 
 let r =
     match nth 0 [] with

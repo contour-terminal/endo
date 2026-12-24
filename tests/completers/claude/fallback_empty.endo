@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: empty completions for unknown context
-# source-file: data/completers/claude.endo
 # expect-exit: 0
+# source-file: data/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["mcp"; "add"] "" |> each println
+uses console
+
+claude_complete ["mcp"; "add"] "" |> each (println _.text)

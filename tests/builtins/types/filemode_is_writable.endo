@@ -2,6 +2,9 @@
 #
 # description: FileMode.isWritable property
 # expect: true
+# mode: check
+
+uses console
 
 let m = FileMode.fromBits 420
 

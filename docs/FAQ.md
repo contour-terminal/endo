@@ -10,11 +10,13 @@ This is one of the most common questions for newcomers to Endo. Both operators u
 The shell pipe connects the **stdout** of one external process to the **stdin** of the next.
 It operates on streams of bytes (text) flowing between OS processes.
 
-```fsharp
+```endo-prompt
 # Each segment is a separate OS process.
 # stdout of `ps aux` feeds into stdin of `grep`, then into `wc`.
 ps aux | grep nginx | wc -l
 ```
+
+In a file it is written with a `&` in front of the first command: `& ps aux | grep nginx | wc -l`.
 
 This is identical to how pipes work in Bash, Zsh, or any POSIX shell.
 
@@ -24,31 +26,39 @@ The forward pipe takes the **result value** of the left-hand side and passes it 
 **last argument** to the function on the right-hand side. No processes are spawned; this
 is pure in-memory function application.
 
-```fsharp
-# 5 is passed as the argument to `double`.
-# Equivalent to: double 5
-let double x = x * 2
-let result = 5 |> double          # 10
+```endo
+uses console
+
+// 5 is passed as the argument to `double`.
+// Equivalent to: double 5
+let double (x: bigint) = x * 2
+let result = 5 |> double
+println result
+# => 10
 ```
 
 Chaining multiple `|>` composes a series of function calls:
 
-```fsharp
-let inc x = x + 1
-let result = 5 |> double |> inc   # 11
-# Equivalent to: inc (double 5)
+```endo
+uses console
+
+let double (x: bigint) = x * 2
+let inc (x: bigint) = x + 1
+println (5 |> double |> inc)
+# => 11
+// Equivalent to: inc (double 5)
 ```
 
 ### Side-by-side comparison
 
 | Aspect | `\|` (Shell Pipe) | `\|>` (Forward Pipe) |
 |--------|-------------------|----------------------|
-| **Operates on** | OS processes (bytes/text) | Values (int, str, list, ...) |
+| **Operates on** | OS processes (bytes/text) | Values (i64, str, list, ...) |
 | **Data flow** | stdout &rarr; stdin | value &rarr; last function argument |
 | **Runtime cost** | Spawns processes, creates OS pipes | Direct function call (no overhead) |
-| **Return value** | Exit code of last command | Return value of last function |
+| **Return value** | A `result`, with the exit code on failure | Return value of last function |
 | **Background** | Supports trailing `&` | Not applicable |
-| **Context** | Shell statements | F# expressions |
+| **Context** | Commands | Expressions |
 
 ### When to use which?
 
@@ -62,23 +72,23 @@ let result = 5 |> double |> inc   # 11
 
 ### Mixing `|` and `|>` in a single pipeline
 
-One of Endo's most powerful features is that you can transition between the two within
-the same expression. A shell pipe produces text, and a forward pipe transforms it with
-functions:
+Both can stand in the same expression. A shell pipe produces text, and a forward pipe
+transforms it with functions:
 
-```fsharp
-# Start with a shell command, then switch to functional processing.
+```endo-prompt
+# Start with a command, then switch to functional processing.
 ls -la
-| lines                                     # shell pipe: split stdout into lines
-|> filter (fun l -> contains l ".rs")       # forward pipe: keep Rust files
+| (lines)                                   # function stage: split stdout into lines
+|> filter (fun l -> contains ".rs" l)       # forward pipe: keep Rust files
 |> length                                   # forward pipe: count them
 |> fun n -> println $"Found {n} Rust files" # forward pipe: display result
 ```
 
 Reading this top to bottom:
 
-1. `ls -la` runs the external command (shell).
-2. `| lines` pipes its stdout through the `lines` function, producing a `list<str>`.
+1. `ls -la` runs the external command.
+2. `| (lines)` pipes its stdout through the `lines` function, producing a `list<str>`. A function
+   as a stage is written in parentheses; a bare name after `|` is always a command.
 3. `|> filter (...)` applies a function to keep only matching entries.
 4. `|> length` counts the remaining entries.
 5. `|> fun n -> ...` receives the count and prints a message.
@@ -92,14 +102,19 @@ that boundary, you work with typed values instead of raw text.
 
 Yes. Wrap the lambda in parentheses or place it at the end:
 
-```fsharp
-# Parenthesized lambda
-let result = 5 |> (fun x -> x * 2)   # 10
+```endo
+uses console
 
-# Lambda at the end of a chain
+// Parenthesized lambda
+let result = 5 |> (fun (x: bigint) -> x * 2)
+println result
+# => 10
+
+// Lambda at the end of a chain
 [1; 2; 3]
-|> map (fun x -> x * 2)
-|> fun xs -> println xs
+|> map (fun (x: bigint) -> x * 2)
+|> (fun xs -> println xs)
+# => [2; 4; 6]
 ```
 
 ---
@@ -109,22 +124,30 @@ let result = 5 |> (fun x -> x * 2)   # 10
 When you write `value |> func arg1 arg2`, the piped value is inserted as the **last**
 argument. This works naturally with curried functions:
 
-```fsharp
-let add x y = x + y
+```endo
+uses console
 
-# These are equivalent:
-let result = 5 |> add 10     # add 10 5 = 15
-let result = add 10 5        # 15
+let add (x: bigint) (y: bigint) = x + y
+
+// These are equivalent:
+println (5 |> add 10)
+println (add 10 5)
+# => 15
+# => 15
 ```
 
 This convention matches F# and makes pipelines read left-to-right:
 
-```fsharp
-let multiply x y = x * y
+```endo
+uses console
 
-10
-|> add 5          # add 5 10 = 15
-|> multiply 2     # multiply 2 15 = 30
+let add (x: bigint) (y: bigint) = x + y
+let multiply (x: bigint) (y: bigint) = x * y
+
+println (10
+    |> add 5          // add 5 10 = 15
+    |> multiply 2)    // multiply 2 15 = 30
+# => 30
 ```
 
 ---
@@ -134,13 +157,20 @@ let multiply x y = x * y
 The `>>` (forward composition) operator composes two functions into a new function,
 without applying any value yet. Compare:
 
-```fsharp
-# |> applies a value through a chain of functions (eager)
-let result = 5 |> double |> inc    # 11
+```endo
+uses console
 
-# >> creates a NEW function that is the composition (lazy)
+let double (x: bigint) = x * 2
+let inc (x: bigint) = x + 1
+
+// |> applies a value through a chain of functions (eager)
+println (5 |> double |> inc)
+# => 11
+
+// >> creates a NEW function that is the composition (lazy)
 let doubleAndInc = double >> inc
-let result = doubleAndInc 5        # 11
+println (doubleAndInc 5)
+# => 11
 ```
 
 Use `|>` when you have a value and want to transform it now.
@@ -150,74 +180,56 @@ Use `>>` when you want to build a reusable transformation to apply later.
 
 ## Does `|` capture output when used in a `let` binding?
 
-When a shell command (or pipeline) appears in expression context (e.g., the right-hand
-side of a `let`), its stdout is captured as a string:
+When a command (or pipeline) is used as a value, in parentheses, its stdout is captured. The
+value is a `result<str, Error>`: `Error` if the command failed.
 
-```fsharp
-# Statement context: output goes to terminal
-ls -la
+```endo
+uses process, console, fs.read
 
-# Expression context: output is captured into a variable
-let files = & ls -la
-let count = & wc -l < README.md
+// Statement: output goes to the terminal
+& ls -la
+
+// Value: output is captured
+let files = (& ls -la)?
+let count = (& wc -l < README.md)?
+println count
 ```
 
-The `&` prefix is used to explicitly invoke an external command in expression context.
+The `&` prefix runs a command in a file. At the prompt it is needed where a command is a value.
 
 ---
 
 ## What is the difference between `& command` and `$(command)`?
 
-Both run a shell command and capture its stdout as a string, but they differ in
-**delimiting** and **composability**.
+`$(command)` is syntax of the prompt. Files have `(& command)` only.
 
-### `$(...)` — Self-delimiting substitution
+| | `(& command)` | `$(command)` at the prompt |
+|---|---|---|
+| Where | files and prompt | prompt only; an error in files |
+| Value | `result<str, Error>` | `str` |
+| A failed command | is an `Error` value | the same as `(& command)?` |
+| As a whole word of a command | one argument | one argument for each word of the output |
 
-The parentheses make the boundaries explicit, so `$(...)` composes naturally
-with other expressions:
+```endo
+uses process, console
 
-```fsharp
+let user = (& whoami)?
+let host = (& hostname)?
+println $"{user}@{host}"
+```
+
+```endo-prompt
 let greeting = $(whoami) + "@" + $(hostname)
-let is_clean = $(git status --porcelain) == ""
+echo "Hello $(whoami)"
 ```
-
-This is the familiar POSIX `$(...)` syntax — it works everywhere a value is
-expected.
-
-### `& command` — Greedy shell expression
-
-The `&` prefix switches into shell mode and consumes everything up to the
-statement boundary (newline, `;`, `|>`). It's best for full pipelines and
-multi-word commands that stand alone:
-
-```fsharp
-let log = & tail -n 100 /var/log/syslog | grep error
-```
-
-When you need to embed a shell command in a larger expression, `& command`
-requires parentheses to delimit it:
-
-```fsharp
-let greeting = (& whoami) + "@" + (& hostname)   # parens needed
-```
-
-### When to use which?
-
-| Scenario | Preferred | Example |
-|----------|-----------|---------|
-| Inline in expressions | `$(...)` | `$(whoami) + "@" + $(hostname)` |
-| Standalone capture | Either | `let user = $(whoami)` or `let user = & whoami` |
-| Full shell pipeline | `& ...` | `let log = & cat file \| grep pattern` |
-| Inside if-conditions | `$(...)` | `if $(cmd) == "ok" then ...` |
-| String interpolation | `$(...)` | `$"Hello $(whoami)"` |
 
 ---
 
 ## Can shell pipes run in the background?
 
-Yes. Append `&` to run the entire shell pipeline in the background:
+Yes, at the prompt. Append `&` to run the entire shell pipeline in the background:
 
-```fsharp
+```endo-prompt
 long_running_command | processor | output_handler &
 ```
 
@@ -228,107 +240,73 @@ This is not available for `|>` forward pipes, since those are synchronous functi
 ## How do I filter or transform shell command output with F# functions?
 
 This is one of Endo's core design goals: let shell commands produce data and let
-functional code process it. The approach works in three progressively richer layers.
+functional code process it. There are three ways.
 
-### Layer 1: Capture and process as a string (works today)
+### 1: Capture and process as a string
 
-You can capture any command's stdout into a string variable with the `&` prefix, then
-pipe that string through user-defined functions:
+In parentheses, a command gives its output as a `result<str, Error>`:
 
-```fsharp
-let output = & ps -a
-let len = output |> string_length
-println (string_of_int len)
-```
+```endo
+uses process, console
 
-You can also define your own processing functions and apply them:
-
-```fsharp
 let shout (s: str) = s + "!!!"
-let result = (& whoami) |> shout
-println result                       # "alice!!!"
+let result = (& whoami)? |> shout
+println result                       // "alice!!!"
 ```
 
-The limitation here is that the entire command output is a single string. To work with
-individual lines or fields, you need the next layer.
+### 2: Split into lines, filter and map
 
-### Layer 2: Split into lines, filter and map (requires `lines`, `filter`, `map` builtins)
+`lines` converts a text into a `list<str>`:
 
-Once the standard library functions from Phase 3 and Phase 7 of the roadmap are
-implemented, the bridge becomes seamless. The key function is `lines`, which converts a
-multi-line string into a `list<str>`:
+```endo
+uses process, console
 
-```fsharp
-# Capture `ps -a` output, split into lines, filter, extract fields.
-& ps -a
-|> lines                                        # str -> list<str>
-|> filter (fun l -> contains l "docker")        # keep lines mentioning docker
-|> map (fun l -> words l |> head)               # extract the PID (first column)
-|> each println                                 # print each PID
+(& ps -a)?
+|> lines                                        // str -> list<str>
+|> filter (fun l -> contains "docker" l)        // keep lines mentioning docker
+|> map (fun l -> trim l |> split " " |> head)   // the first column, an option
+|> each println
 ```
-
-Step by step:
-
-1. `& ps -a` runs the shell command and captures its stdout as a single string.
-2. `|> lines` splits `"  PID TTY ...\n 1234 pts/0 ...\n ..."` into
-   `["  PID TTY ..."; " 1234 pts/0 ..."; ...]`.
-3. `|> filter (...)` keeps only the list elements that match a predicate.
-4. `|> map (...)` transforms each element (here, extracting the first word).
-5. `|> each println` iterates and prints each result.
 
 You can also write the filter as a named function and reuse it:
 
-```fsharp
-let mentionsDocker line = contains line "docker"
+```endo
+uses process, console
 
-& docker ps -a
-|> lines
-|> filter mentionsDocker
-|> each println
+let mentionsDocker (line: str) = contains "docker" line
+
+(& docker ps -a)? |> lines |> filter mentionsDocker |> each println
 ```
 
 Or use a lambda for a one-off filter:
 
-```fsharp
-& docker ps -a
+```endo
+uses process, console
+
+(& docker ps -a)?
 |> lines
-|> filter (fun l -> contains l "Up")       # only running containers
-|> length                                   # count them
-|> fun n -> println $"Running containers: {n}"
+|> filter (fun l -> contains "Up" l)        // only running containers
+|> length                                   // count them
+|> (fun n -> println $"Running containers: {n}")
 ```
 
-### Layer 3: Structured commands with typed records (future)
+`contains needle text` asks whether the first text occurs in the second.
 
-The long-term vision (documented in `ROADMAP-StructuredData.md`) eliminates text parsing
-entirely. Commands will produce streams of typed records, and you filter on fields
-directly:
+### 3: Typed records
 
-```fsharp
-# No text parsing needed — `ps` returns list<ProcessInfo> records.
-ps
-|> filter (_.name == "docker")
+`ps` and `ls` are functions that return records, so there is nothing to parse:
+
+```endo
+uses console, env
+
+ps ()
+|> filter (fun p -> contains "docker" p.command)
 |> map _.pid
 |> each println
 ```
 
-This works via two mechanisms:
-
-- **Built-in structured commands**: Endo-native `ps`, `ls`, etc. that return records.
-- **Output Recognition Files**: YAML definitions that teach Endo how to parse existing
-  CLI tools (e.g., `docker ps --format json`) into records automatically, so
-  `docker ps |> filter (_.status |> contains "Up")` just works.
-
-### Summary: the three layers
-
-| Layer | Bridge function | Data type after bridge | Status |
-|-------|----------------|----------------------|--------|
-| 1. String capture | `& command` | `str` | Available now |
-| 2. Text splitting | `lines`, `words`, `split` | `list<str>` | Planned (Phase 3+7) |
-| 3. Structured output | Output Recognition / built-in commands | `list<Record>` | Planned (Phase 6) |
-
-The `|>` operator is the same in all three layers — it always passes a value to a
-function. What changes is how rich the value is: a raw string, a list of strings, or a
-list of typed records.
+The output of other commands, such as `docker ps`, is not parsed into records for now. See
+[Structured Output](shell/structured-output.md).
 
 ---
 
@@ -386,8 +364,7 @@ Most Endo features work identically on Linux, macOS, and Windows. The known diff
 are:
 
 1. **Ctrl+Z does not suspend the shell** -- only child processes can be suspended.
-2. **Process substitution (`<(cmd)`, `>(cmd)`) is not yet available** -- this feature
-   requires a future implementation using Windows named pipes.
+2. **Process substitution (`<(cmd)`, `>(cmd)`) is not available for now** -- on no platform.
 3. **`~username` expansion uses a heuristic** -- on POSIX, user home directories are
    looked up via `getpwnam()`. On Windows, Endo derives the path from the `USERPROFILE`
    parent directory and checks if `C:\Users\<username>` exists.
@@ -398,15 +375,14 @@ See [Platform Differences](shell/platform-differences.md) for the complete compa
 
 ---
 
-### Does process substitution work on Windows?
+### Does process substitution work?
 
-Not yet. Process substitution (`<(command)` and `>(command)`) is fully implemented on
-Linux and macOS using `/dev/fd` paths, but is not yet available on Windows. A future
-release may implement this using Windows named pipes.
+Not for now, on any platform. `<(command)` and `>(command)` are errors that say so. It may come
+later.
 
-As a workaround, capture command output into a temporary file:
+As a workaround, capture command output into a file:
 
-```endo
+```endo-prompt
 # Instead of: diff <(ls dir1) <(ls dir2)
 ls dir1 > /tmp/list1.txt
 ls dir2 > /tmp/list2.txt

@@ -2,5 +2,8 @@
 #
 # description: 0644 = 420 decimal → "rw-r--r--"
 # expect: rw-r--r--
+# mode: check
 
-print (formatMode 420)
+uses console
+
+print (formatMode (FileMode.fromBits 420))

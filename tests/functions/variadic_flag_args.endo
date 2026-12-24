@@ -3,7 +3,10 @@
 # description: Shell flags as arguments at statement level
 # expect: -la
 # expect: 
+# mode: check
+
+uses console
 
 let say ...xs = & echo ...xs
 
-say -la
+(say "-la")?

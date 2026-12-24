@@ -3,6 +3,9 @@
 # description: Empty string value should still be Some (var exists)
 # mock-env: EMPTY=
 # expect: exists
+# mode: check
+
+uses console, env
 
 let r =
     match env "EMPTY" with

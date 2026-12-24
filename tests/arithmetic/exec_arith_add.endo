@@ -2,6 +2,9 @@
 #
 # description: Exec arith add
 # expect: 5
+# mode: check
+
+uses console
 
 let x = 2 + 3
 

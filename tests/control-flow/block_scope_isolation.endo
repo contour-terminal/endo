@@ -2,11 +2,13 @@
 #
 # description: Block scope isolation
 # expect: 991
+# mode: check
+
+uses console
 
 let x = 1
 
-let r =
-    { let x = 99; x }
+let r = { let x = 99; x }
 
 print r
 print x

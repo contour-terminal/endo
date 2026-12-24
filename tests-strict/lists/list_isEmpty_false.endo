@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List isEmpty false
-# expect: false
-# mode: check
-
-uses console
-
-print (isEmpty [1; 2])

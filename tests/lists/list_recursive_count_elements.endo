@@ -2,8 +2,11 @@
 #
 # description: Count elements greater than a threshold
 # expect: 3
+# mode: check
 
-let rec countAbove threshold acc xs =
+uses console
+
+let rec countAbove threshold (acc: bigint) xs =
     match xs with
     | [] -> acc
     | h :: t ->

@@ -2,6 +2,9 @@
 #
 # description: String concat basic
 # expect: hello world
+# mode: check
+
+uses console
 
 let s = "hello" + " world"
 

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Chained pipelines with placeholder lambdas
-# expect: 21
+# expect: 21.0
+# mode: check
 
-print (10 |> (_ * 2) |> (_ + 1))
+uses console
+
+print (10.0 |> (_ * 2.0) |> (_ + 1.0))

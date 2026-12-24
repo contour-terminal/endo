@@ -58,10 +58,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # version is injected here instead. cmake/Version.cmake reads version.txt first.
 ARG ENDO_VERSION=0.0.0
 
-# ON builds endo with Isoline. CMake fetches its source as a pinned archive while it configures, as it does
-# the other sources that Ubuntu does not package.
-ARG ENDO_ISOLINE_SHELL=OFF
-
 WORKDIR /src
 COPY . .
 
@@ -74,7 +70,6 @@ RUN cmake --preset clang-deb \
         -DCMAKE_C_COMPILER=clang-21 \
         -DCMAKE_CXX_COMPILER=clang++-21 \
         -DENDO_TESTING=OFF \
-        -DENDO_ISOLINE_SHELL=${ENDO_ISOLINE_SHELL} \
         -DENDO_PACKAGE_METADATA_TYPE=deb \
     && cmake --build --preset clang-deb \
     && cpack --preset clang-deb
@@ -91,8 +86,6 @@ RUN mkdir -p /out \
 FROM ubuntu:${UBUNTU_VERSION} AS tester
 
 ENV DEBIAN_FRONTEND=noninteractive
-
-ARG ENDO_ISOLINE_SHELL=OFF
 
 # Only here to validate the desktop entry below. Its own layer, ahead of the
 # COPY, so it stays cached while the packages change on every build.
@@ -125,12 +118,10 @@ RUN set -eux; \
     dpkg -s endo; \
     dpkg -s endo-dbgsym; \
     test -f /usr/share/doc/endo/LICENSE.txt; \
-    if [ "${ENDO_ISOLINE_SHELL}" = ON ]; then \
-        test -f /usr/share/doc/endo/isoline/NOTICE; \
-        endo --version | grep -E '^Engine: Isoline [0-9a-f]+, compiled$'; \
-        printf 'uses console\n\nprintln (6 * 7)\n' > /tmp/installed.endo; \
-        test "$(endo --engine=isoline /tmp/installed.endo)" = "42"; \
-    fi
+    test -f /usr/share/doc/endo/isoline/NOTICE; \
+    endo --version | grep -E '^Engine: Isoline [0-9a-f]+, compiled$'; \
+    printf 'uses console\n\nprintln (6 * 7)\n' > /tmp/installed.endo; \
+    test "$(endo /tmp/installed.endo)" = "42"
 
 # ---------------------------------------------------------------------------
 # Stage 3: export-only image (artifacts at /), for `buildx --output type=local`

@@ -5,9 +5,12 @@
 # expect: 2
 # expect: 3
 # expect:
+# mode: check
 
-let show (x: int) = println x
+uses console
 
-let myeach (f: int -> unit) (xs: list<int>) = each f xs
+let show (x: i64) = println x
+
+let myeach (f: i64 -> unit) (xs: list<i64>) = each f xs
 
 myeach show [1; 2; 3]

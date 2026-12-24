@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: no process has pid > 1000
-# mode: structured
 # expect: true
+# mock-system: structured
+# mode: check
 
-print (ps |> filter (_.pid > 1000) |> isEmpty)
+uses console, env
+
+print (ps () |> filter (_.pid > 1000) |> isEmpty)

@@ -2,6 +2,9 @@
 #
 # description: FileMode.bits field access returns raw permission bits
 # expect: 493
+# mode: check
+
+uses console
 
 let m = FileMode.fromBits 493
 

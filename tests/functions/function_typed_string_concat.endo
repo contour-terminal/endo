@@ -2,7 +2,10 @@
 #
 # description: String concat with typed string param compiles as function
 # expect: hello world
+# mode: check
 
-let greet (name: string) = "hello " + name
+uses console
+
+let greet (name: str) = "hello " + name
 
 print (greet "world")

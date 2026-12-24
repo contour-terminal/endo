@@ -2,5 +2,8 @@
 #
 # description: Exec print literal
 # expect: hello
+# mode: check
+
+uses console
 
 print "hello"

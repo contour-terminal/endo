@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: cut extracts fields
-# skip: inline builtin not available in test runtime
 # expect: hello
 # expect: foo
+# mode: check
 
-echo "hello:world\nfoo:bar" | cut -d : -f 1
+uses console, process
+
+& echo "hello:world\nfoo:bar" | cut -d : -f 1

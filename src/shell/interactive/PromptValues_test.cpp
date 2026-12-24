@@ -3,6 +3,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
+#include <ctime>
+#include <optional>
+#include <string>
 #include <vector>
 
 /// What a bare value shows.
@@ -72,3 +76,36 @@ TEST_CASE("prompt.values.fields_of_processes")
     CHECK(output.contains('.'));
     CHECK(output.ends_with(")\n"));
 }
+
+#if !defined(_WIN32)
+
+TEST_CASE("prompt.values.times_are_local")
+{
+    // A zone that is half an hour off, and has a time for summer and one for winter.
+    auto const* const before = std::getenv("TZ");
+    auto const restore =
+        std::optional<std::string> { before != nullptr ? std::optional<std::string> { before }
+                                                       : std::nullopt };
+    REQUIRE(::setenv("TZ", "America/St_Johns", 1) == 0);
+    ::tzset();
+    {
+        auto prompt = TestPrompt {};
+        // 2024-07-15 and 2024-01-15, each at 12:00 in UTC.
+        CHECK(prompt("DateTime.fromEpoch 1721044800").take() == "2024-07-15 09:30:00\n");
+        CHECK(prompt("DateTime.fromEpoch 1705320000").take() == "2024-01-15 08:30:00\n");
+        CHECK(prompt("[DateTime.fromEpoch 1705320000]").take() == "[2024-01-15 08:30:00]\n");
+        CHECK(prompt("[(1, DateTime.fromEpoch 1721044800)]").take().contains("2024-07-15 09:30:00"));
+
+        // What a program computes with, and what it writes, stays as it is.
+        CHECK(prompt("println (DateTime.fromEpoch 1721044800)").take() == "2024-07-15 12:00:00\n");
+        CHECK(prompt(R"(println $"{DateTime.fromEpoch 1721044800}")").take() == "2024-07-15 12:00:00\n");
+        CHECK(prompt("(DateTime.fromEpoch 1721044800).hour").take() == "12\n");
+    }
+    if (restore)
+        ::setenv("TZ", restore->c_str(), 1);
+    else
+        ::unsetenv("TZ");
+    ::tzset();
+}
+
+#endif

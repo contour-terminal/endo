@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: forall with a boolean-field predicate is false when not every row matches
-# mode: structured
 # expect: false
+# mock-system: structured
+# mode: check
 
-print (ls |> forall (_.isDir))
+uses console, fs.read
+
+print ((ls ".")? |> forall (_.isDir))

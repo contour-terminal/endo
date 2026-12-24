@@ -1,5 +1,10 @@
-exec "/bin/echo" "hello" | exec "/bin/tr" "a-z" "A-Z" | exec "/bin/cat"
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: IR generation succeeds for three-stage pipeline
-# mode: ir-only
+# expect: HELLO
+# mode: check
+# only-on: posix
+
+uses console, process
+
+& "/bin/echo" "hello" | "/usr/bin/tr" "a-z" "A-Z" | "/bin/cat"

@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Binary logical and
-# mode: check
-
-uses console
-
-let x = true && false

@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List multiple
-# mode: check
-
-let x = [1; 2; 3]

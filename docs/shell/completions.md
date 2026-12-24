@@ -73,15 +73,17 @@ press **Tab**, endo escapes the inserted text for that quote instead of opening 
 This is the same quoting you would write by hand to run a program at such a path, e.g.
 `& "X:/Program Files/tool.exe"` (see
 [Command Execution → Quoting the Program Path](../language/command-execution.md#quoting-the-program-path)).
+In a file, write the `&` in front; at the prompt it may be left out.
 
 ### Variable Completion
 
-After `$` or inside `${`, endo completes both environment variables and special shell
-variables (`$?`, `$$`, `$!`).
+After `$` or `${`, also in double quotes, and behind `export` and `unset`, Endo completes the names of
+environment variables, those of `let export` included. The value is shown beside the name, unless it may be a
+secret, as for a name with `KEY`, `TOKEN` or `PASS` in it.
 
 ```
 $ echo $HO<Tab>
-  $HOME   $HOSTNAME
+  HOME   HOMEBREW_PREFIX
 ```
 
 ### F# Dot-Access Completion
@@ -99,8 +101,8 @@ placeholder triggers member completion:
 
 ### Let Binding Completion
 
-F# `let` bindings and function definitions persisted across REPL prompts are offered as
-completions in expression position. This covers both values and user-defined functions.
+`let` bindings and function definitions from earlier lines are offered as completions in
+expression position. This covers both values and user-defined functions.
 
 ### History Ghost Text
 
@@ -120,29 +122,42 @@ The `Completion` module provides functions for building and registering complete
 
 #### `Completion.register`
 
-```endo
+```
 Completion.register "command" function_name
 ```
 
 Registers `function_name` as the completer for `command`. When the user presses Tab after
-typing `command`, endo invokes `function_name` with the current arguments and prefix.
+typing `command`, endo invokes `function_name` with the current arguments and prefix. The command
+name comes from this call, not from the file name. The script that registers declares `state` and
+the effects of the function in its `uses` line.
 
-!!! note
-    The older form `register_completer "command" function_name` is still supported for
-    backward compatibility but `Completion.register` is the preferred API.
+The older `register_completer` is gone; `Completion.register` takes its place. The function may
+also be written where it is registered:
+
+```endo
+uses state
+
+Completion.register "greet" (fun args prefix ->
+    match args with
+    | [] -> [
+        Completion.entry "hello";
+        Completion.described "--shout" "In upper case";
+        Completion.detailed "--help" "Show help" "Prints the **options** of greet."
+      ]
+    | _ -> [])
+```
 
 #### `Completion.entry`
 
-```endo
+```
 Completion.entry "text"
 ```
 
-Creates a plain completion entry with no description. Equivalent to returning a bare
-string, but wrapped in the `Completion` type.
+Creates a plain completion entry with no description.
 
 #### `Completion.described`
 
-```endo
+```
 Completion.described "text" "description"
 ```
 
@@ -151,7 +166,7 @@ completion menu.
 
 #### `Completion.detailed`
 
-```endo
+```
 Completion.detailed "text" "description" "markdown detail"
 ```
 
@@ -160,11 +175,11 @@ markdown string displayed in the **detail panel** when the entry is selected.
 
 #### `Completion.text`
 
-```endo
+```
 Completion.text entry
 ```
 
-Extracts the text string from a `CompletionEntry` value. Useful when you need to inspect
+Extracts the text string from a `Completion` value. Useful when you need to inspect
 or transform entries after construction.
 
 ### Completer Function Signature
@@ -172,18 +187,17 @@ or transform entries after construction.
 A completer function receives two arguments:
 
 ```
-let my_complete args prefix =
+let my_complete (args: list<str>) (prefix: str) =
     ...
 ```
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `args`    | `List<String>` | Tokens after the command name, excluding the word currently being typed. |
-| `prefix`  | `String` | The word being typed (may be empty when the user presses Tab after a space). |
+| `args`    | `list<str>` | Tokens after the command name, excluding the word currently being typed. |
+| `prefix`  | `str` | The word being typed (may be empty when the user presses Tab after a space). |
 
-The function returns either a `List<String>` (plain completions) or a
-`List<CompletionEntry>` (structured completions with descriptions). You can mix both in
-the same list -- plain strings are treated as description-less entries.
+The function returns a `list<Completion>`. A list has one element type, so a plain string is
+written as `Completion.entry "text"`.
 
 !!! tip
     The `prefix` is used by endo's fuzzy matcher to filter and rank results. You do not
@@ -196,7 +210,15 @@ Here is a completer for a hypothetical `deploy` tool that has subcommands, optio
 dynamic environment names:
 
 ```endo
-let deploy_complete args prefix =
+uses process, state
+
+let environments () =
+    let output =
+        try (& deploy env list --quiet | (lines)) with
+        | Error _ -> []
+    output |> filter (_ != "") |> map Completion.entry
+
+let deploy_complete (args: list<str>) (prefix: str) =
     let subcommands = [
         Completion.described "push" "Deploy to environment";
         Completion.described "rollback" "Revert last deployment";
@@ -209,15 +231,11 @@ let deploy_complete args prefix =
         Completion.described "--verbose" "Show detailed output";
         Completion.described "--config" "Config file path"
     ]
-    let environments =
-        $(deploy env list --quiet)
-            |> split "\n"
-            |> filter (_ != "")
     match args with
     | [] when startsWith "-" prefix -> global_options
     | [] -> subcommands
-    | ["push"; "--env"] -> environments
-    | ["rollback"; "--env"] -> environments
+    | ["push"; "--env"] -> environments ()
+    | ["rollback"; "--env"] -> environments ()
     | ["push"] when startsWith "-" prefix -> global_options
     | ["rollback"] when startsWith "-" prefix -> global_options
     | _ when startsWith "-" prefix -> global_options
@@ -231,47 +249,65 @@ Key patterns used here:
 - **`match args with`** dispatches on the tokens already typed, determining what to
   complete next (subcommand, option, or dynamic value).
 - **`when startsWith "-" prefix`** guards detect when the user is typing an option flag.
-- **`$(command)` substitution** fetches dynamic values at completion time. Results are
-  cached for 2 seconds to avoid repeated subprocess calls while the user navigates the
-  menu.
+- **`(& command)`** fetches dynamic values at completion time. It gives a `result`, so the
+  completer says what to offer if the command fails.
 - **`Completion.described`** provides short help text for each entry.
 - **Returning `[]`** signals that no completions are available, which falls back to file
   path completion.
 
-### Shared Helper Scripts
+### Shared Modules
 
-Completer scripts can call functions defined in other scripts. For example, the bundled
-`_ssh_hosts.endo` helper extracts hosts from `~/.ssh/config`:
+Completers share code through modules. A file with a PascalCase name in a completer folder is a
+module; every other file is a completer. For example, the bundled module `SshHosts.endo` reads
+the hosts from `~/.ssh/config`:
 
 ```endo
-let ssh_hosts _ =
-    $(grep -i "^Host " ~/.ssh/config)
-        |> split "\n"
-        |> filter (_ != "")
-        |> map (fun line ->
-            match split " " line with
-            | _ :: host :: _ -> host
-            | _ -> "")
-        |> filter (_ != "")
-        |> filter (fun s -> not (contains "*" s))
+/// @return The first name on a `Host` line, or an empty string if there is none.
+let private host_name (line: str): str =
+    match split " " line with
+    | _ :: host :: _ -> host
+    | _ -> ""
+
+/// @return The names of all hosts, without patterns such as `*.example.com`. Empty if there is no
+///         configuration that can be read.
+let ssh_hosts (): list<str>
+    uses fs.read, env
+  =
+    match env "HOME" with
+    | None -> []
+    | Some home ->
+        match File.readAll $"{home}/.ssh/config" with
+        | Error _ -> []
+        | Ok config ->
+            config
+                |> lines
+                |> filter (fun line -> startsWith "host " (toLower line))
+                |> map host_name
+                |> filter (_ != "")
+                |> filter (fun host -> not (contains "*" host))
 ```
 
-The `ssh`, `scp`, and `ssh-copy-id` completers all call `ssh_hosts ()` to offer host
-completions. Files prefixed with `_` (like `_ssh_hosts.endo`) are loaded first
-alphabetically, making their functions available to other completer scripts.
+The `ssh`, `scp`, and `ssh-copy-id` completers start with `import SshHosts` and call
+`SshHosts.ssh_hosts ()` to offer host completions. A completer sees only its own definitions, its
+imports and the standard library.
 
 ### Where to Put Completers
 
-Completer scripts are loaded from two directories, in this order:
+Completer scripts are in two directories:
 
 | Location | Purpose |
 |----------|---------|
-| `~/.config/endo/completers/` | **User completers** -- loaded first, so they can override bundled ones. |
+| `~/.config/endo/completers/` | **User completers** -- they come before the bundled ones. |
 | `share/endo/completers/` (relative to the endo installation) | **Bundled completers** -- shipped with endo. |
 
 If a file with the same name exists in both directories, the user version takes precedence
-and the bundled version is skipped. All `.endo` files in each directory are loaded in
-alphabetical order.
+and the bundled version is skipped. A completer with a mistake does not run at all.
+
+Completers run when you first complete the arguments of a command that needs them. If one of
+yours is named like the command, such as `git.endo` for `git`, only that one runs. Otherwise all
+of yours run, in alphabetical order, since each can be for any command. A bundled completer runs
+only for the command of its name, and only if nothing else completes it. So name a file like its
+command: then the first **Tab** is fast.
 
 !!! tip
     To override a bundled completer, create a file with the same name in

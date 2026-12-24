@@ -2,6 +2,9 @@
 #
 # description: Unit parameter side effect
 # expect: hello
+# mode: check
+
+uses console
 
 let greet () = print "hello"
 

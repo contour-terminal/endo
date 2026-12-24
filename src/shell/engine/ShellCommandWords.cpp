@@ -87,7 +87,7 @@ namespace
                | std::ranges::to<std::vector>();
     }
 
-    /// @return The kind of the place as today's completers call it.
+    /// @return The kind of the place as the completers call it.
     [[nodiscard]] CompletionContextType typeOf(ide::CompletionSpot const& spot)
     {
         if (spot.place == CompletionPlace::Program)
@@ -117,8 +117,7 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
     _providers.push_back(std::make_unique<CommandCompleter>(
         _programs, environment, history, builtinCommands(), BuiltinCommandScore));
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
-    _providers.push_back(createCommandSpecCompleter(
-        *_processes, _programs, environment, commands::Availability::StrictLanguage));
+    _providers.push_back(createCommandSpecCompleter(*_processes, _programs, environment));
 }
 
 std::vector<CompletionItem> ShellCommandWords::complete(ide::CompletionSpot const& spot,

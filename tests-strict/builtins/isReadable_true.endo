@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: 0644 = 420 — has read bits
-# expect: true
-# mode: check
-
-uses console
-
-print (isReadable (FileMode.fromBits 420))

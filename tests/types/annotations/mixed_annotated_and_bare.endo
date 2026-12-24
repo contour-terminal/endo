@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation mixed annotated and bare
 # expect: 7
+# mode: check
 
-let f (x: int) y = x + y
+uses console
+
+let f (x: bigint) (y: bigint) = x + y
 
 print (f 3 4)

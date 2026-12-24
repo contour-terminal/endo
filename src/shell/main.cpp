@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/LogCategories.hpp>
-#include <endo-language/LogConfig.hpp>
-
-#include <lsp/LspServer.hpp>
+#include <shell/LogCategories.hpp>
+#include <shell/LogConfig.hpp>
 
 #include <core/Environment.hpp>
 #include <core/log/LogStore.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/Types.hpp>
 
+#include <array>
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +18,6 @@
 #include <string_view>
 
 #include <commands/BuiltinProcess.hpp>
-#include <dap/DapServer.hpp>
 
 #if defined(_WIN32)
     #include <windows.h>
@@ -31,38 +29,31 @@
 #include <shell/EndoVersion.hpp>
 
 #include "CheckCommand.hpp"
-#include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
 #include "ModuleFolders.hpp"
-#include "Shell.hpp"
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    #include "engine/EngineCommand.hpp"
-    #include "interactive/InteractiveCommand.hpp"
-    #include <format/StrictFormatter.hpp>
-#endif
+#include "engine/EngineCommand.hpp"
+#include "interactive/InteractiveCommand.hpp"
+#include <format/StrictFormatter.hpp>
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-    #include <agent/RunCommand.hpp>
     #include <agent/auth/LoginCommand.hpp>
     #include <agent/providers/local/ModelsCommand.hpp>
     #include <agent/tracing/TraceReplay.hpp>
 #endif
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    #include <lsp/StrictLspServer.hpp>
+#include <lsp/StrictLspServer.hpp>
 
-    #include <filesystem>
-    #include <ranges>
-    #include <utility>
-    #include <vector>
+#include <filesystem>
+#include <ranges>
+#include <utility>
+#include <vector>
 
-    #if defined(_WIN32)
-        #include <cstdio>
-        #include <tuple>
+#if defined(_WIN32)
+    #include <cstdio>
+    #include <tuple>
 
-        #include <fcntl.h>
-        #include <io.h>
-    #endif
+    #include <fcntl.h>
+    #include <io.h>
 #endif
 
 using namespace std::string_view_literals;
@@ -107,7 +98,6 @@ struct ParsedArgs
     bool noProfile = false;                    ///< Skip loading init.endo profile.
     std::string_view outputFile;               ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false;               ///< -O: optimize the compiled output module.
-    bool isIsoline = false;                    ///< --engine=isoline: use the new engine.
     bool readsLines = false;                   ///< --lines: hidden, runs the lines of standard input.
     bool wasmNoTailCall = false;               ///< Lower tail calls as plain calls (older WASM runtimes).
 };
@@ -154,7 +144,6 @@ bool isOptionOfShells(std::string_view arg, std::string_view last = "")
     return !letters.empty() && letters.find_first_not_of("il") == std::string_view::npos;
 }
 
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
 /// @param parsed The options.
 /// @return The folders where modules are looked for.
 std::vector<std::filesystem::path> moduleFoldersFor(ParsedArgs const& parsed)
@@ -163,21 +152,11 @@ std::vector<std::filesystem::path> moduleFoldersFor(ParsedArgs const& parsed)
                                core::LiveEnvironment {});
 }
 
-/// Runs what the options ask for on Isoline.
+/// Runs what the options ask for.
 /// @param parsed The options.
 /// @return The exit code.
-int runOnIsoline(ParsedArgs const& parsed)
+int runShell(ParsedArgs const& parsed)
 {
-    // Above all, a file that is only to be checked must not run.
-    for (auto const& [option, isGiven]: { std::pair { "--check"sv, parsed.checkOnly },
-                                          std::pair { "--unused-detection"sv, parsed.unusedDetection },
-                                          std::pair { "-o"sv, !parsed.outputFile.empty() } })
-        if (isGiven)
-        {
-            std::println(stderr, "endo: '{}' does not work with --engine=isoline yet", option);
-            return EXIT_FAILURE;
-        }
-
     auto const texts = [](std::vector<std::string_view> const& arguments) {
         return arguments | std::ranges::to<std::vector<std::string>>();
     };
@@ -196,7 +175,6 @@ int runOnIsoline(ParsedArgs const& parsed)
         return endo::engine::runInput(texts(parsed.scriptArgs), folders);
     return endo::interactive::runInteractive(options);
 }
-#endif
 
 ParsedArgs parseArguments(std::span<char const* const> args)
 {
@@ -274,22 +252,16 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         {
             result.wasmNoTailCall = true;
         }
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-        else if (arg == "--engine=isoline")
-        {
-            result.isIsoline = true;
-        }
-        else if (result.isIsoline && arg == "--lines")
+        else if (arg == "--lines")
         {
             result.readsLines = true;
         }
-        else if (result.isIsoline && isOptionOfShells(arg))
+        else if (isOptionOfShells(arg))
         {
             // Nothing to do: endo has no files that only a login shell reads, and it knows by itself whether
             // a user types.
         }
-#endif
-        else if ((arg == "-c" || (result.isIsoline && isOptionOfShells(arg, "c"))) && i + 1 < args.size())
+        else if ((arg == "-c" || isOptionOfShells(arg, "c")) && i + 1 < args.size())
         {
             result.command = args[++i];
             // Remaining arguments become $1, $2, ... for the command
@@ -321,35 +293,6 @@ ParsedArgs parseArguments(std::span<char const* const> args)
     }
 
     return result;
-}
-
-int executeScript(endo::Shell& shell,
-                  std::string_view scriptPath,
-                  std::span<std::string_view const> scriptArgs)
-{
-    // 1. Read the file, stripping a leading shebang line
-    auto content = endo::compile::readScriptSource(scriptPath);
-    if (!content)
-    {
-        std::print(stderr, "endo: {}\n", content.error());
-        return EXIT_FAILURE;
-    }
-
-    // 3. Set up non-interactive mode
-    shell.setInteractive(false);
-
-    // 4. Set source file path for relative module resolution
-    shell.setSourceFile(std::filesystem::canonical(std::string(scriptPath)));
-
-    // 5. Set positional parameters ($0 = script, $1... = args)
-    std::vector<std::string> params;
-    params.emplace_back(scriptPath);
-    for (auto const& arg: scriptArgs)
-        params.emplace_back(arg);
-    shell.setPositionalParameters(std::move(params));
-
-    // 6. Execute (parser validates entire script before execution)
-    return shell.execute(*content);
 }
 
 #if defined(_WIN32)
@@ -385,7 +328,7 @@ int main(int argc, char const* argv[])
 #endif
 
     auto const args = std::span(argv, static_cast<size_t>(argc));
-    auto const programName = args.empty() ? "endo"sv : std::string_view(args[0]);
+    [[maybe_unused]] auto const programName = args.empty() ? "endo"sv : std::string_view(args[0]);
 
     // A built-in command in a process of its own, for a job. It needs neither the shell nor an engine.
     if (!args.empty())
@@ -396,11 +339,7 @@ int main(int argc, char const* argv[])
     if (args.size() >= 2 && std::string_view(args[1]) == "format"sv)
     {
         auto const& files = core::platform::NativeFileSystem::instance();
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
         return endo::format::runFormatCommand(args.subspan(2), files, endo::format::formatStrict);
-#else
-        return endo::format::runFormatCommand(args.subspan(2), files);
-#endif
     }
 
     // Handle `endo check <files>` before general argument parsing. The option --check is something else.
@@ -423,7 +362,7 @@ int main(int argc, char const* argv[])
         if (args.size() < 3)
         {
             std::print(stderr, "Usage: {} agent <command>\n", programName);
-            std::print(stderr, "Available commands: login, status, logout, models, trace, run\n");
+            std::print(stderr, "Available commands: login, status, logout, models, trace\n");
             return EXIT_FAILURE;
         }
         auto const subcommand = std::string_view(args[2]);
@@ -445,20 +384,13 @@ int main(int argc, char const* argv[])
             return endo::agent::local::runModelsCommand(args.subspan(3));
         if (subcommand == "run")
         {
-            auto const runArgs = args.subspan(3);
-            auto parsedRun = endo::agent::parseAgentRunArgs(runArgs);
-            if (!parsedRun.has_value())
-            {
-                std::print(stderr, "endo agent run: {}\n", parsedRun.error());
-                return EXIT_FAILURE;
-            }
-            auto shell = endo::Shell {};
-            shell.setInteractive(false);
-            shell.loadInitScript();
-            return shell.runAgentHeadless(*parsedRun);
+            std::print(
+                stderr,
+                "endo agent run: not available with the new language yet; nor is the agent at the prompt\n");
+            return EXIT_FAILURE;
         }
         std::print(stderr, "Unknown agent command: {}\n", subcommand);
-        std::print(stderr, "Available commands: login, status, logout, models, trace, run\n");
+        std::print(stderr, "Available commands: login, status, logout, models, trace\n");
         return EXIT_FAILURE;
 #else
         std::print(stderr, "endo: agent features are not available in this build\n");
@@ -488,9 +420,7 @@ int main(int argc, char const* argv[])
     if (parsed.showVersion)
     {
         endo::printVersion();
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
         std::print("{}\n", endo::engine::describeEngine());
-#endif
         return EXIT_SUCCESS;
     }
 
@@ -500,102 +430,50 @@ int main(int argc, char const* argv[])
         return EXIT_SUCCESS;
     }
 
+    // Options that the new language does not have, or does not have yet.
+    struct GoneOption
+    {
+        bool isGiven;
+        std::string_view message;
+    };
+
+    auto const gone = std::to_array<GoneOption>({
+        { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
+          .message = "compiling to WebAssembly is gone for now, see "
+                     "https://github.com/contour-terminal/endo/issues/206" },
+        { .isGiven = parsed.launchDap,
+          .message =
+              "the debugger is gone for now, see https://github.com/contour-terminal/endo/issues/207" },
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+        { .isGiven = parsed.agentTracePath.has_value(),
+          .message =
+              "--agent-trace has nothing to trace, since the agent at the prompt is not available yet" },
+#endif
+        { .isGiven = parsed.checkOnly, .message = "--check is replaced by: endo check FILE" },
+        { .isGiven = parsed.unusedDetection,
+          .message = "--unused-detection is replaced by: endo check FILE" },
+    });
+    for (auto const& option: gone)
+        if (option.isGiven)
+        {
+            std::print(stderr, "endo: {}\n", option.message);
+            return EXIT_FAILURE;
+        }
+
     // Handle --lsp mode (launch LSP server over stdio)
     if (parsed.launchLsp)
     {
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    #if defined(_WIN32)
+#if defined(_WIN32)
         // The protocol counts bytes, and Windows writes each line feed as two of them otherwise.
         std::ignore = _setmode(_fileno(stdin), _O_BINARY);
         std::ignore = _setmode(_fileno(stdout), _O_BINARY);
-    #endif
+#endif
         auto const files = core::platform::NativeFileSystem {};
         return endo::lsp::StrictLspServer {
             std::cin, std::cout, files, moduleFoldersFor(parsed), endo::EndoVersionString
         }
             .run();
-#else
-        return endo::lsp::LspServer {}.run();
-#endif
     }
 
-    // Handle --dap mode (launch DAP server over stdio)
-    if (parsed.launchDap)
-    {
-        endo::dap::DapServer server;
-        if (parsed.logFile.has_value())
-            server.setLogFile(*parsed.logFile);
-        return server.run();
-    }
-
-#if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
-    if (parsed.isIsoline)
-        return runOnIsoline(parsed);
-#endif
-
-    // Validate --check requires -c or script file
-    if (parsed.checkOnly && parsed.command.empty() && parsed.scriptFile.empty())
-    {
-        std::print(stderr, "endo: --check requires -c <command> or a script file\n");
-        return EXIT_FAILURE;
-    }
-
-    // Handle -o FILE: compile the script to WebAssembly instead of executing it
-    if (!parsed.outputFile.empty())
-    {
-        if (parsed.scriptFile.empty())
-        {
-            std::print(stderr, "endo: -o requires a script file to compile\n");
-            return EXIT_FAILURE;
-        }
-        return endo::compile::runCompileCommand({
-            .scriptFile = parsed.scriptFile,
-            .outputFile = parsed.outputFile,
-            .optimize = parsed.optimizeOutput,
-            .tailCalls = !parsed.wasmNoTailCall,
-        });
-    }
-
-    auto shell = endo::Shell {};
-
-    for (auto const& mp: parsed.modulePaths)
-        shell.addModuleSearchPath(std::filesystem::path(mp));
-
-#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-    if (parsed.agentTracePath.has_value())
-        shell.setAgentTracePath(*parsed.agentTracePath);
-#endif
-
-    if (parsed.checkOnly)
-        shell.setCheckOnly(true);
-
-    if (parsed.unusedDetection)
-        shell.setUnusedValueDetection(true);
-
-    if (parsed.noProfile)
-        shell.setNoProfile(true);
-
-    // Handle -c command with optional arguments
-    if (!parsed.command.empty())
-    {
-        shell.setInteractive(false);
-
-        // Set positional parameters: $0 = "endo", $1... = commandArgs
-        std::vector<std::string> params;
-        params.emplace_back(programName);
-        for (auto const& arg: parsed.commandArgs)
-            params.emplace_back(arg);
-        shell.setPositionalParameters(std::move(params));
-
-        return shell.execute(std::string(parsed.command));
-    }
-
-    // Handle script file with optional arguments
-    if (!parsed.scriptFile.empty())
-    {
-        return executeScript(shell, parsed.scriptFile, parsed.scriptArgs);
-    }
-
-    // Interactive mode
-    return shell.run();
+    return runShell(parsed);
 }

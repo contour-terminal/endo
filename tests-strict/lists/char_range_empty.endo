@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Reverse range with no step → empty list
-# expect: []
-# mode: check
-
-uses console
-
-print ['z'..'a']

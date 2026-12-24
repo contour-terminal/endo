@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: More complex expression: 1 + 2 * 3 (should be 7 due to precedence)
-# mode: check
-
-uses console
-
-let x = 1 + 2 * 3

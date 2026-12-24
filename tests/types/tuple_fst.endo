@@ -2,6 +2,9 @@
 #
 # description: Tuple fst
 # expect: 1
+# mode: check
+
+uses console
 
 let fst t =
     match t with

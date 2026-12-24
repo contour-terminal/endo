@@ -3,6 +3,8 @@
 
 #include <mutex>
 
+#include <platform/KeptObject.hpp>
+
 namespace endo::platform
 {
 
@@ -16,10 +18,10 @@ namespace endo::platform
 /// thread it does not have keeps locked for ever.
 ///
 /// Process-wide, like the descriptors it guards; the counterpart of handleInheritanceMutex() on Windows.
-/// @return The one lock, for the life of the process.
+/// @return The one lock. It is there until the process has ended, see makeKept().
 [[nodiscard]] inline std::mutex& descriptorInheritanceMutex() noexcept
 {
-    static std::mutex mutex;
+    static auto& mutex = makeKept<std::mutex>();
     return mutex;
 }
 

@@ -2,5 +2,8 @@
 #
 # description: List fold empty
 # expect: 42
+# mode: check
 
-print (fold 42 (fun acc x -> acc + x) [])
+uses console
+
+print (fold 42 (fun (acc: bigint) x -> acc + x) [])

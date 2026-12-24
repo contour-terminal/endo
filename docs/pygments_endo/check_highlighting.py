@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Checks that both highlighters know every word of the strict front end.
+"""Checks that both highlighters know every word of the front end.
 
 The words, number types, effects and units are read from the C++ sources, so that a
 new one is noticed. Needs only Pygments. Run it from anywhere:
 
     python3 docs/pygments_endo/check_highlighting.py
-
-After the switch, when the strict files have taken the names of today's ones, pass them:
-
-    python3 docs/pygments_endo/check_highlighting.py --grammar \\
-        editors/vscode/syntaxes/endo.tmLanguage.json --lexer lexer:EndoLexer
 """
 
 import argparse
@@ -66,15 +61,15 @@ def spans_of_grammar(grammar: dict, text: str):
 
 def main() -> int:
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    options.add_argument("--lexer", default="lexer_strict:EndoStrictLexer")
-    options.add_argument("--grammar", default="editors/vscode/syntaxes/endo-strict.tmLanguage.json")
+    options.add_argument("--lexer", default="lexer:EndoLexer")
+    options.add_argument("--grammar", default="editors/vscode/syntaxes/endo.tmLanguage.json")
     arguments = options.parse_args()
 
     sys.path.insert(0, str(HERE))
     module, name = arguments.lexer.split(":")
     lexer = getattr(importlib.import_module(module), name)(stripnl=False, ensurenl=False)
     grammar = json.loads((ROOT / arguments.grammar).read_text(encoding="utf-8"))
-    sample = (HERE / "strict-sample.endo.txt").read_text(encoding="utf-8")
+    sample = (HERE / "sample.endo.txt").read_text(encoding="utf-8")
 
     keywords = table("src/frontend/syntax/TokenCursor.cpp", "constexpr auto Words = std::array", r'\.text = "(\w+)"')
     types = table("src/frontend/check/NameTable.cpp", "constexpr auto NumberTypes", r'"(\w+)"')

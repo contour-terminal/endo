@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List fold product
-# expect: 120
-# mode: check
-
-uses console
-
-print (fold 1 (fun (acc: bigint) x -> acc * x) [1; 2; 3; 4; 5])

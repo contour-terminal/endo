@@ -2,7 +2,10 @@
 #
 # description: ? operator on env result: unwraps Some
 # mock-env: HOME=/home/user
+# mode: check
 
-let unwrap opt = opt?
+uses env
+
+let unwrap (opt: option<str>) = Some (opt?)
 
 let r = unwrap (env "HOME")

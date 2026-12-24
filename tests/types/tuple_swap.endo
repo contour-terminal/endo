@@ -2,6 +2,9 @@
 #
 # description: Tuple swap
 # expect: 21
+# mode: check
+
+uses console
 
 let fst t =
     match t with

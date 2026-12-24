@@ -1,5 +1,4 @@
-# The engine of the prompt on Isoline, a library of its own so that its tests need neither today's shell nor CoreVM.
-# Only with ENDO_ISOLINE_SHELL.
+# The engine of the prompt on Isoline, a library of its own so that its tests do not need the shell.
 add_library(endo-engine STATIC
     ConfigTrust.cpp
     ConfigTrust.hpp
@@ -42,7 +41,7 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-engine endo-engine endo-codegen endo-runtime core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-engine PRIVATE
-        ENDO_SHIPPED_COMPLETERS="${CMAKE_SOURCE_DIR}/data/strict/completers"
+        ENDO_SHIPPED_COMPLETERS="${CMAKE_SOURCE_DIR}/data/completers"
         ENDO_TREES_FOLDER="${CMAKE_SOURCE_DIR}/tests-trees"
         ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
     )

@@ -74,6 +74,15 @@ TEST_CASE("prompt.control")
     });
 }
 
+TEST_CASE("prompt.interrupted_line")
+{
+    auto prompt = TestPrompt {};
+    std::ignore = prompt("true");
+    prompt.session->interruptLine();
+    CHECK(prompt.session->look().lastExitCode == 130);
+    CHECK(prompt("echo $?").output() == "130\n");
+}
+
 TEST_CASE("prompt.exit_code")
 {
     checkRows(std::vector<PromptRow> {

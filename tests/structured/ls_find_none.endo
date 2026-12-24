@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find a file with size > 10000 — should be None
-# mode: structured
 # expect: none
+# mock-system: structured
+# mode: check
 
-match ls |> find (_.size > 10000) with
+uses console, fs.read
+
+match (ls ".")? |> find (_.size > 10000B) with
 | Some f -> print f.name
 | None -> print "none"

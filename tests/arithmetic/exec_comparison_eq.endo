@@ -2,6 +2,9 @@
 #
 # description: Comparison via guard expression (avoids matching on boolean directly)
 # expect: 1
+# mode: check
+
+uses console
 
 let r =
     match 0 with

@@ -2,6 +2,9 @@
 #
 # description: Exec print with let binding
 # expect: test
+# mode: check
+
+uses console
 
 let x = "test"
 

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: all files have size > 0
-# mode: structured
 # expect: false
+# mock-system: structured
+# mode: check
 
-print (ls |> filter (_.size > 0) |> isEmpty)
+uses console, fs.read
+
+print ((ls ".")? |> filter (_.size > 0B) |> isEmpty)

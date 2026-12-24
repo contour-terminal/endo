@@ -2,5 +2,8 @@
 #
 # description: List concat chained
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 print ([1] @ [2] @ [3])

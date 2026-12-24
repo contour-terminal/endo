@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Test step by step
-# mode: ir-only
+# mode: check
 
-let f x = x??
+let f (x: option<option<i64>>) = Some (x??)
 
-let r = f 5
+let r = f (Some (Some 5))

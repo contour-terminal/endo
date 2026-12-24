@@ -2,5 +2,8 @@
 #
 # description: List hof filter length
 # expect: 2
+# mode: check
+
+uses console
 
 print (length (filter (_ > 3) [1; 2; 3; 4; 5]))

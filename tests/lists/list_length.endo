@@ -3,5 +3,8 @@
 # description: List length builtin
 # expect: 3
 # expect:
+# mode: check
+
+uses console
 
 println (length [10; 20; 30])

@@ -2,6 +2,9 @@
 #
 # description: List sortBy partial
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 let sortAsc = sortBy (_)
 

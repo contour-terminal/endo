@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ls with tilde path piped into F# pipeline
-# mode: structured
 # expect-nonempty
+# expect: 3
+# mock-system: structured
+# mode: check
 
-ls ~ |> length |> print
+uses console, fs.read, env
+
+(ls (Command.home ""))? |> length |> print

@@ -2,6 +2,9 @@
 #
 # description: If expr with comparison
 # expect: 5
+# mode: check
+
+uses console
 
 let id x = x
 

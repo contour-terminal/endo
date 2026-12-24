@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Docker ps count with length
-# mode: structured
-# expect: 2
-
-docker ps |> filter (_.ports |> contains "tcp") |> length |> print _

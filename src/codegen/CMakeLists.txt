@@ -1,5 +1,4 @@
-# The code generator, which turns typed trees into WebAssembly modules for Isoline. endo itself links it only with
-# ENDO_ISOLINE_SHELL; see ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
+# The code generator, which turns typed trees into WebAssembly modules for Isoline. See ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 if(ENDO_USE_ISOLINE)
     add_library(endo-codegen STATIC
         Bigints.cpp

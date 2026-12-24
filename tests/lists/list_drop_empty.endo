@@ -2,5 +2,10 @@
 #
 # description: List drop empty
 # expect: []
+# mode: check
 
-print (drop 3 [])
+uses console
+
+let empty: list<i64> = []
+
+print (drop 3 empty)

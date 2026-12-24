@@ -1,4 +1,8 @@
-let claude_complete args prefix =
+// Completer for claude
+
+uses state
+
+let claude_complete (args: list<str>) (prefix: str) =
     let subcommands = [
         Completion.described "mcp" "Manage MCP servers";
         Completion.described "auth" "Manage authentication";
@@ -9,7 +13,8 @@ let claude_complete args prefix =
         Completion.described "update" "Update Claude"
     ]
     let options = [
-        Completion.described "--help" "Show help"; Completion.described "-h" "Show help";
+        Completion.described "--help" "Show help";
+        Completion.described "-h" "Show help";
         Completion.described "--version" "Show version";
         Completion.described "--verbose" "Verbose output";
         Completion.described "-v" "Verbose output";
@@ -21,7 +26,8 @@ let claude_complete args prefix =
         Completion.described "-r" "Resume conversation";
         Completion.described "--continue" "Continue conversation";
         Completion.described "-c" "Continue conversation";
-        Completion.described "--print" "Print mode"; Completion.described "-p" "Print mode";
+        Completion.described "--print" "Print mode";
+        Completion.described "-p" "Print mode";
         Completion.described "--output-format" "Output format";
         Completion.described "--input-format" "Input format";
         Completion.described "--max-turns" "Max agent turns";
@@ -34,10 +40,15 @@ let claude_complete args prefix =
         Completion.described "--no-profile" "Disable profile";
         Completion.described "--profile" "Profile name";
         Completion.described "--effort" "Effort level";
-        Completion.described "--yes" "Auto-confirm"; Completion.described "-y" "Auto-confirm"
+        Completion.described "--yes" "Auto-confirm";
+        Completion.described "-y" "Auto-confirm"
     ]
     let models = [
-        "opus"; "sonnet"; "haiku"; "claude-opus-4-6"; "claude-sonnet-4-6";
+        "opus";
+        "sonnet";
+        "haiku";
+        "claude-opus-4-6";
+        "claude-sonnet-4-6";
         "claude-haiku-4-5-20251001"
     ]
     let permission_modes = ["default"; "plan"; "auto"; "bypassPermissions"]
@@ -55,7 +66,8 @@ let claude_complete args prefix =
         Completion.described "reset" "Reset MCP config"
     ]
     let auth_subcommands = [
-        Completion.described "login" "Log in"; Completion.described "logout" "Log out";
+        Completion.described "login" "Log in";
+        Completion.described "logout" "Log out";
         Completion.described "status" "Show auth status"
     ]
     let plugin_subcommands = [
@@ -70,11 +82,12 @@ let claude_complete args prefix =
     match args with
     | [] when startsWith "-" prefix -> options
     | [] -> subcommands
-    | ["--model"] | ["--fallback-model"] | [_; "--model"] | [_; "--fallback-model"] -> models
-    | ["--permission-mode"] | [_; "--permission-mode"] -> permission_modes
-    | ["--output-format"] | [_; "--output-format"] -> output_formats
-    | ["--input-format"] | [_; "--input-format"] -> input_formats
-    | ["--effort"] | [_; "--effort"] -> effort_levels
+    | ["--model"] | ["--fallback-model"] | [_; "--model"] | [_; "--fallback-model"] ->
+        models |> map Completion.entry
+    | ["--permission-mode"] | [_; "--permission-mode"] -> permission_modes |> map Completion.entry
+    | ["--output-format"] | [_; "--output-format"] -> output_formats |> map Completion.entry
+    | ["--input-format"] | [_; "--input-format"] -> input_formats |> map Completion.entry
+    | ["--effort"] | [_; "--effort"] -> effort_levels |> map Completion.entry
     | [_] when startsWith "-" prefix -> options
     | ["mcp"] -> mcp_subcommands
     | ["auth"] -> auth_subcommands

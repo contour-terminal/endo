@@ -2,5 +2,10 @@
 #
 # description: List distinct empty
 # expect: []
+# mode: check
 
-print (distinct [])
+uses console
+
+let empty: list<i64> = []
+
+print (distinct empty)

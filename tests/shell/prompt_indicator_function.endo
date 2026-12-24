@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: shell_prompt_indicator accepts a function value (no runtime error)
+# description: Prompt.indicator takes a function with a name
 # expect: ok
-# mode: shell
+# mode: check
+# session-file: init
+
+uses console, state
 
 let myPrompt () = "=> "
 
-shell_prompt_indicator <- myPrompt
+Prompt.indicator <- myPrompt
 println "ok"

@@ -2,6 +2,9 @@
 #
 # description: Tuple dot mixed named and numeric
 # expect: 10
+# mode: check
+
+uses console
 
 let t = (10, 20)
 

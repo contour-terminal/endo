@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Defer expensive computations until their results are needed
+# expect: Basic: 42
+# expect: Selected fibonacci: 610
+# expect: First force:  55
+# expect: Second force: 55
+# expect: Same result:  true
+# expect: 42
+# expect:
+# source-file: examples/lazy_evaluation.endo
+# mode: check

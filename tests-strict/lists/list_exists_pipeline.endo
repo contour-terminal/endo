@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List exists pipeline
-# expect: true
-# mode: check
-
-uses console
-
-print ([1; 2; 3; 4; 5] |> exists (_ > 3))

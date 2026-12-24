@@ -1,3 +1,0 @@
-process_subst_write_redirect_builtin: `>(…)` is not available yet (D5 of docs/internals/prompt.md)
-process_subst_write_redirect_external: `>(…)` is not available yet (D5 of docs/internals/prompt.md)
-env_block_directive_substitution: `set X Y` is gone, and a block in front of a built-in command is an error

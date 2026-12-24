@@ -1,7 +1,0 @@
-list_each_returns_unit: the result of `each` is `()`, which `print` shows as `()`; today it shows 0
-list_dot_last: an earlier, wider test under this name; it shows head, tail and isEmpty too, and `last` gives an option
-list_fold_pipeline: an earlier, wider test under this name; other values, also a result of another type than the elements
-list_groupBy_pipeline: an earlier, wider test under this name; it adds the empty list
-list_range_step: an earlier, wider test under this name; it adds a range that counts down
-list_env_calls_in_list: the old test printed HOME and PATH of the machine; it reads two variables that are not set now
-list_homogeneous_options: the old test printed HOME and PATH of the machine; it reads two variables that are not set now

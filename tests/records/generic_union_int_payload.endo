@@ -2,6 +2,9 @@
 #
 # description: Generic union with integer payload
 # expect: 99
+# mode: check
+
+uses console
 
 type Box<'a> =
     | Wrap of 'a

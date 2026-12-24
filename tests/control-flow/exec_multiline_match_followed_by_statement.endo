@@ -2,6 +2,9 @@
 #
 # description: Multi-line match followed by another let binding
 # expect: 1020
+# mode: check
+
+uses console
 
 let classify n =
     match n with

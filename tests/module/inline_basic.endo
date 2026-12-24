@@ -1,7 +1,10 @@
 # description: Inline module with qualified access
 # expect: 10
-module Helpers =
-    let double (x: int): int = x * 2
+# mode: check
 
+uses console
+
+module Helpers =
+    let double (x: bigint): bigint = x * 2
 
 print (Helpers.double 5)

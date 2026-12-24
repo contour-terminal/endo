@@ -2,6 +2,9 @@
 #
 # description: Stmt while basic
 # expect: 321
+# mode: check
+
+uses console
 
 let mut x = 3
 

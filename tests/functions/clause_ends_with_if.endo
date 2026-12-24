@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A clause that ends with an if over several lines, before the = of the function
+# expect: 5
+# mode: check
+
+# Left as written, since a clause ends with an `if` over several lines.
+# endo format off
+uses console
+
+let near_zero (x: i64): i64
+    requires
+        if x > 0 then
+            x < 9
+        else
+            x > -9
+  =
+    x
+
+println (near_zero 5)

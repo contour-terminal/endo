@@ -2,6 +2,9 @@
 #
 # description: Let export expression
 # expect: 3
+# mode: check
+
+uses console, env
 
 let export X = 1 + 2
 

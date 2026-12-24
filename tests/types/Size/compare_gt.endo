@@ -2,5 +2,8 @@
 #
 # description: Size greater-than comparison
 # expect: true
+# mode: check
+
+uses console
 
 print (1GB > 1MB)

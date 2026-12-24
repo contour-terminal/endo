@@ -2,8 +2,11 @@
 #
 # description: Optional chain some
 # expect: Alice
+# mode: check
 
-type P = { name: string; age: int }
+uses console
+
+type P = { name: str; age: i64 }
 
 let x = Some { name = "Alice"; age = 30 }
 

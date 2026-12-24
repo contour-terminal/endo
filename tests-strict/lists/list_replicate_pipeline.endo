@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: 7 |> replicate 3 → [7; 7; 7]
-# expect: [7; 7; 7]
-# mode: check
-
-uses console
-
-print (7 |> replicate 3)

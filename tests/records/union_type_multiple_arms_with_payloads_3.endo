@@ -2,10 +2,13 @@
 #
 # description: Direct match with different constructor variants — no function inlining
 # expect: 0
+# mode: check
+
+uses console
 
 type Shape =
-    | Circle of int
-    | Rectangle of int * int
+    | Circle of i64
+    | Rectangle of i64 * i64
     | Point
 
 let s = Point

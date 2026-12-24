@@ -2,5 +2,8 @@
 #
 # description: List hof map with range
 # expect: [1; 4; 9; 16; 25]
+# mode: check
+
+uses console
 
 print (map (_ * _) [1..5])

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Option variable should be tracked for scope-based release
-# mode: ir-only
+# mode: check
 
 let x = Some 42
 
