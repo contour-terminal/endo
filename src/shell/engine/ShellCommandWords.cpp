@@ -7,14 +7,20 @@
 #include <shell/completion/HistoryCompleter.hpp>
 #include <shell/engine/ShellCommandWords.hpp>
 
+#include <core/Utf8Path.hpp>
+#include <core/platform/PathUtils.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <commands/SystemText.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/check/ClosestName.hpp>
@@ -52,6 +58,11 @@ namespace
                            | std::ranges::to<std::string>();
         return std::ranges::any_of(SecretWords, [&](auto word) { return upper.contains(word); })
                || (value.contains("://") && value.contains('@'));
+    }
+
+    [[nodiscard]] bool isControl(char character) noexcept
+    {
+        return static_cast<unsigned char>(character) < 0x20 || character == 0x7F;
     }
 
     /// @return A value in one short line.
@@ -108,6 +119,8 @@ ShellCommandWords::ShellCommandWords(core::platform::ProcessEnvironment const& e
                                      core::platform::FileSystem const& files,
                                      RegisteredCompletion registered):
     _environment { environment },
+    _workingDirectory { workingDirectory },
+    _fileSystem { files },
     _processes { createNativeProcessProvider() },
     _programs { environment, files },
     _files { std::make_unique<FileCompleter>(environment, files) },
@@ -222,6 +235,45 @@ std::string ShellCommandWords::closestCommand(std::string_view name) const
     for (auto const& [program, path]: _programs.entriesIfFast(MostFilesToRead))
         closest.consider(program);
     return closest.best();
+}
+
+std::string ShellCommandWords::closestFolder(std::string_view folder) const
+{
+    auto const written = core::pathFromUtf8(folder);
+    auto const base = commands::currentDirectory(_workingDirectory);
+    if (!written || !base)
+        return {};
+    auto corrected = std::filesystem::path {};
+    auto isCorrected = false;
+    for (auto const& part: *written)
+    {
+        auto const parent = *base / corrected;
+        corrected /= part;
+        if (isCorrected || part.empty() || _fileSystem.exists(*base / corrected))
+            continue;
+        auto const entries = _fileSystem.listDirectory(parent);
+        if (!entries)
+            return {};
+        // Sorted, since the first of several equally close ones counts.
+        auto names = std::set<std::string> {};
+        for (auto const& entry: *entries)
+            // One with control characters could do something to the terminal.
+            if (auto name = core::pathToUtf8(entry.path.filename());
+                _fileSystem.isDirectory(entry.path) && std::ranges::none_of(name, isControl))
+                names.insert(std::move(name));
+        auto const asked = core::pathToUtf8(part);
+        auto closest = frontend::ClosestName { asked };
+        for (auto const& name: names)
+            closest.consider(name);
+        auto const best = core::pathFromUtf8(closest.best());
+        if (!best || best->empty())
+            return {};
+        corrected.replace_filename(*best);
+        isCorrected = true;
+    }
+    return isCorrected && _fileSystem.isDirectory(*base / corrected)
+               ? core::platform::normalizePath(corrected)
+               : std::string {};
 }
 
 std::vector<Completion> const& ShellCommandWords::offeredFor(ide::CompletionSpot const& spot)

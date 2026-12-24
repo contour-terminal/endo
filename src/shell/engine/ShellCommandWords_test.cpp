@@ -170,6 +170,28 @@ TEST_CASE("ShellCommandWords: what a command could have been", "[strict-line]")
     CHECK(shell.words.closestCommand("x").empty());
 }
 
+TEST_CASE("ShellCommandWords: the closest folder", "[strict-line]")
+{
+    auto shell = TestShell {};
+    REQUIRE(shell.workingDirectory.changeDirectory("/work").has_value());
+    for (auto const* const name: { "/work/projects/endo", "/work/projects/isoline", "/work/bad\033name" })
+        shell.files.addDirectory(name);
+    shell.files.addFile("/work/projekts", "");
+    CHECK(shell.words.closestFolder("/work/projcts") == "/work/projects");
+    CHECK(shell.words.closestFolder("/work/projcts/endo") == "/work/projects/endo");
+    CHECK(shell.words.closestFolder("/work/projects/isolnie/") == "/work/projects/isoline/");
+    // Relative to the working directory.
+    CHECK(shell.words.closestFolder("projcts") == "projects");
+    CHECK(shell.words.closestFolder("./projcts") == "./projects");
+    CHECK(shell.words.closestFolder("projects/../projcts") == "projects/../projects");
+
+    // The corrected one has to exist.
+    CHECK(shell.words.closestFolder("/work/projcts/none").empty());
+    CHECK(shell.words.closestFolder("/work/zzz_unlikely").empty());
+    CHECK(shell.words.closestFolder("/work/bad-name").empty());
+    CHECK(shell.words.closestFolder("").empty());
+}
+
 TEST_CASE("ShellCommandWords: a function of the user that fails", "[strict-line]")
 {
     auto shell = TestShell {};

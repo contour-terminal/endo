@@ -13,16 +13,10 @@ namespace endo::platform
 
 namespace
 {
-    /// What sendSignal() takes for a whole group.
-    core::platform::ProcessId groupOf(core::platform::ProcessId leader)
-    {
-        return static_cast<core::platform::ProcessId>(-static_cast<std::int64_t>(leader));
-    }
-
     void send(ProcessManager& manager, core::platform::ProcessId process, SignalReach reach, int signal)
     {
         // Windows knows such groups only to end them, and only if they were started as groups.
-        if (reach == SignalReach::Process || !manager.sendSignal(groupOf(process), signal))
+        if (reach == SignalReach::Process || !manager.signalGroup(process, signal))
             std::ignore = manager.sendSignal(process, signal);
     }
 
@@ -44,7 +38,7 @@ namespace
             if (round != 0)
                 std::this_thread::sleep_for(std::chrono::milliseconds { 1 });
             // Fails if nobody is left, which is fine.
-            if (!manager.sendSignal(groupOf(leader), SIGKILL))
+            if (!manager.signalGroup(leader, SIGKILL))
                 return;
         }
     }

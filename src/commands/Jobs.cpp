@@ -114,8 +114,7 @@ namespace
         {
             if (group == core::platform::InvalidProcessId || living().empty())
                 return;
-            auto const everybody = static_cast<ProcessId>(-static_cast<std::int64_t>(group));
-            if (manager->sendSignal(everybody, signal))
+            if (manager->signalGroup(group, signal))
                 return;
             // Windows knows such groups only to end them.
             for (auto const& process: living())

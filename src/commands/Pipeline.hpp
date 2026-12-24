@@ -198,6 +198,10 @@ struct Services
     /// Empty if there is never more to say.
     std::function<std::string(std::string_view name)> explainMissing;
 
+    /// Gets a folder that `cd` did not find, as it was written, and says what stands behind the message, as
+    /// @ref explainMissing.
+    std::function<std::string(std::string_view folder)> explainMissingFolder;
+
     /// Job control, or null where there is none: in scripts, files and `endo -c`. With it, printed pipelines
     /// that contain a program become jobs, see Jobs.
     Jobs* jobs = nullptr;

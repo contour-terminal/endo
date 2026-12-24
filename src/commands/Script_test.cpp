@@ -75,6 +75,24 @@ TEST_CASE("cd changes the directory and its variables", "[commands]")
     CHECK(services.environment.get("PWD") == "/home/user");
 }
 
+TEST_CASE("cd says more about a folder that is not there", "[commands]")
+{
+    auto services = Services {};
+    services.files.addFile("/file", "");
+    services.workingDirectory.addValidPath("/there");
+    auto const asked = [&services](std::string const& folder) {
+        return runWith(services, { "cd", folder }).errors;
+    };
+    CHECK_FALSE(asked("/thre").contains("did you mean"));
+
+    services.explainMissingFolder = [](std::string_view folder) {
+        return std::format(", got {}", folder);
+    };
+    CHECK(asked("/thre").ends_with(", got /thre\n"));
+    // Nothing is missing here, there is another reason.
+    CHECK_FALSE(asked("/file").contains("got"));
+}
+
 TEST_CASE("cd exports its variables", "[commands]")
 {
     /// Notes what is exported.

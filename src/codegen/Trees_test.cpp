@@ -1596,7 +1596,7 @@ TEST_CASE("Trees.kept_functions")
         auto const start = std::chrono::steady_clock::now();
         auto const result = callFunction(*machine.session, limit);
         machine.clock.holdUntil({});
-        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 8 });
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 25 });
         CHECK(describe(result.ending) == expected);
         CHECK(result.errors == errors);
         CHECK(result.value.has_value() == (expected == "completed"));

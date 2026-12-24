@@ -70,6 +70,7 @@ cd -
 
 **Description:** Changes the shell's working directory. With no argument, changes to `$HOME`.
 Supports tilde expansion (`~`, `~user`). Use `cd -` to switch to the previous working directory (`$OLDPWD`).
+If you type a directory that does not exist, the message names one with a similar name, if there is one.
 
 **Example:**
 

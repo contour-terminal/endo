@@ -3,6 +3,7 @@
 
 #include <lsp/FileUri.hpp>
 #include <lsp/LspTypes.hpp>
+#include <lsp/MessageQueue.hpp>
 #include <lsp/Protocol.hpp>
 #include <lsp/StrictLspServer.hpp>
 
@@ -34,7 +35,6 @@ using editor_protocol::ErrorCode;
 using editor_protocol::makeErrorResponse;
 using editor_protocol::makeNotification;
 using editor_protocol::makeResponse;
-using editor_protocol::readMessageBody;
 using editor_protocol::writeMessage;
 
 namespace
@@ -236,21 +236,21 @@ StrictLspServer::StrictLspServer(std::istream& input,
 
 int StrictLspServer::run()
 {
+    auto messages = MessageQueue { _input };
     auto isShutDown = false;
     while (_stage != Stage::Ended)
     {
-        auto const text = readMessageBody(_input);
-        if (!text)
+        auto const message = messages.next();
+        if (!message)
             break;
-        // The length is known also if the text makes no sense, so the next message can be read.
-        auto const message = Json::parse(*text, nullptr, false);
-        if (message.is_discarded())
+        if (message->is_discarded())
             writeMessage(_output, makeErrorResponse(nullptr, ErrorCode::ParseError, "This is no JSON"));
-        else if (!message.is_object())
+        else if (!message->is_object())
             writeMessage(_output,
                          makeErrorResponse(nullptr, ErrorCode::InvalidRequest, "A message is an object"));
-        else
-            dispatch(message);
+        // Whoever types faster than a document is analysed would wait for all texts in between.
+        else if (!messages.isOutdated(*message))
+            dispatch(*message);
         isShutDown = isShutDown || _stage == Stage::ShuttingDown;
     }
     return isShutDown ? 0 : 1;

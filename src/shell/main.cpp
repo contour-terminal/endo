@@ -471,6 +471,8 @@ int main(int argc, char const* argv[])
         std::ignore = _setmode(_fileno(stdin), _O_BINARY);
         std::ignore = _setmode(_fileno(stdout), _O_BINARY);
 #endif
+        // The server reads in one thread and writes in another.
+        std::cin.tie(nullptr);
         auto const files = core::platform::NativeFileSystem {};
         return endo::lsp::StrictLspServer {
             std::cin, std::cout, files, moduleFoldersFor(parsed), endo::EndoVersionString

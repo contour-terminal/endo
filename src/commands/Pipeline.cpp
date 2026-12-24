@@ -747,7 +747,8 @@ namespace
                          .output = stage.streams.output->handle(),
                          .errors = stage.streams.errors->handle(),
                          .stop = stop,
-                         .variablesToChange = &services.environment };
+                         .variablesToChange = &services.environment,
+                         .explainMissingFolder = &services.explainMissingFolder };
     }
 
     /// The ending of a built-in command that threw an exception.

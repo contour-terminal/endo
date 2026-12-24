@@ -80,16 +80,11 @@ namespace
                                        randomNumbers() };
     };
 
-    /// @return The folders of the completers that Endo ships: what is installed, then the source tree.
+    /// @return The folders of the completers that Endo ships; none if it does not know where it is itself.
     std::vector<std::filesystem::path> shippedCompleterFolders()
     {
-        auto folders = std::vector<std::filesystem::path> {};
-        if (auto installed = platform::resolveDataDir("completers"); !installed.empty())
-            folders.push_back(std::move(installed));
-#if defined(ENDO_COMPLETERS_DIR)
-        folders.emplace_back(ENDO_COMPLETERS_DIR);
-#endif
-        return folders;
+        auto folder = platform::resolveDataDir("completers");
+        return folder.empty() ? std::vector<std::filesystem::path> {} : std::vector { std::move(folder) };
     }
 
     /// Runs the shell. All that it has opened is closed at the end.

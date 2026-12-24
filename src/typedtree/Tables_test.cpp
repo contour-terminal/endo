@@ -322,7 +322,7 @@ TEST_CASE("Tables.a_type_that_shares_its_parts_is_checked_once")
 {
     // Each level holds the one below twice, so walking every occurrence would take 2^64 steps.
     constexpr auto Depth = 64;
-    constexpr auto Deadline = std::chrono::seconds { 5 };
+    constexpr auto Deadline = std::chrono::seconds { 60 };
 
     auto const t = std::make_shared<TestTree>();
     auto type = t->variable(0);

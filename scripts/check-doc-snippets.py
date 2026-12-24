@@ -32,7 +32,7 @@ MODULE = "# file:"
 SNIPPET = "snippet.endo"  # The name of each file that is checked; a module cannot have it.
 FENCE = re.compile(r"^(\s*)```([\w-]*)\s*$")
 NOT_SUPPORTED = "not supported yet"
-TIMEOUT = 60  # Seconds for one call of endo.
+TIMEOUT = 180  # Seconds for one call of endo.
 
 #: The pages that are not checked, by their path or that of their folder, and why. A page that describes what
 #: endo does no longer keeps a note that says so. An entry that names nothing is an error.

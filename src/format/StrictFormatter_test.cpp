@@ -2,7 +2,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -17,6 +16,7 @@
 #include <format/StrictFormatter.hpp>
 #include <format/Verification.hpp>
 #include <frontend/SourcePosition.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Printer.hpp>
 
@@ -405,15 +405,13 @@ TEST_CASE("StrictFormatter: a long sum takes no longer than its length says", "[
             source += " + value" + std::to_string(term);
         return source + "\n";
     };
-    auto const timeOf = [](std::string const& source) {
-        auto const start = std::chrono::steady_clock::now();
-        CHECK(formatStrict(source, "test.endo").has_value());
-        return std::chrono::steady_clock::now() - start;
+    auto const secondsFor = [](std::string const& source) {
+        return endo::frontend::testing::timeOf([&] { CHECK(formatStrict(source, "test.endo").has_value()); });
     };
-    auto const little = timeOf(sum(50));
-    auto const much = timeOf(sum(200));
+    auto const little = secondsFor(sum(50));
+    auto const much = secondsFor(sum(200));
     // Four times as long: about four times the time, and never the sixty-four of a cubic one.
-    CHECK(much < (20 * little) + std::chrono::milliseconds { 500 });
+    CHECK(much < (20 * little) + 0.5);
 }
 
 TEST_CASE("StrictFormatter: the time grows with the length, also with comments", "[format]")
@@ -424,15 +422,13 @@ TEST_CASE("StrictFormatter: the time grows with the length, also with comments",
             source += std::format("# about {0}\nlet value{0} = {0} + 1 # behind\n", index);
         return source;
     };
-    auto const timeOf = [](std::string const& source) {
-        auto const start = std::chrono::steady_clock::now();
-        CHECK(formatStrict(source, "test.endo").has_value());
-        return std::chrono::steady_clock::now() - start;
+    auto const secondsFor = [](std::string const& source) {
+        return endo::frontend::testing::timeOf([&] { CHECK(formatStrict(source, "test.endo").has_value()); });
     };
-    auto const little = timeOf(definitions(800));
-    auto const much = timeOf(definitions(3200));
+    auto const little = secondsFor(definitions(800));
+    auto const much = secondsFor(definitions(3200));
     // Four times as long: about four times the time, and not the sixteen of a quadratic one.
-    CHECK(much < (10 * little) + std::chrono::milliseconds { 500 });
+    CHECK(much < (10 * little) + 0.5);
 }
 
 TEST_CASE("StrictFormatter: all statements that differ are kept at once", "[format]")

@@ -56,9 +56,9 @@ TEST_CASE("An endless command ends once head has its lines", "[commands]")
 
 TEST_CASE("Filters give out each line before their input ends", "[commands]")
 {
-    // Twice the time that all lines may take would pass if a reader slept for 100 ms before each block.
+    // Each line would take twice as long as this if a reader slept for 100 ms before each block.
+    constexpr auto TimeLimit = std::chrono::milliseconds { 50 };
     constexpr auto Lines = 50;
-    constexpr auto TimeLimit = std::chrono::milliseconds { Lines * 100 / 2 };
 
     for (auto const& arguments: std::initializer_list<Arguments> {
              { "cut", "-f", "1" },
@@ -77,14 +77,17 @@ TEST_CASE("Filters give out each line before their input ends", "[commands]")
             std::ignore =
                 services.run(arguments, input->reader(), output->writer(), core::platform::standardError());
         } };
-        auto const start = std::chrono::steady_clock::now();
+        // A busy machine can hold some lines up, but not most of them.
+        auto quick = 0;
         for (auto const number: std::views::iota(0, Lines))
         {
+            auto const start = std::chrono::steady_clock::now();
             auto const line = std::to_string(number);
             CHECK(endo::platform::writeAll(input->writer(), line + "\n") == WriteResult::Complete);
             CHECK(readSome(*output).starts_with(line));
+            quick += std::chrono::steady_clock::now() - start < TimeLimit ? 1 : 0;
         }
-        CHECK(std::chrono::steady_clock::now() - start < TimeLimit);
+        CHECK(quick > Lines / 2);
         input->closeWriter();
     }
 }

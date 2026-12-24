@@ -407,7 +407,14 @@ int runCd(Context& context, std::span<CommandWord const> arguments)
         if (auto const set = directories.assign(name, value); !set)
             return fail(std::format("cannot set {}: {}", name, toString(set.error())));
     if (auto const changed = context.workingDirectory.changeDirectory(target); !changed)
-        return fail(std::format("cannot change to '{}': {}", target, toString(changed.error())));
+    {
+        auto const* const explain = context.explainMissingFolder;
+        auto const isMissing = explain != nullptr && *explain && !context.files.exists(asked);
+        return fail(std::format("cannot change to '{}': {}{}",
+                                target,
+                                toString(changed.error()),
+                                isMissing ? (*explain)(target) : std::string {}));
+    }
     directories.keep();
 
     // The system's name has no links in it. If it knows none, what was asked for stays.
