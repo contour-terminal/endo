@@ -91,8 +91,9 @@ class SessionModules
     {
         ModuleExports imported; ///< The modules, by the names in the import lines. Also those with errors.
         /// The modules that it needs, directly or not, sorted by path, with the texts that are used. Without
-        /// those that an import found through the module folders, and without the neighbours of these. One
-        /// that is next to the file belongs here, also if the file itself lies below a module folder.
+        /// those that an import found through the module folders, and without the neighbours of these. But
+        /// all that lies at or below the folder of the file belongs here, however it was found. If the file
+        /// is in a folder that lies in a module folder, that whole folder counts.
         std::vector<NeededFile> files;
         std::vector<NeededImport> imports;   ///< Which of these the file imports itself.
         ReadImports read;                    ///< What was read for this.
@@ -149,7 +150,10 @@ class SessionModules
     [[nodiscard]] bool isAsBefore(Module const& former, ReadImports const* read) const;
     [[nodiscard]] bool dropOtherImports(ImportGraph const& graph, std::span<std::vector<Need> const> needs);
     void noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded);
-    void addFiles(std::vector<Need> const& needs, std::span<Module const> modules, Loaded& loaded) const;
+    void addFiles(std::vector<Need> const& needs,
+                  std::span<Module const> modules,
+                  std::span<std::filesystem::path const> project,
+                  Loaded& loaded) const;
 
     Catalogue const* _catalogue;
     core::platform::FileSystem const* _files;
