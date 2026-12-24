@@ -4,9 +4,11 @@
 # expect: a
 # expect: true
 # mode: check
+# only-on: posix
 
 uses process
 
+ignore (& sh -c "exit 0")
 ignore (File.writeAll "file" "a")
 println (File.readAll "file" ?| "")
 println (env "HOME").isSome

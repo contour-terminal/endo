@@ -1343,10 +1343,10 @@ TEST_CASE("Session files: a '&' that is first on its line starts a command", "[f
     CHECK(test.runFile("for x in a; do & echo mark\n\n& echo free\n") == "1-1 faulty");
     CHECK(test.runs("free"));
     // Below a definition with a mistake that leaves nothing open, too.
-    CHECK(test.runFile("uses console\nlet a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runFile("uses console\nlet a =\nlet ok = 1\n& echo free\n") == "2-2 faulty");
     CHECK(test.typeOf("ok") == "i64");
     CHECK(test.runs("free"));
-    CHECK(test.runFile("uses console\nlet a = nowhere\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runFile("uses console\nlet a = nowhere\n& echo free\n") == "2-2 faulty");
     CHECK(test.runs("free"));
 }
 

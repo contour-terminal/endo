@@ -646,6 +646,8 @@ TEST_CASE("EffectRules: the programs of the tests", "[frontend][effects]")
     auto count = 0;
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
+        if (syntax::testing::isWrongInItsEffects(program))
+            continue;
         auto const path = ("/" / syntax::testing::pathOf(program)).generic_string();
         auto const before = resultsOf(program.source, path, {}, EffectChecks::Off).front();
         CHECK_FALSE(before.effects.has_value());

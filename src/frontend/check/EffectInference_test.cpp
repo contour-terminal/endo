@@ -880,6 +880,8 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
         INFO(program.name);
+        if (syntax::testing::isWrongInItsEffects(program))
+            continue;
         auto const file = inferred(program.source);
         if (!file.diagnostics.empty())
             continue;

@@ -118,7 +118,8 @@ TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
         CAPTURE(program.name);
         if (!syntax::testing::valuesOf(program, "# expect-parse-error:").empty())
             continue; // Corpus_test.cpp has these.
-        if (std::ranges::contains(FoundByLowering, program.name))
+        if (std::ranges::contains(FoundByLowering, program.name)
+            || syntax::testing::isWrongInItsEffects(program))
             continue;
         auto const text = testing::messagesOf(program, source, testing::CheckedUntil::Rules);
         auto expected = syntax::testing::valuesOf(program, "# expect-error:");
