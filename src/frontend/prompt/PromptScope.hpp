@@ -132,7 +132,11 @@ class PromptScope final: public syntax::WordScope
     /// @param names The names.
     /// @param reason Why they are not defined.
     /// @param layer Where they would belong.
-    void noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer);
+    /// @param file The name of the session file that has the mistake; empty for a typed line.
+    void noteUndefined(std::span<std::string const> names,
+                       UndefinedReason reason,
+                       Layer layer,
+                       std::string_view file = {});
 
     /// Takes the names of a layer out of scope. What they hid is visible again.
     /// @param layer The layer.
@@ -232,7 +236,7 @@ class PromptScope final: public syntax::WordScope
     /// A name that is not defined although a definition of it was typed.
     struct Undefined
     {
-        UndefinedReason reason {};
+        std::string why; ///< See whyUndefined().
         Layer layer {};
     };
 

@@ -185,8 +185,14 @@ TEST_CASE("Session files: a name with a mistake is no program", "[frontend][prom
     auto test = TestFiles {};
     CHECK(test.runFile("let deploy ...args = & nowhere (1 +\nlet ok = 1\n") == "1-1 faulty");
     CAPTURE(test.messages);
+    CHECK(test.run("deploy")
+          == "line: 'deploy' is not defined, since its definition in init.endo had a mistake");
+    CHECK(test.run("deploy .git --now").contains("its definition in init.endo had a mistake"));
+    CHECK(test.runFile("import Nowhere\n") == "nothing runs: 1-1 faulty");
+    CHECK(test.run("Nowhere.x").contains("its definition or import in init.endo had a mistake"));
+    // A mistake in a typed line is the later one.
+    std::ignore = test.run("let deploy = 1 + nowhere");
     CHECK(test.run("deploy").contains("its definition had a mistake"));
-    CHECK(test.run("deploy .git --now").contains("its definition had a mistake"));
 }
 
 TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")

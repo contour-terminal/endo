@@ -804,7 +804,7 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
     CHECK(shown.starts_with("0 after\n"));
     CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
     CHECK(std::filesystem::exists(trace));
-    CHECK(prompt.run("a").contains("its definition had a mistake"));
+    CHECK(prompt.run("a").contains("its definition in init.endo had a mistake"));
 }
 
 TEST_CASE("PromptLines.names_of_session_files")

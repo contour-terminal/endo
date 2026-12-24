@@ -1144,7 +1144,8 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
     // A name of the user that is missing must not become a program. A config has no such say.
     if (kind == SessionFile::Init || kind == SessionFile::Sourced)
-        memory.scope.noteUndefined(file.undefined, UndefinedReason::Mistake, layer);
+        memory.scope.noteUndefined(
+            file.undefined, UndefinedReason::Mistake, layer, pathForMessage(path.filename()));
     if (file.checked.tree)
         contents->fileRun.emplace(memory,
                                   PromptSource { .file = pathForMessage(path), .text = std::move(source) },
