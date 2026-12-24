@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/check/LocalNames.hpp>
 #include <frontend/check/NameErrors.hpp>
@@ -891,6 +892,20 @@ namespace
             {
                 if (_reporter.reportModuleWord(call))
                     return;
+                if (auto const* const foreign = findForeignCommand(name->name);
+                    foreign != nullptr && call.maybeCommand && _reporter.isLikelyProgram(name->name))
+                {
+                    auto const* const argument =
+                        call.arguments.empty() ? nullptr
+                                               : std::get_if<syntax::Name>(&call.arguments.front()->node);
+                    _errors.add(call.callee->range,
+                                name->name,
+                                syntax::filled(ForeignCommandMessage, name->name),
+                                syntax::filled(foreign->hintInFile,
+                                               argument == nullptr ? std::string_view { "cmd" }
+                                                                   : std::string_view { argument->name }));
+                    return;
+                }
                 if (call.maybeCommand && _reporter.isLikelyProgram(name->name))
                 {
                     // `git status` has a word that means nothing in a file; `failwith "a"` does not.
@@ -923,6 +938,14 @@ namespace
         {
             if (auto const program = commandWithOptions(binary))
             {
+                if (auto const* const foreign = findForeignCommand(*program))
+                {
+                    _errors.add(expr.range,
+                                *program,
+                                syntax::filled(ForeignCommandMessage, *program),
+                                syntax::filled(foreign->hintInFile, "cmd"));
+                    return;
+                }
                 _errors.add(expr.range,
                             *program,
                             std::string { StartsLikeCommand },

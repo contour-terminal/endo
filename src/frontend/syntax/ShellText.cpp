@@ -554,7 +554,7 @@ std::string hintFor(ShellWord const& word)
 
 ShellSubstitution readSubstitution(std::string_view source, SubstitutionPlace place)
 {
-    constexpr auto Unknown = std::string_view { "(& command)?" };
+    constexpr auto Unknown = std::string_view { "(& cmd)?" };
     auto const isBacktick = source.starts_with('`');
     auto const ends = std::string_view { place == SubstitutionPlace::Code ? "\n" : "\"\n" };
     auto const whole = source;

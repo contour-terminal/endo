@@ -160,7 +160,7 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
              { "1 & make", "not functions or values" },
              { "println \"a\" &", "not functions or values" },
              { "println \"a\" & make", "not functions or values" },
-             { "println \"a\" & make", "(& command)?" },
+             { "println \"a\" & make", "(& cmd)?" },
              { "\"a\" |> println & make", "not functions or values" },
              { "exit 3 & echo no", "not functions or values" },
              { "let x = println \"a\" & make", "not functions or values" },

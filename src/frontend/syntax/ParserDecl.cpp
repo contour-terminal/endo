@@ -167,6 +167,8 @@ void Parser::inspectStatementStart()
     auto const isCommand = startsWithCommand();
     if (token.word == Word::Export && (isCommand || isFollowedBy(Follower::Name)))
         fail(token.range, "'export' is not available in files", "write: let export NAME = value");
+    if (isCommand && failForeignCommand())
+        return;
     if (isCommand && !failBareText())
         fail(token.range,
              _dialect == Dialect::Prompt ? "inside of a construct, commands start with '&'"

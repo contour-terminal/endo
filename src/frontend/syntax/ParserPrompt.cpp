@@ -403,7 +403,7 @@ void Parser::failBackgroundValue()
 {
     fail(peek().range,
          "only programs and built-in commands can run in the background, not functions or values",
-         "leave the '&' out; '&&' runs the next command if this one succeeds, and (& command)? is what a "
+         "leave the '&' out; '&&' runs the next command if this one succeeds, and (& cmd)? is what a "
          "command prints, as an argument");
 }
 

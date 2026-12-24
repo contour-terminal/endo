@@ -48,7 +48,7 @@ namespace
                           .hint = "write each command on a line of its own; one that fails ends the rest" },
         ForeignOperator { .kind = Token::PipePipe,
                           .message = "'||' between commands is only available at the prompt",
-                          .hint = "handle the error with 'try … with', or 'match (& command) with'" },
+                          .hint = "handle the error with 'try … with', or 'match (& cmd) with'" },
         ForeignOperator { .kind = Token::Ampersand,
                           .message = "running a command in the background is only available at the prompt",
                           .hint = QuoteHint },

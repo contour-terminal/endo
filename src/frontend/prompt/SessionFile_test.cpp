@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/prompt/TestFrontEnd.hpp>
 #include <typedtree/Text.hpp>
@@ -29,6 +31,7 @@ struct TestFiles: TestFrontEnd
 {
     std::string tree;                  ///< The tree of the last file, as text; empty if there was none.
     std::vector<std::string> messages; ///< What was said about the last file, with the lines.
+    std::vector<std::string> hints;    ///< The hints of these.
 
     /// Reads a file and "runs" it.
     /// @param source The file.
@@ -39,8 +42,12 @@ struct TestFiles: TestFrontEnd
     {
         auto input = frontEnd.readFile(source, "/home/init.endo", kind, Layer::Prompt);
         messages.clear();
+        hints.clear();
         for (auto const& diagnostic: input.diagnostics())
+        {
             messages.push_back(std::format("{}: {}", diagnostic.range.line, diagnostic.message));
+            hints.push_back(diagnostic.hint);
+        }
         auto text = std::string {};
         for (auto const& [range, reason]: input.leftOut())
             text += std::format("{}{}-{} {}",
@@ -158,6 +165,46 @@ TEST_CASE("Session files: a name with a mistake is no program", "[frontend][prom
     CAPTURE(test.messages);
     CHECK(test.run("deploy").contains("its definition had a mistake"));
     CHECK(test.run("deploy .git --now").contains("its definition had a mistake"));
+}
+
+TEST_CASE("Session files: a command of another shell is an error", "[frontend][prompt][files]")
+{
+    // macOS has programs such as `umask`, which would change nothing and say nothing.
+    for (auto const& command: ForeignCommands)
+    {
+        CAPTURE(command.name);
+        // Files have a message of their own for the commands of the prompt.
+        if (findBuiltinCommand(command.name) != nullptr)
+            continue;
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::format("& {} a\nlet ok = 1\n", command.name)).starts_with("1-1 faulty"));
+        CAPTURE(test.messages, test.hints);
+        REQUIRE(test.messages.size() == 2);
+        CHECK(test.messages.back().contains("command of other shells"));
+        // Nothing that is an error as well.
+        CHECK_FALSE(test.hints.back().contains(std::format("& {} ", command.name)));
+    }
+
+    for (auto const* const source: { "umask 077",
+                                     "ulimit -n 100",
+                                     "alias la=\"ls -a\"",
+                                     "set -o vi",
+                                     "& ls | umask 077",
+                                     "let f () = & umask 077" })
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::string { source } + "\nlet ok = 1\n") == "1-1 faulty");
+        CAPTURE(test.messages);
+        CHECK(std::ranges::any_of(test.messages, [](std::string const& message) {
+            return message.contains("command of other shells");
+        }));
+        CHECK(test.messages.size() == 2);
+    }
+
+    // Quotes still mean the program.
+    auto test = TestFiles {};
+    CHECK(test.runFile("& \"umask\" 077\n").empty());
 }
 
 TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")

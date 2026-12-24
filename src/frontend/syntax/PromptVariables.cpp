@@ -349,7 +349,7 @@ ExprPtr Parser::parseExitCode()
     return make<Expr>(range, BuiltinName { .name = "Prompt.lastExitCode" });
 }
 
-/// Reads `$(command)`, which is `(& command)?`. Behind it, the source is read as an expression.
+/// Reads `$(command)`, which is `(& cmd)?`. Behind it, the source is read as an expression.
 ExprPtr Parser::parseSubstitution()
 {
     auto const nesting = Nesting { *this };

@@ -492,9 +492,9 @@ TEST_CASE("A hint can be pasted", "[frontend][parser][command]")
         { "& echo a$(date)", 1, 9, "write $\"…{(& date)?}…\"" },
         { "& echo $(date).log", 1, 8, "write $\"…{(& date)?}…\"" },
         { "& $(date) a", 1, 3, "write $\"{(& date)?}\"" },
-        { "& echo $(a && b)", 1, 8, "write ((& command)?)" },
-        { "& echo \"$(a && b)\"", 1, 9, "write $\"…{(& command)?}…\"" },
-        { "& echo $\"$(cat {f})\"", 1, 10, "write {(& command)?}, or" },
+        { "& echo $(a && b)", 1, 8, "write ((& cmd)?)" },
+        { "& echo \"$(a && b)\"", 1, 9, "write $\"…{(& cmd)?}…\"" },
+        { "& echo $\"$(cat {f})\"", 1, 10, "write {(& cmd)?}, or" },
         { "& echo \"$(cat {f})\"", 1, 9, "write $\"…{(& cat {f})?}…\", or" },
         // The error for `${` comes before what stands between the braces is read.
         { "& a $\"${x:-y}\"", 1, 7, "'${…}' is not available in files" },
