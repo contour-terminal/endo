@@ -115,23 +115,30 @@ since `length` reads a list and a pipe carries text. Take the value out of the c
 ls |> map (_.name)           # ls as a list, and a function of it
 ```
 
-`ls` alone, or with one folder, shows a table. With `-l` or other options it is the program of your
-system.
+`ls` alone, or with one folder, shows a table.
 
-## Here-documents
+## Built-in commands and your system's programs
+
+`ls`, `ps`, `tail`, `find`, `sort` and others are built in. With an option or an action that the
+built-in one does not have, Endo runs the program of your system, also in files and in aliases:
 
 ```endo-prompt
-cat <<EOF
-home is $HOME
-EOF
-cat <<'EOF'
-$HOME stays as written
-EOF
-cat <<< "one line"
+ls -la
+ps aux
+tail -20 app.log
+find . -name "*.o" -exec file {} \;
 ```
 
-`<<-EOF` removes the tabs at the start of the lines. A here-document is possible for the first command
-of a pipe, and one per command.
+`rm`, `mv`, `cp`, `mkdir`, `touch` and `ln` change files, so they stay built in. They refuse an option
+that they do not know; the message says to write the name in quotes, as in `"rm"`, to run the program
+of your system.
+
+A name that Endo does not know, such as a misspelled command, can come with a "did you mean".
+
+## Here-strings and here-documents
+
+`cmd <<< "text"` gives `text` and a line break to the input of `cmd`. Here-documents (`<<`) are
+refused: they come with the next version.
 
 ## Environment, exit and jobs
 
@@ -151,7 +158,9 @@ fg                           # bring it to the front
 wait
 ```
 
-Closing the terminal window ends background jobs too. `a && b &` is an error.
+Ctrl+Z stops the command in the front; `fg` or `bg` goes on with it. Ctrl+C counts from the moment you
+press Enter, also while Endo is still checking the line. Closing the terminal window ends background
+jobs too. `a && b &` is an error.
 
 ## Aliases
 
@@ -168,8 +177,9 @@ function to another one with `|>`.
 
 ## Several lines
 
-Enter on an unfinished line begins a new line: inside a bracket or a quote, behind `|`, `&&` or `=`,
-or in a here-document. A block that is indented goes on until an empty line:
+Enter on an unfinished line begins a new line: inside a bracket or a quote, behind `|`, `&&` or `=`.
+If the last line is indented, one more Enter runs it. That holds for a block, and for a list whose
+last line closes the bracket with an indentation.
 
 ```endo-prompt
 if true then
@@ -178,7 +188,22 @@ if true then
 
 ```
 
-Enter on the empty line runs it. Shift+Enter or Alt+Enter adds a line in other places.
+Shift+Enter or Alt+Enter adds a line in other places.
+
+If a line is refused, the lines that belong to it, typed or pasted, do not run, and Endo says which.
+The limit: over a slow connection, in a terminal without bracketed paste, a line that arrives after
+the new prompt is there still runs.
+
+## While you type
+
+Tab completes commands, names and `$NAME`. For a variable that looks like a secret, the name is shown
+without its value. A completer in a file named like the command is loaded at the first Tab behind that
+command.
+
+## Directory configurations
+
+A folder can have a file `.local-env.endo` that runs when you enter the folder, once you have allowed
+it; see [Directory Configurations](configuration.md#directory-configurations).
 
 ## Coming from bash
 
@@ -196,6 +221,7 @@ Enter on the empty line runs it. Shift+Enter or Alt+Enter adds a line in other p
 | `if …; then … fi`, `for … do … done` | `if … then`, `for x in xs do`, with indented blocks |
 | `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
 | `set X Y` | `export X=Y`; there are no shell options |
+| `cat <<EOF` | not yet; `<<<` or a file |
 | `source setup.sh` | `source-env setup.sh`; `source` reads Endo files only |
 | `import shot.png` runs ImageMagick | `& import shot.png`; `import` always reads a module |
 
