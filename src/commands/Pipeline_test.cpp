@@ -881,6 +881,7 @@ TEST_CASE("commands.Pipeline.end")
     // file. It ends by itself then, before this test does. On a busy computer it can write that before endo
     // has ended it, which is no fault: so what counts is a file from after the end of the pipeline.
     auto ends = std::map<std::string, std::filesystem::file_time_type> {};
+    auto durations = std::map<std::string, std::chrono::milliseconds> {};
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     fixture.programGroup = ProgramGroup::Own;
     auto const ready = fixture.path("ready");
@@ -902,7 +903,10 @@ TEST_CASE("commands.Pipeline.end")
             auto arguments = before;
             arguments.insert(arguments.end(), { "sh", "-c", text });
             auto const rest = Texts { arguments.begin() + 1, arguments.end() };
+            auto const start = std::chrono::steady_clock::now();
             checkEnd({ before.empty() ? programNamed("sh", rest) : command("timeout", rest) });
+            durations[left] = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start);
             ends[left] = std::filesystem::file_time_type::clock::now();
         }
     std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
@@ -910,7 +914,8 @@ TEST_CASE("commands.Pipeline.end")
         for (auto const count: { 0, 2, 3 })
         {
             auto const left = std::format("left-{}-{}", name, count);
-            INFO(left);
+            INFO(left << ": ended after " << durations.at(left).count()
+                      << " ms; the program writes after 3000");
             auto error = std::error_code {};
             auto const written = std::filesystem::last_write_time(fixture.directory / left, error);
             CHECK((error || written <= ends.at(left)));
