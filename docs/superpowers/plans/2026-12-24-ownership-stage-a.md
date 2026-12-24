@@ -22,7 +22,7 @@ This plan was written against `effects/joined` at `1db2c82b` and `effects/fix-2`
 | # | Decision | Reason |
 |---|---|---|
 | A1 | **E4 needs no task.** `effects/fix-2` has it since `211c2d06`: `'h' is given out twice`, for `Some (h, h)` and `Some [h; h]`, with `errors/owner_given_out_twice.endo`. E6 is done too (`EffectInfo::implies`). E8 goes into Task 11 of 1.2 | Checked in the code |
-| A2 | **E5 reserves names only where they would clash later.** As names of types: `own`, `ieee32`, `ieee64`. As names of values, functions and parameters: `unsafe`, `extern`, `ieee32`, `ieee64`, `tryIeee32`, `tryIeee64`. Fields stay free. `gc`, `crosses` and `lent` are not reserved: they only stand in front of `type`, in a `uses` line or behind a `:` of a limit, where no name of the user can stand | `gc` is a likely name of a function. The design says "where each can stand" |
+| A2 | **E5 reserves names only where they would clash later.** As names of types: `own`, `crosses`, `lent`, `ieee32`, `ieee64`. As names of values, functions and parameters: `unsafe`, `extern`, `ieee32`, `ieee64`, `tryIeee32`, `tryIeee64`, `tryF32`, `tryF64`. Fields stay free, and `gc` everywhere: it only stands in front of `type` and in a `uses` line, where no name of the user can stand | `gc` is a likely name of a function. `crosses` and `lent` are limits later, and in `type Loan<'n: lent>` a type stands at that place today |
 | A3 | `gc type Node = …`: `gc` is a contextual word that counts only in front of `type` on the same line | Nothing else changes for a value or program called `gc` |
 | A4 | A missing or superfluous `gc` has a **hint, no automatic fix** | D20: what a type promises is changed by a person |
 | A5 | The mark is asked for from the start; the effect `gc` is counted where a value of a marked type is built: a record, a `with`, a case that holds something | Every circle goes through a declared type, so nothing else can close one |
@@ -31,6 +31,8 @@ This plan was written against `effects/joined` at `1db2c82b` and `effects/fix-2`
 | A8 | The limit `crosses` is found from the body, reported at the call and written by `--signatures`, exactly as `refFree` (D21). It implies `refFree`. There is no way to write it in a program yet | There is none for `ordered` and `refFree` either; it comes with threads |
 | A9 | A constant is what is made of number literals, `+ - * / % **`, negation and parentheses. Names are not followed | One rule that anybody can predict; the checks at run time find the rest |
 | A10 | The type `ieee64` itself is not built here | Its first users are buffers of bytes, stage (d) |
+| A11 | **A named type is looked through and never marked.** `type Next = ref<option<Item>>` stands for what it is made of; the mark belongs to the records and unions on the circle | A named type cannot be made of itself, so every circle has a record or union on it, and only those are built (A5) |
+| A12 | **An imported type whose parts are not known counts as standing under a `ref`**, with all its parameters, and the message says why | What is not known counts as all (R161) |
 
 ## Global Constraints
 
@@ -65,7 +67,7 @@ of 1.2 names.
 | Task | Needs | 1.2 has to be finished? |
 |---|---|---|
 | 1 Reserved names | the main line after the switch | no |
-| 2 The mark `gc` | the same | no. Whoever merges second adds `gc` to `Endings_test.cpp:226` |
+| 2 The mark `gc` | the same | no, but it meets Tasks 5a and 9 of 1.2: whoever merges second adds `gc` to `Endings_test.cpp:226`, and writes the mark in `Signatures.cpp` with its test |
 | 3 Constants, `parseF64 "nan"` | the same | no |
 | 4 The effect `gc` | 2, and `effects/joined` with its rounds `fix-2` and `fix-10` on the main line | Tasks 1 to 10; before Task 13, so that version 5 of the tree has eleven names |
 | 5 Holding counts as using | 4, since both change `EffectWalk*` | **yes, through Task 11**: its own run of `--fix` is then small |
@@ -95,8 +97,11 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
   |---|---|---|
   | `type own = { x: i64 }` | 1:6 | `let own = 1` and `println own` |
   | `type ieee64 = \| A` | 1:6 | `type R = { ieee64: i64; unsafe: bool }` with a use |
-  | `let unsafe = 1` | 1:5 | `let crosses = 1` and `println crosses` |
-  | `let extern (x: i64) = x` | 1:5 | `let lent (x: i64) = x` |
+  | `type lent = i64 where self >= 0` | 1:6 | `let lent (x: i64) = x` |
+  | `type crosses = { x: i64 }` | 1:6 | `let crosses = 1` and `println crosses` |
+  | `let tryF64 (x: i64) = Some x` | 1:5 | `let tryFloat (x: i64) = Some x` |
+  | `let unsafe = 1` | 1:5 | `let safe = 1` and `println safe` |
+  | `let extern (x: i64) = x` | 1:5 | `let gc (x: i64) = x` |
   | `let f (ieee32: i64) = ieee32` | 1:8 | `let f (gc: i64) = gc` |
   | `match Some 1 with \| Some unsafe -> println unsafe \| None -> ()` | the name | the same with `safe` |
   | `println (fun tryIeee64 -> 1)` applied | the name | the same with `x` |
@@ -108,7 +113,8 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
   `forEachType`, all others through each `NamePattern`, property and function name; the declaration is reported, once.
 - [ ] **Step 4: Run test `test-endo-frontend`, then `ctest --preset clang-debug -R '^endo-test-strict'`.** Expected:
   PASS. By a search, no program in `tests-strict`, `examples`, `data`, `scripts` and the library uses one of the eight
-  words of the design as a name (they occur in comments only), so nothing has to be converted.
+  words of the design, `tryF32` or `tryF64` as a name (the words occur in comments only), so nothing has to be
+  converted.
 - [ ] **Step 5: Commit** `feat(frontend): names that a later version of the language needs are reserved`.
 
 ### Task 2: The mark `gc`
@@ -168,15 +174,31 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
   | `type S = { next: unit -> S; n: ref<i64> }` | right (A6) |
   | `type L = { r: ref<option<lazy<L>>> }` | the error (A6) |
   | `type Pair<'a> = { one: ref<'a>; two: Pair<'a> }` | right: the circle does not go through the `ref` |
+  | `type Slot<'a> = (ref<option<'a>>) where true`, `type Node = { next: Slot<Node> }` | the error at `Node` through `next`, none at `Slot` (A11) |
+  | `type Next = (ref<option<Item>>) where true`, `type Item = { next: Next }` | the error at `Item` only |
+  | `gc type Next = (ref<option<Item>>) where true` with `gc type Item` | 1:1 `'Next' stands for another type, so it cannot be marked with 'gc'`, hint `mark the records and unions that it is made of` |
+  | `Tools.Slot<Node>` with `Slot` in another module | the error at `Node` (`ConversionParts::base`) |
+  | `type A = { c: Cell<B> }`, `type B = { a: A }` | both, `A` through `c`, `B` through `a` |
+  | `type Wrap<'a> = { inner: Cell<'a> }`, `type Loop = { self: Wrap<Loop> }` | the error at `Loop` only |
+  | `type Chain<'a> = { item: 'a; rest: option<Chain<ref<'a>>> }`, `type K = { c: Chain<K> }` | the error at `K` only |
+  | `type P = { both: (i64, ref<list<P>>) }` | the error |
+  | `type DList<'a> = { v: 'a; prev: ref<option<DList<'a>>> }`; the same with `gc type` | the error at `DList`; right |
+  | `type T = \| A of ref<option<U>> \| B of T`, `type U = { t: T }` | both |
+  | the circle of `A` and `B` in an inline module; `Node` in a typed line | as in a file |
+  | a type of the user's own called `ref`, if the resolver allows one: `type R = { r: ref<option<R>> }` | right: that is no `ref` |
+  | `type Loop = { self: Tools.Cell<Loop> }`, where the module `Tools` has an error in `Cell` | `a 'Loop' may reach itself through 'self', since nothing is known about 'Tools.Cell'`, hint `correct the module 'Tools' first`; no message with `gc type Loop` |
   | 5,000 types in a row, in a circle, and 300 that each mention all | as today's test "a long chain and a dense net of types" |
 
   `Signatures_test.cpp`: `gc type Node = …` is written with its mark and read back; `ModuleType::isCollected` is set.
 - [ ] **Step 3: Run test `test-endo-frontend`.** Expected: FAIL.
 - [ ] **Step 4: Implement.** `RecursiveTypes` moves to `TypeCircles`; the only difference between the two questions is
   which place is the start: the argument of a `FunctionType`, or the argument of `ref`, own or imported
-  (`typedtree::RefType`). For `RefContent`, a function type is not entered. A type is on a circle if a mention at such
-  a place leads to a type of the same circle; then *all* types of that circle need the mark. `through` is that of the
-  first mention in the type that stays in the circle. `checkRecursiveTypes` keeps its messages word for word.
+  (`typedtree::RefType`). The `ref` is found by what the name resolves to, never by the word. For `RefContent`, a
+  function type is not entered, and the body of a named type is walked like any other (A11): to treat it as a type of
+  the language, which "holds what it is given", would miss the circle. An imported type without `ModuleType::parts`
+  puts its parameters under the start (A12). A type is on a circle if a mention at such a place leads to a type of the
+  same circle; then *all* records and unions of that circle need the mark. `through` is that of the first mention in
+  the type that stays in the circle. `checkRecursiveTypes` keeps its messages word for word.
 - [ ] **Step 5: Run tests `test-endo-frontend`, `test-endo-format` and `test-endo-ide`, then
   `ctest --preset clang-debug -R '^endo-test-strict'`.** Expected: PASS. The only declared type with a `ref` in the
   corpus, `Account`, needs no mark. In C++ tests, `Node` in `Endings_test.cpp:226` gets one.
@@ -185,7 +207,8 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
 ### Task 3: Constants that are not a number
 
 **Files:**
-- Create: `src/frontend/check/RuleConstantFloats.cpp`, `tests-strict/errors/constant_not_a_number.endo`
+- Create: `src/frontend/check/RuleConstantFloats.cpp`, `tests-strict/errors/constant_not_a_number.endo`,
+  `tests-strict/stdlib/parse_f64_nan.endo`
 - Modify: `src/frontend/check/{RuleParts.hpp,Rules.cpp,Rules_test.cpp}`, `src/frontend/CMakeLists.txt`,
   `src/runtime/natives/{Text.cpp,Text_test.cpp}` (**with the engine's yes**), the comment at `parseF64` in
   `src/runtime/library/Natives.endoi`, `tests-strict/lists/list_sort_nan.endo`,
@@ -232,7 +255,7 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
 **Interfaces:**
 - Consumes: `TypeDecl::collected`, `ModuleType::isCollected` (Task 2).
 - Produces: `Effect::Gc`, name `gc`, last in `EffectInfos`, implied by nothing; `CauseKind::Collected`;
-  `NotKnownEffects = { Process, State, Gc }`.
+  `NotKnownEffects = { Process, State, Gc }`. This changes D22 and the text of Task 13 in plan 1.2, which says so.
 
 - [ ] **Step 1: Write failing tests.**
   - `Effects_test.cpp`: `effectNamed("gc")`; `withImplied({ Process })` has neither `State` nor `Gc`;
@@ -271,11 +294,12 @@ Tasks 1 to 3 can start at once after the switch, side by side: each adds a row t
   `EffectWalk::hold(syntax::NodeId node, Target const& target, SourceRange range)`, called by `use()` for a name from
   outside of the body at hand; `SharedName::home`, the number of bodies around its definition.
 
-**The rule.** A body (of a `fun`, a placeholder, a local or top-level function, a `lazy` or `seq`) *holds* each name
-in it that is defined outside of it, also at the top level or in another module. If the type of the name holds a `ref`
-(`holdsRef`), the body has `state`. If the name is a function, or holds some, each arrow in its shape goes into the
-body as `Hold`. A partial application holds its arguments in the same way: each arrow that is left gets them. A name
-with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only if the cell leaves its home.
+**The rule.** A body (of a `fun`, a placeholder, a local or top-level function, the `get` and `set` of a property, a
+`lazy` or `seq`) *holds* each name in it that is defined outside of it, also at the top level or in another module. If
+the type of the name holds a `ref` (`holdsRef`), the body has `state`. If the name is a function, or holds some, each
+arrow in its shape goes into the body as `Hold`. A partial application holds its arguments in the same way: each arrow
+that is left gets them. A name with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only if the
+cell leaves its home.
 
 - [ ] **Step 1: Write failing tests** in `EffectWalkState_test.cpp`, with
   `type Account = { owner: str; balance: ref<i64> }`:
@@ -284,7 +308,10 @@ with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only
   |---|---|
   | `let f (r: ref<i64>) = fun () -> snd (r, 1)` | `f`: `none; state` |
   | `let f (a: Account) = fun () -> a.owner` | `f`: `none; state` |
+  | `let show (a: Account) = [1; 2] \|> each (fun i -> println (i, a.owner))` | `show`: `console, state`. Intended: the lambda holds `a` |
+  | `let show (a: Account) = println a.owner` | `show`: `console` |
   | `let acct = { owner = "a"; balance = ref 1 }`, `let show () = acct.owner` | `show`: `state` |
+  | the same `acct`, `let Owner with get () = acct.owner and set (v: str) = ignore (acct, v)` | `get` and `set`: `state` each |
   | `let f (r: ref<i64>) = lazy (snd (r, 1))` | 1:23 `Lazy`, reason `Ref`, what `r` |
   | the same with `seq { yield (snd (r, 1)) }` | `Seq`, the same |
   | `let bump (r: ref<i64>) (n: i64) = r <- n`, `let f r = bump r` | `f`: `none; state` |
@@ -292,6 +319,7 @@ with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only
   | `let f (g: unit -> i64 uses state) = fun () -> snd (g, 1)` | `none; state; state` (the second is the arrow of `g`) |
   | `let f (g: unit -> i64 uses state) = lazy (snd (g, 1))` | `Lazy given state allowed none` |
   | `let f (g: unit -> i64) = fun () -> snd (g, 1)` | `none; + 0; + 0` |
+  | `let f (g: unit -> i64) = lazy (snd (g, 1))` | `Lazy`, reason `Parameter`, what `g`: its type has to state its effects |
   | `let f () = fun () -> snd (println, 1)` | `none; none` (A7) |
   | every row of "a ref that stays in its function is no effect" | unchanged |
   | `let f () = (let n = ref 0 in [1] \|> each (fun x -> ignore (n, x)))` | `state`, as today: the ref itself is mentioned (D9) |
@@ -301,7 +329,8 @@ with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only
 - [ ] **Step 2: Run test `test-endo-frontend`.** Expected: FAIL.
 - [ ] **Step 3: Implement.** A partial application gets new arrows, as `useBuiltin()` makes one, since those of a
   local function are shared by all its uses. The text for a `lazy` stays
-  `a 'lazy' has to be pure, but this uses the ref 'r'`; for a record it names the record.
+  `a 'lazy' has to be pure, but this uses the ref 'r'`; for a record it names the record. Where a parameter is only
+  kept, `this calls 'g'` becomes `this keeps 'g'`.
 - [ ] **Step 4: Run test `test-endo-frontend`, then `endo check --fix` over a copy of the corpus.** Expected: PASS;
   report each file that changes. Only programs that hold a `ref` may, at most a handful. Convert them in this commit.
 - [ ] **Step 5: Run `ctest --preset clang-debug -R '^endo-test-strict'`.** Expected: PASS.
@@ -317,8 +346,8 @@ with a `Cell` (D9) keeps its way: it is a use of the cell, so it is `state` only
 **Interfaces:**
 - Consumes: Task 5's `hold()`; the machinery of `EffectScheme::shown` (D21).
 - Produces: `std::optional<std::vector<uint32_t>> EffectScheme::kept`, built like `shown`: the type variables whose
-  values a `lazy`, a `seq` or a function that leaves the body holds; nothing means that all count.
-  `EffectMismatch::Kind::Kept`.
+  values a `lazy`, a `seq` or a function that leaves the body holds; nothing means that all count. For the functions
+  of the catalogue it is the empty list, as `shown` is in `useBuiltin()`. `EffectMismatch::Kind::Kept`.
 
 **The rule.** `kept` gets a variable if a `lazy` or `seq` holds a value whose type contains it, outside of a function
 type; or if a function does, and `leavesHome()` says that it leaves the body. It is carried on from function to
@@ -333,6 +362,8 @@ function like `shown`. At a use, what stands for a kept variable may hold no `re
   | `let later x = fun () -> x`, `later r` | `Kept` |
   | `let count xs = lazy (length xs)`, `count [r]` | `Kept taker count` |
   | `let twice x = later x`, `twice r` | `Kept taker twice what r` |
+  | `let once x = seq { yield (snd (x, 1)) }`, `once r` | `Kept taker once what r` |
+  | `let pair a b = (a, b)`, `let keep x = pair x`, `keep r` | `Kept taker keep what r`: a partial application leaves |
   | `let later x = fun () -> x`, `later (fun () -> r <- 1)` | `Kept`: a function with `state` |
   | `Tools.later r`, with and without known effects of `Tools` | `Kept` each |
   | `let all x ys = map (fun y -> (x, y)) ys`, `all r [1]` | right: the function does not leave |
@@ -346,9 +377,9 @@ function like `shown`. At a use, what stands for a kept variable may hold no `re
   written; with `functionFree`, `<'a: (functionFree, crosses)>`; with `comparable`, `ordered` or a number limit only
   that one, since such values hold neither refs nor functions.
 - [ ] **Step 2: Run test `test-endo-frontend`.** Expected: FAIL.
-- [ ] **Step 3: Implement.** What a function holds of such a type gets a `Cell` of its own kind, so that `leavesHome()`
-  answers for it; where a local `ref` would be shared, it puts its variables into `kept`. At a use, the arrows in what
-  stands for the variable flow into a fixed set that allows everything but `state`.
+- [ ] **Step 3: Implement.** What a function holds of such a type gets a `Cell` of its own kind, so that
+  `leavesHome()` answers for it; where a local `ref` would be shared, it puts its variables into `kept`. At a use, the
+  arrows in what stands for the variable flow into a fixed set that allows everything but `state`.
 - [ ] **Step 4: Run test `test-endo-frontend` and `ctest --preset clang-debug -R '^endo-test-strict'`.** Expected:
   PASS, no program of the corpus changed.
 - [ ] **Step 5: Commit** `feat(frontend): a generic function cannot hide a ref in what it gives out`.
@@ -357,9 +388,9 @@ function like `shown`. At a use, what stands for a kept variable may hold no `re
 
 **Files:**
 - Create: `docs/strict/language/trust.md`, `tests-strict/docs/hole_*.endo`, one for each hole that a program can show
-- Modify: `docs/strict/language/{index,memory-model,check}.md`; `effects.md` there (the effect `gc`, holding counts as
-  using, `crosses`, each with an example); `mkdocs.yml` if the pages are published by then, `ROADMAP-Language.md`, the
-  design (state of E1 to E8)
+- Modify: `docs/strict/language/{index,memory-model,check}.md`; `effects.md` there (the effect `gc`; holding counts as
+  using, with the lambda that only reads `a.owner` and gives its function `state`; `crosses`; each with an example);
+  `mkdocs.yml` if the pages are published by then, `ROADMAP-Language.md`, the design (state of E1 to E8)
 
 - [ ] **Step 1: Look at each statement** of the lists below in the code of that day; leave out what is closed. Every
   hole that a program can show gets one: it runs or passes today, and whoever closes the hole has to change the page.
@@ -373,8 +404,10 @@ function like `shown`. At a use, what stands for a kept variable may hold no `re
     a proof.
   - **Known holes:** an accepted measure can be wrong, so a program without `diverge` may run forever; a file that a
     function keeps or closes that takes it as an argument, or that a local function gives out; `let manual` is not
-    checked; a `result` that only seems to be looked at; `f64` can still be not-a-number (until Task 8); two programs
-    that wait for each other; whatever a started program does; stack and memory run out without cleanup.
+    checked; a `result` that only seems to be looked at; `f64` can still be not-a-number (until Task 8); if the page
+    comes before Task 5, a circle without a declared type, for which nothing asks for `gc`: `let f (r:
+    ref<option<lazy<i64>>>) = r <- Some (lazy (snd (r, 1)))`; two programs that wait for each other; whatever a
+    started program does; stack and memory run out without cleanup.
   - **What is not claimed yet:** contracts and conditions (plan 1.3), limits for effects, owned types and threads.
 - [ ] **Step 3: Run everything:** `ctest --preset clang-debug`, the same with `clang-debug-agent`, clang-tidy as CI
   does. Expected: the baseline of the main line plus the new tests.
@@ -397,21 +430,37 @@ this.
   version of the tree after that of Task 13 of 1.2.
 
 **Where the mark stands** (a function of the tree alone, so that the validator can demand it): at each float `+ - * /`
-and negation that is not itself an operand of one of these, unless it is `-x`, `x + c`, `x - c`, `x * c` or `x / c`
-with a literal `c` other than 0 and `x` is no such operation; at each float `%` and `**`; and at `sum` for floats. A
-float that comes from the host needs no mark: the engine checks it where it crosses, also in a record such as
-`ProcessInfo`.
+that is not itself an operand of `+ - * /` or of a negation of floats; at a float negation in the same place, if its
+operand is one of these; at each float `%` and `**`; and at `sum` for floats. A float that comes from the host needs
+no mark: the engine checks it where it crosses, also in a record such as `ProcessInfo`.
+
+There is no mark if one side is a number literal `c`, the other side `x` is none of these operations, and the form
+cannot make not-a-number out of an `x` that is one:
+
+| Form | No mark if | Why |
+|---|---|---|
+| `x + c`, `c + x`, `x - c`, `c - x` | always | only two infinities can cancel out, and a literal is finite |
+| `x * c`, `c * x` | `c` is not 0 | `0.0 * x` is not-a-number for an infinite `x` |
+| `x / c` | `c` is not 0 | `x / 0.0` is not-a-number for `x = 0.0` |
+| `c / x` | `c` is not 0 | `0.0 / x` is not-a-number for `x = 0.0`; `c / x` with an infinite `x` is 0 |
+
+Whether `c` is 0 is asked of its **value in its type**, not of the text: `1e-400` is 0 as an `f64`, and `1e-60` as an
+`f32`.
 
 - [ ] **Step 1: Write the change of `typed-tree.md`** with this table, the version, and what `==`, `sort`, `max` and
   `min` mean once no `f64` is not-a-number. Get the agreement.
 - [ ] **Step 2: Write failing tests:** the validator demands and refuses the mark (`a / b`; `a * b + c` once, at the
-  `+`; `x * 2.0` none; `a / b * 2.0` one, at the `*`; `a % b`; `f32`); the lowering writes it. Programs in
-  `tests-strict/arithmetic/float_*.endo`: `zero / zero` stops with the place; `(zero / zero) > 1.0` stops and does not
-  print `false`; `(zero / zero) ** 0.0` and `min (zero / zero) 1.0` stop; `inf - inf` stops; `1.0 / zero` prints
-  `inf`; `sum [inf; -inf]` stops, with `inf` from `1.0 / zero`.
+  `+`; none at `x + 0.0`, `0.0 - x`, `x * 2.0`, `2.0 * x`, `x / 2.0`, `1.0 / x`, `-x`; one at `x * 0.0`, `0.0 * x`,
+  `0.0 / x`, `x / 0.0`, `x * 1e-400`, `x * 1e-60` as `f32`, `2.0 * x * y`; `a / b * 2.0` one, at the `*`; `-(a / b)`
+  one, at the `-`; `a % b`; `f32`); the lowering writes it. Programs in `tests-strict/arithmetic/float_*.endo`:
+  `zero / zero` stops with the place; `(zero / zero) > 1.0` stops and does not print `false`; `(zero / zero) ** 0.0`
+  and `min (zero / zero) 1.0` stop; `inf - inf` stops; `1.0 / zero` prints `inf`; with `big = 1.0 / zero`, the program
+  prints `big + 1.0`, `1.0 - big`, `2.0 * big` and `1.0 / big` as `inf`, `-inf`, `inf` and `0.0`, and stops at
+  `0.0 * big`; it stops at `0.0 / zero`; `sum [inf; -inf]` stops, with `inf` from `1.0 / zero`.
 - [ ] **Step 3: Implement the tree and the front end.** The rows with `nan` in `list_sort_nan.endo` and
   `max_min_abs.endo` go, and so do the sentences on `nan` in `type-system.md`, `standard-library.md` and the page on
-  trust.
+  trust. `type-system.md` says that from now on no value can hold not-a-number, until `ieee64` comes with buffers in
+  stage (d).
 - [ ] **Step 4: The engine** emits one comparison of the result with itself for each mark, and checks crossing floats.
 - [ ] **Step 5: Run everything once, and time** a loop of 100 million float additions before and after; report both.
 - [ ] **Step 6: Commit** `feat: a floating point number is always a number`.
