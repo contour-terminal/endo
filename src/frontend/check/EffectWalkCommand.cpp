@@ -30,10 +30,6 @@ namespace
     using typedtree::Effect;
     using typedtree::EffectSet;
 
-    /// What reading or setting a property of the shell does. The lowering makes calls of `Prompt.get`,
-    /// `Prompt.set` and `Prompt.setFunction` of it, whose effects these are.
-    constexpr auto OfShellProperties = EffectSet { Effect::State };
-
     // {{{ Tables
 
     /// What a redirect does.
@@ -332,13 +328,13 @@ void EffectWalk::writeOwnProperty(typedtree::BindingId binding,
 EffectWalk::Value EffectWalk::readShellProperty(syntax::NodeId node, std::string name, SourceRange range)
 {
     // No property that can be read holds a function.
-    countEffects(OfShellProperties, CauseKind::Property, std::move(name), range);
+    countEffects(ShellPropertyEffects, CauseKind::Property, std::move(name), range);
     return { .shape = _shapes.fresh(typeOf(node)) };
 }
 
 void EffectWalk::writeShellProperty(std::string const& name, ShapeId value, SourceRange range)
 {
-    writeForeignProperty(name, OfShellProperties, value, range);
+    writeForeignProperty(name, ShellPropertyEffects, value, range);
 }
 
 EffectWalk::Value EffectWalk::readImportedProperty(syntax::NodeId node,

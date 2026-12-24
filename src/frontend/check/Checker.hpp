@@ -72,6 +72,7 @@ struct ExaminedFile
     /// The names of the modules with errors, see CheckResult::faultyModules. Errors that only the
     /// lowering finds do not count.
     std::vector<std::string> faultyModules;
+    EffectChecks effects = EffectChecks::Off; ///< Whether effects and endings were checked.
 };
 
 /// Checks files of the strict language, from their text to the typed tree.

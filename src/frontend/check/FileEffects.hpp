@@ -94,6 +94,9 @@ struct BodyEffects
     /// The first in the source for each effect, in the order of the places. The end of a block counts only if
     /// nothing else has the effect. For `diverge`, a loop or recursion of the body itself comes first.
     std::vector<EffectCause> causes;
+    /// Whether it also has the effects of a function that it is given: one of its own parameters, or of the
+    /// function around it.
+    bool hasOthers = false;
 };
 
 /// A function that is given where its effects are not allowed.

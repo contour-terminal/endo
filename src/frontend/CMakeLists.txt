@@ -5,6 +5,8 @@
 add_library(endo-frontend-objects OBJECT
     Analysis.hpp
     Analysis.cpp
+    AnalysisEffects.hpp
+    AnalysisEffects.cpp
     AnalysisNames.hpp
     AnalysisNames.cpp
     Diagnostic.hpp

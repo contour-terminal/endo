@@ -191,7 +191,8 @@ ExaminedFile Checker::examineWith(std::string source,
              .imported = std::move(imports.exports),
              .modules = std::move(graph),
              .diagnostics = listOf(diagnostics),
-             .faultyModules = imports.faulty | std::ranges::to<std::vector>() };
+             .faultyModules = imports.faulty | std::ranges::to<std::vector>(),
+             .effects = _effects };
 }
 
 Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<ProgramModule> const& modules)

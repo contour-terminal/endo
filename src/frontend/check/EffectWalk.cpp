@@ -818,6 +818,7 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
                                          : std::vector<uint32_t> {} },
         .complete = value.real,
         .causes = {},
+        .hasOthers = !value.unknowns.empty(),
     };
     auto sorted = std::vector<EffectEdgeId> { edges.begin(), edges.end() };
     // A reader sees a call, but not what the end of a block does.

@@ -163,6 +163,16 @@ class Analysis
     ///         and if it is not known.
     [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol) const;
 
+    /// @return Whether effects were checked. Without that, effectsOf() knows none, and that says nothing.
+    [[nodiscard]] EffectChecks effectChecks() const noexcept;
+
+    /// @param symbol A symbol of this analysis.
+    /// @return Its effects: what it declares, or else what it was found to do. The entries of
+    ///         ValueEffects::type belong to its type as defined, for a field to that of the field alone. For
+    ///         a property a missing `get` or `set` is one that it does not have. Nothing for a type or
+    ///         module, and if they are not known, which must not be taken for none.
+    [[nodiscard]] std::optional<ValueEffects> effectsOf(Symbol const& symbol) const;
+
   private:
     friend Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue);
     struct Data;
@@ -191,7 +201,8 @@ class Analyzer
   public:
     /// @param catalogue The built-in functions and types; must outlive this object and all results.
     /// @param modules Finds the modules; must outlive this object.
-    Analyzer(Catalogue const& catalogue, ModuleSource& modules);
+    /// @param effects Whether effects and endings are checked.
+    Analyzer(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects = DefaultEffectChecks);
     ~Analyzer() = default;
     Analyzer(Analyzer const&) = delete;
     Analyzer(Analyzer&&) = delete;
