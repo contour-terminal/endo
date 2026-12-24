@@ -284,6 +284,7 @@ namespace
                 _imports.push_back(import == nullptr ? std::string {} : import->module.name);
             }
             judgeSyntax(file, listOf(diagnostics));
+            findSkippedLines(file);
         }
 
         [[nodiscard]] CheckedSessionFile check(OnMistake onMistake)
@@ -390,10 +391,45 @@ namespace
             _diagnostics = std::move(diagnostics);
         }
 
+        /// Finds the lines that the parser has skipped, so that they are in no statement.
+        void findSkippedLines(syntax::File const& file)
+        {
+            auto const count = static_cast<std::size_t>(std::ranges::count(_lines.source(), '\n')) + 1;
+            auto isKnown = std::vector<bool>(count + 1, false);
+            auto const add = [&](SourceRange const& range) {
+                for (auto const line: std::views::iota(range.line, range.endLine + 1))
+                    if (line < isKnown.size())
+                        isKnown[line] = true;
+            };
+            std::ranges::for_each(_places, add);
+            std::ranges::for_each(_unread, add);
+            if (file.uses)
+                add(file.uses->range);
+            for (auto const& comment: file.comments)
+                if (comment.place == syntax::CommentPlace::OwnLine)
+                    add(comment.range);
+            for (auto const line: std::views::iota(uint32_t { 1 }, static_cast<uint32_t>(isKnown.size())))
+            {
+                auto const text = _lines.line(line);
+                auto const code = syntax::withoutBlanks(text);
+                if (!isKnown[line] && !code.empty())
+                    _skipped.push_back(
+                        { .line = line,
+                          .column = static_cast<uint32_t>(text.size() - code.size()) + 1,
+                          .endLine = line,
+                          .endColumn =
+                              _lines.positionAt(_lines.offsetOf({ .line = line, .column = 1 }) + text.size())
+                                  .column });
+            }
+        }
+
         /// Takes out the statements that can belong to something that is open.
         /// @param start Where the text starts that has the mistake.
         void swallow(std::size_t start)
         {
+            // Whether a bracket or operator has taken a command along. Then it takes all up to an empty line,
+            // whatever closes it: how those commands are divided is only a guess.
+            auto isOpen = false;
             auto isNext = true; // Whether nothing stands in between.
             for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
             {
@@ -403,9 +439,11 @@ namespace
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
                 // `& a &&` and `[` take the next command along, but no definition.
                 auto const end = syntax::endOfRest(withoutLastBreak(text));
+                // A body or text has an end that is easy to tell, and commands run behind it.
+                isOpen =
+                    isOpen || end == syntax::RestEnd::BehindOperator || end == syntax::RestEnd::InBracket;
                 auto const isElement = !_isDefinition[index]
-                                       && (end == syntax::RestEnd::InBody
-                                           || (end != syntax::RestEnd::Closed && !hasEmptyLine(text)));
+                                       && (end == syntax::RestEnd::InBody || (isOpen && !hasEmptyLine(text)));
                 // The body of `foo ()` as other shells write it. Alone, it would be a block.
                 auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
                 isNext = false;
@@ -673,6 +711,13 @@ namespace
                                                                    : LeftOutReason::Faulty },
                                       .isSwallowed = verdict == Verdict::Swallowed });
             }
+            for (auto const& place: _skipped)
+            {
+                // It belongs to the statement above it, which has the mistake.
+                auto const above = lastStatementTo(startOf(place));
+                parts.push_back({ .statement = { .range = place, .reason = LeftOutReason::Faulty },
+                                  .isSwallowed = above && _verdicts[*above] != Verdict::Runs });
+            }
             result.leftOut = joined(std::move(parts));
             if (onMistake == OnMistake::LeaveOut && !result.leftOut.empty())
                 result.checked.diagnostics.push_back(summaryOf(result.leftOut, _path));
@@ -761,6 +806,7 @@ namespace
         std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
         std::vector<Verdict> _verdicts;               ///< Whether each runs.
         std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
+        std::vector<SourceRange> _skipped;            ///< Lines that are in no statement, and not in _unread.
         std::vector<Diagnostic> _diagnostics;         ///< The errors.
         std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
@@ -782,39 +828,23 @@ CheckedSessionFile checkSessionFile(std::string const& source,
 
 namespace
 {
-    /// Adds the variables of the environment that a module or session sets when it runs.
-    /// @param prefix What the names there have to start with, or have to be.
+    /// Adds the variables of the environment that a definition of a session sets.
+    /// @param definition The name of a value or of an inline module. A module in a file sets none.
     void addVariables(ModuleInterface const& interface,
-                      std::string_view prefix,
+                      std::string_view definition,
                       std::vector<DefinedName>& names)
     {
         for (auto const& [name, value]: interface.values)
         {
             auto const path = writtenName(name);
             if (value.visibility != syntax::Visibility::Exported || value.arity != 0
-                || (!prefix.empty() && headOf(path) != prefix))
+                || headOf(path) != definition)
                 continue;
             auto const variable = DefinedName { .name = std::string { path.substr(path.rfind('.') + 1) },
                                                 .kind = DefinedKind::EnvironmentVariable,
                                                 .type = {} };
             if (!std::ranges::contains(names, variable))
                 names.push_back(variable);
-        }
-    }
-
-    /// Does the same for all modules that one imports, directly or not.
-    void addVariablesOfImports(ModuleInterface const& interface, std::vector<DefinedName>& names)
-    {
-        auto left = interface.imports;
-        auto seen = std::set<std::string> {};
-        while (!left.empty())
-        {
-            auto const module = left.back();
-            left.pop_back();
-            if (!seen.insert(module->name).second)
-                continue;
-            addVariables(*module, {}, names);
-            left.append_range(module->imports);
         }
     }
 } // namespace
@@ -858,7 +888,6 @@ std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const
             addVariables(*file.interface, name, names);
         }
     }
-    addVariablesOfImports(*file.interface, names);
     return names;
 }
 
