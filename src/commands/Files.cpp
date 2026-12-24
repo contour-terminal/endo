@@ -1165,7 +1165,7 @@ namespace
     /// @return Nothing, or why it failed. The old file is still there then.
     [[nodiscard]] std::expected<void, std::string> replaceByLink(std::filesystem::path const& target,
                                                                  std::filesystem::path const& link,
-                                                                 std::filesystem::file_status status,
+                                                                 std::filesystem::file_status const& status,
                                                                  LnOptions const& options)
     {
         namespace fs = std::filesystem;

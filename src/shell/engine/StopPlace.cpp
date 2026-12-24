@@ -150,9 +150,10 @@ std::optional<StopPlace> stopPlaceOf(typedtree::Tree const& tree, Outcome const&
 std::string describeStop(std::string_view file, StopPlace const& place)
 {
     auto const& [first, last] = place.at;
-    auto const how = first == 0      ? std::string { "did not start" }
-                     : first == last ? std::format("stopped at line {}", first)
-                                     : std::format("stopped between lines {} and {}", first, last);
+    auto how = std::string { "did not start" };
+    if (first != 0)
+        how = first == last ? std::format("stopped at line {}", first)
+                            : std::format("stopped between lines {} and {}", first, last);
     return std::format("{} {}{}{}", file, how, place.reason.empty() ? "" : ": ", place.reason);
 }
 
