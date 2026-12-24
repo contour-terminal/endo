@@ -66,7 +66,7 @@ struct CommandWord
     [[nodiscard]] std::string howToPassAsOption() const
     {
         return origin == WordOrigin::Split ? std::string { R"(...(split " " $(…)))" }
-                                           : "...[\"" + text + "\"]";
+                                           : "...([\"" + text + "\"])";
     }
 
     /// Whether two are the same text of the same origin.

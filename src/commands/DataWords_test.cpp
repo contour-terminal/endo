@@ -44,8 +44,8 @@ void createFiles(Services& services, std::vector<std::string> const& paths)
 std::string noteOn(std::string_view command, std::string_view word)
 {
     return std::string { command } + ": '" + std::string { word }
-           + "' comes from a value, so it is no option; to pass options, write ...[\"" + std::string { word }
-           + "\"]\n";
+           + "' comes from a value, so it is no option; to pass options, write ...([\"" + std::string { word }
+           + "\"])\n";
 }
 
 } // namespace
