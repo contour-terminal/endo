@@ -441,7 +441,6 @@ TEST_CASE("Only what is open in front of a '<<' counts as a bracket", "[frontend
 
     // What is open is still found, also in a hole and behind such a comment.
     for (std::string_view const head: {
-             "echo \"$(cat <<EOF | cat",
              "let x = (& cat <<EOF | cat",
              "let x = [(& cat <<EOF | cat",
              "let f () =\n    let x = ( // a )\n        & cat <<EOF | cat",
@@ -453,6 +452,14 @@ TEST_CASE("Only what is open in front of a '<<' counts as a bracket", "[frontend
         CHECK(input.messages.contains("are the last thing on their line"));
         CHECK(input.messages.contains("write '| cat' in a line below the end word"));
     }
+
+    // In a string that is still open, more lines can come. The mistake shows once it is closed.
+    auto const open = std::string { "echo \"$(cat <<EOF | cat\necho T1\nEOF" };
+    CHECK(typedInput(open).line.isIncomplete);
+    auto const closed = typedInput(open + "\n)\"");
+    CAPTURE(closed.messages);
+    CHECK_FALSE(closed.line.isIncomplete);
+    CHECK(closed.messages.contains("write '| cat' in a line below the end word"));
 }
 
 TEST_CASE("What a refused line of a here-document suggests can be typed", "[frontend][prompt][here]")
