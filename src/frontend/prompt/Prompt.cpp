@@ -554,6 +554,14 @@ namespace
         return std::string { written.substr(0, written.size() - Setter.size()) } + exported.substr(mark);
     }
 
+    /// @param file The file that did not run to its end; nothing for a part of a line.
+    [[nodiscard]] UndefinedReason reasonOfFailure(std::optional<SessionFile> file) noexcept
+    {
+        if (!file)
+            return UndefinedReason::Failure;
+        return file == SessionFile::Init ? UndefinedReason::InitStopped : UndefinedReason::FileStopped;
+    }
+
     /// What the front end remembers from one input to the next. Its inputs share it.
     class PromptMemory
     {
@@ -631,7 +639,7 @@ namespace
             // Also if nothing counts: it can hold on to what others define.
             auto released = scope.define(defined, names, std::move(part->uses), part->layer, part->brought);
             if (end != PartEnd::Succeeded && !isKeptOut)
-                scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
+                scope.noteUndefined(definedNamesOf(part->missing), reasonOfFailure(part->file), part->layer);
             return released;
         }
 

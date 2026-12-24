@@ -126,8 +126,12 @@ class TextTrees final: public PromptTrees
     class Input final: public InputTrees
     {
       public:
-        Input(TextTrees& all, Texts parts, Layer layer, InputStatus status):
-            _all { &all }, _parts { std::move(parts) }, _layer { layer }, _status { status }
+        Input(TextTrees& all, Texts parts, Layer layer, InputStatus status, std::string file = {}):
+            _all { &all },
+            _file { std::move(file) },
+            _parts { std::move(parts) },
+            _layer { layer },
+            _status { status }
         {
             for (auto const& part: _parts)
                 for (auto const& line: divided(part, "\n"))
@@ -155,7 +159,7 @@ class TextTrees final: public PromptTrees
         {
             if (previous != PartEnd::Succeeded || _position == _parts.size())
                 return std::nullopt;
-            auto tree = _all->treeOf(_parts.at(_position++));
+            auto tree = _all->treeOf(_parts.at(_position++), _file);
             auto session = std::string { tree.moduleName() };
             return frontend::PromptPart { .session = std::move(session),
                                           .layer = _layer,
@@ -167,6 +171,7 @@ class TextTrees final: public PromptTrees
 
       private:
         TextTrees* _all;
+        std::string _file; ///< Empty for a typed line.
         Texts _parts;
         Layer _layer;
         InputStatus _status;
@@ -232,7 +237,8 @@ class TextTrees final: public PromptTrees
         auto text = std::string {};
         for (auto const& file: needed)
             text += file.text + '\n';
-        return std::make_unique<Input>(*this, Texts { std::move(text) }, layer, status);
+        return std::make_unique<Input>(
+            *this, Texts { std::move(text) }, layer, status, needed.front().path.filename().string());
     }
 
     [[nodiscard]] std::vector<frontend::NeededFile> withModules(std::filesystem::path const& path,
@@ -248,7 +254,7 @@ class TextTrees final: public PromptTrees
         return files;
     }
 
-    [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text)
+    [[nodiscard]] endo::typedtree::Tree treeOf(std::string_view text, std::string const& file)
     {
         text = text.substr(0, text.find_last_not_of('\n') + 1);
         if (text == "source evil.endo at the end")
@@ -303,6 +309,7 @@ class TextTrees final: public PromptTrees
             }
         }
         return sessionTree({ .name = std::format("part-{}", ++_trees),
+                             .file = file,
                              .uses = uses,
                              .commands = commands,
                              .statements = statements });
@@ -439,7 +446,9 @@ TEST_CASE("SessionFiles.start")
     // A faulty statement is shown, and the others run. What was set before the failure stays.
     CHECK(session.start(lines) == std::nullopt);
     CHECK(around.output.take() == "init\nouter\ninner\n");
-    CHECK(messages.take() == Texts { "wrong statement", "endo: warning: init.endo exited with code 3" });
+    CHECK(messages.take()
+          == Texts { "wrong statement",
+                     "endo: init.endo stopped at line 1: 'endo-test-program' failed with exit code 3" });
     CHECK(around.system.variables.get("FROM_INIT") == "1");
     CHECK(engine.lastExitCode() == 0);
 
@@ -503,7 +512,8 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
     CHECK(messages.take()
-          == Texts { std::format("endo: warning: {} exited with code 3",
+          == Texts { std::format("endo: {} stopped at line 1: 'endo-test-program' failed with exit code 3; "
+                                 "nothing that it has set stays",
                                  (home / "a" / DirectoryConfigName).string()),
                      "wrong statement",
                      std::format("endo: {} has mistakes, so nothing of it runs",

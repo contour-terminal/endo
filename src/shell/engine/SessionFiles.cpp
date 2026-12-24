@@ -179,8 +179,20 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
         if (!result)
             return;
         shellExit = result->shellExit;
-        if (result->exitCode != EXIT_SUCCESS && !shellExit)
-            say(std::format("endo: warning: init.endo exited with code {}", result->exitCode));
+        if (!result->stop)
+        {
+            if (result->status == frontend::InputStatus::Ready && result->exitCode != EXIT_SUCCESS
+                && !shellExit)
+                say("endo: init.endo did not run to its end");
+            return;
+        }
+        auto const& skipped = result->stop->skipped;
+        say(std::format("endo: {}{}{}",
+                        describeStop("init.endo", *result->stop),
+                        skipped ? "; " : "",
+                        skipped ? describeSkipped(*skipped) : ""));
+        if (skipped && result->stop->cause == StopCause::Failure)
+            say("endo: to go on after a failure, write ignore (& cmd), or try … with");
     });
     if (shellExit)
         return shellExit;
@@ -412,7 +424,9 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     // The engine has closed what it had opened.
     forget();
     if (result.end == PartEnd::Failed)
-        say(std::format("endo: warning: {} exited with code {}", shown(config.path), result.exitCode));
+        say(std::format("endo: {}; nothing that it has set stays",
+                        result.stop ? describeStop(shown(config.path), *result.stop)
+                                    : shown(config.path) + " did not run to its end"));
     return result;
 }
 

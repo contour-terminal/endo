@@ -3,6 +3,7 @@
 
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/SourceRequests.hpp>
+#include <shell/engine/StopPlace.hpp>
 
 #include <core/platform/WorkingDirectory.hpp>
 
@@ -192,7 +193,8 @@ class PromptLines
         frontend::InputStatus status {};
         int exitCode = 0;         ///< `$?`; unchanged, so 0 here, if it was Empty or Incomplete.
         frontend::PartEnd end {}; ///< How its last part ended.
-        std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
+        std::optional<int> shellExit = std::nullopt;  ///< Set if the shell has to end, with this exit code.
+        std::optional<StopPlace> stop = std::nullopt; ///< Where a file has stopped before its end.
     };
 
     /// All of these must outlive this object.

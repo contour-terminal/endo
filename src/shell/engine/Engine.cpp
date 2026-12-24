@@ -78,7 +78,8 @@ namespace
                 [](runtime::Failed const& failed) {
                     return Outcome { .kind = Kind::Failed,
                                      .exitCode = failed.code,
-                                     .message = failed.hasSpoken ? std::string {} : failed.message };
+                                     .message = failed.hasSpoken ? std::string {} : failed.message,
+                                     .failure = failed.message };
                 },
                 [](runtime::Exited const& exited) {
                     return Outcome { .kind = Kind::Exited, .exitCode = exited.code };

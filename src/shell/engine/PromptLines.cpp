@@ -279,6 +279,8 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         result.end = partEndOf(outcome.kind);
         if (outcome.kind == Outcome::Kind::Exited)
             result.shellExit = outcome.exitCode;
+        if (!tree.fileName().empty())
+            result.stop = stopPlaceOf(tree, outcome);
         _engine->release(_trees->finished(session, outcome.counted, result.end));
         runRequested(result);
         follow(result);

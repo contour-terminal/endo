@@ -424,6 +424,12 @@ std::string_view PromptScope::whyUndefined(std::string_view name) const
         { .reason = UndefinedReason::Failure,
           .text = "its definition failed",
           .capitalText = "its definition or import failed" },
+        { .reason = UndefinedReason::InitStopped,
+          .text = "init.endo stopped before it was defined",
+          .capitalText = "init.endo stopped before it was defined or imported" },
+        { .reason = UndefinedReason::FileStopped,
+          .text = "its file stopped before it was defined",
+          .capitalText = "its file stopped before it was defined or imported" },
     });
     auto const found = _undefined.find(name);
     if (found == _undefined.end())

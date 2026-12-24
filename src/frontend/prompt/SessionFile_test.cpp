@@ -284,7 +284,7 @@ TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][file
     auto init = TestFiles {};
     CHECK(init.runFile(source, SessionFile::Init, half).empty());
     CHECK(init.typeOf("a") == "i64");
-    CHECK(init.run("deploy").contains("its definition failed"));
+    CHECK(init.run("deploy").contains("init.endo stopped before it was defined"));
 
     auto config = TestFiles {};
     CHECK(config.run("let a = true") == "1-13");
