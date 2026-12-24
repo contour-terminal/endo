@@ -182,6 +182,7 @@ add_library(endo-frontend-objects OBJECT
     check/RuleParts.hpp
     check/RulePlaces.cpp
     check/RuleRecursiveTypes.cpp
+    check/RuleReservedNames.cpp
     check/RuleResources.cpp
     check/RuleUnused.cpp
     check/RuleWalk.hpp

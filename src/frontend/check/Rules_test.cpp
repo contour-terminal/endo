@@ -58,6 +58,50 @@ struct Sample
 };
 
 constexpr auto Samples = std::to_array<Sample>({
+    // Names that a later version needs
+    { .wrong = "type own = { x: i64 }",
+      .message = "1:6 'own' is reserved for a later version of the language -> choose another name",
+      .right = "let own = 1\nprintln own" },
+    { .wrong = "type ieee64 = | A",
+      .message = "1:6 'ieee64' is reserved for a later version of the language -> choose another name",
+      .right =
+          "type R = { ieee64: i64; unsafe: bool }\nlet r = { ieee64 = 1; unsafe = true }\nprintln r.ieee64" },
+    { .wrong = "type lent = i64 where self >= 0",
+      .message = "1:6 'lent' is reserved for a later version of the language -> choose another name",
+      .right = "let lent (x: i64) = x" },
+    { .wrong = "type crosses = { x: i64 }",
+      .message = "1:6 'crosses' is reserved for a later version of the language -> choose another name",
+      .right = "let crosses = 1\nprintln crosses" },
+    { .wrong = "let tryF64 (x: i64) = Some x",
+      .message = "1:5 'tryF64' is reserved for a later version of the language -> choose another name",
+      .right = "let tryFloat (x: i64) = Some x" },
+    { .wrong = "let unsafe = 1",
+      .message = "1:5 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "let safe = 1\nprintln safe" },
+    { .wrong = "let extern (x: i64) = x",
+      .message = "1:5 'extern' is reserved for a later version of the language -> choose another name",
+      .right = "let gc (x: i64) = x" },
+    { .wrong = "let f (ieee32: i64) = ieee32",
+      .message = "1:8 'ieee32' is reserved for a later version of the language -> choose another name",
+      .right = "let f (gc: i64) = gc" },
+    { .wrong = "match Some 1 with\n| Some unsafe -> println unsafe\n| None -> ()",
+      .message = "2:8 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "match Some 1 with\n| Some safe -> println safe\n| None -> ()" },
+    { .wrong = "match Some 1 with\n| Some 1 as extern -> println extern\n| _ -> ()",
+      .message = "2:13 'extern' is reserved for a later version of the language -> choose another name",
+      .right = "match Some 1 with\n| Some 1 as one -> println one\n| _ -> ()" },
+    { .wrong = "println ((fun tryIeee64 -> 1) 2)",
+      .message = "1:15 'tryIeee64' is reserved for a later version of the language -> choose another name",
+      .right = "println ((fun x -> 1) 2)" },
+    { .wrong = "module M =\n    let tryF32 (x: i64) = x",
+      .message = "2:9 'tryF32' is reserved for a later version of the language -> choose another name",
+      .right = "module M =\n    let half (x: i64) = x" },
+    { .wrong = "module M =\n    type own = { x: i64 }",
+      .message = "2:10 'own' is reserved for a later version of the language -> choose another name",
+      .right = "module M =\n    type Own = { x: i64 }" },
+    { .wrong = "let f () =\n    let mut unsafe = 1\n    unsafe <- 2\n    unsafe",
+      .message = "2:13 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "let f () =\n    let mut n = 1\n    n <- 2\n    n" },
     // Values that nobody uses
     { .wrong = "let f (x: i64): result<i64, str> = Ok x\nf 1\nprintln 2",
       .message = "2:1 this result is not used -> ",
@@ -812,6 +856,13 @@ TEST_CASE("Rules: a program that breaks a rule, and one that does not")
     CHECK(found.contains(sample.message));
     CHECK(std::ranges::count(found, '\n') == 1);
     CHECK(foundInRight.empty());
+}
+
+TEST_CASE("Rules: a reserved name is reported where it is declared, not where it is used")
+{
+    CHECK(std::ranges::count(checked("println (ieee64 1)"), '\n') == 1);
+    CHECK_FALSE(checked("println (ieee64 1)").contains("reserved"));
+    CHECK(checked("let extern\n    with get () = 1\nprintln 1").contains("1:5 'extern' is reserved"));
 }
 
 TEST_CASE("Rules: types of other modules in the argument of a function")

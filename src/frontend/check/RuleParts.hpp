@@ -70,4 +70,8 @@ void checkOptionValues(RuleInput const& input, Reports& reports);
 /// alias is probably meant. Only if the name is that of the command, since otherwise nobody can tell.
 void checkAliases(RuleInput const& input, Reports& reports);
 
+/// Reports types, values, functions, parameters and properties with a name that a later version of the
+/// language needs, where they are declared.
+void checkReservedNames(RuleInput const& input, Reports& reports);
+
 } // namespace endo::frontend
