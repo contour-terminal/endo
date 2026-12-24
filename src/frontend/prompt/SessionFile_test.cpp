@@ -1587,6 +1587,31 @@ TEST_CASE("Session files: an effect that is not declared is not lost where a fun
     }
 }
 
+TEST_CASE("Session files: an effect that does not exist, at a function", "[frontend][prompt][files][effects]")
+{
+    constexpr auto Source = std::string_view { "uses console\n"
+                                               "let f () uses consle = println 1\n"
+                                               "let g (h: unit -> unit uses consle) = h ()\n"
+                                               "f ()\n"
+                                               "g f\n"
+                                               "g (fun () -> println 2)\n" };
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+    {
+        auto test = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(test.runFile(std::string { Source }, kind).empty());
+        CHECK(test.messages
+              == std::vector<std::string> { "2: unknown effect 'consle'", "3: unknown effect 'consle'" });
+        CHECK(test.effects == std::vector<std::string> { "console" });
+        // It can be any effect that was meant.
+        CHECK(test.effectsOf("f ()").contains("process, state"));
+    }
+    for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
+    {
+        auto test = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(test.runFile(std::string { Source }, kind).starts_with("nothing runs"));
+    }
+}
+
 TEST_CASE("Session files: a value without code has no effects of its own",
           "[frontend][prompt][files][effects]")
 {

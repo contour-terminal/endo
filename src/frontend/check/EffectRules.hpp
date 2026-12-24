@@ -60,6 +60,10 @@ void checkEffects(RuleInput const& input,
                   ImportedModules modules,
                   Reports& reports);
 
+/// Reports only the names in the `uses` of functions and types that no effect has. For EffectChecks::Off,
+/// where nobody else does.
+void checkEffectNames(syntax::File const& file, typedtree::FileKind kind, Reports& reports);
+
 /// Does this only for the code at the top level of a file whose parts were checked one by one.
 /// @param input The whole file. Its types are not needed.
 /// @param effects The effects of all parts.

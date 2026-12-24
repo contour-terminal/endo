@@ -16,6 +16,7 @@
 
 /// What the analysis of effects makes of the forms that only the prompt has, and of the names of sessions.
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
 using endo::typedtree::Effect;
@@ -271,4 +272,21 @@ TEST_CASE("PromptEffects: modules that a line imports", "[frontend][prompt][effe
                ContainsSubstring("the top-level code of a module must be pure, but it uses state"));
     CHECK_THAT(test.run("import Reader"),
                ContainsSubstring("the top-level code of a module must be pure, but it uses state"));
+}
+
+TEST_CASE("PromptEffects: a 'uses' without the checks", "[frontend][prompt][effects]")
+{
+    auto const run = [](std::string_view line) {
+        auto prompt = PromptRunner {};
+        prompt.effects = EffectChecks::Off;
+        return prompt.run(line);
+    };
+    // As in files, nobody compares it with the code. A name that does not exist can only be a slip.
+    CHECK_THAT(run("let f (u: str): unit uses net = println u"), StartsWith("(tree "));
+    CHECK(run("let f (u: str): unit uses nett = println u")
+          == "1:27 unknown effect 'nett' -> did you mean 'net'?\n");
+    CHECK(run("let f (g: unit -> unit uses fs) = g ()")
+          == "1:29 unknown effect 'fs' -> write fs.read or fs.write\n");
+    // In front of a line, the word is a command like any other.
+    CHECK_THAT(run("uses console"), ContainsSubstring("(program"));
 }
