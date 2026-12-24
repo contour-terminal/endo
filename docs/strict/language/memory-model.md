@@ -74,7 +74,11 @@ memory or stack runs out, or if the process is killed.
 
 **An arm** of a `match` or `try` closes what it takes out of a new value, such as the `file` in `| Ok file -> …`,
 unless it gives it on, see [below](#giving-a-file-on). If the value belongs to another name, that name stays
-responsible.
+responsible. **A `for`** closes each file of a new list at the end of its round. If `break` or `?` leaves the loop, the
+files behind that one stay open.
+
+A value is new if it comes from `File.open`, or from a function whose every result is new. `endo check` finds this out
+from the body of the function, also for one of another module.
 
 `endo check` reports a name that holds an open file and is bound with neither `let use` nor `let manual`:
 
@@ -92,10 +96,23 @@ error: this value must be closed
   with `match` or `?`.
 - Using a file that is closed already is an `Error` when the program runs, not when it is checked.
 
-There is a warning for a new file that no name takes: `| Ok _ -> …`, `ignore (File.open …)`, `(File.open …).isOk`,
-or one that is passed directly to a function other than `File.close`. Nothing in the program closes such a file,
-unless that function does. If a value is sometimes new and sometimes belongs to another name, an arm does not close
-it, and there is a warning too.
+Endo closes a file by itself only if it is sure that nothing else has it. If it is not sure, it closes nothing, and
+there is a warning: `nobody is known to close 'file'`. A file that stays open is a nuisance, but one that is closed
+while it is in use loses data. The warning comes for
+
+- a value that is sometimes new and sometimes belongs to another name;
+- what a function gives that is a parameter or a field of a record, since nobody knows what it does;
+- a file that a function may leave out or give several times, such as `filter`, `head`, `xs[0]` and `replicate`;
+- a name for one of several files, as in `let manual k = if wanted then a else b`, if it is given on;
+- a file that a function which is passed on gives, as in `map (fun n -> (n, file)) [1; 2]`;
+- what an arm of a `try` takes out of an `Error`.
+
+There is also a warning for a new file that no name takes: `| Ok _ -> …`, a `_` behind arms that do not take the file,
+`ignore (File.open …)`, `(File.open …).isOk`, or one that is passed directly to a function other than `File.close`.
+Nothing in the program closes such a file, unless that function does.
+
+A `let use` closes its value in any case. If that belongs to a name outside of the function, such as `log` at the top
+level, there is a warning, since others can still use it.
 
 **`let manual`** says that the program closes the value itself, with `File.close`. `endo check` does not test
 whether it does. It counts these places in the line `manual resources`, so that they can be looked at.
@@ -127,10 +144,9 @@ let openLog (folder: str): result<FileHandle, str> =
 All this also holds for another name of the file, as `log` in `match file with | log -> …`, and for what a function
 only passes on, as `id file` does.
 
-`endo check` does not follow a file into every function. It does not know whether a function keeps or closes a file
-that it takes as an argument. If such a function gives back a file itself, an arm closes its own file at the end, and
-there is a warning, since the two could be the same. Nor does it notice that a local function gives out a file which it
-uses without taking it as an argument.
+`endo check` knows from the body of a function which of its arguments it gives back. So in `match checked file with
+| Ok log -> …`, `log` is another name of `file` if `checked` gives back the file that it takes. It does not know whether
+a function closes a file that it takes as an argument.
 
 For reading or writing a whole file at once, `File.readAll`, `File.writeAll` and `File.appendAll` need none of this.
 See [Files](standard-library.md#files).
