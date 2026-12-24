@@ -136,6 +136,7 @@ namespace
                        : Word { .role = WordRole::Input, .option = {} };
     }
 
+    /// @param arguments Arguments without a `...list`.
     [[nodiscard]] std::vector<Word> wordsOf(std::span<syntax::CommandArgument const> arguments)
     {
         auto words = std::vector<Word> {};
@@ -143,9 +144,7 @@ namespace
         {
             if (argument.kind != syntax::ArgumentKind::Word)
             {
-                // A list passes options along, so each of its elements can also be a `-`.
-                auto const isList = argument.kind == syntax::ArgumentKind::Splat;
-                words.push_back({ .role = isList ? WordRole::Input : WordRole::Name, .option = {} });
+                words.push_back({ .role = WordRole::Name, .option = {} });
                 continue;
             }
             // areWordsCorrect() reports what is wrong with a word. Such a one can be anything.
@@ -191,7 +190,10 @@ namespace
         if (row == nullptr
             || std::ranges::contains(stage.redirects, syntax::RedirectKind::Input, &syntax::Redirect::kind))
             return false;
-        if (!row->words)
+        // A list passes options along, so each of its elements can also be a `-`, and there may be none.
+        if (!row->words
+            || std::ranges::contains(
+                stage.arguments, syntax::ArgumentKind::Splat, &syntax::CommandArgument::kind))
             return true;
 
         auto names = std::size_t { 0 };

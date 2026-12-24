@@ -105,6 +105,8 @@ TEST_CASE("EffectWalkCommand: a first stage can read the terminal", "[frontend][
         { "let show (paths: list<str>) = ignore (& wc ...paths a.txt)\nshow [\"a\"]\n", "console, fs.read" },
         { "let show (paths: list<str>) = ignore (& cat -- a.txt ...paths)\nshow [\"a\"]\n",
           "console, fs.read" },
+        { "let show (words: list<str>) = ignore (& head -n ...words a.txt)\nshow [\"5\"]\n",
+          "console, fs.read" },
         { "let show (paths: list<str>) = ignore (& cat ...paths < in.txt)\nshow [\"a\"]\n", "fs.read" },
         { "let show (paths: list<str>) = ignore (& echo a | cat ...paths)\nshow [\"a\"]\n", "fs.read" },
     });
