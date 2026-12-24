@@ -115,7 +115,9 @@ class TextTrees final: public PromptTrees
     {
         auto config =
             _files.readFile(path).transform([&](std::string text) -> std::unique_ptr<ResolvedConfig> {
-                return std::make_unique<Config>(*this, withModules(path, std::move(text)));
+                auto files = withModules(path, std::move(text));
+                files.front().path = _files.weaklyCanonical(path);
+                return std::make_unique<Config>(*this, std::move(files));
             });
         if (afterResolving)
             afterResolving();
@@ -415,7 +417,8 @@ Texts notTrusted(std::filesystem::path const& folder)
 {
     return { std::format("endo: directory config found but not trusted: {}",
                          (folder / DirectoryConfigName).string()),
-             "endo: it can run programs, whose content is not checked",
+             "endo: it runs commands, and can change variables and settings of the shell; the programs that "
+             "it runs are not checked",
              std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()) };
 }
 
@@ -546,7 +549,8 @@ TEST_CASE("SessionFiles.only_allowed_configs_run")
     auto const config = folder / DirectoryConfigName;
     auto const changed = Texts {
         std::format("endo: directory config has changed since you trusted it: {}", config.string()),
-        "endo: it can run programs, whose content is not checked",
+        "endo: it runs commands, and can change variables and settings of the shell; the programs that it "
+        "runs are not checked",
         std::format("endo: run 'dirconfig allow {}' to trust it", folder.string()),
     };
     fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
@@ -633,6 +637,13 @@ TEST_CASE("SessionFiles.links")
                                     home / "theirs" / DirectoryConfigName);
     CHECK(fixture.run("cd theirs").empty());
     CHECK(messages.take() == notTrusted(home / "theirs"));
+    // The question tells where the link leads.
+    answer = "n";
+    std::ignore = fixture.dirconfig({ "allow" });
+    CHECK(asked.starts_with(std::format("endo: {}\nendo: it is a link to {}\nendo: it runs commands",
+                                        (home / "theirs" / DirectoryConfigName).string(),
+                                        (home / "mine" / DirectoryConfigName).string())));
+    answer = "y";
 
     // Another name of the same folder changes nothing.
     std::filesystem::create_directory_symlink(home / "mine", home / "same");
@@ -686,7 +697,9 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
                   "define ls\ndefine x\x1b[2J\nset PATH /tmp\ndefine same\ndefine sa\u200Bme");
     std::ignore = fixture.dirconfig({ "allow", (home / "a").string() });
     CHECK(fixture.asked
-          == std::format("endo: {}\nendo: it can run programs, whose content is not checked\nIt defines:\n"
+          == std::format("endo: {}\nendo: it runs commands, and can change variables and settings of the "
+                         "shell; the programs that it runs are not checked\n"
+                         "endo: read the file before you agree\nIt defines:\n"
                          "  x\uFFFD[2J: unit -> i64\n"
                          "  PATH: environment variable\n"
                          "  same: unit -> i64\n"
@@ -777,6 +790,14 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     CHECK(fixture.dirconfig({ "allow" }).contains("there is no terminal"));
     CHECK(trust.list().value().empty());
     CHECK(fixture.run("print x") == "x\n");
+
+    // One without names can do something all the same, and the question says so first.
+    fixture.write("home/n/.local-env.endo", "print a");
+    answer = "n";
+    std::ignore = fixture.dirconfig({ "allow", (home / "n").string() });
+    CHECK_FALSE(asked.contains("it is a link"));
+    CHECK(asked.find("it runs commands") < asked.find("It defines no names, but what it runs can still"));
+    CHECK(asked.contains("can change variables and settings of the shell"));
 
     // One with a mistake is refused without a question.
     asked.clear();

@@ -99,8 +99,10 @@ namespace
         std::unreachable();
     }
 
-    /// Said with each question about the trust, as the hash covers only what the config is made of.
-    constexpr std::string_view WhatIsNotChecked = "it can run programs, whose content is not checked";
+    /// Said with each question about the trust, whatever the config defines: its names do not tell what it
+    /// does, and the hash covers only what it is made of.
+    constexpr std::string_view WhatItCanDo = "it runs commands, and can change variables and settings of the "
+                                             "shell; the programs that it runs are not checked";
 
     /// Refuses `source` while code of a config runs: the hash does not cover what it would run, and its names
     /// would stay when the config is left.
@@ -372,7 +374,7 @@ std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::pat
                         judged->trust == Trust::Changed ? "has changed since you trusted it"
                                                         : "found but not trusted",
                         shown(config)));
-        say(std::format("endo: {}", WhatIsNotChecked));
+        say(std::format("endo: {}", WhatItCanDo));
         say(std::format("endo: {}", howToAllow(config)));
     }
     return nullptr;
@@ -592,7 +594,15 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
             return mistake(std::format("endo: {} cannot be trusted, as it does not run: {}",
                                        shown(config),
                                        frontend::printableLines(names.error())));
-        auto text = std::format("endo: {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
+        // The file that was read. If somebody turns a link elsewhere now, this still names the right one.
+        auto const& file = texts->files().front().path;
+        auto const link =
+            file == config ? std::string {} : std::format("endo: it is a link to {}\n", shown(file));
+        auto text = std::format("endo: {}\n{}endo: {}\nendo: read the file before you agree\n{}",
+                                shown(config),
+                                link,
+                                WhatItCanDo,
+                                describe(*names));
         if (consent == Consent::Asked)
         {
             auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
@@ -682,7 +692,7 @@ SessionFiles::Answer SessionFiles::reload()
 std::string SessionFiles::describe(std::span<frontend::DefinedName const> names) const
 {
     if (names.empty())
-        return "It defines nothing.\n";
+        return "It defines no names, but what it runs can still change the shell.\n";
     auto harmless = std::vector<std::string> {};
     auto hiding = std::string {};
     for (auto const& [name, kind, type]: names)
