@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -257,8 +258,10 @@ namespace
     /// The limit of a variable that cannot stand for a type that holds a ref, see EffectScheme::shown.
     constexpr auto RefFree = std::string_view { "refFree" };
 
+    /// @param shown See EffectScheme::shown: if it is not known, all variables count.
     /// @return The limits as they stand behind a name, `<'a: ordered>`; empty if there are none.
-    [[nodiscard]] std::string limitListOf(Scheme const& scheme, std::span<uint32_t const> shown)
+    [[nodiscard]] std::string limitListOf(Scheme const& scheme,
+                                          std::optional<std::vector<uint32_t>> const& shown)
     {
         auto list = std::string {};
         for (auto const index: std::views::iota(std::size_t { 0 }, scheme.variables.size()))
@@ -273,7 +276,7 @@ namespace
             // What can be compared, and any number, holds no ref.
             auto const canHoldRef =
                 std::ranges::all_of(limits, [](TypeLimit limit) { return limit == TypeLimit::FunctionFree; });
-            if (canHoldRef && std::ranges::contains(shown, index))
+            if (canHoldRef && (!shown || std::ranges::contains(*shown, index)))
                 add(RefFree);
             if (names.empty())
                 continue;

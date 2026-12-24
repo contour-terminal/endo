@@ -51,8 +51,10 @@ class CountingModuleSource final: public endo::frontend::ModuleSource
     endo::frontend::FileModuleSource _source;
 };
 
-/// A script with a comment that its correction would remove.
-constexpr auto Refused = std::string_view { "uses net, // why\n    console\n\nprintln 1\n" };
+/// A module whose correction would bring to light another error.
+constexpr auto Refused = std::string_view {
+    "let say (s: str): unit = println s\nlet later (s: str): lazy<unit> = lazy (say s)\n"
+};
 
 /// @return The files with their texts.
 [[nodiscard]] std::vector<InputFile> inputsOf(InMemoryFileSystem const& files,
@@ -75,7 +77,7 @@ TEST_CASE("CheckFixes: files that stay as they are do not start the others anew"
     {
         paths.push_back(std::format("/p/right{}.endo", index));
         files.addFile(paths.back(), "println 1\n");
-        paths.push_back(std::format("/p/refused{}.endo", index));
+        paths.push_back(std::format("/p/Refused{}.endo", index));
         files.addFile(paths.back(), std::string { Refused });
         paths.push_back(std::format("/p/readonly{}.endo", index));
         files.addFile(paths.back(), "println 2\n", std::filesystem::perms::owner_read);

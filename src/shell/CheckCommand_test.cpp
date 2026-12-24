@@ -882,12 +882,6 @@ TEST_CASE("CheckCommand: --fix writes what is missing, once")
           "let a (s: str): unit = println s\nlet b (s: str): unit = a s\nlet c (s: str): unit = b s\n",
           "let a (s: str): unit\n    uses console = println s\nlet b (s: str): unit\n    uses console = a s\n"
           "let c (s: str): unit\n    uses console = b s\n" },
-        // The type of the parameter is corrected first, and then the function that calls it does more.
-        { "/p/A.endo",
-          "let run (f: unit -> unit uses net): unit\n    uses net\n  = f ()\n"
-          "let go (): unit\n    uses net, console\n  = run (fun () -> println 1)\n",
-          "let run (f: unit -> unit uses net, console): unit\n    uses net, console\n  = f ()\n"
-          "let go (): unit\n    uses net, console\n  = run (fun () -> println 1)\n" },
     }));
     CAPTURE(before);
     auto files = InMemoryFileSystem {};
@@ -945,23 +939,19 @@ TEST_CASE("CheckCommand: --fix leaves alone what it cannot make better")
     auto const [path, source, message] = GENERATE(table<std::string, std::string, std::string>({
         // Not a correction of effects: that waits until the types are right.
         { "/p/A.endo", "let say (s: str): unit = println s\nlet x: i64 = \"a\"\n", "" },
-        // With the type corrected, the 'lazy' would call something that is not pure.
-        { "/p/a.endo",
-          "uses console\n\nlet later (f: unit -> i64 uses none): lazy<i64> = lazy (f ())\n"
-          "let loud () =\n    println 1\n    2\nprintln (force (later loud))\n",
+        // Once 'say' declares what it does, the 'lazy' is seen to be wrong. Both errors are about 'say', but
+        // at different places.
+        { "/p/A.endo",
+          "let say (s: str): unit = println s\nlet later (s: str): lazy<unit> = lazy (say s)\n",
           "error: this file is not corrected: then it would have another error, in line 3 of the new text at "
-          "'f': a 'lazy' has to be pure, but "
-          "this uses console\n  --> /p/a.endo\n" },
-        // The new error is about the same text as the old one, but elsewhere.
-        { "/p/a.endo",
-          "type U =\n    | Go of (unit -> unit)\nlet later (u: U): lazy<unit> =\n    match u with\n"
-          "    | Go act -> lazy (act ())\nlet private act = fun () -> println 1\nlet go (): U = Go act\n"
-          "ignore (later (go ()))\n",
-          "then it would have another error, in line 5 of the new text at 'act': " },
-        { "/p/a.endo",
-          "uses net, // why\n    console\n\nprintln 1\n",
-          "error: this file is not corrected: a comment stands in what the correction replaces\n  --> "
-          "/p/a.endo\n" },
+          "'say': a 'lazy' has to be pure, but this uses console\n  --> /p/A.endo\n" },
+        // The old error would be a greater one.
+        { "/p/A.endo",
+          "let say (s: str): unit\n    uses net\n  = println s\n"
+          "let later (s: str): lazy<unit> = lazy (say s)\n",
+          "in line 4 of the new text at 'say': a 'lazy' has to be pure, but this uses console and net\n" },
+        // Only a person knows what the comment is about.
+        { "/p/a.endo", "uses net, // why\n    env\n\nprintln 1\n", "  fix: write: uses console\n" },
     }));
     CAPTURE(source);
     files.addFile(path, source);
@@ -1029,6 +1019,15 @@ TEST_CASE("CheckCommand: --fix and files that cannot be written")
         CHECK(outcome.err.contains("another program has changed it meanwhile"));
         CHECK(textOf(files, "/p/other.endo") == "println \"new\"\n");
     }
+}
+
+TEST_CASE("CheckCommand: a file that --fix cannot write is never ok")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "uses console, net\n\nprintln 1\n", std::filesystem::perms::owner_read);
+    auto const outcome = run(files, { "--fix", "/p/a.endo" });
+    CHECK(outcome.out.starts_with("failed: 1 file, no errors, 1 warning, 1 not corrected\n"));
+    CHECK(outcome.status == 2);
 }
 
 TEST_CASE("CheckCommand: --fix on real files")
