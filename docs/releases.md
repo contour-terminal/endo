@@ -53,7 +53,7 @@ Endo has a new language, and files for older versions need changes.
 - Compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
 - Process substitution (`<(…)`, `>(…)`)
 - In editors: everything but error messages, hover, completion, go to definition, formatting and debugging
-- The AI agent at the prompt
+- In builds with the experimental AI agent: MCP servers, and settings of the agent in `init.endo`
 - The playground on the website
 
 ### 0.2 -- The Old Language (not released, branch `release/0.2`)

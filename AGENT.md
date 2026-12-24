@@ -183,8 +183,12 @@ projects, runs everything that `endo` runs. Every build needs it.
 The AI agent features (`src/agent/`, agent mode in the shell, MCP) are experimental and
 opt-in: `ENDO_ENABLE_AGENT` defaults to `OFF`. Use the `clang-debug-agent` preset (or pass
 `-DENDO_ENABLE_AGENT=ON`) when working on them. With the option off, `src/agent` is not
-built at all, and the llama.cpp dependency is skipped. The agent at the prompt and `endo agent run` are not
-available for now. Lines of `init.endo` that set an `agent_…` property give a warning, in both
+built at all, and the llama.cpp dependency is skipped; nor is `src/shell/agent/`, which holds the agent at the
+prompt (`#`) and `endo agent run`. What the agent runs goes through `LineRunner`, as a line of today's shell, after
+`PermissionManager` has asked. `CommandSafetyAnalyzer` lists what needs no question; whatever it does not
+understand is `ToolRisk::Unknown` and is asked about each time. Never add a row there for a command that can
+write or run something else with some option. `CommandNames` tells it whether a name still means the usual
+command where the line runs. Settings are in `agent.yml`. MCP servers are not wired up. Lines of `init.endo` that set an `agent_…` property give a warning, in both
 configurations. CI covers both; changes to `main.cpp` or the prompt should be checked in both.
 
 Every target under `src/` compiles with the pedantic warning set in `cmake/PedanticCompiler.cmake`,

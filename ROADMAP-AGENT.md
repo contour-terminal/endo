@@ -8,12 +8,24 @@
 > to `OFF`; configure with `-DENDO_ENABLE_AGENT=ON` (or the `clang-debug-agent` preset) to
 > build them. Official release packages do not have them.
 
+> **On today's shell:** agent mode at the prompt, `endo agent run` and the permission questions work again
+> (`src/shell/agent/`, endo#242). A line of the agent runs in an `endo -c` of its own, so `cd` and `let` do not
+> carry over. Text below that names `Shell::…` or `init.endo` properties describes the shell before that.
+> Still missing there:
+>
+> - [ ] Settings in `init.endo` (they are in `agent.yml`), also for the permissions and the web search
+> - [ ] MCP servers: `src/agent/mcp` is built and tested, but nothing starts a server
+> - [ ] The offer to analyze a command that failed (Phase 10.3)
+> - [ ] `/paste-image` and `/remove-image`, and entries in the command palette
+> - [ ] The input field while the agent works; what is typed then is kept for it
+> - [ ] Cancelling a request before its first token has come
+
 ---
 
 ## Design Principles
 
-1. **Shell-native** — endo IS the shell. No separate `bash` tool needed; the agent calls
-   `Shell::execute()` directly for command execution.
+1. **Shell-native** — endo IS the shell. No separate `bash` tool needed; what the agent runs is a line of
+   endo, run by endo.
 2. **Inline-first** — Agent responses render inline in the primary screen using the existing
    `Screen` (Inline viewport) and `MarkdownRenderer::beginStream()/feedToken()/endStream()`.
 3. **Seamless activation** — `#` on an empty prompt activates agent mode; `Escape` returns to
@@ -299,6 +311,7 @@ enum class ToolRisk {
     ReadOnly,    // read_file, glob, grep, git status/log/diff — auto-approved
     Mutating,    // write_file, edit_file, git add/commit — prompt once per session
     Destructive, // shell_execute (some commands), git push/reset --hard — always prompt
+    Unknown,     // whatever the analysis does not understand — always prompt, in every policy but trust_all
 };
 ```
 
@@ -311,7 +324,8 @@ src/agent/
 
 - Per-session approval set: `std::set<std::string> approvedTools`
 - `ReadOnly` tools: always auto-approved
-- `Mutating` tools: prompt on first use, remember approval for the session
+- `Mutating` tools: prompt each time; "always" allows the tool for the session
+- `Unknown` risk: always prompt; it cannot be allowed for the session
 - `Destructive` tools: always prompt with command preview
 - Permission prompts rendered inline (use QuestionComponent from tui library for asking the user)
 
@@ -410,8 +424,8 @@ Run agent tasks non-interactively for CI/CD and scripting:
 - `--auto-approve` to skip permission prompts (for trusted pipelines) ✅
 - `--provider` / `--model` overrides ✅
 - Exit code reflects agent success/failure ✅
-- Full tool suite available (Shell, Endo, MCP, web search, etc.) ✅
-- `Shell::loadInitScript()` extracted for non-interactive mode reuse ✅
+- Full tool suite available (Shell, Endo, web search, etc.; MCP not yet again) ✅
+- Without `--auto-approve`, whatever needs a question is refused ✅
 
 ### Structured Output / JSON Mode
 
