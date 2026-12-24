@@ -1,6 +1,6 @@
 # Ownership, threads and memory in Endo
 
-Status: proposed, waits for the owner's approval · 2026-12-24, reworked after a full review
+Status: approved by the owner on 2026-12-24, with the recommended answer to each of the six questions
 
 This extends the [approved design](2026-12-22-strict-verified-language-design.md) ("the spec") and [plan
 1.2](../plans/2026-12-24-strict-effects-1-2.md) (its decisions are D1 to D19). **Decided** marks what the owner decided
@@ -482,7 +482,7 @@ So that no program is written that has to change later:
 | E4 | `Some (h, h)` is an error, `'h' is given on twice` | Task 3 of 1.2, which accepts it today | nobody |
 | E5 | Reserved: `own`, `gc`, `crosses`, `lent`, `unsafe`, `extern`, where each can stand | with the switch | nobody |
 | E6 | `process` implies everything except `state` | **in 1.2 now** (R153) | few: a file that uses both |
-| E8 | `cd`, `Env.set`, `let export`, `set`, `unset` have `state` beside `env` | 1.2, if question 3 says yes | scripts that change the folder |
+| E8 | `cd`, `Env.set`, `let export`, `set`, `unset` have `state` beside `env` | **in 1.2** (decided) | scripts that change the folder |
 
 A function that closes its argument cannot say so before `own` exists. Such programs do change later; `--fix` can add
 the word. None of this may hold up the switch.
@@ -516,7 +516,9 @@ page of the documentation, started now.
   that were held are broken.
 - The checker is trusted. Its rules are argued here, not proven; each refused program here becomes a test.
 
-## Questions for the owner
+## What the owner decided
+
+On 24 December 2026 the owner accepted every recommendation below. The alternatives stay here as the reasons.
 
 1. **Does the end of the owner finish a value silently, like a destructor?** Recommended: yes. The alternative is an
    error until it is written. That shows every closing, and makes scripts longer.
