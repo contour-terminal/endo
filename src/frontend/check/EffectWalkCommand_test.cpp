@@ -140,13 +140,22 @@ TEST_CASE("EffectWalkCommand: a function with a command", "[frontend][effects]")
 TEST_CASE("EffectWalkCommand: exported values are environment variables", "[frontend][effects]")
 {
     checkMain({
-        { .source = "let export X = \"a\"\n", .effects = "env" },
+        { .source = "let export X = \"a\"\n", .effects = "env, state" },
+        { .source = "Env.set \"X\" \"a\"\n", .effects = "env, state" },
+        { .source = "& cd \"/\"\n", .effects = "console, env, state" },
         { .source = "println (env \"X\" ?| \"\")\n", .effects = "console, env" },
     });
     auto const file = analysed("let export X = \"a\"\n");
-    REQUIRE(file.effects.main.causes.size() == 1);
-    CHECK(file.effects.main.causes.front().kind == CauseKind::Export);
-    CHECK(file.effects.main.causes.front().name == "X");
+    REQUIRE(file.effects.main.causes.size() == 2);
+    for (auto const& cause: file.effects.main.causes)
+    {
+        CHECK(cause.kind == CauseKind::Export);
+        CHECK(cause.name == "X");
+    }
+    // An assignment sets the variable again.
+    CHECK(arrowsOf(analysed("let export mut X = \"a\"\nlet f () = X <- \"b\"\n"), "f") == "env, state");
+    CHECK(arrowsOf(analysed("let export mut X = \"a\"\nlet f () = X\n"), "f") == "state");
+    CHECK(arrowsOf(analysed("let mut X = \"a\"\nlet f () = X <- \"b\"\n"), "f") == "state");
 }
 
 TEST_CASE("EffectWalkCommand: the properties and completers of the shell", "[frontend][effects]")

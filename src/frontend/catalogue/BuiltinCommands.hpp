@@ -59,7 +59,8 @@ struct BuiltinCommand
 /// `dirconfig` runs the files that it allows. `cp` has no `-i` yet, but has the effects of `mv` already.
 ///
 /// What belongs to the session has the effect `state`, which `process` does not imply: its definitions, the
-/// jobs, also for `kill %1`, the keys and the history. The variables of the environment have `env`.
+/// jobs, also for `kill %1`, the keys and the history. So does whatever changes the working directory or the
+/// environment, beside `env`, since all parts of a program share them. Reading them is only `env`.
 inline constexpr auto BuiltinCommands = [] {
     using enum typedtree::Effect;
     return std::to_array<BuiltinCommand>({
@@ -82,7 +83,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "cd",
           .use = CommandUse::Files,
           .placement = CommandPlacement::OnlyStage,
-          .effects = { Env } },
+          .effects = { Env, State } },
         { .name = "clip", .use = CommandUse::Files, .effects = { Console } },
         { .name = "cp", .use = CommandUse::Files, .effects = { Console, FsRead, FsWrite } },
         { .name = "cut", .use = CommandUse::Files, .effects = { FsRead } },
@@ -101,7 +102,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "export",
           .use = CommandUse::PromptOnly,
           .placement = CommandPlacement::OnlyStage,
-          .effects = { Env } },
+          .effects = { Env, State } },
         { .name = "fg",
           .use = CommandUse::PromptOnly,
           .placement = CommandPlacement::OnlyStage,
@@ -136,7 +137,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "set",
           .use = CommandUse::PromptOnly,
           .placement = CommandPlacement::OnlyStage,
-          .effects = { Env } },
+          .effects = { Env, State } },
         { .name = "set-user-var", .use = CommandUse::Files, .effects = { Console } },
         { .name = "sleep", .use = CommandUse::Files, .effects = { Clock } },
         { .name = "sort", .use = CommandUse::Files, .effects = { FsRead } },
@@ -159,7 +160,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "unset",
           .use = CommandUse::PromptOnly,
           .placement = CommandPlacement::OnlyStage,
-          .effects = { Env } },
+          .effects = { Env, State } },
         { .name = "wait",
           .use = CommandUse::PromptOnly,
           .placement = CommandPlacement::OnlyStage,
