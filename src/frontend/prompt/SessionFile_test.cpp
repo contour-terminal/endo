@@ -362,7 +362,7 @@ TEST_CASE("Session files: what stands in an init.endo of the former language", "
              Row {
                  .source = "pwd", .message = "commands in files start with '&'", .hint = "write & in front" },
              Row { .source = "ls \".\" |> each println", .message = "expected list", .hint = "(…)?" },
-             Row { .source = "cat <<EOF", .message = "'<<' is only available at the prompt", .hint = "'<'" },
+             Row { .source = "cat <<EOF", .message = "'<<' is not available", .hint = "'<'" },
              Row { .source = "f() { echo a; }",
                    .message = "does not define a function",
                    .hint = "write let f () = & cmd" },
@@ -1044,6 +1044,19 @@ TEST_CASE("Session files: nothing runs below a '<<' that is refused, in no part"
     CHECK_FALSE(test.trees.contains("mark"));
     CHECK(test.typeOf("late").empty());
     CHECK(test.typeOf("other").empty());
+}
+
+TEST_CASE("Session files: a '<<' that is refused is told once", "[frontend][prompt][files]")
+{
+    auto const* const line = GENERATE("& cat <<EOF", "cat <<EOF", "& cat <<'EOF' | sort");
+    CAPTURE(line);
+    auto test = TestFiles {};
+    std::ignore = test.runFile(std::format("{}\n& echo mark\nEOF\n", line));
+    CAPTURE(test.messages);
+    CHECK(std::ranges::count_if(
+              test.messages,
+              [](std::string const& each) { return each.contains("there are no here-documents in files"); })
+          == 1);
 }
 
 TEST_CASE("Session files: a '<<<' that is refused takes nothing along", "[frontend][prompt][files]")
