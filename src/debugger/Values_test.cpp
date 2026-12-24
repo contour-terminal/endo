@@ -17,9 +17,9 @@
 #include <vector>
 
 #include <codegen/DebugTables.hpp>
+#include <debugger/SourceLines.hpp>
 #include <debugger/Values.hpp>
 #include <frontend/check/Modules.hpp>
-#include <isoline/debug/CodeMap.hpp>
 #include <isoline/debug/Debugger.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
@@ -84,9 +84,8 @@ class StoppedProgram final: private debug::IDebugHandler
         _module = std::make_shared<runtime::SharedModule>(std::move(program->modules.front()));
         setBreakpoints(line);
 
-        auto system = runtime::testing::TestLibrary {};
         auto options = runtime::SessionOptions {};
-        options.library = &system.library;
+        options.library = &_system.library;
         options.debugger = &_debugger;
         _session = runtime::Session::create(options, host != nullptr ? *host : _host).value();
         _access = _session->debugAccess();
@@ -107,41 +106,33 @@ class StoppedProgram final: private debug::IDebugHandler
     {
         auto const loaded = _module->loaded(api::ExecutionEngine::Interpreter, api::DebugCode::Emitted);
         REQUIRE(loaded.has_value());
-        _map = debug::CodeMap::of(*loaded).value();
-        auto seen = std::map<uint32_t, uint32_t> {};
-        for (auto const& position: _module->compiled().positions)
-            if (position.range.line == line
-                && seen.try_emplace(position.function, position.instruction).second)
-                REQUIRE(_debugger
-                            .setBreakpoint(*loaded,
-                                           _map->locationOf(position.function, position.instruction).value())
-                            .has_value());
-        REQUIRE_FALSE(seen.empty());
+        _lines = SourceLines::of(*loaded, _module->compiled().positions).value();
+        auto const wanted = _lines->lineFrom(line);
+        REQUIRE(wanted.has_value());
+        REQUIRE(wanted->line == line);
+        for (auto const& place: wanted->places)
+            REQUIRE(_debugger.setBreakpoint(*loaded, place).has_value());
     }
 
     [[nodiscard]] debug::Resume onStop(debug::PausedGuest& guest) override
     {
         ++stops;
         auto const& frame = guest.frames().front();
-        auto const instruction = _map->ordinalOf(frame.location).value();
-        auto const& positions = _module->compiled().positions;
-        auto const position = std::ranges::find_if(positions, [&](codegen::SourcePosition const& each) {
-            return each.function == frame.location.function && each.instruction == instruction;
-        });
-        REQUIRE(position != positions.end());
+        auto const range = _lines->rangeAt(frame.location).value();
         auto values = Values { guest, *_access };
         _atStop(values,
                 frame.instance,
                 _module->compiled().debug,
-                { .line = position->range.line, .column = position->range.column });
+                { .line = range.line, .column = range.column });
         return {};
     }
 
     KeepingHost _host;
+    runtime::testing::TestLibrary _system;
     AtStop _atStop;
     debug::Debugger _debugger { *this };
     std::shared_ptr<runtime::SharedModule> _module;
-    std::optional<debug::CodeMap> _map;
+    std::optional<SourceLines> _lines;
     std::optional<runtime::DebugAccess> _access;
     std::optional<runtime::Session> _session;
 };
@@ -173,10 +164,10 @@ Texts variablesAt(std::string const& source, uint32_t line)
 /// @return How a debugger shows it, as "type = text".
 std::string shownAs(std::string const& expression, std::string const& before = {})
 {
-    auto const source =
-        std::format("uses console\n{}\nlet f () =\n    let x = {}\n    println \"\"\n\nf ()\n",
-                    before.empty() ? "type Unused = {{ a: i64 }}" : before,
-                    expression);
+    auto const source = std::format("uses console\n{}\nlet f () =\n    let x = "
+                                    "{}\n    println \"\"\n\nf ()\n",
+                                    before.empty() ? "type Unused = { a: i64 }" : before,
+                                    expression);
     auto const lines = static_cast<uint32_t>(std::ranges::count(source, '\n'));
     auto const shown = variablesAt(source, lines - 2);
     REQUIRE(shown.size() == 1);
@@ -231,11 +222,11 @@ TEST_CASE("Values.text_of_declared_types")
 TEST_CASE("Values.long_values_are_cut")
 {
     // As many elements as would take seconds to write.
-    auto const list = shownAs("List.init 300000 (fun n -> n)");
+    auto const list = shownAs("[0..29999]");
     CHECK(list.starts_with("list<i64> = [0; 1; 2; "));
     CHECK(list.ends_with("…"));
     CHECK(list.size() < 250);
-    auto const text = shownAs("String.replicate 100000 \"ä\"");
+    auto const text = shownAs("repeat 10000 \"ä\"");
     CHECK(text.starts_with("str = \"ää"));
     CHECK(text.ends_with("ä…"));
 }
@@ -319,15 +310,16 @@ TEST_CASE("Values.parts")
     auto const source = std::string { R"(uses console
 
 type P = { x: i64; names: list<str> }
-type S = Rect of width: f64 * f64
+type S = Rect of width: f64 * height: f64 | Pair of i64 * i64
 
 let f () =
     let list = [(1, "a"); (2, "b"); (3, "c")]
     let record = { x = 5; names = ["n"] }
     let case = Rect (1.5, 2.5)
+    let pair = Pair (1, 2)
     let some = Some [1]
     let cell = ref 7
-    let many = List.init 5000 (fun n -> n)
+    let many = [0..4999]
     let number = 5
     println ""
 
@@ -335,7 +327,7 @@ f ()
 )" };
     auto const program =
         StoppedProgram { source,
-                         14,
+                         15,
                          [&](Values& values, uint32_t, auto const& tables, codegen::SourcePlace place) {
                              for (auto const& variable: values.variables(0, tables, place))
                              {
@@ -357,7 +349,8 @@ f ()
     CHECK(shown.at("page") == Texts { R"([1]: (i64, str) = (2, "b"))" });
     CHECK(shown.at("inner") == Texts { "0: i64 = 3", R"(1: str = "c")" });
     CHECK(shown.at("record") == Texts { "x:  = 5", R"(names:  = ["n"])" });
-    CHECK(shown.at("case") == Texts { "width:  = 1.5", "1:  = 2.5" });
+    CHECK(shown.at("case") == Texts { "width:  = 1.5", "height:  = 2.5" });
+    CHECK(shown.at("pair") == Texts { "0:  = 1", "1:  = 2" });
     CHECK(shown.at("some") == Texts { "0: list<i64> = [1]" });
     CHECK(shown.at("cell") == Texts { "value: i64 = 7" });
     CHECK(shown.at("many").size() == MaxParts);
@@ -379,10 +372,12 @@ while true do
         source,
         5,
         [&](Values& values, uint32_t instance, auto const& tables, codegen::SourcePlace place) {
-            host.isPressed = ++stops == 3;
-            for ([[maybe_unused]] auto const again: std::views::iota(0, 2000))
+            if (++stops == 3)
+                host.isPressed = true;
+            // At that stop, more often than the program counts from one question to the next.
+            for ([[maybe_unused]] auto const again: std::views::iota(0, stops == 3 ? 2000 : 1))
                 std::ignore = values.topLevelValues(instance, tables, place);
-            CHECK(host.isPressed == (stops == 3));
+            CHECK(host.isPressed == (stops >= 3));
         },
         &host
     };

@@ -19,6 +19,7 @@
 #include <codegen/CompiledModule.hpp>
 #include <commands/Pipeline.hpp>
 #include <isoline/api/Types.hpp>
+#include <runtime/DebugAccess.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/HostFunctions.hpp>
 #include <runtime/Interrupts.hpp>
@@ -292,6 +293,9 @@ class Session
     /// @param command The command.
     /// @return The function, for call(); null if there is none. Valid until the next program or call.
     [[nodiscard]] isoline::api::OwnedRoot const* completer(std::string_view command) const;
+
+    /// @return What a debugger needs to look at the values of this session's programs.
+    [[nodiscard]] DebugAccess debugAccess() const;
 
     /// Calls a function value that is kept alive, once the program that made it has ended. This is like
     /// running a program: it can end in all the same ways, and the same must not be done while it runs.

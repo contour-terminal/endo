@@ -1070,6 +1070,16 @@ void Session::setCompleters(ShellFunctions functions) noexcept
     _state->hostSide->completers = std::move(functions);
 }
 
+DebugAccess Session::debugAccess() const
+{
+    // The runtime module is a part of endo, so it has them.
+    auto const& runtime = *_state->runtime;
+    return { .kind = runtime.function("debugged_kind").value(),
+             .text = runtime.function("debugged_text").value(),
+             .fields = runtime.function("debugged_fields").value(),
+             .countdown = runtime.global("countdown").value() };
+}
+
 api::OwnedRoot const* Session::completer(std::string_view command) const
 {
     auto const& completers = _state->hostSide->completers;
