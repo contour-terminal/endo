@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <variant>
 
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -45,7 +46,7 @@ namespace
           .hint = "write the loop inside of a function, and call that" },
     });
 
-    /// Where `exit` cannot stand, not even in a script.
+    /// Where `exit` cannot stand, not even in a script, and neither can commands for top-level code.
     constexpr auto NoExit = std::to_array<Surrounding>(
         { Surrounding::Function, Surrounding::Lazy, Surrounding::Seq, Surrounding::Condition });
 
@@ -70,8 +71,9 @@ namespace
         // }}}
         // {{{ Commands
 
-        void found(syntax::Expr const& expr, syntax::CommandExpr const& /*node*/)
+        void found(syntax::Expr const& expr, syntax::CommandExpr const& node)
         {
+            checkScope(node);
             if (std::ranges::contains(around(), Surrounding::Condition))
                 _reports.error(expr.range, "a command cannot run in a condition", "run it in a function");
         }
@@ -116,13 +118,47 @@ namespace
         // }}}
 
       private:
+        /// @return Whether the code around the place can run at another time than the line or file.
+        [[nodiscard]] bool isInFunction() const
+        {
+            return std::ranges::any_of(
+                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
+        }
+
+        /// @return What is around the place that a command for top-level code cannot stand in; empty if
+        ///         nothing is.
+        [[nodiscard]] std::string_view borderOfTopLevel() const
+        {
+            if (isInFunction())
+                return "a function";
+            return std::ranges::contains(around(), Surrounding::Module) ? "a module" : std::string_view {};
+        }
+
+        /// Reports a command of the prompt that is only for top-level code.
+        void checkScope(syntax::CommandExpr const& node)
+        {
+            // In a file, all commands of the prompt have been reported.
+            auto const border = borderOfTopLevel();
+            if (_input.part == nullptr || border.empty())
+                return;
+            for (auto const& stage: node.stages)
+            {
+                auto const* const program = std::get_if<syntax::ProgramStage>(&stage);
+                auto const* const builtin = program == nullptr ? nullptr : builtinCommandOf(*program);
+                if (builtin != nullptr && builtin->scope != CommandScope::Everywhere)
+                    _reports.error(program->program.range,
+                                   std::format("'{}' cannot run in {}", builtin->name, border),
+                                   builtin->scope == CommandScope::TopLevel
+                                       ? "write 'import' to use the definitions of another file"
+                                       : "write it on a line of its own");
+            }
+        }
+
         /// Reports an `exit` if its place is wrong.
         /// @return Whether it is.
         [[nodiscard]] bool refuseExit(syntax::Expr const& expr)
         {
-            auto const isInside = std::ranges::any_of(
-                around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
-            if (!isInside
+            if (!isInFunction()
                 && (_input.part != nullptr || _input.file.resolved.kind == typedtree::FileKind::Script))
                 return false;
             _reports.error(expr.range,

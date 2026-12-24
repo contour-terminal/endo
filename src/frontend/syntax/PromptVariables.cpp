@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/PromptWords.hpp>
@@ -78,6 +79,22 @@ namespace
     /// The kinds of names that are called.
     constexpr auto Functions =
         std::to_array({ WordKind::Function, WordKind::UnitFunction, WordKind::VariadicFunction });
+
+    /// What to write in place of a command that acts on the shell itself, in a `$(…)`.
+    struct SubstitutedCommand
+    {
+        std::string_view name; ///< The command.
+        std::string_view hint; ///< What to write.
+    };
+
+    /// The last row is for all others.
+    constexpr auto SubstitutedCommands = std::to_array<SubstitutedCommand>({
+        { .name = "cd",
+          .hint = "write $(realpath DIR) for the full path of a folder, or $(sh -c 'cd DIR && …') for a "
+                  "script of another shell" },
+        { .name = "",
+          .hint = "write it on a line of its own, or $(sh -c '…') for a script of another shell" },
+    });
 
     /// The tokens that would start another command.
     constexpr auto CommandSeparators = std::to_array<Token>(
@@ -329,12 +346,32 @@ ExprPtr Parser::parseSubstitution()
 /// Fails if the current token divides the command of a `$(…)` in two.
 void Parser::checkSubstitutionEnd()
 {
-    if (_dialect == Dialect::Prompt && _layout.closer == ')'
-        && std::ranges::contains(CommandSeparators, peek().kind))
+    if (_dialect == Dialect::File || _layout.closer != ')'
+        || !std::ranges::contains(CommandSeparators, peek().kind))
+        return;
+    if (!failShellCommand(_cursor.next()))
         fail(peek().range,
              std::format("{} in '$(…)' is not possible, since that is one command or pipeline",
                          describe(peek())),
              "run the first command on its own, or write $(sh -c '…') for a script of another shell");
+}
+
+/// Fails if a command in a `$(…)` acts on the shell itself. In other shells, a copy of the shell runs it, so
+/// `$(cd "$DIR" && pwd)` changes nothing there.
+/// @param program The name of the command.
+/// @return Whether it did.
+bool Parser::failShellCommand(SyntaxToken const& program)
+{
+    auto const* const builtin =
+        program.kind == Token::Identifier ? findBuiltinCommand(program.text) : nullptr;
+    if (builtin == nullptr || builtin->placement != CommandPlacement::OnlyStage)
+        return false;
+    auto const* const row = findRow(SubstitutedCommands, builtin->name, &SubstitutedCommand::name);
+    fail(program.range,
+         std::format("'{}' in '$(…)' would act on the shell itself, not on a copy of it as in other shells",
+                     builtin->name),
+         std::string { (row != nullptr ? *row : SubstitutedCommands.back()).hint });
+    return true;
 }
 
 /// Fails if the current token, the first one of a `$(…)`, is the name of a function of the user. A program of
@@ -365,6 +402,14 @@ void Parser::checkSubstitutedFunction()
 /// @param range Where the `$name` stands.
 void Parser::checkVariable(std::string_view name, SourceRange const& range)
 {
+    if (std::ranges::contains(_assignedNames, name))
+    {
+        fail(range,
+             std::format("'${}' has another value here than in front of the command", name),
+             std::format(
+                 "write a command of its own that sets '{}', or its value instead of '${}'", name, name));
+        return;
+    }
     auto const environment = std::format("(env \"{}\" ?| \"\")", shownCode(name));
     auto const meaning = _scope->meaningOf(name);
     auto const isOwn = std::ranges::contains(_ownNames, name);

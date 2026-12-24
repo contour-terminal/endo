@@ -2,6 +2,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstdint>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -389,6 +391,92 @@ TEST_CASE("PromptTypes: looking at a line reads no module", "[frontend][prompt][
     CHECK(test.frontEnd.look("import Nothing").status() == InputStatus::Ready);
     CHECK(test.run("import Text") == "1-12");
     CHECK(test.notices.size() == 1);
+}
+
+TEST_CASE("PromptTypes: a function of a module in front of '&&'", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    test.files.addFile("/work/Run.endo", "let go (): result<unit, Error> = & true\n");
+    auto const line = std::string { "import Run; Run.go () && println \"done\"" };
+    // Its type divides the line, and that is known only if the import counts when the line is read.
+    CHECK(test.run(line) == "1-11, 13-22, 26-40");
+    CHECK(test.modules == Names { "Run" });
+    CHECK(test.notices == Names { "the module 'Run' is '/work/Run.endo'" });
+    CHECK(test.run(line, { {}, Failed }) == "1-11, 13-22");
+    CHECK(test.run("import Run; open Run; go () || println \"failed\"", { {}, {}, Failed })
+          == "1-11, 13-21, 23-28, 32-48");
+    // Behind a part that changes the names, only next() knows the type.
+    CHECK(test.run("cd /work; " + line) == "1-9, 11-21, 23-32, 36-50");
+    CHECK(test.run("cd /work; " + line, { {}, {}, Failed }) == "1-9, 11-21, 23-32");
+    CHECK(test.modules == Names { "Run" });
+
+    auto const found = test.frontEnd.examine(line, { .line = 1, .column = 28 }, "/work");
+    REQUIRE(found.has_value());
+    CHECK(found->diagnostics.empty());
+    CHECK(test.frontEnd.look(line).status() == InputStatus::Ready);
+}
+
+TEST_CASE("PromptTypes: a part that does not run loads no module", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    auto const notice = Names { "the module 'Text' is '/work/Text.endo'" };
+    SECTION("it is skipped")
+    {
+        CHECK(test.run("cd sub && import Text", { Failed }) == "1-7");
+    }
+    SECTION("it stands behind an 'open' that is not known")
+    {
+        checkError(test.run("cd sub && import Other && open Other; import Text", { Failed }),
+                   "the rest of the line does not run");
+    }
+    CHECK(test.modules.empty());
+    CHECK(test.notices.empty());
+    // Where it was found has not been said yet.
+    CHECK(test.run("import Text") == "1-12");
+    CHECK(test.notices == notice);
+}
+
+TEST_CASE("PromptTypes: an import counts where only the syntax does", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    // The import is noted although its line is refused, so no program of that name runs.
+    checkError(test.run("cd /work; import Text; echo a; let x: str = "), "line: ");
+    checkError(test.run("cd /work; import Text; echo a; let x = )"), "line: ");
+    checkError(test.run("Text.twice \"a\""), "the line that defines or imports it had a mistake");
+    // Behind it, its names are no programs, whose arguments would be read in another way.
+    CHECK(test.run("cd /work; import Text; Text.twice (if true then \"a\" else \"b\")")
+          == "1-9, 11-22, 24-62");
+    CHECK(test.run("cd /work; import Text; open Text; twice (if true then \"a\" else \"b\")")
+          == "1-9, 11-22, 24-33, 35-68");
+}
+
+TEST_CASE("PromptTypes: the part around a place behind commands and imports", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    auto const source = std::string { "echo a; import Text; echo b; open Text; echo c; let n = twice \"a\"" };
+    auto const found =
+        test.frontEnd.examine(source, { .line = 1, .column = static_cast<uint32_t>(source.size()) }, "/work");
+    REQUIRE(found.has_value());
+    CHECK(found->diagnostics.empty());
+    REQUIRE(found->modules.modules.size() == 1);
+    CHECK(found->modules.modules.front().source == TextModule);
+}
+
+TEST_CASE("PromptTypes: a long text with an import", "[frontend][prompt][types]")
+{
+    auto test = TextFrontEnd {};
+    auto text = std::string { "import Text\nopen Text" };
+    auto expected = std::string { "1-12, 1-10" };
+    for ([[maybe_unused]] auto const each: std::views::iota(0, 70))
+    {
+        text += "\ntwice \"a\"";
+        expected += ", 1-10";
+    }
+    CHECK(test.frontEnd.look(text).status() == InputStatus::Ready);
+    CHECK(test.notices.empty());
+    // The limits are only for looking.
+    CHECK(test.run(text) == expected);
+    CHECK(test.modules == Names { "Text" });
 }
 
 TEST_CASE("PromptTypes: a type goes on to the next lines", "[frontend][prompt][types]")

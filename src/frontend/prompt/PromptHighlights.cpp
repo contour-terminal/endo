@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <utility>
 #include <variant>
 
+#include <frontend/Utf8.hpp>
 #include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
@@ -44,7 +46,7 @@ namespace
                                                           LineToken const* previous,
                                                           std::string_view text)
     {
-        if (previous == nullptr || std::ranges::contains(CommandStarts, previous->kind))
+        if (token.startsPart || (previous != nullptr && std::ranges::contains(CommandStarts, previous->kind)))
             return HighlightKind::Command;
         if (token.hasSpaceBefore && text.starts_with('-'))
             return HighlightKind::Option;
@@ -90,7 +92,42 @@ namespace
     }
 } // namespace
 
-std::vector<SourceRange> commentsIn(SourceLines const& lines, std::span<LineToken const> tokens)
+PlaceTable::PlaceTable(std::string source): _source { std::move(source) }
+{
+    auto offset = std::size_t { 0 };
+    _lines.push_back(_source.starts_with(ByteOrderMark) ? 1 : 0);
+    _characters.reserve(_source.size() + 1);
+    while (offset < _source.size())
+    {
+        _characters.push_back(offset);
+        if (_source[offset] == '\n')
+            _lines.push_back(_characters.size());
+        offset +=
+            std::max(firstCharacterOf(std::string_view { _source }.substr(offset)).length, std::size_t { 1 });
+    }
+    _characters.push_back(_source.size());
+}
+
+std::size_t PlaceTable::offsetOf(SourcePosition position) const noexcept
+{
+    auto const line = std::max(position.line, 1U);
+    if (line > _lines.size())
+        return _source.size();
+    // The place behind the last character of a line is that of its line break.
+    auto const last = line < _lines.size() ? _lines[line] - 1 : _characters.size() - 1;
+    return _characters[std::min(_lines[line - 1] + std::max(position.column, 1U) - 1, last)];
+}
+
+SourcePosition PlaceTable::positionAt(std::size_t offset) const noexcept
+{
+    auto const character = static_cast<std::size_t>(
+        std::ranges::distance(_characters.begin(), std::ranges::lower_bound(_characters, offset)));
+    auto const line = std::ranges::distance(_lines.begin(), std::ranges::upper_bound(_lines, character));
+    return { .line = static_cast<uint32_t>(line),
+             .column = static_cast<uint32_t>(character - _lines[static_cast<std::size_t>(line) - 1]) + 1 };
+}
+
+std::vector<SourceRange> commentsIn(PlaceTable const& lines, std::span<LineToken const> tokens)
 {
     // The tokens in the hole of a string stand behind the string, which contains them.
     auto places =
@@ -226,6 +263,17 @@ void PromptHighlighter::visit(Node const& node, TypedFile const& typed)
 {
     inspect(node, typed);
     syntax::forEachChild(node, [&](auto const& child) { visit(child, typed); });
+    if constexpr (std::is_same_v<Node, syntax::Expr>)
+        addPrograms(node);
+}
+
+/// Adds the names of the programs in a command. That comes behind the nodes in it, as a name can be a string.
+void PromptHighlighter::addPrograms(syntax::Expr const& expr)
+{
+    if (auto const* const command = std::get_if<syntax::CommandExpr>(&expr.node))
+        for (auto const& stage: command->stages)
+            if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
+                add(program->program.range, HighlightKind::Command);
 }
 
 void PromptHighlighter::inspect(syntax::Expr const& expr, TypedFile const& typed)
@@ -248,12 +296,6 @@ void PromptHighlighter::inspect(syntax::Expr const& expr, TypedFile const& typed
                 addField(expr.range, part.name, kindOfName(expr.id, typed));
             else if constexpr (std::is_same_v<Part, syntax::Record> || std::is_same_v<Part, syntax::Update>)
                 addFields(part.fields);
-            else if constexpr (std::is_same_v<Part, syntax::CommandExpr>)
-            {
-                for (auto const& stage: part.stages)
-                    if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
-                        add(program->program.range, HighlightKind::Command);
-            }
             else if constexpr (std::is_same_v<Part, syntax::StringLit>
                                || std::is_same_v<Part, syntax::Interpolation>)
             {

@@ -664,3 +664,91 @@ TEST_CASE("Prompt: messages inside of a construct speak of the line", "[frontend
         CHECK(test.run(line) == std::format("line: {}", message));
     }
 }
+
+TEST_CASE("Prompt: a result in front of '&&' divides the line", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    for (std::string const line: { "let f () = & true",
+                                   "let g () = & false",
+                                   "let ok = true",
+                                   "let fs = [f]",
+                                   "let mk (n: i64): result<i64, str> = Ok n" })
+        REQUIRE_FALSE(test.run(line).contains("line: "));
+
+    CHECK(test.run("f () && println \"done\"") == "1-5, 9-23");
+    CHECK(test.run("f () && println \"done\"", { Failed }) == "1-5");
+    CHECK(test.run("g () || println \"failed\"", { Failed }) == "1-5, 9-25");
+    CHECK(test.run("g () || println \"failed\"") == "1-5");
+    // From left to right, as in a shell.
+    CHECK(test.run("f () && g () || println \"x\"", { {}, Failed }) == "1-5, 9-13, 17-28");
+    CHECK(test.run("f () && g () || println \"x\"", { Failed }) == "1-5, 17-28");
+    CHECK(test.run("f () || g () && ok", { Failed }) == "1-5, 9-13, 17-19");
+    CHECK(test.run("f () && ok") == "1-5, 9-11");
+    CHECK(test.run("f () && echo a") == "1-5, 9-15");
+    CHECK(test.run("f () && let x = 1; x + 1").contains("line: "));
+    CHECK(test.run("echo a; f () && println \"b\"; echo c") == "1-7, 9-13, 17-28, 30-36");
+    CHECK(test.run("f ()\n&& println \"b\"") == "1-5, 4-15");
+    // Also where no name tells the type, and for `unit`.
+    CHECK(test.run("(fun () -> & true) () && println \"a\"") == "1-22, 26-37");
+    CHECK(test.run("(mk 1) && println \"a\"") == "1-7, 11-22");
+    CHECK(test.run("File.readAll \"a\" && println \"b\"") == "1-17, 21-32");
+    CHECK(test.run("println \"a\" && println \"b\"") == "1-12, 16-27");
+    // Behind a part that changes the names, the mistake shows only when the line gets there.
+    CHECK(test.run("cd /; f () && println \"b\"") == "1-5, 7-11, 15-26");
+    CHECK(test.run("cd /; f () && println nosuch || echo c") == "1-5, 7-11, unknown name 'nosuch'");
+    CHECK(test.run("f () && println nosuch") == "line: unknown name 'nosuch'");
+    CHECK(test.frontEnd.look("f () && println \"b\"").status() == InputStatus::Ready);
+}
+
+TEST_CASE("Prompt: what is one value stays one", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    for (std::string const line:
+         { "let a = 1", "let b = true", "let p = true", "let q = false", "let f () = & true" })
+        REQUIRE_FALSE(test.run(line).contains("line: "));
+    CHECK(test.run("a > 1 && b") == "1-11");
+    CHECK(test.run("p && q || b") == "1-12");
+    CHECK(test.run("f () == Ok () && b") == "1-19");
+    CHECK(test.run("let c = p && q") == "1-15");
+    CHECK(test.typeOf("c") == "bool");
+    CHECK(test.run("if p && q then & echo a") == "1-24");
+    CHECK(test.run("(p && q)") == "1-9");
+
+    /// A line that is a mistake, and the hints for it.
+    struct Mistake
+    {
+        std::string line;
+        std::vector<std::string> hints;
+    };
+
+    for (auto const& [line, hints]: {
+             Mistake { "b && println \"x\"", { "if b then println \"x\"" } },
+             Mistake { "b || println \"x\"", { "if not (b) then println \"x\"" } },
+             Mistake { "b && f ()", { "if b then (f ())?" } },
+             Mistake { "b && f () && println \"x\"", { "if b then (f ())?", "" } },
+             Mistake { "a && println \"x\"", { "", "" } },
+             Mistake { "let d = f () && b", { "" } },
+             Mistake { "(f () && b)", { "" } },
+             Mistake { "(f () && b) && b", { "" } },
+         })
+    {
+        CAPTURE(line);
+        auto const input = test.frontEnd.readLine(line, "/");
+        CHECK(input.status() == InputStatus::Faulty);
+        auto found = std::vector<std::string> {};
+        for (auto const& diagnostic: input.diagnostics())
+            found.push_back(diagnostic.hint);
+        CHECK(found == hints);
+    }
+    CHECK(test.run("if b then (f ())?") == "1-18");
+}
+
+TEST_CASE("Prompt: the part around a place behind a function that gives a result",
+          "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    std::ignore = test.run("let f () = & true");
+    auto const part = test.frontEnd.examine("f () && println \"b\"", { .line = 1, .column = 12 }, "/");
+    REQUIRE(part.has_value());
+    CHECK(part->diagnostics.empty());
+}
