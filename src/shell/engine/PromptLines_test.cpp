@@ -938,10 +938,17 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                        "    let export INNER = \"b\"\n"
                        "    module Deep =\n"
                        "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet export PATH = Near.a\n" },
-                     { "p/Near.endo", "let a = \"/nowhere\"\nlet export NEAR = a\n" } },
+                     { "p/Tools.endo", "import Near\nlet tool = Near.a\n" },
+                     { "p/Near.endo", "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
+        // A module cannot set one, so nothing of this runs.
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
+                     { "p/Tools.endo", "let export PATH = \"/nowhere\"\n" } },
+          .target = {},
+          .modules = { "p/Tools.endo" },
+          .isFaulty = true },
         // Types, with their cases and functions.
         { .config = Config,
           .files = { { "p/.local-env.endo",
