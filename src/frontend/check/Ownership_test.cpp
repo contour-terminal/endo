@@ -1007,3 +1007,26 @@ TEST_CASE("Ownership: the kinds come from the catalogue")
     CHECK_FALSE(kinds.isFinishing("File.open"));
     CHECK(kinds.find(endo::typedtree::NamedType { .module = "mine", .name = "FileHandle" }) == nullptr);
 }
+
+TEST_CASE("Ownership: each definition of a session has its own sources")
+{
+    auto const& catalogue = builtInLibrary().catalogue;
+    auto names = resolvedWith("let private hidden (h: FileHandle): FileHandle = h\n"
+                              "let f (p: str): result<FileHandle, str> = File.open p \"r\"\n"
+                              "let f (h: FileHandle): FileHandle = hidden h\n",
+                              {},
+                              endo::typedtree::FileKind::Session);
+    auto diagnostics = Diagnostics { "t.endo" };
+    auto const file = infer(std::move(names.file), catalogue, {}, diagnostics);
+    auto const ownership = checkRules(file, catalogue, {}, diagnostics);
+    CHECK(messages({ diagnostics.all().begin(), diagnostics.all().end() }) == "");
+    auto const session = interfaceOf(file, "session:1", {}, &ownership);
+    CHECK_FALSE(session.values.contains("hidden"));
+    auto const& first = session.values.at("f").sources;
+    CHECK(first.hasNew);
+    CHECK_FALSE(first.isUnsure);
+    auto const& second = session.values.at("f:2").sources;
+    CHECK_FALSE(second.hasNew);
+    CHECK_FALSE(second.isUnsure);
+    CHECK(second.parameters == std::vector { Kept::Once });
+}

@@ -91,6 +91,7 @@ add_library(endo-frontend-objects OBJECT
     check/Inference.hpp
     check/Inference.cpp
     check/Inferrer.hpp
+    check/PromptOnlyCommands.hpp
     check/InferrerBranch.cpp
     check/InferrerCommand.cpp
     check/InferrerDefinition.cpp
@@ -230,6 +231,9 @@ add_library(endo-frontend-objects OBJECT
     syntax/DroppedSyntax.cpp
     syntax/DroppedSyntax.hpp
     syntax/LostNames.hpp
+    syntax/Dialect.hpp
+    syntax/HereDocument.cpp
+    syntax/HereDocument.hpp
     syntax/LostNames.cpp
     syntax/Natives.hpp
     syntax/Dialect.hpp
@@ -395,6 +399,7 @@ if(ENDO_TESTING)
         prompt/PromptAlias_test.cpp
         prompt/PromptCorpus_test.cpp
         prompt/PromptCheck_test.cpp
+        prompt/PromptEffects_test.cpp
         prompt/PromptCommands_test.cpp
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
@@ -403,8 +408,10 @@ if(ENDO_TESTING)
         prompt/SessionFile_test.cpp
         prompt/TestFrontEnd.hpp
         prompt/TestPrompt.hpp
+        prompt/TestRefusedLines.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp
+        syntax/HereDocument_test.cpp
         syntax/ParserCommand_test.cpp
         syntax/ParserComment_test.cpp
         syntax/ParserCommandError_test.cpp
@@ -415,6 +422,7 @@ if(ENDO_TESTING)
         syntax/ParserNatives_test.cpp
         syntax/ParserError_test.cpp
         syntax/ParserRobust_test.cpp
+        syntax/PromptEscape_test.cpp
         syntax/PromptLine_test.cpp
         syntax/PromptRest_test.cpp
         syntax/PromptStart_test.cpp

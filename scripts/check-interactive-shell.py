@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.parse
 
 try:
@@ -37,16 +38,26 @@ class Shell:
     """A shell on a terminal of its own, with an empty home directory."""
 
     def __init__(
-        self, endo: str, home: str, ignored: tuple[int, ...] = (), folder: str = "", hold: bool = False
+        self,
+        endo: str,
+        home: str,
+        ignored: tuple[int, ...] = (),
+        folder: str = "",
+        hold: bool = False,
+        blocked: tuple[int, ...] = (),
     ) -> None:
         """With @p hold it runs below a process that says on the terminal when it is stopped, as a shell in a
         shell does. The system stops no process that nobody could continue."""
         self.output = b""
+        self.typed = b""  # All keys so far, for messages.
         self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
+            # Whoever runs this can ignore it, as `nohup` does, and the shell would, too.
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
             # Nothing is drawn on a terminal without a size.
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
             os.chdir(folder or home)
@@ -100,12 +111,13 @@ class Shell:
         end = time.monotonic() + WAIT_SECONDS
         while mark not in self.output:
             if time.monotonic() > end:
-                raise AssertionError(f"no {mark!r} in {self.output[-600:]!r}")
+                raise AssertionError(f"after the keys {self.typed[-120:]!r}: no {mark!r} in {self.output[-600:]!r}")
             self.read()
         found, _, self.output = self.output.partition(mark)
         return found + mark
 
     def send(self, keys: bytes) -> None:
+        self.typed += keys
         os.write(self.terminal, keys)
 
     def has_ended(self) -> str:
@@ -157,8 +169,10 @@ def check_lines(endo: str, home: str) -> None:
 def check_programs(endo: str, home: str) -> None:
     """Lines run; Ctrl-C ends a program and Ctrl-Z stops it; a hang-up ends what is stopped."""
     started = b"\x1b]133;C"  # The start of a command.
-    # Without `exec`: macOS lets a process go on that is stopped in the middle of it.
-    waiting = b"sh -c 'echo $$ > number; echo ready; while :; do sleep 1; done'"
+    # It waits by itself and starts nothing. macOS lets a process go on that is stopped in the middle of `exec`. And
+    # some shells, such as dash, start a program with vfork(): if Ctrl-Z stops that before its `exec`, they hang in
+    # vfork() without being stopped, and no shell learns of it; Ctrl-C ends them.
+    waiting = b"sh -c 'echo $$ > number; echo ready; read line'"
     shell = Shell(endo, home)
     shell.read_until(PROMPT)
 
@@ -178,10 +192,15 @@ def check_programs(endo: str, home: str) -> None:
     expect("a value of an earlier line", (b"\\6\r\n" in shown, code), (True, b"0"))
     expect("$? after Ctrl-C", run(waiting, b"\x03")[1], b"130")
 
-    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines.
-    code = run(b"sleep 1", b"\x1a", b"\x1b\\")[1]
-    if code not in (b"0", b"148"):
-        raise AssertionError(f"$? after an early Ctrl-Z: {code!r}")
+    # Also right behind Enter, while the line is still read.
+    expect("$? after an early Ctrl-C", run(b"sleep 60", b"\x03", b"\x1b\\")[1], b"130")
+
+    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines. The
+    # first of these is a command of endo and runs in the shell itself, the second one is a program.
+    for line in (b"sleep 1", b"/bin/sleep 1"):
+        code = run(line, b"\x1a", b"\x1b\\")[1]
+        if code not in (b"0", b"148"):
+            raise AssertionError(f"$? after an early Ctrl-Z in {line!r}: {code!r}")
 
     _, code, news = run(waiting, b"\x1a")
     expect("$? after Ctrl-Z", (code, b"Stopped" in news), (b"148", True))
@@ -285,6 +304,133 @@ def check_jobs(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_init(endo: str, home: str) -> None:
+    """init.endo runs at the start, with a module from the user's folder. What is wrong in it is told, and the
+    rest of it counts. A line can import from that folder too."""
+    folder = os.path.join(home, ".config", "endo")
+    files = {
+        os.path.join(folder, "modules", "Mine.endo"): "let twice (n: i64): i64 = n * 2\n",
+        os.path.join(folder, "modules", "Other.endo"): "let thrice (n: i64): i64 = n * 3\n",
+        os.path.join(folder, "init.endo"): "import Mine\n"
+        'let wrong: i64 = "x"\n'
+        "let say ...words = & echo said ...words\n"
+        'let export FROM_INIT = "set"\n',
+    }
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+    shell = Shell(endo, home)
+    shown = shell.read_until(PROMPT)
+    for part in (b"init.endo: 1 statement did not run: line 2", b"init.endo:2:18"):
+        if part not in shown:
+            raise AssertionError(f"no {part!r} at the start in {shown!r}")
+    for line, output in (
+        (b"say it", b"said it"),
+        (b"echo $FROM_INIT", b"set"),
+        (b"println (Mine.twice 21)", b"42"),
+        (b"import Other; println (Other.thrice 5)", b"15"),
+    ):
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        if b"\\" + output + b"\r\n" not in shown:
+            raise AssertionError(f"{line!r} does not give {output!r}: {shown!r}")
+        shell.read_until(PROMPT)
+    for path in files:
+        os.remove(path)
+    shell.hang_up()
+    shell.has_ended()
+
+
+def check_idle_prompt(endo: str, home: str) -> None:
+    """A prompt that nobody uses is not drawn again and again, whatever its layout."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    for layout in (b"SingleLine", b"TwoLine"):
+        shell.send(b"Prompt.layout <- Prompt.Layout." + layout + b"\r")
+        shell.read_until(FINISHED)
+        shell.read_until(PROMPT)
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            shell.read()
+        redraws = shell.output.count(b"\x1b[?2026h")
+        if redraws > 20:
+            raise AssertionError(f"{layout!r}: drawn {redraws} times in an idle second")
+        shell.output = b""
+    shell.hang_up()
+    shell.has_ended()
+
+
+def check_directory_config(endo: str, home: str) -> None:
+    """A folder's config runs only once it is allowed, as it was then, and leaving the folder takes it back."""
+    project = os.path.join(home, "project")
+    config = os.path.join(project, ".local-env.endo")
+    os.mkdir(project)
+    text = (
+        "let harmless = 1\n"
+        "let ls (x: str): str = x\n"
+        "let say_config ...words = & echo config says ...words\n"
+        'let export EDITOR = "of-config"\n'
+        'let export ONLY_THERE = "there"\n'
+    )
+    with open(config, "w", encoding="utf-8") as file:
+        file.write(text)
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes, answer: bytes = b"") -> bytes:
+        """What was shown from the start of the line's command to the next prompt."""
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = b""
+        if answer:
+            shown = shell.read_until(b"[y/N] ")
+            shell.send(answer + b"\r")
+        return shown + shell.read_until(PROMPT)
+
+    def expect_shown(what: str, shown: bytes, *parts: bytes) -> None:
+        for part in parts:
+            if part not in shown:
+                raise AssertionError(f"{what}: no {part!r} in {shown!r}")
+
+    def expect_state(what: str, state: bytes, code: bytes) -> None:
+        """The two variables, and whether the function of the config is there."""
+        expect_shown(what, run(b'echo "<$EDITOR|$ONLY_THERE>"'), b"<" + state + b">")
+        shown = run(b"say_config hello")
+        expect_shown(f"{what}, the function", shown, FINISHED + code)
+        expect(f"{what}, the function runs", b"config says hello" in shown, code == b"0")
+
+    run(b"export EDITOR=before")
+    expect_shown("not allowed", run(b"cd project"), b"does not run until you allow it", b"dirconfig allow")
+    expect_state("not allowed", b"before|", b"127")
+    expect_shown("answer no", run(b"dirconfig allow", b"n"), b"nothing has changed")
+    expect_state("answer no", b"before|", b"127")
+
+    question = run(b"dirconfig allow", b"y")
+    expect_shown("the question", question, b"it runs commands", b"harmless: i64", b"endo: trusted")
+    places = [question.find(name) for name in (b"  EDITOR: env", b"  harmless: ")]
+    expect("variables come first in the question", -1 < places[0] < places[1], True)
+    places = [question.find(name) for name in (b"  ls: ", b"<- hides the command", b"  harmless: ")]
+    expect("what hides a command comes first too", -1 < places[0] < places[1] < places[2], True)
+    expect_state("allowed", b"of-config|there", b"0")
+
+    run(b"cd ..")
+    expect_state("left", b"before|", b"127")
+    expect("nothing is said on entering", b"endo:" in run(b"cd project"), False)
+    expect_state("entered again", b"of-config|there", b"0")
+
+    run(b"cd ..")
+    with open(config, "a", encoding="utf-8") as file:
+        file.write("let more = 2\n")
+    expect_shown("changed", run(b"cd project"), b"has changed since you allowed it")
+    expect_state("changed", b"before|", b"127")
+    shell.hang_up()
+    shell.has_ended()
+    os.remove(config)
+    os.rmdir(project)
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -320,7 +466,7 @@ def check_stop(endo: str, home: str) -> None:
 def check_start(endo: str, home: str) -> None:
     """A faulty init.endo is told and keeps nobody from the prompt; a SIGHUP ends a shell that waits there."""
     folder = os.path.join(home, ".config", "endo")
-    os.makedirs(folder)
+    os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "init.endo")
     with open(path, "w", encoding="utf-8") as file:
         file.write("let = 1\n")
@@ -368,9 +514,12 @@ def check_line_help(endo: str, home: str) -> None:
     """While a line is typed it has colors, and Tab completes it. The terminal is told the line as entered."""
     entered = b";cmdline_url="
     folder = os.path.join(home, "help")
-    os.makedirs(folder)
+    os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "number_one.txt"), "w", encoding="ascii") as file:
         file.write("one\n")
+    os.makedirs(os.path.join(folder, ".ssh"))
+    with open(os.path.join(folder, ".ssh", "config"), "w", encoding="ascii") as file:
+        file.write("Host testhost\n")
     shell = Shell(endo, folder)
     shell.read_until(PROMPT)
 
@@ -389,6 +538,8 @@ def check_line_help(endo: str, home: str) -> None:
         (b"point.fs\t", b"point.fst"),
         (b"cal --ye\t", b"cal --year"),
         (b"cat number\t", b"cat number_one.txt"),
+        # A completer that Endo ships, with a module.
+        (b"ssh test\t", b"ssh testhost"),
         (b'let export MY_LONG_NAME = "x"', b'let export MY_LONG_NAME = "x"'),
         (b"echo $MY_LO\t", b"echo $MY_LONG_NAME"),
         # Nothing fits: the line stays as it is.
@@ -404,8 +555,12 @@ def check_line_help(endo: str, home: str) -> None:
     shell.hang_up()
 
 
-def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
-    shell = Shell(endo, home, ignored)
+def check_hang_up(
+    endo: str, home: str, ending: str, ignored: tuple[int, ...] = (), blocked: tuple[int, ...] = ()
+) -> None:
+    """The terminal goes away. If SIGHUP is blocked, the shell only learns it from the end of the input, as it does
+    now and then if that arrives first."""
+    shell = Shell(endo, home, ignored, blocked=blocked)
     shell.read_until(PROMPT)
     shell.hang_up()
     expect("hang-up", shell.has_ended(), ending)
@@ -419,6 +574,9 @@ def main() -> int:
         try:
             check_calls(endo, home)
             check_lines(endo, home)
+            check_init(endo, home)
+            check_directory_config(endo, home)
+            check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
             check_blocks(endo, home)
@@ -427,10 +585,16 @@ def main() -> int:
             check_stop(endo, home)
             check_start(endo, home)
             check_line_help(endo, home)
-            check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
-            check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")
+            check_hang_up(endo, home, f"signal {int(signal.SIGHUP)}")
+            check_hang_up(endo, home, f"signal {int(signal.SIGHUP)}", blocked=(signal.SIGHUP,))
+            check_hang_up(endo, home, "exit 0", ignored=(signal.SIGHUP,))
         except AssertionError as failure:
-            print(f"FAIL: {failure}")
+            places = [
+                f"{frame.name}:{frame.lineno}"
+                for frame in traceback.extract_tb(failure.__traceback__)
+                if frame.name.startswith("check_")
+            ]
+            print(f"FAIL in {', '.join(places)}: {failure}")
             return 1
     print("the interactive shell works on a terminal")
     return 0

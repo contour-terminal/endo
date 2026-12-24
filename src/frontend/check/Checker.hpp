@@ -150,7 +150,7 @@ class Checker
     /// @param place What a file has to declare.
     /// @param imports What it imports.
     /// @return How its effects are checked.
-    [[nodiscard]] EffectSettings settingsFor(EffectPlace place, Imports const& imports) const;
+    [[nodiscard]] EffectStep effectStepFor(EffectPlace place, Imports const& imports) const;
 
     /// Checks a module, unless that has been done.
     /// @param module The module. Gets all its diagnostics, and keeps its syntax tree.

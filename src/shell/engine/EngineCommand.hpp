@@ -55,10 +55,6 @@ namespace endo::engine
 [[nodiscard]] int runInput(std::vector<std::string> const& arguments,
                            std::vector<std::filesystem::path> const& moduleFolders);
 
-/// @param first Folders that the user has named, for example with `--module-path`.
-/// @return Those, and then the user's own folder for modules.
-[[nodiscard]] std::vector<std::filesystem::path> withUserModules(std::vector<std::filesystem::path> first);
-
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
 /// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one, and an
 /// indented block waits for the line behind it, see frontend::PromptFeed. There is no prompt, and no

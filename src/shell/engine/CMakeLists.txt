@@ -13,8 +13,11 @@ add_library(endo-engine STATIC
     SessionFiles.hpp
     SettingsOfShell.cpp
     SettingsOfShell.hpp
+    SlowNotice.hpp
     SourceRequests.cpp
     SourceRequests.hpp
+    StopPlace.cpp
+    StopPlace.hpp
 )
 target_include_directories(endo-engine PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-engine
@@ -31,6 +34,7 @@ if(ENDO_TESTING)
         LinesOfPrompt_test.cpp
         PromptCommandsOfShell_test.cpp
         PromptLines_test.cpp
+        RealConfigs_test.cpp
         SessionFiles_test.cpp
         SettingsOfShell_test.cpp
         ShippedCompleters_test.cpp

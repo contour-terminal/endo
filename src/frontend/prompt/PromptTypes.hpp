@@ -109,10 +109,10 @@ struct NeededFile
     std::string text;
     /// Of the session file itself its path as it was given, with links: its modules are looked for from
     /// there. Empty for a module.
-    std::filesystem::path location = {};
+    std::filesystem::path location;
     /// What it imports of the files that belong to the session file, sorted. The same files can have other
     /// meanings if two links swap their targets, so a decision about the files has to cover this too.
-    std::vector<NeededImport> imports = {};
+    std::vector<NeededImport> imports;
     bool operator==(NeededFile const&) const = default;
 };
 
@@ -128,6 +128,9 @@ struct LeftOutStatement
 {
     SourceRange range;
     LeftOutReason reason {};
+    /// Whether nothing behind it counts either, also not what follows in other parts of the same file: it has
+    /// a `<<` that is not understood.
+    bool isToTheEnd = false;
 };
 
 /// The text of an earlier input.

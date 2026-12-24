@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <expected>
+#include <filesystem>
+#include <string>
+
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
 #include <frontend/check/EffectRules.hpp>
@@ -19,5 +23,16 @@ namespace endo::test
 ///         counts.
 [[nodiscard]] TestResult runOnIsoline(TestFile const& testFile,
                                       frontend::EffectChecks effects = frontend::DefaultEffectChecks);
+
+/// @return Whether this build has an endo for tests with `# needs-endo`: not without its future runtime, and
+/// not on Windows, where nothing can stand in for it.
+[[nodiscard]] bool hasTestedEndo() noexcept;
+
+/// Makes a folder whose `endo` runs a script with the endo of this build, not with one that happens to be
+/// installed.
+/// @param parent The directory in which the folder is made.
+/// @return The folder, or why it cannot be made.
+[[nodiscard]] std::expected<std::filesystem::path, std::string> makeEndoFolder(
+    std::filesystem::path const& parent);
 
 } // namespace endo::test

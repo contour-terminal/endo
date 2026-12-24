@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -13,6 +14,8 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptFeed.hpp>
+#include <frontend/prompt/TestRefusedLines.hpp>
+#include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
 
@@ -145,7 +148,6 @@ TEST_CASE("PromptFeed: what belongs to a refused line does not run", "[frontend]
              Refused { .text = "! echo 'a\nTRACE\n'", .givenOut = "! echo 'a" },
              Refused { .text = "let x = ) + [\nTRACE\n]", .givenOut = "let x = ) + [" },
              Refused { .text = "! a (* b\nTRACE\n*)", .givenOut = "! a (* b" },
-             Refused { .text = "! a &&\nTRACE", .givenOut = "! a &&" },
              Refused { .text = "! a\n|| TRACE\n&& TRACE", .givenOut = "! a" },
              Refused { .text = "for x in a b; do\nTRACE\ndone", .givenOut = "for x in a b; do" },
              Refused { .text = "if [ -f a ]; then\nTRACE\nelse\nTRACE\nfi", .givenOut = "if [ -f a ]; then" },
@@ -159,6 +161,8 @@ TEST_CASE("PromptFeed: what belongs to a refused line does not run", "[frontend]
               == Texts { "echo start", "faulty: " + givenOut, "echo end" });
         CHECK(textsOf(text) == Texts { "faulty: " + givenOut });
     }
+    // Nobody knows how many commands belong to an operator at the end of a refused line.
+    CHECK(textsOf("! a &&\nTRACE\nTRACE\n\necho end") == Texts { "faulty: ! a &&", "echo end" });
     // Here, the next line is needed before there is a message.
     CHECK(textsOf("println nosuch &&\nTRACE\necho end")
           == Texts { "faulty: println nosuch &&\nTRACE", "echo end" });
@@ -368,4 +372,160 @@ TEST_CASE("PromptFeed: a name with a '", "[frontend][prompt][feed]")
         CHECK(input.status() == InputStatus::Faulty);
         CHECK(input.diagnostics().front().message == "names cannot have a '");
     }
+}
+
+TEST_CASE("PromptFeed: no marked command of a refused text runs", "[frontend][prompt][feed]")
+{
+    // Each `mark` is in a command that must not run.
+    for (std::string const text: {
+             "let a = [\n& echo mark\n& echo mark",
+             "let a = [\n& echo mark\n& echo mark\n& echo mark",
+             "let a = [|\n& echo mark\n& echo mark",
+             "let a = (\n& echo mark\n& echo mark",
+             "let a = ) {\n& echo mark\n& echo mark\n}",
+             "let a = [\n& echo mark;\n& echo mark",
+             "let a = [\n& echo mark &\n& echo mark",
+             "let a = [\n  & echo mark\n  & echo mark",
+             "let a = [\r\n& echo mark\r\n& echo mark\r",
+             "& nowhere (1 +) &&\n& echo mark",
+             "& nowhere (1 +) |\n& echo mark",
+             "function foo\n& echo mark\n& echo mark\nend",
+             "function foo\n& echo mark\n\n& echo mark\nend",
+             "function foo\n& echo (mark)\n& echo mark\nend",
+             "function foo {\n& echo mark\n\n& echo mark\n}",
+             "function foo\n{\n& echo mark\n\n& echo mark\n}",
+             "try\n& echo mark\n& echo mark\nwith _ -> ()",
+             "try\n& echo mark\n\n& echo mark\nwith _ -> ()",
+             "try\n& echo mark\nwith _ ->\n& echo mark",
+             "try\n& echo mark\nfinally\n& echo mark",
+             "try\n& echo mark\nwith\n| _ -> & echo mark\nfinally\n& echo mark",
+             "try\n! echo\nfinally\n& echo mark",
+             "try\n! echo\nwith _ ->\n& echo mark",
+         })
+    {
+        CAPTURE(text);
+        auto const isMark = [](std::string const& each) {
+            return each.contains("mark") && !each.starts_with("faulty: ")
+                   && !each.starts_with("incomplete: ");
+        };
+        auto const texts = textsOf(text + "\n\necho end");
+        CAPTURE(texts);
+        CHECK(std::ranges::none_of(texts, isMark));
+        CHECK(texts.back() == "echo end");
+
+        auto files = core::platform::testing::InMemoryFileSystem {};
+        auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+        auto line = frontEnd.readLine(text, "/");
+        CHECK((line.status() == InputStatus::Faulty || line.status() == InputStatus::Incomplete));
+        CHECK_FALSE(line.next(PartEnd::Succeeded, "/").value().has_value());
+    }
+}
+
+TEST_CASE("PromptFeed: '&' in front of a command and behind one", "[frontend][prompt][feed]")
+{
+    for (std::string const text: { "sleep 5 &\n& echo x",
+                                   "sleep 5 &\n  & echo x",
+                                   "& sleep 5 &\n& echo x\n& echo y",
+                                   "a & b\na & & b" })
+    {
+        CAPTURE(text);
+        CHECK(textsOf(text) == (text | std::views::split('\n') | std::ranges::to<Texts>()));
+    }
+    // Between the elements of a list, a `;` is needed also here.
+    std::string const list = "let a = [\n  (& echo x);\n  (& echo y)\n]";
+    CHECK(textsOf(list + "\necho end") == Texts { list, "echo end" });
+}
+
+namespace
+{
+
+/// What "ran" of some lines.
+struct Outcome
+{
+    std::string trees; ///< All trees, as text.
+
+    /// @return The words such as `mark3` in the trees.
+    [[nodiscard]] std::set<std::string> marks() const
+    {
+        auto found = std::set<std::string> {};
+        constexpr auto Mark = std::string_view { "mark" };
+        for (auto at = trees.find(Mark); at != std::string::npos; at = trees.find(Mark, at + 1))
+            found.insert(trees.substr(at, trees.find_first_not_of("0123456789", at + Mark.size()) - at));
+        return found;
+    }
+};
+
+/// "Runs" a line as far as it does.
+/// @return Its trees, as text; empty if it is refused.
+std::string treesOf(PromptFrontEnd& frontEnd, std::string const& text)
+{
+    auto trees = std::string {};
+    auto line = frontEnd.readLine(text, "/");
+    while (auto const part = line.next(PartEnd::Succeeded, "/").value_or(std::nullopt))
+    {
+        trees += endo::typedtree::toText(part->tree);
+        auto counted = std::vector<endo::typedtree::BindingId> {};
+        for (auto const index: std::views::iota(std::size_t { 0 }, part->tree.bindings().size()))
+            counted.push_back(static_cast<endo::typedtree::BindingId>(index));
+        std::ignore = frontEnd.finished(part->session, counted, PartEnd::Succeeded);
+    }
+    return trees;
+}
+
+/// Reads lines one by one and "runs" them.
+Outcome runLineByLine(std::string_view source)
+{
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+    auto feed = PromptFeed { frontEnd };
+    auto outcome = Outcome {};
+    auto const take = [&] {
+        while (auto const item = feed.next())
+            if (auto const* const text = std::get_if<FeedText>(&*item))
+                outcome.trees += treesOf(frontEnd, text->text);
+    };
+    for (auto const line: source | std::views::split('\n'))
+    {
+        feed.add(line | std::ranges::to<std::string>());
+        take();
+    }
+    feed.end();
+    take();
+    return outcome;
+}
+
+} // namespace
+
+// What runs of a text line by line is never more than what runs of it pasted at once.
+TEST_CASE("PromptFeed: no line of a refused text runs, line by line or pasted", "[frontend][prompt][feed]")
+{
+    for (auto const& sample: endo::frontend::testing::RefusedSamples)
+    {
+        auto const source = endo::frontend::testing::withMarks(sample.source);
+        CAPTURE(source);
+        auto files = core::platform::testing::InMemoryFileSystem {};
+        auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+        auto const pasted = Outcome { .trees = treesOf(frontEnd, source) }.marks();
+        auto const typed = runLineByLine(source);
+        CHECK(std::ranges::includes(pasted, typed.marks()));
+        CHECK(typed.trees.contains("free") == source.contains("free"));
+    }
+}
+
+TEST_CASE("PromptFeed: an empty line ends an operand that is missing", "[frontend][prompt][feed]")
+{
+    CHECK(textsAndNotices("let x = 1 +\n\n& echo a\n& echo b")
+          == Texts { "let x = 1 +\n", "& echo a", "& echo b" });
+    CHECK(textsAndNotices("let f () =\n    nosuch 1 +\n\nlet d = 1\n& echo b")
+          == Texts { "let f () =\n    nosuch 1 +\n", "let d = 1", "& echo b" });
+    // Without it, the next line is taken for the operand. The message is about that line.
+    CHECK(textsAndNotices("let x = 1 +\n& echo a\n& echo b")
+          == Texts { "let x = 1 +\n& echo a", "& echo b" });
+    // Here it is about the first one, so the second is named.
+    CHECK(textsAndNotices("println nosuch &&\n& echo a\n& echo b")
+          == Texts { "println nosuch &&\n& echo a",
+                     "(line 2 belongs to the refused line 1 and did not run)",
+                     "& echo b" });
+    // What is right goes on behind an empty line.
+    CHECK(textsAndNotices("let x = 1 +\n\n    2\necho a").front() == "let x = 1 +\n\n    2");
 }

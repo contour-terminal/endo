@@ -69,6 +69,10 @@ class ShellSession
     ///         once.
     [[nodiscard]] virtual std::vector<std::string> takeNews() = 0;
 
+    /// Called when the user has entered a line, before anything is done with it: Ctrl-C from before counts no
+    /// more, and from now on it ends the line. run() follows.
+    virtual void expectLine() = 0;
+
     /// Keeps a line in the history and runs it.
     /// @param line The line.
     /// @return What became of it.

@@ -274,15 +274,67 @@ TEST_CASE("StrictLineLanguage: descriptions and order of names", "[strict-line]"
     CHECK(found[0].score > found[1].score);
 }
 
+TEST_CASE("StrictLineLanguage: behind a dot", "[strict-line]")
+{
+    struct Row
+    {
+        std::string_view line;        ///< With `^` at the cursor.
+        std::string_view offered;     ///< A candidate; empty if only the next one matters.
+        std::string_view description; ///< Its type.
+        std::string_view other;       ///< What is not offered.
+    };
+
+    auto const row = GENERATE(values<Row>({
+        // Of a module, what fits the word.
+        { .line = "let a = Option.^",
+          .offered = "defaultValue",
+          .description = "'a -> option<'a> -> 'a",
+          .other = "length" },
+        { .line = "let a = Option.de^",
+          .offered = "defaultValue",
+          .description = "'a -> option<'a> -> 'a",
+          .other = "map" },
+        { .line = "let a = Option.zzz^", .offered = "", .description = "", .other = "map" },
+        // Of what comes from the left, only its own fields.
+        { .line = "ls |> map _.^", .offered = "isDir", .description = "bool", .other = "pid" },
+        { .line = "ls src |> map _.^", .offered = "isDir", .description = "bool", .other = "pid" },
+        { .line = "ps |> filter _.^", .offered = "pid", .description = "i64", .other = "isDir" },
+        { .line = "ps |> filter _.pp^", .offered = "ppid", .description = "i64", .other = "user" },
+        { .line = "ls |> filter (_.isDir) |> map _.^",
+          .offered = "mtime",
+          .description = "DateTime",
+          .other = "pid" },
+        // A field of a field, and of what a function returns.
+        { .line = "ls |> map _.mode.^", .offered = "bits", .description = "i64", .other = "year" },
+        { .line = "ls |> map _.mtime.^", .offered = "year", .description = "i64", .other = "bits" },
+        { .line = "let a = (DateTime.now ()).^", .offered = "year", .description = "i64", .other = "pid" },
+        { .line = "let a = (DateTime.now ()).mi^",
+          .offered = "minute",
+          .description = "i64",
+          .other = "year" },
+        // Without a type there is nothing to offer: not the fields of all records.
+        { .line = "let a = nothing.^", .offered = "", .description = "", .other = "isDir" },
+        { .line = "someprogram |> map _.^", .offered = "", .description = "", .other = "isDir" },
+    }));
+    CAPTURE(row.line);
+    auto prompt = Prompt {};
+    auto const found = prompt.language.complete(marked(row.line).source, row.line.find('^'));
+    CHECK_FALSE(std::ranges::contains(found, row.other, &CompletionItem::text));
+    if (row.offered.empty())
+        return;
+    auto const offered = std::ranges::find(found, row.offered, &CompletionItem::text);
+    REQUIRE(offered != found.end());
+    CHECK(offered->description == row.description);
+}
+
 TEST_CASE("StrictLineLanguage: words of a command", "[strict-line]")
 {
     auto prompt = Prompt {};
     prompt.reader.earlier = { { .name = "earlier", .kind = frontend::NameKind::Value, .type = "i64" } };
     prompt.words.offered = { { .text = "eager", .score = 50 } };
-    // The first word can be a program, a command of Endo, or a name.
+    // The first word can be a command or a name.
     CHECK(prompt.offers("ea^", "eager"));
     CHECK(prompt.offers("ea^", "earlier"));
-    CHECK(prompt.offers("c^", "cd"));
     CHECK(prompt.offers("ls ea^", "eager"));
     CHECK_FALSE(prompt.offers("ls ea^", "earlier"));
     CHECK_FALSE(prompt.offers("let a = ea^", "eager"));

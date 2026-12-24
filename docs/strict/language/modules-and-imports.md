@@ -117,7 +117,9 @@ println (Prices.withTax 10.0)
 1. next to the file with the `import`; if that file was reached through a symbolic link, first next to the real file,
    then next to the link;
 2. in each folder given with `--module-path=DIR`;
-3. in `~/.config/endo/modules`.
+3. in `~/.config/endo/modules`, or in `$XDG_CONFIG_HOME/endo/modules` if that variable is set; on Windows in
+   `%APPDATA%\endo\modules`;
+4. among the modules that come with Endo, such as `String`.
 
 `import Net.Http` looks for `Net/Http.endo` in the same places, and its names are written in full: `Net.Http.get`. A
 missing module is an error that lists the files that were tried.

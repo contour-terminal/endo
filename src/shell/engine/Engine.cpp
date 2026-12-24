@@ -83,7 +83,8 @@ namespace
                 [](runtime::Failed const& failed) {
                     return Outcome { .kind = Kind::Failed,
                                      .exitCode = failed.code,
-                                     .message = failed.hasSpoken ? std::string {} : failed.message };
+                                     .message = failed.hasSpoken ? std::string {} : failed.message,
+                                     .failure = failed.message };
                 },
                 [](runtime::Exited const& exited) {
                     return Outcome { .kind = Kind::Exited, .exitCode = exited.code };
@@ -188,6 +189,13 @@ namespace
                     taken(name, change);
             }
             return things;
+        }
+
+        /// @return The change of the thing with this name; null if there is none.
+        [[nodiscard]] Change const* find(std::string_view name) const
+        {
+            auto const found = _changes.find(name);
+            return found != _changes.end() ? &found->second : nullptr;
         }
 
       private:
@@ -303,7 +311,7 @@ struct Engine::State
 
     /// Takes properties back.
     /// @param changes Those of a layer.
-    void undoProperties(Changes<Properties> const& changes);
+    void undoProperties(Changes<Properties> const& changes) const;
 
     /// Takes back the functions that complete arguments, and remembers for the modules those that they had
     /// set.
@@ -479,7 +487,7 @@ void Engine::State::undoVariables(VariableChanges const& changes)
         });
 }
 
-void Engine::State::undoProperties(Changes<Properties> const& changes)
+void Engine::State::undoProperties(Changes<Properties> const& changes) const
 {
     if (properties == nullptr)
         return;
@@ -565,8 +573,10 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     auto options = runtime::SessionOptions {};
     options.library = &surroundings.library;
     options.commands.emplace(surroundings.services);
-    if (!options.commands->explainMissing)
-        options.commands->explainMissing = explainFunction;
+    options.commands->explainMissing = [more = surroundings.services.explainMissing](std::string_view name) {
+        auto text = explainFunction(name);
+        return text.empty() && more ? more(name) : text;
+    };
     options.properties = surroundings.properties;
     options.display = surroundings.display;
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {
@@ -595,6 +605,7 @@ Outcome Engine::run(typedtree::Tree const& tree,
     auto const isConfig = layer != frontend::Layer::Prompt;
     auto const before = isConfig ? _state->current() : Before {};
     auto outcome = _state->run(tree, modules, layer);
+    outcome.reached = outcome.counted;
     if (isConfig)
         _state->noteChanges(_state->layers[layer], before);
     if (isConfig && outcome.kind != Kind::Completed)
@@ -635,6 +646,11 @@ void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
                                 return runtime::DefinitionName { .session = each.session, .name = each.name };
                             })
                             | std::ranges::to<std::vector>());
+}
+
+bool Engine::completes(std::string_view command) const
+{
+    return _state->session.completer(command) != nullptr;
 }
 
 std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_view command,
@@ -681,6 +697,15 @@ std::shared_ptr<void const> Engine::functionOf(std::string_view property) const
 std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)
 {
     return _state->leave(layer);
+}
+
+std::optional<bool> Engine::hadVariable(frontend::Layer layer, std::string_view name) const
+{
+    auto const contents = _state->layers.find(layer);
+    if (contents == _state->layers.end())
+        return std::nullopt;
+    auto const* const change = contents->second.variables.find(name);
+    return change != nullptr ? std::optional { change->previous.has_value() } : std::nullopt;
 }
 
 std::vector<ClosingFailure> Engine::leaveAll()

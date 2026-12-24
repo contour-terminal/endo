@@ -5,6 +5,7 @@
 #include <format>
 
 #include <commands/SystemText.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 
 namespace endo::engine
 {
@@ -14,6 +15,11 @@ std::expected<std::string, commands::CommandError> SourceRequests::add(std::stri
     if (_refusal)
         return std::unexpected { commands::CommandError { .code = EXIT_FAILURE,
                                                           .message = std::format("source: {}", *_refusal) } };
+    if (!frontend::canBeSourced(file))
+        return std::unexpected { commands::CommandError {
+            .code = EXIT_FAILURE,
+            .message =
+                std::format("{}; {}", frontend::notSourcedMessage("source"), frontend::NotSourcedHint) } };
     auto const failed = [&](std::string const& reason) {
         return commands::CommandError { .code = EXIT_FAILURE,
                                         .message =

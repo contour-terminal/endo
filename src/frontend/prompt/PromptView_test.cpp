@@ -17,6 +17,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptHighlights.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Printer.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -283,9 +284,15 @@ TEST_CASE("PromptView: how a line is shown", "[frontend][prompt][view]")
              { .line = "\"/a b\" --c", .colours = "Command:\"/a b\" Option:--c" },
              { .line = "", .colours = "" },
              { .line = " # a", .colours = "Comment:# a" },
+             // The text of a here-document is no comment, also with more parts behind it.
+             { .line = "cat <<X; echo # c\n# a\nX",
+               .colours = "Command:cat Operator:<< Operator:; Command:echo Comment:# c String:# a\n" },
          }))
     {
         CAPTURE(line);
+        // Here-documents come with the next version.
+        if (syntax::HereDocuments == syntax::HereDocumentSupport::Refused && line.starts_with("cat <<X"))
+            continue;
         CHECK(prompt.coloursOf(line) == colours);
     }
 }

@@ -21,6 +21,14 @@ class TTY;
 namespace endo::interactive
 {
 
+/// How a shell has ended.
+struct ShellEnd
+{
+    int exitCode = 0;          ///< Its exit code; 0 if the terminal went away.
+    TerminalState terminal {}; ///< Whether that is why.
+    bool operator==(ShellEnd const&) const = default;
+};
+
 /// Shows a prompt, runs what is entered, and so on until the user leaves. It only knows the order of things.
 class InteractiveShell
 {
@@ -39,8 +47,8 @@ class InteractiveShell
     explicit InteractiveShell(Parts const& parts) noexcept: _parts { parts } {}
 
     /// Runs until the user leaves or the terminal goes away.
-    /// @return The exit code of the shell; 0 if the terminal went away.
-    [[nodiscard]] int run();
+    /// @return Which of both, and the exit code.
+    [[nodiscard]] ShellEnd run();
 
   private:
     /// Runs one line.
@@ -50,8 +58,8 @@ class InteractiveShell
     std::optional<int> runLine(std::string const& line, PromptLook const& look);
 
     /// Ends the session.
-    /// @return The exit code of the shell.
-    int finish(int code, TerminalState terminal);
+    /// @return As run().
+    ShellEnd finish(int code, TerminalState terminal);
 
     void setTitle(std::string title) const;
 

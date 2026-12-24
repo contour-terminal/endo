@@ -66,9 +66,13 @@ if(ISOLINE_SHELL)
     endif()
 
     set(_program "${_prefix}/installed.endo")
-    file(WRITE "${_program}" "uses console\n\nprintln (6 * 7)\n")
+    # The module is one of those that are installed. Nothing here may help to find it: neither the working
+    # directory nor the user's own modules.
+    file(WRITE "${_program}" "uses console\n\nimport String\n\nprintln (String.rev \"24\")\n")
+    set(_as_a_user "${CMAKE_COMMAND}" -E env --unset=XDG_CONFIG_HOME --unset=APPDATA "HOME=${_prefix}/home")
     execute_process(
-        COMMAND "${_endo}" --engine=isoline "${_program}"
+        COMMAND ${_as_a_user} "${_endo}" --engine=isoline "${_program}"
+        WORKING_DIRECTORY "${_prefix}/bin"
         RESULT_VARIABLE _result
         OUTPUT_VARIABLE _output
         ERROR_VARIABLE _stderr
@@ -76,6 +80,17 @@ if(ISOLINE_SHELL)
     if(NOT _result EQUAL 0 OR NOT _output MATCHES "^42\r?\n$")
         message(FATAL_ERROR
             "installed-binary: '${_endo} --engine=isoline' did not print 42 (${_result}).\n${_output}${_stderr}")
+    endif()
+
+    execute_process(
+        COMMAND ${_as_a_user} "${_endo}" check "${_program}"
+        WORKING_DIRECTORY "${_prefix}/bin"
+        RESULT_VARIABLE _result
+        OUTPUT_VARIABLE _output
+        ERROR_VARIABLE _stderr
+    )
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "installed-binary: 'endo check' failed (${_result}).\n${_output}${_stderr}")
     endif()
 endif()
 

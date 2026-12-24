@@ -123,7 +123,7 @@ class Parser
     [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
     /// See syntax::parseFirstPart().
-    [[nodiscard]] FirstPart parseFirstPart(Joiner joiner);
+    [[nodiscard]] FirstPart parseFirstPart(Joiner joiner, uint32_t freeLine);
 
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
@@ -626,6 +626,7 @@ class Parser
     void inspectStatementStart();
     [[nodiscard]] bool startsWithCommand() const noexcept;
     [[nodiscard]] bool failBareText();
+    [[nodiscard]] bool failLineOfShell();
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -696,6 +697,10 @@ class Parser
     [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
     [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
     [[nodiscard]] ExprPtr parseExpanded(ExpansionPlace place);
+    [[nodiscard]] Redirect parseHereRedirect();
+    [[nodiscard]] ExprPtr parseHereString();
+    [[nodiscard]] ExprPtr parseHereDocument(TabHandling tabs);
+    void takeHereInput(CommandExpr& command);
 
     // }}}
     // {{{ Variables of the environment at the prompt (ParserEnvironment.cpp)
@@ -769,6 +774,7 @@ class Parser
     [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
     [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
+    [[nodiscard]] static std::string exportInFileHint(std::string_view binding);
     void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);
@@ -785,13 +791,21 @@ class Parser
     [[nodiscard]] FunctionStage parseFunctionStage();
     [[nodiscard]] ExprPtr parseCommandValue();
     [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
+    void checkBlankInDrivePath(CommandArgument const& argument);
+    void refuseHereOperators(std::size_t firstToken);
+    void refuseHereDocument(SourceRange const& place);
     void parseSplat(CommandArgument& argument, CommandPart part);
     void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
     void checkWord(SyntaxToken const& token,
                    WordPosition position,
                    SourceRange const& start,
                    CommandPart part);
+    void failEscape(SyntaxToken const& word,
+                    WordPosition position,
+                    CommandPart part,
+                    WordMistake const& mistake);
     void checkBareWord(WordPosition position, SourceRange const& start, CommandPart part);
+    [[nodiscard]] std::vector<WordPart> partsOf(SyntaxToken const& word, WordPosition position);
     void failConstructWord(SourceRange range, std::string_view word);
     [[nodiscard]] bool startsRedirect();
     void checkProcessSubstitution();
@@ -898,6 +912,7 @@ class Parser
     SyntaxToken _end;                          ///< What peek() returns after an error.
     SourceRange _partStart;                    ///< At the prompt, the first token of the current part.
     std::vector<LineToken> _taken;             ///< At the prompt, the tokens so far.
+    std::vector<SourceRange> _hereOperators;   ///< The `<<` that have their here-document.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.

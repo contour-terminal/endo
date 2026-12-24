@@ -52,26 +52,27 @@ namespace
 
     /// Finds out the effects of a file and compares them with what it declares.
     /// @param file The file, which has no errors. Gets its effects, unless a module with errors has none.
+    /// @param imported The modules, sessions and records that it uses.
     void examineEffects(TypedFile& file,
+                        EffectStep const& step,
                         Catalogue const& catalogue,
                         ModuleExports const& imported,
-                        EffectSettings const& settings,
                         Diagnostics& diagnostics)
     {
         // A module with an error in its types tells nothing about its effects. That is reported there.
         // Without an error anywhere, what a module does not tell counts as if it could do anything.
-        if (settings.modules == ImportedModules::Faulty
+        if (step.modules == ImportedModules::Faulty
             && !std::ranges::all_of(imported | std::views::values,
                                     [](auto const& module) { return knowsEffects(*module); }))
             return;
         auto reports = Reports {};
         file.endings = findEndings(file, catalogue, imported, reports);
         file.effects = inferEffects(file, file.endings, catalogue, imported);
-        checkEffects({ .file = file, .catalogue = catalogue, .imported = imported },
+        checkEffects({ .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr },
                      *file.effects,
                      file.endings,
-                     settings.place,
-                     settings.modules,
+                     step.place,
+                     step.modules,
                      reports);
         std::move(reports).moveTo(diagnostics);
     }
@@ -100,17 +101,37 @@ bool haveErrors(std::span<Diagnostic const> diagnostics)
 CheckedFile checkFile(syntax::File file,
                       std::string_view source,
                       typedtree::FileKind kind,
-                      PropertyAccess access,
+                      FileAccess access,
                       Catalogue const& catalogue,
                       ModuleExports const& imported,
                       Diagnostics& diagnostics,
-                      EffectSettings const& effects)
+                      EffectStep effects,
+                      EarlierNames const* earlier)
 {
     auto const name = file.name;
-    auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access);
-    auto typed = infer(std::move(names), catalogue, imported, diagnostics);
-    checkExhaustiveness(typed, catalogue, imported, diagnostics);
-    auto ownership = checkRules(typed, catalogue, imported, diagnostics);
+    auto names = resolve(std::move(file),
+                         kind,
+                         catalogue,
+                         imported,
+                         diagnostics,
+                         access.properties,
+                         earlier == nullptr ? nullptr : &earlier->table);
+    names.sources = access.sources;
+    auto known = imported;
+    if (earlier != nullptr)
+    {
+        for (auto& binding: names.bindings)
+            if (!binding.name.empty() && !binding.name.contains('.')
+                && binding.visibility == syntax::Visibility::Private)
+                binding.visibility = syntax::Visibility::Plain;
+        names.unused.clear();
+        known.insert_range(earlier->exportsFor(names));
+        known.insert_range(earlier->records);
+    }
+    auto typed = infer(
+        std::move(names), catalogue, known, diagnostics, earlier == nullptr ? nullptr : &earlier->types);
+    checkExhaustiveness(typed, catalogue, known, diagnostics);
+    auto ownership = checkRules(typed, catalogue, known, diagnostics);
     if (auto const wrongByte = findWrongByte(source))
     {
         // Nothing else is worth reporting, since the file can be of any kind.
@@ -119,7 +140,7 @@ CheckedFile checkFile(syntax::File file,
     }
     // What has the wrong type can seem to have any effects, or none.
     if (effects.checks == EffectChecks::On && !diagnostics.hasErrors())
-        examineEffects(typed, catalogue, imported, effects, diagnostics);
+        examineEffects(typed, effects, catalogue, known, diagnostics);
     // A mistake can be the reason why nothing uses a name.
     if (!diagnostics.hasErrors())
         for (auto const& unused: typed.resolved.unused)
@@ -132,12 +153,12 @@ CheckedFile checkFile(syntax::File file,
 CheckedFile checkModuleFile(ImportedModule& module,
                             Catalogue const& catalogue,
                             ModuleExports const& imported,
-                            EffectSettings const& effects)
+                            EffectStep effects)
 {
     return checkFile(std::move(module.file),
                      module.source,
                      typedtree::FileKind::Module,
-                     PropertyAccess::None,
+                     {},
                      catalogue,
                      imported,
                      module.diagnostics,

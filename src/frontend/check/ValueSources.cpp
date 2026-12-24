@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <frontend/check/KeptValues.hpp>
+#include <frontend/check/Resolver.hpp>
 #include <frontend/check/ValueParts.hpp>
 #include <frontend/check/ValueSources.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -216,10 +217,11 @@ std::vector<syntax::Expr const*> ValueSources::givenOnBy(syntax::Expr const& cal
 std::map<std::string, ResultSources, std::less<>> ValueSources::functions() const
 {
     auto result = std::map<std::string, ResultSources, std::less<>> {};
-    for (auto const& binding: _file.resolved.bindings)
+    for (auto const& [binding, name]:
+         std::views::zip(_file.resolved.bindings, interfaceNamesOf(_file.resolved)))
     {
         auto const known = _functions.find(binding.node);
-        if (known == _functions.end() || binding.kind == BindingKind::Setter)
+        if (!name || known == _functions.end() || binding.kind == BindingKind::Setter)
             continue;
         auto const& [given, parameters] = known->second;
         auto const isUnsure = given.isUnsure || given.isCircle || !given.locals.empty();
@@ -231,7 +233,7 @@ std::map<std::string, ResultSources, std::less<>> ValueSources::functions() cons
                 kept = Kept::Unsure;
             else if (kept == Kept::Nothing)
                 kept = Kept::Never;
-        result.insert_or_assign(binding.name, std::move(sources));
+        result.insert_or_assign(*name, std::move(sources));
     }
     return result;
 }

@@ -51,8 +51,8 @@ struct Ownership
     /// What a `for` over new values finishes at the end of each round, by its pattern.
     std::unordered_map<syntax::NodeId, std::vector<FinishedValue>> loops;
 
-    /// Whose the values are that each function gives, and each property that can be read; by the names in
-    /// ResolvedFile::bindings. For other files, see ModuleValue::sources.
+    /// Whose the values are that each function gives, and each property that can be read; by the names
+    /// of interfaceNamesOf(). For other files, see ModuleValue::sources.
     std::map<std::string, ResultSources, std::less<>> functions;
 
     /// @param pattern The pattern of an arm.

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include <typedtree/Effects.hpp>
@@ -168,6 +170,25 @@ inline constexpr auto BuiltinCommands = [] {
     });
 }();
 static_assert(std::ranges::is_sorted(BuiltinCommands, {}, &BuiltinCommand::name));
+
+/// @param file The path of a file.
+/// @return Whether `source` and `.` run it. Those of other shells are none of theirs.
+[[nodiscard]] constexpr bool canBeSourced(std::string_view file) noexcept
+{
+    return file.ends_with(".endo");
+}
+
+/// @param command `source` or `.`.
+/// @return What to say about any other file.
+[[nodiscard]] inline std::string notSourcedMessage(std::string_view command)
+{
+    return std::format("'{}' runs a file of Endo, whose name ends with '.endo'", command);
+}
+
+/// What to do with such a file.
+inline constexpr auto NotSourcedHint = std::string_view {
+    "write source-env and the file to take over the variables that a script of another shell sets"
+};
 
 /// Programs in daily use that have the name of a function of the library, sorted. At the start of a line,
 /// such a name means the program. The list is fixed, so what a line means does not depend on what is

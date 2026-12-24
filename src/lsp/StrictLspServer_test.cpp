@@ -75,7 +75,7 @@ struct Session
         std::ignore = fs.writeFile(file.path, file.content);
     auto input = std::istringstream { text };
     auto output = std::ostringstream {};
-    auto const exitCode = StrictLspServer { input, output, fs, { "/lib" }, effects }.run();
+    auto const exitCode = StrictLspServer { input, output, fs, { "/lib" }, "1.2.3", effects }.run();
     auto written = std::istringstream { output.str() };
     return { .answers = readAllMessages(written), .exitCode = exitCode };
 }
@@ -261,7 +261,9 @@ TEST_CASE("Server: it announces the functions that it has", "[lsp][lifecycle]")
 TEST_CASE("Server: the start and the end of a connection", "[lsp][lifecycle]")
 {
     CHECK(run({}).exitCode == 0);
-    CHECK(runRaw({ sendRequest("initialize", Json::object()) }).exitCode == 1);
+    auto const cut = runRaw({ sendRequest("initialize", Json::object()) });
+    CHECK(cut.exitCode == 1);
+    CHECK(cut.answers.front()["result"]["serverInfo"]["version"] == "1.2.3");
     CHECK(runRaw({ sendRequest("initialize", Json::object()), sendNotification("exit", Json::object()) })
               .exitCode
           == 1);

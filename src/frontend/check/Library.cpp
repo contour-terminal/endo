@@ -86,7 +86,7 @@ std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
     {
         auto reports = Reports {};
         auto const endings = findEndings(file, library.catalogue, {}, reports);
-        checkEffects({ .file = file, .catalogue = library.catalogue, .imported = {} },
+        checkEffects({ .file = file, .catalogue = library.catalogue, .imported = {}, .part = nullptr },
                      inferEffects(file, endings, library.catalogue, {}),
                      endings,
                      EffectPlace::Library,

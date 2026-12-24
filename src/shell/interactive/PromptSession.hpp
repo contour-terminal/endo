@@ -48,10 +48,11 @@ class PromptSession final: public ShellSession
         core::platform::WorkingDirectory& workingDirectory; ///< What `cd` changes.
         ShellIntegration& integration;                      ///< What tells the terminal variables.
         Use use = Use::Typed;                               ///< Where the lines come from.
-        std::vector<std::string> arguments = {};            ///< What programs see as `args`.
+        std::vector<std::string> arguments;                 ///< What programs see as `args`.
         engine::SessionPlaces places;                       ///< Where init.endo and the others are.
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
+        std::filesystem::path endoProgram; ///< Runs `.endo` scripts; the running program if empty.
     };
 
     /// @param parts What it works with.
@@ -74,6 +75,7 @@ class PromptSession final: public ShellSession
     [[nodiscard]] std::optional<int> start() override;
     [[nodiscard]] PromptLook look() override;
     [[nodiscard]] std::vector<std::string> takeNews() override;
+    void expectLine() override;
     [[nodiscard]] LineResult run(std::string const& line) override;
     PromptConfig setColorScheme(core::tui::ColorScheme scheme) override;
     [[nodiscard]] TerminalState terminal() const override;

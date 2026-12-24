@@ -9,6 +9,7 @@
 #include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <commands/Reader.hpp>
@@ -35,7 +37,9 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 #include <typedtree/Tree.hpp>
 
 using namespace endo::engine;
@@ -94,10 +98,13 @@ class FakeTrees final: public PromptTrees
     std::map<std::string, FakeLine, std::less<>> lines;
     std::vector<std::string> finishedParts;     ///< What finished() was told.
     std::vector<std::filesystem::path> folders; ///< Where imports would have been looked for.
+    std::function<void()> whileReading;         ///< Is called by readLine().
 
     [[nodiscard]] std::unique_ptr<InputTrees> readLine(std::string source,
                                                        std::filesystem::path const& /*folder*/) override
     {
+        if (whileReading)
+            whileReading();
         return std::make_unique<Input>(*this, lines.at(source));
     }
 
@@ -155,11 +162,6 @@ class FakeTrees final: public PromptTrees
         [[nodiscard]] InputStatus status() const override { return _line->status; }
 
         [[nodiscard]] std::span<Diagnostic const> diagnostics() const override { return _diagnostics; }
-
-        [[nodiscard]] std::span<endo::frontend::LeftOutStatement const> leftOut() const override
-        {
-            return {};
-        }
 
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
@@ -235,7 +237,7 @@ struct Fixture
 /// The real front end and engine together.
 struct RealPrompt
 {
-    std::vector<std::filesystem::path> moduleFolders = {}; ///< Where every line finds modules.
+    std::vector<std::filesystem::path> moduleFolders; ///< Where every line finds modules.
     TestSurroundings around;
     Engine engine = Engine::create(around.get()).value();
     endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(),
@@ -251,7 +253,9 @@ struct RealPrompt
         // As while the line is typed; it must not change anything.
         std::ignore = frontEnd.look(line);
         std::ignore = frontEnd.examine(line, { .line = 1, .column = 1 }, "/");
-        auto text = std::format("{} ", lines.runLine(line).exitCode) + around.output.take();
+        // A statement of its own: in `f(run) + take()`, a compiler may take before the line has run.
+        auto const result = lines.runLine(line);
+        auto text = std::format("{} ", result.exitCode) + around.output.take();
         for (auto const& message: messages.take())
             text += message + "; ";
         return text;
@@ -278,11 +282,11 @@ struct RealPrompt
 
     /// Runs a session file.
     /// @return The same as run().
-    std::string runFile(std::string source,
+    std::string runFile(std::string const& source,
                         endo::frontend::SessionFile kind = endo::frontend::SessionFile::Init,
                         Layer layer = Layer::Prompt)
     {
-        auto const result = lines.runFile(std::move(source), "/home/init.endo", kind, layer);
+        auto const result = lines.runFile(source, "/home/init.endo", kind, layer);
         auto text = std::format("{} ", result.exitCode) + around.output.take();
         for (auto const& message: messages.take())
             text += message + "; ";
@@ -290,7 +294,357 @@ struct RealPrompt
     }
 };
 
+/// Lines as a user types them.
+struct TypedLines: RealPrompt
+{
+    std::filesystem::path written = around.directory / "ran"; ///< Only the text of a here-document names it.
+
+    /// @return A command that no line of a test means to run.
+    [[nodiscard]] std::string command() const { return std::format("echo ran > {}", written.string()); }
+
+    /// Gives the lines one by one, as they are typed.
+    void type(std::span<std::string const> text)
+    {
+        auto feed = endo::frontend::PromptFeed { frontEnd };
+        auto const runWhatIsThere = [&] {
+            while (auto const item = feed.next())
+            {
+                if (auto const* const notice = std::get_if<endo::frontend::FeedNotice>(&*item))
+                {
+                    messages.show(notice->message);
+                    continue;
+                }
+                auto const& input = std::get<endo::frontend::FeedText>(*item).text;
+                if (lines.runLine(input).status == InputStatus::Incomplete)
+                    lines.refuseIncomplete(input);
+            }
+        };
+        for (auto const& line: text)
+        {
+            feed.add(line);
+            runWhatIsThere();
+        }
+        feed.end();
+        runWhatIsThere();
+    }
+};
+
+/// A typed line with here-documents, the lines below it, and what they print. `@` stands for a command that
+/// would write a file.
+struct HereCase
+{
+    std::vector<std::string> lines;
+    std::string printed;
+};
+
+/// @return The lines, with `@` replaced by the command.
+std::vector<std::string> withCommand(std::vector<std::string> lines, std::string const& command)
+{
+    for (auto& line: lines)
+        if (line == "@")
+            line = command;
+    return lines;
+}
+
+/// @return The lines, with line breaks between them.
+std::string joined(std::span<std::string const> lines)
+{
+    auto text = std::string {};
+    for (auto const& line: lines)
+        text += std::format("{}{}", text.empty() ? "" : "\n", line);
+    return text;
+}
+
+/// @return What was printed, with `@` for the command.
+std::string printedBy(TypedLines& typed)
+{
+    auto text = typed.around.output.take();
+    for (auto at = text.find(typed.command()); at != std::string::npos; at = text.find(typed.command()))
+        text.replace(at, typed.command().size(), "@");
+    return text;
+}
+
 } // namespace
+
+TEST_CASE("PromptLines.a_here_document_is_never_run")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<EOF && echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "cat <<EOF ; echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "cat <<EOF || echo second", "@", "EOF" }, "@\n" },
+        { { "cat <<EOF |> println; echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "false && cat <<EOF || echo alt", "@", "EOF" }, "alt\n" },
+        { { "true || cat <<EOF && echo alt", "@", "EOF" }, "alt\n" },
+        { { "echo first && cat <<EOF && echo last", "@", "EOF" }, "first\n@\nlast\n" },
+        { { "cat <<A; cat <<B", "@", "A", "two", "B" }, "@\ntwo\n" },
+        { { "cat <<A; echo mid; cat <<B; echo end", "@", "A", "two", "B" }, "@\nmid\ntwo\nend\n" },
+        { { "cat <<A && cat <<A", "@", "A", "two", "A" }, "@\ntwo\n" },
+        { { "echo a; cat <<EOF", "@", "EOF" }, "a\n@\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
+{
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<A <<B; echo end", "one", "A", "@", "B" }, "" },
+        { { "cat <<EOF && println nosuch", "@", "EOF" }, "" },
+        // The bracket stays open behind the text, so the line with its `)` is dropped, too.
+        { { "cat <<EOF | nosuch( ", "@", "EOF", ")" }, "" },
+        { { "cat <<EOF && echo )", "@", "EOF" }, "" },
+        { { "cat <<EOF; echo ) x", "@", "EOF" }, "" },
+        { { "echo ) \\", "@" }, "" },
+        { { "nosuch \\", "@" }, "" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == "after\n");
+    }
+    SECTION("as one text")
+    {
+        typed.type(std::array { joined(lines) });
+        CHECK(printedBy(typed).empty());
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    CHECK_FALSE(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_here_document_in_a_quoted_substitution")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    // Whatever stands in the text: it closes neither the substitution nor the string around it.
+    auto const given = GENERATE(values<HereCase>({
+        { { "echo \"$(cat <<'EOF'", "it's done", "EOF", ")\"" }, "it's done\n" },
+        { { "echo \"$(cat <<EOF", "a \" quote )", "EOF", ")\"" }, "a \" quote )\n" },
+        { { "echo \"$(cat <<-EOF", "\tit's", "\tEOF", ")\"" }, "it's\n" },
+        { { "echo \"$(cat <<A", "it's", "A", ")$(cat <<B", "that's", "B", ")\"" }, "it'sthat's\n" },
+        { { "echo \"$(cat <<<\"it's\")\"" }, "it's\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = given.lines;
+    CAPTURE(joined(lines));
+    lines.emplace_back("echo after");
+    typed.type(lines);
+    CHECK(printedBy(typed) == given.printed + "after\n");
+    CAPTURE(typed.messages.all);
+    CHECK(typed.messages.all.empty());
+}
+
+/// What a line with a `<<` in it does.
+enum class Here : uint8_t
+{
+    Takes,   ///< It has a here-document, and runs.
+    Refuses, ///< Its lines are text, but it is refused.
+    Nothing, ///< The `<<` starts no here-document.
+};
+
+struct Place
+{
+    std::vector<std::string> head; ///< The lines up to the text. `{}` stands for the operator and its word.
+    Here here {};
+    std::string afterText; ///< What a `|`, `&&` or `\` of the head needs behind the text.
+    std::string printed;   ///< What the head prints; `T` stands for the text.
+};
+
+TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
+{
+    auto const place = GENERATE(values<Place>({
+        { { "cat {}" }, Here::Takes, "", "T" },
+        { { "true; cat {}" }, Here::Takes, "", "T" },
+        { { "cat {} &&" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} ||" }, Here::Takes, "echo or", "T" },
+        { { "false && cat {} ||" }, Here::Takes, "echo or", "or\n" },
+        { { "false && cat {} &&" }, Here::Takes, "echo and", "" },
+        { { "cat {} && # note" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} |" }, Here::Takes, "cat", "T" },
+        { { "cat {} \\", "| cat" }, Here::Takes, "", "T" },
+        { { "println \"a\" {}" }, Here::Refuses, "", "" },
+        { { "ls |> cat {}" }, Here::Refuses, "", "" },
+        { { "if true then cat {}" }, Here::Refuses, "", "" },
+        { { "let x = {}" }, Here::Refuses, "", "" },
+        // A mistake in front of the operator.
+        { { "echo ) {}" }, Here::Refuses, "", "" },
+        { { "let f () = cat {}" }, Here::Refuses, "", "" },
+        { { "let f () =", "    cat {}" }, Here::Refuses, "", "" },
+        { { "# see cat {}" }, Here::Nothing, "", "" },
+        { { "// see {}" }, Here::Nothing, "", "" },
+        { { "echo quiet # {}" }, Here::Nothing, "", "quiet\n" },
+        { { "echo \"a {}\"" }, Here::Nothing, "", "" },
+        { { "let h = 1 (* {} *)" }, Here::Nothing, "", "" },
+        { { "(*", "cat {}", "*)" }, Here::Nothing, "", "" },
+        { { "echo \"open", "cat {}", "closed\"" }, Here::Nothing, "", "" },
+        { { "let h = not << not" }, Here::Nothing, "", "" },
+    }));
+
+    struct Word
+    {
+        std::string written; ///< Behind the `cat`, `println` and so on.
+        std::string end;
+        bool isAllowed = true;
+    };
+
+    auto const word = GENERATE(values<Word>({
+        { "<<EOF", "EOF" },
+        { "<<'EOF'", "EOF" },
+        { "<<-EOF", "EOF" },
+        { "<<\"X Y\"", "X Y" },
+        { "<<1", "1", false },
+        { "<<E\"O\"F", "EOF", false },
+    }));
+    auto const isClosed = GENERATE(true, false);
+    auto const takes = place.here != Here::Nothing;
+    if (!takes && !isClosed)
+        return;
+    // While there are no here-documents, every one of them is refused.
+    auto const isRefusedHere = !word.isAllowed || endo::frontend::testing::hasNoHereDocuments();
+    auto const here = takes && isRefusedHere ? Here::Refuses : place.here;
+
+    auto typed = TypedLines {};
+    auto lines = std::vector<std::string> {};
+    for (auto line: place.head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word.written);
+        lines.push_back(std::move(line));
+    }
+    if (takes)
+    {
+        lines.push_back(typed.command());
+        lines.emplace_back("# t");
+        if (isClosed)
+        {
+            lines.push_back(word.end);
+            if (!place.afterText.empty())
+                lines.push_back(place.afterText);
+        }
+    }
+    // Behind a refused line that ends in an operator, all lines up to an empty one are dropped.
+    lines.insert(lines.end(), { "", "echo one; echo two", "echo three" });
+
+    // What the head prints, and whether the lines behind it run.
+    auto expected = std::string {};
+    if (here == Here::Takes && isClosed)
+    {
+        expected = place.printed;
+        if (auto const at = expected.find('T'); at != std::string::npos)
+            expected.replace(at, 1, "@\n# t\n");
+    }
+    else if (here == Here::Nothing)
+    {
+        expected = place.printed;
+    }
+    auto const rest = std::string { isClosed ? "one\ntwo\nthree\n" : "" };
+    auto const isRefused = here == Here::Refuses || !isClosed;
+    CAPTURE(joined(lines));
+
+    SECTION("line by line")
+    {
+        typed.type(lines);
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        // `echo "a <<EOF"` and the like print lines of their own.
+        CHECK((here == Here::Nothing ? printed.ends_with(rest) : printed == expected + rest));
+        // One error, and behind it only what names the lines that belong to the refused one.
+        CHECK(typed.messages.all.empty() != isRefused);
+        for (auto const& message: typed.messages.all | std::views::drop(1))
+            CHECK(message.contains("belong to"));
+    }
+    SECTION("as one text")
+    {
+        if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+            typed.lines.refuseIncomplete(joined(lines));
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        if (isRefused)
+            CHECK(printed.empty());
+        else if (here == Here::Nothing)
+            CHECK(printed.ends_with(rest));
+        else
+            CHECK(printed == expected + rest);
+        CHECK(typed.messages.all.size() == (isRefused ? 1U : 0U));
+    }
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+}
+
+TEST_CASE("PromptLines.other_shells_read_these_otherwise")
+{
+    auto const [line, message] = GENERATE(table<std::string, std::string>({
+        { "cat 0<<EOF", "no other channels" },
+        { "cat 2<<EOF", "no other channels" },
+        { "cat <<E\"O\"F", "a word that ends the here-document" },
+        { "echo C:\\My\\ Docs", "does not join the words" },
+    }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    auto const takesLines = line.contains("<<");
+    auto lines = std::vector { line };
+    if (takesLines)
+        lines.insert(lines.end(), { typed.command(), "EOF" });
+    lines.emplace_back("echo after");
+    typed.type(lines);
+    CHECK(printedBy(typed) == "after\n");
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    REQUIRE_FALSE(typed.messages.all.empty());
+    CHECK(typed.messages.all.front().contains(message));
+}
+
+TEST_CASE("PromptLines.an_unfinished_here_document_waits")
+{
+    auto typed = TypedLines {};
+    auto feed = endo::frontend::PromptFeed { typed.frontEnd };
+    auto const given = GENERATE(values<std::vector<std::string>>({
+        { "cat <<EOF" },
+        { "cat <<EOF && echo second" },
+        { "if true then & cat <<EOF" },
+        { "if true then", "    & cat <<EOF" },
+        { "let f () =", "    & cat <<EOF" },
+        { "echo a; cat <<EOF |> println" },
+    }));
+    CAPTURE(joined(given));
+    for (auto const& line: given)
+    {
+        feed.add(line);
+        CHECK_FALSE(feed.next().has_value());
+    }
+    for (auto const& line: { std::string { "else" },
+                             std::string { "fi" },
+                             std::string { "" },
+                             std::string { "echo unindented" },
+                             std::string { "  indented )" },
+                             std::string { "" } })
+    {
+        CAPTURE(line);
+        feed.add(line);
+        CHECK_FALSE(feed.next().has_value());
+    }
+}
 
 TEST_CASE("PromptLines.parts")
 {
@@ -347,6 +701,24 @@ TEST_CASE("PromptLines.the_end")
               .shellExit
           == 1);
     CHECK(around.output.take().empty());
+}
+
+TEST_CASE("PromptLines.ctrl_c_while_a_line_is_read")
+{
+    auto fixture = Fixture {};
+    auto isPressed = true;
+    fixture.around.host.isPressed = [&] {
+        return std::exchange(isPressed, false);
+    };
+    // One from before does not count, one from then on does.
+    CHECK(fixture.run({ { printing("before", "before") } }).exitCode == 0);
+    CHECK(fixture.around.output.take() == "before\n");
+    fixture.trees.whileReading = [&] {
+        isPressed = true;
+    };
+    CHECK(
+        fixture.run({ { sessionTree({ .name = "endless", .statements = std::string { EndlessLoop } }) } }).end
+        == PartEnd::Stopped);
 }
 
 TEST_CASE("PromptLines.what_does_not_run")
@@ -493,13 +865,53 @@ TEST_CASE("PromptLines.source")
     CHECK(fixture.run({ { printing("alone", "alone") } }).exitCode == 0);
     CHECK(around.output.take() == "alone\n");
 
-    // One that runs itself comes to an end.
-    auto count = 0;
-    file("loop").parts.emplace_back(std::function<Tree()> {
-        [&] { return runningBuiltin(std::format("loop-{}", ++count), "source", "loop.endo"); } });
-    CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
-    CHECK(count == 50);
+    // One that runs itself comes to an end, and the message shows how.
+    file("a").parts.emplace_back(runningBuiltin("h-a", "source", "b.endo"));
+    file("b").parts.emplace_back(runningBuiltin("h-b", "source", "a.endo"));
+    CHECK(fixture.run({ { runningBuiltin("h", "source", "a.endo") } }).exitCode == 1);
+    CHECK(messages.take() == Texts { "source: a file cannot run itself: a.endo -> b.endo -> a.endo" });
+
+    // The stack has an end, too.
+    for (auto const number: std::views::iota(1, 60))
+        file(std::format("deep-{}", number))
+            .parts.emplace_back(runningBuiltin(
+                std::format("deep-{}", number), "source", std::format("deep-{}.endo", number + 1)));
+    CHECK(fixture.run({ { runningBuiltin("i", "source", "deep-1.endo") } }).exitCode == 1);
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
+}
+
+TEST_CASE("PromptLines.typed_or_from_a_file")
+{
+    auto around = TestSurroundings {};
+    auto surroundings = around.get();
+    PromptLines const* running = nullptr;
+    auto asked = Texts {};
+    surroundings.services.explainMissing = [&](std::string_view name) {
+        asked.push_back(std::format("{} {}", name, running->isRunningTyped() ? "typed" : "file"));
+        return std::string { ", or so" };
+    };
+    auto engine = Engine::create(surroundings).value();
+    auto trees = FakeTrees {};
+    auto messages = KeptMessages {};
+    auto lines = PromptLines { engine, trees, around.system.directory, messages, around.requests };
+    running = &lines;
+    REQUIRE(around.system.directory.changeDirectory(around.directory.path()));
+    auto const missing = [](std::string const& name) {
+        return sessionTree(
+            { .name = name,
+              .statements = runStage(std::format(R"((program @1:1-1:9 (string "{}" 2 @1:1-1:9)))", name)) });
+    };
+
+    std::ofstream { around.directory / "file.endo" } << "file";
+    trees.lines["file"].parts.emplace_back(missing("nosuch-b"));
+    auto& line = trees.lines["line"];
+    line.parts.emplace_back(missing("nosuch-a"));
+    line.parts.emplace_back(runningBuiltin("s", "source", "file.endo"), PartEnd::Failed);
+    line.parts.emplace_back(missing("nosuch-c"), PartEnd::Failed);
+    CHECK(lines.runLine("line").exitCode == 127);
+    CHECK(asked == Texts { "nosuch-a typed", "nosuch-b file", "nosuch-c typed" });
+    CHECK_FALSE(lines.isRunningTyped());
+    CHECK(messages.take().front().contains("'nosuch-a' was not found, or so"));
 }
 
 TEST_CASE("PromptLines.source_of_a_mistake")
@@ -735,6 +1147,84 @@ TEST_CASE("PromptLines.init_file")
     CHECK(prompt.run("word").starts_with("127 "));
 }
 
+TEST_CASE("PromptLines.init_file_runs_others")
+{
+    using endo::frontend::SessionFile;
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    auto const write = [&](std::string_view name, std::string_view text) {
+        std::ofstream { folder / name, std::ios::binary } << text;
+    };
+    write("one.endo", "let one = 1\n& . \"two.endo\"\n& echo one\n");
+    write("two.endo", "let two = 2\n& echo two\n");
+    // Each file runs at the line that asks for it, and what follows sees its names.
+    CHECK(prompt.runFile("& echo first\n& source \"one.endo\"\n& echo (one + two)\n")
+          == "0 first\ntwo\none\n3\n");
+    CHECK(prompt.run("println (one + two)") == "0 3\n");
+
+    // The base first, and the own settings behind it.
+    write("base.endo", "let export WORD = \"base\"\nlet ll ...args = & echo base ...args\n");
+    CHECK(prompt.runFile("let private mine = \"own\"\n"
+                         "& source \"base.endo\"\n"
+                         "let export WORD = mine\n"
+                         "let ll ...args = & echo (mine) ...args\n")
+          == "0 ");
+    CHECK(prompt.run("ll $WORD") == "0 own own\n");
+    CHECK(prompt.run("mine").starts_with("127 "));
+
+    // A failure ends the file, and one in a sourced file does too.
+    write("failing.endo", "& echo before\n& false\n& echo never\n");
+    auto const failed = prompt.runFile("& source \"failing.endo\"\nlet behind = 1\n& echo never\n");
+    CAPTURE(failed);
+    CHECK_FALSE(failed.starts_with("0 "));
+    CHECK(failed.contains(" before\n"));
+    CHECK_FALSE(failed.contains("never"));
+    CHECK(prompt.run("behind").contains("init.endo stopped before it was defined"));
+
+    // A mistake behind the `source` is shown with its line in the whole file, and one sentence at the end.
+    auto const mistake =
+        prompt.runFile("let one: i64 = \"x\"\n& source \"base.endo\"\nlet three: i64 = \"x\"\n& echo end\n");
+    CAPTURE(mistake);
+    CHECK(mistake.starts_with("0 end\n"));
+    CHECK(mistake.contains("init.endo: 2 statements did not run: lines 1, 3"));
+    CHECK(prompt.run("three").contains("its definition in init.endo had a mistake"));
+
+    // One with a mistake costs only what it should have defined.
+    write("wrong.endo", "let good = 1\nlet bad: i64 = \"x\"\n");
+    auto const goesOn = prompt.runFile("& source \"wrong.endo\"\nlet export OWN = \"set\"\n");
+    CAPTURE(goesOn);
+    CHECK(goesOn.starts_with("0 "));
+    CHECK(goesOn.contains("expected i64, got str"));
+    CHECK(goesOn.contains("init.endo: 1 statement did not run: line 1"));
+    CHECK(prompt.run("echo $OWN") == "0 set\n");
+    CHECK(prompt.run("println good").contains("since wrong.endo had a mistake"));
+    // Also if it is the last statement.
+    CHECK(prompt.runFile("& echo first\n& source \"wrong.endo\"\n").starts_with("0 first\n"));
+    CHECK(prompt.run("echo $?") == "0 0\n");
+    // At the prompt, it is a failure.
+    CHECK(prompt.run("source wrong.endo").starts_with("1 "));
+}
+
+TEST_CASE("PromptLines.source_of_another_shell")
+{
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    std::ofstream { folder / "two.endo", std::ios::binary } << "& echo two\n";
+    // What only the run shows gets the same message as a written name, and no file is looked for.
+    constexpr auto Message = std::string_view { "runs a file of Endo, whose name ends with '.endo'" };
+    CHECK(prompt.run("source nowhere.sh").contains(Message));
+    CHECK(prompt.run("let export F = \"nowhere.sh\"") == "0 ");
+    auto const shown = prompt.run("source $F");
+    CAPTURE(shown);
+    CHECK(shown.starts_with("1 "));
+    CHECK(shown.contains(Message));
+    CHECK(shown.contains("source-env"));
+    CHECK(prompt.run("let export F = \"two.endo\"") == "0 ");
+    CHECK(prompt.run("source $F") == "0 two\n");
+}
+
 TEST_CASE("PromptLines.init_file_with_mistakes")
 {
     auto const folder = core::testing::ScopedTempDir { "endo_init" };
@@ -765,7 +1255,7 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
     CHECK(shown.starts_with("0 after\n"));
     CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
     CHECK(std::filesystem::exists(trace));
-    CHECK(prompt.run("a").contains("its definition had a mistake"));
+    CHECK(prompt.run("a").contains("its definition in init.endo had a mistake"));
 }
 
 TEST_CASE("PromptLines.names_of_session_files")
@@ -827,6 +1317,15 @@ using NamesByKind = std::set<std::string>;
     return shown;
 }
 
+/// @return The letter that stands for a kind of name in namesIn().
+[[nodiscard]] char letterOf(endo::frontend::NameKind kind)
+{
+    using endo::frontend::NameKind;
+    if (kind == NameKind::Type)
+        return 't';
+    return kind == NameKind::Module ? 'm' : 'v';
+}
+
 /// @return What the prompt finds in a layer.
 [[nodiscard]] NamesByKind namesIn(endo::frontend::PromptFrontEnd const& frontEnd, Layer layer)
 {
@@ -834,11 +1333,7 @@ using NamesByKind = std::set<std::string>;
     auto names = NamesByKind {};
     for (auto const& each: frontEnd.scope().names())
         if (each.layer == layer)
-            names.insert(std::format("{} {}",
-                                     each.kind == NameKind::Type     ? 't'
-                                     : each.kind == NameKind::Module ? 'm'
-                                                                     : 'v',
-                                     each.name));
+            names.insert(std::format("{} {}", letterOf(each.kind), each.name));
     return names;
 }
 
@@ -873,97 +1368,121 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
     auto const samples = std::vector<ConfigSample> {
         // A link, and a module beside it.
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
-                     { "p/Tools.endo", Text } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\nlet a = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text } },
           .target = "p/cfg/real.endo",
           .modules = { "p/Tools.endo" } },
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
-                     { "p/Tools.endo", Text },
-                     { "lib/Tools.endo", "let harmless = 1\n" } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\nlet a = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text },
+                     { .path = "lib/Tools.endo", .text = "let harmless = 1\n" } },
           .target = "p/cfg/real.endo",
           .modules = { "p/Tools.endo" } },
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\n" },
-                     { "p/cfg/Tools.endo", "let real = 1\n" },
-                     { "p/Tools.endo", Text } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\n" },
+                     { .path = "p/cfg/Tools.endo", .text = "let real = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text } },
           .target = "p/cfg/real.endo",
           .modules = { "p/cfg/Tools.endo" } },
         // Modules beside it, and some of the user.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nimport Mine\nopen Mine\nlet a = Tools.b\n" },
-                     { "p/Tools.endo", "import Deep.Text\nlet b = Deep.Text.c\n" },
-                     { "p/Deep/Text.endo", "let c = 1\n" },
-                     { "lib/Mine.endo", "import Other\nlet d = Other.e\n" },
-                     { "lib/Other.endo", "let e = 1\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\nimport Mine\nopen Mine\nlet a = Tools.b\n" },
+                     { .path = "p/Tools.endo", .text = "import Deep.Text\nlet b = Deep.Text.c\n" },
+                     { .path = "p/Deep/Text.endo", .text = "let c = 1\n" },
+                     { .path = "lib/Mine.endo", .text = "import Other\nlet d = Other.e\n" },
+                     { .path = "lib/Other.endo", .text = "let e = 1\n" } },
           .target = {},
           .modules = { "p/Deep/Text.endo", "p/Tools.endo" } },
         // A project that lies below the module folder.
         { .config = "lib/Cloned/.local-env.endo",
-          .files = { { "lib/Cloned/.local-env.endo", "import Tools\nopen Tools\n" },
-                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
-                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Tools\nopen Tools\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "import Near\nlet ls = Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
         { .config = "lib/Cloned/.local-env.endo",
-          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Tools\n" },
-                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
-                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Cloned.Tools\nimport Tools\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "import Near\nlet ls = Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // It imports itself through the module folder.
+        { .config = "lib/Cloned/.local-env.endo",
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Cloned.Tools\nimport Mine\n" },
+                     { .path = "lib/Cloned/Tools.endo",
+                       .text = "import Cloned.Near\nlet ls = Cloned.Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" },
+                     { .path = "lib/Mine.endo", .text = "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // The same from a folder of the clone, and by way of a module of the user.
+        { .config = "lib/Cloned/sub/.local-env.endo",
+          .files = { { .path = "lib/Cloned/sub/.local-env.endo", .text = "import Mine\n" },
+                     { .path = "lib/Mine.endo", .text = "import Cloned.Tools\nlet b = Cloned.Tools.ls\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "let ls = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Tools.endo" } },
+        // A module folder below the config.
+        { .config = ".local-env.endo",
+          .files = { { .path = ".local-env.endo", .text = "import Mine\n" },
+                     { .path = "lib/Mine.endo", .text = "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Mine.endo" } },
         // Mistakes.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "let x = 1\nlet y: i64 = \"a\"\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "let x = 1\nlet y: i64 = \"a\"\n" } },
           .target = {},
           .modules = {},
           .isFaulty = true },
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
-                     { "p/Tools.endo", "import Mine\nlet ls = Mine.b\n" },
-                     { "lib/Mine.endo", "let a = 1\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Tools\nlet x = 1\n" },
+                     { .path = "p/Tools.endo", .text = "import Mine\nlet ls = Mine.b\n" },
+                     { .path = "lib/Mine.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "p/Tools.endo" },
           .isFaulty = true },
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Nowhere\nlet x = 1\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Nowhere\nlet x = 1\n" } },
           .target = {},
           .modules = {},
           .isFaulty = true },
         // Variables of the environment.
         { .config = Config,
-          .files = { { "p/.local-env.endo",
-                       "import Tools\n"
-                       "let export OWN = \"a\"\n"
-                       "module M =\n"
-                       "    let export INNER = \"b\"\n"
-                       "    module Deep =\n"
-                       "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet tool = Near.a\n" },
-                     { "p/Near.endo", "let a = \"/nowhere\"\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\n"
+                               "let export OWN = \"a\"\n"
+                               "module M =\n"
+                               "    let export INNER = \"b\"\n"
+                               "    module Deep =\n"
+                               "        let export DEEPEST = \"c\"\n" },
+                     { .path = "p/Tools.endo", .text = "import Near\nlet path = Near.a\n" },
+                     { .path = "p/Near.endo", .text = "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
         // A module cannot set one, so nothing of this runs.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
-                     { "p/Tools.endo", "let export PATH = \"/nowhere\"\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Tools\nlet x = 1\n" },
+                     { .path = "p/Tools.endo", .text = "let export PATH = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Tools.endo" },
           .isFaulty = true },
         // Types, with their cases and functions.
         { .config = Config,
-          .files = { { "p/.local-env.endo",
-                       "import Tools\n"
-                       "open Tools\n"
-                       "type Port = i64 where self > 0\n"
-                       "type Side = | Left | Right of i64\n"
-                       "type Row = { a: i64 }\n"
-                       "module M =\n"
-                       "    type Inner = i64 where self > 1\n"
-                       "open M\n"
-                       "let (one, two) = (1, 2)\n"
-                       "let p with get () = 1\n"
-                       "let private hidden = 1\n" },
-                     { "p/Tools.endo", "type Count = i64 where self > 2\nlet private secret = 1\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\n"
+                               "open Tools\n"
+                               "type Port = i64 where self > 0\n"
+                               "type Side = | Left | Right of i64\n"
+                               "type Row = { a: i64 }\n"
+                               "module M =\n"
+                               "    type Inner = i64 where self > 1\n"
+                               "open M\n"
+                               "let (one, two) = (1, 2)\n"
+                               "let p with get () = 1\n"
+                               "let private hidden = 1\n" },
+                     { .path = "p/Tools.endo",
+                       .text = "type Count = i64 where self > 2\nlet private secret = 1\n" } },
           .target = {},
           .modules = { "p/Tools.endo" } },
     };
@@ -1061,4 +1580,127 @@ TEST_CASE("PromptLines.failure_in_a_module")
     auto const failed = prompt.run("Checks.check 0");
     CAPTURE(failed);
     CHECK(failed.contains(std::format("in '{}'", text)));
+}
+
+// What runs of a text line by line is never more than what runs of it pasted at once, and the text of a
+// here-document runs in neither way.
+TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
+{
+    auto const head = GENERATE(values<std::vector<std::string>>({
+        { "cat {}" },
+        { "cat {} # note \\" },
+        { "cat {} #\\" },
+        { "cat {} | cat # it's \\" },
+        { "& cat {} # note \\" },
+        { "let f () =", "    & cat {} # note \\" },
+        { "let f () = cat {}" },
+        { "if true then cat {}" },
+        { "if true then", "    cat {}" },
+        { "match 1 with | _ -> cat {}" },
+        { "for x in [1;2] do cat {}" },
+        { "let x = cat {}; echo C9" },
+        { "println \"a\" {}" },
+        { "(cat {})" },
+        { "[cat {}]" },
+        { "filter {}" },
+        { "for x in a b; do", "  cat {}" },
+        { "if true then nowhere issue repo#12 -F - {}" },
+        { "let f () = nowhere -m fix#12 -F - {}" },
+        { "let x = f((cat {})) )" },
+        { "let x = ((& cat {}))" },
+    }));
+    auto const word = GENERATE(values<std::string>({ "<<EOF", "<<'EOF'", "<< EOF", "<<- EOF", "<< 'EOF'" }));
+
+    auto lines = std::vector<std::string> {};
+    for (auto line: head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word);
+        lines.push_back(std::move(line));
+    }
+    lines.insert(lines.end(), { "echo T1", "done", "fi", "echo T2", "EOF", "echo C1" });
+    CAPTURE(joined(lines));
+
+    auto const marks = [](std::string const& printed) {
+        auto found = std::string {};
+        for (auto const& line: printed | std::views::split('\n'))
+            if (auto const text = std::string_view { line }; text.starts_with('T'))
+                found += std::format("{} ", text);
+        return found;
+    };
+    {
+        auto typed = TypedLines {};
+        typed.type(lines);
+        CAPTURE(typed.messages.all);
+        CHECK(marks(typed.around.output.take()).empty());
+    }
+    {
+        auto typed = TypedLines {};
+        if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+            typed.lines.refuseIncomplete(joined(lines));
+        CAPTURE(typed.messages.all);
+        CHECK(marks(typed.around.output.take()).empty());
+    }
+    // As init.endo, where the lines of the text are written as commands and definitions of a file.
+    auto source = std::string {};
+    for (auto const& line: lines)
+        source += (line.starts_with("echo T") ? "& " + line : line) + '\n';
+    auto typed = TypedLines {};
+    std::ignore = typed.lines.runFile(source + "& echo T3\n",
+                                      typed.around.directory / "init.endo",
+                                      endo::frontend::SessionFile::Init,
+                                      Layer::Prompt);
+    CAPTURE(source, typed.messages.all);
+    CHECK(marks(typed.around.output.take()).empty());
+}
+
+// The `\` at the end of a path from a drive separates folders, pasted as line by line, so it joins no line.
+TEST_CASE("PromptLines.a_backslash_behind_a_path_from_a_drive_joins_no_line")
+{
+    auto const lines = std::array { std::string { "export X=C:\\dir\\" }, std::string { "echo \"$X\"" } };
+    auto typed = TypedLines {};
+    typed.type(lines);
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    std::ignore = typed.lines.runLine(joined(lines));
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.the_end_word_in_the_line_below")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto typed = TypedLines {};
+    typed.type(std::array<std::string, 6> { "cat << \\", "EOF", "echo T1", "", "EOF", "echo C1" });
+    CHECK(typed.around.output.take() == "echo T1\n\nC1\n");
+    CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.no_text_runs_behind_a_long_line_or_a_joined_word")
+{
+    auto many = std::string {};
+    for ([[maybe_unused]] auto const number: std::views::iota(0, 80))
+        many += "echo C; ";
+    auto const given = GENERATE_COPY(values<std::vector<std::string>>({
+        { many + "cat <<A; cat <<B", "echo T1", "A", "echo T2", "B" },
+        { "cat <<A & \\", "  cat <<B", "echo T1", "A", "echo T2", "B" },
+        { "println nosuch << \\", "EOF", "echo T1", "echo T2", "EOF" },
+    }));
+    auto typed = TypedLines {};
+    CAPTURE(joined(given));
+    typed.type(given);
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(typed.around.output.take().contains("T"));
+}
+
+// Composition that is right is never refused, however it is written.
+TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
+{
+    auto const line = GENERATE(
+        values<std::string>({ "let h = not << not", "let g = not; let h = g << not", "let x = 1 ) << not" }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    typed.type(std::array { line, std::string { "echo C1" } });
+    CAPTURE(typed.messages.all);
+    CHECK(typed.around.output.take() == "C1\n");
 }

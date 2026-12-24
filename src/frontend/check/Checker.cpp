@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include <frontend/check/Checker.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -134,11 +135,11 @@ ExaminedFile Checker::examineWith(std::string source,
         checkFile(std::move(file),
                   source,
                   fileKindOf(path),
-                  propertyAccessOf(path),
+                  fileAccessOf(path),
                   _catalogue,
                   imports.exports,
                   diagnostics,
-                  settingsFor(path.empty() ? EffectPlace::TypedLine : EffectPlace::File, imports));
+                  effectStepFor(path.empty() ? EffectPlace::TypedLine : EffectPlace::File, imports));
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
@@ -164,7 +165,7 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
     return imports;
 }
 
-EffectSettings Checker::settingsFor(EffectPlace place, Imports const& imports) const
+EffectStep Checker::effectStepFor(EffectPlace place, Imports const& imports) const
 {
     return { .checks = _effects,
              .place = place,
@@ -201,7 +202,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
     }
 
     auto [typed, ownership] =
-        checkModuleFile(module, _catalogue, imports.exports, settingsFor(EffectPlace::File, imports));
+        checkModuleFile(module, _catalogue, imports.exports, effectStepFor(EffectPlace::File, imports));
     ++_checkedModules;
     if (known == variants.end())
     {

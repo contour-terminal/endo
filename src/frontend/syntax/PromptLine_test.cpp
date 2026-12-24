@@ -18,6 +18,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/SourcePosition.hpp>
 #include <frontend/prompt/TestPromptLines.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
@@ -256,6 +257,14 @@ TEST_CASE("PromptLine: a line that begins with '&'", "[frontend][prompt][line]")
         CHECK(print(read.line.parts[0].file) == outcome(text));
     }
     CHECK_THAT(readText("let f () =\n  & make &\n  & make").messages, ContainsSubstring("in the background"));
+    // First on its line, a `&` starts a command, whatever is open.
+    for (auto const* const text: { "let a = [\n& make\n& make\n]", "let a = (\n  & make\n  & make\n)" })
+    {
+        CAPTURE(text);
+        auto const messages = readText(text).messages;
+        CHECK_THAT(messages, ContainsSubstring("starts another command"));
+        CHECK_THAT(messages, !ContainsSubstring("in the background"));
+    }
 }
 
 TEST_CASE("PromptLine: values behind '&&' and '||' from left to right", "[frontend][prompt][line]")
@@ -613,7 +622,6 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
         "is not possible here",
         "is not available in files",
         "is not replaced in this string",
-        "does not change what follows it",
     });
     return std::ranges::any_of(Later, [&](auto const part) { return message.contains(part); });
 }
@@ -627,6 +635,10 @@ TEST_CASE("PromptLine: the lines that people type", "[frontend][prompt][line][co
         auto const read = parseLine(line.text, TestWordScope { line.scope }, diagnostics);
         CAPTURE(line.scope, line.text);
         if (diagnostics.hasErrors() && isForLater(diagnostics.all().front().message))
+            continue;
+        // Here-documents come with the next version.
+        if (HereDocuments == HereDocumentSupport::Refused && diagnostics.hasErrors()
+            && diagnostics.all().front().message.starts_with("here-documents come"))
             continue;
         if (line.expected == "incomplete")
         {

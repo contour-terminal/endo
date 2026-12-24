@@ -7,9 +7,12 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <tuple>
 #include <utility>
+#include <vector>
 
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -43,7 +46,7 @@ namespace
 
     /// The same behind a word such as `let`.
     constexpr auto OpenInConstructs = std::to_array<std::string_view>({ "=", "->" });
-    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with" });
+    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with", "finally" });
 
     /// The words that start a construct, although they can be names elsewhere.
     constexpr auto ContextualStarts =
@@ -52,9 +55,10 @@ namespace
     /// What a word does to a construct of another shell.
     enum class BlockWordRole : uint8_t
     {
-        Opens,         ///< Behind a `;` or alone on its line. Of these, Endo only has `try`.
+        Opens,         ///< At the start of a line or behind a `;`, whatever follows it.
+        OpensAlone,    ///< The same, but only if it is alone on its line; that is right in Endo, too.
         OpensWithIn,   ///< At the start of a part, if ` in` follows.
-        OpensWithName, ///< At the start of a line, if a name follows and no `{`.
+        OpensWithName, ///< At the start of a line or behind a `;`, if a name follows and no `{`.
         Closes,        ///< At the start of a part.
     };
 
@@ -74,20 +78,23 @@ namespace
         { .word = "done", .close = "done", .role = BlockWordRole::Closes },
         { .word = "case", .close = "esac", .role = BlockWordRole::OpensWithIn },
         { .word = "esac", .close = "esac", .role = BlockWordRole::Closes },
-        { .word = "try", .close = "with", .role = BlockWordRole::Opens },
+        { .word = "try", .close = "with", .role = BlockWordRole::OpensAlone },
         { .word = "with", .close = "with", .role = BlockWordRole::Closes },
         { .word = "finally", .close = "with", .role = BlockWordRole::Closes },
         { .word = "function", .close = "end", .role = BlockWordRole::OpensWithName },
         { .word = "end", .close = "end", .role = BlockWordRole::Closes },
     });
 
+    /// The words that have an `end` in fish, besides `function`. Elsewhere they mean something else, so they
+    /// count only in such a function, and not between braces.
+    constexpr auto WordsWithEnd =
+        std::to_array<std::string_view>({ "begin", "for", "if", "switch", "while" });
+
     /// A here-document whose lines follow.
     struct Document
     {
-        std::string end;        ///< The line that ends it.
-        std::size_t place = 0;  ///< Where its operator stands.
-        bool isTabbed = false;  ///< Whether tabs in front of that do not count.
-        bool isLiteral = false; ///< Whether a `\` at the end of a line means nothing.
+        HereDelimiter delimiter; ///< Its end word.
+        std::size_t place = 0;   ///< Where its operator stands.
     };
 
     /// @return The first line of a text.
@@ -96,33 +103,58 @@ namespace
         return text.substr(0, text.find('\n'));
     }
 
-    /// @return Whether a line ends with a `\` that takes the line break away.
-    [[nodiscard]] bool isJoinedBelow(std::string_view line) noexcept
-    {
-        auto const behind = line.find_last_not_of('\\') + 1;
-        return (line.size() - behind) % 2 == 1;
-    }
-
     /// Goes through a text without knowing what its parts are.
     class RestReader
     {
       public:
-        explicit RestReader(std::string_view text) noexcept: _text { text } {}
+        RestReader(std::string_view text, WordScope const* refused) noexcept:
+            _text { text }, _refused { refused }
+        {
+        }
 
         /// Reads the whole text.
-        /// @return Whether something is open at its end.
-        [[nodiscard]] bool read()
+        /// @return What is open at its end.
+        [[nodiscard]] RestEnd read()
         {
             while (_position < _text.size())
                 if (!readNext())
-                    return true;
+                    return RestEnd::InText;
             if (!_documents.empty())
-                return failDocument(_documents.front());
+            {
+                failDocument(_documents.front());
+                return RestEnd::InText;
+            }
             if (_open.empty())
-                return isBehindOperator();
+                return _isHeldBack || isBehindOperator() ? RestEnd::BehindOperator : RestEnd::Closed;
             _unclosed.reset(); // What an empty line has ended matters less.
             noteOpen(_open.front());
-            return true;
+            return std::ranges::max(_open, {}, &Open::end).end;
+        }
+
+        /// See endo::frontend::syntax::refusedTextIn().
+        [[nodiscard]] std::optional<TextPart> readRefusedText()
+        {
+            auto isAtEnd = false;
+            while (_position < _text.size() && !isAtEnd)
+            {
+                auto const isLineEnd = _text[_position] == '\n';
+                if (!readNext())
+                    return std::nullopt;
+                isAtEnd = isLineEnd && !_isJoined && isBehindRefused();
+            }
+            return _textStart.transform(
+                [this](auto start) { return TextPart { .start = start, .end = _position }; });
+        }
+
+        /// See endo::frontend::syntax::isInShellBlock(). Call it once the text is read.
+        [[nodiscard]] bool isInShellBlock(std::string_view line) const
+        {
+            return std::ranges::any_of(_open,
+                                       [](Open const& each) {
+                                           return each.end == RestEnd::InText
+                                                  && (each.open == "{" || !each.hasBody);
+                                       })
+                   || (withoutBlanks(line).starts_with('{') && isBehindShellFunction(PartStart::Line));
         }
 
         /// @return What has no end, once the text is read.
@@ -138,6 +170,7 @@ namespace
             /// Whether it is the last word of its line, as in `for x in a; do`. Then its body follows, which
             /// can have empty lines.
             bool hasBody = false;
+            RestEnd end = RestEnd::InText; ///< What a text ends in if this is open.
         };
 
         /// What stands in front of the current place, if a part can start there.
@@ -148,6 +181,25 @@ namespace
             Semicolon,
             Other,
         };
+
+        /// Looks at what stands in front of a `{`, which starts no value of Endo behind such a head.
+        /// @return Whether that is the head of a function of another shell, such as `f ()` or `function f`.
+        /// @param start Where the current place is in its line.
+        [[nodiscard]] bool isBehindShellFunction(PartStart start) const noexcept
+        {
+            if (start == PartStart::Line && !_open.empty() && _open.back().open == "function")
+                return true;
+            auto const front = _text.substr(0, _end);
+            auto const head = withoutBlanks(front.substr(front.rfind('\n') + 1));
+            if (simpleName(head) == "function")
+                return true;
+            // `f ()`, where the name can be one that only other shells have, such as `my-f`.
+            auto const bracket = std::min(head.find('('), head.size());
+            auto const name = withoutBlanksBehind(head.substr(0, bracket));
+            auto const behind = head.substr(bracket);
+            return !name.empty() && name.find_first_of(Blanks) == std::string_view::npos && !behind.empty()
+                   && withoutBlanks(behind.substr(1)) == ")";
+        }
 
         /// Reads one word, sign, string or comment.
         /// @return Whether it ends in the text.
@@ -185,6 +237,8 @@ namespace
         [[nodiscard]] bool isLineComment(std::string_view rest) const noexcept
         {
             constexpr auto Ends = std::string_view { " \t\r\n;|&<>()" };
+            if (_refused != nullptr && rest.front() == '#' && !startsRefusedComment(before()))
+                return false;
             return Ends.contains(before()) && startsLineComment(rest)
                    && (rest.front() == '#' || _isConstruct || _start == PartStart::Line);
         }
@@ -270,8 +324,9 @@ namespace
         /// @return true, since a text ends inside of the here-document.
         bool failDocument(Document const& document)
         {
-            noteUnclosed(
-                "here-document", std::format("has no line '{}' at its end", document.end), document.place);
+            noteUnclosed("here-document",
+                         std::format("has no line '{}' at its end", document.delimiter.text),
+                         document.place);
             return true;
         }
 
@@ -304,11 +359,34 @@ namespace
                 _open.erase(std::next(last).base());
         }
 
+        /// Takes out the last bracket that ends like this. If it is the body of a function of another shell,
+        /// the function ends with it, and so does all that is open inside. That takes a `}` that is a
+        /// command: not one in or behind a word, as in `sed s/}/x/`.
+        /// @param rest The text from the bracket on.
+        /// @param start What stands in front of it.
+        void closeBracket(std::string_view rest, PartStart start)
+        {
+            constexpr auto Ends = std::string_view { " \t\r\n;|&<>)" };
+            auto const end = rest.substr(0, 1);
+            auto const last = std::ranges::find(_open | std::views::reverse, end, &Open::close);
+            if (last == _open.rend() || last->end != RestEnd::InText)
+            {
+                close(end);
+                return;
+            }
+            if (start == PartStart::None || (rest.size() > 1 && !Ends.contains(rest[1])))
+                return;
+            auto body = std::next(last).base();
+            if (body != _open.begin() && std::prev(body)->open == "function")
+                --body;
+            _open.erase(body, _open.end());
+        }
+
         /// @return How long what stands here is; nothing if its end is missing.
         [[nodiscard]] std::optional<std::size_t> readToken(std::string_view rest)
         {
             auto const start = std::exchange(_start, PartStart::None);
-            if (rest.starts_with("(("))
+            if (rest.starts_with("((") && before() == '$')
                 // A calculation, where `<<` is an operator.
                 if (auto const end = firstLineOf(rest).find("))"); end != std::string_view::npos)
                     return end + 2;
@@ -321,18 +399,21 @@ namespace
             if (auto const* const pair = findRow(Brackets, rest.substr(0, 1), &BracketPair::open))
             {
                 // `f() {`
+                auto const isBrace = pair->open == "{";
+                auto const hasBody = isBrace && isLineEnd(rest.substr(1));
+                auto restEnd = hasBody ? RestEnd::InBody : RestEnd::InBracket;
+                if (isBrace && isBehindShellFunction(start))
+                    restEnd = RestEnd::InText;
                 _open.push_back({ .open = pair->open,
                                   .close = pair->close,
                                   .place = _position,
-                                  .hasBody = pair->open == "{" && isLineEnd(rest.substr(1)) });
+                                  .hasBody = hasBody,
+                                  .end = restEnd });
                 return startPart(PartStart::Other, 1);
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
             {
-                close(rest.substr(0, 1));
-                // The `{` can stand below the name of the function.
-                if (rest.front() == '}' && !std::ranges::contains(_open, "}", &Open::close))
-                    std::erase_if(_open, [](Open const& each) { return each.close == "end"; });
+                closeBracket(rest, start);
                 return 1;
             }
             switch (rest.front())
@@ -342,6 +423,8 @@ namespace
                     auto const length = quotedTokenLength(rest);
                     if (!length)
                         noteUnclosed(std::string { "quote " } + rest.front(), "is not closed", _position);
+                    else if (!_textStart && rest.substr(0, *length).contains('\n'))
+                        _textStart = _position;
                     return length;
                 }
                 case ';':
@@ -371,9 +454,7 @@ namespace
 
         [[nodiscard]] bool isInBracket() const noexcept
         {
-            return std::ranges::any_of(_open, [](Open const& each) {
-                return findRow(Brackets, each.open, &BracketPair::open) != nullptr;
-            });
+            return std::ranges::any_of(_open, [](Open const& each) { return each.end != RestEnd::InText; });
         }
 
         void readFirstWord(std::string_view rest, std::string_view word, PartStart start)
@@ -387,6 +468,11 @@ namespace
             }
             if (std::ranges::contains(OpenWords, word))
                 _start = PartStart::Other;
+            auto const isStart = start == PartStart::Line || start == PartStart::Semicolon;
+            if (isStart && std::ranges::contains(WordsWithEnd, word)
+                && std::ranges::contains(_open, "function", &Open::open)
+                && !std::ranges::contains(_open, "}", &Open::close))
+                _open.push_back({ .open = word, .close = "end", .place = _position, .hasBody = true });
             auto const* const row = findRow(ShellWords, word, &ShellWord::word);
             if (row == nullptr)
                 return;
@@ -395,17 +481,17 @@ namespace
             constexpr auto In = std::string_view { " in" };
             auto const place = behind.find(In);
             auto const isIn = row->role == BlockWordRole::OpensWithIn && place != std::string_view::npos;
-            auto const isNamed = row->role == BlockWordRole::OpensWithName && start == PartStart::Line
-                                 && !withoutBlanks(behind).empty() && !behind.contains('{');
-            auto const isOpened =
-                (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn
-                || isNamed;
+            auto const isFunction = row->role == BlockWordRole::OpensWithName && isStart && !isLineEnd(behind)
+                                    && !behind.contains('{');
+            auto const isOpened = (row->role == BlockWordRole::Opens && isStart)
+                                  || (row->role == BlockWordRole::OpensAlone && isAlone) || isIn
+                                  || isFunction;
             if (isOpened)
                 _open.push_back(
                     { .open = row->word,
                       .close = row->close,
                       .place = _position,
-                      .hasBody = isNamed || isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
+                      .hasBody = isFunction || isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
             else if (row->role == BlockWordRole::Closes)
                 close(row->close);
         }
@@ -486,53 +572,45 @@ namespace
         /// Reads `<<END`, `<<'END'` or `<<-END`. The lines come behind the current one.
         [[nodiscard]] std::size_t readDocument(std::string_view rest)
         {
-            constexpr auto Ends = std::string_view { " \t\r\n;|&<>()" };
-            auto document =
-                Document { .end = {}, .place = _position, .isTabbed = rest.substr(2).starts_with('-') };
-            auto const operatorLength = std::size_t { document.isTabbed ? 3U : 2U };
-            auto const line = firstLineOf(rest);
-            auto length = line.size() - withoutBlanks(line.substr(operatorLength)).size();
-            auto const start = length;
-            // `1 << 2`
-            if (length < line.size() && isDigit(line[length]))
-                return operatorLength;
-            while (length < line.size() && !Ends.contains(line[length]))
-            {
-                auto const character = line[length++];
-                auto const isQuote = character == '"' || character == '\'';
-                if (!isQuote && character != '\\')
-                {
-                    document.end += character;
-                    continue;
-                }
-                document.isLiteral = true;
-                auto const inside = line.substr(length);
-                auto const size = isQuote ? std::min(inside.find(character), inside.size())
-                                          : std::min(inside.size(), std::size_t { 1 });
-                document.end += inside.substr(0, size);
-                length = std::min(length + size + (isQuote ? 1 : 0), line.size());
-            }
-            if (length == start)
-                return operatorLength;
-            _documents.push_back(std::move(document));
-            return length;
+            auto operation = readHereOperator(rest);
+            auto const composes = operation.isSpaced && _isConstruct && !_hasCommand
+                                  && !(_refused != nullptr && takesTextWhenRefused(operation, *_refused));
+            if (operation.delimiter && !composes)
+                _documents.push_back({ .delimiter = std::move(*operation.delimiter), .place = _position });
+            return operation.length;
         }
 
         /// Goes to the next line that is no text of a here-document.
         [[nodiscard]] bool endLine()
         {
             ++_position;
-            if (std::exchange(_isJoined, false))
+            // The text of a here-document starts in the next line, also behind a `\`.
+            if (std::exchange(_isJoined, false) && _documents.empty())
                 return true;
             _start = PartStart::Line;
-            for (auto const& document: std::exchange(_documents, {}))
-                if (!skipDocument(document))
-                    return !failDocument(document);
-            // Behind the last line of a here-document, there can be no line at all.
-            auto const hasLine = _position <= _text.size();
+            if (!_documents.empty() && !_textStart)
+                _textStart = _position;
             _position = std::min(_position, _text.size());
-            if (hasLine && withoutBlanks(firstLineOf(_text.substr(_position))).empty())
+            for (auto const& document: std::exchange(_documents, {}))
+            {
+                auto const length = hereTextsLength(_text.substr(std::min(_position, _text.size())),
+                                                    std::span { &document.delimiter, 1 });
+                if (!length)
+                    return !failDocument(document);
+                _position += *length;
+            }
+            // Behind the last line of a here-document, there can be no line at all.
+            auto const hasLine = _position < _text.size() || _text.ends_with('\n');
+            if (hasLine
+                && withoutBlanks(firstLineOf(_text.substr(std::min(_position, _text.size())))).empty())
+            {
                 forgetOpen();
+                _isHeldBack = false;
+            }
+            else if (!startsWithBlank(_text.substr(_position)))
+            {
+                _isHeldBack = _isHeldBack || isBehindOpenLine();
+            }
             if (!isInBracket() && !startsWithBlank(_text.substr(_position)))
             {
                 _isConstruct = false;
@@ -542,22 +620,20 @@ namespace
             return true;
         }
 
-        [[nodiscard]] bool skipDocument(Document const& document) noexcept
+        /// @return Whether the current line, which has not been read yet, does not belong to what is refused
+        ///         above it. An open bracket or operator takes no definition along.
+        [[nodiscard]] bool isBehindRefused() const;
+
+        /// @return Whether the line that has just ended takes commands along that are not indented: nobody
+        ///         knows how many.
+        [[nodiscard]] bool isBehindOpenLine() const
         {
-            auto isJoined = false;
-            while (_position <= _text.size())
-            {
-                auto line = firstLineOf(_text.substr(_position));
-                _position += line.size() + 1;
-                if (line.ends_with('\r'))
-                    line.remove_suffix(1);
-                if (document.isTabbed)
-                    line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
-                if (!isJoined && line == document.end)
-                    return true;
-                isJoined = !document.isLiteral && isJoinedBelow(line);
-            }
-            return false;
+            constexpr auto Finally = std::string_view { "finally" };
+            auto const text = _text.substr(0, _end);
+            auto const line = withoutBlanks(text.substr(text.rfind('\n') + 1));
+            return line == Finally || std::ranges::any_of(OpenOperators, [&](auto const each) {
+                       return line.ends_with(each);
+                   });
         }
 
         [[nodiscard]] bool isBehindOperator() const
@@ -577,6 +653,7 @@ namespace
         }
 
         std::string_view _text;
+        WordScope const* _refused; ///< For a line that is refused; else null.
         std::size_t _position = 0; ///< What is read next.
         std::size_t _end = 0;      ///< Where the last thing ends that is no blank and no comment.
         PartStart _start = PartStart::Line;
@@ -584,9 +661,11 @@ namespace
         bool _isType = false;      ///< Whether that is `type`.
         bool _hasCommand = false;  ///< Whether a `&` stood in the part.
         bool _isJoined = false;    ///< Whether a `\` ends the current line.
+        bool _isHeldBack = false;  ///< See isBehindOpenLine(). An empty line ends it.
         std::vector<Open> _open;   ///< What needs an end, the first one first.
         std::optional<Unclosed> _unclosed;
-        std::vector<Document> _documents; ///< Those of the current line.
+        std::optional<std::size_t> _textStart; ///< Where the first text of several lines starts.
+        std::vector<Document> _documents;      ///< Those of the current line.
     };
 
     // }}}
@@ -663,16 +742,41 @@ namespace
     }
 
     // }}}
+
+    bool RestReader::isBehindRefused() const
+    {
+        auto const isText = std::ranges::contains(_open, RestEnd::InText, &Open::end);
+        auto const line = withoutBlanks(firstLineOf(_text.substr(_position)));
+        return (_open.empty() && !_isHeldBack)
+               || (!isText && (line.empty() || !namesDefinedBy(line).empty()));
+    }
 } // namespace
 
-bool isOpenAtEnd(std::string_view source)
+bool isOpenAtEnd(std::string_view source, WordScope const* refused)
 {
-    return RestReader { source }.read();
+    return RestReader { source, refused }.read() != RestEnd::Closed;
 }
 
-std::optional<Unclosed> unclosedIn(std::string_view source)
+RestEnd endOfRest(std::string_view source, WordScope const* refused)
 {
-    auto reader = RestReader { source };
+    return RestReader { source, refused }.read();
+}
+
+bool isInShellBlock(std::string_view source, std::string_view line)
+{
+    auto reader = RestReader { source, nullptr };
+    std::ignore = reader.read();
+    return reader.isInShellBlock(line);
+}
+
+std::optional<TextPart> refusedTextIn(std::string_view source)
+{
+    return RestReader { source, nullptr }.readRefusedText();
+}
+
+std::optional<Unclosed> unclosedIn(std::string_view source, WordScope const* refused)
+{
+    auto reader = RestReader { source, refused };
     std::ignore = reader.read();
     return reader.unclosed();
 }

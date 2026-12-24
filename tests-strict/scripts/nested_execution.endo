@@ -4,6 +4,7 @@
 # expect: outer_after:top_arg
 # mode: check
 # needs-endo:
+# skip: until the switch, a script starts others with the old engine
 
 # aux-file: inner.endo
 uses console

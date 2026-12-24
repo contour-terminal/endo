@@ -362,18 +362,18 @@ namespace
         for (auto const& statement: file.statements)
             if (std::visit(isPrivate, statement->node))
                 diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
-        // Nothing checks at the prompt yet what these promise.
-        auto promises =
+        // Task 8 of plan 1.2 allows `uses` and `decreases`.
+        auto unchecked =
             findClauses(file)
             | std::views::transform([](Waiting const& each) { return std::pair { each.range, each.word }; })
             | std::ranges::to<std::vector>();
         if (file.uses)
-            promises.emplace_back(file.uses->range, "uses");
+            unchecked.emplace_back(file.uses->range, "uses");
         auto const places = EffectPlaces { file, typedtree::FileKind::Session };
         for (auto const* const list: places.lists())
-            promises.emplace_back(list->range, "uses");
-        std::ranges::stable_sort(promises);
-        for (auto const& [range, word]: promises)
+            unchecked.emplace_back(list->range, "uses");
+        std::ranges::stable_sort(unchecked);
+        for (auto const& [range, word]: unchecked)
             diagnostics.notSupported(range, std::format("'{}' is not supported yet", word));
     }
 
@@ -459,18 +459,15 @@ namespace
             diagnostics.error(lost.range, notThereMessage(lost.name));
     }
 
-    /// Adds the sessions that define types.
-    /// @param types The types.
-    /// @param known The sessions that can define them.
-    /// @param sessions Receives those that do.
-    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
-    {
-        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
-            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
-                if (auto const session = known.find(named->module); session != known.end())
-                    sessions.insert(*session);
-    }
 } // namespace
+
+void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+{
+    for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+            if (auto const session = known.find(named->module); session != known.end())
+                sessions.insert(*session);
+}
 
 BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported)
 {

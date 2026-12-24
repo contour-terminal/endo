@@ -2,8 +2,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,9 +14,11 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/EffectRules.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/Ownership.hpp>
 #include <frontend/check/SessionPart.hpp>
@@ -82,45 +86,57 @@ struct CheckedFile
     Ownership ownership; ///< Who finishes which value in it.
 };
 
-/// How the effects and endings of a file are checked.
-struct EffectSettings
+/// What a part of a session file sees of the parts in front of it.
+struct EarlierNames
 {
-    EffectChecks checks = EffectChecks::Off; ///< Whether they are.
-    EffectPlace place = EffectPlace::File;   ///< What the file has to declare.
-    /// Whether the modules that it imports have no errors.
-    ImportedModules modules = ImportedModules::Right;
+    NameTable const& table; ///< The names.
+    /// Gives the sessions and modules among them that a file uses.
+    std::function<ModuleExports(ResolvedFile const&)> exportsFor;
+    std::set<TypeName> const& types; ///< The types among them.
+    ModuleExports const& records;    ///< The sessions that define the records among those.
+};
+
+/// How the effects and endings of a file are checked. Without defaults, so that each caller decides.
+struct EffectStep
+{
+    EffectChecks checks {};     ///< Whether they are.
+    EffectPlace place {};       ///< What the file has to declare.
+    ImportedModules modules {}; ///< Whether the modules that it imports have no errors.
 };
 
 /// Runs the steps between the loading of the imports and the lowering.
 /// @param file The file.
 /// @param source Its text.
 /// @param kind What kind of file it is.
-/// @param access What it can do with the properties of the shell.
+/// @param access What it can do with the shell.
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
 /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
 /// @param effects How its effects are checked. It gets them only if it has no other errors, and not if a
 ///                module with errors does not tell its own.
+/// @param earlier If the file is a part of a session file, what it sees of the others; else null. Then its
+///                private names are there for the later parts, and are not reported as unused.
 /// @return The file with its types.
 [[nodiscard]] CheckedFile checkFile(syntax::File file,
                                     std::string_view source,
                                     typedtree::FileKind kind,
-                                    PropertyAccess access,
+                                    FileAccess access,
                                     Catalogue const& catalogue,
                                     ModuleExports const& imported,
                                     Diagnostics& diagnostics,
-                                    EffectSettings const& effects = {});
+                                    EffectStep effects,
+                                    EarlierNames const* earlier = nullptr);
 
 /// Runs these steps for a module.
 /// @param module The module. Gets all its diagnostics, and loses its syntax tree to the result.
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
-/// @param effects How its effects are checked.
+/// @param effects See checkFile().
 /// @return The module with its types.
 [[nodiscard]] CheckedFile checkModuleFile(ImportedModule& module,
                                           Catalogue const& catalogue,
                                           ModuleExports const& imported,
-                                          EffectSettings const& effects = {});
+                                          EffectStep effects);
 
 /// @param file A module that went through checkModuleFile().
 /// @param module The same module, for its name and its text.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/CheckCommand.hpp>
+#include <shell/ModuleFolders.hpp>
 
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
@@ -1244,9 +1245,27 @@ TEST_CASE("CheckCommand: settings")
     auto const settings =
         checkSettingsFor(FakeEnvironment { { { "HOME", "/home/u" }, { "NO_COLOR", noColor } } }, target);
     CHECK(settings.errorStyle == style);
-    CHECK(settings.modulePaths == std::vector<std::filesystem::path> { "/home/u/.config/endo/modules" });
+    CHECK(settings.modulePaths
+          == std::vector<std::filesystem::path> { "/home/u/.config/endo/modules",
+                                                  endo::shippedModuleFolder() });
 
     auto const bare = checkSettingsFor(FakeEnvironment {}, target);
-    CHECK(bare.modulePaths.empty());
+    CHECK(bare.modulePaths == std::vector { endo::shippedModuleFolder() });
     CHECK((bare.errorStyle == ErrorStyle::Colored) == (target == ErrorTarget::Terminal));
+}
+
+TEST_CASE("ModuleFolders: which, and in which order")
+{
+    using Folders = std::vector<std::filesystem::path>;
+    auto const home = FakeEnvironment { { { "HOME", "/home/u" } } };
+    CHECK(endo::moduleFolders({ "/first", "second" }, home, "/share/modules")
+          == Folders { "/first", "second", "/home/u/.config/endo/modules", "/share/modules" });
+    CHECK(endo::moduleFolders(
+              {}, FakeEnvironment { { { "HOME", "/home/u" }, { "XDG_CONFIG_HOME", "/config" } } }, "")
+          == Folders { "/config/endo/modules" });
+
+    // Never one below the working directory by accident.
+    CHECK(endo::moduleFolders({}, FakeEnvironment { { { "HOME", "" } } }, "/share/modules")
+          == Folders { "/share/modules" });
+    CHECK(endo::moduleFolders({}, FakeEnvironment {}, "").empty());
 }

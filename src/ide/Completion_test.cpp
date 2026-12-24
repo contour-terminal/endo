@@ -96,6 +96,20 @@ TEST_CASE("Completion: a candidate has its type, and the word is what it replace
           == SourceRange { .line = 1, .column = 9, .endLine = 1, .endColumn = 9 });
 }
 
+TEST_CASE("Completion: a field has its type", "[ide][completion]")
+{
+    auto const typeOf = [](std::string_view text, std::string_view field) {
+        auto const candidates = completed(text).candidates;
+        auto const found = std::ranges::find(candidates, field, &Candidate::text);
+        REQUIRE(found != candidates.end());
+        return found->type;
+    };
+    CHECK(typeOf("type P = { x: i64 }\nlet f (p: P) = p.^", "x") == "i64");
+    // Of a type of the library.
+    CHECK(typeOf("let f (file: FileInfo) = file.^", "isDir") == "bool");
+    CHECK(typeOf("let f (file: FileInfo) = file.^", "mtime") == "DateTime");
+}
+
 TEST_CASE("Completion: behind a dot", "[ide][completion]")
 {
     constexpr auto Point = std::string_view { "type P = { x: i64; y: i64 }\n" };

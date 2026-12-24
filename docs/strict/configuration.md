@@ -43,20 +43,64 @@ nothing until you call it, so it needs no word there.
 Changes take effect in the next session. What the file defines can be used at the prompt.
 
 **Mistakes.** A mistake does not keep the shell from starting. Endo prints its place and leaves out the
-faulty statement and those that use names from it. All others run. If a statement fails while it runs, what
-came before it stays.
+faulty statement and those that use names from it. All others run.
+
+**Failures.** If a statement fails while it runs, the file stops there, as every script does. What came before it
+stays, and Endo prints the line and which lines did not run. Aliases behind it can be missing too, so put them in
+front of what can fail. To go on after a command that can fail, write `ignore (& cmd)`, or handle the error with
+`try`.
+
+If the file takes long, Endo says so after two seconds. Ctrl-C ends the file, not the shell. `exit` cannot be used in
+it; to skip a part, put that into an `if`.
 
 To start without the file:
 
 ```bash
 endo --no-profile
-endo --no-profile -c 'echo "no init.endo loaded"'
 ```
+
+Only the prompt runs `init.endo`. `endo -c`, scripts and input from a pipe do not, so they behave the same for
+everybody.
 
 ## Directory Configurations
 
 A folder can have a file `.local-env.endo`. Endo runs it when you enter the folder or one below it, once you have
 allowed it with [`dirconfig allow`](shell/builtins.md#dirconfig).
+
+The first time you enter, Endo only tells you that the file is there. Read the file, and then allow it:
+
+```
+$ cd project
+endo: this folder has a file with settings for the shell, '/home/me/project/.local-env.endo'; it does not run until you allow it
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: read it first, then run 'dirconfig allow /home/me/project'
+$ dirconfig allow
+endo: '/home/me/project/.local-env.endo'
+endo: it runs commands, and can change variables and settings of the shell; the programs that it runs are not checked
+endo: read the file before you agree
+It defines:
+  EDITOR: environment variable   <- replaces your value
+  ls: function   <- hides the command or function of this name
+  port: i64
+Trust it as it is now, and run it? [y/N]
+```
+
+The list starts with the environment variables and with what hides a command or replaces an earlier name. These are always
+all there. Of the other names there are at most 40, and Endo counts the rest. The list does not tell what the file
+*runs*: any command in it runs with your rights as soon as you agree.
+
+- **Your approval is for the text that Endo has read.** It ends when the file changes, or a module that it
+  imports. Then Endo tells you on entering, and nothing runs until you allow it again. Modules from your own module
+  folder do not count, unless the project is in there. Programs and scripts that the file starts are not checked.
+- **You stay in the folder that you entered.** If the file changes the folder, Endo goes back and says so.
+- **It runs as a whole or not at all.** If it fails or you press Ctrl-C, nothing that it has set stays. Endo tells
+  you the line, and `dirconfig reload` tries again.
+- `dirconfig deny` keeps the file from running without telling you each time. `dirconfig revoke` forgets either
+  decision.
+- `dirconfig status` tells which files count in the current folder and whether they are active, and `dirconfig list`
+  all your decisions.
+- `dirconfig reload` runs the allowed files again.
+- If a module has changed since this shell read it, `dirconfig allow` refuses. Start a new shell, and allow it there.
 
 When you leave the folder, Endo takes back what the file has changed:
 

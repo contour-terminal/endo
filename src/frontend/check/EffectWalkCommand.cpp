@@ -48,6 +48,9 @@ namespace
         { .kind = syntax::RedirectKind::Both, .effects = { Effect::FsWrite } },
         { .kind = syntax::RedirectKind::AppendBoth, .effects = { Effect::FsWrite } },
         { .kind = syntax::RedirectKind::ErrorsToOutput, .effects = {} },
+        // What would have been captured is written to the terminal.
+        { .kind = syntax::RedirectKind::OutputToErrors, .effects = { Effect::Console } },
+        { .kind = syntax::RedirectKind::HereText, .effects = {} },
     });
 
     /// Some long options; the rest is empty.
@@ -96,7 +99,7 @@ namespace
     });
 
     // }}}
-    static_assert(RedirectRows.size() == std::to_underlying(syntax::RedirectKind::ErrorsToOutput) + 1);
+    static_assert(RedirectRows.size() == std::to_underlying(syntax::RedirectKind::HereText) + 1);
 
     // {{{ Words
 
@@ -271,6 +274,10 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::CommandExp
 {
     for (auto const& variable: node.env)
         walkIfAny(variable.value);
+    walkIfAny(node.input);
+    // It becomes one of the jobs of the session, which its process does not tell.
+    if (node.placement == syntax::JobPlacement::Background)
+        countEffects({ Effect::Process, Effect::State }, CauseKind::Command, {}, expr.range);
     auto last = PlainShape;
     auto ofPrograms = EffectSet {};
     for (auto const& stage: node.stages)
@@ -282,7 +289,9 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::CommandExp
                 pass(walk(*function->function), { PlainShape, function->range }, *function->function).shape;
             continue;
         }
-        auto const place = &stage == &node.stages.front() ? StagePlace::First : StagePlace::Later;
+        // With a text for the input, not even the first stage reads the terminal.
+        auto const isFirst = &stage == &node.stages.front() && node.input == nullptr;
+        auto const place = isFirst ? StagePlace::First : StagePlace::Later;
         ofPrograms = ofPrograms | walkProgram(std::get<syntax::ProgramStage>(stage), place);
     }
     // An external program can print anyway.

@@ -44,6 +44,12 @@ namespace
             return std::make_unique<PosixTerminalMode>(settings);
         }
 
+        [[nodiscard]] bool readsLines() const override
+        {
+            auto settings = termios {};
+            return tcgetattr(_terminal, &settings) == 0 && (settings.c_lflag & ICANON) != 0;
+        }
+
         void setMode(TerminalMode const& mode) override
         {
             // At once: waiting for the output would take for ever after Ctrl-S.

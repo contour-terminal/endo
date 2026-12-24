@@ -80,13 +80,10 @@ namespace
                                        randomNumbers() };
     };
 
-    /// @param config The folder for the settings of all programs; nothing if the user wants none of them.
-    /// @return The folders of completers: the user's first, then what is installed, then the source tree.
-    std::vector<std::filesystem::path> completerFolders(std::optional<std::filesystem::path> const& config)
+    /// @return The folders of the completers that Endo ships: what is installed, then the source tree.
+    std::vector<std::filesystem::path> shippedCompleterFolders()
     {
         auto folders = std::vector<std::filesystem::path> {};
-        if (config)
-            folders.push_back(*config / "endo" / "completers");
         if (auto installed = platform::resolveDataDir("strict/completers"); !installed.empty())
             folders.push_back(std::move(installed));
 #if defined(ENDO_STRICT_COMPLETERS_DIR)
@@ -98,8 +95,8 @@ namespace
     /// Runs the shell. All that it has opened is closed at the end.
     /// @param tty A terminal.
     /// @param options What the user has chosen.
-    /// @return The exit code of the shell.
-    int runOn(TTY& tty, ShellOptions const& options)
+    /// @return How the shell has ended.
+    ShellEnd runOn(TTY& tty, ShellOptions const& options)
     {
         auto around = Surroundings {};
         auto& [files, variables, directory, integration] = around;
@@ -120,11 +117,11 @@ namespace
                                               return folder / "endo" / "init.endo";
                                           })
                                         : std::nullopt,
-                        .completerFolders =
-                            completerFolders(options.profile == Profile::Used ? config : std::nullopt),
-                        // Not before a config is resolved once, and what was shown of it is what runs: until
-                        // then, one could bring names that `dirconfig allow` did not show.
-                        .home = std::nullopt },
+                        .completerFolders = options.profile == Profile::Used && config
+                                                ? std::vector { *config / "endo" / "completers" }
+                                                : std::vector<std::filesystem::path> {},
+                        .shippedCompleterFolders = shippedCompleterFolders(),
+                        .home = core::platform::homeDirectory(*variables) },
             // Looked up once, so that no config can change it.
             .trustFolder = config.value_or(std::filesystem::path {}) / "endo" / "trusted-configs",
             .moduleFolders = options.moduleFolders,
@@ -132,7 +129,7 @@ namespace
         if (!session)
         {
             std::println(stderr, "endo: {}", session.error());
-            return EXIT_FAILURE;
+            return { .exitCode = EXIT_FAILURE, .terminal = TerminalState::Present };
         }
         auto input = TerminalInputLine { { .language = (*session)->language(),
                                            .history = (*session)->history(),
@@ -143,7 +140,7 @@ namespace
         if (!input.isReady())
         {
             std::println(stderr, "endo: this terminal cannot show a prompt");
-            return EXIT_FAILURE;
+            return { .exitCode = EXIT_FAILURE, .terminal = TerminalState::Present };
         }
         // Before init.endo runs, which can ask for colors.
         (*session)->setColorScheme(input.colorScheme());
@@ -165,19 +162,20 @@ int runInteractive(ShellOptions const& options)
         std::println(stderr, "endo: interactive mode requires a terminal.");
         return EXIT_FAILURE;
     }
-    auto exitCode = EXIT_FAILURE;
+    auto end = ShellEnd { .exitCode = EXIT_FAILURE, .terminal = TerminalState::Present };
     try
     {
-        exitCode = runOn(tty, options);
+        end = runOn(tty, options);
     }
     catch (std::exception const& error)
     {
         // The terminal is in its normal mode again: all that was in runOn() is gone.
         std::println(stderr, "endo: the shell has to end: {}", error.what());
     }
-    if (engine::hasHungUp())
+    // The end of the terminal's input can arrive before the signal.
+    if (end.terminal == TerminalState::Gone || engine::hasHungUp())
         engine::endByHangUp();
-    return exitCode;
+    return end.exitCode;
 }
 
 int runText(std::string const& text, std::vector<std::string> const& arguments, ShellOptions const& options)

@@ -89,8 +89,8 @@ namespace
 BareForm bareFormOf(typedtree::Type const& type)
 {
     auto const* const row =
-        std::ranges::find_if(BareForms, [&](BareFormRow const& each) { return each.isOfForm(type); });
-    return row == BareForms.end() ? BareForm::Other : row->form;
+        syntax::findRowIf(BareForms, [&](BareFormRow const& each) { return each.isOfForm(type); });
+    return row == nullptr ? BareForm::Other : row->form;
 }
 
 std::string missingArgumentMessage(syntax::Expr const& value, std::string_view type)
@@ -165,8 +165,9 @@ void Lowerer::lowerBareValue(syntax::Expr const& expr)
         command != _file.commands.end() && command->second == CommandPlace::Value)
         value = valueOrExit(value, expr.range);
     auto const form = bareFormOf(_tree.types()[_tree.expr(value).type]);
-    auto const* const row = std::ranges::find(Effects, form, &EffectRow::form);
-    _main.push_back(row->effect == nullptr ? value : (this->*row->effect)(value, expr.range));
+    auto const* const row = syntax::findRow(Effects, form, &EffectRow::form);
+    _main.push_back(row == nullptr || row->effect == nullptr ? value
+                                                             : (this->*row->effect)(value, expr.range));
 }
 
 } // namespace endo::frontend

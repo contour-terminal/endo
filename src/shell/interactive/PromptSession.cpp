@@ -69,15 +69,6 @@ namespace
             return {};
         return &highlightColors;
     }
-
-    /// @param scope The names in scope.
-    /// @return Whether the user has defined a function of this name at the prompt.
-    bool isOwnFunction(frontend::PromptScope const& scope, std::string_view name)
-    {
-        return std::ranges::any_of(scope.names(), [&](frontend::VisibleName const& each) {
-            return each.name == name && each.layer == frontend::Layer::Prompt && each.type.contains("->");
-        });
-    }
 } // namespace
 
 /// Shows messages on the terminal, or keeps them while the prompt is there.
@@ -142,6 +133,17 @@ class SessionMessages final: public engine::PromptMessages
 /// Each member refers to some before it.
 struct PromptSession::State
 {
+    /// What the programs of a session with @p parts get.
+    [[nodiscard]] static program::System::Surroundings surroundings(Parts const& parts,
+                                                                    SixelCapabilityProvider& sixel)
+    {
+        auto result = engine::surroundingsOf(
+            parts.tty, sixel, parts.variables, parts.workingDirectory, parts.arguments);
+        if (!parts.endoProgram.empty())
+            result.endoProgram = parts.endoProgram;
+        return result;
+    }
+
     explicit State(Parts const& parts):
         use { parts.use },
         settings { core::tui::ColorScheme::Dark, parts.use == Use::Typed },
@@ -150,8 +152,7 @@ struct PromptSession::State
         directory { &parts.workingDirectory },
         integration { &parts.integration },
         sixel { parts.tty, parts.variables },
-        system { engine::surroundingsOf(
-            parts.tty, sixel, parts.variables, parts.workingDirectory, parts.arguments) },
+        system { surroundings(parts, sixel) },
         services { system.services() },
         host { services.standard },
         jobTerminal { use == Use::Typed ? commands::nativeJobTerminal(services.standard.input) : nullptr },
@@ -203,6 +204,11 @@ struct PromptSession::State
         services.noteInterrupt = &engine::notePress;
         services.jobs = &jobs;
         services.promptCommands = &shellCommands;
+        // What a file runs has to be there; a typed word can be a slip.
+        services.explainMissing = [this](std::string_view name) {
+            auto const meant = lines && lines->isRunningTyped() ? words.closestCommand(name) : std::string {};
+            return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
+        };
         // Now, since the file is written as a whole after a line: what is not known here would be lost.
         if (use == Use::Typed)
             history.load();
@@ -235,9 +241,9 @@ struct PromptSession::State
         engine->forgetInterrupt();
         auto answer = engine::RegisteredAnswer {
             .suggestions = {},
-            .errors = messages.keepDuring([this] {
-                std::ignore = guarded(0, [this] {
-                    sessionFiles->needCompleters(*lines);
+            .errors = messages.keepDuring([&] {
+                std::ignore = guarded(0, [&] {
+                    sessionFiles->needCompleters(*lines, command);
                     return 0;
                 });
             }),
@@ -347,6 +353,8 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
         return std::unexpected { std::move(engine.error()) };
     state->engine.emplace(*std::move(engine));
     state->functions.emplace(*state->engine, state->messages);
+    auto places = parts.places;
+    places.moduleFolders = parts.moduleFolders;
     state->sessionFiles.emplace(
         engine::SessionFiles::Parts {
             .engine = *state->engine,
@@ -354,16 +362,26 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
             .trust = state->trust,
             .files = state->services.files,
             .directory = parts.workingDirectory,
+            .variables = *state->variables,
             .requests = state->requests,
             .messages = state->messages,
             .isTaken =
                 [self = state.get()](std::string_view name) {
-                    return engine::isCommand(name, *self->variables, self->services.files)
-                           || isOwnFunction(self->frontEnd.scope(), name);
+                    return engine::isCommand(name, *self->variables, self->services.files);
+                },
+            .isDefined =
+                [self = state.get()](std::string_view name, std::optional<frontend::Layer> besides) {
+                    return self->frontEnd.scope().isDefined(name, besides);
                 },
             .ask = [self = state.get()](std::string_view text) { return self->ask(text); },
+            .tellSlowStart =
+                [self = state.get()] {
+                    // An editor or multiplexer that it has started owns the screen.
+                    if (self->jobTerminal == nullptr || self->jobTerminal->readsLines())
+                        self->tty->writeToStderr("endo: init.endo is still running; Ctrl-C ends it\n");
+                },
         },
-        parts.places);
+        std::move(places));
     state->lines.emplace(*state->engine,
                          *state->trees,
                          parts.workingDirectory,
@@ -441,6 +459,11 @@ std::vector<std::string> PromptSession::takeNews()
     });
 }
 
+void PromptSession::expectLine()
+{
+    _state->lines->expectLine();
+}
+
 LineResult PromptSession::run(std::string const& line)
 {
     auto const isKept = _state->guarded(false, [&] {
@@ -477,7 +500,8 @@ TerminalState PromptSession::terminal() const
 
 void PromptSession::end(TerminalState terminal)
 {
-    if (terminal == TerminalState::Gone && engine::hasHungUp())
+    // Also if only the terminal's input has ended so far.
+    if (terminal == TerminalState::Gone && engine::heedsHangUp())
     {
         _state->jobs.hangUp();
         // A program that did not want to end has used it up.

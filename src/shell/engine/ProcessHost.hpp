@@ -71,13 +71,19 @@ class HangUpCatcher
     ~HangUpCatcher();
 };
 
-/// @return Whether SIGHUP has come.
+/// @return Whether SIGHUP means something to this process: not if whoever started it wants it to ignore the
+///         signal, and never on Windows.
+[[nodiscard]] bool heedsHangUp() noexcept;
+
+/// @return Whether SIGHUP has come. It can come after the end of the terminal's input, or not at all if this
+///         shell runs in another one.
 [[nodiscard]] bool hasHungUp() noexcept;
 
 /// Lets ClosingPatience begin anew, after a program that would not end.
 void renewClosingPatience() noexcept;
 
-/// Ends this process as SIGHUP does, so that whoever started it learns why. Returns if there is none.
+/// Ends this process as SIGHUP does, so that whoever started it learns why. Returns if heedsHangUp()
+/// is false.
 void endByHangUp() noexcept;
 
 /// Lets a program use the standard streams of this process. Output for anything but a terminal is collected

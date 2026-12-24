@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <format>
+#include <functional>
+#include <map>
 #include <ranges>
 #include <span>
 #include <string>
@@ -13,8 +16,11 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/prompt/TestFrontEnd.hpp>
+#include <frontend/prompt/TestRefusedLines.hpp>
 #include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
@@ -29,6 +35,7 @@ struct TestFiles: TestFrontEnd
 {
     std::string tree;                  ///< The tree of the last file, as text; empty if there was none.
     std::vector<std::string> messages; ///< What was said about the last file, with the lines.
+    std::vector<std::string> hints;    ///< The hints of these.
 
     /// Reads a file and "runs" it.
     /// @param source The file.
@@ -39,10 +46,14 @@ struct TestFiles: TestFrontEnd
     {
         auto input = frontEnd.readFile(source, "/home/init.endo", kind, Layer::Prompt);
         messages.clear();
+        hints.clear();
         for (auto const& diagnostic: input.diagnostics())
+        {
             messages.push_back(std::format("{}: {}", diagnostic.range.line, diagnostic.message));
+            hints.push_back(diagnostic.hint);
+        }
         auto text = std::string {};
-        for (auto const& [range, reason]: input.leftOut())
+        for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: input.leftOut())
             text += std::format("{}{}-{} {}",
                                 text.empty() ? "" : ", ",
                                 range.line,
@@ -119,39 +130,47 @@ TEST_CASE("Session files: init.endo runs what is correct", "[frontend][prompt][f
     };
 
     for (auto const& [source, leftOut]: {
-             Row { "let a = 1 +\nlet b = a\nlet ok = 1\n", "1-1 faulty, 2-2 needs" },
-             Row { "let a: i64 = \"x\"\nlet b = a\nlet c = b\nlet ok = 1\n",
-                   "1-1 faulty, 2-2 needs, 3-3 needs" },
+             Row { .source = "let a = 1 +\nlet b = a\nlet ok = 1\n", .leftOut = "1-1 faulty, 2-2 needs" },
+             Row { .source = "let a: i64 = \"x\"\nlet b = a\nlet c = b\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs, 3-3 needs" },
              // The first `x` does not step in for the second one.
-             Row { "let x = 1\nlet y = x\nlet x = 1 +\nlet z = x\nlet ok = y\n", "3-3 faulty, 4-4 needs" },
-             Row { "let a = (1\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let ok = 1\nlet a = [1; 2\n", "2-2 faulty" },
-             Row { "import Nowhere\nlet a = Nowhere.f 1\nlet ok = 1\n", "1-1 faulty, 2-2 needs" },
-             Row { "import Nowhere\nopen Nowhere\nlet a = f 1\nlet ok = 1\n",
-                   "1-1 faulty, 2-2 needs, 3-3 needs" },
-             Row { "open Nowhere\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let f () =\n    let a = nowhere\n    a\nlet ok = 1\n", "1-3 faulty" },
-             Row { "nowhere nothing\nlet ok = 1\n", "1-1 faulty" },
-             Row { "type P = { x: nowhere }\nlet p = { x = 1 }\nlet ok = 1\n", "1-1 faulty, 2-2 faulty" },
-             Row { "let x = 1\nlet x = 1 +\nlet x = x + 1\nlet y = x\nlet ok = 1\n",
-                   "2-2 faulty, 3-3 needs, 4-4 needs" },
-             Row { "let x = 1\nlet x = 1 +\nlet x = 3\nlet y = x\nlet ok = y\n", "2-2 faulty" },
+             Row { .source = "let x = 1\nlet y = x\nlet x = 1 +\nlet z = x\nlet ok = y\n",
+                   .leftOut = "3-3 faulty, 4-4 needs" },
+             Row { .source = "let a = (1\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let ok = 1\nlet a = [1; 2\n", .leftOut = "2-2 faulty" },
+             Row { .source = "import Nowhere\nlet a = Nowhere.f 1\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs" },
+             Row { .source = "import Nowhere\nopen Nowhere\nlet a = f 1\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs, 3-3 needs" },
+             Row { .source = "open Nowhere\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let f () =\n    let a = nowhere\n    a\nlet ok = 1\n",
+                   .leftOut = "1-3 faulty" },
+             Row { .source = "nowhere nothing\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "type P = { x: nowhere }\nlet p = { x = 1 }\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 faulty" },
+             Row { .source = "let x = 1\nlet x = 1 +\nlet x = x + 1\nlet y = x\nlet ok = 1\n",
+                   .leftOut = "2-2 faulty, 3-3 needs, 4-4 needs" },
+             Row { .source = "let x = 1\nlet x = 1 +\nlet x = 3\nlet y = x\nlet ok = y\n",
+                   .leftOut = "2-2 faulty" },
              // Nor does an older module, type or `open`.
-             Row { "module M =\n    let go () = 1\nmodule M =\n    let go () = 1 +\nlet r = M.go ()\nlet ok "
-                   "= 1\n",
-                   "3-4 faulty, 5-5 needs" },
-             Row { "module M =\n    let q = 1\nopen M\nlet a = q\nmodule M =\n    let p = 1 +\nopen M\n"
-                   "let b = $\"{q}\"\nlet ok = a\n",
-                   "5-6 faulty, 7-7 needs, 8-8 needs" },
+             Row { .source = "module M =\n    let go () = 1\nmodule M =\n    let go () = 1 +\nlet r = M.go "
+                             "()\nlet ok "
+                             "= 1\n",
+                   .leftOut = "3-4 faulty, 5-5 needs" },
+             Row { .source =
+                       "module M =\n    let q = 1\nopen M\nlet a = q\nmodule M =\n    let p = 1 +\nopen M\n"
+                       "let b = $\"{q}\"\nlet ok = a\n",
+                   .leftOut = "5-6 faulty, 7-7 needs, 8-8 needs" },
              // What stands in front of it counts, and what the file defines itself.
-             Row { "module M =\n    let q = 1\nopen M\nopen Nowhere\nlet b = q\nlet ok = M.q\n",
-                   "4-4 faulty, 5-5 needs" },
-             Row {
-                 "module M =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nopen Nowhere\n"
-                 "module K =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nlet ok = M.f { a = 1 }\n",
-                 "4-4 faulty" },
-             Row { ")\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let ok = 1\n)\n", "2-2 faulty" },
+             Row { .source = "module M =\n    let q = 1\nopen M\nopen Nowhere\nlet b = q\nlet ok = M.q\n",
+                   .leftOut = "4-4 faulty, 5-5 needs" },
+             Row { .source =
+                       "module M =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nopen Nowhere\n"
+                       "module K =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nlet ok = M.f { a = "
+                       "1 }\n",
+                   .leftOut = "4-4 faulty" },
+             Row { .source = ")\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let ok = 1\n)\n", .leftOut = "2-2 faulty" },
          })
     {
         CAPTURE(source);
@@ -185,53 +204,221 @@ TEST_CASE("Session files: a name with a mistake is no program", "[frontend][prom
     auto test = TestFiles {};
     CHECK(test.runFile("let deploy ...args = & nowhere (1 +\nlet ok = 1\n") == "1-1 faulty");
     CAPTURE(test.messages);
+    CHECK(test.run("deploy")
+          == "line: 'deploy' is not defined, since its definition in init.endo had a mistake");
+    CHECK(test.run("deploy .git --now").contains("its definition in init.endo had a mistake"));
+    CHECK(test.runFile("import Nowhere\n") == "nothing runs: 1-1 faulty");
+    CHECK(test.run("Nowhere.x").contains("its definition or import in init.endo had a mistake"));
+    // A mistake in a typed line is the later one.
+    std::ignore = test.run("let deploy = 1 + nowhere");
     CHECK(test.run("deploy").contains("its definition had a mistake"));
-    CHECK(test.run("deploy .git --now").contains("its definition had a mistake"));
 }
 
-TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")
+namespace
 {
-    /// What stands in front of the marks, and what does not run.
+
+/// "Runs" an init.endo, and checks that each line has either run or is named as left out, once. A line with
+/// nothing but blanks or a comment can be named, but does not have to.
+/// @param source The file. A line that runs defines or prints `ok`, `free` or the word `mark` with its
+/// number.
+/// @return What TestFiles::runFile() gives.
+std::string checkEveryLine(TestFiles& test, std::string const& source)
+{
+    auto const lineCount = static_cast<std::size_t>(std::ranges::count(source, '\n'));
+    auto named = std::vector<int>(lineCount + 2, 0);
+    auto const input = test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
+    for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: input.leftOut())
+        for (auto const line: std::views::iota(range.line, range.endLine + 1))
+            ++named.at(line);
+    auto const result = test.runFile(source);
+    CAPTURE(test.messages);
+    CHECK(named.back() == 0);
+    for (auto const& [index, part]: source | std::views::split('\n') | std::views::enumerate)
+    {
+        auto const text = std::string_view { part };
+        auto const line = static_cast<std::size_t>(index) + 1;
+        auto const start = text.find_first_not_of(" \t\r");
+        if (start == std::string_view::npos || text.substr(start).starts_with('#'))
+            continue;
+        auto const marks = { std::format("mark{}", line), std::string { "free" }, std::string { "ok" } };
+        auto const isRun = std::ranges::any_of(
+            marks, [&](std::string const& mark) { return text.contains(mark) && test.runs(mark); });
+        CAPTURE(line);
+        CHECK(named.at(line) == (isRun ? 0 : 1));
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Session files: a command of another shell is an error", "[frontend][prompt][files]")
+{
+    // macOS has programs such as `umask`, which would change nothing and say nothing.
+    for (auto const& command: ForeignCommands)
+    {
+        CAPTURE(command.name);
+        // Files have a message of their own for the commands of the prompt.
+        if (findBuiltinCommand(command.name) != nullptr)
+            continue;
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::format("& {} a\nlet ok = 1\n", command.name)).starts_with("1-1 faulty"));
+        CAPTURE(test.messages, test.hints);
+        REQUIRE(test.messages.size() == 2);
+        CHECK(test.messages.back().contains("command of other shells"));
+        // Nothing that is an error as well.
+        CHECK_FALSE(test.hints.back().contains(std::format("& {} ", command.name)));
+    }
+
+    for (auto const* const source: { "umask 077",
+                                     "ulimit -n 100",
+                                     "alias la=\"ls -a\"",
+                                     "set -o vi",
+                                     "& ls | umask 077",
+                                     "let f () = & umask 077" })
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::string { source } + "\nlet ok = 1\n") == "1-1 faulty");
+        CAPTURE(test.messages);
+        CHECK(std::ranges::any_of(test.messages, [](std::string const& message) {
+            return message.contains("command of other shells");
+        }));
+        CHECK(test.messages.size() == 2);
+    }
+
+    // Quotes still mean the program.
+    auto test = TestFiles {};
+    CHECK(test.runFile("& \"umask\" 077\n").empty());
+}
+
+TEST_CASE("Session files: what stands in an init.endo of the former language", "[frontend][prompt][files]")
+{
+    /// A line, and parts of what is said about it.
     struct Row
     {
         std::string_view source;
-        std::string_view leftOut;
+        std::string_view message;
+        std::string_view hint;
     };
 
-    for (auto const& [source, leftOut]: {
-             Row { "& cat <<EOF\n& echo mark\nlet mark = 1\nEOF\nlet ok = 1\n", "1-4 faulty" },
-             Row { "& cat <<'END'\n& echo mark\nEND\nlet ok = 1\n", "1-3 faulty" },
-             Row { "cat <<EOF\n& echo mark\nEOF\nlet ok = 1\n", "1-3 faulty" },
-             Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
-             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
-             Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
-             Row { "try\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-3 faulty" },
-             Row { "try\n& echo mark\nfinally ()\nlet ok = 1\n", "1-3 faulty" },
-             Row { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
-             Row { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
-             Row { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
-             Row { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-3 faulty" },
-             // A command can be an element of what is open, a definition cannot.
-             Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
-             Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
-             Row { "& nowhere (1 +) &&\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+    constexpr auto NoExit = std::string_view { "'exit' cannot be used in a file that the shell runs" };
+    constexpr auto Separators =
+        std::string_view { "the cases are Hidden, Bar, Powerline, Rounded and Boxed" };
+    for (auto const& [source, message, hint]: {
+             Row { .source = "exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = "& exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = "if true then exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = R"(let p () = $"{(env "PWD")?} => ")",
+                   .message = "expected option",
+                   .hint = "write ?|" },
+             Row { .source = "echo \"welcome $USER\"",
+                   .message = R"(use $"welcome {env "USER" ?| "default"}")",
+                   .hint = "" },
+             Row { .source = "export EDITOR=nvim",
+                   .message = "not available",
+                   .hint = "write let export EDITOR = \"nvim\"" },
+             Row { .source = "bind ctrl+y yank",
+                   .message = "only available",
+                   .hint = R"(write (Shell.bind "ctrl+y" "yank")?)" },
+             Row { .source = "make && make install",
+                   .message = "unknown name 'make'",
+                   .hint = "each on a line of its own with & in front" },
+             Row {
+                 .source = "make || echo failed", .message = "unknown name 'make'", .hint = "'try … with'" },
+             Row {
+                 .source = "history -c", .message = "'history' is only available at the prompt", .hint = "" },
+             Row { .source = "source ./a.endo",
+                   .message = "commands in files start with '&'",
+                   .hint = "write & in front" },
+             Row { .source = "make install",
+                   .message = "unknown name 'make'",
+                   .hint = "to run a program, write & in front of it" },
+             Row { .source = "make",
+                   .message = "unknown name 'make'",
+                   .hint = "to run a program, write & in front of it" },
+             Row { .source = "unset X",
+                   .message = "'unset' is only available at the prompt",
+                   .hint = "env -u NAME" },
+             Row { .source = "dirconfig allow",
+                   .message = "'dirconfig' is only available at the prompt",
+                   .hint = "" },
+             Row { .source = "source-env \"a.sh\"",
+                   .message = "'source-env' is only available at the prompt",
+                   .hint = "Shell.loadEnvironment" },
+             Row { .source = "set-user-var A b",
+                   .message = "commands in files start with '&'",
+                   .hint = "write & in front" },
+             Row { .source = "jobs", .message = "'jobs' is only available at the prompt", .hint = "" },
+             Row { .source = "history", .message = "'history' is only available at the prompt", .hint = "" },
+             Row { .source = "bind",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = "Shell.bind" },
+             Row { .source = "bind -r ctrl+y",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = "" },
+             Row { .source = "& bind ctrl+y yank",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = R"(write (Shell.bind "ctrl+y" "yank")?)" },
+             Row {
+                 .source = "pwd", .message = "commands in files start with '&'", .hint = "write & in front" },
+             Row { .source = "ls \".\" |> each println", .message = "expected list", .hint = "(…)?" },
+             Row { .source = "cat <<EOF", .message = "'<<' is not available", .hint = "'<'" },
+             Row { .source = "f() { echo a; }",
+                   .message = "does not define a function",
+                   .hint = "write let f () = & cmd" },
+             Row { .source = "function f { echo a; }",
+                   .message = "is not a construct",
+                   .hint = "write let f () = & cmd" },
+             Row { .source = "& unset FOO", .message = "only available", .hint = "env -u NAME" },
+             Row { .source = "shell_prompt_separator <- \"arrow\"",
+                   .message = "another name",
+                   .hint = Separators },
+             Row { .source = "shell_prompt_transient <- \"enabled\"",
+                   .message = "another name",
+                   .hint = "Off, Minimal and Arrow" },
+             Row { .source = "Prompt.separator <- Prompt.Separator.Arrow",
+                   .message = "has no case 'Arrow'",
+                   .hint = Separators },
          })
     {
         CAPTURE(source);
         auto test = TestFiles {};
-        auto const result = test.runFile(std::string { source });
-        CAPTURE(test.messages);
-        CHECK(result == leftOut);
+        std::ignore = test.runFile(std::format("{}\n", source));
+        CAPTURE(test.messages, test.hints);
+        REQUIRE(test.messages.size() == 2);
+        CHECK(test.messages.back().contains(message));
+        CHECK(test.hints.back().contains(hint));
+    }
+
+    // Each line is named once, however many statements it has.
+    auto test = TestFiles {};
+    std::ignore = test.runFile("let passthrough gs ...args = & git status ...args\nlet ok = 1\n");
+    CHECK(test.messages.front().ends_with(": line 1"));
+}
+
+TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")
+{
+    for (auto const& [source, leftOut]: endo::frontend::testing::RefusedSamples)
+    {
+        auto const marked = endo::frontend::testing::withMarks(source);
+        CAPTURE(marked);
+        auto test = TestFiles {};
+        auto const result = checkEveryLine(test, marked);
+        CAPTURE(result, test.messages);
+        // A faulty statement with a `<<` ends the file there.
+        auto const hereAt = marked.find("<<");
+        auto const isEnded = hereAt != std::string::npos;
+        CHECK((isEnded || leftOut.empty() || result == leftOut));
+        CHECK(test.runs("free") == (marked.contains("free") && !isEnded));
+        CHECK((test.typeOf("ok") == "i64") == (!isEnded || marked.find("let ok") < hereAt));
+        CHECK(test.typeOf("mark").empty());
+        // Only what is `free` is a command that runs.
         CHECK_FALSE(test.runs("mark"));
-        CHECK(test.typeOf("ok") == "i64");
     }
 
     // Without its end, it goes up to the end of the file.
     auto test = TestFiles {};
-    CHECK(test.runFile("let ok = 1\n& cat <<EOF\n& echo mark\nlet a = 1\n") == "2-4 faulty");
-    CHECK_FALSE(test.runs("mark"));
-    CHECK(test.typeOf("a").empty());
-    CHECK(test.typeOf("ok") == "i64");
+    CHECK(checkEveryLine(test, "let ok = 1\n& cat <<EOF\n& echo mark3\nlet mark4 = 1\n") == "2-4 faulty");
 }
 
 TEST_CASE("Session files: only init.endo runs in part", "[frontend][prompt][files]")
@@ -272,7 +459,7 @@ TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][file
     auto init = TestFiles {};
     CHECK(init.runFile(source, SessionFile::Init, half).empty());
     CHECK(init.typeOf("a") == "i64");
-    CHECK(init.run("deploy").contains("its definition failed"));
+    CHECK(init.run("deploy").contains("init.endo stopped before it was defined"));
 
     auto config = TestFiles {};
     CHECK(config.run("let a = true") == "1-13");
@@ -354,6 +541,21 @@ TEST_CASE("Session files: the files of a config", "[frontend][prompt][files]")
           == "let twice (x: str): str = x + x\n");
 }
 
+TEST_CASE("Session files: the place of a notice", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile("/work/Tools.endo", "let old = 1\n");
+    test.files.addFile(TestConfig::Config, "# a comment\nimport Tools\n");
+    CHECK(test.run("import Tools") == "1-13");
+    test.files.addFile("/work/Tools.endo", "let new = 1\n");
+    auto const input = test.frontEnd.resolveConfig(TestConfig::Config)->read(test.frontEnd.openLayer());
+    REQUIRE(input.diagnostics().size() == 1);
+    auto const& notice = input.diagnostics().front();
+    CHECK(notice.message.starts_with("'/work/Tools.endo' is different now"));
+    CHECK(notice.file == TestConfig::Config);
+    CHECK(notice.range.line == 2);
+}
+
 TEST_CASE("Session files: what a config runs is what was read", "[frontend][prompt][files]")
 {
     auto test = TestConfig {};
@@ -420,7 +622,8 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         return names ? std::string {} : names.error();
     };
     CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
-    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Wrong\n")
+          == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
 
@@ -429,6 +632,438 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
     CHECK(test.names()
           == Texts {
               "Tools: module", "Row: type", "limit: value i64", "ls: function str -> str", "z: value i64" });
+}
+
+TEST_CASE("Session files: what runs other files", "[frontend][prompt][files]")
+{
+    // Only in top-level code, as at the prompt. A mistake leaves the statement out.
+    constexpr auto Correct = std::to_array<std::string_view>({
+        "& source \"a.endo\"\n",
+        "& . \"a.endo\"\n",
+        "if true then & source \"a.endo\"\n",
+        "for x in [\"a.endo\"] do & source (x)\n",
+    });
+
+    /// A statement, and a part of the message about it.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view message;
+    };
+
+    constexpr auto Mistakes = std::to_array<Row>({
+        { .source = "let load f = & source (f)\n", .message = "'source' cannot run in a function" },
+        { .source = "let f = fun x -> & . (x)\n", .message = "'.' cannot run in a function" },
+        { .source = "let x = lazy (& source \"a.endo\")\n", .message = "cannot run in a function" },
+        { .source = "module M =\n    let x = & source \"a.endo\"\n", .message = "cannot run in a module" },
+        { .source = "& source \"a.sh\"\n", .message = "whose name ends with '.endo'" },
+        { .source = "& source \"a.endo\" | cat\n", .message = "only command of its pipeline" },
+        { .source = "& dirconfig allow\n", .message = "'dirconfig' is only available at the prompt" },
+        { .source = "& jobs\n", .message = "'jobs' is only available at the prompt" },
+    });
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+    {
+        for (auto const source: Correct)
+        {
+            CAPTURE(source);
+            auto test = TestFiles {};
+            auto const result = test.runFile(std::string { source }, kind);
+            CAPTURE(test.messages);
+            CHECK(result.empty());
+            CHECK(test.messages.empty());
+            CHECK((test.runs("(builtinCommand \"source\"") || test.runs("(builtinCommand \".\"")));
+        }
+        for (auto const& [source, message]: Mistakes)
+        {
+            CAPTURE(source);
+            auto test = TestFiles {};
+            CHECK(test.runFile(std::string { source }, kind).starts_with("nothing runs: "));
+            CAPTURE(test.messages);
+            CHECK(std::ranges::any_of(test.messages,
+                                      [&](std::string const& each) { return each.contains(message); }));
+        }
+    }
+    for (auto const source: Correct)
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::string { source }, SessionFile::Completer).starts_with("nothing runs: "));
+    }
+}
+
+namespace
+{
+
+/// Runs files that run others with `source`, as the shell does: behind the part that asks for it.
+struct SourcingFiles: TestFrontEnd
+{
+    std::map<std::string, std::string, std::less<>> others; ///< The texts of the other files.
+    std::string log;   ///< For each part that ran the file and its lines, as `init 1-3`, and what fails.
+    std::string trees; ///< All that ran, as text.
+    std::string said;  ///< All messages, each on a line, as `init.endo:3: text`.
+    std::vector<LeftOutStatement> leftOut; ///< What did not run of the last file.
+    std::string failing;                   ///< A part whose tree has this text fails.
+
+    void say(std::span<Diagnostic const> diagnostics)
+    {
+        for (auto const& each: diagnostics)
+            said += std::format(
+                "{}:{}: {}\n", each.file.substr(each.file.rfind('/') + 1), each.range.line, each.message);
+    }
+
+    PartEnd run(std::string const& name, std::string const& source, SessionFile kind = SessionFile::Sourced)
+    {
+        auto input = frontEnd.readFile(source, "/home/" + name + ".endo", kind, Layer::Prompt);
+        say(input.diagnostics());
+        auto end = input.status() == InputStatus::Faulty ? PartEnd::Failed : PartEnd::Succeeded;
+        while (input.status() == InputStatus::Ready)
+        {
+            auto part = input.next(end, folder);
+            if (!part)
+            {
+                say(part.error());
+                end = PartEnd::Failed;
+                continue;
+            }
+            if (!*part)
+                break;
+            say((*part)->notices);
+            log += std::format("{} {}-{}; ", name, (*part)->range.line, (*part)->range.endLine);
+            CHECK(endo::frontend::testing::mistakesOf((*part)->tree).empty());
+            auto const text = endo::typedtree::toText((*part)->tree);
+            trees += text;
+            auto const fails = !failing.empty() && text.contains(failing);
+            end = fails ? PartEnd::Failed : PartEnd::Succeeded;
+            finish(**part, { .end = end, .counted = {} });
+            for (auto const& [other, content]: others)
+                if (!fails && text.contains(std::format("(string \"{}.endo\"", other)))
+                    end = run(other, std::string { content });
+        }
+        say(input.closing());
+        leftOut = input.leftOut() | std::ranges::to<std::vector>();
+        return end;
+    }
+
+    PartEnd runInit(std::string const& source) { return run("init", source, SessionFile::Init); }
+};
+
+} // namespace
+
+TEST_CASE("Session files: a sourced file runs at its line", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let word = \"base\"\nlet other = 1\nlet private hidden = 1\nlet seen = "
+                          "hidden\ntype Row = { a: i64 }\n";
+    CHECK(test.runInit("let first = 1\n"
+                       "let private own = 2\n"
+                       "let mut count = 0\n"
+                       "module M =\n"
+                       "    let inner = 3\n"
+                       "open M\n"
+                       "if true then & source \"base.endo\"\n"
+                       "let sum = first + own + other + inner + M.inner\n"
+                       "let row = { a = sum }\n"
+                       "let f (r: Row) = r.a\n"
+                       "count <- count + 1\n"
+                       "let word = 5\n")
+          == PartEnd::Succeeded);
+    CAPTURE(test.said);
+    CHECK(test.said.empty());
+    CHECK(test.log == "init 1-7; base 1-5; init 8-12; ");
+    CHECK(test.typeOf("word") == "i64");
+    CHECK(test.typeOf("sum") == "i64");
+    CHECK(test.typeOf("f") == "Row -> i64");
+    // Private names stay in their file, although later parts use them.
+    CHECK(test.typeOf("own").empty());
+    CHECK(test.typeOf("hidden").empty());
+    CHECK(test.TestFrontEnd::run("f row + first") == "1-14");
+
+    // The rest of a file does not see the prompt either.
+    CHECK(test.TestFrontEnd::run("let typed = 1") == "1-14");
+    CHECK(test.runInit("& source \"base.endo\"\nlet a = typed\nlet b = hidden\nlet ok = other\n")
+          == PartEnd::Succeeded);
+    CHECK(test.leftOut.size() == 2);
+    CHECK(test.typeOf("ok") == "i64");
+}
+
+TEST_CASE("Session files: a file without 'source' is one part", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.runInit("let a = 1\nlet b = a +\nlet c = 1\n");
+    CHECK(test.log == "init 1-3; ");
+    CHECK(test.said.starts_with("init.endo:0: init.endo: 1 statement did not run: line 2\n"));
+}
+
+TEST_CASE("Session files: mistakes in a file that runs others", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\nlet late = 2\n";
+    test.runInit("let bad: i64 = \"x\"\n"
+                 "let late: i64 = \"x\"\n"
+                 "let needy = bad\n"
+                 "& source \"base.endo\"\n"
+                 "let user = bad\n"
+                 "let fine = late\n"
+                 "let wrong: i64 = \"y\"\n"
+                 "let last = 1 +\n"
+                 "let ok = other\n");
+    CAPTURE(test.said);
+    CHECK(test.log == "init 1-4; base 1-2; init 5-9; ");
+    // One sentence about the whole file.
+    CHECK(test.said.contains("init.endo: 6 statements did not run: lines 1, 2, 3, 5, 7, 8\n"));
+    CHECK(std::ranges::count(test.said, '\n') == 7);
+    CHECK(test.said.contains(":5: this does not run, since the statement that brings 'bad' has a mistake"));
+    CHECK(test.typeOf("fine") == "i64");
+    CHECK(test.typeOf("ok") == "i64");
+    CHECK(test.TestFrontEnd::run("user").contains("its definition in init.endo had a mistake"));
+    CHECK(test.TestFrontEnd::run("bad").contains("its definition in init.endo had a mistake"));
+
+    SECTION("a faulty 'source' ends no part")
+    {
+        test.log.clear();
+        test.runInit("let x: i64 = \"x\"\nif x > 1 then & source \"base.endo\"\nlet good = 1\n");
+        CHECK(test.log == "init 1-3; ");
+        CHECK(test.typeOf("good") == "i64");
+    }
+    SECTION("a sourced file stops at its first mistake")
+    {
+        test.log.clear();
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two: i64 = \"x\"\nlet three = 1\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet behind = 1\n") == PartEnd::Succeeded);
+        CHECK(test.log == "init 1-1; outer 1-2; base 1-2; init 2-2; ");
+        CHECK(test.typeOf("one") == "i64");
+        CHECK(test.TestFrontEnd::run("three").contains("since outer.endo had a mistake"));
+        // Although it ran in part, init.endo goes on.
+        CHECK(test.typeOf("behind") == "i64");
+    }
+    SECTION("a mistake in the syntax is known before anything runs")
+    {
+        test.log.clear();
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two = 1 +\n";
+        test.said.clear();
+        CHECK(test.runInit("& source \"outer.endo\"\n") == PartEnd::Failed);
+        CHECK(test.log == "init 1-1; ");
+        CHECK(test.said.contains("init.endo: 1 statement did not run: line 1\n"));
+    }
+}
+
+TEST_CASE("Session files: a sourced file with a mistake counts as a faulty statement",
+          "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let good = 1\nlet word: i64 = \"x\"\n";
+
+    SECTION("init.endo goes on")
+    {
+        CHECK(test.runInit("let word = 7\n"
+                           "& source \"base.endo\"\n"
+                           "let user = good\n"
+                           "let old = word\n"
+                           "let path = 1\n"
+                           "let wrong: i64 = \"x\"\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.log == "init 1-2; init 3-6; ");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.starts_with("base.endo:2: expected i64, got str\n"));
+        CHECK(test.said.contains("init.endo: 4 statements did not run: lines 2, 3, 4, 6\n"));
+        CHECK(test.said.contains(
+            ":3: this does not run, since the statement that brings 'good' has a mistake"));
+        CHECK(test.TestFrontEnd::run("good") == "line: 'good' is not defined, since base.endo had a mistake");
+    }
+    SECTION("one that has run in part")
+    {
+        test.others["more"] = "let more = 1\n";
+        test.others["base"] = "let good = 1\n& source \"more.endo\"\nlet word: i64 = \"x\"\nlet late = 1\n";
+        CHECK(test.runInit("& source \"base.endo\"\nlet user = good + more\nlet needy = late\nlet path = 1\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.typeOf("user") == "i64");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.contains("init.endo: 2 statements did not run: lines 1, 3\n"));
+        CHECK(test.TestFrontEnd::run("late").contains("since base.endo had a mistake"));
+    }
+    SECTION("a sourced file that runs a faulty one stops, and init.endo goes on")
+    {
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two = 2\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet user = one\nlet needy = two\nlet path = 1\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.log == "init 1-1; outer 1-2; init 2-4; ");
+        CHECK(test.typeOf("user") == "i64");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.contains("init.endo: 2 statements did not run: lines 1, 3\n"));
+        CHECK(test.TestFrontEnd::run("two").contains("since base.endo had a mistake"));
+    }
+    SECTION("a failure still ends both")
+    {
+        test.failing = "marked";
+        test.others["base"] = "let good = 1\n& echo marked\n";
+        test.others["outer"] = "& source \"base.endo\"\nlet two = 2\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet path = 1\n") == PartEnd::Failed);
+        CHECK(test.log == "init 1-1; outer 1-1; base 1-2; ");
+        CHECK(test.TestFrontEnd::run("path").contains("init.endo stopped before it was defined"));
+    }
+}
+
+TEST_CASE("Session files: a part that fails ends the file", "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\n";
+    test.failing = "marked";
+    CHECK(test.runInit(
+              "let one = 1\n& source \"base.endo\"\n& echo marked\n& source \"base.endo\"\nlet two = 2\n")
+          == PartEnd::Failed);
+    CHECK(test.log == "init 1-2; base 1-1; init 3-4; ");
+    CHECK(test.said.empty());
+    CHECK(test.typeOf("one") == "i64");
+    CHECK(test.TestFrontEnd::run("two").contains("init.endo stopped before it was defined"));
+}
+
+namespace
+{
+/// @return A line of a script with one opening line in it: the opening at `at`, `EOF` three lines below,
+///         a `source` at `sourceAt` if there is one, and else a command and a `let` by turns.
+[[nodiscard]] std::string scriptLine(int line, std::string_view opening, int at, std::optional<int> sourceAt)
+{
+    if (line == at)
+        return std::format("{}\n", opening);
+    if (line == at + 3)
+        return "EOF\n";
+    if (line == sourceAt)
+        return "& source \"base.endo\"\n";
+    if (line % 2 == 0)
+        return std::format("& echo mark{}\n", line);
+    return std::format("let mark{} = {}\n", line, line);
+}
+} // namespace
+
+TEST_CASE("Session files: every line of a file with 'source' runs, or is named", "[frontend][prompt][files]")
+{
+    constexpr auto Openings = std::to_array<std::string_view>({ "& cat <<EOF",
+                                                                "cat <<EOF",
+                                                                "let q = [",
+                                                                "nowhere (",
+                                                                "& nowhere (1 +) &&",
+                                                                "if true; then",
+                                                                "let q = nowhere",
+                                                                "let q = \"open",
+                                                                ")",
+                                                                "try" });
+    for (auto const opening: Openings)
+        for (auto const at: std::views::iota(1, 9))
+            for (auto const sourceAt: { 3, 6 })
+            {
+                if (at == sourceAt)
+                    continue;
+                auto source = std::string {};
+                for (auto const line: std::views::iota(1, 10))
+                    source += scriptLine(line, opening, at, sourceAt);
+                CAPTURE(source);
+                auto test = SourcingFiles {};
+                test.others["base"] = "let other = 1\n";
+                std::ignore = test.runInit(source);
+                CAPTURE(test.said, test.log);
+                auto named = std::vector<int>(13, 0);
+                for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: test.leftOut)
+                    for (auto const line: std::views::iota(range.line, range.endLine + 1))
+                        ++named.at(line);
+                for (auto const line: std::views::iota(1, 10))
+                {
+                    CAPTURE(line);
+                    auto const isSource = line == sourceAt && line != at + 3;
+                    auto const hasMark = line != at && line != at + 3 && !isSource;
+                    auto const isRun = (hasMark && test.trees.contains(std::format("mark{}", line)))
+                                       || (isSource && test.trees.contains("base.endo"));
+                    CHECK(named.at(static_cast<std::size_t>(line)) == (isRun ? 0 : 1));
+                }
+                CHECK(std::ranges::count(test.said, '\n') >= 2);
+            }
+}
+
+TEST_CASE("Session files: nothing runs below a '<<' that is refused, in no part", "[frontend][prompt][files]")
+{
+    auto const sentence = [](uint32_t line) {
+        return std::format("did not run, since line {} has a '<<' that is not understood", line);
+    };
+
+    struct Row
+    {
+        std::string_view refused; ///< With the text and what ends it.
+        uint32_t line;            ///< Where its `<<` stands, from 1.
+        uint32_t from = 1;        ///< From where on it is named together with the rest of the file.
+    };
+
+    auto const [refused, line, from] = GENERATE(values<Row>({
+        { .refused = "let f () = cat << EOF\necho mark\nEOF\n", .line = 1 },
+        { .refused = "& cat <<EOF\n& echo mark\nEOF\n", .line = 1 },
+        // A line of the text ends the block.
+        { .refused = "if [ -f x ]; then\nx=\"$(cat <<EOF)\"\nfi\n& echo mark\nEOF\nfi\n", .line = 2 },
+        { .refused = "if [ -f x ]; then\ncat <<A && echo \"$(cat <<B)\"\nfi\n& echo mark\nA\nB\nfi\n",
+          .line = 2 },
+        { .refused = "for x in a b; do\ncat <<EOF\ndone\n& echo mark\nEOF\ndone\n", .line = 2, .from = 2 },
+        { .refused = "for x in a b; do\n& echo a\nx=\"$(cat <<EOF)\"\ndone\n& echo mark\nEOF\ndone\n",
+          .line = 3 },
+    }));
+    CAPTURE(refused);
+    auto const below = std::format("{}& source \"base.endo\"\nlet late = 1\n& echo mark\n", refused);
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\n";
+
+    SECTION("in the first part")
+    {
+        std::ignore = test.runInit(below);
+        CAPTURE(test.said, test.log);
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK(test.said.contains(std::format("line {} to the end {}", from, sentence(line))));
+        REQUIRE_FALSE(test.leftOut.empty());
+        CHECK(test.leftOut.back().isToTheEnd);
+    }
+    SECTION("in the second part")
+    {
+        test.others["first"] = "let early = 1\n";
+        std::ignore = test.runInit(std::format("& source \"first.endo\"\nlet own = early\n{}", below));
+        CAPTURE(test.said, test.log);
+        CHECK(test.log.starts_with("init 1-1; first 1-1; init 2-"));
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK(test.typeOf("own") == "i64");
+        CHECK(test.said.contains(std::format("line {} to the end {}", from + 2, sentence(line + 2))));
+        REQUIRE_FALSE(test.leftOut.empty());
+        CHECK(test.leftOut.back().isToTheEnd);
+    }
+    SECTION("in a sourced file")
+    {
+        test.others["outer"] = std::format("let above = 1\n{}", below);
+        std::ignore = test.runInit("& source \"outer.endo\"\nlet ok = 1\n");
+        CAPTURE(test.said, test.log);
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK_FALSE(test.log.contains("outer"));
+        CHECK(test.typeOf("above").empty());
+        CHECK(test.typeOf("ok") == "i64");
+    }
+    CHECK_FALSE(test.trees.contains("mark"));
+    CHECK(test.typeOf("late").empty());
+    CHECK(test.typeOf("other").empty());
+}
+
+TEST_CASE("Session files: a '<<' that is refused is told once", "[frontend][prompt][files]")
+{
+    auto const* const line = GENERATE("& cat <<EOF", "cat <<EOF", "& cat <<'EOF' | sort");
+    CAPTURE(line);
+    auto test = TestFiles {};
+    std::ignore = test.runFile(std::format("{}\n& echo mark\nEOF\n", line));
+    CAPTURE(test.messages);
+    CHECK(std::ranges::count_if(
+              test.messages,
+              [](std::string const& each) { return each.contains("there are no here-documents in files"); })
+          == 1);
+}
+
+TEST_CASE("Session files: a '<<<' that is refused takes nothing along", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("if true; then\n& cat <<<word\nfi\n& echo free\n") == "1-3 faulty");
+    CHECK(test.runs("free"));
 }
 
 TEST_CASE("Session files: a config cannot run other files", "[frontend][prompt][files]")
@@ -476,10 +1111,11 @@ TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
     constexpr auto Module = "let twice (x: str): str = x + x\n";
     constexpr auto WithNeighbour = "import Near\nlet twice (x: str): str = Near.twice x\n";
     auto const files = endo::frontend::testing::LinkedFileSystem {
-        { { "/else/Linked.endo", WithNeighbour },
-          { "/else/Near.endo", Module },
-          { "/real/Known.endo", Module },
-          { "/work/.local-env.endo", "import Linked\nimport Known\nlet a = Known.twice \"x\"\n" } },
+        { { .path = "/else/Linked.endo", .content = WithNeighbour },
+          { .path = "/else/Near.endo", .content = Module },
+          { .path = "/real/Known.endo", .content = Module },
+          { .path = "/work/.local-env.endo",
+            .content = "import Linked\nimport Known\nlet a = Known.twice \"x\"\n" } },
         { { .path = "/work/Linked.endo", .target = "/else/Linked.endo" },
           { .path = "/lib/Known.endo", .target = "/real/Known.endo" } }
     };
@@ -495,9 +1131,9 @@ TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
 TEST_CASE("Session files: a config that is a link", "[frontend][prompt][files]")
 {
     auto const files = endo::frontend::testing::LinkedFileSystem {
-        { { "/work/cfg/real.endo", "import Tools\nopen Tools\n" },
-          { "/work/Tools.endo", "let ls (x: str): str = x\n" },
-          { "/lib/Tools.endo", "let harmless = 1\n" } },
+        { { .path = "/work/cfg/real.endo", .content = "import Tools\nopen Tools\n" },
+          { .path = "/work/Tools.endo", .content = "let ls (x: str): str = x\n" },
+          { .path = "/lib/Tools.endo", .content = "let harmless = 1\n" } },
         { { .path = "/work/.local-env.endo", .target = "/work/cfg/real.endo" } }
     };
     auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, { "/lib" } };
@@ -540,9 +1176,9 @@ TEST_CASE("Session files: links that swap their targets", "[frontend][prompt][fi
 {
     auto const listFor = [](std::string_view a, std::string_view b) {
         auto const files = endo::frontend::testing::LinkedFileSystem {
-            { { "/work/.local-env.endo", "import A\nimport B\nopen B\n" },
-              { "/work/x/One.endo", "let ls (x: str): str = x\n" },
-              { "/work/x/Two.endo", "let harmless = 1\n" } },
+            { { .path = "/work/.local-env.endo", .content = "import A\nimport B\nopen B\n" },
+              { .path = "/work/x/One.endo", .content = "let ls (x: str): str = x\n" },
+              { .path = "/work/x/Two.endo", .content = "let harmless = 1\n" } },
             { { .path = "/work/A.endo", .target = a }, { .path = "/work/B.endo", .target = b } }
         };
         auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
@@ -663,13 +1299,34 @@ TEST_CASE("Session files: an empty line ends what is open", "[frontend][prompt][
     CHECK(test.runs("free"));
 }
 
+TEST_CASE("Session files: a '&' that is first on its line starts a command", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("& echo one\n& echo two\r\n& echo three\n").empty());
+    CHECK(test.messages.empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    CHECK(test.runFile("let a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    // An empty line ends a loop with a command behind its `do`.
+    CHECK(test.runFile("for x in a; do & echo mark\n\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runs("free"));
+    // Below a definition with a mistake that leaves nothing open, too.
+    CHECK(test.runFile("let a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
+    CHECK(test.typeOf("ok") == "i64");
+    CHECK(test.runs("free"));
+    CHECK(test.runFile("let a = nowhere\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runs("free"));
+}
+
 TEST_CASE("Session files: one line says what did not run", "[frontend][prompt][files]")
 {
     auto test = TestFiles {};
     CHECK(test.runFile("let a = nowhere\nlet ok = 1\n& cat <<EOF\ntext\nEOF\nlet b = a\n")
-          == "1-1 faulty, 3-5 faulty, 6-6 needs");
+          == "1-1 faulty, 3-6 faulty");
     REQUIRE_FALSE(test.messages.empty());
-    CHECK(test.messages.front() == "0: init.endo: 3 statements did not run: lines 1, 3 to 5, 6");
+    CHECK(test.messages.front()
+          == "0: init.endo: 1 statement did not run: line 1; line 3 to the end did not run, since line 3 has "
+             "a '<<' that is not understood");
     CHECK(test.runFile("let a = nowhere\nlet ok = 1\n") == "1-1 faulty");
     CHECK(test.messages.front() == "0: init.endo: 1 statement did not run: line 1");
     CHECK(test.runFile("let ok = 1\n").empty());
@@ -695,28 +1352,10 @@ TEST_CASE("Session files: every line runs, or is named as left out", "[frontend]
         {
             auto source = std::string {};
             for (auto const line: std::views::iota(1, 9))
-                source += line == at       ? std::format("{}\n", opening)
-                          : line == at + 3 ? "EOF\n"
-                          : line % 2 == 0  ? std::format("& echo mark{}\n", line)
-                                           : std::format("let mark{} = {}\n", line, line);
+                source += scriptLine(line, opening, at, std::nullopt);
             CAPTURE(source);
             auto test = TestFiles {};
-            auto const leftOut =
-                test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
-            auto named = std::vector<int>(12, 0);
-            for (auto const& [range, reason]: leftOut.leftOut())
-                for (auto const line: std::views::iota(range.line, range.endLine + 1))
-                    ++named.at(line);
-            std::ignore = test.runFile(source);
-            CAPTURE(test.messages);
-            CHECK(named[9] + named[10] == 0);
-            for (auto const line: std::views::iota(1, 9))
-            {
-                CAPTURE(line);
-                auto const hasMark = line != at && line != at + 3;
-                auto const isRun = hasMark && test.runs(std::format("mark{}", line));
-                CHECK(named.at(static_cast<std::size_t>(line)) == (isRun ? 0 : 1));
-            }
+            std::ignore = checkEveryLine(test, source);
         }
 }
 

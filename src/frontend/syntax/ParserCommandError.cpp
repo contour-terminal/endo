@@ -39,8 +39,6 @@ namespace
         std::string_view { "if it belongs to an argument, put the argument in quotes" };
     constexpr auto SeparatorHint =
         std::string_view { "write each command on a line of its own, or put it in parentheses" };
-    constexpr auto NoHereDocument = std::string_view { "'<<' is only available at the prompt" };
-    constexpr auto InputHint = std::string_view { "read the input from a file with '<', or from a command" };
 
     constexpr auto ForeignOperators = std::array {
         ForeignOperator { .kind = Token::AmpAmp,
@@ -48,7 +46,7 @@ namespace
                           .hint = "write each command on a line of its own; one that fails ends the rest" },
         ForeignOperator { .kind = Token::PipePipe,
                           .message = "'||' between commands is only available at the prompt",
-                          .hint = "handle the error with 'try … with', or 'match (& command) with'" },
+                          .hint = "handle the error with 'try … with', or 'match (& cmd) with'" },
         ForeignOperator { .kind = Token::Ampersand,
                           .message = "running a command in the background is only available at the prompt",
                           .hint = QuoteHint },
@@ -377,6 +375,14 @@ void Parser::checkCommandToken(CommandExpr const& command)
     if (isBoundary(peek()))
         return;
     auto const& token = peek();
+    if (startsMarkedCommand())
+    {
+        // Only in brackets, where the start of a line does not end what stands above it.
+        fail(token.range,
+             "a '&' at the start of a line starts another command, but the one above it has not ended",
+             "put each command in parentheses, with a ';' between the elements of a list");
+        return;
+    }
     if (auto const* const foreign = findRow(ForeignOperators, token.kind, &ForeignOperator::kind))
     {
         auto const message = foreign->message == NoMeaning
@@ -485,6 +491,18 @@ std::string Parser::assignmentHint(std::string_view variable, std::string_view v
     return std::format("write & {{ {} = {} }} program", shownCode(variable), valueExpression(value));
 }
 
+/// @param binding What stands behind `export`.
+/// @return How to write it in a file.
+std::string Parser::exportInFileHint(std::string_view binding)
+{
+    auto const equals = binding.find('=');
+    if (equals == std::string_view::npos || !isVariableName(binding.substr(0, equals)))
+        return "write let export NAME = \"value\"";
+    return std::format("write let export {} = {}",
+                       shownCode(binding.substr(0, equals)),
+                       valueExpression(binding.substr(equals + 1)));
+}
+
 /// Fails if a bare word contains something that a shell would read differently.
 /// @param token The word.
 /// @param position Where it stands in the argument.
@@ -495,9 +513,14 @@ void Parser::checkWord(SyntaxToken const& token,
                        SourceRange const& start,
                        CommandPart part)
 {
-    auto const mistake = findWordMistake(token.text, position);
+    auto const mistake = findWordMistake(token.text, position, _dialect);
     if (!mistake)
         return;
+    if (mistake->kind == WordMistakeKind::Escape)
+    {
+        failEscape(token, position, part, *mistake);
+        return;
+    }
     auto hint = std::string { mistake->hint };
     if (mistake->kind == WordMistakeKind::Backslash)
     {

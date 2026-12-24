@@ -3,7 +3,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <csignal>
+#include <filesystem>
+#include <format>
+#include <thread>
 #include <vector>
 
 /// Exit codes, and what decides whether a part of a line runs.
@@ -120,3 +124,31 @@ TEST_CASE("prompt.how_a_program_ended")
 }
 
 #endif
+
+TEST_CASE("prompt.jobs_hear_of_a_terminal_that_is_gone")
+{
+    // The end of the terminal's input can be the only news of it. That is no reason to leave jobs behind.
+    auto prompt = TestPrompt {};
+    if (!endo::engine::heedsHangUp())
+        SKIP("whoever runs this ignores SIGHUP");
+    auto const ready = prompt.home / "ready";
+    auto const news = prompt.home / "news";
+    auto const program =
+        prompt.write("job.sh",
+                     std::format("trap 'echo > \"{}\"; exit' HUP\necho > \"{}\"\n"
+                                 // It ends by itself too, if nobody tells it.
+                                 "i=0; while [ $i -lt 600 ]; do i=$((i + 1)); sleep 0.1; done\n",
+                                 news.generic_string(),
+                                 ready.generic_string()));
+    auto const waitFor = [](std::filesystem::path const& file) {
+        auto const end = std::chrono::steady_clock::now() + std::chrono::seconds { 60 };
+        while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(std::chrono::milliseconds { 10 });
+        return std::filesystem::exists(file);
+    };
+    prompt(std::format("sh '{}' &", program.generic_string()));
+    CAPTURE(prompt.output());
+    REQUIRE(waitFor(ready));
+    prompt.session->end(endo::interactive::TerminalState::Gone);
+    CHECK(waitFor(news));
+}

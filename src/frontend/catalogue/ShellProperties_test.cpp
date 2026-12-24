@@ -228,7 +228,8 @@ TEST_CASE("Shell properties: mistakes", "[frontend][prompt][properties]")
         { .source = "shell_prompt_spacing <- 0",
           .expected = "1:1 'shell_prompt_spacing' has another name now -> write Prompt.spacing <- 0\n" },
         { .source = "shell_prompt_layout <- \"two\"",
-          .expected = "1:1 'shell_prompt_layout' has another name now -> write Prompt.layout\n" },
+          .expected = "1:1 'shell_prompt_layout' has another name now -> write Prompt.layout <- "
+                      "Prompt.Layout.SingleLine; the cases are SingleLine, TwoLine, Boxed and Powerline\n" },
         { .source = "shell_is_interactive <- true",
           .expected = "1:1 'shell_is_interactive' has another name now -> write Shell.isInteractive\n" },
         { .source = "if shell_is_interactive then ()",
@@ -338,7 +339,7 @@ TEST_CASE("Shell functions: which files have them", "[frontend][prompt][properti
     auto const inCompleter = reportedIn(inFunction, FileKind::Session, PropertyAccess::ReadOnly);
     if (!std::ranges::contains(SessionFunctions, name))
     {
-        CHECK(reportedIn(inFunction, kind) == "");
+        CHECK(reportedIn(inFunction, kind).empty());
         CHECK(inCompleter.empty());
         return;
     }

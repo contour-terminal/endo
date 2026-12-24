@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SlowNotice.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <format>
 #include <iterator>
 #include <ranges>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
@@ -32,29 +36,40 @@ namespace
     /// How many names are shown that hide nothing.
     constexpr auto MostNames = std::size_t { 40 };
 
+    constexpr auto CompleterExtension = std::string_view { ".endo" };
+
     /// @return A name or path for people, on one line. Whoever made it can be a stranger, so as in
     ///         frontend::printable() nothing in it steers the terminal, and there is a placeholder also for a
     ///         tab, for what separates lines, and for characters that show nothing: names that differ look
     ///         different. All names and paths that dirconfig shows come from here.
     [[nodiscard]] std::string shown(std::string_view text)
     {
-        auto const printable = frontend::printable(text);
+        auto const printable = frontend::printable(text, frontend::Tabs::Replace);
         auto rest = std::string_view { printable };
         auto result = std::string {};
         while (!rest.empty())
         {
             auto const [character, length] = frontend::firstCharacterOf(rest);
-            auto const isHidden = character == U'\t' || character == U'\u2028' || character == U'\u2029'
-                                  || frontend::lookOf(character) == frontend::CharacterLook::Invisible;
+            auto const isHidden = frontend::lookOf(character) == frontend::CharacterLook::Invisible;
             result += isHidden ? "\uFFFD" : rest.substr(0, length);
             rest.remove_prefix(length);
         }
         return result;
     }
 
-    [[nodiscard]] std::string shown(std::filesystem::path const& path)
+    /// @return A path in quotes, so that everybody sees where it begins and ends, however many blanks it has.
+    ///         A quote in it is not shown as one.
+    [[nodiscard]] std::string inQuotes(std::string_view path)
     {
-        return shown(std::string_view { commands::fromSystemPath(path) });
+        auto result = std::string { "'" };
+        for (auto const character: shown(path))
+            result += character == '\'' ? std::string_view { "\uFFFD" } : std::string_view { &character, 1 };
+        return result + '\'';
+    }
+
+    [[nodiscard]] std::string inQuotes(std::filesystem::path const& path)
+    {
+        return inQuotes(std::string_view { commands::fromSystemPath(path) });
     }
 
     /// @return A text of several lines from somewhere else, each indented. It can quote the path of a
@@ -72,16 +87,16 @@ namespace
         return std::unexpected { CommandError { .code = EXIT_FAILURE, .message = std::move(text) } };
     }
 
-    /// @return The command that allows a config. The folder is named only if it can be copied as it is, since
+    /// @return What to do to allow a config. The folder is named only if it can be copied as it is, since
     /// its name can be made by somebody else.
     [[nodiscard]] std::string howToAllow(std::filesystem::path const& config)
     {
         constexpr auto Harmless = std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
                                                      "0123456789/._-:\\" };
-        auto const folder = shown(config.parent_path());
+        auto const folder = shown(std::string_view { commands::fromSystemPath(config.parent_path()) });
         if (folder.find_first_not_of(Harmless) == std::string::npos)
-            return std::format("run 'dirconfig allow {}' to trust it", folder);
-        return "run 'dirconfig allow' in its folder to trust it";
+            return std::format("read it first, then run 'dirconfig allow {}'", folder);
+        return "read it first, then run 'dirconfig allow' in its folder";
     }
 
     /// What a definition is, for people.
@@ -93,9 +108,9 @@ namespace
     };
 
     constexpr auto KindTexts = std::array {
-        KindText { .kind = frontend::DefinedKind::Function, .text = "", .canHideCommand = true },
+        KindText { .kind = frontend::DefinedKind::Function, .text = "function", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Value, .text = "", .canHideCommand = true },
-        KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = false },
+        KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Type, .text = "type", .canHideCommand = false },
         KindText { .kind = frontend::DefinedKind::Module, .text = "module", .canHideCommand = false },
         KindText { .kind = frontend::DefinedKind::EnvironmentVariable,
@@ -110,6 +125,9 @@ namespace
                 return row;
         std::unreachable();
     }
+
+    /// When the user is told that `init.endo` still runs.
+    constexpr auto SlowStart = std::chrono::seconds { 2 };
 
     /// Said with each question about the trust, whatever the config defines: its names do not tell what it
     /// does, and the hash covers only what it is made of.
@@ -160,9 +178,21 @@ bool isCommand(std::string_view name,
                core::Environment const& environment,
                core::platform::FileSystem const& files)
 {
+    // On a disk that does not tell `W` from `w`, a search for one finds the other.
+    auto const hasThisName = [&](std::filesystem::path const& program) {
+        auto const entries = files.listDirectory(program.parent_path());
+        return !entries || std::ranges::any_of(*entries, [&](auto const& entry) {
+            auto const file = commands::fromSystemPath(entry.path.filename());
+            // On Windows, `w` can be `w.exe`.
+            return file == name
+                   || (file.starts_with(name) && file.substr(name.size()).starts_with('.')
+                       && commands::fromSystemPath(program.filename()) != name);
+        });
+    };
     return commands::findCommand(name) != nullptr || commands::isPromptCommand(name)
            || frontend::Catalogue::builtIn().findFunction(name) != nullptr
-           || !platform::searchPath(environment, files, name, platform::SearchExtent::First).empty();
+           || std::ranges::any_of(platform::searchPath(environment, files, name, platform::SearchExtent::All),
+                                  hasThisName);
 }
 
 SessionFiles::SessionFiles(Parts parts, SessionPlaces places):
@@ -187,14 +217,45 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
 {
     auto shellExit = std::optional<int> {};
     keepingExitCode([&] {
-        if (!_places.initFile || !_parts.files.exists(*_places.initFile))
+        if (!_places.initFile)
             return;
-        auto const result = runTrusted(lines, *_places.initFile, SessionFile::Init);
+        auto const& path = *_places.initFile;
+        if (!_parts.files.exists(path))
+        {
+            // Such as one whose target has moved. Without the file, all is as it should be.
+            if (_parts.files.isSymlink(path))
+                say(std::format("endo: init.endo does not run: {} is a link that leads to no file",
+                                inQuotes(path)));
+            return;
+        }
+        if (_parts.files.isDirectory(path))
+        {
+            say(std::format("endo: init.endo does not run: {} is a folder", inQuotes(path)));
+            return;
+        }
+        auto const result = [&] {
+            auto notice = std::optional<SlowNotice> {};
+            if (_parts.tellSlowStart)
+                notice.emplace(SlowStart, _parts.tellSlowStart);
+            return runTrusted(lines, path, SessionFile::Init);
+        }();
         if (!result)
             return;
         shellExit = result->shellExit;
-        if (result->exitCode != EXIT_SUCCESS && !shellExit)
-            say(std::format("endo: warning: init.endo exited with code {}", result->exitCode));
+        if (!result->stop)
+        {
+            if (result->status == frontend::InputStatus::Ready && result->exitCode != EXIT_SUCCESS
+                && !shellExit)
+                say("endo: init.endo did not run to its end");
+            return;
+        }
+        auto const& skipped = result->stop->skipped;
+        say(std::format("endo: {}{}{}",
+                        describeStop("init.endo", *result->stop),
+                        skipped ? "; " : "",
+                        skipped ? describeSkipped(*skipped) : ""));
+        if (skipped && result->stop->cause == StopCause::Failure)
+            say("endo: to go on after a failure, write ignore (& cmd), or try … with");
     });
     if (shellExit)
         return shellExit;
@@ -203,34 +264,66 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
     return result.shellExit;
 }
 
-void SessionFiles::needCompleters(PromptLines& lines)
+void SessionFiles::needCompleters(PromptLines& lines, std::string_view command)
 {
-    if (_haveCompletersRun)
-        return;
     keepingExitCode([&] {
-        for (auto const& folder: _places.completerFolders)
-        {
-            auto entries = _parts.files.listDirectory(folder);
-            if (!entries)
-                continue;
-            std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
-            for (auto const& entry: *entries)
-            {
-                // A module is only for the completers that import it.
-                if (!entry.isRegularFile || entry.path.extension() != ".endo"
-                    || frontend::fileKindOf(entry.path) == typedtree::FileKind::Module
-                    || _completers.contains(entry.path.filename()))
-                    continue;
-                auto const result = runTrusted(lines, entry.path, SessionFile::Completer);
-                // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the
-                // completer.
-                if (result && result->end == PartEnd::Stopped && !result->shellExit)
-                    return;
-                _completers.insert(entry.path.filename());
-            }
-        }
-        _haveCompletersRun = true;
+        // No file is named like a path.
+        auto const isName = !command.empty() && command.find_first_of("/\\") == std::string_view::npos;
+        auto const file = isName ? commands::toSystemPath(std::string { command }.append(CompleterExtension))
+                                 : std::optional<std::filesystem::path> {};
+        if (file && runCompleterOf(lines, _places.completerFolders, *file))
+            return;
+        if (_parts.engine.completes(command))
+            return;
+        if (!_haveOwnCompletersRun)
+            runOwnCompleters(lines);
+        if (file && _haveOwnCompletersRun && !_parts.engine.completes(command))
+            runCompleterOf(lines, _places.shippedCompleterFolders, *file);
     });
+}
+
+bool SessionFiles::runCompleterOf(PromptLines& lines,
+                                  std::span<std::filesystem::path const> folders,
+                                  std::filesystem::path const& name)
+{
+    // A module is only for the completers that import it.
+    auto const found = std::ranges::find_if(folders, [&](std::filesystem::path const& folder) {
+        return _parts.files.isRegularFile(folder / name)
+               && frontend::fileKindOf(folder / name) != typedtree::FileKind::Module;
+    });
+    if (found == folders.end())
+        return false;
+    runCompleter(lines, *found / name);
+    return true;
+}
+
+void SessionFiles::runOwnCompleters(PromptLines& lines)
+{
+    for (auto const& folder: _places.completerFolders)
+    {
+        auto entries = _parts.files.listDirectory(folder);
+        if (!entries)
+            continue;
+        std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
+        for (auto const& entry: *entries)
+            if (entry.isRegularFile && entry.path.extension() == CompleterExtension
+                && frontend::fileKindOf(entry.path) != typedtree::FileKind::Module
+                && runCompleter(lines, entry.path) == PartEnd::Stopped)
+                return;
+    }
+    _haveOwnCompletersRun = true;
+}
+
+PartEnd SessionFiles::runCompleter(PromptLines& lines, std::filesystem::path const& path)
+{
+    if (_completers.contains(path.filename()))
+        return PartEnd::Succeeded;
+    auto const result = runTrusted(lines, path, SessionFile::Completer);
+    // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the completer.
+    if (result && result->end == PartEnd::Stopped && !result->shellExit)
+        return PartEnd::Stopped;
+    _completers.insert(path.filename());
+    return PartEnd::Succeeded;
 }
 
 std::optional<PromptLines::Result> SessionFiles::runTrusted(PromptLines& lines,
@@ -240,7 +333,8 @@ std::optional<PromptLines::Result> SessionFiles::runTrusted(PromptLines& lines,
     auto const text = _parts.files.readFile(path);
     if (!text)
     {
-        say(std::format("endo: warning: cannot read {}: {}", shown(path), frontend::printable(text.error())));
+        say(std::format(
+            "endo: warning: cannot read {}: {}", inQuotes(path), frontend::printable(text.error())));
         return std::nullopt;
     }
     return lines.runFile(*text, path, kind, Layer::Prompt);
@@ -337,8 +431,33 @@ void SessionFiles::leave(PromptLines& lines, Config const& config)
         return;
     // Its closing functions run here.
     auto const refused = SourceRefused { _parts.requests };
-    lines.show(_parts.engine.leave(*config.layer));
+    keepingFolder(config, [&] { lines.show(_parts.engine.leave(*config.layer)); });
     _parts.engine.release(_parts.trees.closeLayer(*config.layer));
+}
+
+void SessionFiles::keepingFolder(Config const& config, std::function<void()> const& run)
+{
+    constexpr auto Names = std::array { "OLDPWD", "PWD" };
+    auto const before = commands::currentDirectory(_parts.directory);
+    auto const values = Names
+                        | std::views::transform([&](auto const* name) { return _parts.variables.get(name); })
+                        | std::ranges::to<std::vector>();
+    run();
+    // Without a folder there is none to go back to.
+    if (!before || commands::currentDirectory(_parts.directory) == before)
+        return;
+    if (auto const changed = _parts.directory.changeDirectory(*before); !changed)
+    {
+        say(std::format("endo: {} changed the folder, and there is no way back to {}: {}",
+                        inQuotes(config.path),
+                        inQuotes(*before),
+                        toString(changed.error())));
+        return;
+    }
+    for (auto const& [name, value]: std::views::zip(Names, values))
+        std::ignore = value ? _parts.variables.setAndExport(name, *value) : _parts.variables.unset(name);
+    say(std::format(
+        "endo: {} changed the folder; you are in {} again", inQuotes(config.path), inQuotes(*before)));
 }
 
 struct SessionFiles::TrustText
@@ -354,18 +473,21 @@ std::expected<SessionFiles::Judged, std::string> SessionFiles::judge(
     if (!entry)
         return std::unexpected { std::format(
             "{} does not run, since it is not known whether you trust it: {}",
-            shown(config),
+            inQuotes(config),
             frontend::printable(entry.error())) };
     if (!*entry)
         return Judged { .trust = Trust::Undecided, .config = nullptr };
     auto texts = _parts.trees.resolveConfig(config);
     if (!texts)
         return std::unexpected { std::format(
-            "warning: cannot read {}: {}", shown(config), frontend::printable(texts.error())) };
+            "warning: cannot read {}: {}", inQuotes(config), frontend::printable(texts.error())) };
     auto const isAllowed = (*entry)->decision == TrustDecision::Allowed;
     auto const isSame = hashOf(config.parent_path(), (*texts)->files()) == (*entry)->hash;
-    auto const trust = isSame ? (isAllowed ? Trust::Allowed : Trust::Denied)
-                              : (isAllowed ? Trust::Changed : Trust::Undecided);
+    auto trust = Trust::Undecided;
+    if (isSame)
+        trust = isAllowed ? Trust::Allowed : Trust::Denied;
+    else if (isAllowed)
+        trust = Trust::Changed;
     return Judged { .trust = trust, .config = *std::move(texts) };
 }
 
@@ -382,10 +504,16 @@ std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::pat
         return std::move(judged->config);
     if (judged->trust == Trust::Changed || (judged->trust == Trust::Undecided && mention == Mention::Yes))
     {
-        say(std::format("endo: directory config {}: {}",
-                        judged->trust == Trust::Changed ? "has changed since you trusted it"
-                                                        : "found but not trusted",
-                        shown(config)));
+        // The path of a config has no links in it, unlike that of the folder.
+        auto const isHere = _folder && _parts.files.weaklyCanonical(*_folder) == config.parent_path();
+        auto const what = std::format("{} has a file with settings for the shell, {}",
+                                      isHere ? "this folder" : "a folder above this one",
+                                      inQuotes(config));
+        say(judged->trust == Trust::Changed
+                ? std::format("endo: {}; it has changed since you allowed it, and does not run until you "
+                              "allow it again",
+                              what)
+                : std::format("endo: {}; it does not run until you allow it", what));
         say(std::format("endo: {}", WhatItCanDo));
         say(std::format("endo: {}", howToAllow(config)));
     }
@@ -411,13 +539,14 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     {
         forget();
         lines.show(input->diagnostics(), source);
-        say(std::format("endo: {} has mistakes, so nothing of it runs", shown(config.path)));
+        say(std::format("endo: {} has mistakes, so nothing of it runs", inQuotes(config.path)));
         return std::nullopt;
     }
-    auto const result = [&] {
+    auto result = PromptLines::Result {};
+    keepingFolder(config, [&] {
         auto const refused = SourceRefused { _parts.requests };
-        return lines.runRead(*input, source);
-    }();
+        result = lines.runRead(*input, source);
+    });
     if (result.end == PartEnd::Succeeded)
     {
         config.layer = layer;
@@ -425,8 +554,10 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     }
     // The engine has closed what it had opened.
     forget();
-    if (result.end == PartEnd::Failed)
-        say(std::format("endo: warning: {} exited with code {}", shown(config.path), result.exitCode));
+    if (!result.shellExit)
+        say(std::format("endo: {}, so nothing of it is active; 'dirconfig reload' tries again",
+                        result.stop ? describeStop(inQuotes(config.path), *result.stop)
+                                    : inQuotes(config.path) + " did not run to its end"));
     return result;
 }
 
@@ -565,7 +696,7 @@ std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
     {
         if (_parts.files.exists(path) && !_parts.files.isDirectory(path))
             return mistake(std::format("dirconfig: {} is no directory config, which is called {}",
-                                       shown(path),
+                                       inQuotes(path),
                                        DirectoryConfigName));
         path /= DirectoryConfigName;
     }
@@ -576,12 +707,30 @@ std::expected<std::unique_ptr<ResolvedConfig>, CommandError> SessionFiles::resol
     std::filesystem::path const& config) const
 {
     if (!_parts.files.isRegularFile(config))
-        return mistake(std::format("endo: config file not found: {}", shown(config)));
+        return mistake(std::format("endo: config file not found: {}", inQuotes(config)));
     return _parts.trees.resolveConfig(config).transform_error([&](std::string const& reason) {
         return CommandError { .code = EXIT_FAILURE,
-                              .message = std::format(
-                                  "endo: error reading {}: {}", shown(config), frontend::printable(reason)) };
+                              .message = std::format("endo: error reading {}: {}",
+                                                     inQuotes(config),
+                                                     frontend::printable(reason)) };
     });
+}
+
+std::optional<std::string> SessionFiles::moduleNotOnDisk(ResolvedConfig const& texts) const
+{
+    auto const files = texts.files();
+    for (auto const& module: files | std::views::drop(1))
+    {
+        // Read only to compare it: what is shown and what runs is the text that the shell has.
+        if (auto const now = _parts.files.readFile(module.path); now && *now == module.text)
+            continue;
+        auto const imports = files | std::views::transform(&frontend::NeededFile::imports) | std::views::join;
+        auto const import = std::ranges::find(imports, module.path, &frontend::NeededImport::path);
+        auto const name =
+            import != imports.end() ? import->name : commands::fromSystemPath(module.path.stem());
+        return std::format("the module {} ({})", inQuotes(std::string_view { name }), inQuotes(module.path));
+    }
+    return std::nullopt;
 }
 
 std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path const& config,
@@ -601,19 +750,26 @@ std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path con
 SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Consent consent)
 {
     return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
+        // Nobody can agree to a text that cannot be read any more.
+        if (auto const module = moduleNotOnDisk(*texts))
+            return mistake(std::format(
+                "endo: {} has changed since this shell read it; start a new shell, then allow it there",
+                *module));
         auto const names = texts->definedNames();
         if (!names)
-            return mistake(std::format(
-                "endo: {} cannot be trusted, as it does not run:{}", shown(config), indented(names.error())));
+            return mistake(std::format("endo: {} cannot be trusted, as it does not run:{}",
+                                       inQuotes(config),
+                                       indented(names.error())));
         // The file that was read. If somebody turns a link elsewhere now, this still names the right one.
         auto const& file = texts->files().front().path;
         auto const link =
-            file == config ? std::string {} : std::format("endo: it is a link to {}\n", shown(file));
-        auto text = std::format("endo: {}\n{}endo: {}\nendo: read the file before you agree\n{}",
-                                shown(config),
+            file == config ? std::string {} : std::format("endo: it is a link to {}\n", inQuotes(file));
+        auto text = std::format("endo: {}\n{}endo: {}\n{}{}",
+                                inQuotes(config),
                                 link,
                                 WhatItCanDo,
-                                describe(*names));
+                                consent == Consent::Asked ? "endo: read the file before you agree\n" : "",
+                                describe(config, texts->files().front().imports, *names));
         if (consent == Consent::Asked)
         {
             auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
@@ -622,11 +778,11 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
                     "dirconfig allow: there is no terminal to ask you; look at the config, and then use "
                     "'dirconfig allow --yes'");
             if (*answer != "y" && *answer != "Y" && *answer != "yes")
-                return mistake(std::format("endo: nothing has changed for {}", shown(config)));
+                return mistake(std::format("endo: nothing has changed for {}", inQuotes(config)));
             text.clear();
         }
         return decide(config, *texts, TrustDecision::Allowed).transform([&] {
-            return std::format("{}endo: trusted {}\n", text, shown(config));
+            return std::format("{}endo: trusted {}\n", text, inQuotes(config));
         });
     });
 }
@@ -637,7 +793,7 @@ SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
         .and_then([&](std::unique_ptr<ResolvedConfig> const& texts) {
             return decide(config, *texts, TrustDecision::Denied);
         })
-        .transform([&] { return std::format("endo: denied {}\n", shown(config)); });
+        .transform([&] { return std::format("endo: denied {}\n", inQuotes(config)); });
 }
 
 SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
@@ -648,9 +804,9 @@ SessionFiles::Answer SessionFiles::revoke(std::filesystem::path const& config)
             std::format("endo: cannot forget the decision: {}", frontend::printable(wasThere.error())));
     if (!*wasThere)
         return mistake(
-            std::format("endo: there is no decision about {}, see 'dirconfig list'", shown(config)));
+            std::format("endo: there is no decision about {}, see 'dirconfig list'", inQuotes(config)));
     _redecided.push_back({ .path = config, .mention = Mention::No });
-    return std::format("endo: revoked trust for {}\n", shown(config));
+    return std::format("endo: revoked trust for {}\n", inQuotes(config));
 }
 
 SessionFiles::Answer SessionFiles::list() const
@@ -663,7 +819,7 @@ SessionFiles::Answer SessionFiles::list() const
     auto text = std::string {};
     for (auto const& [config, decision]: *all)
         text += std::format("{} [{}]\n",
-                            shown(std::string_view { config }),
+                            inQuotes(std::string_view { config }),
                             decision == TrustDecision::Allowed ? "allowed" : "denied");
     return text;
 }
@@ -686,10 +842,15 @@ SessionFiles::Answer SessionFiles::status() const
             return std::string { std::ranges::find(Texts, known.trust, &TrustText::trust)->text };
         });
         // What runs is what was there when the directory was entered.
-        text += std::format(
-            "{} [{}] {}\n", shown(path), state ? *state : "unknown", layer ? "is active" : "is not active");
+        text += std::format("{} [{}] {}\n",
+                            inQuotes(path),
+                            state ? *state : "unknown",
+                            layer ? "is active" : "is not active");
         if (!state)
             text += std::format("  {}\n", state.error());
+        else if (judged->config)
+            if (auto const module = moduleNotOnDisk(*judged->config))
+                text += std::format("  {} has changed on the disk; this shell keeps what it read\n", *module);
     }
     return text;
 }
@@ -700,30 +861,84 @@ SessionFiles::Answer SessionFiles::reload()
     return std::string {};
 }
 
-std::string SessionFiles::describe(std::span<frontend::DefinedName const> names) const
+bool SessionFiles::hidesModule(std::string_view name, std::span<frontend::NeededImport const> imports) const
+{
+    return std::ranges::any_of(imports, [&](frontend::NeededImport const& import) {
+        if (import.name != name && !import.name.starts_with(std::format("{}.", name)))
+            return false;
+        // `Tools.Text` is the file `Tools/Text.endo`, and brings the name `Tools`.
+        auto path = std::filesystem::path {};
+        for (auto const part: import.name | std::views::split('.'))
+            path /= commands::toSystemPath(std::string_view { part }).value_or(std::filesystem::path {});
+        path += ".endo";
+        return std::ranges::any_of(_places.moduleFolders, [&](std::filesystem::path const& folder) {
+            auto const other = folder / path;
+            return _parts.files.exists(other) && _parts.files.weaklyCanonical(other) != import.path;
+        });
+    });
+}
+
+std::string SessionFiles::describe(std::filesystem::path const& config,
+                                   std::span<frontend::NeededImport const> imports,
+                                   std::span<frontend::DefinedName const> names) const
 {
     if (names.empty())
         return "It defines no names, but what it runs can still change the shell.\n";
+    auto const active = std::ranges::find(_configs, config, &Config::path);
+    auto const ownLayer = active != _configs.end() ? active->layer : std::nullopt;
+    // `let export` defines a variable and a value with its name; people know that as one thing.
+    auto const isVariable = [&](std::string_view name) {
+        return std::ranges::any_of(names, [&](frontend::DefinedName const& each) {
+            return each.kind == frontend::DefinedKind::EnvironmentVariable && each.name == name;
+        });
+    };
+    auto const hasValue = [&](std::string_view name) {
+        return std::ranges::any_of(names, [&](frontend::DefinedName const& each) {
+            return each.kind == frontend::DefinedKind::Value && each.name == name;
+        });
+    };
+    constexpr auto Replaces = "   <- replaces your value";
+    auto const hasVariable = [&](std::string const& name) {
+        auto const before = ownLayer ? _parts.engine.hadVariable(*ownLayer, name) : std::nullopt;
+        return before.value_or(_parts.variables.get(name).has_value());
+    };
     auto harmless = std::vector<std::string> {};
-    auto hiding = std::string {};
+    auto text = std::string { "It defines:\n" };
     for (auto const& [name, kind, type]: names)
     {
+        auto const isEnvironment = kind == frontend::DefinedKind::EnvironmentVariable;
+        if (kind == frontend::DefinedKind::Value && isVariable(name))
+            continue;
         auto const& row = textOf(kind);
         auto line =
             std::format("  {}: {}",
                         shown(std::string_view { name }),
                         row.text.empty() ? shown(std::string_view { type }) : std::string { row.text });
-        if (row.canHideCommand && _parts.isTaken(name))
-            hiding += line + "   <- hides the command or function of this name\n";
+        // A project can put any number of names in front, so what matters does not count with them.
+        if ((row.canHideCommand || (isEnvironment && hasValue(name))) && _parts.isTaken(name))
+            text += line + "   <- hides the command or function of this name\n";
+        else if (kind == frontend::DefinedKind::Module && hidesModule(name, imports))
+            text += line + "   <- hides the module of this name\n";
+        else if (isEnvironment)
+            text += line + (hasVariable(name) || _parts.isDefined(name, ownLayer) ? Replaces : "") + '\n';
+        else if (_parts.isDefined(name, ownLayer))
+            text +=
+                line
+                + (kind == frontend::DefinedKind::Value ? Replaces : "   <- hides what this name means now")
+                + '\n';
         else
             harmless.push_back(std::move(line));
     }
-    auto text = std::string { "It defines:\n" };
     for (auto const& line: harmless | std::views::take(MostNames))
         text += line + '\n';
     if (harmless.size() > MostNames)
-        text += std::format("  and {} more that hide nothing\n", harmless.size() - MostNames);
-    return text + hiding;
+    {
+        auto const more = harmless.size() - MostNames;
+        text += std::format("  and {} more {}\n",
+                            more,
+                            more == 1 ? "name, which hides nothing" : "names, which hide nothing");
+    }
+    return text;
 }
 
 // }}}

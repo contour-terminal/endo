@@ -527,7 +527,7 @@ TEST_CASE("PromptTypes: what else goes on to the next lines", "[frontend][prompt
         CHECK(test.run("let use f = (File.open \"a\" \"r\")?") == "1-33");
         auto const text = endo::typedtree::toText(*test.lastTree);
         CHECK_THAT(text, ContainsSubstring("\"f\" outlivesCommand") && ContainsSubstring("(cleanup (0 "));
-        CHECK(test.run("let g = f") != "");
+        CHECK_FALSE(test.run("let g = f").empty());
         CHECK(test.run("let f = 1") == "1-10");
         // The older one is closed when the shell ends.
         CHECK(test.released.empty());

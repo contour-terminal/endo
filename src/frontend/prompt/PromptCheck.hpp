@@ -64,6 +64,12 @@ struct CheckedPart
                                     Catalogue const& catalogue,
                                     ModuleExports const& imported);
 
+/// Adds the sessions that define types.
+/// @param types The types.
+/// @param known The sessions that can define them.
+/// @param sessions Receives those that do.
+void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions);
+
 /// @param names A part or session file, resolved.
 /// @param imported The modules that it imports.
 /// @return What it brings into scope.

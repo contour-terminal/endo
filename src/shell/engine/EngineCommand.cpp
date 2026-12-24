@@ -18,7 +18,6 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
-#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
@@ -92,7 +91,7 @@ namespace
     void print(Messages const& messages)
     {
         for (auto const& message: messages)
-            std::println(stderr, "{}", message);
+            std::println(stderr, "{}", frontend::printableLines(message));
     }
 
     /// Reads and compiles a file with a typed tree.
@@ -100,7 +99,8 @@ namespace
     {
         auto const text = compile::readScriptSource(path);
         if (!text)
-            return std::unexpected { Messages { std::format("endo: {}", text.error()) } };
+            return std::unexpected { Messages {
+                std::format("endo: {}", frontend::printable(text.error())) } };
 
         auto const tree = typedtree::fromText(*text);
         if (!tree)
@@ -117,8 +117,9 @@ namespace
         auto modules = std::vector<codegen::CompiledModule> {};
         modules.push_back(*std::move(module));
         return program::link(std::move(modules), program::EmbeddedLibrary::instance())
-            .transform_error(
-                [](std::string const& error) { return Messages { std::format("endo: {}", error) }; });
+            .transform_error([](std::string const& error) {
+                return Messages { std::format("endo: {}", frontend::printable(error)) };
+            });
     }
 
     /// Compiles source. A `#!` line stays: it is a comment, and the places count it.
@@ -142,7 +143,8 @@ namespace
         auto const path = std::filesystem::path { name };
         auto source = core::platform::NativeFileSystem::instance().readFile(path);
         if (!source)
-            return std::unexpected { Messages { std::format("endo: {}: {}", name, source.error()) } };
+            return std::unexpected { Messages { std::format(
+                "endo: {}: {}", frontend::printable(name), frontend::printable(source.error())) } };
         return compileText(path, *std::move(source), moduleFolders);
     }
 
@@ -243,13 +245,6 @@ int runInput(std::vector<std::string> const& arguments,
             "endo: standard input is read as a script; for a command as at the prompt, "
             "use: endo -c 'ls -la'");
     return run(NativeTTY::instance(), Name, std::move(program), arguments);
-}
-
-std::vector<std::filesystem::path> withUserModules(std::vector<std::filesystem::path> first)
-{
-    if (auto const config = core::platform::configHome())
-        first.push_back(*config / "endo" / "modules");
-    return first;
 }
 
 int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)

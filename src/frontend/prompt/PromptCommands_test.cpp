@@ -160,7 +160,7 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
              { .line = "1 & make", .contains = "not functions or values" },
              { .line = "println \"a\" &", .contains = "not functions or values" },
              { .line = "println \"a\" & make", .contains = "not functions or values" },
-             { .line = "println \"a\" & make", .contains = "(& command)?" },
+             { .line = "println \"a\" & make", .contains = "(& cmd)?" },
              { .line = "\"a\" |> println & make", .contains = "not functions or values" },
              { .line = "exit 3 & echo no", .contains = "not functions or values" },
              { .line = "let x = println \"a\" & make", .contains = "not functions or values" },

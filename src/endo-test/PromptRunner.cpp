@@ -24,6 +24,7 @@
     #include <tuple>
     #include <vector>
 
+    #include "IsolineRunner.hpp"
     #include "OutputCheck.hpp"
 
 namespace endo::test
@@ -81,7 +82,7 @@ namespace
             for (auto const& part: test.expectedErrors)
                 if (!output.contains(part))
                     return std::format(
-                        "Expected the error \"{}\", got \"{}\"", part, escapeForDisplay(output));
+                        R"(Expected the error "{}", got "{}")", part, escapeForDisplay(output));
             return std::nullopt;
         }
         if (exitCode != test.expectedExitCode)
@@ -110,6 +111,18 @@ namespace
         if (!setVariables(variables, test, home))
             return failed("cannot set the variables");
         auto const processHome = interactive::testing::ProcessHome { home }; // Before the session.
+        // A script runs in a process of its own, which is the running program if nothing else is said.
+        auto endoProgram = fs::path {};
+        if (test.needsEndo)
+        {
+            auto const bin = makeEndoFolder(folder.path());
+            if (!bin)
+                return failed(bin.error());
+            endoProgram = *bin / "endo";
+            auto const searched = variables.get("PATH").value_or("");
+            if (!variables.setAndExport("PATH", std::format("{}:{}", bin->string(), searched)))
+                return failed("cannot set PATH");
+        }
         auto terminal = TestPTY {};
         auto integration = ShellIntegration { terminal, variables, ShellIntegration::Identity {}, [] {
                                                  return std::uint64_t { 1 };
@@ -122,9 +135,13 @@ namespace
             .variables = variables,
             .workingDirectory = *directory,
             .integration = integration,
-            .places = { .initFile = std::nullopt, .completerFolders = {}, .home = std::nullopt },
+            .places = { .initFile = std::nullopt,
+                        .completerFolders = {},
+                        .shippedCompleterFolders = {},
+                        .home = std::nullopt },
             .trustFolder = folder / "trusted-configs",
             .moduleFolders = { work },
+            .endoProgram = endoProgram,
         });
         if (!session)
             return failed("No session: " + session.error());
@@ -157,6 +174,11 @@ namespace
 
 TestResult runAtPrompt(TestFile const& testFile)
 {
+    if (testFile.needsEndo && !hasTestedEndo())
+        return { .testFile = &testFile,
+                 .outcome = TestOutcome::Skip,
+                 .skipReasons = { "no endo of this build can stand in PATH" },
+                 .isForOtherSystem = true };
     auto const start = std::chrono::steady_clock::now();
     auto result = runTest(testFile);
     result.testFile = &testFile;

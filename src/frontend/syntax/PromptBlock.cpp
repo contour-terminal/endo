@@ -5,6 +5,7 @@
 #include <iterator>
 #include <ranges>
 
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptRest.hpp>
 #include <frontend/syntax/PromptText.hpp>
@@ -82,10 +83,10 @@ BlockWord const* findBlockWord(std::string_view line) noexcept
 
 bool canGoOn(std::string_view source, LinePart const& last)
 {
-    auto const lineCount = static_cast<uint32_t>(std::ranges::count(source, '\n')) + 1;
-    if (!last.blockColumn || lineCount == last.range.line)
+    // The lines of a here-document say nothing about the block that their command stands in.
+    auto const [number, line] = lastLineOfCode(source);
+    if (!last.blockColumn || number == last.range.line)
         return false;
-    auto const line = lineAt(source, lineCount);
     if (withoutBlanks(line).empty())
         return false;
     if (widthOfIndentation(line) >= *last.blockColumn)
@@ -94,12 +95,15 @@ bool canGoOn(std::string_view source, LinePart const& last)
     return word != nullptr && word->linesBehind == LinesBehind::Possible;
 }
 
-bool seemsToGoOn(std::string_view source, SourceRange const& start, std::string_view line)
+bool seemsToGoOn(std::string_view source,
+                 SourceRange const& start,
+                 std::string_view line,
+                 WordScope const* refused)
 {
     auto const text = withoutBlanks(line);
     if (widthOfIndentation(line) > widthOfIndentation(lineAt(source, start.line))
         || findBlockWord(line) != nullptr || text.starts_with('|') || text.starts_with("&&")
-        || isOpenAtEnd(source))
+        || isOpenAtEnd(source, refused))
         return true;
     return source.contains('\n') && !text.empty() && Closers.contains(text.front());
 }

@@ -92,6 +92,9 @@ enum class UndefinedReason : uint8_t
     Mistake,     ///< The definition has a mistake.
     LineMistake, ///< Something else in its line has one.
     Failure,     ///< It ran and failed, or was stopped.
+    FileMistake, ///< The session file that defines it has a mistake, maybe somewhere else.
+    InitStopped, ///< `init.endo` has stopped before it, or at it.
+    FileStopped, ///< Another file has.
 };
 
 /// @return What an interface defines, also types, cases and modules.
@@ -113,6 +116,11 @@ class PromptScope final: public syntax::WordScope
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
 
+    /// @param name    A name of any kind.
+    /// @param besides The layer that does not count, if there is one.
+    /// @return Whether the library or the session has defined the name, also if something hides it.
+    [[nodiscard]] bool isDefined(std::string_view name, std::optional<Layer> besides) const;
+
     /// Adds what a session defines.
     /// @param session What it exports. Its types always count.
     /// @param counted The names that count, as ModuleInterface::values has them, such as `x:2`.
@@ -132,7 +140,11 @@ class PromptScope final: public syntax::WordScope
     /// @param names The names.
     /// @param reason Why they are not defined.
     /// @param layer Where they would belong.
-    void noteUndefined(std::span<std::string const> names, UndefinedReason reason, Layer layer);
+    /// @param file The name of the session file that has the mistake; empty for a typed line.
+    void noteUndefined(std::span<std::string const> names,
+                       UndefinedReason reason,
+                       Layer layer,
+                       std::string_view file = {});
 
     /// Takes the names of a layer out of scope. What they hid is visible again.
     /// @param layer The layer.
@@ -232,7 +244,7 @@ class PromptScope final: public syntax::WordScope
     /// A name that is not defined although a definition of it was typed.
     struct Undefined
     {
-        UndefinedReason reason {};
+        std::string why; ///< See whyUndefined().
         Layer layer {};
     };
 

@@ -67,8 +67,7 @@ class ValueSources
     [[nodiscard]] std::vector<syntax::Expr const*> givenOnBy(syntax::Expr const& call);
 
     /// @return What is known about the functions at the top level and the properties that can be read, by
-    /// their
-    ///         names in ResolvedFile::bindings.
+    ///         the names of interfaceNamesOf().
     [[nodiscard]] std::map<std::string, ResultSources, std::less<>> functions() const;
 
   private:

@@ -1,0 +1,1 @@
+session_function_reuse_across_three_prompts: every line prints, without a line end, so both numbers show: 1649; the old runner compared the output of the last line only

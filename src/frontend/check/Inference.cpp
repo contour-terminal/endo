@@ -155,26 +155,20 @@ namespace
     class EffectFiller
     {
       public:
-        /// @param file The file; must outlive this object, like the interface.
-        /// @param interface What others know about it. Has the types already.
-        EffectFiller(TypedFile const& file, ModuleInterface& interface):
-            _file { file }, _interface { interface }
+        /// @param interface Has the types already; must outlive this object.
+        /// @param file The file; must outlive this object.
+        EffectFiller(ModuleInterface& interface, TypedFile const& file):
+            _interface { interface }, _file { file }
         {
             for (auto const& [binding, name]:
                  std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
                 if (name)
-                    _values.emplace(binding.node, &interface.values.at(*name));
+                    _places.emplace(binding.node,
+                                    Place { .binding = &binding, .value = &interface.values.at(*name) });
         }
 
-        void run() const
-        {
-            fillFound();
-            fillWritten(_file.resolved.file.statements, {});
-        }
-
-      private:
         /// The effects in declared types, and those of using a name. They stand in the source.
-        void fillWritten(std::span<syntax::StmtPtr const> statements, std::string const& prefix) const
+        void fillWritten(std::span<syntax::StmtPtr const> statements, std::string const& prefix = {}) const
         {
             for (auto const& statement: statements)
             {
@@ -201,18 +195,65 @@ namespace
             if (!_file.effects)
                 return;
             for (auto const& binding: _file.resolved.bindings)
-                if (auto const known = _file.effects->definitions.find(binding.node);
-                    known != _file.effects->definitions.end())
-                    if (auto* const value = valueOf(binding.node))
+                if (auto* const value = isHalf(binding) ? nullptr : valueAt(binding.node))
+                    if (auto const known = _file.effects->definitions.find(binding.node);
+                        known != _file.effects->definitions.end())
                         value->effects = ValueEffects { .type = known->second, .get = {}, .set = {} };
         }
 
-        /// @param node That of a definition, see ResolvedBinding::node.
-        /// @return What others know about it; null if they know nothing, as of a private name of a session.
-        [[nodiscard]] ModuleValue* valueOf(syntax::NodeId node) const
+        /// What the types and effects do not say.
+        void fillOpen(OpenFactsOfFile const& facts) const
         {
-            auto const known = _values.find(node);
-            return known == _values.end() ? nullptr : known->second;
+            auto filled = std::unordered_map<ModuleValue const*, OpenFacts> {};
+            for (auto const& binding: _file.resolved.bindings)
+            {
+                auto* const value = valueAt(binding.node);
+                if (value == nullptr)
+                    continue;
+                // The halves of two properties of a session can share a name, so the worse answer counts.
+                auto const [known, isNew] = filled.try_emplace(value, facts.definitions.at(binding.node));
+                if (!isNew)
+                    known->second = worseOf(known->second, facts.definitions.at(binding.node));
+                value->conditions = known->second.conditions;
+                value->waitsForProof = known->second.waitsForProof;
+                value->undeclared = known->second.undeclared;
+                value->furtherEffects = known->second.furtherEffects;
+            }
+        }
+
+      private:
+        /// A definition, and what others know of it.
+        struct Place
+        {
+            ResolvedBinding const* binding;
+            ModuleValue* value;
+        };
+
+        /// @param node See ResolvedBinding::node. In a session, several definitions can have one name.
+        /// @return What others know of the definition; null if they cannot use it.
+        [[nodiscard]] ModuleValue* valueAt(syntax::NodeId node) const
+        {
+            auto const place = _places.find(node);
+            return place == _places.end() ? nullptr : place->second.value;
+        }
+
+        /// @return Whether it is the `get` or `set` of a property.
+        [[nodiscard]] static bool isHalf(ResolvedBinding const& binding)
+        {
+            return binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter;
+        }
+
+        [[nodiscard]] static OpenFacts worseOf(OpenFacts const& left, OpenFacts const& right)
+        {
+            // What is certain says more than what is not known.
+            auto const worse = [](Answer first, Answer second) {
+                return first == Answer::Yes || second == Answer::No ? first : second;
+            };
+            return { .conditions = worse(left.conditions, right.conditions),
+                     .isOfOthers = worse(left.isOfOthers, right.isOfOthers),
+                     .waitsForProof = worse(left.waitsForProof, right.waitsForProof),
+                     .undeclared = left.undeclared | right.undeclared,
+                     .furtherEffects = worse(left.furtherEffects, right.furtherEffects) };
         }
 
         /// Another file sees each change of a `let mut`. Reading any other name does nothing.
@@ -223,27 +264,41 @@ namespace
                                      : typedtree::EffectSet {};
             for (auto const& binding: let.bindings)
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& each) {
-                    if (auto* const value = valueOf(each.id); value != nullptr && value->effects)
+                    if (auto* const value = valueAt(each.id); value != nullptr && value->effects)
                         value->effects->get = LatentEffects { .own = reading, .ofParameters = {} };
                 });
         }
 
         void fill(syntax::PropertyDecl const& property) const
         {
-            auto effects = ValueEffects {};
+            auto isWritten = false;
             for (auto const& [kind, function]: property.accessors)
             {
+                auto const place = _places.find(function.target->id);
+                if (place == _places.end())
+                    continue;
+                auto& known = place->second.value->effects;
+                auto effects = known.value_or(ValueEffects {});
                 auto const isGet = kind == syntax::AccessorKind::Get;
                 auto const& type = isGet ? function.type : function.parameters.front().type;
                 if (type)
                     effects.type = effectsOfType(*type);
+                isWritten = isWritten || type != nullptr;
                 (isGet ? effects.get : effects.set) =
-                    LatentEffects { .own = function.clauses.uses ? effectsIn(*function.clauses.uses)
-                                                                 : typedtree::EffectSet {},
+                    LatentEffects { .own = effectsOfHalf(_file, *place->second.binding, function),
                                     .ofParameters = {} };
+                known = std::move(effects);
             }
-            if (auto* const value = valueOf(property.accessors.front().function.target->id))
-                value->effects = std::move(effects);
+            // Only a module has to write the type. Without it, what a function in the value does is not
+            // known.
+            auto* const value = valueAt(property.accessors.front().function.target->id);
+            if (isWritten || value == nullptr || !value->type)
+                return;
+            auto const count = countArrows(value->type->types, value->type->type);
+            value->effects->type = {
+                .arrows = std::vector<LatentEffects>(count, { .own = NotKnownEffects, .ofParameters = {} }),
+                .shown = {},
+            };
         }
 
         static void fill(std::vector<TypePart>& parts, std::vector<syntax::FieldDecl> const& fields)
@@ -273,9 +328,9 @@ namespace
                 conversion->effects = effectsOfType(*alias->type);
         }
 
-        TypedFile const& _file;
         ModuleInterface& _interface;
-        std::unordered_map<syntax::NodeId, ModuleValue*> _values; ///< By ResolvedBinding::node.
+        TypedFile const& _file;
+        std::unordered_map<syntax::NodeId, Place> _places; ///< By ResolvedBinding::node.
     };
 } // namespace
 
@@ -296,19 +351,10 @@ ModuleInterface interfaceOf(TypedFile const& file,
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);
-    EffectFiller { file, interface }.run();
-    auto const known = openFactsOf(file, imported);
-    for (auto const& [binding, valueName]:
-         std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
-        if (valueName)
-        {
-            auto const& facts = known.definitions.at(binding.node);
-            auto& value = interface.values.at(*valueName);
-            value.conditions = facts.conditions;
-            value.waitsForProof = facts.waitsForProof;
-            value.undeclared = facts.undeclared;
-            value.furtherEffects = facts.furtherEffects;
-        }
+    auto const filler = EffectFiller { interface, file };
+    filler.fillFound();
+    filler.fillWritten(file.resolved.file.statements);
+    filler.fillOpen(openFactsOf(file, imported));
     for (auto const& module: imported | std::views::values)
         if (!std::ranges::contains(interface.imports, module))
             interface.imports.push_back(module);
