@@ -46,9 +46,59 @@ namespace
                    && std::holds_alternative<syntax::OpenStmt>(statement.node));
     }
 
+    /// @return Whether a statement can only be a statement. A command or value can also be an element of a
+    /// list
+    ///         that is open above it.
+    [[nodiscard]] bool isDefinition(syntax::Stmt const& statement) noexcept
+    {
+        return std::holds_alternative<syntax::Let>(statement.node)
+               || std::holds_alternative<syntax::PropertyDecl>(statement.node)
+               || std::holds_alternative<syntax::TypeDecl>(statement.node)
+               || std::holds_alternative<syntax::ModuleDecl>(statement.node)
+               || std::holds_alternative<syntax::ImportStmt>(statement.node)
+               || std::holds_alternative<syntax::OpenStmt>(statement.node);
+    }
+
+    /// @return Whether a text has a line with nothing but blanks, not counting the first and the last one.
+    [[nodiscard]] bool hasEmptyLine(std::string_view text)
+    {
+        auto lines = text | std::views::split('\n') | std::views::drop(1);
+        auto const count = std::ranges::distance(lines);
+        return std::ranges::any_of(
+            lines | std::views::take(std::max(count - 1, std::ptrdiff_t { 0 })), [](auto&& line) {
+                return std::string_view { line }.find_first_not_of(" \t\r") == std::string_view::npos;
+            });
+    }
+
+    /// @param leftOut What does not run of a file; not empty.
+    /// @return One line about it, for the start of the shell.
+    [[nodiscard]] Diagnostic summaryOf(std::span<LeftOutStatement const> leftOut,
+                                       std::filesystem::path const& path)
+    {
+        auto lines = std::string {};
+        for (auto const& [range, reason]: leftOut)
+        {
+            lines += std::format("{}{}", lines.empty() ? "" : ", ", range.line);
+            if (range.endLine != range.line)
+                lines += std::format(" to {}", range.endLine);
+        }
+        auto const isOne = leftOut.size() == 1;
+        auto const isOneLine = isOne && leftOut.front().range.line == leftOut.front().range.endLine;
+        return { .severity = Severity::Warning,
+                 .message = std::format("{}: {} statement{} did not run: line{} {}",
+                                        pathForMessage(path.filename()),
+                                        leftOut.size(),
+                                        isOne ? "" : "s",
+                                        isOneLine ? "" : "s",
+                                        lines),
+                 .file = pathForMessage(path),
+                 .range = {},
+                 .hint = {} };
+    }
+
     /// @param text From the start of something with a mistake.
     /// @return Whether a here-document, a string or a block of another shell is open at its end. A missing
-    ///         bracket does not count: the next statement starts in the first column all the same.
+    ///         bracket does not count here.
     [[nodiscard]] bool leavesTextOpen(std::string_view text)
     {
         auto const brackets = std::ranges::count_if(
@@ -178,6 +228,7 @@ namespace
             {
                 _places.push_back(statement->range);
                 _names.push_back(syntax::namesDefinedBy(statement->node));
+                _isDefinition.push_back(isDefinition(*statement));
                 if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
                     _names.back() = lost->names;
                 auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
@@ -207,7 +258,7 @@ namespace
             auto const isAllOut = !_verdicts.empty() && !std::ranges::contains(_verdicts, Verdict::Runs);
             if (isAllOut || (onMistake == OnMistake::RunNothing && hasMistake))
                 result.checked.tree.reset();
-            finish(result);
+            finish(result, onMistake);
             return result;
         }
 
@@ -298,7 +349,7 @@ namespace
             _diagnostics = std::move(diagnostics);
         }
 
-        /// Takes out the statements that can be lines of a text that is open.
+        /// Takes out the statements that can belong to something that is open.
         /// @param start Where the text starts that has the mistake.
         void swallow(std::size_t start)
         {
@@ -307,7 +358,11 @@ namespace
                 auto const next = startOfStatement(index);
                 if (next <= start)
                     continue;
-                if (!leavesTextOpen(std::string_view { _lines.source() }.substr(start, next - start)))
+                auto const text = std::string_view { _lines.source() }.substr(start, next - start);
+                // `& a &&` and `[` take the next command along, but no definition.
+                auto const isElement =
+                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(text);
+                if (!isElement && !leavesTextOpen(text))
                     return;
                 _verdicts[index] = Verdict::Swallowed;
             }
@@ -502,10 +557,11 @@ namespace
         }
 
         /// Tells what does not run, and puts the diagnostics in order.
-        void finish(CheckedSessionFile& result)
+        void finish(CheckedSessionFile& result, OnMistake onMistake)
         {
+            auto parts = std::vector<OutPart> {};
             for (auto const& place: _unread)
-                result.leftOut.push_back({ .range = place, .reason = LeftOutReason::Faulty });
+                parts.push_back({ .statement = { .range = place, .reason = LeftOutReason::Faulty } });
             for (auto const& [index, verdict]: std::views::enumerate(_verdicts))
             {
                 auto const at = static_cast<std::size_t>(index);
@@ -514,23 +570,16 @@ namespace
                 result.undefined.append_range(_names[at]);
                 if (auto const& module = _imports[at]; !module.empty())
                     result.undefined.push_back(module.substr(0, module.find('.')));
-                if (verdict == Verdict::Runs)
-                    continue;
-                if (verdict == Verdict::Swallowed && !result.leftOut.empty()
-                    && endOf(result.leftOut.back().range) <= startOf(_places[at]))
-                {
-                    // It belongs to the statement in front of it.
-                    result.leftOut.back().range.endLine = _places[at].endLine;
-                    result.leftOut.back().range.endColumn = _places[at].endColumn;
-                    noteSwallowed(result.leftOut.back().range);
-                    continue;
-                }
-                result.leftOut.push_back({ .range = _places[at],
-                                           .reason = verdict == Verdict::NeedsFaulty
-                                                         ? LeftOutReason::NeedsFaulty
-                                                         : LeftOutReason::Faulty });
+                if (verdict != Verdict::Runs)
+                    parts.push_back({ .statement = { .range = _places[at],
+                                                     .reason = verdict == Verdict::NeedsFaulty
+                                                                   ? LeftOutReason::NeedsFaulty
+                                                                   : LeftOutReason::Faulty },
+                                      .isSwallowed = verdict == Verdict::Swallowed });
             }
-            std::ranges::sort(result.leftOut, {}, &LeftOutStatement::range);
+            result.leftOut = joined(std::move(parts));
+            if (onMistake == OnMistake::LeaveOut && !result.leftOut.empty())
+                result.checked.diagnostics.push_back(summaryOf(result.leftOut, _path));
             // What is wrong with the lines of an open text does not matter.
             std::erase_if(_diagnostics, [&](Diagnostic const& diagnostic) {
                 auto const index = statementAt(diagnostic.range);
@@ -542,25 +591,63 @@ namespace
             std::ranges::stable_sort(diagnostics, {}, &Diagnostic::range);
         }
 
+        /// Something that does not run.
+        struct OutPart
+        {
+            LeftOutStatement statement;
+            bool isSwallowed = false; ///< Whether it belongs to what stands in front of it.
+        };
+
+        /// Puts what does not run in order, so that each line is named once.
+        [[nodiscard]] std::vector<LeftOutStatement> joined(std::vector<OutPart> parts)
+        {
+            for (auto& [statement, isSwallowed]: parts)
+                // An end in front of the first column is that of the line above.
+                if (auto& range = statement.range; range.endColumn == 1 && range.endLine > range.line)
+                {
+                    --range.endLine;
+                    range.endColumn =
+                        _lines.positionAt(_lines.offsetOf({ .line = range.endLine + 1 }) - 1).column;
+                }
+            std::ranges::stable_sort(
+                parts, {}, [](OutPart const& part) { return startOf(part.statement.range); });
+            auto result = std::vector<LeftOutStatement> {};
+            auto ownEnds = std::vector<SourcePosition> {}; // Without what is swallowed.
+            for (auto const& [statement, isSwallowed]: parts)
+            {
+                auto const isInside =
+                    !result.empty() && startOf(statement.range) < endOf(result.back().range);
+                if (result.empty() || (!isInside && !isSwallowed))
+                {
+                    result.push_back(statement);
+                    ownEnds.push_back(endOf(statement.range));
+                    continue;
+                }
+                auto& range = result.back().range;
+                auto const end = std::max(endOf(range), endOf(statement.range));
+                range.endLine = end.line;
+                range.endColumn = end.column;
+            }
+            for (auto const& [statement, ownEnd]: std::views::zip(result, ownEnds))
+                if (statement.range.endLine > ownEnd.line)
+                    noteSwallowed(statement.range);
+            return result;
+        }
+
         /// Says which lines a statement takes along.
         void noteSwallowed(SourceRange const& range)
         {
-            auto notice = Diagnostic {
-                .severity = Severity::Warning,
-                .message =
-                    std::format("the lines up to line {} do not run either, since they can belong to the "
-                                "text that is open here",
-                                range.endLine),
-                .file = _name,
-                .range = { .line = range.line,
-                           .column = range.column,
-                           .endLine = range.line,
-                           .endColumn = range.column + 1 },
-                .hint = {},
-            };
-            if (!_swallowed.empty() && startOf(_swallowed.back().range) == startOf(range))
-                _swallowed.pop_back();
-            _swallowed.push_back(std::move(notice));
+            _swallowed.push_back({ .severity = Severity::Warning,
+                                   .message = std::format(
+                                       "the lines up to line {} do not run either, since they can belong to "
+                                       "what is open here",
+                                       range.endLine),
+                                   .file = _name,
+                                   .range = { .line = range.line,
+                                              .column = range.column,
+                                              .endLine = range.line,
+                                              .endColumn = range.column + 1 },
+                                   .hint = {} });
         }
 
         SourceLines _lines;
@@ -572,6 +659,7 @@ namespace
         std::optional<std::span<NeededFile const>> _texts; ///< See SessionModules::load().
         std::vector<SourceRange> _places;                  ///< Where each statement stands.
         std::vector<std::vector<std::string>> _names;      ///< What each defines.
+        std::vector<bool> _isDefinition;                   ///< See isDefinition().
         std::vector<std::string> _imports;                 ///< The module that each imports, or nothing.
         std::vector<Verdict> _verdicts;                    ///< Whether each runs.
         std::set<std::string> _missingModules;             ///< What cannot be opened, among other names.

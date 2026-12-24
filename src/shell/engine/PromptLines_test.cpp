@@ -384,7 +384,9 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
                                    "let text = nowhere <<'EOF'\n",
                                    "& cat <<-EOF | nowhere (\n",
                                    "if true; then\n",
-                                   "for x in a b; do\n" })
+                                   "for x in a b; do\n",
+                                   "let list = [\n",
+                                   "nowhere (1,\n" })
     {
         CAPTURE(open);
         auto prompt = RealPrompt {};

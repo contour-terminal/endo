@@ -145,7 +145,9 @@ TEST_CASE("Session files: init.endo runs what is correct", "[frontend][prompt][f
         CHECK(test.runFile(std::string { source }) == leftOut);
         CAPTURE(test.messages);
         CHECK(test.typeOf("ok") == "i64");
-        CHECK(test.messages.size() == static_cast<std::size_t>(std::ranges::count(leftOut, '-')));
+        // One for each, and one for all.
+        CHECK(test.messages.size() == static_cast<std::size_t>(std::ranges::count(leftOut, '-')) + 1);
+        CHECK(test.messages.front().starts_with("0: init.endo: "));
     }
 }
 
@@ -172,8 +174,12 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "& cat <<'END'\n& echo mark\nEND\nlet ok = 1\n", "1-3 faulty" },
              Row { "cat <<EOF\n& echo mark\nEOF\nlet ok = 1\n", "1-3 faulty" },
              Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
-             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-3 faulty, 4-4 faulty" },
+             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
              Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
+             // A command can be an element of what is open, a definition cannot.
+             Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+             Row { "& nowhere (1 +) &&\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
          })
     {
         CAPTURE(source);
@@ -503,4 +509,80 @@ TEST_CASE("Session files: a layer that opens within a line", "[frontend][prompt]
     };
     CHECK(secondPart(true).contains("(import "));
     CHECK_FALSE(secondPart(false).contains("(import "));
+}
+
+TEST_CASE("Session files: an empty line ends what is open", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("let a = [\n& echo mark\n\n& echo free\n") == "1-2 faulty");
+    CHECK_FALSE(test.runs("mark"));
+    CHECK(test.runs("free"));
+}
+
+TEST_CASE("Session files: one line says what did not run", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("let a = nowhere\nlet ok = 1\n& cat <<EOF\ntext\nEOF\nlet b = a\n")
+          == "1-1 faulty, 3-5 faulty, 6-6 needs");
+    REQUIRE_FALSE(test.messages.empty());
+    CHECK(test.messages.front() == "0: init.endo: 3 statements did not run: lines 1, 3 to 5, 6");
+    CHECK(test.runFile("let a = nowhere\nlet ok = 1\n") == "1-1 faulty");
+    CHECK(test.messages.front() == "0: init.endo: 1 statement did not run: line 1");
+    CHECK(test.runFile("let ok = 1\n").empty());
+    CHECK(test.messages.empty());
+}
+
+TEST_CASE("Session files: every line runs, or is named as left out", "[frontend][prompt][files]")
+{
+    // Each line that is a statement defines or prints its own mark, so the tree shows whether it runs.
+    constexpr auto Openings = std::to_array<std::string_view>({ "& cat <<EOF",
+                                                                "cat <<EOF",
+                                                                "let q = [",
+                                                                "nowhere (",
+                                                                "& nowhere (1 +) &&",
+                                                                "if true; then",
+                                                                "for x in a b; do",
+                                                                "let q = nowhere",
+                                                                "let q = \"open",
+                                                                ")",
+                                                                "& echo 'open" });
+    for (auto const opening: Openings)
+        for (auto const at: std::views::iota(1, 8))
+        {
+            auto source = std::string {};
+            for (auto const line: std::views::iota(1, 9))
+                source += line == at       ? std::format("{}\n", opening)
+                          : line == at + 3 ? "EOF\n"
+                          : line % 2 == 0  ? std::format("& echo mark{}\n", line)
+                                           : std::format("let mark{} = {}\n", line, line);
+            CAPTURE(source);
+            auto test = TestFiles {};
+            auto const leftOut =
+                test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
+            auto named = std::vector<int>(12, 0);
+            for (auto const& [range, reason]: leftOut.leftOut())
+                for (auto const line: std::views::iota(range.line, range.endLine + 1))
+                    ++named.at(line);
+            std::ignore = test.runFile(source);
+            CAPTURE(test.messages);
+            CHECK(named[9] + named[10] == 0);
+            for (auto const line: std::views::iota(1, 9))
+            {
+                CAPTURE(line);
+                auto const hasMark = line != at && line != at + 3;
+                auto const isRun = hasMark && test.runs(std::format("mark{}", line));
+                CHECK(named.at(static_cast<std::size_t>(line)) == (isRun ? 0 : 1));
+            }
+        }
+}
+
+TEST_CASE("Session files: a config that fails drops its imports and types", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    test.files.addFile("/home/Tools.endo", "let limit = 3\n");
+    auto const* const source = "import Tools\nopen Tools\ntype Row = { a: i64 }\nlet x = limit\n";
+    CHECK(test.runFile(source, SessionFile::DirectoryConfig, Failed).empty());
+    CHECK(test.frontEnd.scope().names().empty());
+    CHECK(test.runFile(source, SessionFile::DirectoryConfig).empty());
+    CHECK(test.frontEnd.scope().names().size() == 4);
 }

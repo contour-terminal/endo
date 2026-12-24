@@ -259,8 +259,9 @@ Messages in files that promise something of the first table "at the prompt" lose
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
-  can be its lines. Without an end, that is the rest of the file. A warning names the last line. A missing bracket
-  does not count, since the next statement starts in the first column all the same.
+  can be its lines. Without an end, that is the rest of the file. Behind an open bracket, or behind
+  `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
+  is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
 - **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
   hide a command, too.
 
