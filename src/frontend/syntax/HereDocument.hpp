@@ -26,7 +26,7 @@ enum class HereDocumentSupport : uint8_t
 };
 
 /// The one place that decides it. `<<<` is not touched by it.
-inline constexpr auto HereDocuments = HereDocumentSupport::Refused;
+inline constexpr auto HereDocuments = HereDocumentSupport::Offered;
 
 /// Whether the tabs at the start of the lines of a here-document are removed.
 enum class TabHandling : uint8_t
@@ -99,6 +99,18 @@ struct HereOperator
 /// @param source The refused lines.
 /// @param scope The names in scope.
 [[nodiscard]] bool isHereTextOpen(std::string_view source, WordScope const& scope);
+
+/// Behind `<<WORD`, its line may only hold more of the command line, since its text starts in the next line:
+/// words, strings and `$(…)` that close there, redirects, `|`, `&&`, `||`, `;`, `&` and further `<<WORD`.
+/// @param rest The line behind the word.
+/// @param scope The names in scope.
+/// @return What else stands there, as the end of a message; nothing if the line is right.
+[[nodiscard]] std::optional<std::string_view> whatCannotFollowHereWord(std::string_view rest,
+                                                                       WordScope const& scope);
+
+/// @param code The source up to a place.
+/// @return Whether a bracket or `$(` is open there.
+[[nodiscard]] bool isInBracketsAt(std::string_view code);
 
 /// Where the lines of here-documents end. All readers of a source ask here, so that they agree.
 /// @param below The source behind the line that starts them.

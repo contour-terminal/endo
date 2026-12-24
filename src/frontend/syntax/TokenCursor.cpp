@@ -1097,6 +1097,12 @@ std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
     return std::nullopt;
 }
 
+std::string_view TokenCursor::sourceBefore(SourceRange const& place) const noexcept
+{
+    auto const behind = sourceBehind(place);
+    return std::string_view { _text.data(), behind.data() };
+}
+
 std::string_view TokenCursor::sourceBehind(SourceRange const& place) const noexcept
 {
     auto const rest = restOfLine(place);

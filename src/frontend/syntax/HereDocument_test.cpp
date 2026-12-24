@@ -339,15 +339,67 @@ TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][
     // With quotes the '\' is text.
     CHECK(inputOf("cat <<'EOF'\none \\\nEOF") == "one \\\n");
     CHECK(inputOf("cat <<\"EOF\"\none \\\nEOF") == "one \\\n");
-    // A command line that goes on has its text behind all of it.
-    for (auto const* const text:
-         { "cat <<EOF \\\n  -n\n| x\nEOF\necho c", "cat \\\n  <<EOF\n| x\nEOF\necho c" })
+    // A `\` can join the lines in front of `<<`, but the text starts in the line behind that one.
+    auto const* const joinedAbove = "cat \\\n  <<EOF\n| x\nEOF\necho c";
+    CHECK(typedInput(joinedAbove).line.parts.size() == 2);
+    CHECK(inputOf(joinedAbove) == "| x\n");
+}
+
+TEST_CASE("Behind a '<<' and its word, only more of the command line can follow", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    for (std::string_view const line: {
+             "cat <<X",
+             "cat <<X > out",
+             "cat <<X >> \"$HOME/x\" 2>&1",
+             "cat <<X > \"log-$(date +%F).txt\"",
+             "cat <<X | grep 'a b' && echo ok; echo done",
+             "cat <<X; cat <<Y",
+             "cat <<X &",
+             "cat \\\n  -n <<X",
+             "git commit -m \"$(cat <<X",
+             "let x = $(cat <<X",
+         })
     {
+        CAPTURE(line);
+        auto const rest = line.substr(line.find('X') + 1);
+        CHECK_FALSE(whatCannotFollowHereWord(rest, TestWordScope { "" }).has_value());
+    }
+    for (std::string_view const rest: {
+             " # a note",
+             " \\",
+             " (* a *)",
+             " &&",
+             " ||",
+             " |",
+             " | \\",
+             " |> println",
+             "; let g (x: 'b) = x",
+             "; println 1",
+             " \"goes on",
+             " 'goes on",
+             " > $(cat <<Y)",
+             " > $(date",
+             ")\"",
+         })
+    {
+        CAPTURE(rest);
+        CHECK(whatCannotFollowHereWord(rest, TestWordScope { "" }).has_value());
+    }
+    // None of its lines runs, also where the line is wrong.
+    for (std::string_view const text: {
+             "cat <<EOF # note \\\ntouch T1\nEOF",
+             "cat <<EOF \\\n -n\nEOF",
+             "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF",
+             "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF",
+             "(cat <<EOF | grep a\ntouch T1\nEOF\n)",
+         })
+    {
+        CAPTURE(text);
         auto const input = typedInput(text);
-        CAPTURE(text, input.messages);
-        REQUIRE(input.messages.empty());
-        REQUIRE(input.line.parts.size() == 2);
-        CHECK(inputOf(text) == "| x\n");
+        CHECK_FALSE(input.line.isIncomplete);
+        CHECK_FALSE(input.messages.empty());
     }
 }
 
@@ -361,7 +413,6 @@ TEST_CASE("A part that is read on its own passes the texts of the parts in front
     CHECK(secondInput("cat <<A; cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A && cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A; cat <<-B\n1\nA\n\t2\n\tB") == "2\n");
-    CHECK(secondInput("cat <<A \\\n ; cat <<B\n1\nA\n2\nB") == "2\n");
     CHECK(secondInput("cat <<A; cat <<<b\n1\nA") == "b\n");
     for (auto const* const text: { "cat <<A; echo x\n1\nA", "cat <<A; echo x\nit's (* \nA\necho y" })
     {

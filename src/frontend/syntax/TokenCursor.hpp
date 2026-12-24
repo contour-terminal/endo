@@ -277,6 +277,9 @@ class TokenCursor
     /// The current token is read again.
     void dropHereDocument();
 
+    /// @return The source in front of a place.
+    [[nodiscard]] std::string_view sourceBefore(SourceRange const& place) const noexcept;
+
     /// @return The source from a place on, up to its end.
     [[nodiscard]] std::string_view sourceBehind(SourceRange const& place) const noexcept;
 

@@ -374,7 +374,6 @@ TEST_CASE("PromptLines.a_here_document_is_never_run")
         { { "cat <<EOF && echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "cat <<EOF ; echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "cat <<EOF || echo second", "@", "EOF" }, "@\n" },
-        { { "cat <<EOF |> println; echo second", "@", "EOF" }, "@\nsecond\n" },
         { { "false && cat <<EOF || echo alt", "@", "EOF" }, "alt\n" },
         { { "true || cat <<EOF && echo alt", "@", "EOF" }, "alt\n" },
         { { "echo first && cat <<EOF && echo last", "@", "EOF" }, "first\n@\nlast\n" },
@@ -478,13 +477,17 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
     auto const place = GENERATE(values<Place>({
         { { "cat {}" }, Here::Takes, "", "T" },
         { { "true; cat {}" }, Here::Takes, "", "T" },
-        { { "cat {} &&" }, Here::Takes, "echo and", "Tand\n" },
-        { { "cat {} ||" }, Here::Takes, "echo or", "T" },
-        { { "false && cat {} ||" }, Here::Takes, "echo or", "or\n" },
-        { { "false && cat {} &&" }, Here::Takes, "echo and", "" },
-        { { "cat {} && # note" }, Here::Takes, "echo and", "Tand\n" },
-        { { "cat {} |" }, Here::Takes, "cat", "T" },
-        { { "cat {} \\", "| cat" }, Here::Takes, "", "T" },
+        { { "cat {} && echo and" }, Here::Takes, "", "Tand\n" },
+        { { "false && cat {} || echo or" }, Here::Takes, "", "or\n" },
+        { { "false && cat {} && echo and" }, Here::Takes, "", "" },
+        { { "cat {} | cat" }, Here::Takes, "", "T" },
+        { { "cat {} > /dev/stderr; echo x" }, Here::Takes, "", "x\n" },
+        // The text starts in the next line, so the command cannot go on there.
+        { { "cat {} &&" }, Here::Refuses, "echo and", "" },
+        { { "cat {} ||" }, Here::Refuses, "echo or", "" },
+        { { "cat {} && # note" }, Here::Refuses, "echo and", "" },
+        { { "cat {} |" }, Here::Refuses, "cat", "" },
+        { { "cat {} \\" }, Here::Refuses, "| cat", "" },
         { { "println \"a\" {}" }, Here::Refuses, "", "" },
         { { "ls |> cat {}" }, Here::Refuses, "", "" },
         { { "if true then cat {}" }, Here::Refuses, "", "" },
@@ -1690,7 +1693,9 @@ TEST_CASE("PromptLines.no_text_runs_behind_a_long_line_or_a_joined_word")
     CAPTURE(joined(given));
     typed.type(given);
     CAPTURE(typed.messages.all);
-    CHECK_FALSE(typed.around.output.take().contains("T"));
+    // A text that `cat` prints is `echo T1`; a line that ran is `T1`.
+    auto const printed = typed.around.output.take();
+    CHECK_FALSE((printed.starts_with('T') || printed.contains("\nT")));
 }
 
 // Composition that is right is never refused, however it is written.
