@@ -47,6 +47,10 @@ namespace endo::codegen
 /// The outcome of writing code: nothing, or why the tree cannot be compiled.
 using Lowered = std::expected<void, CompileError>;
 
+/// @param kind What a node is.
+/// @return What the instructions of such a node do for its place, without those of its children.
+[[nodiscard]] InstructionRole roleOf(typedtree::ExprKind const& kind) noexcept;
+
 /// The error for a part of the tree that a later version of the compiler will accept.
 /// @param what The part.
 /// @param range Its place; without one, that of the expression being lowered is used.

@@ -389,13 +389,14 @@ namespace
         for (auto const& function: builder.functions())
         {
             auto const index = builder.indexOf(function.ref());
-            for (auto const& [instruction, range]: std::views::enumerate(function.ranges()))
+            for (auto const& [instruction, range, role]:
+                 std::views::zip(std::views::iota(uint32_t { 0 }), function.ranges(), function.roles()))
             {
                 // Functions that nothing in the source stands for have no range.
                 if (range == typedtree::SourceRange {})
                     continue;
                 compiled.positions.push_back(
-                    { .function = index, .instruction = static_cast<uint32_t>(instruction), .range = range });
+                    { .function = index, .instruction = instruction, .range = range, .role = role });
             }
             for (auto& local: function.localNames())
                 compiled.localNames.push_back(

@@ -1854,13 +1854,19 @@ TEST_CASE("Trees.what_the_session_needs_to_know")
     CHECK(std::ranges::is_sorted(module.positions, {}, [](SourcePosition const& position) {
         return std::pair { position.function, position.instruction };
     }));
-    for (auto const& [function, instruction, range]: module.positions)
+    for (auto const& [function, instruction, range, role]: module.positions)
     {
         auto const& code = decoded->code.at(function - imported).body.at(instruction);
         INFO(function << ":" << instruction << " " << wasm::opcodeInfo(code.opcode).text);
         CHECK(range.line == function - imported + 1);
         if (code.opcode == wasm::Opcode::I64Add || code.opcode == wasm::Opcode::Throw)
             CHECK(range == at(1, 13, 18));
+        if (code.opcode == wasm::Opcode::I64Add)
+            CHECK(role == InstructionRole::Work);
+        if (code.opcode == wasm::Opcode::End)
+            CHECK(role == InstructionRole::Added);
+        if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)
+            CHECK(role == InstructionRole::Operand);
         if (code.opcode == wasm::Opcode::LocalGet && instruction == 0)
             CHECK(range == at(1, 13, 14));
         if (code.opcode == wasm::Opcode::I64Const && function == imported + 1)

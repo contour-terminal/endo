@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <codegen/InstructionRole.hpp>
 #include <runtime/ValueDisplay.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -21,6 +22,7 @@ struct SourcePosition
     uint32_t function = 0;        ///< The index of the function.
     uint32_t instruction = 0;     ///< The number of the instruction within the function.
     typedtree::SourceRange range; ///< The place.
+    InstructionRole role {};      ///< What it does for it.
 };
 
 /// The name of a local in the source.

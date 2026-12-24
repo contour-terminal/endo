@@ -206,6 +206,8 @@ std::expected<GlobalRef, CompileError> FunctionValues::of(KnownFunction const& f
         | std::ranges::to<std::vector>();
     // As if the source had a lambda that calls the function.
     auto const call = [&](Lowering& lowering) {
+        // But it has none.
+        lowering.code().addOnly();
         auto arguments = std::vector<ExprId> {};
         for (auto const& param: params)
             arguments.push_back(lowering.invent({ .kind = LocalExpr { param.local },

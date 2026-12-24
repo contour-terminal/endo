@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <format>
 #include <iterator>
@@ -48,14 +49,19 @@ void detail::requireUtf8(std::string_view name)
 
 // ---- RangeScope and Temporary
 
-RangeScope::RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range) noexcept:
-    _builder { builder }, _previous { std::exchange(builder._range, range) }
+RangeScope::RangeScope(ExpressionBuilder& builder,
+                       typedtree::SourceRange range,
+                       InstructionRole role) noexcept:
+    _builder { builder },
+    _previous { std::exchange(builder._range, range) },
+    _previousRole { std::exchange(builder._role, role) }
 {
 }
 
 RangeScope::~RangeScope()
 {
     _builder._range = _previous;
+    _builder._role = _previousRole;
 }
 
 Temporary::~Temporary()
@@ -69,6 +75,16 @@ Temporary::~Temporary()
 
 // ---- ExpressionBuilder
 
+namespace
+{
+    /// Whether an instruction only opens, divides or closes a block.
+    bool isFrame(wasm::Opcode opcode) noexcept
+    {
+        using enum wasm::Opcode;
+        return std::ranges::contains(std::array { Block, Loop, TryTable, Else, End }, opcode);
+    }
+} // namespace
+
 void ExpressionBuilder::append(wasm::Instruction const& instruction)
 {
     if (_stage == Stage::Ended)
@@ -76,6 +92,7 @@ void ExpressionBuilder::append(wasm::Instruction const& instruction)
                                           wasm::opcodeInfo(instruction.opcode).text) };
     _instructions.push_back(instruction);
     _ranges.push_back(_range);
+    _roles.push_back(_isAddedOnly || isFrame(instruction.opcode) ? InstructionRole::Added : _role);
 }
 
 std::vector<wasm::Instruction> ExpressionBuilder::takeInstructions()
