@@ -10,8 +10,7 @@ conventions with F#-inspired functional programming.
 
 !!! note "Missing for a while"
     Since version 0.3.0, which has a new language, these are not available yet: tables from the output
-    of commands such as `docker ps`, the debugger (`endo --dap`), and compiling to WebAssembly
-    (`endo -o`). Each of them says so and ends with exit code 1, except that the output of a
+    of commands such as `docker ps`, and compiling to WebAssembly (`endo -o`). Each of them says so and ends with exit code 1, except that the output of a
     command is simply plain text. What else changes is on the page
     [Moving to the New Language](../migration.md).
 

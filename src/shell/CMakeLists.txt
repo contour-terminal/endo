@@ -195,6 +195,7 @@ endif()
 
 add_subdirectory(engine)
 target_sources(endo-shell PRIVATE
+    engine/DebugCommand.hpp engine/DebugCommand.cpp
     engine/EngineCommand.hpp engine/EngineCommand.cpp
     engine/CommandsWithoutShell.hpp
     engine/ProcessHost.hpp engine/ProcessHost.cpp
@@ -215,7 +216,7 @@ if(WIN32)
 else()
     target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
 endif()
-target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
+target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program endo-dap endo-debugger)
 set_property(SOURCE engine/EngineCommand.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              ENDO_ISOLINE_COMMIT="${_endo_isoline_short_commit}")
 
@@ -425,6 +426,12 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        add_test(
+            NAME check-debugger
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-debugger.py
+                --endo-path $<TARGET_FILE:endo-bin>
+        )
+        set_tests_properties(check-debugger PROPERTIES TIMEOUT 300)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)

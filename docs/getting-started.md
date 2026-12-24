@@ -71,8 +71,8 @@ sudo cmake --install build/clang-release
 
 ## Missing for a While
 
-Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps`, the
-debugger (`endo --dap`) and compiling to WebAssembly (`endo -o`) are not available yet. What else
+Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps` and
+compiling to WebAssembly (`endo -o`) are not available yet. What else
 changes is on the page [Moving to the New Language](migration.md).
 
 `endo format` writes a file in the standard form, see [Formatting](format.md).
