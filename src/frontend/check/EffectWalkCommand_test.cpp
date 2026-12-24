@@ -98,12 +98,15 @@ TEST_CASE("EffectWalkCommand: a first stage can read the terminal", "[frontend][
         { "let show (path: str) = ignore (& cat $\"{path}\")\nshow \"a\"\n", "fs.read" },
         { "let show (path: str) = ignore (& grep x (path))\nshow \"a\"\n", "fs.read" },
         { "let show (path: str) = ignore (& head -n (path))\nshow \"a\"\n", "console, fs.read" },
-        // A list may be empty, or end with an option.
+        { "let show (x: str) = ignore (& head (x) a.txt)\nshow \"a\"\n", "fs.read" },
+        // The elements of a list can be options or a `-`, and there may be none.
         { "let show (paths: list<str>) = ignore (& cat ...paths)\nshow [\"a\"]\n", "console, fs.read" },
-        { "let show (paths: list<str>) = ignore (& cat a.txt ...paths)\nshow [\"a\"]\n", "fs.read" },
-        { "let show (paths: list<str>) = ignore (& cat ...paths a.txt)\nshow [\"a\"]\n", "console, fs.read" },
-        { "let show (paths: list<str>) = ignore (& cat ...paths -- -n)\nshow [\"a\"]\n", "console, fs.read" },
-        { "let show (paths: list<str>) = ignore (& wc ...paths a.txt)\nshow [\"a\"]\n", "fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat a.txt ...paths)\nshow [\"a\"]\n", "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& wc ...paths a.txt)\nshow [\"a\"]\n", "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat -- a.txt ...paths)\nshow [\"a\"]\n",
+          "console, fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat ...paths < in.txt)\nshow [\"a\"]\n", "fs.read" },
+        { "let show (paths: list<str>) = ignore (& echo a | cat ...paths)\nshow [\"a\"]\n", "fs.read" },
     });
 }
 

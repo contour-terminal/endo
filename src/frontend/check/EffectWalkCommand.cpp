@@ -108,10 +108,9 @@ namespace
     /// What a word is to a command.
     enum class WordRole : uint8_t
     {
-        Name,    ///< No option, such as the name of a file.
-        Option,  ///< It is written with a `-` in front.
-        Input,   ///< A `-` that is written, which stands for the input; or it may be one.
-        AnyMany, ///< The elements of a list, maybe none.
+        Name,   ///< No option, such as the name of a file.
+        Option, ///< It is written with a `-` in front.
+        Input,  ///< A `-` that is written, which stands for the input; or it may be one.
     };
 
     /// A word with its role.
@@ -121,8 +120,9 @@ namespace
         std::string option; ///< The text of an Option.
     };
 
-    /// A computed value is never a `-` that stands for the input. This rests on the engine, which passes
-    /// `./-` to a built-in command if a value is `-`.
+    /// A word that starts with a computed value is data: never an option, nor a `-` that stands for the input
+    /// (decision R159). This rests on the engine, which has to give it to a built-in command as if it stood
+    /// behind a `--`.
     [[nodiscard]] Word wordFrom(ExpandedWord const& word)
     {
         auto const* const text =
@@ -143,8 +143,9 @@ namespace
         {
             if (argument.kind != syntax::ArgumentKind::Word)
             {
+                // A list passes options along, so each of its elements can also be a `-`.
                 auto const isList = argument.kind == syntax::ArgumentKind::Splat;
-                words.push_back({ .role = isList ? WordRole::AnyMany : WordRole::Name, .option = {} });
+                words.push_back({ .role = isList ? WordRole::Input : WordRole::Name, .option = {} });
                 continue;
             }
             // areWordsCorrect() reports what is wrong with a word. Such a one can be anything.
@@ -198,14 +199,6 @@ namespace
         auto areOptionsOver = false;
         for (auto const& word: wordsOf(stage.arguments))
         {
-            // The number of the elements of a list is not known, so they do not count, and what follows may
-            // be the value of the last one.
-            if (word.role == WordRole::AnyMany)
-            {
-                if (next != ValueOfOption::No || (!row->valued.empty() && !areOptionsOver))
-                    next = ValueOfOption::Maybe;
-                continue;
-            }
             auto const isValue = std::exchange(next, ValueOfOption::No);
             if (isValue == ValueOfOption::Yes)
                 continue;
