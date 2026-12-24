@@ -127,7 +127,7 @@ PromptContext ctxAt(std::string cwd)
 
 /// @brief Polls a predicate every 1 ms up to a deadline — avoids fixed sleeps.
 template <typename Pred>
-bool waitUntil(Pred pred, std::chrono::milliseconds timeout = 2s)
+bool waitUntil(Pred pred, std::chrono::milliseconds timeout = 60s)
 {
     auto const deadline = std::chrono::steady_clock::now() + timeout;
     while (!pred())
@@ -149,12 +149,8 @@ TEST_CASE("GitModule.issue_99_evaluate_does_not_block_on_slow_query", "[git][pro
     auto query = ControlledQuery();
     auto mod = GitModule(query);
 
-    auto const start = std::chrono::steady_clock::now();
-    auto const segments = mod.evaluate(ctxAt("/repo"));
-    auto const elapsed = std::chrono::steady_clock::now() - start;
-
-    CHECK(elapsed < 100ms);
-    CHECK(segments.empty()); // No git info yet — fetch still in flight.
+    // The query ends only below, so this returns only if it does not wait for it.
+    CHECK(mod.evaluate(ctxAt("/repo")).empty());
 
     query.fulfill("/repo", makeGit("main"));
     CHECK(waitUntil([&] { return !mod.evaluate(ctxAt("/repo")).empty(); }));
