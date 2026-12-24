@@ -3,6 +3,9 @@
 # The built-in types, and the built-in functions that the runtime implements. There are these lines:
 #
 #   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
+#   val name : type gives new                  a function whose result holds new values that must be closed
+#   val name : type keeps                      a function that still has its arguments when it has returned
+#   val name : type keeps nothing              one that takes code, but only runs it
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   type Name = …                              any type declaration of the language
@@ -10,6 +13,20 @@
 # Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
 # `integer` is any integer type of a fixed size, `number` is any number type. The marks of a function are
 # what has to be proven for each call; what is not proven is checked when the call runs.
+#
+# Of what a function gives and what must be closed, such as an open file, `gives new` says that nothing else has it.
+# Without it, nobody knows whose it is: Endo never closes it by itself, but warns.
+#
+# Whoever keeps an argument can use a file in it after the call, so Endo does not close that file either. A function
+# that takes a function, `seq`, `lazy` or `ref` must say `keeps` or `keeps nothing`, or the library cannot be read.
+# Any other one keeps nothing, unless it says `keeps`.
+#
+# The `uses` of a function is the only source of its effects, for the checker and for the engine. Without it, the
+# function has none, so whoever adds one looks at what its implementation does. A message to standard error about
+# a failure does not count, nor that a relative path starts at the working directory. A parameter with a function
+# type without `uses` takes any function, and the effects of that one count for the caller, also if the runtime
+# keeps the function, as `Completion.register` does. One that keeps a function has the effect `state`.
+# `process` implies all other effects except `state`, which has to stand beside it.
 #
 # Indices, lengths and counts are `i64`.
 #
@@ -142,9 +159,11 @@ val Command.endLine : str -> str
 
 /// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
 /// it.
-val Prompt.show : 'a -> unit
+val Prompt.show : 'a -> unit uses console
 
 /// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
+/// Reading it has the effect `state`, since each command changes it. A value has no arrow that could carry a
+/// `uses`, so its name stands in changesWithCommands().
 val Prompt.lastExitCode : i64
 
 /// The words of a text, divided at blanks, tabs and line breaks; no word is empty. Only the prompt has it, for
@@ -153,7 +172,7 @@ val Prompt.words : str -> list<str>
 
 /// The paths that a pattern for file names matches, or an `Error` if there are none. Only the prompt has it, for the
 /// words of functions with `...rest`.
-val Prompt.expand : str -> result<list<str>, Error>
+val Prompt.expand : str -> result<list<str>, Error> uses fs.read
 
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
@@ -184,7 +203,7 @@ val sleep : TimeSpan -> unit uses clock
 
 /// Runs a function once and measures how long it takes, in whole milliseconds, cut off. The clock never goes
 /// back, so the time is never negative. The result of the function is dropped.
-val time : (unit -> 'a) -> TimeSpan uses clock
+val time : (unit -> 'a) -> TimeSpan uses clock keeps nothing
 
 # --- Network ---
 
@@ -193,13 +212,13 @@ val time : (unit -> 'a) -> TimeSpan uses clock
 /// this name is replaced. An `Error` if the download fails, the server answers with a status outside of 200
 /// to 299, or the file cannot be written; then a file that was there before stays as it was, and no partial
 /// file is left.
-val fetch : str -> result<str, str> uses net, fs.write
+val fetch : str -> result<str, str> uses net, fs.write, random
 
 /// Serves HTTP on a port of this computer, at 127.0.0.1, until it is interrupted: port, function. The
 /// function gets the path of a request and returns the body of the answer; it is called for one request at a
 /// time. Returns 0 after an interruption, or 1 at once if the port is outside of 1 to 65535 or cannot be
 /// opened.
-val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
+val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge keeps nothing
 
 # --- Text ---
 
@@ -407,7 +426,7 @@ val charRange : str -> str -> list<str>
 /// - `rw`: to read and write a file that exists, from its start
 ///
 /// A directory cannot be opened.
-val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write
+val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write gives new
 
 /// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write
@@ -537,7 +556,7 @@ val DateTime.fromEpoch : i64 -> DateTime
 /// Sets the function that completes the arguments of a command: command, function. The function gets the
 /// arguments before the cursor and the start of the one at the cursor. Replaces the one that was set before
 /// for this command.
-val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state
+val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state keeps
 
 /// A suggestion: text.
 val Completion.entry : str -> Completion
@@ -558,7 +577,7 @@ val Shell.bind : str -> str -> result<unit, Error> uses state
 
 /// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
 /// variables of the environment: script, arguments.
-val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read
+val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read, state
 
 /// Tells the terminal a variable: name, value.
 val Shell.setUserVariable : str -> str -> result<unit, Error> uses console
@@ -573,7 +592,7 @@ val Shell.setUserVariable : str -> str -> result<unit, Error> uses console
 val private Prompt.get : str -> 'a uses state
 
 /// Sets the value of a property: name, value.
-val private Prompt.set : str -> 'a -> unit uses state
+val private Prompt.set : str -> 'a -> unit uses state keeps
 
 /// Sets the function that the shell calls for a property: name, function.
-val private Prompt.setFunction : str -> (unit -> str) -> unit uses state
+val private Prompt.setFunction : str -> (unit -> str) -> unit uses state keeps

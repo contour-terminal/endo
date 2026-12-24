@@ -4,7 +4,7 @@ This document tracks the implementation status of Language Server Protocol (LSP 
 for the Endo language server (`endo --lsp`).
 
 > Since version 0.3.0, the server is a new one, on the front end (`src/frontend`, `src/ide`). It has
-> diagnostics, hover, completion, definitions and formatting. The list below is about the server of the versions up to 0.2.0.
+> diagnostics, hover, completion, definitions and formatting. The list below is about the server of the versions before 0.3.0.
 
 Both communicate via JSON-RPC 2.0 over stdio.
 
@@ -104,6 +104,17 @@ High-value features that significantly improve the day-to-day editing experience
   - [x] Diagnostic `data` field round-trips raw suggestions for code action generation
   - Reuse: `DiagnosticsCollector` already produces `suggestions` vectors per diagnostic
 - [x] `codeAction/resolve`: returns action as-is (all actions are eagerly computed; infrastructure for future deferred actions)
+
+### Effects (the server for the strict language)
+
+These need `EffectChecks::On`, which is not the default yet; until then nothing of this is shown.
+
+- [x] `textDocument/hover`: the effects of functions, fields, cases and properties as they are written, and besides
+      `not declared: net`, `may have further effects` or `effects not known`; also conditions that are not shown, and
+      an ending that waits for a proof
+- [x] `textDocument/codeAction`: one quick fix for each diagnostic with a certain correction, the same that
+      `endo check --fix` writes
+- [ ] The effects of a parameter that takes any function, and of local functions that call one
 
 ### Document Highlight
 

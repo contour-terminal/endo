@@ -21,11 +21,11 @@ namespace
         ClauseKind tree;
     };
 
+    /// A clause without a row is not in the tree: a `decreases` changes nothing that the code does.
     constexpr auto ClauseRows = std::to_array<ClauseRow>({
         { .source = syntax::ClauseKind::Requires, .tree = ClauseKind::Requires },
         { .source = syntax::ClauseKind::Ensures, .tree = ClauseKind::Ensures },
         { .source = syntax::ClauseKind::Invariant, .tree = ClauseKind::Invariant },
-        { .source = syntax::ClauseKind::Decreases, .tree = ClauseKind::Decreases },
     });
 
     /// What happens with a function inside of what is looked at.
@@ -113,7 +113,10 @@ namespace
         {
             for (auto const& clause: clauses.conditions)
             {
-                _found.insert(syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source)->tree);
+                auto const* const row = syntax::findRow(ClauseRows, clause.kind, &ClauseRow::source);
+                if (row == nullptr)
+                    continue;
+                _found.insert(row->tree);
                 condition(*clause.condition);
             }
         }

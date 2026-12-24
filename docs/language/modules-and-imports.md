@@ -107,7 +107,8 @@ println (Prices.withTax 10.0)
   not checked yet, except for commands.
 - A script cannot be imported: `'tool' is a script and cannot be imported`.
 - Modules cannot import each other in a circle.
-- A file `Prices.endoi` beside the module is not read. The import gives a warning.
+- A file `Prices.endoi` beside the module does not change what an import means. If `endo check --signatures` has written
+  it, it shows what the module [offers](check.md#signatures). Any other one gives a warning at the import.
 
 ### Where Modules Are Searched
 
@@ -166,7 +167,7 @@ Its own names go first: a file that defines `map` uses its own `map` from there 
 
 ## Which Features of the Old Language Files Keep
 
-This table is for readers who know the language that `endo FILE` ran up to version 0.2.0. Where a feature is gone, the error
+This table is for readers who know the language that `endo FILE` ran before version 0.3.0. Where a feature is gone, the error
 usually names the replacement.
 
 | Old | In files |

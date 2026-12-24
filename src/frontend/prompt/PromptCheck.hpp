@@ -9,8 +9,10 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptScope.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -41,6 +43,7 @@ struct CheckedPart
     /// The part with its names and types, also after an error in them; for looking at a line. Nothing if it
     /// uses a name whose command did not run.
     std::optional<TypedFile> typed;
+    Ownership ownership;      ///< Who finishes which value in it, if it has types.
     DividedByType divided {}; ///< Whether it has to be read again as several parts; it has no tree then.
     ModuleExports imported;   ///< The sessions whose names the part uses, and the modules that it imports.
 };
@@ -54,13 +57,17 @@ struct CheckedPart
 /// @param imported The modules that the part imports. One that is missing there is no error here; its name
 /// then
 ///                 stands for something that did not run.
+/// @param effects Whether to find out its effects. It declares none, so only what is written has to be right.
+/// @param modules Whether the imported modules have no errors.
 /// @return The tree, or why there is none.
 [[nodiscard]] CheckedPart checkPart(syntax::File file,
                                     std::string_view source,
                                     SessionPart const& part,
                                     PromptScope const& scope,
                                     Catalogue const& catalogue,
-                                    ModuleExports const& imported);
+                                    ModuleExports const& imported,
+                                    EffectChecks effects = DefaultEffectChecks,
+                                    ImportedModules modules = ImportedModules::Right);
 
 /// Adds the sessions that define types.
 /// @param types The types.
@@ -72,5 +79,10 @@ void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known
 /// @param imported The modules that it imports.
 /// @return What it brings into scope.
 [[nodiscard]] BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported);
+
+/// @param source The text of a line or file.
+/// @param place A place in it. An internal error can have none at all, which is line 0.
+/// @return The text there; empty if there is no place, or if it has several lines.
+[[nodiscard]] std::string_view textAt(std::string_view source, SourceRange const& place);
 
 } // namespace endo::frontend

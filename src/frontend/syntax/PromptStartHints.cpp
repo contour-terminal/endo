@@ -71,7 +71,10 @@ std::string equationHint(Start const& start)
 
 std::string programHint(Start const& start)
 {
-    return std::format("write & {} to run the program", shownCode(partOf(start.text)));
+    // Who writes `let ls = & ls -la` has meant an alias, and has its output of that moment.
+    return std::format("write & {} to run the program; an alias is let {} ...args = & cmd ...args",
+                       shownCode(partOf(start.text)),
+                       start.word);
 }
 
 std::string importHint(Start const& start)

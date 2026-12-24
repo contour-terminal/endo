@@ -14,6 +14,8 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/ResultSources.hpp>
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/check/TypeConditions.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -37,6 +39,30 @@ enum class ValueKind : uint8_t
     ReadWrite, ///< A property with both.
 };
 
+/// The answer to a question about a name.
+enum class Answer : uint8_t
+{
+    NotKnown, ///< Nobody has looked.
+    No,
+    Yes,
+};
+
+/// @return Whether an answer has to be taken for a Yes: also if it is not known.
+[[nodiscard]] constexpr bool mayBe(Answer answer) noexcept
+{
+    return answer != Answer::No;
+}
+
+/// The effects of a function, value or property.
+struct ValueEffects
+{
+    EffectScheme type; ///< Those in its type.
+    /// What reading it does: for a property its `get`, for a `let mut` the effect `state`, and nothing for
+    /// any other name. A missing one counts as NotKnownEffects.
+    std::optional<LatentEffects> get;
+    std::optional<LatentEffects> set; ///< For a property, the same for writing it.
+};
+
 /// A function or value of a module.
 struct ModuleValue
 {
@@ -49,6 +75,23 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
+    std::optional<ValueEffects> effects; ///< Its effects. Nothing counts as NotKnownEffects.
+    /// Whether its definition has a condition that its type does not show, in a clause or in a written type;
+    /// or whether it can give out a function that has one.
+    Answer conditions {};
+    /// Whether its code reaches a loop or recursion that ends only if a proof confirms its measure, see
+    /// Ending::WaitsForProof.
+    Answer waitsForProof {};
+    /// What its code does itself, or by what it calls declares, although it does not declare it; for a
+    /// property, both halves. That is an error in the module, but who uses the name does it too.
+    typedtree::EffectSet undeclared;
+    /// Whether it has effects that are neither in its type nor in `undeclared`: Yes if its code reaches
+    /// something that does more than it declares, also in another module. NotKnown if a function is given
+    /// where its effects are not allowed, or if it is not known for what it reaches.
+    Answer furtherEffects {};
+    /// Whose the values are that it gives, if it is a function or property that can be read, see
+    /// Ownership::functions. Before that is found out, nobody is sure.
+    ResultSources sources;
     /// Of a function that only runs a command with the words that it gets: see WordScope::commandOf().
     std::string command;
 };
@@ -83,6 +126,7 @@ struct TypePart
     /// Its type, as that of a function that takes a value of the whole type and returns the part. Nothing if
     /// it has an error.
     std::optional<Scheme> type;
+    EffectScheme effects; ///< The effects in the type of the part, without the function around it.
 };
 
 /// What a case of a union is made of.
@@ -99,6 +143,7 @@ struct ConversionParts
     std::optional<Scheme> base;      ///< Of a function that takes a value and returns it as one of the base.
     std::optional<Scheme> make;      ///< Of the function `Port`.
     std::optional<Scheme> tryToMake; ///< Of the function `tryPort`.
+    EffectScheme effects;            ///< The effects in the base type, without a function around it.
 };
 
 /// What a type is made of. In a TypedFile, the types of the file itself have an empty module; in a
@@ -160,6 +205,9 @@ inline constexpr auto SessionMark = ':';
 /// there twice, with the same interface. A failed import is not there; it has been reported.
 using ModuleExports = std::map<std::string, std::shared_ptr<ModuleInterface const>, std::less<>>;
 
+/// @return Whether the effects of everything in a module are known. Where it is wrong, they are not.
+[[nodiscard]] bool knowsEffects(ModuleInterface const& module);
+
 // }}}
 // {{{ Where modules come from
 
@@ -181,7 +229,9 @@ struct LoadedModule
     /// The file as it was found, with links; its own imports are looked for from here. Empty: the same as
     /// `path`.
     std::filesystem::path location;
-    std::string interfaceFile; ///< The name of a `.endoi` beside it, which nothing reads; empty if none.
+    /// The name of a `.endoi` beside it that `endo check --signatures` has not written, and that nothing
+    /// reads; empty if there is none.
+    std::string interfaceFile;
 };
 
 /// Why a module could not be loaded.

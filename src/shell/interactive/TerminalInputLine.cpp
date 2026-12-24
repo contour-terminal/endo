@@ -8,12 +8,14 @@
 #include <core/platform/PathUtils.hpp>
 #include <core/platform/SystemInfo.hpp>
 #include <core/platform/UserPaths.hpp>
+#include <core/tui/InputEvent.hpp>
 #include <core/tui/Theme.hpp>
 
 #include <chrono>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace endo::interactive
 {
@@ -77,6 +79,35 @@ void TerminalInputLine::takeTerminal()
     _prompt.continueAfterEof();
     _prompt.resume();
     _hasTerminal = true;
+}
+
+void TerminalInputLine::dropTypedAhead()
+{
+    auto& input = _prompt.terminal().input();
+    auto hasDropped = false;
+    auto const drop = [&](core::tui::InputEvent const& event) {
+        auto const* const key = std::get_if<core::tui::KeyEvent>(&event);
+        // Nobody misses an Enter alone.
+        if (key != nullptr ? key->key != core::tui::KeyCode::Enter && key->key != core::tui::KeyCode::KpEnter
+                           : std::holds_alternative<core::tui::PasteEvent>(event))
+            hasDropped = true;
+    };
+    while (true)
+    {
+        while (_runtime->hasBufferedInput())
+            drop(_runtime->popBufferedInput());
+        if (input.inputClosed() || !input.hasWaitingInput())
+            break;
+        input.unread(input.readReadyInput());
+    }
+    if (hasDropped)
+        print({ "endo: the line above was refused, so what was typed behind it does not run" });
+}
+
+void TerminalInputLine::forgetReadKeys()
+{
+    while (_runtime->hasBufferedInput())
+        std::ignore = _runtime->popBufferedInput();
 }
 
 void TerminalInputLine::giveTerminal()

@@ -17,8 +17,10 @@
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Lowering.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
+#include <frontend/check/Reports.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
@@ -28,26 +30,26 @@
 namespace endo::frontend
 {
 
+std::string_view textAt(std::string_view source, SourceRange const& place)
+{
+    // Finds a character by its line and column, which count from 1.
+    auto const offsetOf = [&](uint32_t line, uint32_t column) {
+        auto rest = source;
+        for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, line))
+            rest.remove_prefix(std::min(rest.find('\n'), rest.size() - 1) + 1);
+        for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, column))
+            rest.remove_prefix(rest.empty() ? std::size_t { 0 } : firstCharacterOf(rest).length);
+        return source.size() - rest.size();
+    };
+    // An internal error can have no place at all, which is line 0.
+    if (source.empty() || place.line == 0 || place.line != place.endLine)
+        return {};
+    auto const start = offsetOf(place.line, place.column);
+    return source.substr(start, offsetOf(place.endLine, place.endColumn) - start);
+}
+
 namespace
 {
-    /// @return The text at a place, up to the end of its first line if there are several.
-    [[nodiscard]] std::string_view textAt(std::string_view source, SourceRange const& place)
-    {
-        // Finds a character by its line and column, which count from 1.
-        auto const offsetOf = [&](uint32_t line, uint32_t column) {
-            auto rest = source;
-            for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, line))
-                rest.remove_prefix(std::min(rest.find('\n'), rest.size() - 1) + 1);
-            for ([[maybe_unused]] auto const skipped: std::views::iota(uint32_t { 1 }, column))
-                rest.remove_prefix(rest.empty() ? std::size_t { 0 } : firstCharacterOf(rest).length);
-            return source.size() - rest.size();
-        };
-        if (source.empty() || place.line != place.endLine)
-            return {};
-        auto const start = offsetOf(place.line, place.column);
-        return source.substr(start, offsetOf(place.endLine, place.endColumn) - start);
-    }
-
     [[nodiscard]] syntax::Expr const* expressionOf(syntax::File const& file)
     {
         auto const* const line = file.statements.size() == 1
@@ -361,8 +363,10 @@ namespace
         for (auto const& statement: file.statements)
             if (std::visit(isPrivate, statement->node))
                 diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
-        for (auto const& entry: findNotChecked(file, typedtree::FileKind::Session))
-            diagnostics.notSupported(entry.range, std::format("'{}' is not supported yet", entry.what));
+        // A `decreases` runs without a proof, as in a file.
+        for (auto const& each: findClauses(file))
+            if (each.word != "decreases")
+                diagnostics.notSupported(each.range, std::format("'{}' is not supported yet", each.word));
     }
 
     /// @param name A value whose definition did not run.
@@ -481,7 +485,9 @@ CheckedPart checkPart(syntax::File file,
                       SessionPart const& part,
                       PromptScope const& scope,
                       Catalogue const& catalogue,
-                      ModuleExports const& imported)
+                      ModuleExports const& imported,
+                      EffectChecks effects,
+                      ImportedModules modules)
 {
     auto diagnostics = Diagnostics { file.name };
     if (file.name.empty())
@@ -513,14 +519,33 @@ CheckedPart checkPart(syntax::File file,
     auto known = needed;
     known.insert(shown.records.begin(), shown.records.end());
     result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
-    auto const& typed = *result.typed;
+    auto& typed = *result.typed;
     result.imported = needed;
     addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, catalogue, known, diagnostics);
-    checkRules(typed, catalogue, known, diagnostics, &part);
+    auto ownership = checkRules(typed, catalogue, known, diagnostics, &part);
+    // What has the wrong type can seem to have any effects, or none.
+    if (effects == EffectChecks::Off)
+    {
+        // Such a name can only be a slip.
+        auto reports = Reports {};
+        checkEffectNames(typed.resolved.file, typedtree::FileKind::Session, reports);
+        std::move(reports).moveTo(diagnostics);
+    }
+    else if (!diagnostics.hasErrors())
+        examineEffects(typed,
+                       ownership,
+                       { .checks = effects,
+                         .place = EffectPlace::TypedLine,
+                         .modules = modules,
+                         .extent = FileExtent::Whole },
+                       catalogue,
+                       known,
+                       diagnostics);
 
     if (!diagnostics.hasErrors())
-        result.tree = lower(typed, catalogue, known, diagnostics, &part);
+        result.tree = lower(typed, ownership, catalogue, known, diagnostics, &part);
+    result.ownership = std::move(ownership);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     result.divided = dividedByType(typed, result.diagnostics);
     sharpen(result.diagnostics, typed, source);
@@ -536,7 +561,8 @@ CheckedPart checkPart(syntax::File file,
     }
     // Of the records in scope, the interface holds only those that the part uses.
     addSessionsOf(result.tree->types(), known, needed);
-    result.interface = std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed));
+    result.interface =
+        std::make_shared<ModuleInterface const>(interfaceOf(typed, part.session, needed, &result.ownership));
     result.uses = usesOf(*result.tree);
     result.uses.nameChange = std::max(part.nameChange, scope.nameChangeOf(*result.tree));
     return result;

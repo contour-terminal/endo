@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include <frontend/check/Checker.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -25,7 +26,8 @@ namespace
                             diagnostic.file,
                             diagnostic.range,
                             diagnostic.hint,
-                            diagnostic.cause);
+                            diagnostic.cause,
+                            diagnostic.fix);
         };
         return std::ranges::equal(left, right, {}, parts, parts);
     }
@@ -38,14 +40,17 @@ namespace
                  .source = std::move(source),
                  .tree = {},
                  .diagnostics = {},
-                 .notChecked = {},
+                 .waiting = {},
+                 .notSupported = {},
                  .manualResources = {},
-                 .faultyModules = {} };
+                 .faultyModules = {},
+                 .effects = {},
+                 .unlimitedEffects = {} };
     }
 } // namespace
 
-Checker::Checker(Catalogue const& catalogue, ModuleSource& modules):
-    _catalogue { catalogue }, _modules { modules }
+Checker::Checker(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):
+    _catalogue { catalogue }, _modules { modules }, _effects { effects }
 {
 }
 
@@ -100,7 +105,7 @@ std::vector<CheckResult> Checker::check(std::string source,
     result.diagnostics = std::move(file.diagnostics);
     result.faultyModules = std::move(file.faultyModules);
     auto const part = SessionPart { .session = std::move(session) };
-    completeResult(result, file.typed, _catalogue, file.imported, &part);
+    completeResult(result, file.typed, file.ownership, _catalogue, file.imported, &part);
     results.insert(results.begin(), std::move(result));
     return results;
 }
@@ -126,20 +131,24 @@ ExaminedFile Checker::examineWith(std::string source,
         modules.push_back(std::move(checked));
     }
     auto imports = importsOf(graph.imports, modules);
-    auto typed = checkFile(std::move(file),
-                           source,
-                           fileKindOf(path),
-                           fileAccessOf(path),
-                           _catalogue,
-                           imports.exports,
-                           diagnostics);
+    auto [typed, ownership] =
+        checkFile(std::move(file),
+                  source,
+                  fileKindOf(path),
+                  fileAccessOf(path),
+                  _catalogue,
+                  imports.exports,
+                  diagnostics,
+                  effectStepFor(path.empty() ? EffectPlace::TypedLine : EffectPlace::File, imports));
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
+             .ownership = std::move(ownership),
              .imported = std::move(imports.exports),
              .modules = std::move(graph),
              .diagnostics = listOf(diagnostics),
-             .faultyModules = imports.faulty | std::ranges::to<std::vector>() };
+             .faultyModules = imports.faulty | std::ranges::to<std::vector>(),
+             .effects = _effects };
 }
 
 Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<ProgramModule> const& modules)
@@ -154,6 +163,13 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
         imports.faulty.insert(module.faulty.begin(), module.faulty.end());
     }
     return imports;
+}
+
+EffectStep Checker::effectStepFor(EffectPlace place, Imports const& imports) const
+{
+    return { .checks = _effects,
+             .place = place,
+             .modules = imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty };
 }
 
 Checker::ProgramModule Checker::checkModule(ImportedModule& module,
@@ -185,11 +201,12 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         return programModule(*known);
     }
 
-    auto typed = checkModuleFile(module, _catalogue, imports.exports);
+    auto [typed, ownership] =
+        checkModuleFile(module, _catalogue, imports.exports, effectStepFor(EffectPlace::File, imports));
     ++_checkedModules;
     if (known == variants.end())
     {
-        auto interface = sharedInterfaceOf(typed, module, imports.exports);
+        auto interface = sharedInterfaceOf(typed, ownership, module, imports.exports);
         _interfaces.push_back({ .interface = interface, .needs = imports.needs });
         variants.push_back({ .name = module.name,
                              .source = module.source,
@@ -206,7 +223,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         auto result = resultFor(typed.resolved.file.name, module.name, module.source);
         result.diagnostics = listOf(module.diagnostics);
         result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
-        completeResult(result, typed, _catalogue, imports.exports, nullptr);
+        completeResult(result, typed, ownership, _catalogue, imports.exports, nullptr);
         results->push_back(result);
         known->result = std::move(result);
     }

@@ -1,1 +1,1 @@
-ref_in_loop.endo  not supported yet: the clauses decreases, invariant
+ref_in_loop.endo  not supported yet: the clauses invariant

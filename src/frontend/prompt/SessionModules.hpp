@@ -15,6 +15,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
@@ -54,9 +55,11 @@ class SessionModules
     /// @param catalogue The built-in functions and types; must outlive this object and its copies.
     /// @param files Where the modules are read from; must outlive this object and its copies.
     /// @param folders The folders for modules that every line can use, in this order. They need not exist.
+    /// @param effects Whether effects and endings are checked.
     SessionModules(Catalogue const& catalogue,
                    core::platform::FileSystem const& files,
-                   std::vector<std::filesystem::path> folders);
+                   std::vector<std::filesystem::path> folders,
+                   EffectChecks effects);
 
     /// Which module another one imports.
     struct Need
@@ -166,6 +169,7 @@ class SessionModules
     Catalogue const* _catalogue;
     core::platform::FileSystem const* _files;
     std::vector<std::filesystem::path> _folders;
+    EffectChecks _effects;
     ByPath _kept;                              ///< Those that were given out.
     ByPath _former;                            ///< Those that could not be run.
     std::set<std::string, std::less<>> _names; ///< All names that were given out.

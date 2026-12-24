@@ -11,13 +11,20 @@ file states what it does to the world outside. The prompt keeps the syntax of a 
 There is no converter. When Endo finds something old in a file, the message names the line and what
 to write instead. This page lists the changes in one place.
 
-## Staying with the old release
+## Staying with the old language
 
-The last release with the old language is 0.2.0. It stays on the
-[releases page](https://github.com/contour-terminal/endo/releases); where there is no package for your
-system, build it from the tag of that name. Both read the same files, and a file that you have changed
-for the new language does not run in the old release. So copy `~/.config/endo` aside before you change
-anything in it.
+The last state with the old language is the branch `release/0.2`. There is no package of it, so build it from
+source; what that needs is in the file `docs/getting-started.md` of the branch:
+
+```bash
+git clone --branch release/0.2 https://github.com/contour-terminal/endo.git
+cd endo
+cmake --preset clang-release
+cmake --build --preset clang-release
+```
+
+Both read the same files, and a file that you have changed for the new language does not run with the old one.
+So copy `~/.config/endo` aside before you change anything in it.
 
 ## Do this first
 
@@ -710,4 +717,4 @@ written, it stays as it was.
 
 `endo --check` and `--unused-detection` are replaced by `endo check FILE`.
 
-If you depend on one of these, [stay with the old release](#staying-with-the-old-release) for now.
+If you depend on one of these, [stay with the old language](#staying-with-the-old-language) for now.

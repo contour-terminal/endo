@@ -804,8 +804,9 @@ location.
 ### Unchecked clauses
 
 Each function, and `main`, has a list `notChecked` of the kinds of clauses whose runtime checks are missing
-from the tree: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. `uses` is not
-listed: effects that are not checked do not change what the code does. The Isoline port refuses to compile
+from the tree: `requires`, `ensures`, `where`, `invariant`, `assert`, `assume`. `uses` and `decreases` are not
+listed: effects and measures that are not checked do not change what the code does. The text form also has the word
+`decreases`, but the front end no longer writes it. The Isoline port refuses to compile
 a function whose list is not empty, and refuses to compile the file if the list of `main` is not empty.
 
 ## Meaning

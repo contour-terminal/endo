@@ -250,7 +250,7 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
             return result;
         }
 
-        auto const& [session, layer, range, tree, modules, notices] = **part;
+        auto const& [session, layer, range, tree, modules, notices, effects] = **part;
         show(notices, source);
         _isRunningTyped = ending == Ending::CanFollow;
         auto const outcome = _engine->run(tree, modules, layer);

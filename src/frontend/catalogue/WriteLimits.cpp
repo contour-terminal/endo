@@ -6,7 +6,7 @@
 //     endo-write-limits <output.cpp>
 //
 // The output defines endo::frontend::embeddedLimits() (EmbeddedLimits.hpp). A mistake in the library, or a
-// function whose limits are not known, fails the build.
+// function whose limits are not known or whose `uses` is wrong, fails the build.
 
 #include <cstddef>
 #include <cstdlib>
@@ -62,6 +62,8 @@ int main(int argc, char const* argv[])
         auto const library = checkLibrary(files, ShellProperties);
         if (!library)
             return refuse(library.error());
+        if (auto const wrong = checkLibraryEffects(*library); !wrong.empty())
+            return refuse(wrong);
         // As endo does at its start, where it would be too late to find that a function is missing.
         if (auto const loaded =
                 Catalogue::load(files, library->limits, ShellProperties, MissingLimits::Refused);

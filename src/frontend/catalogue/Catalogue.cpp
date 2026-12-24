@@ -28,6 +28,7 @@
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Effects.hpp>
 
 namespace endo::frontend
 {
@@ -42,20 +43,6 @@ namespace
     /// The file whose names stand for themselves.
     constexpr auto PreludeName = std::string_view { "Prelude" };
 
-    /// The effects that `uses` can name.
-    constexpr auto Effects = std::to_array<std::string_view>({
-        "console",
-        "fs.read",
-        "fs.write",
-        "net",
-        "process",
-        "env",
-        "clock",
-        "random",
-        "state",
-        "diverge",
-    });
-
     /// The marks that a call of a built-in can have. The others belong to nodes that are no calls. The same
     /// table is in src/typedtree/ValidatorDeclarations.cpp, which offers no function to ask.
     constexpr auto CallMarks = std::to_array<MarkKind>({
@@ -64,6 +51,9 @@ namespace
         MarkKind::ShiftAmount,
         MarkKind::NegativeExponent,
     });
+
+    /// The types beside functions whose values can have code in them, or keep it.
+    constexpr auto PlacesOfCode = std::to_array<std::string_view>({ "lazy", "ref", "seq" });
 
     constexpr auto NoContracts = std::string_view { "contracts in library files are not supported yet" };
 
@@ -147,7 +137,7 @@ namespace
     }
 
     /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
-    /// yet.
+    /// yet. A `decreases` is allowed: it says why a function ends, and what the function does stays the same.
     class ContractFinder
     {
       public:
@@ -157,7 +147,8 @@ namespace
         void operator()(syntax::Clauses const& clauses) const
         {
             for (auto const& clause: clauses.conditions)
-                _diagnostics.error(clause.range, std::string { NoContracts });
+                if (clause.kind != syntax::ClauseKind::Decreases)
+                    _diagnostics.error(clause.range, std::string { NoContracts });
         }
 
         void operator()(syntax::Expr const& expr) const { syntax::forEachChild(expr, *this); }
@@ -246,6 +237,7 @@ class Catalogue::Loader
             std::ranges::copy(source.diagnostics.all(), std::back_inserter(errors));
         if (!errors.empty())
             return std::unexpected { std::move(errors) };
+        _catalogue._ownedKinds = closedKinds();
         return std::move(_catalogue);
     }
 
@@ -518,6 +510,18 @@ class Catalogue::Loader
         return type->declaration == nullptr ? 0 : type->declaration->parameters.size();
     }
 
+    /// @return A kind for each type that is `closed by` a function.
+    [[nodiscard]] OwnedKinds closedKinds() const
+    {
+        auto kinds = OwnedKinds::ByModule {};
+        for (auto const& type: _catalogue.types())
+            if (!type.closedBy.empty())
+                kinds[std::string { BuiltinModule }].emplace(
+                    type.name,
+                    OwnedKind { .finishedBy = type.closedBy, .verb = "close", .participle = "closed" });
+        return OwnedKinds { std::move(kinds) };
+    }
+
     /// Reports a type whose closing function cannot close it.
     void checkClosing(Source& source, syntax::ClosedType const& type) const
     {
@@ -576,14 +580,79 @@ class Catalogue::Loader
         auto const* const function = std::get_if<syntax::FunctionType>(&value.type->node);
         if (function == nullptr && !value.marks.empty())
             source.diagnostics.error(value.marks.front().range, "only a function has marks");
+        auto const arity =
+            function == nullptr ? uint32_t { 0 } : static_cast<uint32_t>(function->parameters.size());
+        if (function == nullptr && value.keeps)
+            source.diagnostics.error(value.name.range, "only a function can keep something");
+        if (function != nullptr && !value.keeps && takesCode(*function))
+            source.diagnostics.error(
+                value.name.range,
+                std::format("'{}' takes code that it could keep: write 'keeps' or 'keeps nothing'",
+                            value.name.name));
+        auto sources = ResultSources {};
+        if (value.givesNew)
+            sources = { .hasNew = true,
+                        .isUnsure = false,
+                        .owner = {},
+                        .parameters = std::vector<Kept>(arity, Kept::Never),
+                        .stored = {} };
+        // Without a mark, its type offers no place for what it could keep.
+        sources.stored.assign(arity, { .canBeStored = value.keeps == syntax::NativeKeeps::Arguments });
         addFunction(source,
                     value.name.range,
                     { .name = value.name.name,
                       .type = std::move(signature).scheme(type, std::move(limits)),
-                      .arity = function == nullptr ? 0 : static_cast<uint32_t>(function->parameters.size()),
+                      .effects = function == nullptr ? effectsOfType(*value.type) : effectsOf(*function),
+                      .arity = arity,
                       .isNative = true,
+                      .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
+    }
+
+    /// @return Whether a function that the runtime implements gets something that can have code in it, or a
+    ///         `ref`, by the types of its parameters.
+    [[nodiscard]] static bool takesCode(syntax::FunctionType const& function)
+    {
+        return std::ranges::any_of(function.parameters, [](syntax::FunctionTypeParameter const& parameter) {
+            return hasCode(*parameter.type);
+        });
+    }
+
+    [[nodiscard]] static bool hasCode(syntax::TypeExpr const& type)
+    {
+        auto const* const named = std::get_if<syntax::NamedType>(&type.node);
+        if (std::holds_alternative<syntax::FunctionType>(type.node)
+            || (named != nullptr && std::ranges::contains(PlacesOfCode, named->name)))
+            return true;
+        auto isFound = false;
+        syntax::forEachChild(type, [&]<typename Child>(Child const& child) {
+            if constexpr (std::is_same_v<Child, syntax::TypeExpr>)
+                isFound = isFound || hasCode(child);
+        });
+        return isFound;
+    }
+
+    /// @return The effects of a function that the runtime implements.
+    [[nodiscard]] static EffectScheme effectsOf(syntax::FunctionType const& function)
+    {
+        return effectsOfHead(
+            function.parameters | std::views::transform([](syntax::FunctionTypeParameter const& parameter) {
+                return parameter.type.get();
+            }) | std::ranges::to<std::vector<syntax::TypeExpr const*>>(),
+            function.result.get(),
+            function.uses);
+    }
+
+    /// @return The effects of a function that is written in Endo.
+    [[nodiscard]] static EffectScheme effectsOf(syntax::Binding const& binding)
+    {
+        return effectsOfHead(
+            binding.parameters | std::views::transform([](syntax::Parameter const& parameter) {
+                return parameter.type.get();
+            }) | std::ranges::to<std::vector<syntax::TypeExpr const*>>(),
+            binding.type.get(),
+            binding.clauses.uses);
     }
 
     /// @return The properties as declarations, one on each line, so that their types are read like others.
@@ -697,17 +766,25 @@ class Catalogue::Loader
             takeName(source, binding.target->range, fullName);
             return;
         }
-        if (auto const limits = _limits.find(fullName); limits != _limits.end())
-            scheme.variables = limits->second;
+        auto sources = ResultSources {};
+        if (auto const facts = _limits.find(fullName); facts != _limits.end())
+        {
+            scheme.variables = facts->second.variables;
+            sources = facts->second.sources;
+        }
         else if (_missing == MissingLimits::Refused)
+        {
             source.diagnostics.error(binding.target->range,
                                      std::format("the limits of '{}' are not known", fullName));
+        }
         addFunction(source,
                     binding.target->range,
                     { .name = std::move(fullName),
                       .type = std::move(scheme),
+                      .effects = effectsOf(binding),
                       .arity = static_cast<uint32_t>(binding.parameters.size()),
                       .isNative = false,
+                      .sources = std::move(sources),
                       .marks = {} });
     }
 
@@ -754,7 +831,7 @@ class Catalogue::Loader
     static void checkEffects(Source& source, syntax::EffectList const& uses)
     {
         for (auto const& effect: uses.effects)
-            if (!std::ranges::contains(Effects, effect.name))
+            if (!typedtree::effectNamed(effect.name))
                 source.diagnostics.error(effect.range, std::format("unknown effect '{}'", effect.name));
     }
 

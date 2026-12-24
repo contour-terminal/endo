@@ -116,6 +116,13 @@ class NameReporter
                                             std::string_view name,
                                             syntax::Expr const* value);
 
+    /// Reports a case without its type that is assigned to a property, as in `Prompt.layout <- SingleLine`.
+    /// @param range The place of the case.
+    /// @param property The name of the property with its module.
+    /// @param name A name that is not known.
+    /// @return Whether it is a case of the property's type.
+    [[nodiscard]] bool reportCase(SourceRange range, std::string_view property, std::string_view name);
+
     /// Reports the use of a property or of one of the SessionFunctions that is not possible in the file.
     /// @param range Its place.
     /// @param entry What the search gave for its name.

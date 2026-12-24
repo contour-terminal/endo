@@ -12,7 +12,8 @@
 /// and the conditions of types as they are written.
 ///
 /// A clause belongs to the innermost function around it, or else to `main`. Conditions in declarations of
-/// types are not found: they matter where a value of the type is made.
+/// types are not found: they matter where a value of the type is made. A `decreases` is not found either, as
+/// the code does the same with and without it.
 namespace endo::frontend
 {
 

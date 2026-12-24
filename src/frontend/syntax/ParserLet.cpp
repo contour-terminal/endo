@@ -287,9 +287,11 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
         failReservedAs();
         if (at(Token::Colon))
             binding.type = parseTypeAnnotation();
+        binding.head = spanFrom(start);
         binding.clauses = parseClauses(ClauseOwner::Function);
     }
     auto const equal = peek().range;
+    binding.equals = equal;
     expect(Token::Equal, "after the name in", opening);
     {
         // The scope of a line does not know parameters and the names of a group, so `b` in

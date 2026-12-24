@@ -1259,6 +1259,21 @@ TEST_CASE("PromptComponent.enter_goes_on_with_an_incomplete_line", "[prompt][lan
     CHECK(comp.text() == "more\n");
 }
 
+TEST_CASE("PromptComponent.enter_of_the_keypad", "[prompt]")
+{
+    auto const enter = [](core::tui::Modifier modifiers) {
+        return core::tui::KeyEvent { .key = core::tui::KeyCode::KpEnter, .modifiers = modifiers };
+    };
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    comp.setMultiline(true);
+    type(comp, "enough");
+    // With Shift, it begins a line as the other one does.
+    CHECK(comp.processInput(enter(core::tui::Modifier::Shift)) == PromptComponent::Action::Changed);
+    CHECK(comp.text() == "enough\n");
+    CHECK(comp.processInput(enter(core::tui::Modifier::None)) == PromptComponent::Action::Submit);
+}
+
 TEST_CASE("PromptComponent.completion_leaves_the_cursor_behind_the_word", "[prompt][language]")
 {
     auto language = TestLanguage {};

@@ -126,13 +126,13 @@ ExprId Lowerer::valueOrExit(ExprId wrapped, SourceRange range)
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::TryWith const& node, Position position)
 {
     auto const target = typedtree::TryId { _body.tryCount++ };
-    auto const handled = typeOf(node.arms.front().pattern->id);
+    auto const handled = typeOf(*node.arms.front().pattern);
     auto const body = within({ .target = target, .type = handled }, [&] {
         auto const value = lower(*node.body);
         // An option or result is what is tried, not what the `try` gives.
         return isWrapped(_tree.expr(value).type) ? valueOrExit(value, node.body->range) : value;
     });
-    auto arms = armsOf(node.arms, *node.body, ArmsOf::Try, position);
+    auto arms = armsOf(node.arms, position);
     return add(typedtree::TryWithExpr { .number = target, .catches = handled, .arms = std::move(arms) },
                typeOf(expr),
                expr.range,
@@ -228,7 +228,10 @@ TypeId Lowerer::declaredTypeOf(Target const& function)
         if (auto const* const used = _uses.import(*import))
             return used->type;
     auto const* const builtin = std::get_if<BuiltinRef>(&function);
-    return builtin == nullptr ? _unit : _uses.function(builtin->name).type;
+    if (builtin != nullptr)
+        return _uses.function(builtin->name).type;
+    internalError({}, "a function has no type");
+    return _unit;
 }
 
 TypeId Lowerer::instantiated(TypeId type, std::span<TypeId const> arguments)

@@ -18,10 +18,10 @@ The language since version 0.3.0. Design:
 - [x] Cases missing in a `match`, and results that are ignored, are errors
 - [x] Translation into the typed tree, with a mark at each place that needs a proof
 - [x] Commands and pipelines in files
-- [~] `endo check`: without `--forbid`, `--fresh` and `--signatures`
+- [~] `endo check`, also with `--fix` and `--signatures`: without `--forbid` and `--fresh`
 - [~] Named types with a condition are checked as plain types; `tryPort` is not supported yet
-- [ ] Effects: `uses` is read, not checked
-- [ ] Every recursion and loop ends, or says `uses diverge`
+- [~] Effects: `uses` is checked by `endo check --fix` only
+- [~] Every recursion and loop ends, or says `uses diverge`: checked by `endo check --fix` only
 - [ ] Contracts: `requires`, `ensures`, `where` and the others are read, not checked, and a program with one does not run
 - [ ] Verification: nothing is proven
 - [x] Running programs in it, on Isoline. The files `skipped.txt` in `tests/` name the tests that cannot run yet
@@ -33,7 +33,7 @@ The language since version 0.3.0. Design:
 
 # The language before
 
-From here on, this document describes the language of the versions up to 0.2.0, which ran on CoreVM. It is not updated any
+From here on, this document describes the language of the versions before 0.3.0, which ran on CoreVM. It is not updated any
 more. [Moving to the New Language](docs/migration.md) says what changed.
 
 ## Expressions
