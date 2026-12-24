@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectWalk.hpp>
+
+namespace endo::frontend
+{
+
+EffectsOfFile inferEffects(TypedFile const& file,
+                           Endings const& endings,
+                           Catalogue const& catalogue,
+                           ModuleExports const& imported)
+{
+    return EffectWalk { file, endings, catalogue, imported }.run();
+}
+
+} // namespace endo::frontend

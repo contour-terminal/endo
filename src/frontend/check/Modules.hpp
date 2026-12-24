@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/check/TypeConditions.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -37,6 +38,14 @@ enum class ValueKind : uint8_t
     ReadWrite, ///< A property with both.
 };
 
+/// The effects of a function, value or property.
+struct ValueEffects
+{
+    EffectScheme type; ///< Those in its type.
+    LatentEffects get; ///< For a property, what reading it does.
+    LatentEffects set; ///< For a property, what writing it does.
+};
+
 /// A function or value of a module.
 struct ModuleValue
 {
@@ -48,6 +57,7 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
+    std::optional<ValueEffects> effects; ///< Its effects. Nothing counts as none.
 };
 
 /// What a type is.
@@ -80,6 +90,7 @@ struct TypePart
     /// Its type, as that of a function that takes a value of the whole type and returns the part. Nothing if
     /// it has an error.
     std::optional<Scheme> type;
+    EffectScheme effects; ///< The effects in the type of the part, without the function around it.
 };
 
 /// What a case of a union is made of.
@@ -96,6 +107,7 @@ struct ConversionParts
     std::optional<Scheme> base;      ///< Of a function that takes a value and returns it as one of the base.
     std::optional<Scheme> make;      ///< Of the function `Port`.
     std::optional<Scheme> tryToMake; ///< Of the function `tryPort`.
+    EffectScheme effects;            ///< The effects in the base type, without a function around it.
 };
 
 /// What a type is made of. In a TypedFile, the types of the file itself have an empty module; in a

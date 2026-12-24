@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <map>
+#include <memory>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/ProcessorTime_testing.hpp>
+#include <frontend/check/TestInference.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
+
+using namespace endo::frontend;
+using namespace endo::frontend::testing;
+
+namespace
+{
+
+/// A source with its effects.
+struct Analysed
+{
+    Inferred source;
+    EffectsOfFile effects;
+};
+
+/// @return Endings for which no `while` ends.
+[[nodiscard]] Endings loopsIn(syntax::File const& file)
+{
+    auto endings = Endings {};
+    auto const visit = [&](this auto const& self, auto const& node) -> void {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Stmt>)
+            if (std::holds_alternative<syntax::While>(node.node))
+                endings.loops.emplace(node.id, EndingOf { .ending = Ending::NotShown, .range = node.range, .measure = {} });
+        syntax::forEachChild(node, self);
+    };
+    for (auto const& statement: file.statements)
+        visit(*statement);
+    return endings;
+}
+
+[[nodiscard]] Analysed analysed(std::string_view source,
+                                ModuleExports const& imported = {},
+                                endo::typedtree::FileKind kind = endo::typedtree::FileKind::Script)
+{
+    auto file = inferredWith(source, imported, kind);
+    INFO(source);
+    INFO(messages(file.diagnostics));
+    CHECK(file.diagnostics.empty());
+    auto effects =
+        inferEffects(file.file, loopsIn(file.file.resolved.file), Catalogue::builtIn(), imported);
+    return { .source = std::move(file), .effects = std::move(effects) };
+}
+
+/// @return Effects as `console, net + 0 1`, with the numbers of parameters behind the `+`.
+[[nodiscard]] std::string textOf(LatentEffects const& effects)
+{
+    auto text = effects.own.empty() && !effects.ofParameters.empty() ? std::string {} : toString(effects.own);
+    if (!effects.ofParameters.empty())
+        text += text.empty() ? "+" : " +";
+    for (auto const parameter: effects.ofParameters)
+        text += std::format(" {}", parameter);
+    return text;
+}
+
+[[nodiscard]] syntax::NodeId nodeOf(Analysed const& file, std::string_view name)
+{
+    auto const& bindings = file.source.file.resolved.bindings;
+    auto const binding = std::ranges::find(bindings, name, &ResolvedBinding::name);
+    REQUIRE(binding != bindings.end());
+    return binding->node;
+}
+
+/// @return The effects at each arrow of the type of a definition, with `; ` in between.
+[[nodiscard]] std::string arrowsOf(Analysed const& file, std::string_view name)
+{
+    auto text = std::string {};
+    for (auto const& arrow: file.effects.definitions.at(nodeOf(file, name)).arrows)
+        text += std::format("{}{}", text.empty() ? "" : "; ", textOf(arrow));
+    return text;
+}
+
+/// @return The type of a definition with its effects.
+[[nodiscard]] std::string typeOf(Analysed const& file, std::string_view name)
+{
+    return toString(file.source.file.exports.at(std::string { name }),
+                    file.effects.definitions.at(nodeOf(file, name)));
+}
+
+[[nodiscard]] std::string mainOf(Analysed const& file)
+{
+    return toString(file.effects.main.effects.own);
+}
+
+/// @return One line for each mismatch.
+[[nodiscard]] std::string mismatchesOf(Analysed const& file)
+{
+    constexpr auto Kinds = std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq" });
+    auto text = std::string {};
+    for (auto const& each: file.effects.mismatches)
+        text += std::format("{}:{} {} given {} allowed {}{}{}{}\n",
+                            each.range.line,
+                            each.range.column,
+                            Kinds.at(std::to_underlying(each.kind)),
+                            toString(each.given),
+                            toString(each.allowed),
+                            each.taker.empty() ? "" : " taker " + each.taker,
+                            each.what.empty() ? "" : " what " + each.what,
+                            each.helper.empty() ? "" : " helper " + each.helper);
+    return text;
+}
+
+/// A script and what its top-level code does.
+struct MainRow
+{
+    std::string_view source;
+    std::string_view effects;
+};
+
+void checkMain(std::vector<MainRow> const& rows)
+{
+    for (auto const& [source, effects]: rows)
+    {
+        INFO(source);
+        auto const file = analysed(source);
+        CHECK(mainOf(file) == effects);
+        CHECK(toString(file.effects.main.complete) == effects);
+        CHECK(mismatchesOf(file).empty());
+    }
+}
+
+} // namespace
+
+TEST_CASE("EffectInference: effects arrive at the call, whatever way a function takes", "[frontend][effects]")
+{
+    checkMain({
+        { "let f () = println 1\n", "none" },
+        { "let f () = println 1\nf ()\n", "console" },
+        { "let apply f x = f x\napply println 1\n", "console" },
+        { "let apply f x = f x\nlet callIt g = g ()\napply callIt (fun () -> println 1)\n", "console" },
+        { "let outer f =\n    let inner x = f x\n    inner 1\nouter println\n", "console" },
+        { "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> println \"build\")]\n",
+          "console" },
+        { "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> ())]\n", "none" },
+        { "let give k = k println\ngive (fun g -> g 1)\n", "console" },
+        { "let shout = map (fun (s: str) -> println s)\n", "none" },
+        { "let shout = map (fun (s: str) -> println s)\nignore (shout [\"a\"])\n", "console" },
+        { "for g in [(fun (x: i64) -> println x); (fun _ -> ())] do g 1\n", "console" },
+        { "let id x = x\n(id (fun () -> println 1)) ()\n", "console" },
+        { "ignore ([[\"a\"]] |> map (map println))\n", "console" },
+        { "[\"a\"] |> each (fun s -> println s)\n", "console" },
+        { "ignore ((Some 1).map println)\n", "console" },
+        { "let p = (Some 1).map\nignore (p println)\n", "console" },
+        { "(trim >> println) \"a\"\n", "console" },
+        { "(println << trim) \"a\"\n", "console" },
+        { "(println _) \"a\"\n", "console" },
+        { "\"a\" |> (trim >> println)\n", "console" },
+        { "let later (u: str) = fun () -> fetch u\nignore (later \"a\")\n", "none" },
+        { "let later (u: str) = fun () -> fetch u\nignore ((later \"a\") ())\n", "fs.write, net, random" },
+        { "let compose f g = fun x -> g (f x)\n(compose trim println) \"a\"\n", "console" },
+        { "let compose f g = fun x -> g (f x)\nlet c = compose trim println\n", "none" },
+        { "time (fun () -> println 1)\n|> ignore\n", "console, clock" },
+        { "ignore (exec \"ls\")\n", "none" },
+        { "ignore (exec \"ls\" [])\n", "process" },
+        { "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\"\n", "console" },
+        { "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\" \"b\"\n",
+          "console" },
+        { "let log ...parts = println (join \" \" parts)\nlog ()\n", "console" },
+        { "let all ...steps =\n    for step in steps do step ()\nall (fun () -> println 1) (fun () -> ())\n",
+          "console" },
+        { "let mk () = fun f -> f ()\n(mk ()) (fun () -> println 1)\n", "console" },
+        { "let runAll = each (fun g -> g ())\nrunAll [(fun () -> println 1)]\n", "console" },
+        { "let r = ref 0\n", "state" },
+        { "let fresh () = [1; 2] |> map ref\nignore (fresh ())\n", "state" },
+        { "ignore (force (lazy 1))\n", "none" },
+        { "let f g = force g ()\nf (lazy (fun () -> println 1))\n", "console" },
+        { "let f = if true then println else (fun (_: i64) -> ())\nf 1\n", "console" },
+        { "let f (b: bool) =\n    let g = if b then println else ignore\n    g 1\nf true\n", "console" },
+        { "let r: list<(i64 -> unit uses console)> = [] @ [println]\nr[0] 1\n", "console" },
+    });
+}
+
+TEST_CASE("EffectInference: effects go through patterns", "[frontend][effects]")
+{
+    checkMain({
+        { "match [(fun () -> println 1)] with\n| g :: _ -> g ()\n| [] -> ()\n", "console" },
+        { "match [(fun () -> println 1)] with\n| [g] -> g ()\n| _ -> ()\n", "console" },
+        { "match [(fun () -> println 1)] with\n| _ :: gs -> each (fun g -> g ()) gs\n| [] -> ()\n", "console" },
+        { "match Some (fun () -> println 1) with\n| Some g -> g ()\n| None -> ()\n", "console" },
+        { "let r: result<i64, (unit -> unit uses console)> = Error (fun () -> println 1)\n"
+          "match r with\n| Error g -> g ()\n| Ok _ -> ()\n",
+          "console" },
+        { "type H = { run: unit -> unit uses console }\n"
+          "match { run = fun () -> println 1 } with\n| { run } -> run ()\n",
+          "console" },
+        { "type U =\n    | Go of (unit -> unit uses console)\n    | No\n"
+          "match Go (fun () -> println 1) with\n| Go g -> g ()\n| No -> ()\n",
+          "console" },
+        { "type Box<'a> = { value: 'a }\n"
+          "let box = { value = fun () -> println 1 }\nbox.value ()\n",
+          "console" },
+        { "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a\n"
+          "match Node (Leaf, fun () -> println 1) with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
+          "console" },
+        { "match Some (fun () -> println 1) with\n| (Some g) as all ->\n    match all with\n"
+          "    | Some h -> h ()\n    | None -> ()\n| None -> ()\n",
+          "console" },
+        { "match ((fun () -> println 1), (fun () -> ())) with\n| (g, _) -> g ()\n", "console" },
+        { "match ((fun () -> println 1), (fun () -> ())) with\n| (_, g) -> g ()\n", "none" },
+        { "let (f, n) = ((fun (x: i64) -> println x), 1)\nf n\n", "console" },
+        { "(fun (g, x) -> g x) (println, 1)\n", "console" },
+        { "ignore [for g in [(fun () -> println 1)] -> g ()]\n", "console" },
+        { "((fun () -> println 1), 1).fst ()\n", "console" },
+        { "let g = (Some (fun () -> println 1)) ?| (fun () -> ())\ng ()\n", "console" },
+    });
+}
+
+TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][effects]")
+{
+    /// A source and the effects at the arrows of its definition `f`.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view arrows;
+    };
+    auto const rows = std::vector<Row> {
+        { "let f () = println 1\n", "console" },
+        { "let f g x = g x\n", "none; + 0; + 0" },
+        { "let f g =\n    let inner x = g x\n    inner 1\n", "+ 0; + 0" },
+        { "let f k = k println\n", "+ 0; + 0; console" },
+        { "let f = map (fun (s: str) -> println s)\n", "console" },
+        { "let f a b = fun x -> b (a x)\n", "none; + 0; none; + 1; + 0 1" },
+        { "type H = { run: i64 -> unit uses console }\nlet f (h: H) = h.run 1\n", "console" },
+        { "type Handler = (str -> unit uses net) where true\nlet f (h: Handler) = h \"a\"\n", "net" },
+        { "let f (g: unit -> unit uses net) = g ()\n", "net; net" },
+        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n        f g rest\n",
+          "none; + 0; + 0" },
+        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n"
+          "        f (fun y -> println y) rest\n",
+          "none; + 0; console + 0" },
+        { "let f () = fun g -> g ()\n", "none; + 1; + 1" },
+        { "let f = each (fun g -> g ())\n", "+ 0; + 0" },
+        { "let f () = [fun g -> g ()]\n", "none; none; none" },
+        { "let f () = fun (g: unit -> unit uses net) -> g ()\n", "none; net; net" },
+        { "let f g = g\n", "none" },
+        { "let f (g: unit -> unit) = g\n", "none; + 0; + 0" },
+        { "let f (g: (str -> unit uses console) -> unit) = g println\n", "+ 0; + 0; console" },
+        { "let f () =\n    let mut act = fun () -> ()\n    act <- (fun () -> println 1)\n    act ()\n", "console" },
+        // `break` in front of the head is no matter: the numbers of two functions in a group stay apart.
+        { "let rec f g n = if n == 0 then () else h g (n - 1)\nand h k n =\n    k ()\n    f (fun () -> println 1) n\n",
+          "none; + 0; console + 0" },
+        { "let f (s: seq<i64>) =\n    for x in s do ()\n", "diverge" },
+        { "let f (s: seq<i64>) = Seq.take 3 s\n", "diverge" },
+        { "let f () =\n    while true do ()\n", "diverge" },
+        { "let f g\n    uses net\n  =\n    g ()\n", "net + 0; + 0" },
+    };
+    for (auto const& [source, arrows]: rows)
+    {
+        INFO(source);
+        auto const file = analysed(source);
+        CHECK(arrowsOf(file, "f") == arrows);
+        CHECK(mismatchesOf(file).empty());
+    }
+    CHECK(typeOf(analysed("let shout = map (fun (s: str) -> println s)\n"), "shout")
+          == "list<str> -> list<unit> uses console");
+    auto const handler = analysed("type Handler = (str -> unit uses net) where true\n"
+                                  "let go (h: Handler) (f: str -> unit) = f \"a\"\n");
+    CHECK(typeOf(handler, "go") == "Handler -> (str -> unit) -> unit");
+}
+
+TEST_CASE("EffectInference: a function is given where its effects are not allowed", "[frontend][effects]")
+{
+    /// A source and its mismatches.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view mismatches;
+    };
+    auto const rows = std::vector<Row> {
+        { "let run (f: unit -> unit uses net) = f ()\nrun (fun () -> println 1)\n",
+          "2:5 Argument given console allowed net taker run\n" },
+        { "let run (f: unit -> unit uses net) = f ()\nlet go g = run g\n",
+          "2:16 Argument given none allowed net taker run what g\n" },
+        { "let run (f: unit -> unit uses process) = f ()\nrun (fun () -> println 1)\n", "" },
+        { "let f: unit -> unit = fun () -> println 1\n",
+          "1:23 Written given console allowed none taker f\n" },
+        { "type H = { run: i64 -> unit }\nlet h = { run = println }\n",
+          "2:17 Field given console allowed none taker run\n" },
+        { "type U =\n    | Go of (unit -> unit)\nlet u = Go (fun () -> println 1)\n",
+          "3:12 Field given console allowed none taker Go\n" },
+        { "let mk2 () = fun f -> lazy (f ())\n", "1:29 Lazy given none allowed none what f\n" },
+        { "let hs () = [fun f -> f ()]\nmatch hs () with\n| h :: _ -> h (fun () -> println 1)\n| [] -> ()\n",
+          "3:15 Argument given console allowed none taker hs\n" },
+        { "let x = lazy (println 1)\n", "1:15 Lazy given console allowed none\n" },
+        { "let x = seq { yield (env \"A\") }\n", "1:22 Seq given env allowed diverge\n" },
+        { "let later f = lazy (f ())\n", "1:21 Lazy given none allowed none what f\n" },
+        { "let later (f: unit -> 'a uses none) = lazy (f ())\n", "" },
+        { "let mapSeq f (s: seq<'a>) = seq { for x in s do yield (f x) }\n",
+          "1:56 Seq given none allowed diverge what f\n" },
+        { "let mapSeq (f: 'a -> 'b uses none) (s: seq<'a>) = seq { for x in s do yield (f x) }\n", "" },
+        { "let x = seq { while true do yield 1 }\n", "" },
+        { "let f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper (fun () -> ()))\n",
+          "4:11 Lazy given console allowed none helper helper\n" },
+        { "type Handler = (str -> unit) where true\nlet h = Handler println\n",
+          "2:17 Argument given console allowed none taker Handler\n" },
+    };
+    for (auto const& [source, mismatches]: rows)
+    {
+        INFO(source);
+        CHECK(mismatchesOf(analysed(source)) == mismatches);
+    }
+    auto const written = analysed("let run (f: unit -> unit uses net) = f ()\nrun (fun () -> println 1)\n");
+    REQUIRE(written.effects.mismatches.size() == 1);
+    REQUIRE(written.effects.mismatches.front().written.has_value());
+    CHECK(written.effects.mismatches.front().written->column == 13);
+}
+
+TEST_CASE("EffectInference: an endless sequence is no effect until it runs", "[frontend][effects]")
+{
+    checkMain({ { "let x = seq { while true do yield 1 }\n", "none" } });
+}
+
+TEST_CASE("EffectInference: callers count what a function declares", "[frontend][effects]")
+{
+    checkMain({
+        { "let run f\n    uses console\n  =\n    println \"x\"\n    f ()\n"
+          "run (fun () -> ignore (fetch \"a\"))\n",
+          "console, fs.write, net, random" },
+        { "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore ((mk \"a\") ())\n",
+          "fs.write, net, random" },
+        { "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore (mk \"a\")\n", "none" },
+    });
+    auto const idle = analysed("let f ()\n    uses net\n  = ()\nf ()\n");
+    CHECK(mainOf(idle) == "net");
+    CHECK(toString(idle.effects.main.complete) == "none");
+
+    // An exported function without `uses`: the mistake is there, and not at each caller.
+    auto const exported = analysed("let f (): unit = println 1\nlet private g () = f ()\n",
+                                   {},
+                                   endo::typedtree::FileKind::Module);
+    auto const& body = exported.effects.bodies.at(nodeOf(exported, "f"));
+    CHECK(textOf(body.effects) == "console");
+    auto const& caller = exported.effects.bodies.at(nodeOf(exported, "g"));
+    CHECK(textOf(caller.effects) == "none");
+    CHECK(toString(caller.complete) == "console");
+    CHECK(arrowsOf(exported, "f") == "none");
+}
+
+TEST_CASE("EffectInference: the value of a module is no call", "[frontend][effects]")
+{
+    auto const file = analysed("let p: str -> unit uses console = (println _)\n",
+                               {},
+                               endo::typedtree::FileKind::Module);
+    CHECK(mainOf(file) == "none");
+    CHECK(arrowsOf(file, "p") == "console");
+    CHECK(mismatchesOf(file).empty());
+}
+
+TEST_CASE("EffectInference: modules bring the effects of their interface", "[frontend][effects]")
+{
+    auto exports = exportsOf({ { .name = "Tools",
+                                 .source = "type H = { run: str -> unit uses net }\n"
+                                           "type Handler = (str -> unit uses net) where true\n"
+                                           "let shout (s: str): unit = println s\n"
+                                           "let apply (f: str -> unit): unit = f \"a\"\n"
+                                           "let handlers: list<(str -> unit)> = []\n" } });
+    auto interface = *exports.at("Tools");
+    auto const effects = [](std::vector<LatentEffects> arrows) {
+        return ValueEffects { .type = { .arrows = std::move(arrows) }, .get = {}, .set = {} };
+    };
+    using endo::typedtree::Effect;
+    interface.values.at("shout").effects = effects({ { .own = { Effect::Console }, .ofParameters = {} } });
+    interface.values.at("apply").effects =
+        effects({ { .own = {}, .ofParameters = { 0 } }, { .own = {}, .ofParameters = { 0 } } });
+    interface.values.at("handlers").effects = effects({ { .own = { Effect::Console }, .ofParameters = {} } });
+    std::get<std::vector<TypePart>>(interface.types.at("H").parts->definition).front().effects = {
+        .arrows = { { .own = { Effect::Net }, .ofParameters = {} } }
+    };
+    std::get<ConversionParts>(interface.types.at("Handler").parts->definition).effects = {
+        .arrows = { { .own = { Effect::Net }, .ofParameters = {} } }
+    };
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    auto const mainWith = [&](std::string_view code) {
+        return mainOf(analysed(std::format("import Tools\n{}", code), exports));
+    };
+    CHECK(mainWith("Tools.shout \"a\"\n") == "console");
+    CHECK(mainWith("Tools.apply println\n") == "console");
+    CHECK(mainWith("Tools.apply ignore\n") == "none");
+    CHECK(mainWith("for h in Tools.handlers do h \"a\"\n") == "console");
+    CHECK(mainWith("let go (h: Tools.H) = h.run \"a\"\ngo { run = ignore }\n") == "net");
+    CHECK(mainWith("let go (h: Tools.Handler) = h \"a\"\ngo (Tools.Handler ignore)\n") == "net");
+}
+
+TEST_CASE("EffectInference: a cause leads to the place", "[frontend][effects]")
+{
+    auto const file = analysed("let f () =\n"
+                               "    [1] |> each (fun x -> println x)\n"
+                               "    println 2\n"
+                               "f ()\n");
+    auto const& body = file.effects.bodies.at(nodeOf(file, "f"));
+    REQUIRE(body.causes.size() == 1);
+    CHECK(body.causes.front().name == "println");
+    CHECK(body.causes.front().range.line == 2);
+    CHECK_FALSE(body.causes.front().through.has_value());
+    REQUIRE(file.effects.main.causes.size() == 1);
+    CHECK(file.effects.main.causes.front().name == "f");
+    CHECK(file.effects.main.causes.front().range.line == 4);
+    CHECK(file.effects.main.causes.front().through == nodeOf(file, "f"));
+}
+
+TEST_CASE("EffectInference: what a measure could show is not completed", "[frontend][effects]")
+{
+    auto const source = inferred("let rec f (n: i64): i64 = if n == 0 then 0 else f (n / 2)\n");
+    REQUIRE(source.diagnostics.empty());
+    auto const node = source.file.resolved.bindings.front().node;
+    auto const effectsWith = [&](std::string measure) {
+        auto endings = Endings {};
+        endings.functions.emplace(
+            node, EndingOf { .ending = Ending::NotShown, .range = {}, .measure = std::move(measure) });
+        return inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node);
+    };
+    CHECK(toString(effectsWith({}).complete) == "diverge");
+    CHECK(toString(effectsWith("n").complete) == "none");
+    CHECK(textOf(effectsWith("n").effects) == "diverge");
+}
+
+TEST_CASE("EffectInference: what stands for commands, properties and state never loses an effect",
+          "[frontend][effects]")
+{
+    checkMain({
+        { "& git log\n", "process" },
+        { "let r = ref 0\nr <- 1\nprintln r.value\n", "console, state" },
+    });
+    CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n <- 1\n"), "f") == "state");
+    CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n\n"), "f") == "state");
+    CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
+    CHECK(arrowsOf(analysed("let p with get () = 1\nlet f () = p\n"), "f") == "process");
+}
+
+TEST_CASE("EffectInference: a very large type has one set", "[frontend][effects]")
+{
+    // Each function takes as many functions as all in front of it together.
+    auto source = std::string { "let f0 (x: i64) = println x\nlet p0 = (f0, f0)\n" };
+    constexpr auto Steps = 11;
+    for (auto const index: std::views::iota(1, Steps))
+        source += std::format("let p{} = (p{}, p{})\n", index, index - 1, index - 1);
+    source += std::format("let (a, _) = p{}\n", Steps - 1);
+    auto projection = std::string { "a" };
+    for ([[maybe_unused]] auto const index: std::views::iota(1, Steps))
+        projection += ".fst";
+    CHECK(mainOf(analysed(source + projection + " 1\n")) == "console");
+}
+
+TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]")
+{
+    /// Makes a program of a size.
+    using MakeSource = std::string (*)(int);
+    auto const programs = std::vector<std::pair<int, MakeSource>> {
+        { 1000,
+          [](int count) {
+              auto source = std::string { "let f0 () = println 1\n" };
+              for (auto const index: std::views::iota(1, count))
+                  source += std::format("let f{} () = f{} ()\n", index, index - 1);
+              return source;
+          } },
+        { 100,
+          [](int count) {
+              auto source = std::string { "let rec f0 (n: i64): unit = f1 n\n" };
+              for (auto const index: std::views::iota(1, count))
+                  source += std::format("and f{} (n: i64): unit = f{} n\n", index, (index + 1) % count);
+              return source;
+          } },
+        { 5000,
+          [](int count) {
+              auto source = std::string { "let all = [" };
+              for (auto const index: std::views::iota(0, count))
+                  source += std::format("{}(fun (x: i64) -> println x)", index == 0 ? "" : "; ");
+              return source + "]\nfor f in all do f 1\n";
+          } },
+    };
+    constexpr auto MaxGrowth = 6.0;
+    // Below this, the clock is too coarse to compare.
+    constexpr auto Shortest = 0.002;
+    for (auto const& [half, make]: programs)
+    {
+        auto const timeFor = [&](int count) {
+            auto const file = inferred(make(count));
+            REQUIRE(file.diagnostics.empty());
+            return timeOf([&] { std::ignore = inferEffects(file.file, {}, Catalogue::builtIn(), {}); });
+        };
+        auto const shorter = std::max(timeFor(half), Shortest);
+        CHECK(timeFor(2 * half) < MaxGrowth * shorter);
+    }
+}

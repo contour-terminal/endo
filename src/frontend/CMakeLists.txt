@@ -40,8 +40,19 @@ add_library(endo-frontend-objects OBJECT
     check/CommandWords.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/EffectGraph.hpp
+    check/EffectGraph.cpp
+    check/EffectInference.hpp
+    check/EffectInference.cpp
     check/EffectScheme.hpp
     check/EffectScheme.cpp
+    check/EffectShapes.hpp
+    check/EffectShapes.cpp
+    check/EffectWalk.hpp
+    check/EffectWalk.cpp
+    check/EffectWalkCall.cpp
+    check/EffectWalkCommand.cpp
+    check/EffectWalkState.cpp
     check/Endings.hpp
     check/Exhaustiveness.hpp
     check/Exhaustiveness.cpp
@@ -277,6 +288,8 @@ if(ENDO_TESTING)
         check/ClosestName_test.cpp
         check/CommandBraces_test.cpp
         check/CommandWords_test.cpp
+        check/EffectGraph_test.cpp
+        check/EffectInference_test.cpp
         check/EffectScheme_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
