@@ -39,7 +39,7 @@ plain text. The key differences:
   outside.
 - **Algebraic data types.** Full records, discriminated unions, Option/Result types with
   pattern matching and exhaustiveness checking.
-- **Language server.** Error messages, hover, completion, go-to-definition and formatting.
+- **Language server.** Error messages, hover, completion, go-to-definition, references, rename and formatting.
 - **Type inference.** Most types need not be written; exported definitions of a module do.
 
 **Where Nushell excels:**
@@ -81,8 +81,8 @@ on their foundation:
   and typed pipelines -- without leaving the shell.
 - **Structured output.** Builtins like `ls` and `ps` return typed records instead of
   formatted text.
-- **Editor support.** A language server with diagnostics, hover, completion, go-to-definition and
-  formatting.
+- **Editor support.** A language server with diagnostics, hover, completion, go-to-definition,
+  references, rename and formatting.
 - **Explicit error handling.** Result/Option types with `?` propagation; a failed command in a
   script ends it unless it is handled.
 - **Type inference.** Automatic type deduction with optional annotations.

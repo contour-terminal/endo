@@ -2,6 +2,8 @@ import * as vscode from "vscode";
 import {
   LanguageClient,
   LanguageClientOptions,
+  Location,
+  Position,
   ServerOptions,
   Trace,
 } from "vscode-languageclient/node";
@@ -13,7 +15,27 @@ function getEndoPath(): string {
   return vscode.workspace.getConfiguration("endo").get<string>("path", "endo");
 }
 
-export async function activate(): Promise<void> {
+/** Shows the places behind a code lens. The server sends them in the form of the protocol. */
+async function showReferences(
+  uri: string,
+  position: Position,
+  locations: Location[]
+): Promise<void> {
+  if (!client) {
+    return;
+  }
+  const converter = client.protocol2CodeConverter;
+  await vscode.commands.executeCommand(
+    "editor.action.showReferences",
+    converter.asUri(uri),
+    converter.asPosition(position),
+    locations.map((location) => converter.asLocation(location))
+  );
+}
+
+export async function activate(
+  context: vscode.ExtensionContext
+): Promise<void> {
   // --- LSP Client ---
   const lspEnabled = vscode.workspace
     .getConfiguration("endo")
@@ -47,6 +69,10 @@ export async function activate(): Promise<void> {
         traceLevel === "verbose" ? Trace.Verbose : Trace.Messages
       );
     }
+
+    context.subscriptions.push(
+      vscode.commands.registerCommand("endo.showReferences", showReferences)
+    );
 
     client.start();
   }

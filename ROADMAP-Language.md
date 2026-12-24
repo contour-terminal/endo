@@ -26,7 +26,8 @@ The language since version 0.3.0. Design:
 - [ ] Verification: nothing is proven
 - [x] Running programs in it, on Isoline. The files `skipped.txt` in `tests/` name the tests that cannot run yet
 - [x] Prompt, and `endo format`
-- [~] LSP: diagnostics, hover, completion, definitions and formatting
+- [x] Language server: all that the one before 0.3.0 had, and references and rename in several files; see
+      [ROADMAP-LSP.md](ROADMAP-LSP.md)
 - [x] The switch: nothing runs on CoreVM any more
 
 ---

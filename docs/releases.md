@@ -25,6 +25,12 @@ Endo has a new language, and files for older versions need changes.
   is a warning, and they run
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
 
+**Editors**
+
+- The [language server](language-server.md) is a new one on the new front end, with all that the old one had. References,
+  rename, symbols and the call hierarchy also look at files that are not open
+- A rename is refused if anything would mean something else with the new name
+
 **Shell**
 
 - A line is checked as a whole before anything of it runs

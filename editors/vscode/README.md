@@ -5,7 +5,7 @@ Language support for the [Endo](https://github.com/contour-terminal/endo) shell 
 ## Features
 
 - **Syntax highlighting** -- TextMate grammar covering keywords, strings (shell-style, literal, and F#-style interpolated), numbers, size/timespan literals, comments, operators, and types
-- **Language intelligence** (via LSP) -- mistakes, hover info, completions, go-to-definition, formatting
+- **Language intelligence** (via LSP) -- mistakes with quick fixes, hover info, completions, signature help, go-to-definition, references, rename, outline, call hierarchy, inlay hints, formatting
 - **Code snippets** -- common patterns like `let`, `fun`, `match`, `if`, `for`, `type`, `seq`, `try`
 
 ## Requirements
