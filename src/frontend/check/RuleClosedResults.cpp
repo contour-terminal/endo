@@ -26,6 +26,7 @@ namespace
             _sources { input.file, _values },
             _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
                      .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
+                     .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
                      .isClosing =
                          [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
         {
@@ -70,7 +71,7 @@ namespace
             auto const names = withOtherNames(_file, block, closed, _tests);
             auto const results = closedResultsOf(_file, block, names, _tests);
             if (results.empty())
-                warnOfUnknown(block, closed);
+                warnOfUnknown(block, closed, names);
             for (auto const& [range, name, how, node]: results)
             {
                 auto const isLater = how == GivenAs::Later;
@@ -87,12 +88,13 @@ namespace
         }
 
         /// Warns of values that may be given out in a way that nobody can follow.
-        void warnOfUnknown(syntax::Expr const& block, ClosedNames const& closed)
+        void warnOfUnknown(syntax::Expr const& block, ClosedNames const& closed, ClosedNames const& names)
         {
+            auto const isUsedLater = canBeUsedLater(_file, block, names, _tests);
             for (auto const& [local, name]: closed)
             {
                 auto const kept = _sources.keptIn(block, std::array { local });
-                if (kept != Kept::Never && kept != Kept::Nothing)
+                if (isUsedLater || (kept != Kept::Never && kept != Kept::Nothing))
                     _reports.warning(
                         block.range,
                         std::format("'{}' is closed at the end of this block, which may give it out",

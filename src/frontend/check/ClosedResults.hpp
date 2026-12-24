@@ -65,6 +65,7 @@ struct ValueTests
         canHold; ///< Whether the value of an expression or pattern can have one in it that must be closed.
     /// The arguments of a call that are in its result exactly once for sure, as in `id x`.
     std::function<std::vector<syntax::Expr const*>(syntax::Expr const&)> givenOnBy;
+    NodeTest holdsCode; ///< Whether a value can have code in it that runs later: a function, `lazy` or `seq`.
     ExprTest isClosing; ///< Whether a function closes what it is given.
 };
 
@@ -94,5 +95,15 @@ struct ValueTests
                                                         syntax::Expr const& expr,
                                                         ClosedNames const& closed,
                                                         ValueTests const& tests);
+
+/// Tells whether code that uses a closed value can still run after a block or arm, for what closedResultsOf()
+/// does not find: a function may put it into what it gives, or an assignment may keep it. This is a guess
+/// that is wrong only in one direction.
+/// @param expr The block, or the body of the arm.
+/// @param closed What is closed at its end, see withOtherNames().
+[[nodiscard]] bool canBeUsedLater(TypedFile const& file,
+                                  syntax::Expr const& expr,
+                                  ClosedNames const& closed,
+                                  ValueTests const& tests);
 
 } // namespace endo::frontend

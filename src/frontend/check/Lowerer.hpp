@@ -278,6 +278,8 @@ class Lowerer
                                  Position position);
     /// @return How an arm finishes its new values, in the order in which the tree binds them.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm);
+    /// Lowers the body of a loop, which finishes the elements of a new list.
+    [[nodiscard]] ExprId roundOf(syntax::For const& loop);
     /// @param values What an arm or a round of a loop finishes. Its names are bound already.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(std::span<FinishedValue const> values);
 

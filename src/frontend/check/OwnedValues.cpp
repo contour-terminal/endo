@@ -15,6 +15,13 @@ namespace
     /// What messages say about a value of which only the type variable is known.
     constexpr auto AnyKind = OwnedKind { .finishedBy = {}, .verb = "finish", .participle = "finished" };
 
+    [[nodiscard]] bool isCode(typedtree::Type const& type)
+    {
+        return std::holds_alternative<typedtree::FunctionType>(type)
+               || std::holds_alternative<typedtree::LazyType>(type)
+               || std::holds_alternative<typedtree::SeqType>(type);
+    }
+
     /// Finds values of the kinds.
     /// @param variables Whether a type variable counts.
     [[nodiscard]] HeldTypes::Wanted oneOf(OwnedKinds const& kinds, bool variables)
@@ -31,6 +38,7 @@ OwnedValues::OwnedValues(RuleInput const& input):
     _file { input.file },
     _kinds { input.catalogue.ownedKinds() },
     _held { input.file, input.imported, oneOf(_kinds, false), HeldTypes::Content::AlsoLater },
+    _code { input.file, input.imported, &isCode, HeldTypes::Content::AlsoLater },
     _heldOrOpen { input.file, input.imported, oneOf(_kinds, true), HeldTypes::Content::AlsoLater }
 {
     for (auto const* const module: reachableModules(input.imported))
@@ -93,6 +101,12 @@ bool OwnedValues::canHold(syntax::NodeId node)
 {
     auto const type = typeOf(node);
     return type && _heldOrOpen.holds(*type);
+}
+
+bool OwnedValues::holdsCode(syntax::NodeId node)
+{
+    auto const type = typeOf(node);
+    return type && _code.holds(*type);
 }
 
 bool OwnedValues::holdsKind(syntax::NodeId node)

@@ -229,9 +229,46 @@ void ValueSources::define(syntax::Pattern const& name, bool isFunction)
 {
     auto definition = Definition { .text = std::get<syntax::NamePattern>(name.node).name,
                                    .function = isFunction ? std::optional { name.id } : std::nullopt };
+    if (auto const known = _named.find(name.id); known != _named.end())
+        definition.value = known->second;
     if (auto const* const local = _values.localOf(name.id))
         _locals.insert_or_assign(*local, definition);
     _definitions.insert_or_assign(name.id, definition);
+}
+
+void ValueSources::noteValues(syntax::Pattern const& pattern, syntax::Expr const& subject)
+{
+    auto const& value = withoutParens(subject);
+    auto const all = [&](auto const& patterns, auto const& values) {
+        if (patterns.size() == values.size())
+            for (auto const& [part, each]: std::views::zip(patterns, values))
+                noteValues(*part, *each);
+    };
+    std::visit(Overloaded {
+                   [&](syntax::NamePattern const& /*node*/) { _named.insert_or_assign(pattern.id, &value); },
+                   [&](syntax::AsPattern const& node) {
+                       noteValues(*node.name, value);
+                       noteValues(*node.pattern, value);
+                   },
+                   [&](syntax::TuplePattern const& node) {
+                       if (auto const* const tuple = std::get_if<syntax::Tuple>(&value.node))
+                           all(node.elements, tuple->elements);
+                   },
+                   [&](syntax::ListPattern const& node) {
+                       if (auto const* const list = std::get_if<syntax::List>(&value.node))
+                           all(node.elements, list->elements);
+                   },
+                   [&](syntax::ConstructorPattern const& node) {
+                       auto const* const callee = node.argument ? calleeOf(_file, value) : nullptr;
+                       auto const* const made = callee == nullptr ? nullptr : caseOf(_file, *callee);
+                       if (made == nullptr || made->name != node.name)
+                           return;
+                       if (auto const given = givenIn(_file, value); given.size() == 1)
+                           noteValues(*node.argument, *given.front());
+                   },
+                   [](auto const& /*node*/) {},
+               },
+               pattern.node);
 }
 
 template <typename Part>
@@ -247,6 +284,9 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
         if (auto const* const local = _values.localOf(part.id))
             if (auto const known = _locals.find(*local); known != _locals.end())
                 _definitions.insert_or_assign(part.id, known->second);
+        if (auto const* const match = std::get_if<syntax::Match>(&part.node))
+            for (auto const& arm: match->arms)
+                noteValues(*arm.pattern, *match->subject);
     }
     auto const inside = [&](auto const& child) {
         collect(child, found);
@@ -267,6 +307,8 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
             {
                 if (!isFunction(binding))
                 {
+                    if (let->kind == syntax::LetKind::Plain || let->kind == syntax::LetKind::Manual)
+                        noteValues(*binding.target, *binding.body);
                     syntax::forEachChild(binding, inside);
                     continue;
                 }
@@ -483,6 +525,16 @@ ValueSources::Held ValueSources::ofName(syntax::Expr const& name, Target const* 
     {
         auto const known = _definitions.find(name.id);
         auto const text = known == _definitions.end() ? std::string_view { "_" } : known->second.text;
+        if (known != _definitions.end() && known->second.value != nullptr)
+        {
+            // Another name for one value is as good as the first one.
+            auto const& value = heldIn(*known->second.value);
+            auto const isOther = !value.hasNew && !value.isUnsure && !value.isCircle && value.owner.empty()
+                                 && value.locals.size() == 1;
+            if (isOther && value.locals.begin()->second.kept == Kept::Once
+                && !value.locals.begin()->second.isFunction)
+                return value;
+        }
         held.locals.emplace(nameOf(local->local), Held::Local { .kept = Kept::Once, .text = text });
         return held;
     }

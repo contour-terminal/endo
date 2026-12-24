@@ -697,3 +697,15 @@ TEST_CASE("Lowering: an arm closes only what is new")
           .parts = { R"((arm (tuple (bind 4 "g") (case "Ok" (bind 5 "n"))) (block (cleanup (5 (builtin "File.close"))))" } },
     });
 }
+
+TEST_CASE("Lowering: a loop over new values closes each of them")
+{
+    auto const shape = shapeOf("let openAll (): list<FileHandle> = unreachable\n"
+                               "let f (hs: list<FileHandle>): unit =\n"
+                               "    for h in openAll () do println (File.readLine h)\n"
+                               "    for h in hs do println (File.readLine h)\n");
+    CAPTURE(shape);
+    auto const first = shape.find("(cleanup (2 (builtin \"File.close\")))");
+    REQUIRE(first != std::string::npos);
+    CHECK(shape.find("(builtin \"File.close\")", first + 30) == std::string::npos);
+}

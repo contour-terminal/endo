@@ -468,12 +468,27 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
 {
     return loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
                     statement.range,
-                    [&] {
-                        auto const finished = _ownership.loops.find(loop.pattern->id);
-                        return finished == _ownership.loops.end()
-                                   ? lower(*loop.body)
-                                   : closing(*loop.body, cleanupOf(finished->second), Position::Inner);
-                    });
+                    [&] { return roundOf(loop); });
+}
+
+ExprId Lowerer::roundOf(syntax::For const& loop)
+{
+    auto const finished = _ownership.loops.find(loop.pattern->id);
+    if (finished == _ownership.loops.end())
+        return lower(*loop.body);
+    // In the tree, a block closes only what it binds itself.
+    auto children = std::vector<ExprId> {};
+    auto cleanup = std::vector<typedtree::LocalCleanup> {};
+    for (auto const& [element, close]: cleanupOf(finished->second))
+    {
+        auto const value = localAt(element, loop.pattern->range);
+        auto const local = newLocal(_tree.expr(value).type);
+        children.push_back(
+            add(typedtree::LetExpr { .local = local, .name = {} }, _unit, loop.pattern->range, { value }));
+        cleanup.push_back({ .local = local, .close = close });
+    }
+    children.push_back(lower(*loop.body));
+    return add(typedtree::BlockExpr { std::move(cleanup) }, _unit, loop.body->range, std::move(children));
 }
 
 ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)

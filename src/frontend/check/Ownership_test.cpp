@@ -400,6 +400,18 @@ TEST_CASE("Ownership: whoever is not sure never closes a value, but warns")
                         "    | Ok h -> Some h |> Option.map (fun k -> (1, k))\n    | Error _ -> None\n",
               .text = "",
               .arms = "20: gives h\n" },
+            // Two names of one value, in two paths.
+            { .source =
+                  "let f (p: str) (c: bool): option<FileHandle> =\n    match make p with\n    | Ok h ->\n    "
+                  "    let manual k = same h\n        match (h, Some k) with\n        | (a, Some b) -> if c "
+                  "then Some a else Some b\n        | _ -> Some h\n    | Error _ -> None\nlet g (): bool =\n "
+                  "   match f \"a\" true with\n    | Some h -> look h\n    | None -> false\n",
+              .text = "",
+              .arms = "20: gives h\n28: File.close h\n" },
+            { .source = "let f (p: str) (c: bool): option<FileHandle> =\n    match make p with\n    | Ok h "
+                        "->\n        if c then File.close h\n        [h; h].head\n    | Error _ -> None\n",
+              .text = "20:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
             // A name for one of two values.
             { .source = "let f (c: bool): option<FileHandle> =\n    match (make \"a\", make \"b\") with\n"
                         "    | (Ok a, Ok b) ->\n        let manual k = if c then a else b\n        Some k\n"
@@ -478,6 +490,21 @@ TEST_CASE("Ownership: whoever is not sure never closes a value, but warns")
             // A function that nobody has looked at.
             { .source = "let f (get: unit -> FileHandle): bool =\n    match get () with\n    | h -> look h\n",
               .text = "20:7 nobody is known to close 'h' -> if it is yours, close it\n",
+              .arms = "" },
+            // Code that uses it may still run afterwards.
+            { .source = "type Reader = { next: unit -> bool }\nlet reader (h: FileHandle): Reader = { next = "
+                        "fun () -> look h }\nlet f (p: str): option<Reader> =\n    match make p with\n    | "
+                        "Ok h -> Some (reader h)\n    | Error _ -> None\n",
+              .text = "22:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source =
+                  "let f (p: str): bool =\n    let mut read: unit -> bool = fun () -> true\n    match make p "
+                  "with\n    | Ok h -> read <- (fun () -> look h)\n    | Error _ -> ()\n    read ()\n",
+              .text = "21:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (ps: list<str>): bool =\n    let mut read: unit -> bool = fun () -> true\n    "
+                        "for h in openAll ps do read <- (fun () -> look h)\n    read ()\n",
+              .text = "",
               .arms = "" },
             // Loops.
             { .source = "let f (ps: list<str>): unit =\n    for h in openAll ps do println (look h)\n",

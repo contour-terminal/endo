@@ -26,6 +26,7 @@ OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):
     _sources { input.file, _values },
     _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
              .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
+             .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
              .isClosing = [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
 {
 }
@@ -76,7 +77,11 @@ void OwnershipAnalysis::found(syntax::Stmt const& /*statement*/, syntax::For con
         if (kind != nullptr && local != nullptr)
             finishes.push_back({ .kind = kind, .names = { *local } });
     });
-    if (!finishes.empty())
+    auto names = ClosedNames {};
+    for (auto const& each: finishes)
+        names.emplace(each.names.front(), ClosedName {});
+    if (!finishes.empty()
+        && !canBeUsedLater(_file, *loop.body, withOtherNames(_file, *loop.body, names, _tests), _tests))
         _result.loops.insert_or_assign(loop.pattern->id, std::move(finishes));
 }
 

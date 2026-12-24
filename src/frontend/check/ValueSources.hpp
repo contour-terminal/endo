@@ -104,6 +104,8 @@ class ValueSources
     {
         std::string_view text;
         std::optional<syntax::NodeId> function; ///< The key in _functions, if it is a function of the file.
+        /// What it is a name for, if a pattern takes that as a whole; null if it does not.
+        syntax::Expr const* value = nullptr;
     };
 
     /// A function of the file.
@@ -133,6 +135,8 @@ class ValueSources
     template <typename Part>
     void collect(Part const& part, std::vector<Source>& found);
     void define(syntax::Pattern const& name, bool isFunction);
+    /// Notes which names of a pattern stand for a whole expression that is written in the subject.
+    void noteValues(syntax::Pattern const& pattern, syntax::Expr const& subject);
     /// Finds out what these functions give, which can call each other.
     void examine(std::span<Source const> functions);
     [[nodiscard]] Function functionOf(syntax::Binding const& binding);
@@ -200,6 +204,8 @@ class ValueSources
     OwnedValues& _values;
     std::map<typedtree::LocalId, Definition>
         _locals; ///< Those of the current definition; only for collect().
+    std::unordered_map<syntax::NodeId, syntax::Expr const*>
+        _named;                                                  ///< See Definition::value, by the patterns.
     std::unordered_map<syntax::NodeId, Definition> _definitions; ///< By the uses and definitions of locals.
     std::unordered_map<syntax::NodeId, Function> _functions;     ///< By the nodes of their names.
     std::unordered_map<syntax::NodeId, Held> _held;              ///< The answers of heldIn().

@@ -64,12 +64,11 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
                 auto const& value = *std::ranges::find_if(found.values, [&](ArmValues::Value const& each) {
                     return std::ranges::contains(each.locals, finished.names.front());
                 });
-                if (!isTakenCareOf(body, value.names))
-                    warnOfUnknown(value.pattern->id,
-                                  value.pattern->range,
-                                  value.names.at(value.locals.front()).text,
-                                  *finished.kind,
-                                  true);
+                warnOfUnknown(value.pattern->id,
+                              value.pattern->range,
+                              value.names.at(value.locals.front()).text,
+                              *finished.kind,
+                              true);
                 break;
             }
         }
@@ -124,7 +123,8 @@ OwnershipAnalysis::Outcome OwnershipAnalysis::outcomeOf(syntax::Expr const& body
     };
     if (std::ranges::none_of(results, isGivenOut))
     {
-        if (kept != Kept::Never && kept != Kept::Nothing)
+        if ((kept != Kept::Never && kept != Kept::Nothing)
+            || (results.empty() && canBeUsedLater(_file, body, names, _tests)))
             return Outcome::NotSure;
         reportFinished(body, results, false, kind);
         return Outcome::Finished;

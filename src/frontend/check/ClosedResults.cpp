@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <ranges>
@@ -45,6 +46,18 @@ namespace
         { .name = "snd", .number = "1" },
         { .name = "trd", .number = "2" },
     });
+
+    /// @return Whether a condition holds for an expression or statement in a part of a program.
+    template <typename Part, typename Condition>
+    [[nodiscard]] bool anyIn(Part const& part, Condition const& condition)
+    {
+        if constexpr (std::is_same_v<Part, syntax::Expr> || std::is_same_v<Part, syntax::Stmt>)
+            if (condition(part))
+                return true;
+        auto isFound = false;
+        syntax::forEachChild(part, [&](auto const& child) { isFound = isFound || anyIn(child, condition); });
+        return isFound;
+    }
 
     /// What is asked about the values in an expression.
     class Values
@@ -466,6 +479,52 @@ std::vector<ClosedResult> closedResultsOf(TypedFile const& file,
                                           ValueTests const& tests)
 {
     return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed, tests }.find(expr);
+}
+
+bool canBeUsedLater(TypedFile const& file,
+                    syntax::Expr const& expr,
+                    ClosedNames const& closed,
+                    ValueTests const& tests)
+{
+    auto const isOutlasting = [&]<typename Part>(Part const& part) {
+        if constexpr (std::is_same_v<Part, syntax::Expr>)
+        {
+            auto const* const assignment = std::get_if<syntax::Binary>(&part.node);
+            return assignment != nullptr && assignment->op == syntax::BinaryOp::Assign
+                   && tests.holdsCode(assignment->right->id);
+        }
+        return false;
+    };
+    if (closed.empty() || (!tests.holdsCode(expr.id) && !anyIn(expr, isOutlasting)))
+        return false;
+    auto const isUse = [&]<typename Part>(Part const& part) {
+        if constexpr (std::is_same_v<Part, syntax::Expr>)
+        {
+            auto const* const local =
+                std::holds_alternative<syntax::Name>(part.node) ? rootLocalOf(file, part) : nullptr;
+            return local != nullptr && closed.contains(local->local);
+        }
+        return false;
+    };
+    auto const isCode = [&]<typename Part>(Part const& part) {
+        if constexpr (std::is_same_v<Part, syntax::Expr>)
+        {
+            auto const isWritten = std::holds_alternative<syntax::Lambda>(part.node)
+                                   || std::holds_alternative<syntax::PlaceholderLambda>(part.node)
+                                   || std::holds_alternative<syntax::Lazy>(part.node)
+                                   || std::holds_alternative<syntax::Seq>(part.node);
+            return (isWritten || (calleeOf(file, part) != nullptr && tests.holdsCode(part.id)))
+                   && anyIn(part, isUse);
+        }
+        else
+        {
+            auto const* const let = std::get_if<syntax::Let>(&part.node);
+            return let != nullptr && std::ranges::any_of(let->bindings, [&](syntax::Binding const& binding) {
+                       return !binding.parameters.empty() && anyIn(*binding.body, isUse);
+                   });
+        }
+    };
+    return anyIn(expr, isCode);
 }
 
 } // namespace endo::frontend
