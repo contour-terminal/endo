@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <http/HttpClient.hpp>
+
 #include <chrono>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -32,6 +35,7 @@ struct WebFetchConfig
 /// - max_length: Max characters in returned content (default: 30000).
 ///
 /// Converts HTML to markdown, pretty-prints JSON, and returns other content as-is.
+/// Does not follow a redirect: it tells the new address, which needs a call and a question of its own.
 /// Includes a 15-minute in-memory cache.
 class WebFetchTool final: public AgentTool
 {
@@ -46,7 +50,19 @@ class WebFetchTool final: public AgentTool
     [[nodiscard]] auto execute(nlohmann::json const& arguments)
         -> std::expected<ToolResult, ToolError> override;
 
-    [[nodiscard]] auto riskLevel() const noexcept -> ToolRisk override { return ToolRisk::ReadOnly; }
+    /// The address tells the server whatever the agent puts into it, so each one is asked about.
+    [[nodiscard]] auto riskLevel() const noexcept -> ToolRisk override { return ToolRisk::Unknown; }
+
+    /// @brief Makes the request for an address.
+    /// @param url The address.
+    /// @param config The limits.
+    /// @return A request that follows no redirect.
+    [[nodiscard]] static auto requestFor(std::string url, WebFetchConfig const& config) -> http::HttpRequest;
+
+    /// @brief Tells the agent about a redirect.
+    /// @param response What a server has answered.
+    /// @return The new address, as an error of the tool; nothing if the response is no redirect.
+    [[nodiscard]] static auto redirectIn(http::HttpResponse const& response) -> std::optional<ToolResult>;
 
     /// @brief Converts HTML content to simplified markdown.
     /// @param html The HTML source to convert.
@@ -54,10 +70,12 @@ class WebFetchTool final: public AgentTool
     [[nodiscard]] static auto htmlToMarkdown(std::string_view html) -> std::string;
 
   private:
-    /// @brief Extracts content type from HTTP response headers.
+    /// @brief Finds a header in an HTTP response.
     /// @param headers The response headers.
-    /// @return The content type string (e.g., "text/html"), or empty if not found.
-    [[nodiscard]] static auto extractContentType(std::vector<std::string> const& headers) -> std::string;
+    /// @param wanted The name of the header, in lower case.
+    /// @return Its value (e.g., "text/html"), or empty if not found.
+    [[nodiscard]] static auto headerValue(std::vector<std::string> const& headers, std::string_view wanted)
+        -> std::string;
 
     /// A cached fetch result.
     struct CacheEntry
