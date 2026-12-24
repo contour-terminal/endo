@@ -266,9 +266,10 @@ void PersistentHistory::markLastResult(int exitCode)
 
     auto& entry = _richEntries[*_lastAddedIndex];
 
+    // A command that is already in the history stays there, also if it fails or is ended with Ctrl-C.
     if (exitCode != 0 && !entry.persisted)
         return;
-    entry.persisted = exitCode == 0;
+    entry.persisted = true;
     store(entry);
 }
 
@@ -287,11 +288,8 @@ void PersistentHistory::store(HistoryEntry& entry)
         entry.executionCount = it->executionCount + 1;
         stored->erase(it);
     }
-    if (entry.persisted)
-    {
-        evictIfNeeded(*stored);
-        stored->push_back(entry);
-    }
+    evictIfNeeded(*stored);
+    stored->push_back(entry);
     write(*std::move(stored));
 }
 

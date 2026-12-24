@@ -1226,6 +1226,10 @@ history [N | search PATTERN | clear]
 **Description:** Displays the command history with numbered entries. When called without
 arguments, lists all entries. Supports viewing a subset, searching, and clearing.
 
+A new command is saved for later sessions once it has succeeded. One that is already saved stays when it
+fails or is ended with Ctrl+C. Shells that run at the same time save to the same file and keep each other's
+commands, but a running shell does not show what the others have added since it started.
+
 **Subcommands:**
 
 | Subcommand | Description |

@@ -32,7 +32,8 @@ struct HistoryEntry
 /// @brief Persistent command history that saves to a YAML file on disk.
 ///
 /// Tracks execution frequency and timestamps for smarter completion ranking.
-/// New commands are only persisted after successful execution (exit code 0).
+/// New commands are only persisted after successful execution (exit code 0). Those that are persisted stay,
+/// also when they fail later.
 /// On first run, auto-imports history from fish, zsh, or bash.
 class PersistentHistory final: public History
 {
@@ -112,7 +113,7 @@ class PersistentHistory final: public History
 
     /// @brief Changes one entry in the file and leaves the others, which another shell can have written
     /// since load(). Two shells that do this in the same moment can still lose a line.
-    /// @param entry The entry; it is taken out if it is not persisted. It gets the count of all shells.
+    /// @param entry The entry, which becomes the latest one. It gets the count of all shells.
     void store(HistoryEntry& entry);
 
     /// @brief Replaces the file atomically.
