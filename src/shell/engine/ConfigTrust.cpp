@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <format>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -127,14 +128,29 @@ namespace
 ConfigHash hashOf(std::filesystem::path const& folder, std::span<frontend::NeededFile const> files)
 {
     auto hasher = core::Sha256 {};
-    for (auto const& [path, text]: files)
-    {
+    auto const addPath = [&](std::filesystem::path const& path) {
         // Empty on another drive.
         auto shown = path.lexically_relative(folder);
         if (shown.empty())
             shown = path;
         addSized(hasher, bytesOf(shown.make_preferred()));
+    };
+    auto const addText = [&](std::string const& text) {
         addSized(hasher, std::as_bytes(std::span { text }));
+    };
+    // All members, so that none is forgotten when there is one more.
+    for (auto const& [path, text, location, imports]: files)
+    {
+        addPath(path);
+        addText(text);
+        addPath(location);
+        addText(std::to_string(imports.size()));
+        for (auto const& [name, found, target]: imports)
+        {
+            addText(name);
+            addPath(found);
+            addPath(target);
+        }
     }
     return hasher.finish();
 }
