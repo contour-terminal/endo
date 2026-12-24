@@ -236,7 +236,8 @@ ExprId Lowerer::pipe(syntax::Expr const& expr, syntax::Binary const& node, Posit
     give(application, value);
     // It is computed before all that stands behind the `|>`.
     std::ranges::rotate(application.given, application.given.end() - 1);
-    return finish(std::move(application), typeOf(expr), expr.range, position);
+    // The call stands for what is behind the `|>`: that is what fails, and where a debugger is.
+    return finish(std::move(application), typeOf(expr), node.right->range, position);
 }
 
 ExprId Lowerer::compose(syntax::Expr const& expr, syntax::Binary const& /*node*/, Position /*position*/)

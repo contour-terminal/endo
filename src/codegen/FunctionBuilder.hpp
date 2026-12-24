@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include <codegen/InstructionRole.hpp>
 #include <isoline/binary/Module.hpp>
 #include <isoline/binary/NameSection.hpp>
 #include <isoline/binary/Opcode.hpp>
@@ -206,14 +207,15 @@ struct Handler
 
 class ExpressionBuilder;
 
-/// Restores a builder's source range when it goes out of scope (ExpressionBuilder::within).
+/// Restores a builder's source range and role when it goes out of scope (ExpressionBuilder::within).
 class [[nodiscard]] RangeScope
 {
   public:
     /// Sets the range of @p builder until this object is destroyed.
     /// @param builder The builder, which has to outlive this object.
     /// @param range The range.
-    RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range) noexcept;
+    /// @param role What the instructions do for it.
+    RangeScope(ExpressionBuilder& builder, typedtree::SourceRange range, InstructionRole role) noexcept;
 
     RangeScope(RangeScope const&) = delete;
     RangeScope& operator=(RangeScope const&) = delete;
@@ -224,6 +226,7 @@ class [[nodiscard]] RangeScope
   private:
     ExpressionBuilder& _builder;
     typedtree::SourceRange _previous;
+    InstructionRole _previousRole;
 };
 
 /// Writes a sequence of instructions without locals and control flow: the initial value of a global, and the
@@ -248,15 +251,29 @@ class ExpressionBuilder
     /// Sets the source range of the following instructions until the result goes out of scope, which restores
     /// the old one.
     /// @param range The range.
+    /// @param role What they do for it.
     /// @return The object to keep for as long as the range is to hold.
-    [[nodiscard]] RangeScope within(typedtree::SourceRange range) noexcept
+    [[nodiscard]] RangeScope within(typedtree::SourceRange range,
+                                    InstructionRole role = InstructionRole::Added) noexcept
     {
-        return RangeScope { *this, range };
+        return RangeScope { *this, range, role };
     }
+
+    /// Marks the following instructions as added, until the result goes out of scope. They keep the range.
+    /// @return The object to keep for as long as that is to hold.
+    [[nodiscard]] RangeScope adding() noexcept { return within(_range); }
+
+    /// Marks all following instructions as added, whatever within() says: the source has no such function.
+    void addOnly() noexcept { _isAddedOnly = true; }
 
     /// The source range of every instruction so far, by the instruction's index.
     /// @return The ranges, valid until the next instruction.
     [[nodiscard]] std::span<typedtree::SourceRange const> ranges() const noexcept { return _ranges; }
+
+    /// What every instruction so far does for its range, by the instruction's index. Those that only open,
+    /// divide or close a block are added, whatever was said.
+    /// @return The roles, valid until the next instruction.
+    [[nodiscard]] std::span<InstructionRole const> roles() const noexcept { return _roles; }
 
     /// Appends an instruction that needs nothing but its operands on the stack, such as `i32.add`.
     /// @param opcode The instruction.
@@ -349,7 +366,10 @@ class ExpressionBuilder
 
     std::vector<wasm::Instruction> _instructions; ///< The instructions; moved out at the end.
     std::vector<typedtree::SourceRange> _ranges;  ///< The range of each; stays.
+    std::vector<InstructionRole> _roles;          ///< The role of each; stays.
     typedtree::SourceRange _range {};             ///< The range of the next one; all 0 until one is set.
+    InstructionRole _role {};                     ///< The role of the next one.
+    bool _isAddedOnly = false;                    ///< Whether addOnly() was called.
     Stage _stage = Stage::Open;                   ///< Whether more may follow.
 };
 

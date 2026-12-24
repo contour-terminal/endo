@@ -9,6 +9,7 @@ using enum wasm::Opcode;
 
 void Countdown::count()
 {
+    auto const scope = _code.adding();
     auto const ask = [&] {
         _code.emit(Call, _module.runtimeFunction("check"));
     };
@@ -43,6 +44,7 @@ void Countdown::load(Place place)
     _place = place;
     if (place == Place::Global)
         return;
+    auto const scope = _code.adding();
     if (!_local)
         _local = _code.local(wasm::I32);
     _code.emit(GlobalGet, _module.runtimeGlobal("countdown"));
@@ -53,6 +55,7 @@ void Countdown::writeBack()
 {
     if (_place == Place::Global)
         return;
+    auto const scope = _code.adding();
     _code.emit(LocalGet, *_local);
     _code.emit(GlobalSet, _module.runtimeGlobal("countdown"));
 }

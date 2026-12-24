@@ -52,6 +52,8 @@ class System
         std::filesystem::path endoProgram;                              ///< Runs `.endo` files.
         runtime::natives::Colors colors = runtime::natives::Colors::No; ///< Whether to print with colors.
         platform::ProcessManager& processes = nativeProcesses();        ///< Starts programs.
+        /// In which process group it starts them.
+        commands::ProgramGroup programGroup = commands::ProgramGroup::Shared;
         /// The files; those of redirects are always those of this computer.
         core::platform::FileSystem& files = core::platform::NativeFileSystem::instance();
         /// Describes entries of directories; null for those of this computer.
@@ -90,11 +92,13 @@ class System
     ///                text.
     /// @param properties The properties of the shell; must outlive the session. Without them, programs that
     ///                   use one are faulty.
+    /// @param debugger Stops the programs; must outlive the session. With it they run much slower.
     /// @return The session; or why programs cannot be run here.
     [[nodiscard]] std::expected<runtime::Session, std::string> createSession(
         runtime::Host& host,
         runtime::ValueDisplay* display = nullptr,
-        runtime::ShellProperties* properties = nullptr);
+        runtime::ShellProperties* properties = nullptr,
+        isoline::debug::Debugger* debugger = nullptr);
 
     /// @return The languages that commands highlight.
     [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& highlighters() const noexcept

@@ -18,6 +18,7 @@ if(ENDO_USE_ISOLINE)
         FunctionBuilder.hpp
         FunctionValues.cpp
         FunctionValues.hpp
+        InstructionRole.hpp
         Linking.cpp
         Linking.hpp
         Loops.hpp
