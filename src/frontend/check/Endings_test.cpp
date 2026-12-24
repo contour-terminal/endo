@@ -447,6 +447,19 @@ TEST_CASE("Endings: a measure has to name something that changes")
     CHECK_THAT(endingsIn("let rec f (n: i64): i64\n    decreases n\n  = if n == 0 then 0 else g n\n"
                          "and g (n: i64): i64\n    decreases n\n  = f (n - 1)"),
                !Catch::Matchers::ContainsSubstring("decreases"));
+    // Two parameters change their places on the way round, or one gets the value of the other.
+    for (auto const* const calls: { "g b a else 0", "g b b else 0" })
+    {
+        CAPTURE(calls);
+        CHECK_THAT(
+            endingsIn(std::format("let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > b then {}\n"
+                                  "and g (x: i64) (y: i64): i64\n    decreases x\n  = f x y",
+                                  calls)),
+            Equals("f WaitsForProof, g WaitsForProof"));
+    }
+    CHECK_THAT(endingsIn("let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > b then g a a else 0\n"
+                         "and g (x: i64) (y: i64): i64\n    decreases y\n  = f x y"),
+               Equals("f WaitsForProof, g WaitsForProof\n2:5 " + call));
     // A call in the body changes what is in the ref.
     CHECK_THAT(
         endingsIn("let pop (q: ref<list<i64>>): unit = q <- tail q.value\nlet queue = ref [1; 2]\n"
