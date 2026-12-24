@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -29,12 +30,15 @@ inline constexpr auto CheckedSession = std::string_view { "session:file" };
 ///                    the words of a command.
 /// @param part The name of the tree of a session, and what it is as a part of a typed line. Null for every
 ///             other file.
+/// @param moduleName The name of a module in the whole program, if its tree has to have it; empty for that of
+///                   its file.
 /// @return The tree; nothing if there is an error, or if finishTree() finds a mistake.
 [[nodiscard]] std::optional<typedtree::Tree> lower(TypedFile const& file,
                                                    Catalogue const& catalogue,
                                                    ModuleExports const& imported,
                                                    Diagnostics& diagnostics,
-                                                   SessionPart const* part = nullptr);
+                                                   SessionPart const* part = nullptr,
+                                                   std::string moduleName = {});
 
 /// The last step of the lowering: validates a tree and numbers its marks.
 /// @param tree The tree.

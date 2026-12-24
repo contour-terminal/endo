@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
@@ -641,6 +642,7 @@ class Parser
     [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();
+    [[nodiscard]] bool startsUnion();
     [[nodiscard]] UnionDecl parseUnionDecl();
     [[nodiscard]] std::vector<FieldDecl> parseCaseParts();
     [[nodiscard]] AliasDecl parseAliasDecl();
@@ -662,6 +664,9 @@ class Parser
     void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     void placeInBackground(Item& item, Joiner joiner);
+    void failBackgroundValue();
+    [[nodiscard]] bool isBehindValueOfPart() const noexcept;
+    void checkAddress(SourceRange const& word);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item finishCommand(SourceRange const& start, CommandExpr read);
@@ -715,6 +720,8 @@ class Parser
     [[nodiscard]] WordPart parseExpansion();
     void divideExpansion(CommandArgument& argument, Token kind, std::string const& name);
     void guardPath(CommandArgument& argument);
+    void makeOneWord(CommandArgument& argument, std::string_view command);
+    [[nodiscard]] ExprPtr makeNotEmpty(SourceRange const& range, std::string message, ExprPtr value);
     [[nodiscard]] std::string rootPathMessage(SourceRange const& lead) const;
     [[nodiscard]] ExprPtr parseVariable();
     [[nodiscard]] ExprPtr parseExitCode();
@@ -724,6 +731,7 @@ class Parser
 
     void checkSubstitutionEnd();
     void checkSubstitutedFunction();
+    [[nodiscard]] bool failShellCommand(SyntaxToken const& program);
     void checkVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeBuiltinCall(std::string_view function,
@@ -749,6 +757,8 @@ class Parser
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
     void warnOfFunction(ProgramStage const& stage);
+    [[nodiscard]] static BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept;
+    [[nodiscard]] std::string quotedExpansion(SourceRange const& word) const;
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void leaveCommand();

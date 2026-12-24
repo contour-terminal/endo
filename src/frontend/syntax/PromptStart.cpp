@@ -98,13 +98,20 @@ namespace
                && withoutBlanks(rest.substr(name.size())).starts_with('=');
     }
 
-    /// `import Tools.Text`; `import screenshot.png` is a program.
+    /// `import Tools.Text`
     [[nodiscard]] bool isImport(Start const& start)
     {
         auto const name = wordOf(behindWord(start));
         return hasWord(start, "import") && !name.empty() && dottedName(name) == name
                && std::ranges::all_of(name | std::views::split('.'),
                                       [](auto part) { return isCapitalized(std::string_view { part }); });
+    }
+
+    /// `import lower`, `import "Text.endo"`. Never the program of this name: that of ImageMagick writes the
+    /// file that it is given, so a slip would overwrite a module.
+    [[nodiscard]] bool isWrongImport(Start const& start)
+    {
+        return hasWord(start, "import") && !isImport(start);
     }
 
     /// `open Text` with a module `Text` in scope; `open Documents` is a program.
@@ -598,6 +605,10 @@ namespace
         rule(isSequence, StartKind::Construct),
         rule(isModuleDefinition, StartKind::Construct),
         rule(isImport, StartKind::Construct),
+        { .matches = isWrongImport,
+          .kind = StartKind::Ambiguous,
+          .message = "'import' needs the name of a module",
+          .hint = importHint },
         rule(isOpen, StartKind::Construct),
         rule(isExport, StartKind::Export),
         rule(isExit, StartKind::Exit),
@@ -679,12 +690,15 @@ namespace
         return *findRowIf(StartRules, [&](StartRule const& row) { return row.matches(start); });
     }
 
-    /// The names in scope, and those whose definition failed as if they were values.
+    /// The names in scope, and those whose definition failed as if they were values or modules.
     class ScopeWithUndefined final: public WordScope
     {
       public:
         /// @param scope The names in scope; must outlive this object.
-        explicit ScopeWithUndefined(WordScope const& scope) noexcept: _scope { &scope } {}
+        /// @param kind What the others are.
+        ScopeWithUndefined(WordScope const& scope, WordKind kind) noexcept: _scope { &scope }, _kind { kind }
+        {
+        }
 
         [[nodiscard]] WordMeaning meaningOf(std::string_view name) const override
         {
@@ -692,7 +706,7 @@ namespace
                 return _scope->meaningOf(name);
             if (_asked.empty())
                 _asked = name;
-            return { .kind = WordKind::Value, .origin = WordOrigin::User };
+            return { .kind = _kind, .origin = WordOrigin::User };
         }
 
         /// @return The first such name that a rule has asked for; empty if there was none.
@@ -700,6 +714,7 @@ namespace
 
       private:
         WordScope const* _scope;
+        WordKind _kind;
         mutable std::string _asked; ///< Only notes a question, as the interface is constant.
     };
 
@@ -712,15 +727,19 @@ namespace
     {
         if ((kind != StartKind::Command && kind != StartKind::StructuredList) || isMarkedCommand(start))
             return std::nullopt;
-        auto const scope = ScopeWithUndefined { start.scope };
-        auto const asIfDefined = ruleOf(readStart(start.text, scope)).kind;
-        if (scope.asked().empty() || asIfDefined == kind || asIfDefined == StartKind::Command)
-            return std::nullopt;
-        return PromptStart {
-            .kind = StartKind::Ambiguous,
-            .message = undefinedMessage(shownCode(scope.asked()), start.scope.whyUndefined(scope.asked())),
-            .hint = std::format("write it again, or & {} for a program of that name", shownCode(start.word))
-        };
+        for (auto const meaning: { WordKind::Value, WordKind::Module })
+        {
+            auto const scope = ScopeWithUndefined { start.scope, meaning };
+            auto const asIfDefined = ruleOf(readStart(start.text, scope)).kind;
+            if (scope.asked().empty() || asIfDefined == kind || asIfDefined == StartKind::Command)
+                continue;
+            return PromptStart { .kind = StartKind::Ambiguous,
+                                 .message = undefinedMessage(shownCode(scope.asked()),
+                                                             start.scope.whyUndefined(scope.asked())),
+                                 .hint = std::format("write it again, or & {} for a program of that name",
+                                                     shownCode(start.word)) };
+        }
+        return std::nullopt;
     }
 } // namespace
 

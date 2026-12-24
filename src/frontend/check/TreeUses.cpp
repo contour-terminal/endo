@@ -99,7 +99,12 @@ typedtree::Generic genericFrom(std::span<TypeLimit const> limits)
 
 std::string accessorName(std::string_view property, syntax::AccessorKind half)
 {
-    return std::format("{}{}", property, half == syntax::AccessorKind::Set ? ".set" : "");
+    // The number of a second property of this name comes last, as in typedtree::exportNamesOf().
+    auto const mark = std::min(property.find(SessionMark), property.size());
+    return std::format("{}{}{}",
+                       property.substr(0, mark),
+                       half == syntax::AccessorKind::Set ? ".set" : "",
+                       property.substr(mark));
 }
 
 typedtree::UsedFunction const& TreeUses::function(std::string_view name)

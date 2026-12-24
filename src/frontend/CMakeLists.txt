@@ -90,6 +90,8 @@ add_library(endo-frontend-objects OBJECT
     check/LowererWrapped.cpp
     check/Lowering.hpp
     check/Lowering.cpp
+    check/ModuleCheck.hpp
+    check/ModuleCheck.cpp
     check/Modules.hpp
     check/Modules.cpp
     check/NameErrors.hpp
@@ -165,6 +167,10 @@ add_library(endo-frontend-objects OBJECT
     prompt/PromptView.hpp
     prompt/PromptView.cpp
     prompt/PromptViewContents.hpp
+    prompt/SessionFileCheck.hpp
+    prompt/SessionFileCheck.cpp
+    prompt/SessionModules.hpp
+    prompt/SessionModules.cpp
     syntax/Command.hpp
     syntax/CommandWord.hpp
     syntax/CommandWord.cpp
@@ -329,6 +335,9 @@ if(ENDO_TESTING)
         prompt/PromptFeed_test.cpp
         prompt/PromptScope_test.cpp
         prompt/PromptView_test.cpp
+        prompt/PromptTypes_test.cpp
+        prompt/SessionFile_test.cpp
+        prompt/TestFrontEnd.hpp
         prompt/TestPrompt.hpp
         syntax/Corpus_test.cpp
         syntax/DroppedSyntax_test.cpp

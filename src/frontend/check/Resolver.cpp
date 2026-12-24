@@ -129,6 +129,9 @@ namespace
             _locals.leave();
             _result.mainLocalCount = _localCount;
             findUnused();
+            _result.lost.assign_range(_reporter.lostNames());
+            if (_result.kind == typedtree::FileKind::Session)
+                _result.opened = std::make_shared<NameTable const>(_lookup.openedNames());
         }
 
       private:

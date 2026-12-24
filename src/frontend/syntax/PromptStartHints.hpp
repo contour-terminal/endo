@@ -93,6 +93,9 @@ inline constexpr auto ListCommands = std::to_array<ListCommand>({
 /// @return How to write each reading of a value in front of what looks like arguments.
 [[nodiscard]] std::string programHint(Start const& start);
 
+/// @return How to write the module of `import lower` or `import "Text.endo"`, and the program `import`.
+[[nodiscard]] std::string importHint(Start const& start);
+
 /// @return How to write each reading of `gcc-13 a.c` with a value `gcc`.
 [[nodiscard]] std::string calculationHint(Start const& start);
 

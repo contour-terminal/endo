@@ -65,9 +65,10 @@ TypedFile infer(ResolvedFile file,
     auto result = TypedFile { .resolved = std::move(file) };
     auto declared = DeclaredTypes { shown };
     auto unifier = Unifier { [&](TypeName const& type, TypeLimit limit) {
-        return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
-                                            : declared.meets(type, limit);
-    } };
+                                return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
+                                                                    : declared.meets(type, limit);
+                            },
+                             [&](TypeName const& type) { return declared.textOf(type); } };
     auto errors = TypeErrors { unifier, result.resolved.misread };
     auto types = Inferrer { result.resolved, catalogue, imported, declared, unifier, errors }.run();
     if (shown != nullptr && result.resolved.file.name.empty())

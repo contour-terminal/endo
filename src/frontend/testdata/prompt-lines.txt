@@ -836,7 +836,16 @@
 => command
 
 > import screenshot.png
+=> error: 'import' needs the name of a module
+
+> & import screenshot.png
 => command
+
+> import lower
+=> error: 'import' needs the name of a module
+
+> import "Text.endo"
+=> error: 'import' needs the name of a module
 
 # --- Programs by path ---
 

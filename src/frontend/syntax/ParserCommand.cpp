@@ -78,6 +78,40 @@ namespace
                          .hint = "write a condition, such as: if File.exists path then" },
     };
 
+    /// What a warning says if a program behind a `|` has the name of a function of the user. In the texts,
+    /// `{}` stands for the name.
+    struct FunctionAsProgram
+    {
+        WordKind kind;            ///< What the name is.
+        std::string_view message; ///< What happens.
+        std::string_view hint;    ///< What to write.
+        std::string_view called;  ///< The hint if arguments follow.
+    };
+
+    constexpr auto MeansProgram =
+        std::string_view { "if you mean the program, write '&' in front of the command" };
+    constexpr auto ReadsNothing =
+        std::string_view { "it reads no input; if you mean the program, write '&' in front of the command" };
+    constexpr auto RunsProgram = std::string_view { "'{}' is a function, but this runs the program '{}'" };
+
+    constexpr auto FunctionsAsPrograms = std::to_array<FunctionAsProgram>({
+        { .kind = WordKind::Function,
+          .message = RunsProgram,
+          .hint = "write | ({})",
+          .called = "write | ({} …)" },
+        { .kind = WordKind::UnitFunction,
+          .message = RunsProgram,
+          .hint = ReadsNothing,
+          .called = ReadsNothing },
+        { .kind = WordKind::VariadicFunction,
+          .message = "a function with '...rest' is not used behind a '|'; this runs the program '{}'",
+          .hint = MeansProgram,
+          .called = MeansProgram },
+    });
+
+    /// The built-in commands whose arguments are exactly one word each.
+    constexpr auto OneWordCommands = std::to_array<std::string_view>({ ".", "cd", "source" });
+
     /// The words that end a branch, but would be read as arguments.
     constexpr auto BranchWords = std::array { Word::Else, Word::Elif };
 
@@ -226,19 +260,23 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
     return command;
 }
 
-/// Warns if a program behind a `|` has the name of a function that would be called at the start of a line.
+/// Warns if a program behind a `|` has the name of a function of the user, or of one whose definition had a
+/// mistake. For names of the library there is no warning, since many programs have the same.
 void Parser::warnOfFunction(ProgramStage const& stage)
 {
     if (_failed || _scope == nullptr || stage.kind != ProgramKind::Name || stage.program.parts.size() != 1)
         return;
     auto const& name = stage.program.parts.front().text;
+    if (auto const why = _scope->whyUndefined(name); !why.empty())
+        _diagnostics.warning(stage.program.range,
+                             std::format("{}; this runs the program '{}'", undefinedMessage(name, why), name),
+                             std::string { MeansProgram });
     auto const meaning = _scope->meaningOf(name);
-    if (meaning.kind == WordKind::VariadicFunction && meaning.origin == WordOrigin::User)
-        _diagnostics.warning(
-            stage.program.range,
-            std::format("a function with '...rest' is not used behind a '|'; this runs the program '{}'",
-                        name),
-            "if you mean the program, write '&' in front of the command");
+    auto const* const row = findRow(FunctionsAsPrograms, meaning.kind, &FunctionAsProgram::kind);
+    if (row != nullptr && meaning.origin == WordOrigin::User)
+        _diagnostics.warning(stage.program.range,
+                             filled(row->message, name),
+                             filled(stage.arguments.empty() ? row->hint : row->called, name));
 }
 
 /// Reads the source behind the last token as words of a command again, after a part that is an expression.
@@ -361,6 +399,10 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
     parseWords(stage);
+    if (auto const* const builtin = builtinOf(stage);
+        builtin != nullptr && std::ranges::contains(OneWordCommands, builtin->name))
+        for (auto& argument: stage.arguments)
+            makeOneWord(argument, builtin->name);
     stage.range = spanFrom(start);
     return stage;
 }
@@ -388,7 +430,7 @@ void Parser::checkProgramName()
         return;
     auto const text = std::string_view { token.text };
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
-    if (failForeignCommand())
+    if (failForeignCommand() || (_layout.closer == ')' && failShellCommand(token)))
         return;
     // `& !ok` is as wrong as `& ! ok`.
     auto const program = _dialect == Dialect::Prompt && text.starts_with('!') ? text.substr(0, 1) : text;
@@ -552,6 +594,7 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     }
     argument.range = spanFrom(start);
     guardPath(argument);
+    checkAddress(argument.range);
     checkComma(argument);
     return argument;
 }

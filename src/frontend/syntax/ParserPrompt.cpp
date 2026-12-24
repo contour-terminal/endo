@@ -389,15 +389,58 @@ void Parser::placeInBackground(Item& item, Joiner joiner)
         return std::holds_alternative<FunctionStage>(stage);
     };
     if (command == nullptr || std::ranges::any_of(command->stages, isFunction))
-        fail(peek().range,
-             "only programs and built-in commands can run in the background, not functions or values",
-             "leave the '&' out; '&&' runs the next command if this one succeeds");
+        failBackgroundValue();
     else if (joiner != Joiner::Always)
         fail(peek().range,
              "'&' cannot start several commands in the background",
              "write a command with '&' on its own, or let a shell run them: sh -c '… && …' &");
     else
         command->placement = JobPlacement::Background;
+}
+
+/// Fails because the current token, a `&`, stands behind a function or value.
+void Parser::failBackgroundValue()
+{
+    fail(peek().range,
+         "only programs and built-in commands can run in the background, not functions or values",
+         "leave the '&' out; '&&' runs the next command if this one succeeds, and (& command)? is what a "
+         "command prints, as an argument");
+}
+
+/// @return Whether the current token is a `&` behind a function or value of a typed line that is not in
+///         brackets or in a function. In a shell it ends the command. As the start of an argument it would
+///         run the next command in the foreground, and nobody would see what that prints.
+bool Parser::isBehindValueOfPart() const noexcept
+{
+    return _dialect == Dialect::Prompt && at(Token::Ampersand) && !startsMarkedCommand()
+           && _layout.surrounding == Surrounding::Statement && _layout.division != Division::Never;
+}
+
+/// Fails if a `&` touches an address without quotes, as in `curl http://x/?a=1&b=2`. It would shorten the
+/// address, and run the rest of it as a command.
+/// @param word The word in front of the current token.
+void Parser::checkAddress(SourceRange const& word)
+{
+    constexpr auto Scheme = std::string_view { "://" };
+    constexpr auto Quotes = std::string_view { "\"'" };
+    if (_failed || _dialect == Dialect::File || !at(Token::Ampersand) || peek().hasSpaceBefore
+        || isBoundary(peek()) || word.line != peek().range.line || startsRedirect())
+        return;
+    auto const line = _cursor.restOfLine(word);
+    auto const behind = _cursor.restOfLine(peek().range);
+    auto const address = line.substr(0, line.size() - behind.size());
+    if (!address.contains(Scheme) || Quotes.contains(address.back()))
+        return;
+    auto const whole = line.substr(0, address.size() + std::min(behind.find_first_of(Blanks), behind.size()));
+    // Its quotes or a `$(…)` can reach further than the next blank.
+    auto const isPlain = whole.find_first_of("\"'`\\()") == std::string_view::npos;
+    auto const quoted = isPlain ? std::format("write \"{}\"", shownCode(whole))
+                                : std::string { "put the whole address in quotes" };
+    fail(peek().range,
+         "the address ends in front of this '&', and what follows would be another command",
+         whole.size() == address.size() + 1
+             ? std::format("{}, or a blank in front of the '&' to run the command in the background", quoted)
+             : quoted);
 }
 
 /// Fails if a comment such as `//b` touches a word behind an expression. In a shell it would be an argument,
@@ -444,8 +487,15 @@ Parser::Item Parser::parseBareCommand()
 Parser::Item Parser::finishCommand(SourceRange const& start, CommandExpr read)
 {
     auto const range = spanFrom(start);
+    auto const* const program = std::get_if<ProgramStage>(&read.stages.front());
+    auto const* const builtin = program == nullptr ? nullptr : builtinOf(*program);
+    if (at(Token::ForwardPipe) && builtin != nullptr && builtin->placement == CommandPlacement::OnlyStage)
+        fail(program->program.range,
+             std::format("'{}' acts on the shell itself, so it cannot give its output to a function",
+                         builtin->name),
+             "write it on a line of its own");
     auto command = make<Expr>(range, std::move(read));
-    if (!at(Token::ForwardPipe))
+    if (_failed || !at(Token::ForwardPipe))
         return itemOf(std::move(command));
     return itemOf(parseBehindValue(start, makeResultValue(range, std::move(command))));
 }
@@ -566,12 +616,30 @@ ExprPtr Parser::makeFixedArgument(CommandArgument argument, std::string const& n
         return part.kind != WordPartKind::Glob && part.kind != WordPartKind::Braces;
     };
     auto const range = argument.range;
+    makeOneWord(argument, name);
     if (argument.kind != ArgumentKind::Splat && std::ranges::all_of(argument.parts, isPlain))
         return makeText(std::move(argument));
+    auto const quoted = quotedExpansion(range);
     fail(range,
          std::format("this can be none or several, but '{}' takes one argument here", name),
-         "put it in \"…\" for one text");
+         quoted.empty() ? std::string { "put it in \"…\" for one text" }
+                        : std::format("write {} for one text", quoted));
     return errorExpr();
+}
+
+/// @param word A word of a command.
+/// @return It in quotes if it is only a `$NAME` or `$(…)`, which can be none or several words, while with
+///         quotes it is exactly one; empty if it is something else.
+std::string Parser::quotedExpansion(SourceRange const& word) const
+{
+    auto const line = _cursor.restOfLine(word);
+    if (word.line != word.endLine || !line.starts_with('$'))
+        return {};
+    auto const behind = _cursor.restOfLine({ .line = word.endLine,
+                                             .column = word.endColumn,
+                                             .endLine = word.endLine,
+                                             .endColumn = word.endColumn });
+    return std::format("\"{}\"", shownCode(line.substr(0, line.size() - behind.size())));
 }
 
 /// Reads `ls`, `ls folder` or `ps`, which call the built-in function that gives a list. The start of a part
@@ -586,18 +654,24 @@ Parser::Item Parser::parseStructuredList()
         return itemOf(errorExpr());
 
     auto* const stage = std::get_if<ProgramStage>(&command.stages.front());
+    auto const isPiped = at(Token::ForwardPipe);
+    if (isPiped && stage != nullptr && stage->arguments.size() == 1)
+        makeOneWord(stage->arguments.front(), list.name);
     auto const isCall = command.stages.size() == 1 && stage != nullptr && stage->redirects.empty()
                         && stage->arguments.size() <= (list.takesFolder ? 1U : 0U)
                         && std::ranges::all_of(stage->arguments, isText);
-    auto const isPiped = at(Token::ForwardPipe);
     if (!isCall && !isPiped)
         return itemOf(make<Expr>(range, std::move(command)));
     if (!isCall)
     {
+        auto const isOneWord = command.stages.size() == 1 && stage != nullptr && stage->redirects.empty()
+                               && stage->arguments.size() == 1 && list.takesFolder;
+        auto const quoted = isOneWord ? quotedExpansion(stage->arguments.front().range) : std::string {};
         fail(range,
              std::format("'{}' in front of '|>' takes one folder", list.name),
-             std::format("write (& {})? |> … for the text of the command",
-                         shownCode(stageOf(_cursor.restOfLine(start)))));
+             quoted.empty() ? std::format("write (& {})? |> … for the text of the command",
+                                          shownCode(stageOf(_cursor.restOfLine(start))))
+                            : std::format("write {} {} |> …", list.name, quoted));
         return itemOf(errorExpr());
     }
 
@@ -724,12 +798,17 @@ bool Parser::endsPartOfLine()
            || (_layout.division != Division::Never && (at(Token::AmpAmp) || at(Token::PipePipe)));
 }
 
+bool changesNames(std::string_view command) noexcept
+{
+    return std::ranges::contains(NameChangers, command);
+}
+
 /// Remembers that the current part can change the names in scope if it has a command that does.
 /// @param program The name of the program.
 void Parser::noteNameChange(CommandArgument const& program)
 {
     if (program.parts.size() == 1 && program.parts.front().kind == WordPartKind::Text
-        && std::ranges::contains(NameChangers, program.parts.front().text))
+        && changesNames(program.parts.front().text))
         _nameChange = NameChange::Possible;
 }
 
@@ -767,7 +846,9 @@ void Parser::checkCommandAsValue(Opening const& opening, SourceRange const& name
     auto const isPiped = stage.size() < command.size() && !stage.ends_with('?');
     // A name alone can be a mistake in the name of a value, and that is what the checker says.
     auto const isUnknown = longestName(text, *_scope).first.empty() && operatorBeforeBlank(argument).empty();
-    if (!isList && (argument.empty() || (!isOption && !isPiped && !isUnknown)))
+    // With a capital letter, it is rather a case or a type than a program.
+    auto const isCase = isCapitalized(wordOf(command)) && simpleName(command) == wordOf(command);
+    if (!isList && (argument.empty() || (!isOption && !isPiped && (!isUnknown || isCase))))
         return;
     auto const definition = _cursor.restOfLine(opening.range);
     auto const head = name.line == peek().range.line

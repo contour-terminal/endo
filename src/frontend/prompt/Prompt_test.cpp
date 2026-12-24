@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <format>
@@ -19,104 +20,15 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/TestFrontEnd.hpp>
 #include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
+using endo::frontend::testing::End;
+using endo::frontend::testing::TestFrontEnd;
 
 namespace
 {
-
-/// How a part ends that a test "runs".
-struct End
-{
-    PartEnd end = PartEnd::Succeeded; ///< How it ends.
-    /// Which of its exported names count; nothing for all of them if it succeeds, and none otherwise.
-    std::optional<std::vector<std::string>> counted;
-    bool isLost = false; ///< Whether the tree could not run at all.
-};
-
-/// A front end over an empty file system.
-struct TestFrontEnd
-{
-    core::platform::testing::InMemoryFileSystem files;
-    PromptFrontEnd frontEnd { Catalogue::builtIn(), files, {} };
-    std::vector<std::string> sessions;             ///< The names of all trees that were given out.
-    std::vector<std::string> released;             ///< What was released, as `session:1.x`.
-    std::optional<endo::typedtree::Tree> lastTree; ///< The tree that was given out last.
-
-    /// Says that a part has run.
-    void finish(PromptPart const& part, End const& end)
-    {
-        using endo::typedtree::BindingId;
-        auto counted = std::vector<BindingId> {};
-        for (auto const& [index, name]: std::views::enumerate(endo::typedtree::exportNamesOf(part.tree)))
-            if (name
-                && (end.counted ? std::ranges::contains(*end.counted, *name) : end.end == PartEnd::Succeeded))
-                counted.push_back(BindingId { static_cast<std::uint32_t>(index) });
-        auto const result = end.isLost ? std::nullopt : std::optional { counted };
-        for (auto const& each: frontEnd.finished(part.session, result, end.end))
-            released.push_back(std::format("{}.{}", each.session, each.name));
-    }
-
-    /// Reads a line and "runs" it.
-    /// @param line The line.
-    /// @param ends How its parts end, in order. All others succeed.
-    /// @return For each part that ran its place and that of its end, as `1-3`; or the message if there is an
-    ///         error, with `line: ` in front if nothing ran. Separated by `, `.
-    std::string run(std::string const& line, std::deque<End> ends = {})
-    {
-        auto input = frontEnd.readLine(line, "/");
-        auto text = std::string {};
-        auto const add = [&](std::string const& each) {
-            text += std::format("{}{}", text.empty() ? "" : ", ", each);
-        };
-        if (input.status() != InputStatus::Ready)
-        {
-            for (auto const& diagnostic: input.diagnostics())
-                add("line: " + diagnostic.message);
-            auto const nothing = input.next(PartEnd::Succeeded, "/");
-            CHECK((nothing && !*nothing));
-            return text;
-        }
-        auto last = PartEnd::Succeeded;
-        while (true)
-        {
-            auto part = input.next(last, "/");
-            if (!part)
-            {
-                for (auto const& diagnostic: part.error())
-                    add(diagnostic.message);
-                last = PartEnd::Failed;
-                continue;
-            }
-            if (!*part)
-                return text;
-            CHECK(testing::mistakesOf((*part)->tree).empty());
-            CHECK((*part)->tree.sessionName() == (*part)->session);
-            CHECK_FALSE(std::ranges::contains(sessions, (*part)->session));
-            sessions.push_back((*part)->session);
-            add(std::format("{}-{}", (*part)->range.column, (*part)->range.endColumn));
-            auto end = End {};
-            if (!ends.empty())
-            {
-                end = ends.front();
-                ends.pop_front();
-            }
-            finish(**part, end);
-            last = end.end;
-            lastTree = std::move((*part)->tree);
-        }
-    }
-
-    /// @return The type of a name in scope; empty if there is none.
-    [[nodiscard]] std::string typeOf(std::string_view name) const
-    {
-        for (auto const& each: frontEnd.scope().names())
-            if (each.name == name)
-                return each.type;
-        return {};
-    }
-};
 
 constexpr auto Failed = End { .end = PartEnd::Failed, .counted = std::nullopt };
 constexpr auto Stopped = End { .end = PartEnd::Stopped, .counted = std::nullopt };
@@ -142,16 +54,6 @@ TEST_CASE("Prompt: an input without content", "[frontend][prompt][interface]")
 
         CHECK(test.frontEnd.look(source).status() == InputStatus::Empty);
     }
-}
-
-TEST_CASE("Prompt: a file cannot be read yet", "[frontend][prompt][interface]")
-{
-    auto test = TestFrontEnd {};
-    auto const file = test.frontEnd.readFile("x", "/a.endo", SessionFile::Init, Layer::Prompt);
-    CHECK(file.status() == InputStatus::Faulty);
-    REQUIRE(file.diagnostics().size() == 1);
-    CHECK(file.diagnostics().front().message == "not supported yet");
-    CHECK(file.diagnostics().front().file == "/a.endo");
 }
 
 TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
@@ -790,6 +692,8 @@ TEST_CASE("Prompt: a result in front of '&&' divides the line", "[frontend][prom
     CHECK(test.run("(mk 1) && println \"a\"") == "1-7, 11-22");
     CHECK(test.run("File.readAll \"a\" && println \"b\"") == "1-17, 21-32");
     CHECK(test.run("println \"a\" && println \"b\"") == "1-12, 16-27");
+    CHECK(test.run("(\"a\" |> println) && println \"b\"") == "1-17, 21-32");
+    CHECK(test.run("(\"a\" |> File.readAll) || println \"b\"", { Failed }) == "1-22, 26-37");
     // Behind a part that changes the names, the mistake shows only when the line gets there.
     CHECK(test.run("cd /; f () && println \"b\"") == "1-5, 7-11, 15-26");
     CHECK(test.run("cd /; f () && println nosuch || echo c") == "1-5, 7-11, unknown name 'nosuch'");
@@ -838,6 +742,47 @@ TEST_CASE("Prompt: what is one value stays one", "[frontend][prompt][input]")
         CHECK(found == hints);
     }
     CHECK(test.run("if b then (f ())?") == "1-18");
+}
+
+TEST_CASE("Prompt: '&&' behind the function of a '|>'", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE_FALSE(test.run("let ok = true").contains("line: "));
+    for (auto const& [line, message, hint]: std::to_array<std::array<std::string, 3>>({
+             { "\"a\" |> println && println \"b\"",
+               "'&&' belongs to what stands behind the '|>' here: \"a\" would go to println && println \"b\"",
+               "write (\"a\" |> println) && println \"b\"" },
+             { "\"a\" |> println || println \"b\" && ok",
+               "'||' belongs to what stands behind the '|>' here: \"a\" would go to println || println \"b\" "
+               "&& ok",
+               "write (\"a\" |> println) || println \"b\" && ok" },
+         }))
+    {
+        CAPTURE(line);
+        auto const input = test.frontEnd.readLine(line, "/");
+        CHECK(input.status() == InputStatus::Faulty);
+        REQUIRE(input.diagnostics().size() == 1);
+        CHECK(input.diagnostics().front().message == message);
+        CHECK(input.diagnostics().front().hint == hint);
+    }
+    CHECK(test.run("\"a\" |> println && println nosuch").contains("unknown name 'nosuch'"));
+    CHECK(test.run("ok |> (fun x -> x) && ok").contains("belongs to"));
+}
+
+TEST_CASE("Prompt: a program in place of a definition with a mistake", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE(test.run("let clean (s: str) = nosuch").contains("nosuch"));
+    auto input = test.frontEnd.readLine("echo a | clean", "/");
+    REQUIRE(input.status() == InputStatus::Ready);
+    auto const part = input.next(PartEnd::Succeeded, "/");
+    REQUIRE((part && *part));
+    auto notices = std::vector<Diagnostic> { input.diagnostics().begin(), input.diagnostics().end() };
+    notices.insert(notices.end(), (*part)->notices.begin(), (*part)->notices.end());
+    REQUIRE(notices.size() == 1);
+    CHECK(notices.front().severity == Severity::Warning);
+    CHECK(notices.front().message
+          == "'clean' is not defined, since its definition had a mistake; this runs the program 'clean'");
 }
 
 TEST_CASE("Prompt: the part around a place behind a function that gives a result",
