@@ -3,6 +3,6 @@
 # description: Two-parameter function
 # mode: check
 
-uses console
+uses none
 
 let add (x: bigint) (y: bigint) = x + y

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function with more effects than its place allows
+# expect-error: this function uses random, but 'run' accepts only functions without effects here
+# mode: check
+
+uses console
+
+let run (f: i64 -> i64 uses none): i64 = f 1
+
+println (run (fun n -> rand 1 n))

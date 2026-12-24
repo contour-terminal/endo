@@ -3,7 +3,7 @@
 # description: Call function with result of another expression
 # mode: check
 
-uses console
+uses none
 
 let double (x: bigint) = x * 2
 

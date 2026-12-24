@@ -4,6 +4,6 @@
 # expect: file.txt
 # mode: check
 
-uses console, process
+uses console
 
 & basename /usr/local/file.txt

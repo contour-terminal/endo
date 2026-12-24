@@ -4,7 +4,7 @@
 # expect: 0
 # mode: check
 
-uses console
+uses console, state
 
 let mut _count = 0
 

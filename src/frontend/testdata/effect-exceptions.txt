@@ -1,0 +1,2 @@
+# Programs that mention something with an effect in code that runs, and do not have it: `file: effects  # reason`.
+# EffectCorpus_test.cpp compares them with what it finds. Without a good reason, an effect gets lost.

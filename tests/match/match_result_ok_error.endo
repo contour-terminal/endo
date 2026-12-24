@@ -3,7 +3,7 @@
 # description: Match on Result with Ok and Error patterns
 # mode: check
 
-uses console
+uses none
 
 let res: result<i64, str> = Ok 100
 

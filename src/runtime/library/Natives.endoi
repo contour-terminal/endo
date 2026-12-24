@@ -25,7 +25,8 @@
 # function has none, so whoever adds one looks at what its implementation does. A message to standard error about
 # a failure does not count, nor that a relative path starts at the working directory. A parameter with a function
 # type without `uses` takes any function, and the effects of that one count for the caller, also if the runtime
-# keeps the function, as `Completion.register` does. One that keeps a function has the effect `state`.
+# keeps the function, as `Completion.register` does. One that keeps a function has the effect `state`, and so has
+# one that changes what all parts of a program share, such as the environment.
 # `process` implies all other effects except `state`, which has to stand beside it.
 #
 # Indices, lengths and counts are `i64`.
@@ -127,7 +128,7 @@ val env : str -> option<str> uses env
 /// Sets an environment variable: name, value. No variable can have a name that is empty or contains `=` or
 /// the code point 0, nor a value with the code point 0. Then nothing is set, and a message goes to standard
 /// error.
-val Env.set : str -> str -> unit uses env
+val Env.set : str -> str -> unit uses env, state
 
 /// The path of a program: the first file with this name in the directories of `PATH` that may be executed, or
 /// `None`. A name with a path separator is not searched for, but taken as a path. A command of the shell with

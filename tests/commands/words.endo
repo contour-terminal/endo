@@ -6,7 +6,7 @@
 # expect: v1 v2 *.txt {a,b}
 # mode: check
 
-uses process, console
+uses console
 
 let xs = ["x"; "y"]
 let v = "v"

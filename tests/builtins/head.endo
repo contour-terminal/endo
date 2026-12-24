@@ -5,6 +5,6 @@
 # expect: line2
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "line1\nline2\nline3\nline4" | head -n 2

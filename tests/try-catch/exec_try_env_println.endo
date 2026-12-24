@@ -6,7 +6,7 @@
 # expect: 
 # mode: check
 
-uses console
+uses console, env
 
 let name = (env "USER")?
 

@@ -3,7 +3,7 @@
 # description: Use bound variable in body expression
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 7 with

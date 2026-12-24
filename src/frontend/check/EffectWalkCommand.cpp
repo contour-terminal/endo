@@ -468,11 +468,9 @@ void EffectWalk::finishValues(syntax::Pattern const& pattern, std::span<Finished
     }
 }
 
-void EffectWalk::exportVariable(syntax::Pattern const& pattern)
+void EffectWalk::exportVariable(std::string name, SourceRange range)
 {
-    auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
-    countEffects(
-        { Effect::Env }, CauseKind::Export, name == nullptr ? std::string {} : name->name, pattern.range);
+    countEffects({ Effect::Env, Effect::State }, CauseKind::Export, std::move(name), range);
 }
 
 // }}}

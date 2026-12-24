@@ -3,7 +3,7 @@
 # description: Stmt while basic
 # mode: check
 
-uses process
+uses console, diverge
 
 while false do
     & echo hi

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The text of a ref reads it, which the type of a generic function cannot say
+# expect-error: 'show' makes a text of this, so it cannot hold a ref
+# mode: check
+
+uses console, state
+
+let show (x: 'a): str = $"{x}"
+
+let r = ref 1
+println (show r)

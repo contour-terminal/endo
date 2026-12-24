@@ -3,7 +3,7 @@
 # description: Match with multiple integer literals
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 1 with

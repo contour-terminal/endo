@@ -3,7 +3,7 @@
 # description: Verify mutual recursion parses and generates IR
 # mode: check
 
-uses console
+uses none
 
 let rec f (n: bigint) =
     match n with

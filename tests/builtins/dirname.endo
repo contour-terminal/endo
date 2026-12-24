@@ -4,6 +4,6 @@
 # expect: /usr/local
 # mode: check
 
-uses console, process
+uses console
 
 & dirname /usr/local/file.txt

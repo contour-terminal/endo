@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: process does not stand for state
+# expect-error: this script uses state, since it runs 'cd' in line 10
+# mode: check
+
+uses process
+
+& git status
+& cd "/"

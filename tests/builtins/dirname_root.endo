@@ -4,6 +4,6 @@
 # expect: /
 # mode: check
 
-uses console, process
+uses console
 
 & dirname /file.txt
