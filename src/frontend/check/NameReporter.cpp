@@ -190,7 +190,7 @@ void NameReporter::reportTypeAsValue(SourceRange range,
         row == rows.end() ? std::string_view {} : row->text);
 }
 
-bool NameReporter::isLikelyProgram(std::string_view name)
+bool NameReporter::canBeProgram(std::string_view name) const
 {
     auto const isRemoved = syntax::findRow(removedFunctions(), name, &RemovedFunction::name) != nullptr;
     auto const isRenamed = syntax::findRow(RenamedTypes, name, &RenamedType::before) != nullptr;
@@ -202,7 +202,12 @@ bool NameReporter::isLikelyProgram(std::string_view name)
     if (isRemoved || isRenamed || isProperty || std::ranges::any_of(name, isUpper)
         || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0)
         return false;
-    return findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty();
+    return true;
+}
+
+bool NameReporter::isLikelyProgram(std::string_view name)
+{
+    return canBeProgram(name) && (findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty());
 }
 
 std::size_t NameReporter::knownStart(std::string_view name) const

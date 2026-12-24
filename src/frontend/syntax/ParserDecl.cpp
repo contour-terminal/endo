@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/Parser.hpp>
@@ -229,6 +230,15 @@ void Parser::inspectStatementStart()
              exportInFileHint(withoutBlanks(_cursor.restOfLine(token.range).substr(token.text.size()))));
     if (isCommand && failForeignCommand())
         return;
+    // Such as `history -c`. With other arguments, it depends on the names in scope. A sourced file has rules
+    // of its own.
+    if (auto const* const builtin = isCommand ? findBuiltinCommand(token.text) : nullptr;
+        _dialect != Dialect::Prompt && builtin != nullptr && builtin->use == CommandUse::PromptOnly
+        && builtin->name != "source")
+    {
+        fail(token.range, std::format("'{}' is only available at the prompt", token.text));
+        return;
+    }
     if (isCommand && !failBareText())
         fail(token.range,
              _dialect == Dialect::Prompt ? "inside of a construct, commands start with '&'"
