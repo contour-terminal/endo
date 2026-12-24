@@ -614,8 +614,8 @@ TEST_CASE("SessionFiles.failing_configs")
     CHECK(engine.lastExitCode() == 0);
     CHECK(around.system.variables.get("A") == std::nullopt);
     CHECK(messages.take()
-          == Texts { std::format("endo: '{}' stopped at line 1: 'endo-test-program' failed with exit code 3; "
-                                 "nothing that it has set stays",
+          == Texts { std::format("endo: '{}' stopped at line 1: 'endo-test-program' failed with exit code 3, "
+                                 "so nothing of it is active; 'dirconfig reload' tries again",
                                  (home / "a" / DirectoryConfigName).string()),
                      "wrong statement",
                      std::format("endo: '{}' has mistakes, so nothing of it runs",

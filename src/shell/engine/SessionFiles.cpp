@@ -499,8 +499,8 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     }
     // The engine has closed what it had opened.
     forget();
-    if (result.end == PartEnd::Failed)
-        say(std::format("endo: {}; nothing that it has set stays",
+    if (!result.shellExit)
+        say(std::format("endo: {}, so nothing of it is active; 'dirconfig reload' tries again",
                         result.stop ? describeStop(inQuotes(config.path), *result.stop)
                                     : inQuotes(config.path) + " did not run to its end"));
     return result;
