@@ -107,6 +107,26 @@ namespace
         return symbols;
     }
 
+    /// Whether @p path, in the style of Windows, is a network path as it is written: two `\`, and no more,
+    /// and then a single separator behind the name of the server. quote() makes four `\` of the first two,
+    /// and doubles all others.
+    bool isNetworkPathAsWritten(std::string_view path)
+    {
+        if (!path.starts_with(R"(\\)") || path.substr(2).starts_with('\\'))
+            return false;
+        auto const next = path.find_first_of("\\/", 2);
+        return next != std::string_view::npos && !path.substr(next).starts_with(R"(\\)");
+    }
+
+    /// Reads a path in which no `\` makes a character ordinary.
+    std::vector<Symbol> readSymbolsAsWritten(std::string_view path)
+    {
+        auto symbols = std::vector<Symbol> {};
+        while (!path.empty())
+            symbols.push_back(Symbol { .character = takeCharacter(path), .isSpecial = true });
+        return symbols;
+    }
+
     /// Whether @p symbol separates parts. One with a `\` in front does so, too: no name can have it.
     bool isSeparator(Symbol const& symbol, PathStyle style)
     {
@@ -505,19 +525,17 @@ namespace
         std::function<bool()> const& _stop;
     };
 
-    /// What to say if nothing matches.
-    std::string noMatch(std::string_view pattern, Symbols symbols, PathStyle style)
+    /// What to say behind the message that nothing is there; empty if there is nothing to add.
+    std::string_view separatorHint(Symbols symbols, PathStyle style)
     {
         auto const isOrdinaryWildcard = [](Symbol const& symbol) {
             auto const number = symbol.character.number;
             return !symbol.isSpecial && (number == '*' || number == '?' || number == '[');
         };
         // Somebody may have meant the `\` in `src\*.c` as a separator.
-        auto const* const hint =
-            style == PathStyle::Windows && std::ranges::any_of(symbols, isOrdinaryWildcard)
-                ? "; a '\\' in front of a wildcard makes it ordinary, use '/' between directories"
-                : "";
-        return std::format("no file matches '{}'{}", pattern, hint);
+        return style == PathStyle::Windows && std::ranges::any_of(symbols, isOrdinaryWildcard)
+                   ? "; a '\\' in front of a wildcard makes it ordinary, use '/' between directories"
+                   : "";
     }
 } // namespace
 
@@ -530,7 +548,8 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
 {
     auto const symbols = readSymbols(pattern, style);
     auto const nothing = [&] {
-        return std::unexpected { CommandError { .message = noMatch(pattern, symbols, style) } };
+        return std::unexpected { CommandError {
+            .message = std::format("no file matches '{}'{}", pattern, separatorHint(symbols, style)) } };
     };
     // No name has this character, but the system would take it for the end of the path.
     if (pattern.contains('\0'))
@@ -565,6 +584,37 @@ std::expected<std::vector<std::string>, std::variant<CommandError, Stopped>> exp
         if (path.starts_with('-'))
             path.insert(0, "./");
     return paths;
+}
+
+std::expected<ListedPath, std::string> readListedPath(std::string_view path, PathStyle style)
+{
+    auto const symbols = style == PathStyle::Windows && isNetworkPathAsWritten(path)
+                             ? readSymbolsAsWritten(path)
+                             : readSymbols(path, style);
+    auto result =
+        ListedPath { .path = textOf(symbols), .matches = {}, .hint = separatorHint(symbols, style) };
+
+    auto name = Symbols { symbols };
+    auto const lastSeparator = std::ranges::find_if(
+        symbols | std::views::reverse, [style](Symbol const& symbol) { return isSeparator(symbol, style); });
+    name = name.subspan(static_cast<std::size_t>(lastSeparator.base() - symbols.begin()));
+    // In `C:*`, the drive is not part of the name.
+    if (style == PathStyle::Windows && startWithDrive(name))
+        name = name.subspan(2);
+    if (name.empty())
+        return result;
+
+    auto part = readPart(name);
+    if (!part)
+        return std::unexpected { std::move(part).error() };
+    if (part->hasWildcards)
+    {
+        part->startsWithDot = true;
+        result.matches = [last = *std::move(part)](std::string_view candidate) {
+            return matches(last, candidate);
+        };
+    }
+    return result;
 }
 
 std::string quote(std::string_view text)

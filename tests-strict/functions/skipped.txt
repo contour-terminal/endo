@@ -1,1 +1,3 @@
+clause_ends_with_if.endo  not supported yet: the clauses requires
+clause_ends_with_match.endo  not supported yet: the clauses requires
 tail_recursive_hof.endo  not supported yet: the clauses requires

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
@@ -73,6 +74,10 @@ struct OperatorInfo;
 /// returns soon, with error nodes in place of what is missing. parseFile() then goes on at the next line
 /// that starts a statement in the first column, and parseMembers() at one in the column of its module. No
 /// function needs to check the results of another.
+///
+/// Before that, parseBlock() goes on at the next line of the block around the error, see recoverInBlock(). So
+/// the rest of a function is there. The first error of a statement at the top level stays the only one that
+/// is reported for it, since those behind it can follow from it.
 ///
 /// **Layout.** isBoundary() tells whether a token on a new line ends the expression before it; it
 /// compares the column with that of the block around it (see Layout). Three kinds of lines can belong to
@@ -473,6 +478,7 @@ class Parser
     [[nodiscard]] bool failPrime();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
+    void failWordAsName();
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -483,6 +489,10 @@ class Parser
     void reportUnclosedComment();
     [[nodiscard]] std::vector<std::string> recover(uint32_t statement);
     void recoverIn(std::vector<StmtPtr>& statements, uint32_t statement);
+    [[nodiscard]] uint32_t lineToSkipFrom(uint32_t statement,
+                                          std::span<uint32_t const> columns) const noexcept;
+    [[nodiscard]] bool canGoOnAt(uint32_t line) const noexcept;
+    [[nodiscard]] std::optional<std::vector<std::string>> recoverInBlock(uint32_t statement);
     void failClause(ClausePlace place);
     [[nodiscard]] bool failMisplacedClause();
     [[nodiscard]] bool canClauseFollow() const noexcept;
@@ -591,6 +601,7 @@ class Parser
 
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
+    [[nodiscard]] bool isDefinedHere();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);
@@ -628,8 +639,10 @@ class Parser
     [[nodiscard]] Item parseAssume();
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
+    [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();
+    [[nodiscard]] bool startsUnion();
     [[nodiscard]] UnionDecl parseUnionDecl();
     [[nodiscard]] std::vector<FieldDecl> parseCaseParts();
     [[nodiscard]] AliasDecl parseAliasDecl();
@@ -640,6 +653,7 @@ class Parser
     void parseNativeItem(NativesFile& file);
     [[nodiscard]] NativeValue parseNativeValue();
     [[nodiscard]] ClosedType parseClosedType();
+    [[nodiscard]] StmtPtr parseNativeType();
     [[nodiscard]] Identifier parseMemberName(std::string_view what);
 
     // }}}
@@ -650,6 +664,9 @@ class Parser
     void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     void placeInBackground(Item& item, Joiner joiner);
+    void failBackgroundValue();
+    [[nodiscard]] bool isBehindValueOfPart() const noexcept;
+    void checkAddress(SourceRange const& word);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item finishCommand(SourceRange const& start, CommandExpr read);
@@ -707,6 +724,8 @@ class Parser
     [[nodiscard]] WordPart parseExpansion();
     void divideExpansion(CommandArgument& argument, Token kind, std::string const& name);
     void guardPath(CommandArgument& argument);
+    void makeOneWord(CommandArgument& argument, std::string_view command);
+    [[nodiscard]] ExprPtr makeNotEmpty(SourceRange const& range, std::string message, ExprPtr value);
     [[nodiscard]] std::string rootPathMessage(SourceRange const& lead) const;
     [[nodiscard]] ExprPtr parseVariable();
     [[nodiscard]] ExprPtr parseExitCode();
@@ -716,6 +735,7 @@ class Parser
 
     void checkSubstitutionEnd();
     void checkSubstitutedFunction();
+    [[nodiscard]] bool failShellCommand(SyntaxToken const& program);
     void checkVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeBuiltinCall(std::string_view function,
@@ -741,6 +761,8 @@ class Parser
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
     void warnOfFunction(ProgramStage const& stage);
+    [[nodiscard]] static BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept;
+    [[nodiscard]] std::string quotedExpansion(SourceRange const& word) const;
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void leaveCommand();
@@ -812,6 +834,7 @@ class Parser
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument();
+    [[nodiscard]] static bool isForeignValue(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool canEndCondition(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isSign(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool canStartOperand(SyntaxToken const& token) const noexcept;
@@ -825,6 +848,9 @@ class Parser
     [[nodiscard]] PrimaryRule const* findPrimaryRule(SyntaxToken const& token) const noexcept;
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
+    [[nodiscard]] std::string asWritten(SourceRange const& range, std::string_view otherwise) const;
+    void checkSignedPower(Expr const& base, Expr const& exponent);
+    void checkSeparators(List const& list, std::span<SyntaxToken const> separators);
     [[nodiscard]] ExprPtr parseParen();
     [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest);
     [[nodiscard]] ExprPtr parseList();
@@ -890,8 +916,14 @@ class Parser
     std::optional<SourceRange> _lastError;           ///< Where the last error was reported.
     std::optional<SourceRange> _lastDirectionChange; ///< Where inspectToken() found the last one.
     std::optional<uint32_t> _unclosedLine;           ///< The line of the string that is not closed, if any.
-    OpenString _openString = OpenString::None;       ///< The string that is being read.
-    TickMeaning _ticks = TickMeaning::String;        ///< What a `'` starts at the current place.
+    /// Whether the last mistake is in brackets, whose other lines can look like statements.
+    bool _hasFailedInBrackets = false;
+    /// Whether a mistake in the current statement of the file or module has been reported. Others in it can
+    /// follow from that one, so they are not reported.
+    bool _isQuiet = false;
+    uint32_t _searchedLine = 0; ///< Up to here, an inner block has looked for a line of its own to go on.
+    OpenString _openString = OpenString::None; ///< The string that is being read.
+    TickMeaning _ticks = TickMeaning::String;  ///< What a `'` starts at the current place.
     uint32_t _clause = 0;     ///< The last word that was found to start a clause, or a second `where`.
     uint32_t _peekedWord = 0; ///< The last word behind which behindWord() has looked.
     Layout _layout;

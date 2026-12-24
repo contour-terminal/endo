@@ -739,6 +739,12 @@ namespace
         return report.text == Extent::All && report.imports == Extent::All;
     }
 
+    /// What `endo check` never looks at, so that a report without errors does not promise it. It does not
+    /// depend on what a file declares: who leaves out a `uses` would get no hint otherwise. Plan 1.2 checks
+    /// both and removes this, with its line in the summary and its field in the JSON.
+    constexpr auto NeverChecked =
+        std::to_array<std::string_view>({ "effects (uses)", "whether loops and recursion end" });
+
     /// Something that the summary has a line about. That is missing only if there is nothing to say.
     struct SummaryLine
     {
@@ -876,6 +882,10 @@ namespace
         for (auto const& line: SummaryLines)
             findings.push_back(findingOf(line, reports));
         printFindings(out, findings);
+        if (!reports.empty())
+            out << std::format("not checked yet in any file: {}\n",
+                               NeverChecked | std::views::join_with(std::string_view { ", " })
+                                   | std::ranges::to<std::string>());
     }
 
     /// Prints the tree of the first file or, if it has no error either, why there is none.
@@ -989,6 +999,7 @@ namespace
         auto const object =
             nlohmann::json { { "files", std::move(files) },
                              { "modules", std::move(modules) },
+                             { "notCheckedInAnyFile", NeverChecked },
                              { "modulesKnown", std::ranges::none_of(reports, [](Report const& each) {
                                    return each.imports == Extent::Part;
                                }) } };

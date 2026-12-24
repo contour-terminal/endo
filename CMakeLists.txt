@@ -40,6 +40,9 @@ endif()
 # Homebrew Clang compiles against its own libc++ headers but links against the
 # system libc++ by default, causing undefined symbols for newer APIs (e.g.
 # __hash_memory).  Point the linker at Homebrew's libc++ instead.
+option(ENDO_BUNDLE_RUNTIME
+       "macOS: install the shared libraries that endo takes from Homebrew beside it, as a package needs [default: OFF]"
+       OFF)
 if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     get_filename_component(_llvm_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     get_filename_component(_llvm_prefix "${_llvm_bin_dir}/.." ABSOLUTE)
@@ -209,9 +212,14 @@ if(NOT WIN32 AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release MinSizeRel RelWithDebInfo)
 endif()
 
-# Enables STL container checker if not building a release.
+# Enables the standard library's checks if not building a release: an empty optional that is read, or an index
+# past the end, stops the program. Each library reads only its own macro: libstdc++ the first, libc++ (macOS)
+# the second. Its mode EXTENSIVE has these checks; DEBUG would also check comparison functions and iterators, which
+# makes the parser about five times slower. They cover endo's targets; core-cpp and Isoline are added above and are
+# built without them.
 if(NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_definitions(-D_GLIBCXX_ASSERTIONS)
+    add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE)
 endif()
 
 option(ENDO_BUILTIN_CRARHDUMP "Enable built-in crashdump reporter, say NO to use system wide crashdump collection like coredumpctl [default: ON]" ON)

@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <shell/interactive/TestPrompt.hpp>
+
+#include <core/platform/SystemInfo.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <filesystem>
+#include <format>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+/// Commands that only the prompt has, or that behave differently on a terminal.
+
+using namespace endo::interactive::testing;
+using namespace std::string_view_literals;
+using Catch::Matchers::ContainsSubstring;
+
+TEST_CASE("prompt.unset")
+{
+    auto prompt = TestPrompt {};
+    // shell.builtin.unset_variable, shell.builtin.unset_nonexistent_variable
+    REQUIRE(prompt.env.set("MYVAR", "myvalue"));
+    CHECK(prompt("unset MYVAR").exitCode == 0);
+    CHECK_FALSE(prompt.env.get("MYVAR").has_value());
+    CHECK(prompt("unset NOT_DEFINED").exitCode == 0);
+    CHECK(prompt.take() == "");
+
+    // shell.builtin.unset_refused_name_is_reported
+    CHECK(prompt(R"(unset "A=B")").exitCode == 1);
+    CHECK_THAT(prompt.take(), ContainsSubstring("cannot unset 'A=B'"));
+}
+
+TEST_CASE("prompt.jobs_that_do_not_exist")
+{
+    // shell.jobs.fg_is_builtin and the four behind it: the shell answers, not a program of this name.
+    auto prompt = TestPrompt {};
+    for (auto const& [line, message]: { std::pair { "fg", "there is no job" },
+                                        std::pair { "bg", "there is no job" },
+                                        std::pair { "fg 999", "there is no job 999" },
+                                        std::pair { "bg 999", "there is no job 999" },
+                                        std::pair { "wait 999", "there is no job 999" } })
+    {
+        CAPTURE(line);
+        CHECK(prompt(line).exitCode != 0);
+        CHECK_THAT(prompt.take(), ContainsSubstring(message));
+    }
+}
+
+TEST_CASE("prompt.set_user_var")
+{
+    // ShellIntegration.set_user_var_builtin_writes_to_the_terminal
+    auto prompt = TestPrompt {};
+    for (auto const* const name: { "FOO", "my_app.tab-1" })
+    {
+        CHECK(prompt(std::format("set-user-var {} bar", name)).exitCode == 0);
+        CHECK(prompt.take() == std::format("\033]1337;SetUserVar={}=YmFy\033\\", name));
+    }
+}
+
+TEST_CASE("prompt.function_with_rest")
+{
+    // shell.variadic_function_pipe. Unlike today, such a function cannot stand in front of a pipe.
+    auto prompt = TestPrompt {};
+    std::ignore = prompt("let greet ...names = & echo hello ...names");
+    CHECK(prompt("greet a b").exitCode == 0);
+    CHECK(prompt.take() == "hello a b\n");
+    CHECK(prompt("greet a | cat").exitCode == 1);
+    CHECK(prompt.take().starts_with("error: 'greet' is a function"));
+}
+
+#if !defined(_WIN32)
+
+TEST_CASE("prompt.variables_of_a_job")
+{
+    // shell.spawn.env_block_reaches_background_jobs
+    auto prompt = TestPrompt {};
+    auto const file = (prompt.home / "job").generic_string();
+    std::ignore = prompt(std::format(R"(& {{ A = "1" }} sh -c 'echo "[$A]" > {}' &)", file));
+    std::ignore = prompt("wait");
+    CHECK(prompt("sh -c 'echo \"[$A]\"'").take().ends_with("[]\n"));
+    CHECK(prompt(std::format("cat {}", file)).take() == "[1]\n");
+}
+
+#endif
+
+TEST_CASE("prompt.cat.binary_file")
+{
+    // shell.builtin.cat_binary_file_refuses_output
+    auto prompt = TestPrompt {};
+    auto const file = prompt.write("binary.dat", "hello\0world"sv);
+    CHECK(prompt(std::format("cat {}", file.generic_string())).exitCode == 1);
+    CHECK_FALSE(prompt.output().contains("world"));
+}
+
+TEST_CASE("prompt.cat.markdown")
+{
+    auto prompt = TestPrompt {};
+    auto const page =
+        prompt.write("page.md", "# Title\n\nSee [Docs](https://endo-lang.org/).\n").generic_string();
+    auto const text = prompt.write("text.md", "Hello\n").generic_string();
+
+    // shell.builtin.cat_markdown_renders_on_tty: a link, and a title of double height.
+    CHECK(prompt(std::format("cat {}", page)).exitCode == 0);
+    auto const shown = prompt.take();
+    for (auto const part:
+         { "\033]8;;https://endo-lang.org/\033\\"sv, "\033#3"sv, "\033#4"sv, "Title"sv, "Docs"sv })
+    {
+        CAPTURE(part);
+        CHECK(shown.contains(part));
+    }
+    CHECK_FALSE(shown.contains("# Title"));
+    CHECK_FALSE(shown.contains("[Docs]("));
+
+    // shell.builtin.cat_markdown_is_indented_by_default, .._indent_flag_overrides_the_default
+    CHECK(prompt(std::format("cat {}", text)).take().contains(" Hello"));
+    CHECK(prompt(std::format("cat --indent 5 {}", text)).take().contains("     Hello"));
+    // shell.builtin.cat_markdown_indent_zero_hugs_the_left_edge
+    auto const atTheEdge = prompt(std::format("cat --indent=0 {}", text)).take();
+    CHECK(atTheEdge.contains("Hello"));
+    CHECK_FALSE(atTheEdge.contains(" Hello"));
+}
+
+TEST_CASE("prompt.ls.links")
+{
+    // shell.builtin.ls_emits_osc8_hyperlinks_on_tty and the two behind it. The command `ls` writes plain
+    // names; the links are those of the table that a list of files is shown as.
+    auto prompt = TestPrompt {};
+    prompt.write("plain.txt", "x");
+    prompt.write("with space.txt", "y");
+    std::filesystem::create_directory(prompt.home / "subdir");
+    auto const folder = prompt.home.path().generic_string();
+    auto const linkTo = [&](std::string_view name) {
+        return std::format("]8;;file://{}{}/{}", core::platform::cachedHostName(), folder, name);
+    };
+
+    auto const listing = prompt(std::format("(ls \"{}\")?", folder)).take();
+    CHECK(prompt.exitCode == 0);
+    CHECK(listing.contains(linkTo("plain.txt")));
+    CHECK(listing.contains(linkTo("with%20space.txt")));
+    CHECK(listing.contains("\033]8;;\033\\"));
+
+    auto const folders = prompt(std::format("ls {} |> filter _.isDir", folder)).take();
+    CHECK(folders.contains(linkTo("subdir")));
+    CHECK_FALSE(folders.contains("plain.txt"));
+
+    std::ignore = prompt("Shell.hyperlinks <- false");
+    auto const withoutLinks = prompt(std::format("(ls \"{}\")?", folder)).take();
+    CHECK(withoutLinks.contains("plain.txt"));
+    CHECK_FALSE(withoutLinks.contains("]8;;file://"));
+    // It still has its colors.
+    CHECK(withoutLinks.contains("\033["));
+}

@@ -31,7 +31,7 @@ class TreeDeclarations
     /// @param tree Receives the types that the declarations mention; must outlive this object.
     TreeDeclarations(TypedFile const& file, ModuleExports const& imported, typedtree::Tree& tree);
 
-    /// @return The module of the types that the file itself declares: its name, or nothing for a script.
+    /// @return The module of the types that the file itself declares: see Tree::moduleName().
     [[nodiscard]] std::string const& ownModule() const noexcept { return _ownModule; }
 
     /// @param name A record or union, with the module that it has in the tree.

@@ -232,8 +232,11 @@ namespace
                                                  Services const& services)
     {
         auto const notFound = [&] {
-            return std::unexpected(
-                CommandError { .code = NotFound, .message = std::format("'{}' was not found", stage.name) });
+            return std::unexpected(CommandError {
+                .code = NotFound,
+                .message = std::format("'{}' was not found{}",
+                                       stage.name,
+                                       services.explainMissing ? services.explainMissing(stage.name) : "") });
         };
         if (stage.kind == StageKind::Builtin)
         {
@@ -608,6 +611,7 @@ namespace
             return unknownEnding(stage.name);
         auto ending = endingOfProgram(stage.summary(), *result, state.closedPipeRule);
         ending.wasInterrupted = wasInterrupted(*result);
+        ending.wasSignaled = result->signaled;
         ending.exitTime = result->exitTime;
         return ending;
     }
@@ -791,7 +795,11 @@ namespace
         }();
         if (lacksReader && _services->readerIsGone)
             _services->readerIsGone();
-        return stopped ? *std::move(stopped) : result();
+        if (stopped)
+            return *std::move(stopped);
+        if (_services->jobs != nullptr && _pipeline->mode != OutputMode::Capture)
+            _services->jobs->noteEnd(_state->endings);
+        return result();
     }
 
     std::expected<void, CommandError> Run::start()
@@ -1196,7 +1204,9 @@ namespace
     /// Does the work of a command of the prompt that is the only stage and writes to the standard output.
     PipelineResult runAlone(Stage const& stage, std::span<std::string const> arguments, Services& services)
     {
-        auto result = runPromptCommand(stage.name, arguments, services);
+        auto const place = core::platform::isTerminal(services.standard.output) ? OutputPlace::Terminal
+                                                                                : OutputPlace::Elsewhere;
+        auto result = runPromptCommand(stage.name, arguments, services, place);
         auto const* const text = std::get_if<std::string>(&result);
         if (text == nullptr)
             return result;
@@ -1256,7 +1266,7 @@ namespace
         if (!plan)
             return resultOf(std::move(plan.error()));
 
-        auto result = runPromptCommand(first.name, *arguments, services);
+        auto result = runPromptCommand(first.name, *arguments, services, OutputPlace::Elsewhere);
         auto* const text = std::get_if<std::string>(&result);
         if (text == nullptr)
             return result;

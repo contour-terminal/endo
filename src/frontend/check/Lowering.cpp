@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <format>
 #include <ranges>
+#include <string>
 #include <utility>
 
 #include <frontend/check/CommandWords.hpp>
@@ -16,11 +17,12 @@ std::optional<typedtree::Tree> lower(TypedFile const& file,
                                      Catalogue const& catalogue,
                                      ModuleExports const& imported,
                                      Diagnostics& diagnostics,
-                                     SessionPart const* part)
+                                     SessionPart const* part,
+                                     std::string moduleName)
 {
     if (!areWordsCorrect(file.resolved.file, diagnostics))
         return std::nullopt;
-    return Lowerer { file, catalogue, imported, diagnostics, part }.run();
+    return Lowerer { file, catalogue, imported, diagnostics, part, std::move(moduleName) }.run();
 }
 
 std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& diagnostics)

@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/EmbeddedLimits.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Rules.hpp>
@@ -69,7 +70,7 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
     for (auto const& [name, file]: library->files)
     {
         auto diagnostics = Diagnostics { name };
-        checkExhaustiveness(file, {}, diagnostics);
+        checkExhaustiveness(file, library->catalogue, {}, diagnostics);
         checkRules(file, library->catalogue, {}, diagnostics);
         CHECK_THAT(messages({ diagnostics.all().begin(), diagnostics.all().end() }), Equals(""));
         for (auto const& [function, type]: file.exports)
@@ -112,6 +113,29 @@ TEST_CASE("Library: what the port relies on")
     }
 }
 
+TEST_CASE("Library: the limits that the build has written are those of the bodies")
+{
+    auto const& library = builtInLibrary();
+    auto const embedded = embeddedLimits();
+    if (embedded.rows.empty())
+        SKIP("a cross-compiled build finds the limits out itself");
+    CHECK(limitsFrom(embedded) == library.limits);
+    auto const types = [](Catalogue const& catalogue) {
+        auto text = std::string {};
+        for (auto const& function: catalogue.functions())
+            text += std::format("{}: {}\n", function.name, toString(function.type));
+        return text;
+    };
+    CHECK(types(Catalogue::builtIn()) == types(library.catalogue));
+
+    // A function without an entry is never one without limits.
+    auto limits = library.limits;
+    REQUIRE(limits.erase("sort") == 1);
+    auto const refused = Catalogue::load(embeddedLibraryFiles(), limits, {}, MissingLimits::Refused);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK_THAT(refused.error().front().message, Equals("the limits of 'sort' are not known"));
+}
+
 TEST_CASE("Library: the limits follow from the bodies")
 {
     /// A function, and its type with the limits.
@@ -124,6 +148,9 @@ TEST_CASE("Library: the limits follow from the bodies")
     auto const expected = GENERATE(values<Expected>({
         { "sort", "list<'a> -> list<'a> with 'a: ordered" },
         { "distinct", "list<'a> -> list<'a> with 'a: comparable" },
+        { "max", "'a -> 'a -> 'a with 'a: ordered" },
+        { "min", "'a -> 'a -> 'a with 'a: ordered" },
+        { "abs", "'a -> 'a with 'a: number" },
         { "map", "('a -> 'b) -> list<'a> -> list<'b>" },
     }));
     CAPTURE(expected.name);
@@ -151,6 +178,11 @@ TEST_CASE("Library: programs keep to the limits")
     CHECK_THAT(typeErrorsIn("let xs = sort [fun x -> x + 1]"), !Equals(""));
     CHECK_THAT(typeErrorsIn("let xs = distinct [fun x -> x + 1]"), !Equals(""));
     CHECK_THAT(typeErrorsIn("let xs = sort [Some 1]"), !Equals(""));
+    CHECK_THAT(lastType("let x = max 1.5 2.0"), Equals("f64"));
+    CHECK_THAT(lastType("let s = min 5MB 6GB"), Equals("Size"));
+    CHECK_THAT(lastType("let x = abs (u8 5)"), Equals("u8"));
+    CHECK_THAT(typeErrorsIn("let x = max 1 2.0"), !Equals(""));
+    CHECK_THAT(typeErrorsIn("let x = abs \"a\""), !Equals(""));
 }
 
 TEST_CASE("Library: mistakes in the files")
@@ -169,7 +201,7 @@ TEST_CASE("Library: mistakes in the files")
         // A private function is unknown everywhere else.
         { "let private f (x: i64): i64 = x",
           "let g (x: i64): i64 = f x",
-          "Seq.endo:1:23 commands in files start with '&' -> write & in front of it\n" },
+          "Seq.endo:1:23 unknown name 'f' -> to run a program, write & in front of it\n" },
     }));
     CAPTURE(mistake.prelude);
     CHECK_THAT(errorsIn(mistake.prelude, mistake.seq), Equals(std::string { mistake.expected }));

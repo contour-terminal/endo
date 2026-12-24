@@ -99,7 +99,12 @@ typedtree::Generic genericFrom(std::span<TypeLimit const> limits)
 
 std::string accessorName(std::string_view property, syntax::AccessorKind half)
 {
-    return std::format("{}{}", property, half == syntax::AccessorKind::Set ? ".set" : "");
+    // The number of a second property of this name comes last, as in typedtree::exportNamesOf().
+    auto const mark = std::min(property.find(SessionMark), property.size());
+    return std::format("{}{}{}",
+                       property.substr(0, mark),
+                       half == syntax::AccessorKind::Set ? ".set" : "",
+                       property.substr(mark));
 }
 
 typedtree::UsedFunction const& TreeUses::function(std::string_view name)
@@ -237,6 +242,11 @@ std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
     return typedtree::toTarget(function(known->closedBy).target);
 }
 
+bool TreeUses::isClosing(std::string_view function) const
+{
+    return !function.empty() && std::ranges::contains(_catalogue.types(), function, &CatalogueType::closedBy);
+}
+
 bool TreeUses::declareImported(TypeName const& name)
 {
     if (!_importedTypes.insert(name).second)
@@ -271,6 +281,15 @@ bool TreeUses::declare(std::string const& name)
     if (known->declaration == nullptr)
     {
         declaration.definition = typedtree::OpaqueDecl {};
+        _tree.useType(std::move(declaration));
+        return true;
+    }
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known->declaration->definition))
+    {
+        auto cases = typedtree::UnionDecl {};
+        for (auto const& each: choice->cases)
+            cases.cases.push_back({ .name = each.name.name, .fields = {} });
+        declaration.definition = std::move(cases);
         _tree.useType(std::move(declaration));
         return true;
     }

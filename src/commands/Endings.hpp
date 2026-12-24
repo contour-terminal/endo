@@ -44,12 +44,15 @@ struct Ending
     bool hasFailed = false;      ///< Whether the pipeline fails with it.
     bool needsReader = false;    ///< Whether it has not failed if the next stage ended before it.
     bool wasInterrupted = false; ///< Whether Ctrl-C ended it.
-    bool wasSignaled = false;    ///< Whether a signal ended it, also if that is no failure. Only for jobs.
+    bool wasSignaled = false;    ///< Whether a signal ended it, also if that is no failure.
     bool hasReadInput = false;   ///< Whether it is known to have read its input to the end.
     bool lacksReader = false;    ///< Whether nobody reads the standard output of endo it wrote to.
     std::uint64_t exitTime = 0;  ///< Of a program, see platform::WaitResult.
     std::size_t endedBefore = 0; ///< How many stages were known to have ended before it.
 };
+
+/// The code of an error is this plus the number of the signal if a signal ended the program.
+constexpr auto SignalBase = 128;
 
 /// @return The ending of a stage that failed.
 [[nodiscard]] Ending failed(std::int64_t code, std::string message);

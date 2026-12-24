@@ -18,6 +18,7 @@
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Dialect.hpp>
 #include <frontend/syntax/HereDocument.hpp>
+#include <frontend/syntax/Syntax.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -295,7 +296,7 @@ class TokenCursor
     /// @return Whether a path such as `//bin/ls` stands behind the current token of a line of the prompt, a
     /// `&&`
     ///         or `||`. The next token does not tell, since this would be a comment in an expression.
-    [[nodiscard]] bool hasPathBehind() noexcept;
+    [[nodiscard]] bool hasPathBehind();
 
     /// Sets what a `'` starts, for the tokens that have not been read yet; see Lexer::setTickMeaning().
     /// @param meaning The meaning from now on.
@@ -309,7 +310,24 @@ class TokenCursor
     /// whatever state the lexer is in.
     /// @param line A line, counted from 1.
     /// @param columns The columns, as in SyntaxToken::layoutColumn.
-    void restartBelow(uint32_t line, std::span<uint32_t const> columns);
+    /// @param lastRead The line up to which the source has been read, at most `line`. The lines behind it are
+    ///                 skipped, and only their comments are kept.
+    void restartBelow(uint32_t line, std::span<uint32_t const> columns, uint32_t lastRead);
+
+    /// Looks for the next line of a block, from its text only.
+    /// @param line A line of the block, counted from 1.
+    /// @param column The column of the block, as in SyntaxToken::layoutColumn.
+    /// @return The next line below that starts in the column, or else one further left, which ends the block;
+    ///         behind the last line if there is neither. Empty lines and comments do not count, also not what
+    ///         stands behind a comment on the last of its lines.
+    [[nodiscard]] uint32_t nextLineInBlock(uint32_t line, uint32_t column);
+
+    /// @param line A line, counted from 1.
+    /// @return Its text without the indentation; empty behind the last line.
+    [[nodiscard]] std::string_view textBehindIndentation(uint32_t line) const noexcept;
+
+    /// @return The layoutColumn of a token that starts a line.
+    [[nodiscard]] uint32_t columnOfLine(uint32_t line) const noexcept;
 
     /// @return The start of a comment that is not closed, once the end of the file has been reached.
     [[nodiscard]] std::optional<SourceRange> unclosedComment() const;
@@ -341,6 +359,9 @@ class TokenCursor
     /// @param range Where a token could stand.
     /// @return Whether a space or the end of the line stands at its start.
     [[nodiscard]] bool isSpaceAt(SourceRange const& range) const noexcept;
+
+    /// @return The comments up to the last token that was read, in order, see File::comments.
+    [[nodiscard]] std::vector<Comment> comments();
 
   private:
     /// A place in the source.
@@ -380,9 +401,11 @@ class TokenCursor
 
     [[nodiscard]] static std::string normalized(std::string source);
     [[nodiscard]] static std::vector<Line> linesOf(std::string_view text);
+    [[nodiscard]] std::vector<uint32_t> commentEnds() const;
     [[nodiscard]] Lexer lexerAt(std::size_t line) const;
     [[nodiscard]] static Predecessor predecessorOf(SyntaxToken const& token) noexcept;
     void readBehind(Predecessor const& token, ReadMode mode);
+    [[nodiscard]] Position const& locate(uint32_t line, uint32_t column) noexcept;
     [[nodiscard]] Position endOfLast() noexcept;
     void moveLexer(Position const& position);
     void startLexer(Position const& position, std::string prefix);
@@ -391,18 +414,23 @@ class TokenCursor
     [[nodiscard]] std::optional<Position> behindComment(Position const& start) const noexcept;
     [[nodiscard]] bool canStartPart(Position const& position) const noexcept;
     [[nodiscard]] bool startsComment(Position const& position, ReadMode mode) const noexcept;
-    [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode) noexcept;
+    [[nodiscard]] Position skipBlanksAndComments(Position position, ReadMode mode);
     [[nodiscard]] bool canContinueLine(ReadMode mode) const noexcept;
-    [[nodiscard]] Position behindContinuations(Position const& position) noexcept;
+    [[nodiscard]] Position behindContinuations(Position const& position);
     [[nodiscard]] Position endOfWord(Position position, WordPosition place) const noexcept;
     [[nodiscard]] std::optional<SyntaxToken> readWord();
     void noteComment(SourceRange const& range) noexcept;
     void notePath(SourceRange const& range) noexcept;
+    void keepComment(SourceRange const& range, CommentForm form);
+    void keepComment(CommentTrivia const& comment);
+    void forgetComments(uint32_t line, uint32_t column) noexcept;
+    void findSkippedComments(std::size_t first, std::size_t line);
+    [[nodiscard]] bool endCommentsAbove(std::size_t line, std::size_t first);
     [[nodiscard]] std::string_view textOf(std::size_t line) const noexcept;
     [[nodiscard]] SourceRange rangeOf(SourceLocationRange const& location) const noexcept;
     [[nodiscard]] SyntaxToken read();
-    [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token) noexcept;
-    void place(SyntaxToken& token) noexcept;
+    [[nodiscard]] uint32_t layoutLineOf(SyntaxToken const& token);
+    void place(SyntaxToken& token);
 
     Dialect _dialect;
     std::string _text;
@@ -413,7 +441,7 @@ class TokenCursor
     std::string _previousText;
     Predecessor _previous;                                   ///< The token before the current one.
     Predecessor _last;                                       ///< The last token that was read.
-    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that endOfLast() found.
+    Position _known { .offset = 0, .line = 1, .column = 1 }; ///< The last place that locate() found.
     uint32_t _serial = 0;                                    ///< The number of tokens read so far.
     SourceRange _partSeparator {};               ///< The token in front of the part of the line. A
                                                  ///< `&` can also be the start of a part.
@@ -429,6 +457,8 @@ class TokenCursor
     std::optional<std::pair<std::size_t, std::size_t>> _hereLines; ///< The first and last line to drop.
     std::vector<HereLines> _taken;                  ///< What here-documents took.
     std::size_t _takenLines = 0;                 ///< The first line that no here-document took.
+    std::vector<Comment> _found;                 ///< All comments so far; place and text come at the end.
+    std::vector<uint32_t> _commentEnds;          ///< See commentEnds(); empty until it is needed.
     std::optional<PathInComment> _pathInComment; ///< The one in front of the token that is read next.
     std::size_t _inspectedLines = 0;             ///< The lines that nextDirectionChange() is done with.
     bool _isAtStart = true;                      ///< Whether the lexer still has its first token.

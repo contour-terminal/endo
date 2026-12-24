@@ -59,20 +59,20 @@ struct Rejection
                                                         frontend::ModuleSource& modules,
                                                         LibraryModules& library);
 
-/// Finds what compiled modules need of the library.
-/// @param modules The modules.
-/// @param library Has the modules of the library. It is only asked for those that these modules use.
-/// @return The modules of the library, each behind those it uses itself; or why one is missing, which is a
-///         defect of endo.
-[[nodiscard]] std::expected<std::vector<LibraryModule>, std::string> libraryOf(
-    std::span<codegen::CompiledModule const> modules, LibraryModules& library);
-
 /// Makes a program of compiled modules.
 /// @param modules The modules in the order in which they run.
 /// @param library Has the modules of the library. It is only asked for those that these modules use.
 /// @return The program; or why a module of the library is missing, which is a defect of endo.
 [[nodiscard]] std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,
                                                        LibraryModules& library);
+
+/// Finds the modules of the library that compiled modules use.
+/// @param modules The modules.
+/// @param library Has the modules of the library.
+/// @return Those that they use, each behind those it uses itself; or why one is missing, which is a defect of
+///         endo.
+[[nodiscard]] std::expected<std::vector<LibraryModule>, std::string> libraryOf(
+    std::span<codegen::CompiledModule const> modules, LibraryModules& library);
 
 /// @param diagnostic A message.
 /// @return It in one line, as `file:line:column: message`, with `warning: ` or `note: ` in front of the

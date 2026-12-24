@@ -90,6 +90,9 @@ struct Catalogue
             if (line.starts_with("val "))
             {
                 line.remove_prefix(4);
+                // Programs cannot name those, but the code generator knows them like all others.
+                if (constexpr auto Private = std::string_view { "private " }; line.starts_with(Private))
+                    line.remove_prefix(Private.size());
                 auto name = takeUntil(line, " : ");
                 auto beforeMarks = takeUntil(line, " marks ");
                 auto type = std::string_view { beforeMarks };
@@ -535,8 +538,8 @@ TEST_CASE("Library.is_the_catalogue")
     // Those written in Endo are compared where their trees are, see src/program.
     for (auto const& builtin: builtins())
         // Those of the prompt are for the checker only.
-        CHECK((others.contains(builtin.name) || isPromptBuiltin(builtin.name)
-               || builtin.home == BuiltinHome::Library));
+        CHECK((others.contains(builtin.name) || builtin.home == BuiltinHome::Library
+               || isPromptBuiltin(builtin.name)));
     CHECK(described.size() + 1
           == static_cast<std::size_t>(std::ranges::count(builtins(), BuiltinHome::Host, &Builtin::home)));
 }
@@ -582,6 +585,8 @@ TEST_CASE("Library.values_cross")
               .expected = R"(Ok [{ name = "file"; size = 1.5 KB; mode = rw-r--r--; )"
                           R"(mtime = 2023-11-14 22:13:20; isDir = false; isSymlink = false; target = ""; )"
                           R"(path = "/w/file" }])" },
+            { .build = [](Program& p) { return p.of("Shell.bind", { p.text("ctrl+y"), p.text("yank") }); },
+              .expected = R"(Error { code = 126; message = "Shell.bind: there is no shell here" })" },
             { .build = [](Program& p) { return p.of("ps", {}); },
               .expected =
                   R"([{ pid = 7; ppid = 1; user = "me"; cpu = 1.5; mem = 2 KB; command = "endo" }])" },
@@ -911,6 +916,19 @@ TEST_CASE("Library.numbers")
                   },
               .expected = "None" },
 
+            { .build = call("abs", I8, { "-127" }), .expected = "127" },
+            { .build = call("abs", I16, { "5" }), .expected = "5" },
+            { .build = call("abs", I32, { "-2147483647" }), .expected = "2147483647" },
+            { .build = call("abs", I64, { "-9223372036854775807" }), .expected = most },
+            { .build = call("abs", U8, { "255" }), .expected = "255" },
+            { .build = call("abs", U64, { mostUnsigned }), .expected = mostUnsigned },
+            { .build = call("abs", F64, { "-0.5" }), .expected = "0.5" },
+            { .build = call("abs", F64, { "-0.0" }), .expected = "0.0" },
+            { .build = call("abs", F32, { "-1.5" }), .expected = "1.5" },
+            { .build = call("abs", BigInt, { least }), .expected = "9223372036854775808" },
+            { .build = call("abs", BigInt, { "7" }), .expected = "7" },
+            { .build = call("abs", BigInt, { "0" }), .expected = "0" },
+
             // Only the sum of all has to fit.
             { .build = ofList("sum", I8, { "127", "1", "-1" }), .expected = "127" },
             { .build = ofList("sum", I64, { most, "1", "-2" }), .expected = "9223372036854775806" },
@@ -930,6 +948,21 @@ TEST_CASE("Library.numbers")
             { .build = call("Size.fromTB", I64, { "2" }), .expected = "2 TB" },
             { .build = call("TimeSpan.fromDays", I64, { "-1" }), .expected = "-1d" },
         });
+}
+
+TEST_CASE("Library.abs_that_does_not_fit")
+{
+    auto const [type, least] = GENERATE(table<Primitive, std::string_view>({
+        { Primitive::I8, "-128" },
+        { Primitive::I16, "-32768" },
+        { Primitive::I32, "-2147483648" },
+        { Primitive::I64, "-9223372036854775808" },
+    }));
+    CAPTURE(least);
+    auto machine = Machine { eachEngine() };
+    auto program = Program {};
+    program.print(program.of("abs", { program.number(type, std::string { least }) }));
+    CHECK(machine.run(program) == "overflow");
 }
 
 TEST_CASE("Library.sum_that_does_not_fit")

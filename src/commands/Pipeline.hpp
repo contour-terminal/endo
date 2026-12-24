@@ -19,6 +19,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -191,6 +192,10 @@ struct Services
     /// Interrupt::Noted.
     std::function<void()> noteInterrupt;
 
+    /// Gets the name of a program that does not exist, and says what stands behind `'name' was not found`.
+    /// Empty if there is never more to say.
+    std::function<std::string(std::string_view name)> explainMissing = {};
+
     /// Job control, or null where there is none: in scripts, files and `endo -c`. With it, printed pipelines
     /// that contain a program become jobs, see Jobs.
     Jobs* jobs = nullptr;
@@ -200,8 +205,12 @@ struct Services
     Jobs const* listedJobs = nullptr;
 
     /// What `history`, `source` and others ask for. Null where there is no prompt, or where nothing may
-    /// change it. Then `unset` and `set-user-var` are refused as well.
+    /// change it. Then `unset` is refused as well.
     PromptCommands* promptCommands = nullptr;
+
+    /// Tells the terminal a variable, for `set-user-var` in programs that have no @ref promptCommands: a
+    /// script can do this, but nothing else to the shell. Empty where nothing may do it.
+    std::function<void(std::string_view name, std::string_view value)> setUserVariable;
 
     ProgramGroup programGroup = ProgramGroup::Shared; ///< Where programs start that are no jobs.
 };

@@ -75,8 +75,10 @@ The numbers are used in the code and in messages about it. Reasons stand in pare
 - `&&` and `||` have the same rank and go from left to right, as in shells. A part that is skipped leaves the state for the next `&&` or `||` as it was.
 - A line break divides like `;`: the next part runs also after a failure, as in a shell. A line that begins with `|`, `|>`, `&&` or `||` continues the part above it. A line that begins further right continues only a construct of row 4 or 5 in D2, such as `let f x =` or `if x then`, and so do `else`, `elif` and `with`. An indented line below a command or a value is a part of its own: `echo one` and an indented `echo two` are two commands, as in a shell.
 - `cmd & cmd2` starts the first in the background and goes on (as in every shell). `a && b &` is an error.
+- Behind a value or a call, `&` is an error: `log "x" & make` would otherwise give the output of `make` to `log`, in the foreground. The same holds in the value of a definition; in parentheses, `& make` is an argument as in files.
+- A `&` that touches an unquoted word with `://`, as in `curl http://x/?a=1&b=2`, is an error that shows the address in quotes. (it would shorten the address and run the rest)
 - **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. A function of the user that is called without `()`, or one with `...rest`, counts as a command there, so `x > 3 && check` calls `check`. But it does not divide the value of a `let` or of `<-`: `let ok = x > 3 && check` is one value, and so a type error that shows `check ()`, since `ok` would be only `x > 3` otherwise. (both habits work, and the text decides, not the types)
-- **A `result` or `unit` in front of `&&`.** Here the types decide: in `a && b`, `a || b` and longer chains, a first operand of type `result` or `unit` ends like a command, so it is a part of its own, and so is each operand behind it: `f () && println "done"` and `g () || println "failed"` work, from left to right. (as an operator, it could only be an error) If the first operand is a `bool`, it stays one value, so `ok && f ()` is an error with the hint `if ok then (f ())?`. In parentheses, in the value of a `let` and in a condition nothing is divided.
+- **A `result` or `unit` in front of `&&`.** Here the types decide: in `a && b`, `a || b` and longer chains, a first operand of type `result` or `unit` ends like a command, so it is a part of its own, and so is each operand behind it: `f () && println "done"` and `g () || println "failed"` work, from left to right. (as an operator, it could only be an error) If the first operand is a `bool`, it stays one value, so `ok && f ()` is an error with the hint `if ok then (f ())?`. In parentheses, in the value of a `let` and in a condition nothing is divided. `"a" |> println && println "b"` is an error, since `&&` comes before `|>`; it shows `("a" |> println) && println "b"`, which is divided.
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. (a value whose truth would have to be guessed is a trap)
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1.
@@ -94,7 +96,7 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 2 | something from the first table in D5 | an error with the replacement |
 | 3 | `&` | a command, as in files |
 | 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable`, `private` | that construct |
-| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
+| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import`, which is an error unless capitalized names follow; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
 | 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and values in scope, with operators between them, if it stands alone or an expression goes on behind it. With anything else behind it, as in `gcc-13 a.c` with a value `gcc`, it is an error that shows `& gcc-13 a.c` and `gcc - 13`. With a `/` in the word, only numbers make a value. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
@@ -141,9 +143,9 @@ These rules hold in every command of a typed line, also behind `&`.
 |---|---|
 | `$NAME`, `${NAME}` | the variable of the environment; empty text if it is not set, as in shells and today |
 | `$?` | the exit code of the last part that ran, as text. In an expression it is an `i64` |
-| `$(command)` | its output. In it stands a pipeline without `&`; `&&`, `\|\|` and `;` in it are errors |
+| `$(command)` | its output. In it stands a pipeline without `&`; `&&`, `\|\|` and `;` in it are errors, and so are the commands that act on the shell itself, such as `cd`, `unset` and `export` (in other shells they change only a copy of the shell): `$(realpath DIR)`, `$(sh -c '…')` |
 | the same as a part of a word or in `"…"` | the text at this place, never divided |
-| `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains) |
+| `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains). Where exactly one word is needed, see below |
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
 | `>&2`, `1>&2` | the output goes to where the errors go: `outputToErrors` |
 | `\` in front of a character that is no letter and no digit | that character without its meaning, as in quotes: `My\ Files`, `\;`, `\*`. In `[…]` and `{…}` it is an error |
@@ -161,7 +163,9 @@ These rules hold in every command of a typed line, also behind `&`.
 - `$(f)` with a function `f` of the user is an error that shows `(f ())` and `$(& f)`. A `&` is allowed there and says that the program is meant.
 - A `$` in front of anything else is a character, as in `a$`. A letter outside of ASCII directly behind `$NAME` is an error that shows `${NAME}`, since shells do not agree on where the name ends.
 - **Function with `...rest`:** its arguments are words as above. Each gives one element, a pattern one for each file. Redirects, `&` and `|` behind it are errors that name the program in it. (such a function is no stage; an alias in a pipeline does not work today either)
-- **`cmd |> f`** is `(& cmd)? |> f`.
+- **`cmd |> f`** is `(& cmd)? |> f`. With a command that acts on the shell itself, such as `cd` or `source`, it is an error.
+- **`cmd | f`** runs the program `f`. If `f` is a function of the user, or the definition of `f` had a mistake, a warning says so. For a function of the library there is none, since `sort` and `head` are programs, too; only if there is no such program, the message shows `| (f)`.
+- **Where exactly one word is needed** (`cd`, `source`, the folder in `ls $DIR |> f`, a parameter in front of `...rest`), `$NAME` as a whole word is that word, also with blanks in it. If it is empty or not set, the command does not start, and the error names the variable. (`cd $HOME` is a habit, and in other shells an empty variable goes to the home folder without a word) `$(…)` there is an error that shows it in quotes: `cd "$(pwd)"`.
 - **Here-documents.** At the prompt, `<<` or `<<-` right in front of a word or quote starts one wherever it stands outside of strings and comments; to compose functions, write a blank behind `<<`. Where no here-document can stand, its lines are text all the same and the part is refused. `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. Without quotes, a `\` at the end of a line joins it with the next one, which then is not `EOF`. `<<< word` gives the word and a line break; `<<< (expr)` works too. A `$(…)` in it that fails stops the command, as one in an argument does. The word behind `<<` cannot be a number, quotes are around all of it or none of it, and `0<<` is an error. All of them are for the first stage only, and only one per command. The input is computed before the arguments, as for `xs |> cmd`; it shows only if two `$(…)` of one command have effects on each other. (the tree has one `input`)
 
 ### D4. Commands that the front end rewrites
@@ -169,7 +173,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | Written | Becomes |
 |---|---|
 | `A=1 B=2 cmd` | the variables of the command. In front of a built-in command it is an error, as in files; the hint quotes the name: `LC_ALL=C "sort" f` |
-| `export X=y Z=w` | `Env.set` for each. The value is one word: not divided, no patterns, `~` at its start and behind `:` |
+| `export X=y Z=w` | `Env.set` for each, after all values are computed: if one fails, none is set. The value is one word: not divided, no patterns, `~` at its start and behind `:` |
 | `export X`, `export` | errors that name `export X=value` and `env` |
 | `exit`, `exit 3`, `exit $?` | the built-in `exit`; without a number with `$?` (as in shells) |
 | `agent_x <- …` | a warning: the AI features are not available yet, and the line has no effect. It is no mistake of the file |
@@ -241,7 +245,8 @@ Messages in files that promise something of the first table "at the prompt" lose
 
 - Each definition belongs to a *layer*: the prompt with `init.endo` and sourced files, or one directory config.
 - A name means its newest definition whose layer is there and which counts. A type and a value can have the same name; among values, cases and types that can be called, and between a module and an older value, the newest counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
-- `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read.
+- `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read. If the tree with it could not run, the module is read again at the next import; if its text or one that it needs is different then, it gets a new name such as `./Text`, since the engine can know the old one.
+- What an `import` or `open` that was skipped or failed should have brought is an error for the rest of the line. If the names behind an `open` are not known, the rest of the line does not run.
 - A typed `import Text` looks in the user's module folders first, then in the working directory. A module from the working directory is announced with its path the first time. In a session file, the folder of the file comes first, as in every file.
 - A new definition does not change older functions. A type that is defined again is a new type. If a message has both, the older one is called `Point (defined earlier)`.
 - `private` at the typed prompt is an error. In `init.endo`, a config and a sourced file it keeps the name from the prompt.
@@ -258,6 +263,13 @@ Messages in files that promise something of the first table "at the prompt" lose
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. `env "x"` reads the environment itself, so it gives that older value, and so does a program that is started. Later lines see the older definition again.
 - **No definition is replaced by a program.** If a line has a mistake, or a definition in it fails, and nothing else defines the name, then a later use of the name is an error: `'clean' is not defined, since its definition had a mistake`. So `clean build` never runs a program `clean` then; `& clean build` does. A built-in command such as `ls` does not count as another definition, but a function of the library such as `println` does. Words that would not be a value or call of the name, such as `clean-all`, stay programs. A definition that was skipped, as in `which bat && let cat ...args = & bat ...args`, changes nothing.
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
+- **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
+  `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
+  can be its lines. Without an end, that is the rest of the file. Behind an open bracket, or behind
+  `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
+  is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
+- **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
+  hide a command, too.
 
 ### D8. Strict and lenient
 

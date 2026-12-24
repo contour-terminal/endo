@@ -573,6 +573,10 @@ namespace
                     !name.empty() && !behind.empty() && std::string_view { "=<'" }.contains(behind.front());
                 return isDefinition ? std::vector { std::string { name } } : std::vector<std::string> {};
             }
+        // `import screenshot.png` is a command.
+        if (takeWord(part, "import"))
+            return isCapitalized(part) ? std::vector { std::string { simpleName(part) } }
+                                       : std::vector<std::string> {};
         auto const isSecond = takeWord(part, "and");
         if (!isSecond && !takeWord(part, "let"))
             return {};

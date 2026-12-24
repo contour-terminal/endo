@@ -190,6 +190,8 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                     result.mode = TestMode::Structured;
                 else if (modeStr == "shell")
                     result.mode = TestMode::Shell;
+                else if (modeStr == "prompt")
+                    result.mode = TestMode::Prompt;
                 else if (modeStr == "wasm")
                     result.mode = TestMode::Wasm;
                 else if (modeStr == "isoline" || modeStr == "check") // The files of tests-strict say `check`.
@@ -285,6 +287,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 result.expectExprs.emplace_back(*val);
                 continue;
             }
+            if (parseDirective(line, "needs-endo"))
+            {
+                result.needsEndo = true;
+                continue;
+            }
             if (parseDirective(line, "unused-detection"))
             {
                 result.unusedValueDetection = true;
@@ -293,6 +300,11 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
             if (auto val = parseDirective(line, "module-path"))
             {
                 result.modulePaths.emplace_back(*val);
+                continue;
+            }
+            if (auto val = parseDirective(line, "session-file"))
+            {
+                result.sessionFile = std::string(*val);
                 continue;
             }
             if (auto val = parseDirective(line, "source-file"))

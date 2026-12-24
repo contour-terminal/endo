@@ -17,8 +17,10 @@ if(ENDO_TESTING)
         TestExecutor.hpp TestExecutor.cpp
         TestReporter.hpp TestReporter.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockClipboard.hpp MockClipboard.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
+        PromptRunner.hpp PromptRunner.cpp
         Shard.hpp
         SkipLists.hpp SkipLists.cpp
         TestProcesses.hpp TestProcesses.cpp
@@ -41,6 +43,11 @@ if(ENDO_TESTING)
         ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>"
     )
     add_dependencies(endo-test endo-test-printenv)
+    # For tests with `# needs-endo`: only an endo with its future runtime has `--engine=isoline`.
+    if(ENDO_ISOLINE_SHELL)
+        target_compile_definitions(endo-test PRIVATE ENDO_TEST_ENDO_PATH="$<TARGET_FILE:endo-bin>")
+        add_dependencies(endo-test endo-bin)
+    endif()
     add_test(NAME endo-test COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests")
     add_test(NAME endo-examples COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/examples")
     # The programs in the strict language, on Isoline. Those that it cannot compile yet are skipped.
@@ -61,6 +68,7 @@ if(ENDO_TESTING)
         Shard.hpp Shard_test.cpp
         SkipLists_test.cpp
         IsolineRunner.hpp IsolineRunner.cpp
+        MockClipboard.hpp MockClipboard.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
         SkipLists.hpp SkipLists.cpp
@@ -68,7 +76,7 @@ if(ENDO_TESTING)
         TestFileParser.hpp TestFileParser.cpp
         TestReporter.hpp TestReporter.cpp
     )
-    target_link_libraries(test-endo-test PRIVATE endo-program core::testing Catch2::Catch2)
+    target_link_libraries(test-endo-test PRIVATE endo-program core::testing core::tui Catch2::Catch2)
     target_compile_definitions(test-endo-test PRIVATE
         ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>")

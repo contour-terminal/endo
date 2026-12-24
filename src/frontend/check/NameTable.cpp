@@ -211,7 +211,10 @@ void NameTable::replaceModule(std::string_view name)
     module(name).setUnknown();
 }
 
-void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType const& description)
+void NameTable::addType(std::string_view name,
+                        TypeRef const& type,
+                        ModuleType const& description,
+                        CaseScope caseScope)
 {
     auto inside = std::make_shared<NameTable>(pathOf(name));
     for (auto const& item: description.cases)
@@ -221,7 +224,8 @@ void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType c
             .kind = NameKind::Case, .path = inside->pathOf(item), .target = target, .home = _origin
         };
         inside->add(item, entry);
-        add(item, entry);
+        if (caseScope == CaseScope::Beside)
+            add(item, entry);
     }
     constexpr auto Values = std::array { NameKind::Value };
     auto const tryName = isCallable(description.form) ? tryNameOf(name) : std::string {};
@@ -232,7 +236,18 @@ void NameTable::addType(std::string_view name, TypeRef const& type, ModuleType c
           .target = type,
           .inside = std::move(inside),
           .form = description.form,
-          .parameters = description.parameters });
+          .parameters = description.parameters,
+          .caseScope = caseScope });
+}
+
+std::shared_ptr<NameTable> NameTable::copy() const
+{
+    auto table = std::make_shared<NameTable>(*this);
+    for (auto& entries: table->_entries | std::views::values)
+        for (auto& entry: entries)
+            if (entry.kind == NameKind::Module)
+                entry.inside = entry.inside->copy();
+    return table;
 }
 
 void NameTable::addAll(NameTable const& other)
@@ -252,7 +267,7 @@ void NameTable::addFrom(NameTable const& other, std::string_view name)
         add(name, entry);
         if (entry.kind != NameKind::Type)
             continue;
-        if (entry.inside)
+        if (entry.inside && entry.caseScope == CaseScope::Beside)
             for (auto const& [caseName, cases]: entry.inside->_entries)
                 for (auto const& item: cases)
                     add(caseName, item);
@@ -293,15 +308,31 @@ NameTable namesOf(Catalogue const& catalogue)
         names.add(name, builtin(name));
     for (auto const& function: catalogue.functions())
     {
+        if (function.visibility == syntax::Visibility::Private)
+            continue;
         // No program can write these names.
         if (typedtree::isPromptBuiltin(function.name))
             continue;
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
+    for (auto const& [property, type]: catalogue.properties())
+    {
+        auto const place = placeOf(names, property.name);
+        auto entry = builtin(property.name);
+        entry.isProperty = true;
+        if (property.form != PropertyForm::ReadOnly)
+            entry.setter = entry.target;
+        if (property.form == PropertyForm::Function)
+            entry.target.reset();
+        place.table.add(place.name, std::move(entry));
+    }
     auto const addType = [&](std::string_view name, ModuleType const& description) {
-        names.addType(
-            name, { .module = std::string { BuiltinModule }, .name = std::string { name } }, description);
+        auto const place = placeOf(names, name);
+        place.table.addType(place.name,
+                            { .module = std::string { BuiltinModule }, .name = std::string { name } },
+                            description,
+                            place.name == name ? CaseScope::Beside : CaseScope::InType);
     };
     for (auto const name: languageTypes())
         addType(name,

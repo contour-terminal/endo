@@ -57,9 +57,13 @@ namespace
         /// @param source Finds the modules; must outlive this object.
         /// @param diagnostics Receives the errors for the import lines of the program; must outlive this
         ///                    object.
-        ImportWalk(ModuleSource& source, Diagnostics& diagnostics):
-            _source { source }, _diagnostics { diagnostics }
+        /// @param earlier The modules that the program has already; must outlive this object.
+        ImportWalk(ModuleSource& source, Diagnostics& diagnostics, EarlierModules const& earlier):
+            _source { source }, _diagnostics { diagnostics }, _earlier { earlier }
         {
+            // A program that goes on can have two modules of one name, so theirs is as good as a link's.
+            for (auto const& name: earlier.taken)
+                _names.emplace(name, Named { .path = {}, .reach = Reach::ThroughLink });
         }
 
         /// Loads what a file imports. Can be called once.
@@ -185,6 +189,11 @@ namespace
                 report(line.range, loaded.error());
                 return;
             }
+            if (!loaded->interfaceFile.empty())
+                current().warning(
+                    line.range,
+                    std::format("'{}' is not read, and not compared with the module", loaded->interfaceFile),
+                    "delete it");
             if (auto const known = _entered.find(loaded->path); known != _entered.end())
             {
                 if (known->second.stage == Stage::Finished)
@@ -194,11 +203,21 @@ namespace
                 return;
             }
 
+            if (auto const kept = _earlier.kept.find(loaded->path); kept != _earlier.kept.end())
+            {
+                addKept(line.name, kept->second, *std::move(loaded));
+                return;
+            }
+
             auto const isInFolder = loaded->place != ModulePlace::SearchPath;
             auto const reach = reachOf(loaded->place, importer);
             auto name = isInFolder ? importer.folder + line.name : line.name;
             auto folder = std::string { folderOf(name) };
-            if (auto const other = _names.find(name); other != _names.end())
+            if (auto const known = _earlier.named.find(loaded->path); known != _earlier.named.end())
+            {
+                name = known->second;
+            }
+            else if (auto const other = _names.find(name); other != _names.end())
             {
                 if (reach == Reach::ByName && other->second.reach == Reach::ByName)
                 {
@@ -226,6 +245,23 @@ namespace
                            .source = std::move(loaded->source),
                            .file = std::move(file),
                            .diagnostics = std::move(diagnostics) });
+        }
+
+        /// Adds a module that the program has already. Its imports are not followed.
+        /// @param writtenName The name in the import line.
+        /// @param name Its name in the program.
+        void addKept(std::string const& writtenName, std::string const& name, LoadedModule loaded)
+        {
+            auto const index = _graph.modules.size();
+            auto const file = pathForMessage(loaded.path);
+            _entered.emplace(loaded.path, Progress { .stage = Stage::Finished, .index = index });
+            _visits.back().imports.insert_or_assign(writtenName, index);
+            _graph.modules.push_back({ .name = name,
+                                       .path = std::move(loaded.path),
+                                       .source = std::move(loaded.source),
+                                       .file = { .name = file, .statements = {}, .uses = {}, .nodeCount = 0 },
+                                       .diagnostics = Diagnostics { file },
+                                       .imports = {} });
         }
 
         /// Puts the current module behind those that it needs, and goes back to the file that imports it.
@@ -291,6 +327,7 @@ namespace
 
         ModuleSource& _source;
         Diagnostics& _diagnostics;
+        EarlierModules const& _earlier;
         ImportGraph _graph;
         std::vector<Visit> _visits; ///< The files from the program to the current one.
         std::map<std::filesystem::path, Progress> _entered; ///< Every file so far, by its canonical path.
@@ -301,9 +338,10 @@ namespace
 ImportGraph loadImports(syntax::File const& file,
                         std::filesystem::path const& path,
                         ModuleSource& source,
-                        Diagnostics& diagnostics)
+                        Diagnostics& diagnostics,
+                        EarlierModules const& earlier)
 {
-    return ImportWalk { source, diagnostics }.run(file, path);
+    return ImportWalk { source, diagnostics, earlier }.run(file, path);
 }
 
 } // namespace endo::frontend

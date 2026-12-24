@@ -66,7 +66,10 @@ TEST_CASE("Operators bind as specified", "[frontend][parser]")
         { "2 ** 3 ** 2", "(** 2 (** 3 2))" },
         { "a * b ** c", "(* a (** b c))" },
         { "a % b / c", "(/ (% a b) c)" },
-        { "-x ** 2", "(** (- x) 2)" },
+        { "(-x) ** 2", "(** (- x) 2)" },
+        { "-(x ** 2)", "(- (** x 2))" },
+        { "a - 2 ** 2", "(- a (** 2 2))" },
+        { "a-2 ** 2", "(- a (** 2 2))" },
         { "2 ** -x", "(** 2 (- x))" },
         { "!a && b", "(&& (! a) b)" },
         { "!!a", "(! (! a))" },
@@ -95,6 +98,14 @@ TEST_CASE("Operators bind as specified", "[frontend][parser]")
         { "[1..5]", "(list (range 1 5))" },
         { "[10..-1..n-1]", "(list (range 10 -1 (- n 1)))" },
     })));
+}
+
+TEST_CASE("Words that are names where the grammar does not look for them", "[frontend][parser]")
+{
+    auto const* const source =
+        GENERATE("let not = 1", "let module = 1", "let import = 1", "let open = 1", "let get = 1");
+    CAPTURE(source);
+    CHECK(parsed(source).diagnostics.empty());
 }
 
 TEST_CASE("A minus is a sign or a subtraction", "[frontend][parser]")
@@ -418,15 +429,15 @@ TEST_CASE("The names in a text that was skipped are kept", "[frontend][parser]")
     };
     checkNames("let rec f = )\nand g = 1\nlet h = 2", "(let rec f (error))\n(error g)\n(let h 2)");
     checkNames("let (a, ), c = 1", "(let (tuple a (error)) (error))\n(error c)");
-    checkNames("type T = A | b | C | D of i64", "(type T A)\n(error C D)");
+    checkNames("type T = A | b | C | D of i64", "(type T (union (A) (b)))\n(error C D)");
     checkNames("type = A | B", "(type  (error))\n(error A B)");
     checkNames("type =\n    A of i64\n    | B", "(type  (error))\n(error A B)");
-    checkNames("type = A", "(type  (error))");
-    checkNames("type = A || B |> C", "(type  (error))");
+    checkNames("type = A", "(type  (error))\n(error)");
+    checkNames("type = A || B |> C", "(type  (error))\n(error)");
     checkNames("let f x =\n    let y = )\n    let mut z = 2\n    y + z\nf 1",
-               "(let f (x) (block (let y (error))))\n(error z)\n(call f 1)");
+               "(let f (x) (block (let y (error)) (error) (let mut z 2) (+ y z)))\n(call f 1)");
     checkNames("module M =\n    let a = ) || B == c\n    let b = 1",
-               "(module M (block (let a (error)) (let b 1)))");
+               "(module M (block (let a (error)) (error) (let b 1)))");
     checkNames("module M =\n    let a = )\n    and b = 1\n    let c = 1",
                "(module M (block (let a (error)) (error b) (let c 1)))");
 }

@@ -123,9 +123,6 @@ TEST_CASE("PromptCheck: mistakes", "[frontend][prompt][tree]")
 {
     CHECK_THAT(shapeOfLine("let mut xs = []"), ContainsSubstring("let mut xs: list<i64> = "));
     CHECK_THAT(shapeOfLine("let mut m = None"), ContainsSubstring("let mut m: option<i64> = "));
-    // Without effect, they would be lost silently.
-    CHECK_THAT(shapeOfLine("import Text"), ContainsSubstring("'import' is not supported yet"));
-    CHECK_THAT(shapeOfLine("open Option"), ContainsSubstring("'open' is not supported yet"));
     CHECK_THAT(shapeOfLine("let f x = match x with | 1 -> 2"),
                ContainsSubstring("not every value has an arm"));
     CHECK_THAT(shapeOfLine("let private x = 1"), ContainsSubstring("'private' has no meaning at the prompt"));
@@ -316,4 +313,31 @@ TEST_CASE("PromptCheck: the input of a command and '>&2'", "[frontend][prompt][c
     auto const redirected = runner.run("echo a >&2");
     INFO(redirected);
     CHECK(redirected.contains("(redirect outputToErrors"));
+}
+
+TEST_CASE("PromptCheck: a line sets and reads the properties of the shell", "[frontend][prompt][tree]")
+{
+    auto prompt = PromptRunner {};
+    CHECK_THAT(shapeOfText(prompt.run("Prompt.spacing <- 1")), ContainsSubstring("(builtin \"Prompt.set\")"));
+    auto const read = shapeOfText(prompt.run("Prompt.spacing"));
+    CHECK_THAT(read, ContainsSubstring("(builtin \"Prompt.get\")"));
+    CHECK_THAT(read, ContainsSubstring("(builtin \"Prompt.show\")"));
+}
+
+TEST_CASE("PromptCheck: a completer reads the properties of the shell, but cannot set them",
+          "[frontend][prompt]")
+{
+    auto const check = [](std::string_view file, std::string_view source) {
+        auto diagnostics = Diagnostics { std::string { file } };
+        auto parsed = syntax::parse(std::string { source }, std::string { file }, diagnostics);
+        REQUIRE(diagnostics.all().empty());
+        auto const scope = PromptScope { Catalogue::builtIn() };
+        auto const part = SessionPart { .session = "session:1" };
+        return messages(
+            checkPart(std::move(parsed), source, part, scope, Catalogue::builtIn(), {}).diagnostics);
+    };
+    constexpr auto Setting = std::string_view { "Prompt.spacing <- 1" };
+    CHECK_THAT(check("/home/completers/gh.endo", Setting), ContainsSubstring("a completer cannot set"));
+    CHECK(check("/home/completers/gh.endo", "println Prompt.spacing").empty());
+    CHECK(check("/home/init.endo", Setting).empty());
 }

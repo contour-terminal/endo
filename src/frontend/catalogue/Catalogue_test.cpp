@@ -370,6 +370,11 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
           .arity = 1,
           .origin = Origin::Native,
           .marks = { MarkKind::Overflow } },
+        { .name = "abs",
+          .type = "'a -> 'a with 'a: number",
+          .arity = 1,
+          .origin = Origin::Native,
+          .marks = { MarkKind::Overflow } },
         { .name = "Size.fromKB",
           .type = "i64 -> Size",
           .arity = 1,
@@ -856,7 +861,7 @@ TEST_CASE("Catalogue: it has every name that the strict programs use", "[fronten
             if (!isDefined(names, name) && !std::ranges::contains(LanguageNames, name))
             {
                 INFO(name);
-                CHECK(catalogue.findFunction(name) != nullptr);
+                CHECK((catalogue.findFunction(name) != nullptr || catalogue.findProperty(name) != nullptr));
                 ++checked;
             }
         for (auto const& name: names.usedTypes)

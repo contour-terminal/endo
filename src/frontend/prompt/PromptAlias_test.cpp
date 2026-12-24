@@ -58,6 +58,7 @@ class Prompt
                                     Catalogue::builtIn(),
                                     {},
                                     diagnostics,
+                                    PropertyAccess::Full,
                                     &_scope.table());
             auto const imported = _scope.exportsFor(resolved);
             std::ignore = infer(std::move(resolved), Catalogue::builtIn(), imported, diagnostics);
@@ -162,12 +163,13 @@ TEST_CASE("PromptAlias: parameters in front of the list", "[frontend][prompt][al
         CAPTURE(line);
         CHECK(prompt.read(line) == tree);
     }
-    for (auto const* const line: { "at *.c", "at $DIR a", "at $(pwd)", "at {a,b}", "at ...([\"a\"])" })
+    for (auto const* const line: { "at *.c", "at $(pwd)", "at {a,b}", "at ...([\"a\"])" })
     {
         CAPTURE(line);
         CHECK_THAT(prompt.read(line), ContainsSubstring("'at' takes one argument here"));
     }
     CHECK_FALSE(prompt.read("at \"$DIR\" a").contains("->"));
+    CHECK_THAT(prompt.read("at $DIR a"), ContainsSubstring("needs one word here, but $DIR is empty"));
 
     // Words are texts, so another type does not fit.
     auto const numbers = Prompt { "let twice (n: i64) ...rest = n * 2 + length (rest: list<str>)\n" };
@@ -213,11 +215,20 @@ TEST_CASE("PromptAlias: a program behind '|' with the name of a function", "[fro
                  "the program, write '&' in front of the command");
     }
     for (auto const* const line:
-         { "& echo a | sort", "echo a | wc", "echo sort | f", "echo a | 'sort'", "sort a" })
+         { "& echo a | sort", "echo a | wc", "echo sort | cat", "echo a | 'sort'", "sort a" })
     {
         CAPTURE(line);
         CHECK_FALSE(prompt.read(line).contains("->"));
     }
+    CHECK(prompt.read("echo a | f") == "'f' is a function, but this runs the program 'f' -> write | (f)");
+    CHECK(prompt.read("echo a | f b | wc")
+          == "'f' is a function, but this runs the program 'f' -> write | (f …)");
+    CHECK(Prompt { "let now2 () = 3\n" }.read("echo a | now2")
+          == "'now2' is a function, but this runs the program 'now2' -> it reads no input; if you mean the "
+             "program, write '&' in front of the command");
+    // Those of the library have names that programs have, too.
+    CHECK_FALSE(prompt.read("echo a | head").contains("->"));
+    CHECK_FALSE(prompt.read("echo a | toUpper").contains("->"));
 }
 
 TEST_CASE("PromptAlias: a name of the user comes before a command", "[frontend][prompt][alias]")

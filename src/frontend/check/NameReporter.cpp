@@ -16,6 +16,7 @@
 #include <frontend/check/ClosestName.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/NameReporter.hpp>
+#include <frontend/check/PropertyHints.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 
@@ -42,6 +43,9 @@ namespace
         { .before = "int", .name = "i64" },
         { .before = "string", .name = "str" },
     });
+
+    /// What the names of the properties of the AI features start with.
+    constexpr auto AgentPrefix = std::string_view { "agent_" };
 
     /// Modules that functions have in other languages, and which here stand without a module.
     constexpr auto UnneededModules = std::to_array<std::string_view>({ "Array", "List", "String" });
@@ -109,6 +113,18 @@ namespace
         auto& first = name.front();
         first = static_cast<char>(std::toupper(static_cast<unsigned char>(first)));
         return name;
+    }
+
+    /// The hint for a removed function; `{}` stands for what replaces it.
+    constexpr std::string_view hintFor(ReplacementKind kind)
+    {
+        switch (kind)
+        {
+            case ReplacementKind::Function: return "write {}";
+            case ReplacementKind::Field: return "write it as in {}";
+            case ReplacementKind::Advice: return "{}";
+        }
+        return "{}";
     }
 } // namespace
 
@@ -181,7 +197,9 @@ bool NameReporter::isLikelyProgram(std::string_view name)
     auto const isUpper = [](char letter) {
         return letter >= 'A' && letter <= 'Z';
     };
-    if (isRemoved || isRenamed || std::ranges::any_of(name, isUpper)
+    auto const isProperty = syntax::findRow(ShellProperties, name, &ShellProperty::before) != nullptr
+                            || name.starts_with(AgentPrefix);
+    if (isRemoved || isRenamed || isProperty || std::ranges::any_of(name, isUpper)
         || std::ranges::contains(ClauseWords, name) || knownStart(name) > 0)
         return false;
     return findBuiltinCommand(name) != nullptr || closestTo(name, Values).empty();
@@ -238,7 +256,8 @@ std::string NameReporter::moduleHint(std::string const& module, std::string_view
         if (removed != nullptr)
             return std::format("write {}", removed->replacement);
         auto const found = _lookup.find(std::array { name }, Functions);
-        if (found.result == LookupResult::Found && std::holds_alternative<BuiltinRef>(*found.entry->target))
+        if (found.result == LookupResult::Found && found.entry->target
+            && std::holds_alternative<BuiltinRef>(*found.entry->target))
             return std::format("write {}", name);
     }
     return std::format("write import {} first", module);
@@ -304,16 +323,72 @@ bool NameReporter::reportOpen(SourceRange range, std::string_view name, std::spa
     return true;
 }
 
+bool NameReporter::isAgentSetting(std::string_view name) const noexcept
+{
+    return _access != PropertyAccess::None && name.starts_with(AgentPrefix);
+}
+
+bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name, syntax::Expr const* value)
+{
+    auto const* const property = syntax::findRow(ShellProperties, name, &ShellProperty::before);
+    if (property == nullptr)
+        return false;
+    _errors.add(range, name, std::format("'{}' has another name now", name), [&] {
+        return hintForFormerName(*property, _catalogue, value, _access);
+    });
+    return true;
+}
+
+bool NameReporter::reportShellName(SourceRange range, NameEntry const& entry, IsAssigned isAssigned)
+{
+    auto const& target = entry.target ? entry.target : entry.setter;
+    if (!target || !std::holds_alternative<BuiltinRef>(*target))
+        return false;
+    auto const isFunction = std::ranges::contains(SessionFunctions, std::string_view { entry.path });
+    if (!isFunction && !entry.isProperty)
+        return false;
+    // The name of its module, as in NameErrors::add().
+    auto const name = std::string_view { entry.path }.substr(0, entry.path.find('.'));
+    if (_access == PropertyAccess::None)
+        _errors.add(range,
+                    name,
+                    std::format("'{}' belongs to the shell and can only be used in init.endo", entry.path),
+                    "move it there");
+    else if (isFunction && _access == PropertyAccess::ReadOnly)
+        _errors.add(
+            range, name, std::format("a completer cannot use '{}'", entry.path), "call it in init.endo");
+    else if (isFunction)
+        return false;
+    else if (isAssigned == IsAssigned::Yes && !entry.setter)
+        _errors.add(range, name, std::format("'{}' can only be read", entry.path));
+    else if (isAssigned == IsAssigned::Yes && _access == PropertyAccess::ReadOnly)
+        _errors.add(
+            range, name, std::format("a completer cannot set '{}'", entry.path), "set it in init.endo");
+    else if (isAssigned == IsAssigned::No && !entry.target)
+        _errors.add(range,
+                    name,
+                    std::format("'{}' can only be set", entry.path),
+                    "define the function with 'let', and call it here");
+    else
+        return false;
+    return true;
+}
+
 bool NameReporter::reportSpecial(SourceRange range, std::string const& name)
 {
+    if (reportFormerProperty(range, name, nullptr))
+        return true;
+    if (name.starts_with(AgentPrefix))
+    {
+        _errors.add(range, name, std::format("unknown name '{}'", name), NoAgent);
+        return true;
+    }
     if (auto const* const removed = syntax::findRow(removedFunctions(), name, &RemovedFunction::name))
     {
-        _errors.add(
-            range,
-            name,
-            std::format("'{}' was removed", name),
-            syntax::filled(removed->kind == ReplacementKind::Function ? "write {}" : "write it as in {}",
-                           removed->replacement));
+        _errors.add(range,
+                    name,
+                    std::format("'{}' was removed", name),
+                    syntax::filled(hintFor(removed->kind), removed->replacement));
         return true;
     }
     if (auto const* const renamed = syntax::findRow(RenamedTypes, name, &RenamedType::before))
@@ -402,8 +477,10 @@ void NameReporter::report(SourceRange range,
         return;
     switch (lookup.result)
     {
-        case LookupResult::Found:
-        case LookupResult::Lost: return;
+        case LookupResult::Found: return;
+        case LookupResult::Lost:
+            _lost.push_back({ .range = range, .name = joined(parts.first(lookup.used)) });
+            return;
         case LookupResult::Missing: reportMissing(range, parts, kinds, lookup); return;
         case LookupResult::Later:
             _errors.add(range,

@@ -40,11 +40,10 @@ class HeldTypes
 
     /// @param type A type of the file.
     /// @param named The names of some fields.
-    /// @return The first field that is not among them and holds a value of the kind; none if there is none,
-    /// or
-    ///         if the type is no record.
-    [[nodiscard]] std::optional<std::string_view> otherFieldHolding(typedtree::TypeId type,
-                                                                    std::set<std::string_view> const& named);
+    /// @return The fields that are not among them and hold a value of the kind; none if the type is no
+    /// record.
+    [[nodiscard]] std::vector<std::string_view> otherFieldsHolding(typedtree::TypeId type,
+                                                                   std::set<std::string_view> const& named);
 
   private:
     /// Looks for the kind in a type of the own table.

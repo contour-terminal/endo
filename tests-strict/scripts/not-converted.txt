@@ -1,10 +1,1 @@
-arguments_accessible: prompt input, waits for the prompt's front end
-basic_execution: prompt input, waits for the prompt's front end
-exit_code_propagation: prompt input, waits for the prompt's front end
-missing_argument_is_empty: prompt input, waits for the prompt's front end
-module_import_from_script: prompt input, waits for the prompt's front end
-module_nested_import: prompt input, waits for the prompt's front end
-nested_execution: prompt input, waits for the prompt's front end
-positional_params_restored: prompt input, waits for the prompt's front end
-shebang_stripping: prompt input, waits for the prompt's front end
-source_with_arguments: prompt input, waits for the prompt's front end
+source_with_arguments: `source` takes one file and passes it no arguments

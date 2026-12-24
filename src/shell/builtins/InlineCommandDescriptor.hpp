@@ -9,8 +9,6 @@
 /// and LSP builtin descriptors. Most entries come from src/commands/Table.cpp; the
 /// shell adds those of the commands that need its own state.
 
-#include <shell/completion/CommandSpec.hpp>
-
 #include <endo-language/builtins/BuiltinSignatures.hpp>
 
 #include <CoreVM/CoreVM.hpp>
@@ -56,19 +54,6 @@ struct InlineCommandDescriptor: commands::CommandDescription
                               core::platform::NativeHandle stdinFd) const;
     // Defined out-of-line in InlineCommandDescriptors.cpp
 };
-
-/// @brief Generates the completion CommandSpec for a single command descriptor.
-///
-/// Shared by generateBuiltinCompletionSpecs() and by commands that carry a descriptor
-/// without being in the dispatch table (see whichDescriptor()).
-///
-/// @param desc The command descriptor to convert.
-/// @return The completion spec: options (plus an implicit -h/--help) and positional args.
-[[nodiscard]] CommandSpec specFromInlineDescriptor(InlineCommandDescriptor const& desc);
-
-/// @brief Generates CommandSpec entries for completion from inline command descriptors.
-[[nodiscard]] std::vector<CommandSpec> generateBuiltinCompletionSpecs(
-    std::span<InlineCommandDescriptor const> descriptors);
 
 /// @brief Generates BuiltinInfo entries for LSP/completion from inline command descriptors.
 [[nodiscard]] std::vector<BuiltinInfo> inlineBuiltinInfos(

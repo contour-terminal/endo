@@ -45,7 +45,10 @@ class CommandResolver
     /// @brief Constructs a resolver with access to the environment and filesystem.
     /// @param env Environment provider, used to read PATH and PATHEXT.
     /// @param fs  Filesystem abstraction, used to test candidate executables.
-    CommandResolver(core::Environment const& env, core::platform::FileSystem const& fs);
+    /// @param builtins The built-in commands, which are found in front of programs.
+    CommandResolver(core::Environment const& env,
+                    core::platform::FileSystem const& fs,
+                    std::set<std::string> builtins = {});
 
     /// @brief Resolves a command and returns its info.
     /// @param command The command name to resolve.
@@ -56,9 +59,6 @@ class CommandResolver
     ///
     /// Call this when $PATH changes to force re-scanning.
     void invalidateCache();
-
-    /// @brief Returns the list of builtin command names.
-    [[nodiscard]] static std::set<std::string> const& builtinNames();
 
     /// @brief Returns the file extensions that make a $PATH entry executable.
     ///
@@ -113,6 +113,7 @@ class CommandResolver
   private:
     core::Environment const& _env;
     core::platform::FileSystem const& _fs;
+    std::set<std::string> _builtins;
 
     // Cache for efficiency. The key combines $PATH and (on Windows) $PATHEXT, since both
     // govern resolution; a change to either invalidates the per-command results.

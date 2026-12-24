@@ -4,8 +4,8 @@
 ; expect: outer
 ; expect: inner
 ; expect: inner
-; expect-error-output: test.endo:7:1: check failed during cleanup: divisionByZero
-; expect-error-output: test.endo:7:1: check failed during cleanup: divisionByZero
+; expect-error-output: test.endo:7:1: check failed during cleanup: division by zero
+; expect-error-output: test.endo:7:1: check failed during cleanup: division by zero
 ; expect-failure: test.endo divisionByZero @7:1-7:9
 (tree 3 "test.endo" script
   (types

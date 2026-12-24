@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/ShellIntegrationSequences.hpp>
 #include <shell/completion/Completer.hpp>
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/ui/PromptPresets.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
@@ -12,6 +13,7 @@
 #include <core/tui/Canvas.hpp>
 #include <core/tui/InputEvent.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/Tooltip.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -23,6 +25,8 @@
 #include <tuple>
 #include <vector>
 
+#include "CoreVmLineLanguage.hpp"
+#include "LineLanguage.hpp"
 #include "PromptComponent.hpp"
 
 using namespace endo;
@@ -95,7 +99,8 @@ PromptComponent::SuggestFn prefixSuggest(std::string completion, int* calls = nu
 
 TEST_CASE("PromptComponent.ctrl_d_first_press_shows_hint", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto const action = comp.processInput(ctrlD());
     CHECK(action == PromptComponent::Action::Changed);
     CHECK(comp.inputField().hasGhostText());
@@ -103,7 +108,8 @@ TEST_CASE("PromptComponent.ctrl_d_first_press_shows_hint", "[prompt]")
 
 TEST_CASE("PromptComponent.ctrl_d_double_press_exits", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto const first = comp.processInput(ctrlD());
     CHECK(first == PromptComponent::Action::Changed);
 
@@ -129,7 +135,8 @@ TEST_CASE("PromptComponent.tab_inserts_common_prefix_before_popup", "[prompt]")
     // Real filesystem: these complete against directories created on disk above,
     // and assert the on-disk capitalisation that only a real lookup can supply.
     auto const& fileSystem = core::platform::NativeFileSystem::instance();
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fileSystem);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fileSystem);
+    auto& completer = *owned;
 
     // Use an absolute path so only file-path completion applies (mirrors `cd D:/last`).
     // The inserted prefix carries the directory's real on-disk capitalization, so the
@@ -138,8 +145,9 @@ TEST_CASE("PromptComponent.tab_inserts_common_prefix_before_popup", "[prompt]")
     auto const typed = "cd " + core::platform::normalizePath((base / "last").string());
     auto const expected = "cd " + core::platform::canonicalCasePath(base) + "/lastrada-";
 
-    auto comp = PromptComponent();
-    comp.setCompleter(&completer);
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    coreVm.setCompleter(&completer);
     comp.inputField().setText(typed);
 
     // First Tab: insert the longest common prefix, no popup yet.
@@ -169,13 +177,15 @@ TEST_CASE("PromptComponent.tab_quotes_path_with_space", "[prompt]")
     // Real filesystem: these complete against directories created on disk above,
     // and assert the on-disk capitalisation that only a real lookup can supply.
     auto const& fileSystem = core::platform::NativeFileSystem::instance();
-    endo::Completer completer(env, workingDirectory, history, fsharpState, fileSystem);
+    auto const owned = endo::createCoreVmCompleter(env, workingDirectory, history, fsharpState, fileSystem);
+    auto& completer = *owned;
 
     auto const typed = "cd " + core::platform::normalizePath((base / "space").string());
     auto const expected = "cd \"" + core::platform::canonicalCasePath(base) + "/space dir/";
 
-    auto comp = PromptComponent();
-    comp.setCompleter(&completer);
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    coreVm.setCompleter(&completer);
     comp.inputField().setText(typed);
 
     (void) comp.processInput(tabEvent());
@@ -184,7 +194,8 @@ TEST_CASE("PromptComponent.tab_quotes_path_with_space", "[prompt]")
 
 TEST_CASE("PromptComponent.ctrl_d_after_timeout_shows_hint_again", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     // Use a short timeout for testing
     auto config = comp.promptConfig();
     config.exitConfirmTimeoutMs = 50;
@@ -205,7 +216,8 @@ TEST_CASE("PromptComponent.ctrl_d_after_timeout_shows_hint_again", "[prompt]")
 
 TEST_CASE("PromptComponent.typing_after_ctrl_d_clears_hint", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto const first = comp.processInput(ctrlD());
     CHECK(first == PromptComponent::Action::Changed);
     CHECK(comp.inputField().hasGhostText());
@@ -227,7 +239,8 @@ TEST_CASE("PromptComponent.ghost_text_no_flicker_on_first_backspace", "[prompt]"
     // char of the suggestion (trimming the ghost to empty) and immediately backspaces, BEFORE the
     // 100ms ghost-text debounce fires. Without the consumed-prefix restore, the ghost would be
     // blank for that frame and only reappear after the debounce — a visible flash.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("git checkout"));
 
     for (char const ch: std::string_view("git checkou"))
@@ -253,7 +266,8 @@ TEST_CASE("PromptComponent.ghost_text_first_backspace_survives_debounce_recomput
     // The synchronously restored ghost must agree with what the debounced recompute produces, so the
     // later flush is a no-op rather than a second visible change.
     int calls = 0;
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("git checkout", &calls));
 
     for (char const ch: std::string_view("git checkou"))
@@ -276,7 +290,8 @@ TEST_CASE("PromptComponent.ghost_restored_after_accept_then_word_backspace", "[p
     // (Ctrl+W) the last word. The word must reappear as ghost synchronously (no flush between),
     // and the later debounce flush must not change it.
     int calls = 0;
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("cmake --build install", &calls));
 
     for (char const ch: std::string_view("cmake"))
@@ -305,7 +320,8 @@ TEST_CASE("PromptComponent.ghost_restored_after_accept_then_word_backspace", "[p
 
 TEST_CASE("PromptComponent.ghost_restored_after_accept_then_char_backspace", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("cmake build"));
 
     for (char const ch: std::string_view("cmake"))
@@ -327,7 +343,8 @@ TEST_CASE("PromptComponent.accept_suppresses_pending_recompute", "[prompt]")
     // A prior keystroke leaves the ghost-text debounce armed with an aged timestamp. Accepting must
     // suppress that pending recompute — otherwise the recompute for the now-complete text yields
     // nothing and clears the consumed-prefix seed, so the following word-delete would flicker.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("cmake --build install"));
 
     // Settle a visible ghost first (so Ctrl+E's accept guard sees it).
@@ -357,7 +374,8 @@ TEST_CASE("PromptComponent.non_tail_edit_after_accept_does_not_resurrect_wrong_g
 {
     // After accept, deleting a char that is NOT a tail of the accepted suffix must not invent a
     // wrong ghost (the InputField guards on wasAtEnd / ends_with).
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     comp.setSuggestFn(prefixSuggest("cmake build"));
 
     for (char const ch: std::string_view("cmake"))
@@ -378,7 +396,8 @@ TEST_CASE("PromptComponent.non_tail_edit_after_accept_does_not_resurrect_wrong_g
 
 TEST_CASE("PromptComponent.ctrl_d_immediate_exit_when_disabled", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.exitConfirmTimeoutMs = 0;
     comp.setPromptConfig(std::move(config));
@@ -389,13 +408,15 @@ TEST_CASE("PromptComponent.ctrl_d_immediate_exit_when_disabled", "[prompt]")
 
 TEST_CASE("PromptComponent.exitHintTimeoutMs_no_hint", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     CHECK(comp.exitHintTimeoutMs() == -1);
 }
 
 TEST_CASE("PromptComponent.exitHintTimeoutMs_with_active_hint", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     (void) comp.processInput(ctrlD());
     auto const timeout = comp.exitHintTimeoutMs();
     CHECK(timeout > 0);
@@ -412,7 +433,8 @@ TEST_CASE("PromptComponent.exitHintTimeoutMs_with_active_hint", "[prompt]")
 
 TEST_CASE("PromptComponent.mouse_click_positions_cursor", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -437,7 +459,8 @@ TEST_CASE("PromptComponent.mouse_click_positions_cursor", "[prompt]")
 
 TEST_CASE("PromptComponent.mouse_click_in_prompt_area_snaps_to_col0", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -459,7 +482,8 @@ TEST_CASE("PromptComponent.mouse_click_in_prompt_area_snaps_to_col0", "[prompt]"
 
 TEST_CASE("PromptComponent.mouse_click_beyond_text_snaps_to_end", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -481,7 +505,8 @@ TEST_CASE("PromptComponent.mouse_click_beyond_text_snaps_to_end", "[prompt]")
 
 TEST_CASE("PromptComponent.mouse_non_mouse_event_ignored", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     // Key events should be ignored by onEvent (handled by processInput instead)
     auto const result = comp.onEvent(charEvent('a'));
     CHECK(result == core::tui::EventResult::Ignored);
@@ -489,7 +514,8 @@ TEST_CASE("PromptComponent.mouse_non_mouse_event_ignored", "[prompt]")
 
 TEST_CASE("PromptComponent.onHover_withinText_returnsHoverInfo", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     // SingleLine layout: chromeHeight=0, topPadding=1, auroraFadeHeight=0.
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
@@ -507,7 +533,8 @@ TEST_CASE("PromptComponent.onHover_withinText_returnsHoverInfo", "[prompt]")
 
 TEST_CASE("PromptComponent.onHover_beforePrompt_returnsNullopt", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -521,7 +548,8 @@ TEST_CASE("PromptComponent.onHover_beforePrompt_returnsNullopt", "[prompt]")
 
 TEST_CASE("PromptComponent.onHover_aboveInputLine_returnsNullopt", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -535,7 +563,8 @@ TEST_CASE("PromptComponent.onHover_aboveInputLine_returnsNullopt", "[prompt]")
 
 TEST_CASE("PromptComponent.onHover_belowInputLine_returnsNullopt", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.layout = PromptLayoutKind::SingleLine;
     comp.setPromptConfig(std::move(config));
@@ -557,7 +586,8 @@ TEST_CASE("PromptComponent.gradient_path_registers_a_single_hyperlink_region", "
     // segments from scratch — one per grapheme cluster. If the URI were not propagated across
     // that split the link would vanish; if it were propagated but not coalesced, the path would
     // become one link per character.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.infoLineModules = { "path" };
     config.colorOverrides.path =
@@ -595,7 +625,8 @@ TEST_CASE("PromptComponent.gradient_path_registers_a_single_hyperlink_region", "
 
 TEST_CASE("PromptComponent.path_hyperlink_omitted_when_disabled", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.infoLineModules = { "path" };
     comp.setPromptConfig(std::move(config));
@@ -617,7 +648,8 @@ TEST_CASE("PromptComponent.path_hyperlink_omitted_when_disabled", "[prompt]")
 TEST_CASE("PromptComponent.solid_color_path_registers_one_region", "[prompt]")
 {
     // Without a gradient the path is a single segment; the region must still be exactly one.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.infoLineModules = { "path" };
     config.colorOverrides.path =
@@ -646,7 +678,8 @@ TEST_CASE("PromptComponent.preset_switch_does_not_resurrect_disabled_hyperlinks"
     // Switching presets replaces the whole PromptConfig. If the enable flag lived there it would
     // silently come back on, re-enabling links the user had turned off — so it lives on the
     // context, which the shell refreshes from its own state each prompt cycle.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     auto config = comp.promptConfig();
     config.infoLineModules = { "path" };
     comp.setPromptConfig(std::move(config));
@@ -724,7 +757,8 @@ void configureMarkedPrompt(PromptComponent& comp, PromptLayoutKind layout, int s
 
 TEST_CASE("PromptComponent.marks_two_line_spacing_1", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.beginNewPrompt();
     auto const col = comp.inputTextStartColumn();
@@ -739,7 +773,8 @@ TEST_CASE("PromptComponent.marks_two_line_spacing_1", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_single_line_spacing_0", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::SingleLine, 0);
     comp.beginNewPrompt();
     auto const col = comp.inputTextStartColumn();
@@ -752,7 +787,8 @@ TEST_CASE("PromptComponent.marks_single_line_spacing_0", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_boxed_with_aurora", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::Boxed, 1);
     auto config = comp.promptConfig();
     config.auroraBackground = { core::tui::RgbColor { .r = 0x10, .g = 0x20, .b = 0x30 },
@@ -781,7 +817,8 @@ TEST_CASE("PromptComponent.marks_boxed_with_aurora", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_multiline_input", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.setMultiline(true);
     comp.inputField().setText("a\nb\nc");
@@ -802,7 +839,8 @@ TEST_CASE("PromptComponent.marks_multiline_input", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_right_prompt", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     auto config = comp.promptConfig();
     config.rightPromptModules = { "hostname" };
@@ -825,7 +863,8 @@ TEST_CASE("PromptComponent.marks_right_prompt", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_full_redraw_no_second_start", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.beginNewPrompt();
     auto const col = comp.inputTextStartColumn();
@@ -843,7 +882,8 @@ TEST_CASE("PromptComponent.marks_full_redraw_no_second_start", "[prompt]")
 
 TEST_CASE("PromptComponent.marks_suppressed_zone", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.setZoneSequences([](PromptZone zone) {
         return zone == PromptZone::Continuation ? std::string {} : fakeZoneSequence(zone);
@@ -861,7 +901,8 @@ TEST_CASE("PromptComponent.marks_dynamic_indicator", "[prompt]")
 {
     // A dynamic indicator replaces the static prompt string for the frame; the input zone must
     // start where the input field actually draws the text, after the indicator's own width.
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.setPrompt("> ");
     auto config = comp.promptConfig();
@@ -907,7 +948,8 @@ core::tui::InputEvent loneLeftPress(int column, int row)
 
 TEST_CASE("PromptComponent.click_press_without_release_moves_cursor", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.beginNewPrompt();
     for (auto const ch: std::string_view("hello world"))
@@ -927,7 +969,8 @@ TEST_CASE("PromptComponent.click_press_without_release_moves_cursor", "[prompt]"
 
 TEST_CASE("PromptComponent.click_on_chrome_snaps_to_input", "[prompt]")
 {
-    auto comp = PromptComponent();
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
     configureMarkedPrompt(comp, PromptLayoutKind::TwoLine, 1);
     comp.beginNewPrompt();
     comp.inputField().setMultiline(true);
@@ -941,4 +984,238 @@ TEST_CASE("PromptComponent.click_on_chrome_snaps_to_input", "[prompt]")
     CHECK(result == core::tui::EventResult::Handled);
     CHECK(comp.inputField().cursorLine() == 0);
     CHECK(comp.inputField().cursor() == 2);
+}
+
+// ============================================================================
+// The seam between the prompt and the language of the line
+// ============================================================================
+
+namespace
+{
+
+/// A language in which `bad` is a mistake, everything is a number, and `chosen` fits everywhere.
+class TestLanguage final: public LineLanguage
+{
+  public:
+    [[nodiscard]] std::vector<core::tui::HighlightCategory> coloursOf(std::string_view text) override
+    {
+        return std::vector(text.size(), core::tui::HighlightCategory::Number);
+    }
+
+    [[nodiscard]] std::vector<LineMistake> mistakesIn(std::string const& text) override
+    {
+        auto const start = text.find("bad");
+        if (start == std::string::npos)
+            return {};
+        auto const column = static_cast<int>(start);
+        return { { .start = { .line = 0, .character = column },
+                   .end = { .line = 0, .character = column + 3 },
+                   .severity = severity,
+                   .message = "this is bad",
+                   .suggestions = { "write good" } } };
+    }
+
+    [[nodiscard]] bool isIncomplete(std::string const& text) override { return text.starts_with("more"); }
+
+    [[nodiscard]] std::optional<std::string> describe(std::string const& /*text*/, TextPlace place) override
+    {
+        return "place " + std::to_string(place.character);
+    }
+
+    [[nodiscard]] bool canComplete() const override { return true; }
+
+    [[nodiscard]] std::vector<core::tui::completer::CompletionItem> complete(std::string_view /*text*/,
+                                                                             std::size_t /*cursor*/) override
+    {
+        return { { .text = "chosen" } };
+    }
+
+    [[nodiscard]] std::optional<std::string> suggest(std::string_view /*text*/,
+                                                     std::size_t /*cursor*/) override
+    {
+        return " and more";
+    }
+
+    [[nodiscard]] std::string wordBefore(std::string_view /*text*/, std::size_t /*cursor*/) override
+    {
+        return {};
+    }
+
+    [[nodiscard]] EditedLine inserted(std::string_view text,
+                                      std::size_t cursor,
+                                      std::string_view candidate) override
+    {
+        auto line = std::string { text.substr(0, cursor) } + "<" + std::string { candidate } + ">";
+        auto const end = line.size();
+        return { .text = line.append(text.substr(cursor)), .cursor = end };
+    }
+
+    [[nodiscard]] std::set<std::string> const& builtinCommandNames() const override { return _builtins; }
+
+    [[nodiscard]] std::vector<std::string> takeCompletionErrors() override { return {}; }
+
+    MistakeSeverity severity = MistakeSeverity::Error; ///< How bad `bad` is.
+
+  private:
+    std::set<std::string> _builtins;
+};
+
+/// Draws a prompt.
+/// @param comp The prompt.
+/// @return What it looks like.
+core::tui::Buffer drawn(PromptComponent& comp)
+{
+    auto buffer = core::tui::Buffer(8, 80);
+    auto canvas = core::tui::Canvas(
+        buffer, core::tui::Rect { .x = 0, .y = 0, .width = 80, .height = 8 }, core::tui::currentTheme());
+    comp.render(canvas);
+    return buffer;
+}
+
+/// Draws a prompt until its mistakes are known, which are looked for after a pause.
+/// @param comp The prompt.
+/// @return What it looks like.
+core::tui::Buffer drawnAfterPause(PromptComponent& comp)
+{
+    (void) drawn(comp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(320));
+    return drawn(comp);
+}
+
+/// Gives a prompt an input and no info line.
+/// @param comp The prompt.
+/// @param text The input.
+void type(PromptComponent& comp, std::string_view text)
+{
+    auto config = comp.promptConfig();
+    config.layout = PromptLayoutKind::SingleLine;
+    comp.setPromptConfig(std::move(config));
+    comp.setPrompt("$ ");
+    comp.inputField().setText(text);
+}
+
+constexpr auto InputRow = 1; ///< Where type() has its input, from 0.
+
+} // namespace
+
+TEST_CASE("PromptComponent.language_colours_and_underlines_the_input", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a bad b");
+    auto const start = comp.inputTextStartColumn();
+
+    auto const buffer = drawnAfterPause(comp);
+
+    auto const styleAt = [&](int column) {
+        auto const* const cell = buffer.cellAt({ .x = start + column, .y = InputRow });
+        REQUIRE(cell != nullptr);
+        return cell->style;
+    };
+    auto const number = core::tui::categoryColorFromIndex(
+        static_cast<int>(core::tui::HighlightCategory::Number), core::tui::currentTheme().syntaxColors);
+    CHECK(styleAt(0).fg == core::tui::Color { number });
+    CHECK(styleAt(0).underlineStyle == core::tui::UnderlineStyle::None);
+    CHECK(styleAt(2).underlineStyle == core::tui::UnderlineStyle::Curly);
+    CHECK(styleAt(4).underlineStyle == core::tui::UnderlineStyle::Curly);
+    CHECK(styleAt(5).underlineStyle == core::tui::UnderlineStyle::None);
+}
+
+TEST_CASE("PromptComponent.language_explains_what_the_mouse_is_on", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    language.severity = MistakeSeverity::Note; // not underlined, but explained
+    auto comp = PromptComponent { language };
+    type(comp, "a bad b");
+    (void) drawnAfterPause(comp);
+    auto const start = comp.inputTextStartColumn();
+
+    auto const mistake = comp.onHover(start + 3, InputRow);
+    REQUIRE(mistake.has_value());
+    CHECK(mistake->text == "this is bad\nhint: write good");
+
+    auto const other = comp.onHover(start + 6, InputRow);
+    REQUIRE(other.has_value());
+    CHECK(other->text == "place 6");
+}
+
+TEST_CASE("PromptComponent.language_inserts_the_completion", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a b");
+
+    (void) comp.processInput(tabEvent());
+
+    CHECK(comp.text() == "a b<chosen>");
+}
+
+TEST_CASE("PromptComponent.language_of_corevm_finds_mistakes", "[prompt][language]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    type(comp, "let x = )");
+    (void) drawnAfterPause(comp);
+    auto const start = comp.inputTextStartColumn();
+
+    auto const mistake = comp.onHover(start + 8, InputRow);
+
+    REQUIRE(mistake.has_value());
+    CHECK(mistake->contentType == core::tui::TooltipContentType::PlainText);
+    CHECK_FALSE(mistake->text.empty());
+}
+
+TEST_CASE("PromptComponent.enter_goes_on_with_an_incomplete_line", "[prompt][language]")
+{
+    auto const enter =
+        core::tui::KeyEvent { .key = core::tui::KeyCode::Enter, .modifiers = core::tui::Modifier::None };
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    comp.setMultiline(true);
+
+    type(comp, "enough");
+    CHECK(comp.processInput(enter) == PromptComponent::Action::Submit);
+
+    type(comp, "more");
+    CHECK(comp.processInput(enter) == PromptComponent::Action::Changed);
+    CHECK(comp.text() == "more\n");
+    // Nothing more comes.
+    CHECK(comp.processInput(enter) == PromptComponent::Action::Submit);
+    CHECK(comp.text() == "more\n");
+}
+
+TEST_CASE("PromptComponent.completion_leaves_the_cursor_behind_the_word", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a b");
+    comp.inputField().setCursor(1);
+
+    (void) comp.processInput(tabEvent());
+
+    CHECK(comp.text() == "a<chosen> b");
+    CHECK(comp.inputField().cursor() == std::string_view { "a<chosen>" }.size());
+}
+
+TEST_CASE("PromptComponent.two_tabs_with_text_in_between_are_no_double_tab", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a");
+    (void) comp.processInput(tabEvent());
+    type(comp, "b");
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
+
+    // This one asks for the list, so nothing is put in.
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
+}
+
+TEST_CASE("CoreVmLineLanguage.inserted_tells_where_the_word_ends", "[prompt][language]")
+{
+    auto language = CoreVmLineLanguage {};
+    auto const line = language.inserted("cat my b", 6, "my file");
+    CHECK(line.text == "cat \"my file\" b");
+    CHECK(line.cursor == std::string_view { "cat \"my file\"" }.size());
 }

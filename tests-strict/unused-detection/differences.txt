@@ -1,0 +1,3 @@
+unused_destructured_binding_error: an unused name is a warning, not an error
+unused_let_binding_error: an unused name is a warning, not an error
+unused_let_in_binding_error: an unused name is a warning, not an error

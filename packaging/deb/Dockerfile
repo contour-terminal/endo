@@ -58,6 +58,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # version is injected here instead. cmake/Version.cmake reads version.txt first.
 ARG ENDO_VERSION=0.0.0
 
+# ON builds endo with Isoline. CMake fetches its source as a pinned archive while it configures, as it does
+# the other sources that Ubuntu does not package.
+ARG ENDO_ISOLINE_SHELL=OFF
+
 WORKDIR /src
 COPY . .
 
@@ -70,6 +74,7 @@ RUN cmake --preset clang-deb \
         -DCMAKE_C_COMPILER=clang-21 \
         -DCMAKE_CXX_COMPILER=clang++-21 \
         -DENDO_TESTING=OFF \
+        -DENDO_ISOLINE_SHELL=${ENDO_ISOLINE_SHELL} \
         -DENDO_PACKAGE_METADATA_TYPE=deb \
     && cmake --build --preset clang-deb \
     && cpack --preset clang-deb
@@ -87,6 +92,8 @@ FROM ubuntu:${UBUNTU_VERSION} AS tester
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+ARG ENDO_ISOLINE_SHELL=OFF
+
 # Only here to validate the desktop entry below. Its own layer, ahead of the
 # COPY, so it stays cached while the packages change on every build.
 RUN apt-get update \
@@ -96,8 +103,12 @@ RUN apt-get update \
 # Both packages are installed so CI proves they are installable, not merely built.
 # apt resolves the .deb's declared dependencies; the -dbgsym .ddeb is installed
 # afterwards because it depends on the exact endo version installed by the .deb.
+#
+# The Ubuntu images tell dpkg to leave out /usr/share/doc, where the licences are: without that
+# file, everything is installed as on a user's system.
 COPY --from=builder /out/ /tmp/pkgs/
-RUN apt-get update \
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+    && apt-get update \
     && apt-get install -y /tmp/pkgs/endo_*.deb \
     && apt-get install -y /tmp/pkgs/endo-dbgsym_*.ddeb \
     && rm -rf /var/lib/apt/lists/*
@@ -112,7 +123,14 @@ RUN set -eux; \
     test -f /usr/share/icons/hicolor/scalable/apps/endo.svg; \
     test -f /usr/share/icons/hicolor/256x256/apps/endo.png; \
     dpkg -s endo; \
-    dpkg -s endo-dbgsym
+    dpkg -s endo-dbgsym; \
+    test -f /usr/share/doc/endo/LICENSE.txt; \
+    if [ "${ENDO_ISOLINE_SHELL}" = ON ]; then \
+        test -f /usr/share/doc/endo/isoline/NOTICE; \
+        endo --version | grep -E '^Engine: Isoline [0-9a-f]+, compiled$'; \
+        printf 'uses console\n\nprintln (6 * 7)\n' > /tmp/installed.endo; \
+        test "$(endo --engine=isoline /tmp/installed.endo)" = "42"; \
+    fi
 
 # ---------------------------------------------------------------------------
 # Stage 3: export-only image (artifacts at /), for `buildx --output type=local`

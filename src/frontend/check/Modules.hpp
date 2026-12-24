@@ -136,6 +136,7 @@ struct ModuleInterface
     /// The modules that it imports itself. Its types and functions can mention their types, whether or not
     /// the file at hand imports them too.
     std::vector<std::shared_ptr<ModuleInterface const>> imports;
+    std::string file {}; ///< Its file for messages; empty if nobody has said it, and for a session.
 };
 
 /// The mark in the names of sessions, such as `session:17`. No module has it in its name.
@@ -180,6 +181,7 @@ struct LoadedModule
     /// The file as it was found, with links; its own imports are looked for from here. Empty: the same as
     /// `path`.
     std::filesystem::path location;
+    std::string interfaceFile; ///< The name of a `.endoi` beside it, which nothing reads; empty if none.
 };
 
 /// Why a module could not be loaded.
@@ -221,6 +223,18 @@ class ModuleSource
     /// @return The one path by which that file is told apart from others.
     [[nodiscard]] virtual std::filesystem::path canonical(std::filesystem::path const& path) const = 0;
 
+    /// Lists what an import could name, for completion.
+    /// @param folder The part in front of the last dot, as `Tools` for `import Tools.`; empty if there is
+    /// none.
+    /// @param importer The same as for load().
+    /// @return The modules and folders in there, without that part, sorted; each once. Empty if the source
+    ///         cannot tell.
+    [[nodiscard]] virtual std::vector<std::string> namesIn(std::string_view /*folder*/,
+                                                           std::filesystem::path const& /*importer*/)
+    {
+        return {};
+    }
+
     /// Forgets what it remembers of the files, so that load() finds what has changed. A source that asks
     /// another one passes this on.
     virtual void forgetFiles() = 0;
@@ -238,6 +252,9 @@ class FileModuleSource final: public ModuleSource
     [[nodiscard]] std::expected<LoadedModule, ImportError> load(
         std::string_view moduleName, std::filesystem::path const& importer) override;
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const override;
+
+    [[nodiscard]] std::vector<std::string> namesIn(std::string_view folder,
+                                                   std::filesystem::path const& importer) override;
 
     void forgetFiles() override { _listings.clear(); }
 

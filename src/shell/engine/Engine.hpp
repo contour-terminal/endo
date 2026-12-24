@@ -31,11 +31,6 @@ namespace natives
 } // namespace natives
 } // namespace endo::runtime
 
-namespace endo::program
-{
-class LibraryModules;
-} // namespace endo::program
-
 namespace endo::engine
 {
 
@@ -47,6 +42,14 @@ struct FailurePlace
     std::string file;             ///< The file it is in; empty for a typed line.
     typedtree::SourceRange range; ///< The place there.
     bool operator==(FailurePlace const&) const = default;
+};
+
+/// Why something that a command had left open was not closed properly.
+struct ClosingFailure
+{
+    std::string message;               ///< Why, for people, without the place.
+    std::optional<FailurePlace> place; ///< The place, if it is known.
+    bool operator==(ClosingFailure const&) const = default;
 };
 
 /// How a prompt command, a session file or a call ended.
@@ -72,6 +75,8 @@ struct Outcome
     /// from Engine::run().
     std::optional<std::vector<typedtree::BindingId>> counted;
     std::optional<FailurePlace> place; ///< Only for CheckFailed, and not for all of them.
+    /// What went wrong while a directory config was left at once that did not run to its end.
+    std::vector<ClosingFailure> closing;
     bool operator==(Outcome const&) const = default;
 };
 
@@ -89,7 +94,6 @@ struct Surroundings
 {
     runtime::Host& host;                ///< Output, errors and Ctrl-C.
     runtime::natives::Library& library; ///< The system, for the library.
-    program::LibraryModules& modules;   ///< The part of the library that is written in Endo.
     commands::Services services;        ///< The system, for commands. Must know the same variables.
     runtime::ShellProperties* properties = nullptr; ///< The properties of the shell; null if there are none.
     /// Shows the values of bare expressions; null if they are printed as text.
@@ -120,10 +124,12 @@ class Engine
     /// Compiles and runs a prompt command or a session file, and sets `$?`.
     ///
     /// If a directory config, so anything of another layer than Layer::Prompt, does not run to its end, it
-    /// leaves nothing behind: what it has opened is closed, its new variables are unset, and none of its
-    /// definitions counts.
+    /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
+    /// and none of its definitions counts. Variables that it has changed or removed stay so.
     /// @param tree The tree, of kind session.
-    /// @param modules The modules it needs. Those that ran to their end before are not run again.
+    /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
+    ///                leaving a config has undone what they had set, variables and functions that complete
+    ///                arguments, that is set again, also if the modules are not given here.
     /// @param layer What its resources and variables belong to.
     /// @return How it ended; if a module did not run to its end, how that ended.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -137,6 +143,14 @@ class Engine
     /// Sets `$?` for the next trees, for what fails without the engine, such as a line with a mistake.
     /// @param code The exit code.
     void setLastExitCode(int code) noexcept;
+
+    /// Sets what commands know about the terminal from now on. For the start of each line, as the window can
+    /// have another size by then; at first it is what Surroundings::services say.
+    /// @param terminal The terminal.
+    void setTerminal(commands::TerminalProperties terminal) noexcept;
+
+    /// @return `$?`.
+    [[nodiscard]] int lastExitCode() const noexcept;
 
     /// Drops the values of definitions that no name reaches any more.
     /// @param definitions The definitions, as the front end names them.
@@ -164,16 +178,24 @@ class Engine
     [[nodiscard]] std::expected<std::optional<std::string>, Outcome> callProperty(
         std::string_view name, std::chrono::milliseconds limit);
 
+    /// @param property The property, such as `Prompt.indicator`.
+    /// @return Which function is set as it, to tell it from another one; null if there is none.
+    [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
+
     /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties that it has replaced. `$?` stays as it is.
+    /// has added, and puts back the functions of properties and those for completion that it has replaced.
+    /// `$?` stays as it is, and so do variables that a config has changed or removed, and properties that are
+    /// no functions.
+    ///
+    /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
+    /// not closed any more.
     /// @param layer The layer.
-    /// @return Completed; or how the first one ended that was not closed properly. The others are closed all
-    ///         the same.
-    Outcome leave(frontend::Layer layer);
+    /// @return What was not closed properly. The others are closed all the same.
+    [[nodiscard]] std::vector<ClosingFailure> leave(frontend::Layer layer);
 
     /// Leaves all layers, the last first and the prompt at the end. For the end of the shell.
-    /// @return As leave().
-    Outcome leaveAll();
+    /// @return As leave(); also for Ctrl-C, all layers count as one.
+    [[nodiscard]] std::vector<ClosingFailure> leaveAll();
 
   private:
     struct State;

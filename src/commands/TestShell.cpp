@@ -8,6 +8,8 @@
 ///
 /// - `jobs`, `news`, `fg [N]`, `bg [N]`, `wait [N]`: see Jobs.
 /// - `continue N`: sends SIGCONT to the job as another program would, and waits until endo has noticed.
+/// - `hangup`: see Jobs::hangUp().
+/// - `signal`: see Jobs::takeSignaledEnd().
 /// - `echo?`: whether the terminal echoes keys.
 /// - A pipeline of built-in commands and `P`, the program of the tests (also as an argument), with ` | `
 /// between them and ` &` at the
@@ -121,9 +123,17 @@ void stretchGap(std::string_view firstArgument)
     auto const gap = core::LiveEnvironment {}.get("ENDO_TEST_GAP").value_or("");
     if (gap == "job" && !isBuiltin)
         pthread_atfork(nullptr, nullptr, [] {
-            while (tcgetpgrp(STDIN_FILENO) != getpid())
+            // At most ten seconds as well: all signals are held back here, so nothing but SIGKILL would end
+            // this.
+            for ([[maybe_unused]] auto const each: std::views::iota(0, 10'000))
+            {
+                if (tcgetpgrp(STDIN_FILENO) == getpid())
+                {
+                    waitForKeyInGap();
+                    return;
+                }
                 usleep(1000);
-            waitForKeyInGap();
+            }
         });
     if (gap == "timeout" && isBuiltin)
         pthread_atfork(&waitForKeyInGap, nullptr, nullptr);
@@ -210,6 +220,17 @@ class Shell
             return describe(_jobs.list());
         if (action == "news")
             return describe(_jobs.takeNews());
+        if (action == "hangup")
+        {
+            _jobs.hangUp();
+            return "ok";
+        }
+        if (action == "signal")
+        {
+            auto const end = _jobs.takeSignaledEnd();
+            return end ? std::format("{} by {}{}", end->code, end->signal, end->isStopped ? ", stopped" : "")
+                       : "none";
+        }
         if (action == "echo?")
             return echoesKeys() ? "echo" : "no echo";
         if (action == "fg")

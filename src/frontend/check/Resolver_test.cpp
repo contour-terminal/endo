@@ -48,6 +48,9 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/clause_behind_body.endo",
     "errors/command_in_function.endo",
     "errors/command_without_ampersand.endo",
+    "errors/former_property.endo",
+    "errors/former_type_name_in_record.endo",
+    "errors/former_type_names.endo",
     "errors/import_script.endo",
     "errors/let_and_without_rec.endo",
     "errors/minus_without_spaces.endo",
@@ -55,9 +58,12 @@ constexpr auto ProgramsWithWrongNames = std::to_array<std::string_view>({
     "errors/opened_name_before_definition.endo",
     "errors/private_member.endo",
     "errors/removed_function.endo",
+    "errors/removed_open_csv.endo",
+    "errors/removed_open_json.endo",
+    "errors/removed_run_script.endo",
     "errors/repeated_parameter.endo",
-    "errors/type_in_function.endo",
     "errors/type_as_value.endo",
+    "errors/type_in_function.endo",
     "errors/unknown_member.endo",
     "errors/unknown_name.endo",
     "errors/use_before_definition.endo",
@@ -297,6 +303,13 @@ TEST_CASE("Resolver: commands without their '&'", "[frontend][resolver]")
         { "let f () = git log -n",
           "1:12 commands in files start with '&' -> write & in front of it; to subtract, put spaces on both "
           "sides of the '-'\n" },
+        { "let f () = cd \"/tmp\"", "1:12 commands in files start with '&' -> write & in front of it\n" },
+        // What stands behind it means something in a file.
+        { "let f () = failwith \"a\"",
+          "1:12 unknown name 'failwith' -> to run a program, write & in front of it\n" },
+        { "let f () = signum -5",
+          "1:12 unknown name 'signum' -> to run a program, write & in front of it\n" },
+        { "let f x = signum x", "1:11 unknown name 'signum' -> to run a program, write & in front of it\n" },
         // Rather a mistake in a name.
         { "let total = 1\npritnln total", "2:1 unknown name 'pritnln' -> did you mean 'println'?\n" },
         { "let f n = n -zzzz", "1:14 unknown name 'zzzz'\n" },
@@ -1035,6 +1048,20 @@ TEST_CASE("Resolver: a module with an error gives no further errors", "[frontend
     CHECK_THAT(errorsIn("import Text\nopen Text with (trm)\nlet a = trm 1",
                         { TestModule { .name = "Text", .source = Text } }),
                Equals("2:17 the module 'Text' has no 'trm' -> did you mean 'trim'?\n"));
+}
+
+TEST_CASE("Resolver: only a script has a 'uses' line", "[frontend][resolver]")
+{
+    constexpr auto Source = "uses console\n\nlet f x = x";
+    CHECK_THAT(errorsIn(Source), Equals(""));
+    CHECK_THAT(
+        testing::messages(resolved(Source, {}, typedtree::FileKind::Module).diagnostics),
+        Equals("1:1 a module has no 'uses' line -> delete it; each function states its own effects\n"));
+    constexpr auto Export = "let export X = 1";
+    CHECK_THAT(errorsIn(Export), Equals(""));
+    CHECK_THAT(testing::messages(resolved(Export, {}, typedtree::FileKind::Module).diagnostics),
+               Equals("1:12 a module has no 'let export' -> only a script or a session file changes the "
+                      "environment; write 'let'\n"));
 }
 
 TEST_CASE("Resolver: hints for names from other languages", "[frontend][resolver]")

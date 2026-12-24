@@ -80,25 +80,16 @@ namespace
         return "write export NAME=value; a value with blanks in it needs quotes";
     }
 
-    /// @return The built-in command that a stage runs, or null if it runs an external program.
-    [[nodiscard]] BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept
-    {
-        auto const& parts = stage.program.parts;
-        auto const isBare =
-            stage.kind == ProgramKind::Name && parts.size() == 1 && parts.front().kind == WordPartKind::Text;
-        return isBare ? findBuiltinCommand(parts.front().text) : nullptr;
-    }
-
-    /// @return Whether a stage behind a `|` runs a program that sees the variables of the command.
-    [[nodiscard]] bool seesVariables(Stage const& stage) noexcept
-    {
-        // The built-in command that runs an external program.
-        constexpr auto Runner = std::string_view { "timeout" };
-        auto const* const program = std::get_if<ProgramStage>(&stage);
-        auto const* const builtin = program == nullptr ? nullptr : builtinOf(*program);
-        return program != nullptr && (builtin == nullptr || builtin->name == Runner);
-    }
 } // namespace
+
+/// @return The built-in command that a stage runs, or null if it runs an external program.
+BuiltinCommand const* Parser::builtinOf(ProgramStage const& stage) noexcept
+{
+    auto const& parts = stage.program.parts;
+    auto const isBare =
+        stage.kind == ProgramKind::Name && parts.size() == 1 && parts.front().kind == WordPartKind::Text;
+    return isBare ? findBuiltinCommand(parts.front().text) : nullptr;
+}
 
 /// @return Whether the current token stands behind the last word of a part of the line.
 bool Parser::isAtPartEnd() const noexcept
@@ -160,6 +151,7 @@ EnvBinding Parser::parseAssignment()
     take();
     word.text.erase(0, name.size() + 1);
     word.range.column += static_cast<uint32_t>(name.size() + 1);
+    auto const valueRange = word.range;
     addToValue(parts, std::move(word));
     while (!_failed && !peek().hasSpaceBefore && startsWord(peek()) && !at(Token::RndOpen))
     {
@@ -186,6 +178,7 @@ EnvBinding Parser::parseAssignment()
             part.text.insert(0, 1, '~');
         }
     auto const range = spanFrom(start);
+    checkAddress(valueRange);
     auto value = parts.empty() ? make<Expr>(range, StringLit { .value = {} })
                                : makeText({ .kind = ArgumentKind::Word,
                                             .range = range,
@@ -209,7 +202,8 @@ std::vector<EnvBinding> Parser::parseAssignments()
     return bindings;
 }
 
-/// Reads `export NAME=value …`, which is a call of `Env.set` for each variable.
+/// Reads `export NAME=value …`, which is a call of `Env.set` for each variable. All values are computed
+/// before the first variable is set: `let (value0, value1) = (…, …)` stands in front of the calls.
 Parser::Item Parser::parseExport()
 {
     auto const start = peek().range;
@@ -231,20 +225,38 @@ Parser::Item Parser::parseExport()
     if (_failed)
         return itemOf(errorExpr());
 
-    auto statements = std::vector<StmtPtr> {};
+    auto const isSingle = bindings.size() == 1;
+    auto calls = std::vector<StmtPtr> {};
+    auto names = std::vector<PatternPtr> {};
+    auto values = std::vector<ExprPtr> {};
     for (auto& [range, name, value]: bindings)
     {
+        // No code of the user is in the scope of these names.
+        auto const valueName = std::format("value{}", names.size());
+        names.push_back(make<Pattern>(range, NamePattern { .name = valueName }));
         auto callee = make<Expr>(range, BuiltinName { .name = "Env.set" });
         auto arguments = std::vector<ExprPtr> {};
         arguments.push_back(make<Expr>(range, StringLit { .value = std::move(name) }));
-        arguments.push_back(std::move(value));
+        arguments.push_back(isSingle ? std::move(value) : make<Expr>(range, Name { .name = valueName }));
         auto call =
             make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
-        if (bindings.size() == 1)
+        if (isSingle)
             return itemOf(std::move(call));
-        statements.push_back(make<Stmt>(range, ExprStmt { .expr = std::move(call) }));
+        values.push_back(std::move(value));
+        calls.push_back(make<Stmt>(range, ExprStmt { .expr = std::move(call) }));
     }
-    return itemOf(make<Expr>(spanFrom(start), Block { .statements = std::move(statements) }));
+    auto const range = spanFrom(start);
+    auto let = Let {
+        .visibility = Visibility::Plain, .kind = LetKind::Plain, .recursion = Recursion::None, .bindings = {}
+    };
+    let.bindings.push_back({ .range = range,
+                             .target = make<Pattern>(range, TuplePattern { .elements = std::move(names) }),
+                             .parameters = {},
+                             .type = nullptr,
+                             .clauses = {},
+                             .body = make<Expr>(range, Tuple { .elements = std::move(values) }) });
+    calls.insert(calls.begin(), make<Stmt>(range, std::move(let)));
+    return itemOf(make<Expr>(range, Block { .statements = std::move(calls) }));
 }
 
 /// Reads `NAME=value program …`, where only the first program gets the variables.
@@ -317,6 +329,14 @@ void Parser::checkVariablesOfStages(CommandExpr const& command,
 {
     if (_failed)
         return;
+    // Whether a stage runs a program that sees the variables of the command.
+    auto const seesVariables = [](Stage const& stage) {
+        // The built-in command that runs an external program.
+        constexpr auto Runner = std::string_view { "timeout" };
+        auto const* const external = std::get_if<ProgramStage>(&stage);
+        auto const* const builtin = external == nullptr ? nullptr : builtinOf(*external);
+        return external != nullptr && (builtin == nullptr || builtin->name == Runner);
+    };
     auto const line = _cursor.restOfLine(start);
     auto const isOneLine = start.line == program.line;
     auto const behind = isOneLine ? _cursor.restOfLine(program) : std::string_view {};

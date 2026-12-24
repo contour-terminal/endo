@@ -4,15 +4,18 @@
 /// @file System.hpp
 /// The system that programs run on.
 
+#include <core/platform/Clock.hpp>
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
+#include <core/tui/ClipboardWriter.hpp>
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +26,8 @@
 #include <platform/ProcessProvider.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
+#include <runtime/ValueDisplay.hpp>
 #include <runtime/natives/Library.hpp>
 
 namespace endo::program
@@ -58,6 +63,12 @@ class System
         /// What the system does its own way.
         runtime::natives::SystemConventions conventions = runtime::natives::nativeSystemConventions();
         std::vector<std::string> arguments; ///< What the program sees as `args`.
+        /// Makes what copies to the clipboard, to the controlling terminal unless another is given. Each
+        /// command gets its own, since it cannot be shared.
+        std::function<core::tui::ClipboardWriter()> makeClipboard = [] {
+            return core::tui::ClipboardWriter { core::tui::openControllingTerminal,
+                                                core::platform::defaultSteadyClock() };
+        };
         /// Languages that commands highlight beside those that core::tui knows. Their names must be new to
         /// it.
         std::vector<core::tui::LanguageDefinition> languages;
@@ -75,13 +86,28 @@ class System
     /// Creates a session that works with this system. The process ignores closed pipes from then on, see
     /// commands::ignoreClosedPipes().
     /// @param host Where its programs write; must outlive the session, as this object must.
+    /// @param display Shows the values of a prompt; must outlive the session. Without it, they are printed as
+    ///                text.
+    /// @param properties The properties of the shell; must outlive the session. Without them, programs that
+    ///                   use one are faulty.
     /// @return The session; or why programs cannot be run here.
-    [[nodiscard]] std::expected<runtime::Session, std::string> createSession(runtime::Host& host);
+    [[nodiscard]] std::expected<runtime::Session, std::string> createSession(
+        runtime::Host& host,
+        runtime::ValueDisplay* display = nullptr,
+        runtime::ShellProperties* properties = nullptr);
 
-    /// @return What commands work with; refers to this object.
+    /// @return The languages that commands highlight.
+    [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& highlighters() const noexcept
+    {
+        return _highlighters;
+    }
+
+    /// @return What a session needs to run commands. It refers to this object. The process has to ignore
+    /// closed
+    ///         pipes, see commands::ignoreClosedPipes().
     [[nodiscard]] commands::Services services();
 
-    /// @return The native functions of a session. They live as long as this object.
+    /// @return The native functions of a session.
     [[nodiscard]] runtime::natives::Library& library() noexcept { return _library; }
 
   private:

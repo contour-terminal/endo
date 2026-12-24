@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
 #include <expected>
 #include <format>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -18,7 +21,9 @@
 #include <vector>
 
 #include <commands/CommandError.hpp>
+#include <commands/Endings.hpp>
 #include <commands/Patterns.hpp>
+#include <commands/Pipeline.hpp>
 #include <commands/SystemText.hpp>
 #include <runtime/NativeFunctions.hpp>
 #include <runtime/Values.hpp>
@@ -145,7 +150,8 @@ namespace
             auto kept = _services.store.own(function);
             if (!kept)
                 throw std::bad_alloc {};
-            _services.completers.insert_or_assign(command, *std::move(kept));
+            _services.completers.insert_or_assign(command,
+                                                  std::make_shared<api::OwnedRoot const>(*std::move(kept)));
         }
 
       private:
@@ -372,6 +378,13 @@ namespace
         return row;
     }
 
+    /// A row whose function keeps a value of the program when it has returned.
+    NativeFunction keeping(NativeFunction row)
+    {
+        row.function.handles = Handles::Kept;
+        return row;
+    }
+
     // ---- What the table needs
 
     using Text = std::string_view;
@@ -478,13 +491,13 @@ std::vector<NativeFunction> pureFunctions()
         native(
             "isExecutable", +[](FileMode mode) { return isExecutable(mode.bits); }),
         native("DateTime.fromEpoch", dateTimeFromEpoch),
-        native(
+        keeping(native(
             "Completion.register",
             +[](Call& call,
                 Text command,
                 FunctionValue<vector<Completion>(vector<string>, string)> function) {
                 call.keepCompleter(string { command }, function.value);
-            }),
+            })),
         native(
             "Completion.entry",
             +[](Text text) {
@@ -683,6 +696,84 @@ namespace
             path = commands::toValidUtf8(std::move(path));
         return { Paths { *std::move(found) } };
     }
+
+    using ShellResult = expected<void, natives::CommandError>;
+
+    ShellResult shellError(int64_t code, string message)
+    {
+        return ShellResult { std::unexpect,
+                             natives::CommandError { .code = code, .message = std::move(message) } };
+    }
+
+    /// The only one that a script can use too.
+    constexpr auto UserVariableCommand = std::string_view { "set-user-var" };
+
+    /// Does what a command of the prompt does. Prints what that prints.
+    /// @param function The native function, for messages.
+    Stoppable<ShellResult> askShell(Call& call,
+                                    std::string_view function,
+                                    std::string_view command,
+                                    vector<string> const& arguments)
+    {
+        auto const* const known = call.commands();
+        // A function that draws the prompt cannot change the shell.
+        auto const isPossible = known != nullptr
+                                && (known->promptCommands != nullptr
+                                    || (command == UserVariableCommand && known->setUserVariable));
+        if (!isPossible || call.host().mode() == SessionHost::Mode::Detached)
+            return { shellError(commands::NotStarted, std::format("{}: there is no shell here", function)) };
+        auto services = *known;
+        services.takeInterrupt = [stop = call.stop()] {
+            return stop() ? commands::Interrupt::Noted : commands::Interrupt::None;
+        };
+        auto stage = commands::Stage {
+            .kind = commands::StageKind::Builtin, .name = string { command }, .arguments = {}, .redirects = {}
+        };
+        for (auto const& argument: arguments)
+            stage.arguments.push_back({ .text = argument });
+        auto result = commands::run(commands::Pipeline { .variables = {},
+                                                         .input = std::nullopt,
+                                                         .stages = { std::move(stage) },
+                                                         .mode = commands::OutputMode::Capture,
+                                                         .text = {} },
+                                    services);
+        return std::visit(core::Overloaded {
+                              [&](string const& text) -> Stoppable<ShellResult> {
+                                  if (!text.empty())
+                                      call.write(Stream::Output, text + "\n");
+                                  return { ShellResult {} };
+                              },
+                              [&](commands::CommandError& error) -> Stoppable<ShellResult> {
+                                  return { shellError(error.code, std::move(error.message)) };
+                              },
+                              [&](commands::TooLarge const&) -> Stoppable<ShellResult> {
+                                  return { shellError(1, std::format("{}: too much output", function)) };
+                              },
+                              [](auto const&) { return Stoppable<ShellResult> {}; },
+                          },
+                          result);
+    }
+
+    Stoppable<ShellResult> bindKey(Call& call, Text key, Text action)
+    {
+        // The command would take it for an option.
+        if (key.size() > 1 && key.starts_with('-'))
+            return { shellError(1, std::format("bind: invalid key chord: {}", key)) };
+        return askShell(call, "Shell.bind", "bind", { string { key }, string { action } });
+    }
+
+    Stoppable<ShellResult> loadEnvironment(Call& call, Text script, Texts arguments)
+    {
+        auto all = vector<string> { string { script } };
+        all.insert(all.end(), arguments.begin(), arguments.end());
+        return askShell(call, "Shell.loadEnvironment", "source-env", all);
+    }
+
+    Stoppable<ShellResult> setUserVariable(Call& call, Text name, Text value)
+    {
+        return askShell(
+            call, "Shell.setUserVariable", UserVariableCommand, { string { name }, string { value } });
+    }
 } // namespace
 
 std::vector<NativeFunction> promptNatives()
@@ -690,6 +781,9 @@ std::vector<NativeFunction> promptNatives()
     return {
         native("Prompt.words", splitWords),
         native("Prompt.expand", expandPattern),
+        native("Shell.bind", bindKey),
+        native("Shell.loadEnvironment", loadEnvironment),
+        native("Shell.setUserVariable", setUserVariable),
     };
 }
 

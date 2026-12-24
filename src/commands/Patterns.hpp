@@ -56,6 +56,29 @@ inline constexpr auto NativePathStyle =
     PathStyle style,
     std::function<bool()> const& stop);
 
+/// A path as whoever lists it reads it: only its last part can be a pattern.
+struct ListedPath
+{
+    std::string path; ///< The path without each `\` that makes a character ordinary.
+    /// Whether a name is one that the last part stands for, if it has a `*`, `?` or `[…]` without a `\` in
+    /// front; otherwise empty, and path names a file or directory. Unlike in expand(), a name that starts
+    /// with `.` needs no `.` in the pattern.
+    std::function<bool(std::string_view)> matches;
+    /// What a message that nothing is there has to add, for a `\` of PathStyle::Windows that may have been
+    /// meant as a separator; often empty.
+    std::string_view hint;
+};
+
+/// Reads a path that is written like a pattern of expand(), for listing what it names.
+///
+/// With PathStyle::Windows, a path that starts with exactly two `\` and has a single `\` or `/` as the next
+/// separator is a network path as it is written: no `\` in it makes a character ordinary. What quote() makes
+/// of one starts with four.
+/// @param path The path, in UTF-8.
+/// @param style How it is written.
+/// @return The path, or what is wrong with the pattern in its last part.
+[[nodiscard]] std::expected<ListedPath, std::string> readListedPath(std::string_view path, PathStyle style);
+
 /// Makes a text ordinary within a pattern.
 /// @param text The text.
 /// @return It with a `\` in front of each `*`, `?`, `[`, `]` and `\`.

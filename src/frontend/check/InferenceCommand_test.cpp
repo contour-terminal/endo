@@ -280,6 +280,12 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "& unset A", .expected = "1:3 'unset' is only available at the prompt\n" },
     { .source = "& source x.endo",
       .expected = "1:3 'source' is only available at the prompt -> write 'import' to use another file\n" },
+    { .source = "& bind ctrl+t transpose",
+      .expected = "1:3 'bind' is only available at the prompt -> write (Shell.bind \"ctrl+t\" "
+                  "\"transpose\")? in init.endo\n" },
+    { .source = "& source-env a.sh",
+      .expected = "1:3 'source-env' is only available at the prompt -> write (Shell.loadEnvironment "
+                  "\"script.sh\" [])? in init.endo\n" },
     { .source = "& a | history", .expected = "1:7 'history' is only available at the prompt\n" },
     { .source = "& jobs",
       .expected = "1:3 'jobs' is only available at the prompt, since files have no jobs\n" },

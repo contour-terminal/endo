@@ -80,6 +80,7 @@ struct Sessions
                              Catalogue::builtIn(),
                              {},
                              diagnostics,
+                             PropertyAccess::Full,
                              &scope.table());
         auto const imported = scope.exportsFor(names);
         auto const file = infer(std::move(names), Catalogue::builtIn(), imported, diagnostics);
@@ -98,6 +99,7 @@ struct Sessions
                                    Catalogue::builtIn(),
                                    {},
                                    diagnostics,
+                                   PropertyAccess::Full,
                                    &scope.table());
         return names.targets.size() == 1 ? std::optional { names.targets.begin()->second } : std::nullopt;
     }

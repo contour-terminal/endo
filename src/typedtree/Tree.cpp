@@ -51,6 +51,18 @@ namespace
     });
     static_assert(MarkNames.size() == std::to_underlying(MarkKind::Unreachable) + 1);
 
+    /// What users read about a check that failed, by MarkKind.
+    constexpr auto MarkWords = std::to_array<std::string_view>({
+        "the result does not fit its type",
+        "division by zero",
+        "index out of range",
+        "the number does not fit the new type",
+        "shift amount out of range",
+        "negative exponent",
+        "a place was reached that is marked unreachable",
+    });
+    static_assert(MarkWords.size() == MarkNames.size());
+
     /// @return The description that the active alternative of a node variant declares.
     template <typename Kind>
     NodeInfo const& infoOf(Kind const& kind) noexcept
@@ -62,6 +74,11 @@ namespace
 std::string_view toString(MarkKind kind) noexcept
 {
     return MarkNames[std::to_underlying(kind)];
+}
+
+std::string_view inWords(MarkKind kind) noexcept
+{
+    return MarkWords[std::to_underlying(kind)];
 }
 
 NodeInfo const& nodeInfo(ExprKind const& kind) noexcept
@@ -141,8 +158,11 @@ std::vector<std::optional<std::string>> exportNamesOf(Tree const& tree)
     return names;
 }
 
-Tree::Tree(std::string fileName, FileKind kind, std::string sessionName):
-    _fileName { std::move(fileName) }, _kind { kind }, _sessionName { std::move(sessionName) }
+Tree::Tree(std::string fileName, FileKind kind, std::string sessionName, std::string moduleName):
+    _fileName { std::move(fileName) },
+    _kind { kind },
+    _sessionName { std::move(sessionName) },
+    _moduleName { std::move(moduleName) }
 {
 }
 
@@ -150,6 +170,8 @@ std::string_view Tree::moduleName() const noexcept
 {
     if (_kind != FileKind::Module)
         return _sessionName;
+    if (!_moduleName.empty())
+        return _moduleName;
     auto name = std::string_view { _fileName };
     name.remove_prefix(name.find_last_of("/\\") + 1);
     constexpr auto Extension = std::string_view { ".endo" };

@@ -2,6 +2,7 @@
 #include <shell/Shell.hpp>
 #include <shell/output/CoreVMTable.hpp>
 #include <shell/output/MarkdownOutput.hpp>
+#include <shell/output/TableOutput.hpp>
 
 #include <endo-language/builtins/BuiltinImpls.hpp>
 
@@ -186,8 +187,6 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
     core::platform::NativeHandle const outputFd =
         _redirectState.getEffectiveStdoutFd(_currentPipelineBuilder.defaultStdoutFd, _processManager);
 
-    bool const useColor = core::platform::isTerminal(outputFd);
-
     // Check if this is a Markdown object — render with terminal formatting
     if (runner->isKnownObject(rawVal))
     {
@@ -198,12 +197,7 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
                 reinterpret_cast<CoreVM::CoreString const*>(static_cast<uintptr_t>(obj->getSlot(0)));
             if (content)
             {
-#if defined(_WIN32)
-                auto const mode = MarkdownMode::Source;
-#else
-                auto const mode = useColor ? MarkdownMode::Rendered : MarkdownMode::Source;
-#endif
-                writeMarkdown(outputFd, *content, mode, _highlighters);
+                writeMarkdown(outputFd, *content, markdownModeOfValues(outputFd), _highlighters);
             }
             return;
         }
@@ -215,28 +209,11 @@ void Shell::builtinDisplayResult(CoreVM::Params& context)
         auto* obj = reinterpret_cast<CoreVM::TypedObject*>(static_cast<uintptr_t>(rawVal));
         if (obj->type->id == CoreVM::BuiltinTypeId::List && isListOfRecords(obj, runner))
         {
-            TableConfig config;
-            config.style = useColor ? TableStyle::Bordered : TableStyle::Plain;
-            config.useColor = useColor;
-            config.showIcons = _lsIcons;
-            config.showDirectorySlash = _lsDirectorySlash;
-            // Gated on terminal-ness alone, not on color: escapes must not reach a pipe or a
-            // redirect, but disabling colors or icons must not cost the user clickable names.
-            config.useHyperlinks = _hyperlinks && core::platform::isTerminal(outputFd);
-            config.uriHost = core::platform::cachedHostName();
-            auto const linksFiles = config.useHyperlinks && config.style != TableStyle::Plain;
-            auto const records = tableOfRecords(obj, runner, linksFiles ? FilePaths::Read : FilePaths::Skip);
-            // Let the name column auto-grow for FileInfo records (ls output)
-            if (records.hasFiles())
-                config.autoGrowColumn = 0;
-            if (useColor)
-            {
-                if (auto size = _tty.getSize(); size.has_value())
-                    config.terminalWidth = size->cols;
-            }
-            auto table = formatTable(records, config);
-            [[maybe_unused]] auto written =
-                core::platform::platformWrite(outputFd, table.data(), table.size());
+            auto const settings = ListingSettings { .icons = _lsIcons,
+                                                    .directorySlash = _lsDirectorySlash,
+                                                    .hyperlinks = _hyperlinks };
+            auto const filePaths = linksFiles(outputFd, settings) ? FilePaths::Read : FilePaths::Skip;
+            writeTable(_tty, outputFd, tableOfRecords(obj, runner, filePaths), settings);
             return;
         }
     }

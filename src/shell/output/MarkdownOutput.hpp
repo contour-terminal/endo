@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include <platform/Streams.hpp>
+
 namespace endo
 {
 
@@ -20,15 +22,20 @@ enum class MarkdownMode : uint8_t
     Rendered, ///< With headings, tables and colors. For a terminal.
 };
 
+/// @param output Where a value is shown.
+/// @return How a value that is Markdown is shown there. On Windows it is never rendered.
+[[nodiscard]] MarkdownMode markdownModeOfValues(core::platform::NativeHandle output);
+
 /// Shows Markdown.
 /// @param output Where MarkdownMode::Source writes to. MarkdownMode::Rendered always uses the standard
 /// output.
 /// @param markdown The text.
 /// @param mode How it is shown.
 /// @param highlighters The languages of code blocks.
-void writeMarkdown(core::platform::NativeHandle output,
-                   std::string_view markdown,
-                   MarkdownMode mode,
-                   core::tui::SyntaxHighlighterRegistry const& highlighters);
+/// @return What writing ended with. For MarkdownMode::Rendered that is not known, so it is Complete.
+platform::WriteResult writeMarkdown(core::platform::NativeHandle output,
+                                    std::string_view markdown,
+                                    MarkdownMode mode,
+                                    core::tui::SyntaxHighlighterRegistry const& highlighters);
 
 } // namespace endo

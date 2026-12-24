@@ -49,6 +49,9 @@ void checkYields(RuleInput const& input, Reports& reports);
 /// `let`, alone or inside of another value, or are in a `ref`.
 void checkClosedValues(RuleInput const& input, Reports& reports);
 
+/// Reports a value of a `let use` that is given out by the block that closes it.
+void checkClosedResults(RuleInput const& input, Reports& reports);
+
 /// Reports types that contain themselves in the argument of a function. With such a type, a program could
 /// loop without a visible recursion.
 void checkRecursiveTypes(RuleInput const& input, Reports& reports);

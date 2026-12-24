@@ -399,11 +399,25 @@ std::optional<CommandError> Jobs::startStages(Job& job, JobPlan& plan)
     return last;
 }
 
+void Jobs::noteEnd(std::span<std::optional<Ending> const> endings)
+{
+    _signaledEnd.reset();
+    auto const error = errorOf(endings);
+    if (!error)
+        return;
+    for (auto const& ending: endings)
+        if (ending->wasSignaled && ending->hasFailed && ending->error.code == error->code)
+            _signaledEnd = { .code = error->code, .signal = static_cast<int>(error->code) - SignalBase };
+}
+
 PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,
                                         TerminalTurn& turn,
                                         InterruptSource const& interrupts)
 {
     auto const outcome = watch(*job, interrupts);
+    _signaledEnd.reset();
+    if (outcome == Outcome::Stopped)
+        _signaledEnd = { .code = StoppedJob, .signal = SIGTSTP, .isStopped = true };
     auto result = PipelineResult {};
     auto wasInterrupted = false;
     auto settings = TerminalTurn::Settings::Undo;
@@ -411,6 +425,7 @@ PipelineResult Jobs::finishInForeground(std::unique_ptr<Job> job,
     {
         auto const lock = std::scoped_lock { job->progress->mutex };
         result = resultOf(job->progress->endings);
+        noteEnd(job->progress->endings);
         wasInterrupted = std::ranges::any_of(job->progress->endings,
                                              [](auto const& ending) { return ending->wasInterrupted; });
         // Only programs that end well may change the settings for good, as `stty` does. In front of `| head`,
@@ -596,6 +611,18 @@ PipelineResult Jobs::waitForAll(InterruptSource const& interrupts)
             return Abandoned {};
     }
     return std::string {};
+}
+
+void Jobs::hangUp() const
+{
+#if !defined(_WIN32)
+    for (auto const& job: _jobs)
+    {
+        auto const lock = std::scoped_lock { job->progress->mutex };
+        job->progress->send(SIGHUP);
+        job->progress->send(SIGCONT);
+    }
+#endif
 }
 
 std::vector<JobInfo> Jobs::list() const

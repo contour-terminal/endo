@@ -2,9 +2,11 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -44,6 +46,20 @@ struct ResolvedBinding
     bool isMutable = false; ///< Whether it is made with `let mut`.
 };
 
+/// A name that is defined and that nothing uses.
+struct UnusedName
+{
+    std::string name;
+    SourceRange range; ///< Where it is defined.
+};
+
+/// A place with a name of which nothing is known because of an error elsewhere.
+struct LostName
+{
+    SourceRange range; ///< The place.
+    std::string name;  ///< The name, up to the part that is not known.
+};
+
 /// A file with what its names refer to.
 struct ResolvedFile
 {
@@ -53,15 +69,25 @@ struct ResolvedFile
     /// name with modules in front, `M.x` in an expression, it is stored at the Field that names `x`. A
     /// pattern that defines a name has the target of that definition.
     std::unordered_map<syntax::NodeId, Target> targets;
+    /// The assignments that do nothing, by the nodes of the `<-`: those to settings that do not exist for
+    /// now. A warning has been reported. Nothing in them has a target or type, and they are not in the tree.
+    std::unordered_set<syntax::NodeId> withoutEffect;
     /// The modules that the file imports itself, by their names in the whole program, in the order in which
     /// they initialise. Each is there once.
     std::vector<std::string> imports;
     /// The statements that are read as something else than what was meant, in the order of their places: they
     /// have a clause behind the body. This has been reported, and their types would only cause more errors.
     std::vector<SourceRange> misread;
+    std::vector<LostName> lost; ///< Names that are unknown because of an error that has been reported.
+    /// What a session opens at its top level, since it stays open for later commands; null for other files.
+    std::shared_ptr<NameTable const> opened;
     std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
     uint32_t mainLocalCount =
         0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.
+    /// What a `let` in a block defines, the private definitions, and the values of a script, if nothing uses
+    /// them. Those of `let use` and `let export` have an effect of their own, and a name that begins with `_`
+    /// is meant to be unused.
+    std::vector<UnusedName> unused;
 };
 
 /// Finds out what each name in a file refers to, and reports those that refer to nothing.
@@ -70,6 +96,8 @@ struct ResolvedFile
 /// @param catalogue The built-in names.
 /// @param imported The modules that the file imports. One that is missing there has been reported.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param access What a session file can do with the properties of the shell. The kind does not tell, since a
+///               completer is a session file too. All other files have none of them.
 /// @param earlier Names of earlier commands: behind the file's own, before the built-in ones. Null for a
 /// file,
 ///                which sees none of them.
@@ -79,6 +107,7 @@ struct ResolvedFile
                                    Catalogue const& catalogue,
                                    ModuleExports const& imported,
                                    Diagnostics& diagnostics,
+                                   PropertyAccess access = PropertyAccess::Full,
                                    NameTable const* earlier = nullptr);
 
 /// @param file A file.

@@ -1,0 +1,5 @@
+requires_a_range.endo  not supported yet: the clauses requires
+requires_and_decreases.endo  not supported yet: the clauses requires
+requires_before_a_countdown.endo  not supported yet: the clauses requires
+where_at_a_parameter.endo  not supported yet: the clauses where
+where_in_a_type.endo  not supported yet: the clauses where

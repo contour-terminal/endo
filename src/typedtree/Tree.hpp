@@ -89,6 +89,10 @@ enum class MarkKind : uint8_t
 /// @return Its name in the text form.
 [[nodiscard]] std::string_view toString(MarkKind kind) noexcept;
 
+/// @param kind A kind of mark.
+/// @return What users read if its check fails, such as `division by zero`.
+[[nodiscard]] std::string_view inWords(MarkKind kind) noexcept;
+
 /// Whether the proof a mark asks for was found.
 enum class MarkState : uint8_t
 {
@@ -945,7 +949,7 @@ struct Binding
     TypeId type {};                           ///< Its type; curried for a function.
     std::vector<Generic> generics;            ///< Its generics.
     bool isMutable = false;                   ///< Whether it can be assigned to; only values can.
-    bool outlivesCommand = false;             ///< Whether later sessions can use it; false in every file.
+    bool outlivesCommand = false;             ///< Whether later sessions can use it. Only in a session.
     bool isPrivate = false;                   ///< Whether other modules cannot use it.
     std::variant<Value, Function> definition; ///< What it is.
 };
@@ -1021,7 +1025,9 @@ class Tree
     /// @param fileName The name of the file.
     /// @param kind The kind of the file.
     /// @param sessionName The name of a session, for which isSessionName() is true; else empty.
-    Tree(std::string fileName, FileKind kind, std::string sessionName = {});
+    /// @param moduleName The name by which the whole program knows a module, if that is not the one of its
+    ///                   file; else empty.
+    Tree(std::string fileName, FileKind kind, std::string sessionName = {}, std::string moduleName = {});
 
     Tree(Tree const&) = delete;
     Tree& operator=(Tree const&) = delete;
@@ -1120,7 +1126,8 @@ class Tree
     [[nodiscard]] std::string const& sessionName() const noexcept { return _sessionName; }
 
     /// @return The module of the types that the file declares, and the name that others import it by: for a
-    ///         module the file name without directories and `.endo`, for a session its name, else nothing.
+    ///         module the name that the constructor got, or else the file name without directories and
+    ///         `.endo`; for a session its name, else nothing.
     ///         Valid as long as the tree.
     [[nodiscard]] std::string_view moduleName() const noexcept;
 
@@ -1146,6 +1153,7 @@ class Tree
     std::string _fileName;
     FileKind _kind;
     std::string _sessionName;
+    std::string _moduleName; ///< Empty if it is that of the file, and for every other kind.
     TypeTable _types;
     std::vector<Expr> _exprs;
     std::vector<Pattern> _patterns;

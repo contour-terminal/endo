@@ -1,0 +1,55 @@
+// Fixed-size collections with pattern matching
+
+uses console
+
+// Utility functions (user-defined via pattern matching)
+let first t =
+    match t with
+    | (a, _) -> a
+
+let second t =
+    match t with
+    | (_, b) -> b
+
+let pair = (1, 2)
+
+print "pair = ("
+print (first pair)
+print ", "
+print (second pair)
+println ")"
+
+print "first (10, 20) = "
+println (first (10, 20))
+print "second (10, 20) = "
+println (second (10, 20))
+
+// Destructure with pattern matching
+let sum_pair (t: (bigint, bigint)) =
+    match t with
+    | (a, b) -> a + b
+
+print "(3 + 4) = "
+println (sum_pair (3, 4))
+
+// 3-element tuple: a type of its own, which first does not accept
+let triple = (10, 20, 30)
+
+print "triple.fst = "
+println triple.fst
+
+// Swap via pattern matching and reconstruction
+let swap t =
+    match t with
+    | (a, b) -> (b, a)
+
+let swapped = swap (1, 2)
+
+print "swap (1, 2) = "
+println swapped
+
+// Pipeline through a function that uses first
+let get_first t = first t
+
+print "(5, 10) |> get_first = "
+println ((5, 10) |> get_first)

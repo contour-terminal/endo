@@ -135,6 +135,9 @@ inline constexpr auto AllNumbers = static_cast<NumberMask>(WholeNumbers | Fracti
 /// only asked for in the same way: whether the values themselves can be compared with `<`.
 using NamedTypeRule = std::function<bool(TypeName const&, TypeLimit)>;
 
+/// Writes the name of a type for a message.
+using TypeNaming = std::function<std::string(TypeName const&)>;
+
 // }}}
 
 /// The state of a Variable or Rigid.
@@ -190,7 +193,12 @@ class Unifier
     static constexpr auto GenericLevel = std::numeric_limits<uint32_t>::max();
 
     /// @param rule What is known about declared types.
-    explicit Unifier(NamedTypeRule rule);
+    /// @param naming Writes the names of types in messages.
+    explicit Unifier(
+        NamedTypeRule rule, TypeNaming naming = [](TypeName const& name) { return toString(name); });
+
+    /// @return The name of a type as messages show it.
+    [[nodiscard]] std::string textOf(TypeName const& name) const { return _naming(name); }
 
     // {{{ Making types
 
@@ -361,6 +369,7 @@ class Unifier
     void startVisit();
 
     NamedTypeRule _rule;
+    TypeNaming _naming;
     std::vector<Term> _terms;
     std::vector<VariableState> _variables;
     std::vector<TypeName> _names;

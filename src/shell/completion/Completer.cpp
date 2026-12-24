@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Completer.hpp"
 #include <shell/completion/BuiltinSpecs.hpp>
-#include <shell/completion/CompositeQueryProvider.hpp>
-#include <shell/completion/DirconfigSpec.hpp>
-#include <shell/completion/GitSpec.hpp>
-#include <shell/completion/HistorySpec.hpp>
-#include <shell/completion/PathCommandQueryProvider.hpp>
-#include <shell/completion/ProcessNameQueryProvider.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 
 #include <core/tui/completer/Completer.hpp>
@@ -21,49 +15,21 @@ namespace endo
 Completer::Completer(core::platform::ProcessEnvironment const& env,
                      core::platform::WorkingDirectory const& workingDirectory,
                      History const& history,
-                     FSharpPersistentState const& fsharpState,
-                     core::platform::FileSystem const& fs):
+                     core::platform::FileSystem const& fs,
+                     CommandKnowledge knowledge):
     _pathCommands(env, fs)
 {
     _processProvider = createNativeProcessProvider();
 
     // Register default providers in priority order
     _providers.push_back(std::make_unique<BuiltinArgumentCompleter>());
-    _providers.push_back(std::make_unique<CommandCompleter>(_pathCommands, env, history));
-    _providers.push_back(std::make_unique<FSharpCompleter>(fsharpState));
+    _providers.push_back(
+        std::make_unique<CommandCompleter>(_pathCommands, env, history, std::move(knowledge.names)));
 
-    // Git command spec completer (cmake/ssh/scp/ctest moved to scripted completers)
-    auto specCompleter = std::make_unique<CommandSpecCompleter>();
-    specCompleter->registerCommand(createGitSpec(), std::make_unique<GitQueryProvider>());
-    specCompleter->registerCommand(createDirconfigSpec(), nullptr);
-    // Builtin specs declare their dynamic queries by tag (InlineCommandDescriptor::positionalQuery),
-    // so hand each one every provider that builtins can draw on and let the tag pick. Selecting a
-    // single provider at this site would mean a spec declaring a tag the chosen provider does not
-    // serve completes to nothing -- silently, since exclusivity still suppresses FileCompleter.
-    auto builtinQueryProvider = [&] {
-        auto providers = std::vector<std::unique_ptr<CommandQueryProvider>> {};
-        providers.push_back(std::make_unique<ProcessNameQueryProvider>(*_processProvider));
-        providers.push_back(std::make_unique<PathCommandQueryProvider>(_pathCommands, env));
-        return std::make_unique<CompositeQueryProvider>(std::move(providers));
-    };
-
-    for (auto& spec: createBuiltinSpecs())
-    {
-        auto queryProvider = std::unique_ptr<CommandQueryProvider> {};
-        if (std::ranges::any_of(spec.positionalArgs,
-                                [](ArgDef const& arg) { return arg.kind == ArgKind::DynamicQuery; }))
-            queryProvider = builtinQueryProvider();
-        specCompleter->registerCommand(std::move(spec), std::move(queryProvider));
-    }
-    // `which` is a parser-level builtin, so createBuiltinSpecs() does not cover it.
-    specCompleter->registerCommand(createWhichSpec(), builtinQueryProvider());
-    // Register after createBuiltinSpecs() to overwrite the auto-generated spec with subcommands
-    specCompleter->registerCommand(createHistorySpec(), nullptr);
-    _providers.push_back(std::move(specCompleter));
-
-    _providers.push_back(std::make_unique<LetBindingCompleter>(fsharpState));
+    _providers.push_back(
+        createCommandSpecCompleter(*_processProvider, _pathCommands, env, knowledge.language));
     _providers.push_back(std::make_unique<VariableCompleter>(env));
-    _providers.push_back(std::make_unique<FileCompleter>(env, fs));
+    _providers.push_back(std::make_unique<FileCompleter>(env, fs, std::move(knowledge.takesNoFiles)));
     _providers.push_back(std::make_unique<HistoryCompleter>(history, env, workingDirectory, fs));
 
     // Sort by priority (highest first)

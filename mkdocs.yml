@@ -136,6 +136,6 @@ nav:
   - Releases: releases.md
   - Contributing: contributing.md
   - Internals:
-    - Typed Tree: internals/typed-tree.md
+    - Typed tree: internals/typed-tree.md
     - Runtime: internals/runtime.md
-    - Front End of the Prompt: internals/prompt.md
+    - Front end of the prompt: internals/prompt.md

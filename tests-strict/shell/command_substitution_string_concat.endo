@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Self-delimiting: composes with + operator without parentheses
+# expect: hello world
+# mode: prompt
+
+let r = $(echo hello) + " " + $(echo world)
+
+print r

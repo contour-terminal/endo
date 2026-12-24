@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/PromptWords.hpp>
@@ -78,6 +79,22 @@ namespace
     /// The kinds of names that are called.
     constexpr auto Functions =
         std::to_array({ WordKind::Function, WordKind::UnitFunction, WordKind::VariadicFunction });
+
+    /// What to write in place of a command that acts on the shell itself, in a `$(…)`.
+    struct SubstitutedCommand
+    {
+        std::string_view name; ///< The command.
+        std::string_view hint; ///< What to write.
+    };
+
+    /// The last row is for all others.
+    constexpr auto SubstitutedCommands = std::to_array<SubstitutedCommand>({
+        { .name = "cd",
+          .hint = "write $(realpath DIR) for the full path of a folder, or $(sh -c 'cd DIR && …') for a "
+                  "script of another shell" },
+        { .name = "",
+          .hint = "write it on a line of its own, or $(sh -c '…') for a script of another shell" },
+    });
 
     /// The tokens that would start another command.
     constexpr auto CommandSeparators = std::to_array<Token>(
@@ -214,7 +231,7 @@ void Parser::guardPath(CommandArgument& argument)
                                      .column = (*leads.front())->range.column,
                                      .endLine = (*leads.back())->range.endLine,
                                      .endColumn = (*leads.back())->range.endColumn };
-    auto message = make<Expr>(range, StringLit { .value = rootPathMessage(range) });
+    auto message = rootPathMessage(range);
     auto value = std::move(*leads.back());
     if (leads.size() > 1)
     {
@@ -228,19 +245,54 @@ void Parser::guardPath(CommandArgument& argument)
         auto const extraLevels = pieces.size();
         value = make<Expr>(range, Interpolation { .parts = std::move(pieces) }, extraLevels);
     }
-    auto callee = make<Expr>(range, BuiltinName { .name = "Command.notEmpty" });
-    auto arguments = std::vector<ExprPtr> {};
-    arguments.push_back(std::move(message));
-    arguments.push_back(std::move(value));
-    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
     auto& place = *leads.back();
-    place = makeResultValue(range, std::move(call));
+    place = makeNotEmpty(range, std::move(message), std::move(value));
     if (string == nullptr)
         return;
     auto const levels = static_cast<uint32_t>(std::get<Interpolation>(string->node).parts.size());
     string->height = std::max(string->height, place->height + 1 + levels);
     if (string->height > MaxDepth)
         failTooDeep(string->range);
+}
+
+/// Makes `(Command.notEmpty "message" value)?`: if the value is empty, nothing starts.
+/// @param range Where the value stands.
+/// @param message What to say then.
+/// @param value A text.
+ExprPtr Parser::makeNotEmpty(SourceRange const& range, std::string message, ExprPtr value)
+{
+    auto callee = make<Expr>(range, BuiltinName { .name = "Command.notEmpty" });
+    auto arguments = std::vector<ExprPtr> {};
+    arguments.push_back(make<Expr>(range, StringLit { .value = std::move(message) }));
+    arguments.push_back(std::move(value));
+    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+    return makeResultValue(range, std::move(call));
+}
+
+/// Makes one word of an argument that is only a `$NAME`, for a command that needs exactly one there. If the
+/// variable is empty, the command does not start. Otherwise it is the same as with quotes. Other arguments
+/// stay as they are.
+/// @param argument The argument.
+/// @param command The name of the command, for the message.
+void Parser::makeOneWord(CommandArgument& argument, std::string_view command)
+{
+    auto const line = _cursor.restOfLine(argument.range);
+    auto const name = line.starts_with('$') ? variableName(line.substr(line.starts_with("${") ? 2 : 1))
+                                            : std::string_view {};
+    if (_failed || argument.kind != ArgumentKind::Splat || name.empty())
+        return;
+    auto message = std::format(
+        "'{}' needs one word here, but ${} is empty or not set", shownCode(command), shownCode(name));
+    // The same as `"$NAME"`.
+    auto pieces = std::vector<ExprPtr> {};
+    pieces.push_back(makeNotEmpty(argument.range, std::move(message), makeVariable(name, argument.range)));
+    auto value = make<Expr>(argument.range, Interpolation { .parts = std::move(pieces) });
+    argument.kind = ArgumentKind::Word;
+    argument.value = nullptr;
+    argument.parts.push_back({ .kind = WordPartKind::Interpolated,
+                               .range = argument.range,
+                               .text = {},
+                               .value = std::move(value) });
 }
 
 /// @param lead Where the variables or outputs stand that a word starts with. The word ends in front of the
@@ -329,12 +381,32 @@ ExprPtr Parser::parseSubstitution()
 /// Fails if the current token divides the command of a `$(…)` in two.
 void Parser::checkSubstitutionEnd()
 {
-    if (_dialect == Dialect::Prompt && _layout.closer == ')'
-        && std::ranges::contains(CommandSeparators, peek().kind))
+    if (_dialect == Dialect::File || _layout.closer != ')'
+        || !std::ranges::contains(CommandSeparators, peek().kind))
+        return;
+    if (!failShellCommand(_cursor.next()))
         fail(peek().range,
              std::format("{} in '$(…)' is not possible, since that is one command or pipeline",
                          describe(peek())),
              "run the first command on its own, or write $(sh -c '…') for a script of another shell");
+}
+
+/// Fails if a command in a `$(…)` acts on the shell itself. In other shells, a copy of the shell runs it, so
+/// `$(cd "$DIR" && pwd)` changes nothing there.
+/// @param program The name of the command.
+/// @return Whether it did.
+bool Parser::failShellCommand(SyntaxToken const& program)
+{
+    auto const* const builtin =
+        program.kind == Token::Identifier ? findBuiltinCommand(program.text) : nullptr;
+    if (builtin == nullptr || builtin->placement != CommandPlacement::OnlyStage)
+        return false;
+    auto const* const row = findRow(SubstitutedCommands, builtin->name, &SubstitutedCommand::name);
+    fail(program.range,
+         std::format("'{}' in '$(…)' would act on the shell itself, not on a copy of it as in other shells",
+                     builtin->name),
+         std::string { (row != nullptr ? *row : SubstitutedCommands.back()).hint });
+    return true;
 }
 
 /// Fails if the current token, the first one of a `$(…)`, is the name of a function of the user. A program of

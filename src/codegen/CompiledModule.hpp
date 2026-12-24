@@ -115,8 +115,8 @@ struct CompiledModule
 {
     std::string name; ///< The name to import it by; empty for a script.
     std::string file; ///< The file name, for messages.
-    std::vector<std::string>
-        imports; ///< The modules it imports: those of the library, then the others by import line.
+    /// The modules it imports: those of the library, then the others by import line.
+    std::vector<std::string> imports;
     std::vector<std::byte> bytes;             ///< The module.
     std::vector<SourcePosition> positions;    ///< By function and instruction; some have none.
     std::vector<LocalName> localNames;        ///< Invented locals are left out.

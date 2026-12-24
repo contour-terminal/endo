@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "FormatCommand.hpp"
 
-#include <endo-language/format/FormatConfig.hpp>
 #include <endo-language/format/SourceFormatter.hpp>
 
 #include <algorithm>
@@ -15,6 +14,8 @@
 #include <string>
 #include <string_view>
 
+#include <format/FormatConfig.hpp>
+
 namespace endo::format
 {
 
@@ -27,6 +28,7 @@ namespace
         bool diff = false;
         bool toStdout = false;
         bool recursive = false;
+        bool isStrict = false; ///< `--engine=isoline`
         std::string configPath;
         std::vector<std::string_view> files;
     };
@@ -40,6 +42,10 @@ namespace
             if (arg == "--check")
             {
                 opts.check = true;
+            }
+            else if (arg == "--engine=isoline")
+            {
+                opts.isStrict = true;
             }
             else if (arg == "--diff")
             {
@@ -71,6 +77,7 @@ Options:
   --stdout           Print formatted output to stdout instead of writing in-place
   --recursive, -r    Recursively find and process all .endo files in directories
   --config PATH      Use a specific .endo-format config file
+  --engine=isoline   Format the strict language (only in builds with that engine)
   -h, --help         Show this help message
 
 Arguments can be files or directories. Directories require --recursive.
@@ -159,9 +166,26 @@ If no files are specified, reads from stdin.
 
 } // namespace
 
-int runFormatCommand(std::span<char const* const> args, core::platform::FileSystem const& files)
+int runFormatCommand(std::span<char const* const> args,
+                     core::platform::FileSystem const& files,
+                     SourceFormat const& strict)
 {
     auto const opts = parseFormatArgs(args);
+    if (opts.isStrict && !strict)
+    {
+        std::print(stderr, "endo format: this build has no formatter for the strict language\n");
+        return EXIT_FAILURE;
+    }
+    // Today's formatter gives back a file that it cannot read as it is.
+    auto const format =
+        opts.isStrict
+            ? strict
+            : SourceFormat { [](std::string_view source,
+                                std::string_view /*name*/,
+                                FormatConfig const& style) -> std::expected<Formatted, std::string> {
+                  return Formatted { .text = SourceFormatter::format(std::string { source }, style),
+                                     .faults = {} };
+              } };
 
     // Load config
     FormatConfig config;
@@ -193,12 +217,20 @@ int runFormatCommand(std::span<char const* const> args, core::platform::FileSyst
             return EXIT_FAILURE;
         }
         auto const source = ss.str();
-        auto const formatted = SourceFormatter::format(source, config);
+        auto const formatted = format(source, "<stdin>", config);
+        if (!formatted)
+        {
+            std::print(stderr, "{}", formatted.error());
+            return EXIT_FAILURE;
+        }
+
+        // A mistake of the formatter is told, but the result is good.
+        std::print(stderr, "{}", formatted->faults);
 
         if (opts.check)
-            return (formatted == source) ? EXIT_SUCCESS : EXIT_FAILURE;
+            return (formatted->text == source) ? EXIT_SUCCESS : EXIT_FAILURE;
 
-        std::print("{}", formatted);
+        std::print("{}", formatted->text);
         return EXIT_SUCCESS;
     }
 
@@ -244,7 +276,16 @@ int runFormatCommand(std::span<char const* const> args, core::platform::FileSyst
         }
         auto const source = replaced(*content, LineEnding, "\n");
 
-        auto const formatted = SourceFormatter::format(source, config);
+        auto const result = format(source, filePath, config);
+        if (!result)
+        {
+            std::print(stderr, "{}", result.error());
+            anyFailed = true;
+            continue;
+        }
+        // A mistake of the formatter is told, but the result is good.
+        std::print(stderr, "{}", result->faults);
+        auto const& formatted = result->text;
 
         if (opts.check)
         {

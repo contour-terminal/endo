@@ -116,8 +116,9 @@ class PromptRunner
             if (name)
                 counted.push_back(*name);
         }
-        std::ranges::move(scope.define(checked.interface, counted, std::move(checked.uses), Layer::Prompt),
-                          std::back_inserter(_released));
+        std::ranges::move(
+            scope.define(checked.interface, counted, std::move(checked.uses), Layer::Prompt, checked.brought),
+            std::back_inserter(_released));
         return {};
     }
 

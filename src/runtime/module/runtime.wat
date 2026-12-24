@@ -17,8 +17,8 @@
 ;;     If the cleanup throws:      `end_cleanup`, and the exception goes on.
 ;;   An `exitWith` leaves `main`:  `leaving_main` with its value, or `leaving_main_from` for an `Error` with
 ;;                                 the built-in record; then for each cleanup the same as if the body
-;;                                 had ended normally, and last `leave_main`, or `leave_session` in a
-;;                                 session, whose shell goes on.
+;;                                 had ended normally, and last `leave_main`, or `leave_loaded` in a
+;;                                 module or session, whose shell goes on.
 ;;     If the cleanup throws:      an `exit` is dropped, see `is_exit`. Any other exception goes on.
 ;;   An exception left the body:   `begin_unwinding_cleanup`, the cleanup, `end_cleanup`, and the body's
 ;;                                 exception is thrown on.
@@ -392,8 +392,8 @@
     (global.set $last_words (call $text_of (local.get $text))))
   ;; Ends the program after that, once all cleanup has run.
   (func (export "leave_main") (throw $exit (global.get $last_code)))
-  ;; The same for a session.
-  (func (export "leave_session") (throw $failed (global.get $last_code)))
+  ;; The same for a module or a session: whoever has loaded it decides what follows.
+  (func (export "leave_loaded") (throw $failed (global.get $last_code)))
   ;; For the host, after each `enter` that returned: the text, with a line feed at its end, or null.
   (func (export "take_last_words") (result (ref null $string))
     (global.get $last_words)
@@ -2356,7 +2356,7 @@
   ;;   2 Exit        exit code       0
   ;;   3 Cancelled   0               0
   ;;   4 Foreign     0               0             an exception this module does not define
-  ;;   5 Failed      exit code       0             see `leave_session` and `take_last_words`
+  ;;   5 Failed      exit code       0             see `leave_loaded` and `take_last_words`
   ;;
   ;; A trap is not caught; the call of `enter` fails with it, and the host has to call `recover`.
   ;;

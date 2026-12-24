@@ -91,6 +91,8 @@ void Lowerer::lowerTop(std::span<syntax::StmtPtr const> statements)
 
 void Lowerer::top(syntax::Stmt const& statement, syntax::ExprStmt const& node)
 {
+    if (_file.resolved.withoutEffect.contains(node.expr->id))
+        return;
     if (_part != nullptr && _part->role != syntax::PartRole::Statement)
     {
         lowerBareValue(*node.expr);
@@ -180,7 +182,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     _tree.addBinding({ .name = nameInTree(known),
                        .type = typeOf(binding.target->id),
                        .generics = genericsOf(binding.target->id),
-                       .outlivesCommand = isSession(),
+                       .outlivesCommand = outlivesCommand(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = std::move(lowered) });
     _body = std::move(outside);
@@ -196,7 +198,7 @@ void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)
                        .type = typeOf(name.id),
                        .generics = genericsOf(name.id),
                        .isMutable = let.kind == syntax::LetKind::Mutable,
-                       .outlivesCommand = isSession(),
+                       .outlivesCommand = outlivesCommand(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
                        .definition = typedtree::Value {} });
 }

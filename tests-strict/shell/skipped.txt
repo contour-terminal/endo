@@ -1,8 +1,0 @@
-prompt_color_function.endo  the strict front end does not have the shell's properties yet
-prompt_color_typecheck_bool.endo  the strict front end does not have the shell's properties yet
-prompt_indicator_function.endo  the strict front end does not have the shell's properties yet
-prompt_indicator_lambda.endo  the strict front end does not have the shell's properties yet
-prompt_indicator_string.endo  the strict front end does not have the shell's properties yet
-prompt_indicator_typecheck_int.endo  the strict front end does not have the shell's properties yet
-shell_hyperlinks_property.endo  the strict front end does not have the shell's properties yet
-shell_integration_property.endo  the strict front end does not have the shell's properties yet

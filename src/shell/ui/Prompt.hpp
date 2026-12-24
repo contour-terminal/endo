@@ -12,10 +12,13 @@
 #include <core/tui/Terminal.hpp>
 #include <core/tui/runtime/TuiRuntime.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace endo
 {
@@ -57,11 +60,13 @@ namespace detail
     /// @param out The terminal output to write to; the cursor must be at column 1 of the first row.
     /// @param mode The transient mode (`Arrow` prefixes the first row with an arrow).
     /// @param inputText The submitted command text.
+    /// @param colours The colours of its grapheme clusters, see LineLanguage::coloursOf().
     /// @param columns The terminal width in columns.
     /// @return The number of command lines written (0 for empty input).
     [[nodiscard]] int writeTransientLines(core::tui::TerminalOutput& out,
                                           TransientMode mode,
                                           std::string_view inputText,
+                                          std::span<core::tui::HighlightCategory const> colours,
                                           int columns);
 
     /// @brief Clears the rows of the prompt region below the transient content.
@@ -79,7 +84,6 @@ namespace detail
 } // namespace detail
 
 // Forward declarations
-class Completer;
 class CommandResolver;
 class History;
 
@@ -91,7 +95,8 @@ class History;
 class Prompt
 {
   public:
-    Prompt();
+    /// @param language Knows the language of the lines; must outlive this object.
+    explicit Prompt(LineLanguage& language);
     ~Prompt();
 
     /// @brief Ensures terminal initialization has been performed.
@@ -120,6 +125,23 @@ class Prompt
     /// work (e.g. report completed jobs) without the prompt knowing about it.
     /// @param callback The idle callback, or an empty function to clear it.
     void setOnIdle(std::function<void()> callback);
+
+    /// @brief Sets how long read() waits at most until the next idle wake; 60 seconds without a call.
+    /// @param wait How long.
+    void setLongestWait(std::chrono::milliseconds wait) noexcept { _longestWait = wait; }
+
+    /// @brief Sets what is asked on each idle wake during read(): whether the terminal is gone although its
+    ///        input has not ended. Then read() ends and terminalGone() is true.
+    /// @param question The question.
+    void setHangUpQuestion(std::function<bool()> question) { _hasHungUp = std::move(question); }
+
+    /// @brief Lets the next read() ignore the keys and pastes that have been read from the terminal already.
+    ///        It says so above the prompt, unless they were only Enter.
+    void dropTypedAhead() noexcept { _dropsTypedAhead = true; }
+
+    /// @brief Sets what is asked on each idle wake during read(), after the callback of setOnIdle().
+    /// @param source Returns lines to show above the prompt, without their ends; empty for none.
+    void setNewsSource(std::function<std::vector<std::string>()> source);
 
     /// @brief Sets the prompt string displayed before user input.
     /// @param promptStr The prompt string.
@@ -199,14 +221,8 @@ class Prompt
     /// ready(), and nothing more can be written to or read from the terminal.
     [[nodiscard]] bool terminalGone() const noexcept { return _terminalGone; }
 
-    /// @brief Sets externally known F# names for diagnostics suppression.
-    ///
-    /// @param names The set of known F# names (persisted from prior REPL prompts).
-    void setKnownFSharpNames(std::set<std::string> names);
-
-    /// @brief Sets the completer to use for autocompletion.
-    /// @param completer The completer (ownership not transferred).
-    void setCompleter(Completer* completer);
+    /// @brief Says that the language has other names or another completer now.
+    void languageChanged();
 
     /// @brief Sets the history source for inline history cycling.
     /// @param history The history object (ownership not transferred).
@@ -275,7 +291,7 @@ class Prompt
     std::unique_ptr<core::tui::Screen> _screen;
     std::unique_ptr<PromptComponent> _promptComponent;
     std::unique_ptr<CommandResolver> _commandResolver;
-    Completer* _completer = nullptr;
+    LineLanguage& _language; ///< Knows the language of the lines.
     History const* _history = nullptr;
     core::platform::ProcessEnvironment const* _envProvider = nullptr;
     core::platform::WorkingDirectory const* _workingDirectory = nullptr;
@@ -290,7 +306,11 @@ class Prompt
     PromptComponent::Action _lastAction = PromptComponent::Action::None; ///< Action from last read() call.
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
-    std::function<void()> _onIdle;         ///< Invoked on each idle wake during read() (see setOnIdle).
+    std::chrono::milliseconds _longestWait { 60'000 };     ///< See setLongestWait().
+    bool _dropsTypedAhead = false;                         ///< See dropTypedAhead().
+    std::function<bool()> _hasHungUp;                      ///< See setHangUpQuestion().
+    std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
+    std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).
 
     /// Dynamic-field resolver cached before `_promptComponent` is created (the Shell
     /// installs it from its constructor, which runs before `initialize()`). It is

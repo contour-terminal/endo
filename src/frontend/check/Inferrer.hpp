@@ -237,6 +237,7 @@ class Inferrer
     /// Finds out what the types with a name are made of, before anything else is looked at.
     void declareTypes();
     void declareBuiltinRecords();
+    void declareBuiltinUnions();
     /// Declares the types of the modules that the file imports, and of those that they import.
     void declareImports();
     void declareImported(ModuleInterface const& module, TypeOrigin origin);
@@ -499,7 +500,14 @@ class Inferrer
     /// @return Its parts, or nothing if it is no function.
     [[nodiscard]] std::optional<Step> stepOf(TermId type);
     [[nodiscard]] std::optional<uint32_t> fixedArgumentsOf(syntax::Expr const& callee) const;
-    void tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type);
+    void tooManyArguments(syntax::Call const& call, std::size_t taken, TermId type, std::string hint);
+    /// @param call A call with more arguments than the one that its function takes.
+    /// @param parameter The type of the parameter.
+    /// @param argument The type of the first argument.
+    /// @return How to pass the result of a call instead, as in `not (isEmpty xs)`; empty if the first
+    /// argument
+    ///         is no function, or belongs there.
+    [[nodiscard]] std::string nestedCallHint(syntax::Call const& call, TermId parameter, TermId argument);
 
     // }}}
     // {{{ What can fail
@@ -537,10 +545,16 @@ class Inferrer
     void propagate(syntax::Expr const& expr, syntax::Unary const& node, TermId expected);
     /// Finds the option or result whose value an operator takes out.
     /// @param sign The operator.
+    /// @param hint What to do if it is another type.
     /// @return Its type, or nothing after an error, which has been reported.
     [[nodiscard]] std::optional<TermId> wrappedType(syntax::Expr const& operand,
                                                     TermId type,
-                                                    std::string_view sign);
+                                                    std::string_view sign,
+                                                    std::string hint = {});
+    /// @return What to write instead of `x |> f ?| 0`, where the `?|` belongs to `f`; empty for all others.
+    [[nodiscard]] std::string pipedDefaultHint(syntax::Expr const& expr,
+                                               syntax::Binary const& node,
+                                               TermId left);
     /// Reports that a function that a `?` or a failing command leaves ends with something else than an option
     /// or a result.
     /// @return Whether that is what is wrong. It is reported once for each function.
@@ -621,6 +635,7 @@ class Inferrer
     void comparison(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void logic(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
+    void assignProperty(syntax::Binary const& node, ShellProperty const& property);
     void pipe(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void compose(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);
     void cons(syntax::Expr const& expr, syntax::Binary const& node, TermId expected);

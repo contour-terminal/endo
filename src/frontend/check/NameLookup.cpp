@@ -167,6 +167,17 @@ void NameLookup::open(NameTable const& module, std::string_view name)
     _frames.back().opened.addFrom(module, name);
 }
 
+NameTable NameLookup::openedNames() const
+{
+    auto const& frame = _frames.back();
+    auto names = frame.opened;
+    for (auto const* const table: frame.openTables)
+        names.addAll(*table);
+    if (frame.hasUnknownNames)
+        names.setUnknown();
+    return names;
+}
+
 Audience NameLookup::audienceFor(NameTable const& table) const
 {
     return std::ranges::contains(_frames, &table, &Frame::own) ? Audience::Module : Audience::Public;

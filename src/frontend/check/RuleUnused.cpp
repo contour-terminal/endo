@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstddef>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <variant>
 
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
 {
@@ -34,8 +37,15 @@ namespace
 
         void checkAll(std::span<syntax::StmtPtr const> statements)
         {
-            for (auto const& statement: statements)
-                check(*statement);
+            for (auto const index: std::views::iota(std::size_t { 0 }, statements.size()))
+            {
+                // The rest of the line could not be read, and may use the value.
+                auto const isCutOff =
+                    index + 1 < statements.size()
+                    && std::holds_alternative<syntax::ErrorStmt>(statements[index + 1]->node);
+                if (!isCutOff)
+                    check(*statements[index]);
+            }
         }
 
       private:
@@ -43,7 +53,7 @@ namespace
         {
             auto const* const line = std::get_if<syntax::ExprStmt>(&statement.node);
             auto const* const type = line == nullptr ? nullptr : typeOfNode(_file, line->expr->id);
-            if (type == nullptr || isUnit(*type))
+            if (type == nullptr || isUnit(*type) || hasError(*line->expr))
                 return;
             if (std::holds_alternative<typedtree::ResultType>(*type))
             {
@@ -58,6 +68,15 @@ namespace
                 _reports.error(line->expr->range,
                                "this value is not used",
                                "keep it with 'let', or write 'ignore' in front of it");
+        }
+
+        /// @return Whether a part of a node could not be read. What its value would be is not known then.
+        template <typename Node>
+        [[nodiscard]] static bool hasError(Node const& node)
+        {
+            auto result = std::holds_alternative<syntax::ErrorNode<Node>>(node.node);
+            syntax::forEachChild(node, [&](auto const& child) { result = result || hasError(child); });
+            return result;
         }
 
         [[nodiscard]] static bool isUnit(typedtree::Type const& type)
