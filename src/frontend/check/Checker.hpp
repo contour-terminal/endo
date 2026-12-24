@@ -14,11 +14,13 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -32,6 +34,7 @@ struct ExaminedFile
     std::string name;       ///< Its name, as it was given.
     std::string source;     ///< Its text.
     TypedFile typed;        ///< The file with its syntax tree, targets and types.
+    Ownership ownership;    ///< Who finishes which value in it.
     ModuleExports imported; ///< What the modules offer that it imports, by their names in this file.
     /// The modules that it needs, directly or not, with their paths, sources and syntax trees. Their
     /// diagnostics are all that was found in them.
@@ -40,6 +43,7 @@ struct ExaminedFile
     /// The names of the modules with errors, see CheckResult::faultyModules. Errors that only the
     /// lowering finds do not count.
     std::vector<std::string> faultyModules;
+    EffectChecks effects = EffectChecks::Off; ///< Whether effects and endings were checked.
 };
 
 /// Checks files of the strict language, from their text to the typed tree.
@@ -54,12 +58,16 @@ class Checker
     /// @param catalogue The built-in functions and types; must outlive this object.
     /// @param modules Finds the modules; must outlive this object. It is asked anew in every call, so files
     ///                can change in between.
-    Checker(Catalogue const& catalogue, ModuleSource& modules);
+    /// @param effects Whether effects and endings are checked.
+    Checker(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects = DefaultEffectChecks);
     ~Checker();
     Checker(Checker const&) = delete;
     Checker(Checker&&) = delete;
     Checker& operator=(Checker const&) = delete;
     Checker& operator=(Checker&&) = delete;
+
+    /// @return The built-in functions and types that it checks with.
+    [[nodiscard]] Catalogue const& catalogue() const noexcept { return _catalogue; }
 
     /// Checks a file and the modules that it needs.
     ///
@@ -142,6 +150,11 @@ class Checker
                                            std::filesystem::path const& path,
                                            std::vector<CheckResult>* results);
 
+    /// @param place What a file has to declare.
+    /// @param imports What it imports.
+    /// @return How its effects are checked.
+    [[nodiscard]] EffectStep effectStepFor(EffectPlace place, Imports const& imports) const;
+
     /// Checks a module, unless that has been done.
     /// @param module The module. Gets all its diagnostics, and keeps its syntax tree.
     /// @param modules Those in front of it.
@@ -162,6 +175,7 @@ class Checker
 
     Catalogue const& _catalogue;
     ModuleSource& _modules;
+    EffectChecks _effects;
     std::map<std::filesystem::path, std::vector<KnownModule>> _known; ///< By the canonical path.
     /// The interfaces of all known modules, each behind those that it refers to. The destructor needs this.
     std::vector<Interface> _interfaces;

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <frontend/check/ProcessorTime_testing.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
@@ -459,7 +460,9 @@ TEST_CASE("Lowering: long files and long lists")
             CHECK(messages(file.diagnostics).empty());
             return timeOf([&] {
                 auto diagnostics = Diagnostics { "t.endo" };
-                CHECK(lower(file.file, builtInLibrary().catalogue, {}, diagnostics));
+                auto const& catalogue = builtInLibrary().catalogue;
+                auto const ownership = checkRules(file.file, catalogue, {}, diagnostics);
+                CHECK(lower(file.file, ownership, catalogue, {}, diagnostics));
             });
         };
         constexpr auto Count = 1000;

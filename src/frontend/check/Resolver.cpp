@@ -1497,7 +1497,9 @@ ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
         if (!valueName)
             continue;
         // Each name is there once, so a second binding is the other half of a property.
-        auto const isNew = !interface.values.contains(*valueName);
+        // After an error in a module, it can be another definition, and then the last one counts.
+        auto const isHalf = binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter;
+        auto const isNew = !isHalf || !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
             *valueName,
             ModuleValue { .visibility = binding.visibility,

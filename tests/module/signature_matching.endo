@@ -1,12 +1,13 @@
-# description: Module with matching signature loads successfully
+# description: Signatures that 'endo check --signatures' has written give no warning at the import
 # expect: 25
-# expect-warning: Checked.endoi
 # mode: check
 
 # aux-file: Checked.endo
 let square (x: bigint): bigint = x * x
 # aux-file: Checked.endoi
-val square : bigint -> bigint
+# Written by 'endo check --signatures'. Do not edit.
+
+val square : (x: bigint) -> bigint
 # main-file:
 
 uses console

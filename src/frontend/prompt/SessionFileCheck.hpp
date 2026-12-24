@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
@@ -27,6 +28,16 @@ enum class OnMistake : uint8_t
 {
     LeaveOut,   ///< Every statement runs that is correct and needs no faulty one.
     RunNothing, ///< The file does not run.
+};
+
+/// How a session file is checked.
+struct SessionFileRules
+{
+    FileAccess access; ///< What it can do with the shell. Its path does not tell, since `source` runs files
+                       ///< with any name.
+    OnMistake onMistake {};  ///< What a mistake means.
+    EffectChecks effects {}; ///< Whether effects and endings are checked.
+    EffectPlace place {};    ///< What it has to declare: LoadedSession or File.
 };
 
 /// A session file that was checked, or a part of one.
@@ -63,8 +74,7 @@ class SessionFileParts
                      std::filesystem::path const& path,
                      Catalogue const& catalogue,
                      SessionModules& modules,
-                     FileAccess access,
-                     OnMistake onMistake,
+                     SessionFileRules const& rules,
                      ReadImports const* read = nullptr);
     SessionFileParts(SessionFileParts const&) = delete;
     SessionFileParts(SessionFileParts&&) = delete;
@@ -128,17 +138,14 @@ class SessionFileParts
 /// @param session The name of its tree.
 /// @param catalogue The built-in functions and types.
 /// @param modules Where its modules are; keeps the notices that were given.
-/// @param access What it can do with the properties of the shell. Its path does not tell, since `source` runs
-///               files with any name.
-/// @param onMistake What a mistake means.
+/// @param rules How it is checked.
 /// @param read See SessionModules::load().
 [[nodiscard]] CheckedSessionFile checkSessionFile(std::string const& source,
                                                   std::filesystem::path const& path,
                                                   std::string session,
                                                   Catalogue const& catalogue,
                                                   SessionModules& modules,
-                                                  FileAccess access,
-                                                  OnMistake onMistake,
+                                                  SessionFileRules const& rules,
                                                   ReadImports const* read = nullptr);
 
 } // namespace endo::frontend

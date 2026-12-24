@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -13,6 +14,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/CommandPlaces.hpp>
+#include <frontend/check/FileEffects.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -21,6 +23,8 @@
 
 namespace endo::frontend
 {
+
+struct Ownership;
 
 /// How the message about a type begins that nothing in the file decides.
 inline constexpr auto UnknownTypeMessage = std::string_view { "the type of this is not known" };
@@ -63,15 +67,22 @@ struct TypedFile
     /// The types of what other files can use, by the names in ResolvedFile::bindings. A name is not there if
     /// its definition has an error.
     std::unordered_map<std::string, Scheme> exports;
+    /// Its effects. Nothing if they have not been looked for, as after an error: then they are not known, and
+    /// may be any.
+    std::optional<EffectsOfFile> effects;
+    Endings endings; ///< What repeats in it. Empty without `effects`.
 };
 
 /// @param file A file with its types.
 /// @param name Its name, see ImportedModule::name.
 /// @param imported The modules that it imports.
+/// @param ownership Who finishes which value in it. Without it, others cannot be sure whose the values are
+///                  that its functions give.
 /// @return What other files can know about it.
 [[nodiscard]] ModuleInterface interfaceOf(TypedFile const& file,
                                           std::string name,
-                                          ModuleExports const& imported);
+                                          ModuleExports const& imported,
+                                          Ownership const* ownership = nullptr);
 
 /// Finds out the types in a file, and reports what does not fit.
 /// @param file The file.

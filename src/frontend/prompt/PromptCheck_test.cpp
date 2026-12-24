@@ -127,7 +127,8 @@ TEST_CASE("PromptCheck: mistakes", "[frontend][prompt][tree]")
     CHECK_THAT(shapeOfLine("let f x = match x with | 1 -> 2"),
                ContainsSubstring("not every value has an arm"));
     CHECK_THAT(shapeOfLine("let private x = 1"), ContainsSubstring("'private' has no meaning at the prompt"));
-    CHECK_THAT(shapeOfLine("let f x requires x > 0 = x + 1"), ContainsSubstring("not supported yet"));
+    CHECK_THAT(shapeOfLine("let f x requires x > 0 = x + 1"),
+               ContainsSubstring("'requires' is not supported yet"));
     CHECK_THAT(shapeOfLine("read name"),
                ContainsSubstring("'read' does not set a variable") && !ContainsSubstring("files"));
 }
@@ -343,4 +344,14 @@ TEST_CASE("PromptCheck: a completer reads the properties of the shell, but canno
     CHECK_THAT(check("/home/completers/gh.endo", Setting), ContainsSubstring("a completer cannot set"));
     CHECK(check("/home/completers/gh.endo", "println Prompt.spacing").empty());
     CHECK(check("/home/init.endo", Setting).empty());
+}
+
+TEST_CASE("PromptCheck: the text at a place, or at none")
+{
+    constexpr auto Source = std::string_view { "let a = 1\nprint a" };
+    CHECK(textAt(Source, { .line = 2, .column = 7, .endLine = 2, .endColumn = 8 }) == "a");
+    CHECK(textAt(Source, { .line = 1, .column = 5, .endLine = 2, .endColumn = 2 }).empty());
+    // An internal error has no place.
+    CHECK(textAt(Source, {}).empty());
+    CHECK(textAt("", { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }).empty());
 }

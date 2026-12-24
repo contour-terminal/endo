@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <ranges>
 #include <span>
 #include <string>
@@ -10,8 +11,14 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectRules.hpp>
+#include <frontend/check/Endings.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/OwnedValues.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/check/RuleParts.hpp>
+#include <frontend/check/ValueSources.hpp>
 #include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
@@ -52,8 +59,24 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
         auto typed = infer(std::move(resolved), *catalogue, {}, diagnostics);
         if (!diagnostics.all().empty())
             return std::unexpected { all(diagnostics) };
+        auto values = OwnedValues {
+            { .file = typed, .catalogue = *catalogue, .imported = {}, .part = nullptr, .ownership = nullptr }
+        };
+        auto const sources = ValueSources { typed, values }.functions();
+        auto nodes = std::map<std::string, syntax::NodeId, std::less<>> {};
+        for (auto const& [binding, name]:
+             std::views::zip(typed.resolved.bindings, interfaceNamesOf(typed.resolved)))
+            if (name && binding.kind != BindingKind::Setter)
+                nodes.insert_or_assign(*name, binding.node);
         for (auto const& [name, type]: typed.exports)
-            limits.emplace(libraryNameOf(file.name, name), type.variables);
+        {
+            auto const node = nodes.find(name);
+            auto const known = node == nodes.end() ? sources.end() : sources.find(node->second);
+            limits.emplace(
+                libraryNameOf(file.name, name),
+                BodyFacts { .variables = type.variables,
+                            .sources = known == sources.end() ? ResultSources {} : known->second });
+        }
         checked.push_back({ .name = file.name, .file = std::move(typed) });
     }
     return Catalogue::load(files, limits, properties).transform([&](Catalogue catalogue) {
@@ -61,6 +84,36 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
                                 .files = std::move(checked),
                                 .limits = std::move(limits) };
     });
+}
+
+std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
+{
+    auto found = std::vector<Diagnostic> {};
+    for (auto const& [name, file]: library.files)
+    {
+        auto reports = Reports {};
+        auto const endings = findEndings(file, library.catalogue, {}, reports);
+        // The tests of the library look for mistakes about owners.
+        auto aboutOwners = Reports {};
+        auto const noImports = ModuleExports {};
+        auto input = RuleInput { .file = file,
+                                 .catalogue = library.catalogue,
+                                 .imported = noImports,
+                                 .part = nullptr,
+                                 .ownership = nullptr };
+        auto const ownership = findOwnership(input, aboutOwners);
+        input.ownership = &ownership;
+        checkEffects(input,
+                     inferEffects(file, ownership, endings, library.catalogue, {}),
+                     endings,
+                     EffectPlace::Library,
+                     ImportedModules::Right,
+                     reports);
+        auto diagnostics = Diagnostics { name };
+        std::move(reports).moveTo(diagnostics);
+        found.append_range(all(diagnostics));
+    }
+    return found;
 }
 
 CheckedLibrary const& builtInLibrary()

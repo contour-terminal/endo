@@ -17,6 +17,8 @@ struct Documentation
     /// The effects that stand behind its `uses`, as `console`. Those that are not written are not known.
     std::vector<std::string> effects;
     std::string declaration; ///< Of a type: its whole declaration as written.
+    /// Of a function: the names of its parameters, an empty one for `()` or a pattern, or if none is written.
+    std::vector<std::string> parameters {};
 };
 
 /// @param analysis A source.

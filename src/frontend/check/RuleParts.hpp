@@ -4,6 +4,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/Reports.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -19,6 +20,8 @@ struct RuleInput
     Catalogue const& catalogue;    ///< The built-in functions and types.
     ModuleExports const& imported; ///< The modules that the file imports.
     SessionPart const* part;       ///< What it is as a part of a typed line; null for a file.
+    /// Who finishes which value; null only for findOwnership(), which finds that out.
+    Ownership const* ownership;
 };
 
 /// @param node An expression or pattern.

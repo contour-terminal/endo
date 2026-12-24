@@ -22,7 +22,10 @@
 #include <tuple>
 #include <utility>
 
+#include "CheckFixes.hpp"
+#include "CheckSignatures.hpp"
 #include "ModuleFolders.hpp"
+#include "SourceFolder.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
@@ -42,9 +45,13 @@ namespace endo::check
 using core::platform::FileSystem;
 using frontend::CheckResult;
 using frontend::Diagnostic;
-using frontend::NotChecked;
+using frontend::EffectChecks;
+using frontend::EffectUse;
+using frontend::NotSupported;
 using frontend::Severity;
 using frontend::SourceRange;
+using frontend::Waiting;
+using frontend::WaitingKind;
 
 namespace
 {
@@ -53,7 +60,7 @@ namespace
 
     // {{{ Arguments
 
-    /// What the command prints.
+    /// What the command prints. The options for all but the first exclude each other.
     enum class Output : uint8_t
     {
         Summary, ///< Errors and a summary.
@@ -68,12 +75,28 @@ namespace
         Yes,
     };
 
+    /// Whether the files are corrected first.
+    enum class Fix : uint8_t
+    {
+        No,
+        Yes,
+    };
+
+    /// Whether the signatures of the modules are written.
+    enum class Signatures : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// The arguments.
     struct CheckOptions
     {
         std::vector<std::filesystem::path> paths;       ///< The files and folders.
         std::vector<std::filesystem::path> modulePaths; ///< The folders of `--module-path`.
         std::set<Output> outputs;                       ///< What was asked for, instead of the summary.
+        Fix fix {};                                     ///< Whether to correct the files.
+        Signatures signatures {};                       ///< Whether to write signatures.
         Help help {};                                   ///< Whether the help was asked for.
 
         /// @return What to print.
@@ -97,6 +120,17 @@ namespace
           .help = "Look for modules in DIR too; can be given several times",
           .apply = [](CheckOptions& options,
                       std::string_view value) { options.modulePaths.emplace_back(value); } },
+        { .name = "--fix",
+          .shortName = {},
+          .value = {},
+          .help = "Write into the files what corrects their 'uses', then report what is left",
+          .apply = [](CheckOptions& options, std::string_view) { options.fix = Fix::Yes; } },
+        { .name = "--signatures",
+          .shortName = {},
+          .value = {},
+          .help =
+              "Write for each module Tools.endo what it offers and which effects that has into Tools.endoi",
+          .apply = [](CheckOptions& options, std::string_view) { options.signatures = Signatures::Yes; } },
         { .name = "--json",
           .shortName = {},
           .value = {},
@@ -154,6 +188,33 @@ namespace
         return options;
     }
 
+    /// What a file is called that is no module.
+    struct OtherKind
+    {
+        typedtree::FileKind kind {}; ///< What it is.
+        std::string_view name;       ///< Its name for the user.
+    };
+
+    constexpr auto OtherKinds = std::to_array<OtherKind>({
+        { .kind = typedtree::FileKind::Script, .name = "script" },
+        { .kind = typedtree::FileKind::Session, .name = "session file" },
+    });
+
+    /// @return Why a file or folder can have no signatures; nothing if it can.
+    [[nodiscard]] std::optional<std::string> whyNoSignatures(FileSystem const& fs,
+                                                             std::filesystem::path const& path)
+    {
+        auto const kinds = std::span { OtherKinds };
+        auto const other = std::ranges::find(kinds, frontend::fileKindOf(path), &OtherKind::kind);
+        if (other == kinds.end() || fs.isDirectory(path))
+            return std::nullopt;
+        auto name = path.filename();
+        if (name.extension() == frontend::EndoExtension)
+            name.replace_extension();
+        return std::format(
+            "'{}' is a {}, and has no signatures", frontend::pathForMessage(name), other->name);
+    }
+
     /// @return The options, or what is wrong with them together.
     [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(CheckOptions options,
                                                                            FileSystem const& fs)
@@ -162,11 +223,20 @@ namespace
             return options;
         if (options.outputs.size() > 1)
             return std::unexpected("'--json' and '--tree' exclude each other");
+        auto const isWriting = options.fix == Fix::Yes || options.signatures == Signatures::Yes;
+        if (isWriting && options.output() != Output::Summary)
+            return std::unexpected(std::format("'{}' and '{}' exclude each other",
+                                               options.fix == Fix::Yes ? "--fix" : "--signatures",
+                                               options.output() == Output::Json ? "--json" : "--tree"));
         if (options.paths.empty())
             return std::unexpected("no file or folder is given");
         if (options.output() == Output::Tree
             && (options.paths.size() != 1 || fs.isDirectory(options.paths.front())))
             return std::unexpected("'--tree' needs exactly one file");
+        if (options.signatures == Signatures::Yes)
+            for (auto const& path: options.paths)
+                if (auto const reason = whyNoSignatures(fs, path))
+                    return std::unexpected(*reason);
         return options;
     }
 
@@ -176,7 +246,8 @@ namespace
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
             "\n"
-            "Checks programs without running them.\n"
+            "Checks programs without running them. Only --fix changes them, and only those that are\n"
+            "given: a module that they import is named instead.\n"
             "FILE can be a folder: then every .endo file in it and below is checked, except in hidden\n"
             "folders and in those named build or node_modules.\n"
             "\n"
@@ -196,9 +267,10 @@ namespace
                 "Modules are looked for next to the file that imports them, then in the folders of\n"
                 "--module-path, then in ~/.config/endo/modules, then among those that come with Endo.\n"
                 "\n"
-                "Exit status: 0 without errors; 1 with errors, also if an imported module cannot be read or\n"
-                "--tree finds no tree; 2 for wrong usage, for a FILE that cannot be read, or if the output\n"
-                "cannot be written.\n"
+                "Exit status: 0 without errors; 1 with errors, also if an imported module cannot be read,\n"
+                "--tree finds no tree or --fix finds no good correction;\n"
+                "2 for wrong usage, for a FILE that cannot be read or, with --fix, written, for\n"
+                "signatures that cannot be written, or if the output cannot be written.\n"
                 "\n"
                 "To run a script named check in the current folder, write: endo ./check\n";
         return text;
@@ -206,23 +278,6 @@ namespace
 
     // }}}
     // {{{ Files
-
-    /// A file that was asked for.
-    struct InputFile
-    {
-        std::filesystem::path path; ///< Its path as the user gave it, or below the folder that was given.
-        std::string source;         ///< Its text.
-    };
-
-    /// Folders with files that other programs made. Hidden folders are left out too.
-    constexpr auto SkippedFolders = std::to_array<std::string_view>({ "build", "node_modules" });
-
-    /// @return Whether a folder that was found is searched.
-    [[nodiscard]] bool isSearched(std::filesystem::path const& folder)
-    {
-        auto const name = frontend::pathForMessage(folder.filename());
-        return !name.starts_with('.') && !std::ranges::contains(SkippedFolders, name);
-    }
 
     /// @return An error about a whole file or folder.
     [[nodiscard]] Diagnostic failure(std::string message, std::filesystem::path const& path)
@@ -234,51 +289,49 @@ namespace
                  .hint = {} };
     }
 
-    /// Searches a folder. Links to folders are not followed.
+    /// Searches a folder.
+    /// @param signatures With Yes, only modules are looked for.
+    /// @param leadingOut Receives the links that lead out of it.
     /// @return The files with Endo source in it and below, in order, or why there are none.
     [[nodiscard]] std::expected<std::vector<std::filesystem::path>, Diagnostic> filesBelow(
-        FileSystem const& fs, std::filesystem::path const& root)
+        FileSystem const& fs,
+        std::filesystem::path const& root,
+        Signatures signatures,
+        std::set<std::filesystem::path>& leadingOut)
     {
-        auto files = std::vector<std::filesystem::path> {};
-        auto folders = std::vector { root };
-        while (!folders.empty())
-        {
-            auto const folder = std::move(folders.back());
-            folders.pop_back();
-            auto const entries = fs.listDirectory(folder);
-            if (!entries)
-                return std::unexpected(failure("cannot read this folder", folder));
-            for (auto const& entry: *entries)
-            {
-                auto path = folder / entry.path.filename();
-                if (fs.isDirectory(path))
-                {
-                    if (!entry.isSymlink && isSearched(path))
-                        folders.push_back(std::move(path));
-                }
-                else if (path.extension() == frontend::EndoExtension && fs.isRegularFile(path))
-                {
-                    files.push_back(std::move(path));
-                }
-            }
-        }
-        if (files.empty())
-            return std::unexpected(failure("there is no .endo file in this folder", root));
-        std::ranges::sort(files);
-        return files;
+        auto found = findSourceFiles(fs, root, SearchedFolders::Source);
+        if (!found)
+            return std::unexpected(failure("cannot read this folder", found.error().folder));
+        leadingOut.insert(found->leadingOut.begin(), found->leadingOut.end());
+        if (signatures == Signatures::Yes)
+            std::erase_if(found->files, [](std::filesystem::path const& file) {
+                return frontend::fileKindOf(file) != typedtree::FileKind::Module;
+            });
+        if (found->files.empty())
+            return std::unexpected(failure(signatures == Signatures::Yes
+                                               ? "there is no module in this folder"
+                                               : "there is no .endo file in this folder",
+                                           root));
+        return std::move(found->files);
     }
 
     /// Reads the files.
     /// @param paths The files and folders that were asked for.
+    /// @param signatures With Yes, only the modules in a folder count.
+    /// @param leadingOut Receives the links that lead out of the folders.
     /// @return The files, or an error for each path that is of no use.
     [[nodiscard]] std::expected<std::vector<InputFile>, std::vector<Diagnostic>> readFiles(
-        FileSystem const& fs, std::span<std::filesystem::path const> paths)
+        FileSystem const& fs,
+        std::span<std::filesystem::path const> paths,
+        Signatures signatures,
+        std::set<std::filesystem::path>& leadingOut)
     {
         auto inputs = std::vector<InputFile> {};
         auto failures = std::vector<Diagnostic> {};
         for (auto const& path: paths)
         {
-            auto files = fs.isDirectory(path) ? filesBelow(fs, path) : std::vector { path };
+            auto files =
+                fs.isDirectory(path) ? filesBelow(fs, path, signatures, leadingOut) : std::vector { path };
             if (!files)
             {
                 failures.push_back(std::move(files.error()));
@@ -324,7 +377,11 @@ namespace
         Extent proofs {};  ///< For duties(). They are in the tree, and not every file has one.
         Extent support {}; ///< For what is not supported yet, which is found only after all errors are gone.
         Extent text {};    ///< For the clauses and manual resources, which need text that can be parsed.
-        Extent imports {}; ///< Whether all modules that it imports were checked.
+        /// For the effects, and for the loops and functions that wait for a proof. Without EffectChecks::On,
+        /// nobody has looked for them.
+        Extent effects {};
+        EffectChecks checks {}; ///< Whether effects were checked.
+        Extent imports {};      ///< Whether all modules that it imports were checked.
 
         /// @return How many diagnostics have the severity.
         [[nodiscard]] std::size_t count(Severity severity) const
@@ -340,15 +397,8 @@ namespace
         }
     };
 
-    /// @return Whether the entry is about something that has no typed tree yet, so that it cannot run.
-    [[nodiscard]] bool isNotSupported(NotChecked const& entry)
-    {
-        return entry.kind == frontend::NotCheckedKind::NotSupported;
-    }
-
-    /// @param entry One for which isNotSupported() is true.
     /// @return What is not supported, as `commands`.
-    [[nodiscard]] std::string_view kindOf(NotChecked const& entry)
+    [[nodiscard]] std::string_view kindOf(NotSupported const& entry)
     {
         return std::string_view { entry.what }.substr(frontend::NotLoweredPrefix.size());
     }
@@ -444,15 +494,26 @@ namespace
             diagnostics.push_back(std::move(diagnostic));
     }
 
-    /// Puts the results for a file together. The order in which they came does not matter for the lists.
-    [[nodiscard]] Report reportOf(FileResults file)
+    /// Adds what a list does not have yet.
+    template <typename Entry>
+    void merge(std::vector<Entry>& all, std::vector<Entry> more)
+    {
+        // Not std::ranges::contains: with clang, Microsoft's library does not compile it for SourceRange.
+        for (auto& entry: more)
+            if (std::ranges::none_of(all, [&](Entry const& known) { return known == entry; }))
+                all.push_back(std::move(entry));
+    }
+
+    /// Puts the results for a file together. `effects` tells whether effects were checked. The order in which
+    /// they came does not matter for the lists.
+    [[nodiscard]] Report reportOf(FileResults file, EffectChecks effects)
     {
         // What was checked for itself comes first among those of its kind: that is the whole result.
         std::ranges::stable_sort(file.entries, {}, [](FileResults::Entry const& entry) {
             return std::pair { entry.kind, entry.origin };
         });
 
-        auto report = Report { .origin = file.origin, .result = {} };
+        auto report = Report { .origin = file.origin, .result = {}, .checks = effects };
         auto& whole = report.result;
         whole.file = std::move(file.name);
         auto diagnostics = DiagnosticMerger { whole.diagnostics };
@@ -460,26 +521,27 @@ namespace
         {
             if (!result.tree)
                 report.proofs = Extent::Part;
-            if (!result.tree && std::ranges::none_of(result.notChecked, isNotSupported))
+            if (!result.tree && result.notSupported.empty())
                 report.support = Extent::Part;
             if (!whole.tree || (result.tree && result.tree->marks().size() > whole.tree->marks().size()))
                 whole.tree = std::move(result.tree);
-            for (auto& entry: result.notChecked)
-                if (!std::ranges::contains(whole.notChecked, entry))
-                    whole.notChecked.push_back(std::move(entry));
-            for (auto const& range: result.manualResources)
-                // Not std::ranges::contains: with clang, Microsoft's library does not compile it for this
-                // type.
-                if (std::ranges::none_of(whole.manualResources,
-                                         [&](SourceRange const& known) { return known == range; }))
-                    whole.manualResources.push_back(range);
+            if (!result.effects)
+                report.effects = Extent::Part;
+            else if (!whole.effects)
+                whole.effects = result.effects;
+            merge(whole.waiting, std::move(result.waiting));
+            merge(whole.notSupported, std::move(result.notSupported));
+            merge(whole.manualResources, std::move(result.manualResources));
+            merge(whole.unlimitedEffects, std::move(result.unlimitedEffects));
             diagnostics.add(kind, std::move(result.diagnostics));
             whole.source = std::move(result.source);
         }
         for (auto& diagnostic: whole.diagnostics)
             diagnostic.file = whole.file;
         sortByPlace(whole.diagnostics);
-        std::ranges::stable_sort(whole.notChecked, {}, &NotChecked::range);
+        std::ranges::stable_sort(whole.waiting, {}, &Waiting::range);
+        std::ranges::stable_sort(whole.notSupported, {}, &NotSupported::range);
+        std::ranges::sort(whole.unlimitedEffects);
         std::ranges::sort(whole.manualResources);
         if (report.count(Severity::Error) > 0 && !canBeParsed(whole))
             report.text = Extent::Part;
@@ -531,7 +593,8 @@ namespace
     /// Checks the files and the modules that they need.
     /// @return A report on each file that was asked for, in their order, followed by those on other modules.
     [[nodiscard]] std::vector<Report> checkFiles(frontend::ModuleSource& source,
-                                                 std::vector<InputFile> inputs)
+                                                 std::vector<InputFile> inputs,
+                                                 EffectChecks effects)
     {
         auto modules = RecordingModuleSource { source };
 
@@ -550,7 +613,7 @@ namespace
         for (auto const& input: inputs)
             fileFor(keyOf(input), Origin::Asked, frontend::pathForMessage(input.path));
 
-        auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules };
+        auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules, effects };
         for (auto& input: inputs)
         {
             for (auto& result: checker.check(std::move(input.source), input.path))
@@ -568,7 +631,9 @@ namespace
             return places.contains(frontend::pathForMessage(module));
         };
         auto reports =
-            files | std::views::as_rvalue | std::views::transform(reportOf) | std::ranges::to<std::vector>();
+            files | std::views::as_rvalue
+            | std::views::transform([&](FileResults file) { return reportOf(std::move(file), effects); })
+            | std::ranges::to<std::vector>();
         for (auto const& importer: modules.incompleteImporters(isChecked))
             reports.at(places.at(frontend::pathForMessage(importer))).imports = Extent::Part;
         return reports;
@@ -713,7 +778,7 @@ namespace
     {
         auto files = std::map<std::string_view, std::size_t> {};
         for (auto const& report: reports)
-            for (auto const& entry: report.result.notChecked | std::views::filter(isNotSupported))
+            for (auto const& entry: report.result.notSupported)
                 ++files[kindOf(entry)];
         auto text = std::string {};
         for (auto const& [kind, count]: files)
@@ -740,9 +805,75 @@ namespace
         return report.text == Extent::All && report.imports == Extent::All;
     }
 
-    /// What `endo check` never looks at, so that a report without errors does not promise it. It does not
-    /// depend on what a file declares: who leaves out a `uses` would get no hint otherwise. Plan 1.2 checks
-    /// both and removes this, with its line in the summary and its field in the JSON.
+    /// @return Whether the effects are known, and what ends.
+    [[nodiscard]] bool areEffectsKnown(Report const& report)
+    {
+        return report.effects == Extent::All && report.imports == Extent::All;
+    }
+
+    /// @return What waits for a proof: clauses, and loops and functions with a measure.
+    [[nodiscard]] Known waitingIn(std::span<Report const> reports)
+    {
+        struct Row
+        {
+            WaitingKind kind {};
+            Words words;
+        };
+
+        constexpr auto Rows = std::to_array<Row>({
+            { .kind = WaitingKind::Clause, .words = { .one = " clause", .several = " clauses" } },
+            { .kind = WaitingKind::Ending,
+              .words = { .one = " loop or recursion", .several = " loops or recursions" } },
+        });
+        auto text = std::string {};
+        for (auto const& [kind, words]: Rows)
+        {
+            auto const count = sumOf(reports, [&](Report const& report) {
+                return static_cast<std::size_t>(
+                    std::ranges::count(report.result.waiting, kind, &Waiting::kind));
+            });
+            if (count > 0)
+                text += std::format("{}{}", text.empty() ? "" : ", ", words.with(count));
+        }
+        if (text.empty())
+            return { .all = {}, .atLeast = "number unknown" };
+        return { .all = text, .atLeast = "at least " + text };
+    }
+
+    /// @return A line for each loop and function that waits for a proof: a number alone would not say where
+    /// to
+    ///         look.
+    [[nodiscard]] std::string waitingPlaces(std::span<Report const> reports)
+    {
+        auto text = std::string {};
+        for (auto const& report: reports)
+            for (auto const& entry: report.result.waiting)
+                if (entry.kind == WaitingKind::Ending)
+                    text += std::format("  {}:{}:{}: whether {} ends\n",
+                                        report.result.file,
+                                        entry.range.line,
+                                        entry.range.column,
+                                        entry.name.empty() ? "this loop" : std::format("'{}'", entry.name));
+        return text;
+    }
+
+    /// @return How many files declare or have an effect.
+    template <typedtree::Effect Which>
+    [[nodiscard]] Known filesWith(std::span<Report const> reports)
+    {
+        auto const name = typedtree::toString(typedtree::EffectSet { Which });
+        auto const one = std::format(" file uses {}", name);
+        auto const several = std::format(" files use {}", name);
+        return numberOf(reports, { .one = one, .several = several }, [](Report const& report) {
+            return std::ranges::contains(report.result.unlimitedEffects, Which, &EffectUse::effect)
+                       ? std::size_t { 1 }
+                       : std::size_t { 0 };
+        });
+    }
+
+    /// What `endo check` does not look at while effects are not checked, so that a report without errors does
+    /// not promise it. It does not depend on what a file declares: who leaves out a `uses` would get no hint
+    /// otherwise. It goes with EffectChecks, as do its line in the summary and its field in the JSON.
     constexpr auto NeverChecked =
         std::to_array<std::string_view>({ "effects (uses)", "whether loops and recursion end" });
 
@@ -755,6 +886,9 @@ namespace
         bool (*isKnown)(Report const& report);           ///< Whether no error of a file hides anything.
         /// What stands behind a number of files that lack something without an error; empty if none does.
         Words others;
+        /// What stands below the line; null if nothing does.
+        std::string (*places)(std::span<Report const> reports);
+        EffectChecks needed {}; ///< With On, there is no such line unless effects are checked.
     };
 
     constexpr auto SummaryLines = std::to_array<SummaryLine>({
@@ -768,24 +902,42 @@ namespace
                       [](Report const& report) { return report.duties().size(); });
               },
           .isKnown = areTypesKnown,
-          .others = { .one = " file has no tree yet", .several = " files have no tree yet" } },
+          .others = { .one = " file has no tree yet", .several = " files have no tree yet" },
+          .places = nullptr,
+          .needed = {} },
         { .label = "not supported yet",
           .name = "kinds not supported yet",
           .known = kindsNotSupported,
           .isKnown = areTypesKnown,
-          .others = {} },
-        { .label = "not checked yet",
-          .name = "clauses",
-          .known =
-              [](std::span<Report const> reports) {
-                  return numberOf(
-                      reports, { .one = " clause", .several = " clauses" }, [](Report const& report) {
-                          return static_cast<std::size_t>(
-                              std::ranges::count_if(report.result.notChecked, std::not_fn(isNotSupported)));
-                      });
+          .others = {},
+          .places = nullptr,
+          .needed = {} },
+        { .label = "waiting for a proof",
+          .name = "what waits for a proof",
+          .known = waitingIn,
+          // Without the checks, the last line of the summary says that nobody looks for loops.
+          .isKnown =
+              [](Report const& report) {
+                  return isTextKnown(report)
+                         && (report.checks == EffectChecks::Off || report.effects == Extent::All);
               },
-          .isKnown = isTextKnown,
-          .others = {} },
+          .others = {},
+          .places = waitingPlaces,
+          .needed = {} },
+        { .label = "may do anything",
+          .name = "what may do anything",
+          .known = filesWith<typedtree::Effect::Process>,
+          .isKnown = areEffectsKnown,
+          .others = {},
+          .places = nullptr,
+          .needed = EffectChecks::On },
+        { .label = "may never finish",
+          .name = "what may never finish",
+          .known = filesWith<typedtree::Effect::Diverge>,
+          .isKnown = areEffectsKnown,
+          .others = {},
+          .places = nullptr,
+          .needed = EffectChecks::On },
         { .label = "manual resources",
           .name = "manual resources",
           .known =
@@ -794,7 +946,9 @@ namespace
                       reports, {}, [](Report const& report) { return report.result.manualResources.size(); });
               },
           .isKnown = isTextKnown,
-          .others = {} },
+          .others = {},
+          .places = nullptr,
+          .needed = {} },
     });
 
     /// What can be said about a SummaryLine.
@@ -802,6 +956,7 @@ namespace
     {
         SummaryLine line;            ///< The line.
         Known known;                 ///< What is known.
+        std::string places;          ///< What stands below the line.
         std::size_t withErrors = 0;  ///< How many files have an error, if errors hide something.
         std::size_t withoutTree = 0; ///< How many files have no tree without an error, if that matters.
 
@@ -815,7 +970,9 @@ namespace
     /// @return What can be said about the line.
     [[nodiscard]] Finding findingOf(SummaryLine const& line, std::span<Report const> reports)
     {
-        auto finding = Finding { .line = line, .known = line.known(reports) };
+        auto finding = Finding { .line = line,
+                                 .known = line.known(reports),
+                                 .places = line.places == nullptr ? std::string {} : line.places(reports) };
         for (auto const& report: reports)
         {
             // A file without an error can lack a tree since a module has one: that is the file to name.
@@ -836,7 +993,8 @@ namespace
         if (finding.withoutTree > 0)
             reasons += ", " + finding.line.others.with(finding.withoutTree);
         auto const& text = reasons.empty() ? finding.known.all : finding.known.atLeast;
-        return text.empty() ? "" : std::format("{}: {}{}\n", finding.line.label, text, reasons);
+        return text.empty() ? ""
+                            : std::format("{}: {}{}\n{}", finding.line.label, text, reasons, finding.places);
     }
 
     /// Prints a line for each finding, and only one for those that are hidden by the same errors.
@@ -867,23 +1025,40 @@ namespace
         }
     }
 
-    /// Prints the summary. Modules that were only imported count too, but not as files.
-    void printSummary(std::ostream& out, std::span<Report const> reports)
+    /// Names the files that nobody could check for effects, although they have no error themselves.
+    void printUnexamined(std::ostream& out, std::span<Report const> reports)
+    {
+        for (auto const& report: reports)
+            if (report.checks == EffectChecks::On && report.effects == Extent::Part
+                && report.count(Severity::Error) == 0)
+                out << std::format("effects not checked, since a module has errors: {}\n",
+                                   report.result.file);
+    }
+
+    /// Prints the summary. `uncorrected` is the number of files that `--fix` had to leave as they were: with
+    /// one of them, it is not `ok`. Modules that were only imported count too, but not as files.
+    void printSummary(std::ostream& out,
+                      std::span<Report const> reports,
+                      EffectChecks effects,
+                      std::size_t uncorrected)
     {
         auto const files = std::ranges::count(reports, Origin::Asked, &Report::origin);
         auto const errors = sumOf(reports, [](Report const& each) { return each.count(Severity::Error); });
         auto const warnings =
             sumOf(reports, [](Report const& each) { return each.count(Severity::Warning); });
-        out << std::format("{}: {}, {}{}\n",
-                           errors == 0 ? "ok" : "failed",
+        out << std::format("{}: {}, {}{}{}\n",
+                           errors == 0 && uncorrected == 0 ? "ok" : "failed",
                            counted(static_cast<std::size_t>(files), " file", " files"),
                            errors == 0 ? "no errors" : counted(errors, " error", " errors"),
-                           warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"));
+                           warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"),
+                           uncorrected == 0 ? "" : std::format(", {} not corrected", uncorrected));
         auto findings = std::vector<Finding> {};
         for (auto const& line: SummaryLines)
-            findings.push_back(findingOf(line, reports));
+            if (line.needed == EffectChecks::Off || effects == EffectChecks::On)
+                findings.push_back(findingOf(line, reports));
         printFindings(out, findings);
-        if (!reports.empty())
+        printUnexamined(out, reports);
+        if (effects == EffectChecks::Off && !reports.empty())
             out << std::format("not checked yet in any file: {}\n",
                                NeverChecked | std::views::join_with(std::string_view { ", " })
                                    | std::ranges::to<std::string>());
@@ -898,7 +1073,7 @@ namespace
             out << text << (text.ends_with('\n') ? "" : "\n");
             return;
         }
-        for (auto const& entry: report.result.notChecked | std::views::filter(isNotSupported))
+        for (auto const& entry: report.result.notSupported)
             print(err,
                   { .severity = Severity::Error,
                     .message = std::format("there is no tree, {}", entry.what),
@@ -948,7 +1123,21 @@ namespace
         object["message"] = diagnostic.message;
         object["hint"] = diagnostic.hint;
         object["file"] = diagnostic.file;
+        auto fix = nlohmann::json::array();
+        for (auto const& edit: diagnostic.fix)
+            fix.push_back(jsonOf(edit.range, "text", edit.text));
+        object["fix"] = std::move(fix);
         return object;
+    }
+
+    /// @return The names of effects, in the order in which they are written.
+    [[nodiscard]] nlohmann::json namesOf(typedtree::EffectSet effects)
+    {
+        auto names = nlohmann::json::array();
+        for (auto const& each: typedtree::EffectInfos)
+            if (effects.contains(each.effect))
+                names.push_back(each.name);
+        return names;
     }
 
     /// @return An object with all about a file. A list whose `…Known` is false can lack entries.
@@ -959,14 +1148,23 @@ namespace
             diagnostics.push_back(jsonOf(diagnostic));
 
         auto kindsNotSupported = nlohmann::json::array();
-        auto notChecked = nlohmann::json::array();
-        for (auto const& entry: report.result.notChecked)
+        for (auto const& entry: report.result.notSupported)
+            kindsNotSupported.push_back({ { "kind", kindOf(entry) }, { "firstPlace", jsonOf(entry.range) } });
+
+        auto waiting = nlohmann::json::array();
+        for (auto const& entry: report.result.waiting)
         {
-            if (isNotSupported(entry))
-                kindsNotSupported.push_back(
-                    { { "kind", kindOf(entry) }, { "firstPlace", jsonOf(entry.range) } });
-            else
-                notChecked.push_back(jsonOf(entry.range, "what", entry.what));
+            auto& object = waiting.emplace_back(jsonOf(entry.range, "what", entry.word));
+            if (!entry.name.empty())
+                object["name"] = entry.name;
+        }
+
+        auto unlimited = nlohmann::json::array();
+        for (auto const& use: report.result.unlimitedEffects)
+        {
+            auto& object = unlimited.emplace_back(
+                jsonOf(use.range, "effect", typedtree::toString(typedtree::EffectSet { use.effect })));
+            object["declared"] = use.origin == frontend::EffectOrigin::Declared;
         }
 
         auto manual = nlohmann::json::array();
@@ -980,32 +1178,181 @@ namespace
         return { { "file", report.result.file },
                  { "diagnostics", std::move(diagnostics) },
                  { "kindsNotSupported", std::move(kindsNotSupported) },
-                 { "notChecked", std::move(notChecked) },
+                 { "waiting", std::move(waiting) },
+                 // An empty list would say that there are none.
+                 { "effects",
+                   areEffectsKnown(report) && report.result.effects ? namesOf(*report.result.effects)
+                                                                    : nlohmann::json {} },
+                 { "unlimitedEffects", std::move(unlimited) },
                  { "manual", std::move(manual) },
                  { "duties", std::move(duties) },
                  { "dutiesKnown", report.proofs == Extent::All },
                  // Inside of something that is not supported, nobody looked for more.
                  { "kindsNotSupportedKnown", report.proofs == Extent::All },
-                 { "notCheckedKnown", report.text == Extent::All },
+                 { "waitingKnown", report.text == Extent::All && report.effects == Extent::All },
+                 { "effectsKnown", areEffectsKnown(report) },
+                 // What a file declares is known without the checks, what it does is not.
+                 { "unlimitedEffectsKnown", areEffectsKnown(report) },
                  { "manualKnown", report.text == Extent::All } };
     }
 
     /// Prints all results as one object. Modules that were only imported have a list of their own.
-    void printJson(std::ostream& out, std::span<Report const> reports)
+    void printJson(std::ostream& out, std::span<Report const> reports, EffectChecks effects)
     {
         auto files = nlohmann::json::array();
         auto modules = nlohmann::json::array();
         for (auto const& report: reports)
             (report.origin == Origin::Asked ? files : modules).push_back(jsonOf(report));
-        auto const object =
+        auto object =
             nlohmann::json { { "files", std::move(files) },
                              { "modules", std::move(modules) },
-                             { "notCheckedInAnyFile", NeverChecked },
                              { "modulesKnown", std::ranges::none_of(reports, [](Report const& each) {
                                    return each.imports == Extent::Part;
                                }) } };
+        if (effects == EffectChecks::Off)
+            object["notCheckedInAnyFile"] = NeverChecked;
         // The name of a file need not be UTF-8.
         out << object.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+    }
+
+    // }}}
+    // {{{ Corrections
+
+    /// What the corrections mean for the rest of the command.
+    struct Corrections
+    {
+        int status = EXIT_SUCCESS;   ///< The exit status, as far as they decide it.
+        std::size_t uncorrected = 0; ///< How many files were left as they were.
+    };
+
+    /// Corrects the files and tells what became of each.
+    [[nodiscard]] Corrections correctFiles(std::ostream& out,
+                                           std::ostream& err,
+                                           FileSystem const& fs,
+                                           frontend::ModuleSource& modules,
+                                           std::span<InputFile const> inputs,
+                                           CheckSettings const& settings)
+    {
+        // Afterwards, a file has lost its other names.
+        auto shared = std::set<std::filesystem::path> {};
+        if (settings.namesOf)
+            for (auto const& input: inputs)
+                if (settings.namesOf(input.path) > 1)
+                    shared.insert(input.path);
+
+        auto const outcome = fixFiles(fs, modules, inputs);
+        auto result = Corrections { .uncorrected = outcome.failures.size() };
+        for (auto const& [kind, path, message]: outcome.failures)
+        {
+            auto const isUnwritten = kind == FixFailureKind::NotWritten;
+            auto const* const what = isUnwritten ? "cannot be written" : "is not corrected";
+            print(
+                err, failure(std::format("this file {}: {}", what, message), path), {}, settings.errorStyle);
+            result.status = std::max(result.status, isUnwritten ? ExitUsage : EXIT_FAILURE);
+        }
+        for (auto const& path: outcome.corrected)
+        {
+            auto const target =
+                fs.isSymlink(path)
+                    ? std::format(" (a link to {})", frontend::pathForMessage(fs.weaklyCanonical(path)))
+                    : std::string {};
+            out << std::format("corrected: {}{}{}\n",
+                               frontend::pathForMessage(path),
+                               target,
+                               shared.contains(path) ? "; its other names keep the old text" : "");
+        }
+        return result;
+    }
+
+    /// Names the modules that need a correction and have not been given.
+    void printUntouched(std::ostream& out, std::span<Report const> reports)
+    {
+        for (auto const& report: reports)
+            if (report.origin == Origin::Imported
+                && std::ranges::any_of(report.result.diagnostics,
+                                       [](Diagnostic const& each) { return !each.fix.empty(); }))
+                out << std::format("not corrected, since it is only imported: {}\n", report.result.file);
+    }
+
+    // }}}
+    // {{{ Signatures
+
+    /// Calls a function for each module that was asked for, once, with its report.
+    template <typename Visit>
+    void forEachModule(std::span<InputFile const> inputs, std::span<Report> reports, Visit const& visit)
+    {
+        for (auto& report: reports)
+        {
+            if (report.origin != Origin::Asked)
+                continue;
+            auto const input = std::ranges::find_if(inputs, [&](InputFile const& each) {
+                return frontend::pathForMessage(each.path) == report.result.file;
+            });
+            if (input != inputs.end() && frontend::fileKindOf(input->path) == typedtree::FileKind::Module)
+                visit(*input, report);
+        }
+    }
+
+    /// Writes the signatures of the modules that were asked for, and tells which files are new or different.
+    /// @return The exit status, as far as this decides it.
+    [[nodiscard]] int writeSignatureFiles(std::ostream& out,
+                                          std::ostream& err,
+                                          FileSystem const& fs,
+                                          frontend::Checker& checker,
+                                          std::span<InputFile const> inputs,
+                                          std::span<Report> reports,
+                                          ErrorStyle style)
+    {
+        auto signatures = std::vector<ModuleSignatures> {};
+        forEachModule(inputs, reports, [&](InputFile const& module, Report const& report) {
+            if (report.count(Severity::Error) > 0)
+                return;
+            if (auto known = signaturesFor(checker, module))
+                signatures.push_back(*std::move(known));
+        });
+        auto const outcome = writeSignatures(fs, signatures);
+        for (auto const& [path, message]: outcome.failures)
+            print(err, failure(std::format("this file cannot be written: {}", message), path), {}, style);
+        for (auto const& path: outcome.written)
+            out << std::format("written: {}\n", frontend::pathForMessage(path));
+        return outcome.failures.empty() ? EXIT_SUCCESS : ExitUsage;
+    }
+
+    /// What to say about signatures that do not fit their module.
+    struct SignatureWarning
+    {
+        SignatureState state {};  ///< Why they do not fit.
+        std::string_view message; ///< What stands behind the name of their file.
+        std::string_view option;  ///< The option of `endo check` that helps.
+    };
+
+    constexpr auto SignatureWarnings = std::to_array<SignatureWarning>({
+        { .state = SignatureState::OutOfDate, .message = "is out of date", .option = "--signatures" },
+        { .state = SignatureState::NotKnown, .message = "may be out of date", .option = "--fix" },
+    });
+
+    /// Adds a warning to the report on each module with signatures that it does not have now, or that cannot
+    /// be compared with it because of an error.
+    void warnOfOldSignatures(FileSystem const& fs,
+                             frontend::Checker& checker,
+                             std::span<InputFile const> inputs,
+                             std::span<Report> reports)
+    {
+        forEachModule(inputs, reports, [&](InputFile const& module, Report& report) {
+            auto const rows = std::span { SignatureWarnings };
+            auto const row =
+                std::ranges::find(rows, stateOfSignatures(fs, checker, module), &SignatureWarning::state);
+            if (row != rows.end())
+                report.result.diagnostics.push_back(
+                    { .severity = Severity::Warning,
+                      .message =
+                          std::format("'{}' {}",
+                                      frontend::pathForMessage(signatureFileOf(module.path).filename()),
+                                      row->message),
+                      .file = report.result.file,
+                      .range = {},
+                      .hint = std::format("run: endo check {} {}", row->option, report.result.file) });
+        });
     }
 
     // }}}
@@ -1032,26 +1379,55 @@ namespace
             return EXIT_SUCCESS;
         }
 
-        auto inputs = readFiles(fs, options->paths);
+        auto const isFixing = options->fix == Fix::Yes;
+        auto leadingOut = std::set<std::filesystem::path> {};
+        auto const read = [&] {
+            return readFiles(fs, options->paths, options->signatures, leadingOut)
+                .transform_error([&](std::vector<Diagnostic> const& failures) {
+                    for (auto const& failure: failures)
+                        print(err, failure, {}, settings.errorStyle);
+                    return ExitUsage;
+                });
+        };
+        auto inputs = read();
+        for (auto const& link: leadingOut)
+            err << leadsOutMessage(link, isFixing ? "correct" : "check");
         if (!inputs)
-        {
-            for (auto const& failure: inputs.error())
-                print(err, failure, {}, settings.errorStyle);
-            return ExitUsage;
-        }
+            return inputs.error();
 
         auto searchPaths = options->modulePaths;
         searchPaths.append_range(settings.modulePaths);
         auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
-        auto const reports = checkFiles(modules, std::move(*inputs));
+        auto const isWritingSignatures = options->signatures == Signatures::Yes;
+        auto const effects = isFixing || isWritingSignatures ? EffectChecks::On : settings.effects;
+        auto corrections = Corrections {};
+        if (isFixing)
+        {
+            corrections = correctFiles(out, err, fs, modules, *inputs, settings);
+            // What the files have now is what counts.
+            inputs = read();
+            if (!inputs)
+                return inputs.error();
+        }
+        auto status = corrections.status;
+        auto reports = checkFiles(modules, *inputs, effects);
+        // Signatures have effects in any case.
+        auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules, EffectChecks::On };
+        if (isWritingSignatures)
+            status = std::max(
+                status, writeSignatureFiles(out, err, fs, checker, *inputs, reports, settings.errorStyle));
+        // One that has just been written fits; that of a module with an error can be an old one.
+        warnOfOldSignatures(fs, checker, *inputs, reports);
 
         switch (options->output())
         {
             case Output::Summary:
                 printDiagnostics(err, reports, settings.errorStyle);
-                printSummary(out, reports);
+                if (isFixing)
+                    printUntouched(out, reports);
+                printSummary(out, reports, effects, corrections.uncorrected);
                 break;
-            case Output::Json: printJson(out, reports); break;
+            case Output::Json: printJson(out, reports, effects); break;
             case Output::Tree:
                 printDiagnostics(err, reports, settings.errorStyle);
                 printTree(out, err, reports.front(), settings.errorStyle);
@@ -1060,7 +1436,7 @@ namespace
         auto const hasErrors = std::ranges::any_of(
             reports, [](Report const& report) { return report.count(Severity::Error) > 0; });
         auto const lacksTree = options->output() == Output::Tree && !reports.front().result.tree;
-        return hasErrors || lacksTree ? EXIT_FAILURE : EXIT_SUCCESS;
+        return std::max(status, hasErrors || lacksTree ? EXIT_FAILURE : EXIT_SUCCESS);
     }
 } // namespace
 

@@ -37,7 +37,10 @@ class Workspace
 {
   public:
     /// @param files The files; the search path is `/lib`.
-    explicit Workspace(std::vector<core::platform::testing::FileEntry> const& files = {})
+    /// @param effects Whether effects are checked.
+    explicit Workspace(std::vector<core::platform::testing::FileEntry> const& files = {},
+                       frontend::EffectChecks effects = frontend::DefaultEffectChecks):
+        _analyzer { frontend::Catalogue::builtIn(), _modules, effects }
     {
         for (auto const& file: files)
             std::ignore = _files.writeFile(file.path, file.content);
@@ -48,7 +51,7 @@ class Workspace
   private:
     core::platform::testing::InMemoryFileSystem _files;
     frontend::FileModuleSource _modules { _files, { "/lib" } };
-    frontend::Analyzer _analyzer { frontend::Catalogue::builtIn(), _modules };
+    frontend::Analyzer _analyzer;
 };
 
 } // namespace endo::ide::testing

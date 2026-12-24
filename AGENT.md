@@ -342,13 +342,17 @@ CI checks all of them with `scripts/check-endo-format.py`. A part that has to st
 
 1. **Add** a row in `src/commands/Table.cpp` and a function that takes a `commands::Context`. This drives dispatch, arg parsing, help text, and completion
 2. If the command needs the shell itself, its row stands in `src/commands/PromptCommands.cpp`, and its function in `src/shell/engine/PromptCommandsOfShell.cpp`
-3. **Document** in `docs/shell/builtins.md`
-4. **Test** with endo-test E2E tests in `tests/builtins/`
+3. **Declare** its name and effects in `src/frontend/catalogue/BuiltinCommands.hpp`, for all of its options, and add it to `effectsOfCommands()` in `Catalogue_test.cpp` there. Tests fail if one of the two is missing
+4. **Document** in `docs/shell/builtins.md`
+5. **Test** with endo-test E2E tests in `tests/builtins/`
 
 ### New Function of the Language
 
 1. **Write** it in Endo, in `src/runtime/library/Prelude.endo` or `Seq.endo`, if that is possible
-2. Otherwise **declare** it in `src/runtime/library/Natives.endoi`, and implement it in `src/runtime/natives/`
+2. Otherwise **declare** it in `src/runtime/library/Natives.endoi`, and implement it in `src/runtime/natives/`. The declaration also says, as the head of that file describes:
+   - `uses …` with its effects. Without it, the function has none. `src/frontend/testdata/native-effects.txt` has a line for each native, and a test compares the two
+   - `keeps` or `keeps nothing`, if it takes a function, `seq`, `lazy` or `ref`: whether it still has its arguments when it has returned. The library cannot be read without it
+   - `gives new`, if its result must be closed and nothing else has it. No test notices if this is missing: Endo then never closes the value by itself, but warns
 3. **Document** in `docs/language/standard-library.md`
 4. **Test** with endo-test E2E tests in `tests/stdlib/`
 
@@ -357,7 +361,7 @@ CI checks all of them with `scripts/check-endo-format.py`. A part that has to st
 1. **Specify** in the relevant `docs/language/` page
 2. **Lexer** — add tokens in `src/lexer/`
 3. **Parser** — add syntax nodes and parsing in `src/frontend/syntax/`
-4. **Checker** — add names, types and rules in `src/frontend/check/`
+4. **Checker** — add names, types and rules in `src/frontend/check/`. What it does when it runs belongs in `EffectWalk*.cpp` there, with a row in the tests of the effects (`EffectInference_test.cpp`, `EffectWalk*_test.cpp`)
 5. **Typed tree** — if it needs a new kind of node: `src/typedtree/` and `docs/internals/typed-tree.md`, with a new version
 6. **Code generation** — emit WebAssembly in `src/codegen/`
 7. **Formatter, editor, highlighting** — `src/format/`, `src/ide/`, and `docs/pygments_endo/check_highlighting.py` for a new word

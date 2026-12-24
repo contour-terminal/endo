@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <frontend/syntax/Parser.hpp>
@@ -256,6 +257,8 @@ TypePtr Parser::parseParenType()
     if (!at(Token::Comma))
     {
         expect(Token::RndClose, "to close", opening);
+        if (auto* const function = std::get_if<FunctionType>(&type->node))
+            function->parentheses = Parentheses::Around;
         return type;
     }
     auto elements = std::vector<TypePtr> {};

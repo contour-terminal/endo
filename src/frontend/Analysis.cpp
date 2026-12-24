@@ -15,7 +15,9 @@
 #include <vector>
 
 #include <frontend/Analysis.hpp>
+#include <frontend/AnalysisEffects.hpp>
 #include <frontend/AnalysisNames.hpp>
+#include <frontend/AnalysisOwners.hpp>
 #include <frontend/check/TreeUses.hpp>
 
 namespace endo::frontend
@@ -244,11 +246,16 @@ namespace
         {
             auto const& binding =
                 _file.examined.typed.resolved.bindings[static_cast<std::size_t>(ref.binding)];
-            // Exports have only the last definition of a name, but the pattern of a property is its `get`.
-            if (symbol.kind != SymbolKind::Property)
-                return definedTypeAt(_file.examined.typed, binding.node);
-            auto const type = _file.examined.typed.exports.find(binding.name);
-            return type == _file.examined.typed.exports.end() ? std::nullopt : std::optional { type->second };
+            // Exports have only the last definition of a name.
+            auto type = definedTypeAt(_file.examined.typed, binding.node);
+            if (symbol.kind != SymbolKind::Property || !type)
+                return type;
+            // That of a property is what its `get` gives or its `set` takes.
+            auto const* const half = std::get_if<typedtree::FunctionType>(&type->types[type->type]);
+            if (half == nullptr)
+                return std::nullopt;
+            type->type = binding.kind == BindingKind::Getter ? half->result : half->parameter;
+            return type;
         }
 
         [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& /*symbol*/, ImportRef const& ref) const
@@ -420,8 +427,25 @@ std::optional<Scheme> Analysis::typeOf(Symbol const& symbol) const
     return SymbolTypes { _data->file, _data->names, _data->catalogue }(symbol);
 }
 
-Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules):
-    _catalogue { catalogue }, _modules { modules }, _checker { catalogue, _modules }
+EffectChecks Analysis::effectChecks() const noexcept
+{
+    return _data->file.examined.effects;
+}
+
+SymbolFacts Analysis::factsOf(Symbol const& symbol) const
+{
+    return effectChecks() == EffectChecks::On ? factsOfSymbol(*this, _data->catalogue, symbol)
+                                              : SymbolFacts {};
+}
+
+std::vector<std::string> Analysis::ownersOf(Symbol const& symbol,
+                                            std::span<std::string const> parameters) const
+{
+    return ownersOfSymbol(*this, _data->file.examined.ownership, _data->catalogue, symbol, parameters);
+}
+
+Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):
+    _catalogue { catalogue }, _modules { modules }, _checker { catalogue, _modules, effects }
 {
 }
 

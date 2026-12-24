@@ -181,6 +181,12 @@ void Diagnostics::note(SourceRange range, std::string message)
     add(Severity::Note, range, std::move(message), {});
 }
 
+void Diagnostics::add(Diagnostic diagnostic)
+{
+    diagnostic.file = _file;
+    _diagnostics.push_back(std::move(diagnostic));
+}
+
 bool Diagnostics::hasErrors() const noexcept
 {
     return std::ranges::contains(_diagnostics, Severity::Error, &Diagnostic::severity);
