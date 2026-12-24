@@ -390,14 +390,15 @@ namespace
     void noteDataThatLooksLikeAnOption(Context& context, std::span<CommandWord const> arguments)
     {
         auto const word = std::ranges::find_if(arguments.subspan(1), [](CommandWord const& each) {
-            return each.origin == WordOrigin::Data && each.text.size() > 1 && each.text.starts_with('-');
+            return each.origin != WordOrigin::Written && each.text.size() > 1 && each.text.starts_with('-');
         });
         if (word != arguments.end())
             context.error(
-                std::format("{0}: '{1}' comes from a value, so it is no option; to pass options, write "
-                            "...[\"{1}\"]",
+                std::format("{}: '{}' comes from a value, so it is no option; to pass options{}, write {}",
                             arguments.front().text,
-                            word->text));
+                            word->text,
+                            word->origin == WordOrigin::Split ? " from $(…)" : "",
+                            word->howToPassAsOption()));
     }
 } // namespace
 

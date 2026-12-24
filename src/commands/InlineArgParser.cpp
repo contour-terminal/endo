@@ -312,7 +312,7 @@ namespace
     /// Whether @p program would read @p word, which comes from a value, as anything but a text.
     bool isReadAsSyntax(SystemProgram const& program, CommandWord const& word)
     {
-        if (word.origin != WordOrigin::Data || word.text.empty())
+        if (word.origin == WordOrigin::Written || word.text.empty())
             return false;
         return program.plainWords == SystemProgram::PlainWords::Options
                || program.dataBeginnings.contains(word.text.front())

@@ -74,6 +74,21 @@ TEST_CASE("data words: a command says why one that looks like an option was none
     CHECK_FALSE(runWords(services, std::vector { written("rm"), written("-z") }).errors.contains("value"));
 }
 
+TEST_CASE("data words: those of `$(...)` are told apart only in what is said", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/-rf", "/keep" });
+    auto const split = [](std::string_view text) {
+        return CommandWord { .text = std::string { text }, .origin = WordOrigin::Split };
+    };
+    CHECK(runWords(services, std::vector { written("rm"), split("/-rf") }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/-rf"));
+    auto const missing = runWords(services, std::vector { written("ls"), split("-l") });
+    CHECK(missing.errors.ends_with(
+        "ls: '-l' comes from a value, so it is no option; to pass options from $(\xe2\x80\xa6), write "
+        "...(split \" \" $(\xe2\x80\xa6))\n"));
+}
+
 TEST_CASE("data words: `-` is a file, not the standard input", "[commands]")
 {
     auto services = Services {};

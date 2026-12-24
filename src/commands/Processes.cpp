@@ -314,7 +314,7 @@ int runKill(Context& context, std::span<CommandWord const> arguments)
     for (auto const& target: options->targets)
     {
         // A negative number is a group of processes, which only a written word names.
-        if (target.origin == WordOrigin::Data && target.text.starts_with('-'))
+        if (target.origin != WordOrigin::Written && target.text.starts_with('-'))
         {
             context.error(std::format("kill: '{}' is no process", target.text));
             exitCode = 1;

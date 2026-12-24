@@ -20,6 +20,8 @@ enum class WordOrigin : std::uint8_t
 {
     Written, ///< From the source, so it can be an option.
     Data,    ///< From a value that the program computed, so it never is one.
+    Split,   ///< The same, from a list that `$(…)` or `$NAME` was divided into: it differs only in what is
+             ///< said.
 };
 
 /// An argument of a built-in command.
@@ -55,9 +57,16 @@ struct CommandWord
     /// program of the system, which knows no origin, would take it for that.
     [[nodiscard]] bool readsLikeSyntax() const noexcept
     {
-        return origin == WordOrigin::Data
+        return origin != WordOrigin::Written
                && ((text.size() > 1 && text.starts_with('-')) || text == "!" || text == "(" || text == ")"
                    || text == ",");
+    }
+
+    /// @return How to pass it as an option after all, for a message.
+    [[nodiscard]] std::string howToPassAsOption() const
+    {
+        return origin == WordOrigin::Split ? std::string { R"(...(split " " $(…)))" }
+                                           : "...[\"" + text + "\"]";
     }
 
     /// Whether two are the same text of the same origin.

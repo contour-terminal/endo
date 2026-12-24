@@ -285,7 +285,7 @@ namespace
                 return expr;
             }
 
-            if (word().origin == commands::WordOrigin::Data)
+            if (word().origin != commands::WordOrigin::Written)
                 return std::unexpected(std::format("unexpected argument '{}'", current()));
 
             return parsePredicate();

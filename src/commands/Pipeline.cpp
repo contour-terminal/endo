@@ -263,14 +263,16 @@ namespace
             // Nothing has run yet, also not for a job.
             if (!found.empty())
                 if (auto const* const word = findWordNotPassedOn(*prepared.command, prepared.arguments))
-                    return std::unexpected(CommandError {
-                        .code = WrongUsage,
-                        .message =
-                            std::format("{0}: '{1}' comes from a value, so it cannot be passed to the {0} of "
-                                        "the system, which would take it as an option; write './{1}' if it "
-                                        "is a file, or ...[\"{1}\"] if it is meant as an option",
-                                        stage.name,
-                                        word->text) });
+                    return std::unexpected(
+                        CommandError { .code = WrongUsage,
+                                       .message = std::format("{0}: '{1}' comes from a value, so it cannot "
+                                                              "be passed to the {0} of the system, which "
+                                                              "would take it as an option; write './{1}' if "
+                                                              "it is a file, or {2} if it is meant as an "
+                                                              "option",
+                                                              stage.name,
+                                                              word->text,
+                                                              word->howToPassAsOption()) });
         }
         if (stage.kind == StageKind::Builtin && found.empty())
         {
