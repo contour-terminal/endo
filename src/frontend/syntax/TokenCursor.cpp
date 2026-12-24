@@ -842,7 +842,13 @@ std::optional<TokenCursor::Position> TokenCursor::behindComment(Position const& 
 bool TokenCursor::canStartPart(Position const& position) const noexcept
 {
     auto const isBelow = position.line > _last.range.endLine && position.line != _continuedLine;
-    return isBelow || _last.range == _partSeparator || std::ranges::contains(PartSeparators, _last.kind);
+    return isBelow || isBehindSeparator();
+}
+
+/// @return Whether the last token stands in front of a part of the line.
+bool TokenCursor::isBehindSeparator() const noexcept
+{
+    return _last.range == _partSeparator || std::ranges::contains(PartSeparators, _last.kind);
 }
 
 /// @param mode How the source behind the last token is read.
@@ -852,8 +858,7 @@ bool TokenCursor::canStartPart(Position const& position) const noexcept
 bool TokenCursor::canContinueLine(ReadMode mode) const noexcept
 {
     return _dialect == Dialect::Prompt
-           && (mode == ReadMode::Command || _last.range == _commandEnd
-               || std::ranges::contains(PartSeparators, _last.kind));
+           && (mode == ReadMode::Command || _last.range == _commandEnd || isBehindSeparator());
 }
 
 /// @param position Where the last token ends.
