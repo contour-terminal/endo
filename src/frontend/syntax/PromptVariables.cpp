@@ -231,7 +231,7 @@ void Parser::guardPath(CommandArgument& argument)
                                      .column = (*leads.front())->range.column,
                                      .endLine = (*leads.back())->range.endLine,
                                      .endColumn = (*leads.back())->range.endColumn };
-    auto message = make<Expr>(range, StringLit { .value = rootPathMessage(range) });
+    auto message = rootPathMessage(range);
     auto value = std::move(*leads.back());
     if (leads.size() > 1)
     {
@@ -245,19 +245,54 @@ void Parser::guardPath(CommandArgument& argument)
         auto const extraLevels = pieces.size();
         value = make<Expr>(range, Interpolation { .parts = std::move(pieces) }, extraLevels);
     }
-    auto callee = make<Expr>(range, BuiltinName { .name = "Command.notEmpty" });
-    auto arguments = std::vector<ExprPtr> {};
-    arguments.push_back(std::move(message));
-    arguments.push_back(std::move(value));
-    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
     auto& place = *leads.back();
-    place = makeResultValue(range, std::move(call));
+    place = makeNotEmpty(range, std::move(message), std::move(value));
     if (string == nullptr)
         return;
     auto const levels = static_cast<uint32_t>(std::get<Interpolation>(string->node).parts.size());
     string->height = std::max(string->height, place->height + 1 + levels);
     if (string->height > MaxDepth)
         failTooDeep(string->range);
+}
+
+/// Makes `(Command.notEmpty "message" value)?`: if the value is empty, nothing starts.
+/// @param range Where the value stands.
+/// @param message What to say then.
+/// @param value A text.
+ExprPtr Parser::makeNotEmpty(SourceRange const& range, std::string message, ExprPtr value)
+{
+    auto callee = make<Expr>(range, BuiltinName { .name = "Command.notEmpty" });
+    auto arguments = std::vector<ExprPtr> {};
+    arguments.push_back(make<Expr>(range, StringLit { .value = std::move(message) }));
+    arguments.push_back(std::move(value));
+    auto call = make<Expr>(range, Call { .callee = std::move(callee), .arguments = std::move(arguments) });
+    return makeResultValue(range, std::move(call));
+}
+
+/// Makes one word of an argument that is only a `$NAME`, for a command that needs exactly one there. If the
+/// variable is empty, the command does not start. Otherwise it is the same as with quotes. Other arguments
+/// stay as they are.
+/// @param argument The argument.
+/// @param command The name of the command, for the message.
+void Parser::makeOneWord(CommandArgument& argument, std::string_view command)
+{
+    auto const line = _cursor.restOfLine(argument.range);
+    auto const name = line.starts_with('$') ? variableName(line.substr(line.starts_with("${") ? 2 : 1))
+                                            : std::string_view {};
+    if (_failed || argument.kind != ArgumentKind::Splat || name.empty())
+        return;
+    auto message = std::format(
+        "'{}' needs one word here, but ${} is empty or not set", shownCode(command), shownCode(name));
+    // The same as `"$NAME"`.
+    auto pieces = std::vector<ExprPtr> {};
+    pieces.push_back(makeNotEmpty(argument.range, std::move(message), makeVariable(name, argument.range)));
+    auto value = make<Expr>(argument.range, Interpolation { .parts = std::move(pieces) });
+    argument.kind = ArgumentKind::Word;
+    argument.value = nullptr;
+    argument.parts.push_back({ .kind = WordPartKind::Interpolated,
+                               .range = argument.range,
+                               .text = {},
+                               .value = std::move(value) });
 }
 
 /// @param lead Where the variables or outputs stand that a word starts with. The word ends in front of the
