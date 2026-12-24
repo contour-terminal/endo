@@ -305,15 +305,25 @@ TEST_CASE("LinesOfPrompt.background")
         std::ignore = prompt.around.jobs.takeNews();
     }
 
+    // The programs end only once a file is there that is made after `&`, so no machine is too slow for this.
+    // If `&` waited, the program would give up after 20 s; REQUIRE, so that this happens only once.
+    auto const fileNamed = [&](char const* name) {
+        return std::format("\"{}\"", (prompt.around.directory / name).generic_string());
+    };
     // It does not wait, so what follows is there first.
-    CHECK(prompt("endo-test-program wait 300 & echo first; wait") == "first\ndone\n");
+    REQUIRE(prompt(std::format("endo-test-program until {0} 20 & echo first; echo go > {0}; wait",
+                               fileNamed("first")))
+            == "first\ndone\n");
     CHECK(prompt("A=1 endo-test-program variable A & wait; echo \"[$A]\"") == "1[]\n");
-    CHECK(prompt("false; endo-test-program wait 300 & echo $?; wait") == "0\ndone\n");
+    REQUIRE(prompt(std::format("false; endo-test-program until {0} 20 & echo $?; echo go > {0}; wait",
+                               fileNamed("status")))
+            == "0\ndone\n");
     std::ignore = prompt.around.jobs.takeNews();
 
-    std::ignore = prompt("endo-test-program wait 2000 &");
-    CHECK_THAT(prompt("jobs"), ContainsSubstring("Running"));
-    CHECK_THAT(prompt("fg"), ContainsSubstring("done"));
+    auto const foreground = fileNamed("foreground");
+    std::ignore = prompt(std::format("endo-test-program until {} 20 &", foreground));
+    REQUIRE_THAT(prompt("jobs"), ContainsSubstring("Running"));
+    CHECK_THAT(prompt(std::format("echo go > {}; fg", foreground)), ContainsSubstring("done"));
     CHECK(prompt("jobs").empty());
 }
 
