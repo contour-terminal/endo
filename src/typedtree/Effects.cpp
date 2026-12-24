@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,8 +23,10 @@ namespace
 
 std::optional<Effect> effectNamed(std::string_view name) noexcept
 {
-    auto const* const info = std::ranges::find(EffectInfos, name, &EffectInfo::name);
-    return info == EffectInfos.end() ? std::nullopt : std::optional { info->effect };
+    for (auto const& info: EffectInfos)
+        if (info.name == name)
+            return info.effect;
+    return std::nullopt;
 }
 
 EffectSet withImplied(EffectSet effects) noexcept

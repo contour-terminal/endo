@@ -211,6 +211,14 @@ constexpr auto WholeFile = ProtocolPlace { .line = 999, .character = 0 };
 /// @return A text after the changes of an action, made as an editor does.
 [[nodiscard]] std::string changedBy(Json const& action, std::string source, std::string_view uri = Uri)
 {
+    // How many bytes of UTF-8 a character has.
+    auto const lengthFrom = [](unsigned char first) {
+        if (first >= 0xF0)
+            return 4;
+        if (first >= 0xE0)
+            return 3;
+        return first >= 0xC0 ? 2 : 1;
+    };
     auto const offsetOf = [&](Json const& place) {
         auto offset = std::size_t { 0 };
         for ([[maybe_unused]] auto const line: std::views::iota(0, place["line"].get<int>()))
@@ -219,8 +227,7 @@ constexpr auto WholeFile = ProtocolPlace { .line = 999, .character = 0 };
         while (units > 0)
         {
             // Four bytes of UTF-8 are two units, and all shorter ones are one.
-            auto const first = static_cast<unsigned char>(source.at(offset));
-            auto const length = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1;
+            auto const length = lengthFrom(static_cast<unsigned char>(source.at(offset)));
             offset += static_cast<std::size_t>(length);
             units -= length == 4 ? 2 : 1;
         }

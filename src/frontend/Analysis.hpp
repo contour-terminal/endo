@@ -189,6 +189,14 @@ class Analysis
     /// @return What it does; nothing is known for a type or module.
     [[nodiscard]] SymbolFacts factsOf(Symbol const& symbol) const;
 
+    /// Tells who closes the values that go into a function or property and come out. That does not depend on
+    /// effectChecks().
+    /// @param symbol A symbol of this analysis.
+    /// @param parameters The names of its parameters, as far as they are known.
+    /// @return See ownershipRemarks(); nothing for what makes a value of its arguments, as a case does.
+    [[nodiscard]] std::vector<std::string> ownersOf(Symbol const& symbol,
+                                                    std::span<std::string const> parameters) const;
+
   private:
     friend Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue);
     struct Data;

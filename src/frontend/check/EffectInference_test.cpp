@@ -29,85 +29,102 @@ using namespace endo::frontend::testing;
 TEST_CASE("EffectInference: effects arrive at the call, whatever way a function takes", "[frontend][effects]")
 {
     checkMain({
-        { "let f () = println 1\n", "none" },
-        { "let f () = println 1\nf ()\n", "console" },
-        { "let apply f x = f x\napply println 1\n", "console" },
-        { "let apply f x = f x\nlet callIt g = g ()\napply callIt (fun () -> println 1)\n", "console" },
-        { "let outer f =\n    let inner x = f x\n    inner 1\nouter println\n", "console" },
-        { "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> println \"build\")]\n",
-          "console" },
-        { "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> ())]\n", "none" },
-        { "let give k = k println\ngive (fun g -> g 1)\n", "console" },
-        { "let shout = map (fun (s: str) -> println s)\n", "none" },
-        { "let shout = map (fun (s: str) -> println s)\nignore (shout [\"a\"])\n", "console" },
-        { "for g in [(fun (x: i64) -> println x); (fun _ -> ())] do g 1\n", "console" },
-        { "let id x = x\n(id (fun () -> println 1)) ()\n", "console" },
-        { "ignore ([[\"a\"]] |> map (map println))\n", "console" },
-        { "[\"a\"] |> each (fun s -> println s)\n", "console" },
-        { "ignore ((Some 1).map println)\n", "console" },
-        { "let p = (Some 1).map\nignore (p println)\n", "console" },
-        { "(trim >> println) \"a\"\n", "console" },
-        { "(println << trim) \"a\"\n", "console" },
-        { "(println _) \"a\"\n", "console" },
-        { "\"a\" |> (trim >> println)\n", "console" },
-        { "let later (u: str) = fun () -> fetch u\nignore (later \"a\")\n", "none" },
-        { "let later (u: str) = fun () -> fetch u\nignore ((later \"a\") ())\n", "fs.write, net, random" },
-        { "let compose f g = fun x -> g (f x)\n(compose trim println) \"a\"\n", "console" },
-        { "let compose f g = fun x -> g (f x)\nlet c = compose trim println\n", "none" },
-        { "time (fun () -> println 1)\n|> ignore\n", "console, clock" },
-        { "ignore (exec \"ls\")\n", "none" },
-        { "ignore (exec \"ls\" [])\n", "process" },
-        { "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\"\n", "console" },
-        { "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\" \"b\"\n",
-          "console" },
-        { "let log ...parts = println (join \" \" parts)\nlog ()\n", "console" },
-        { "let all ...steps =\n    for step in steps do step ()\nall (fun () -> println 1) (fun () -> ())\n",
-          "console" },
-        { "let mk () = fun f -> f ()\n(mk ()) (fun () -> println 1)\n", "console" },
-        { "let runAll = each (fun g -> g ())\nrunAll [(fun () -> println 1)]\n", "console" },
-        { "let r = ref 0\n", "none" },
-        { "let fresh () = [1; 2] |> map ref\nignore (fresh ())\n", "state" },
-        { "ignore (force (lazy 1))\n", "none" },
-        { "let f g = force g ()\nf (lazy (fun () -> println 1))\n", "console" },
-        { "let f = if true then println else (fun (_: i64) -> ())\nf 1\n", "console" },
-        { "let f (b: bool) =\n    let g = if b then println else ignore\n    g 1\nf true\n", "console" },
-        { "let r: list<(i64 -> unit uses console)> = [] @ [println]\nr[0] 1\n", "console" },
+        { .source = "let f () = println 1\n", .effects = "none" },
+        { .source = "let f () = println 1\nf ()\n", .effects = "console" },
+        { .source = "let apply f x = f x\napply println 1\n", .effects = "console" },
+        { .source = "let apply f x = f x\nlet callIt g = g ()\napply callIt (fun () -> println 1)\n",
+          .effects = "console" },
+        { .source = "let outer f =\n    let inner x = f x\n    inner 1\nouter println\n",
+          .effects = "console" },
+        { .source = "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> println "
+                    "\"build\")]\n",
+          .effects = "console" },
+        { .source = "let runAll steps =\n    for step in steps do step ()\nrunAll [(fun () -> ())]\n",
+          .effects = "none" },
+        { .source = "let give k = k println\ngive (fun g -> g 1)\n", .effects = "console" },
+        { .source = "let shout = map (fun (s: str) -> println s)\n", .effects = "none" },
+        { .source = "let shout = map (fun (s: str) -> println s)\nignore (shout [\"a\"])\n",
+          .effects = "console" },
+        { .source = "for g in [(fun (x: i64) -> println x); (fun _ -> ())] do g 1\n", .effects = "console" },
+        { .source = "let id x = x\n(id (fun () -> println 1)) ()\n", .effects = "console" },
+        { .source = "ignore ([[\"a\"]] |> map (map println))\n", .effects = "console" },
+        { .source = "[\"a\"] |> each (fun s -> println s)\n", .effects = "console" },
+        { .source = "ignore ((Some 1).map println)\n", .effects = "console" },
+        { .source = "let p = (Some 1).map\nignore (p println)\n", .effects = "console" },
+        { .source = "(trim >> println) \"a\"\n", .effects = "console" },
+        { .source = "(println << trim) \"a\"\n", .effects = "console" },
+        { .source = "(println _) \"a\"\n", .effects = "console" },
+        { .source = "\"a\" |> (trim >> println)\n", .effects = "console" },
+        { .source = "let later (u: str) = fun () -> fetch u\nignore (later \"a\")\n", .effects = "none" },
+        { .source = "let later (u: str) = fun () -> fetch u\nignore ((later \"a\") ())\n",
+          .effects = "fs.write, net, random" },
+        { .source = "let compose f g = fun x -> g (f x)\n(compose trim println) \"a\"\n",
+          .effects = "console" },
+        { .source = "let compose f g = fun x -> g (f x)\nlet c = compose trim println\n", .effects = "none" },
+        { .source = "time (fun () -> println 1)\n|> ignore\n", .effects = "console, clock" },
+        { .source = "ignore (exec \"ls\")\n", .effects = "none" },
+        { .source = "ignore (exec \"ls\" [])\n", .effects = "process" },
+        { .source = "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\"\n",
+          .effects = "console" },
+        { .source =
+              "let log (prefix: str) ...parts = println (join \" \" (prefix :: parts))\nlog \"a\" \"b\"\n",
+          .effects = "console" },
+        { .source = "let log ...parts = println (join \" \" parts)\nlog ()\n", .effects = "console" },
+        { .source = "let all ...steps =\n    for step in steps do step ()\nall (fun () -> println 1) (fun () "
+                    "-> ())\n",
+          .effects = "console" },
+        { .source = "let mk () = fun f -> f ()\n(mk ()) (fun () -> println 1)\n", .effects = "console" },
+        { .source = "let runAll = each (fun g -> g ())\nrunAll [(fun () -> println 1)]\n",
+          .effects = "console" },
+        { .source = "let r = ref 0\n", .effects = "none" },
+        { .source = "let fresh () = [1; 2] |> map ref\nignore (fresh ())\n", .effects = "state" },
+        { .source = "ignore (force (lazy 1))\n", .effects = "none" },
+        { .source = "let f g = force g ()\nf (lazy (fun () -> println 1))\n", .effects = "console" },
+        { .source = "let f = if true then println else (fun (_: i64) -> ())\nf 1\n", .effects = "console" },
+        { .source = "let f (b: bool) =\n    let g = if b then println else ignore\n    g 1\nf true\n",
+          .effects = "console" },
+        { .source = "let r: list<(i64 -> unit uses console)> = [] @ [println]\nr[0] 1\n",
+          .effects = "console" },
     });
 }
 
 TEST_CASE("EffectInference: effects go through patterns", "[frontend][effects]")
 {
     checkMain({
-        { "match [(fun () -> println 1)] with\n| g :: _ -> g ()\n| [] -> ()\n", "console" },
-        { "match [(fun () -> println 1)] with\n| [g] -> g ()\n| _ -> ()\n", "console" },
-        { "match [(fun () -> println 1)] with\n| _ :: gs -> each (fun g -> g ()) gs\n| [] -> ()\n",
-          "console" },
-        { "match Some (fun () -> println 1) with\n| Some g -> g ()\n| None -> ()\n", "console" },
-        { "let r: result<i64, (unit -> unit uses console)> = Error (fun () -> println 1)\n"
-          "match r with\n| Error g -> g ()\n| Ok _ -> ()\n",
-          "console" },
-        { "type H = { run: unit -> unit uses console }\n"
-          "match { run = fun () -> println 1 } with\n| { run } -> run ()\n",
-          "console" },
-        { "type U =\n    | Go of (unit -> unit uses console)\n    | No\n"
-          "match Go (fun () -> println 1) with\n| Go g -> g ()\n| No -> ()\n",
-          "console" },
-        { "type Box<'a> = { value: 'a }\n"
-          "let box = { value = fun () -> println 1 }\nbox.value ()\n",
-          "console" },
-        { "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a\n"
-          "match Node (Leaf, fun () -> println 1) with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
-          "console" },
-        { "match Some (fun () -> println 1) with\n| (Some g) as all ->\n    match all with\n"
-          "    | Some h -> h ()\n    | None -> ()\n| None -> ()\n",
-          "console" },
-        { "match ((fun () -> println 1), (fun () -> ())) with\n| (g, _) -> g ()\n", "console" },
-        { "match ((fun () -> println 1), (fun () -> ())) with\n| (_, g) -> g ()\n", "none" },
-        { "let (f, n) = ((fun (x: i64) -> println x), 1)\nf n\n", "console" },
-        { "(fun (g, x) -> g x) (println, 1)\n", "console" },
-        { "ignore [for g in [(fun () -> println 1)] -> g ()]\n", "console" },
-        { "((fun () -> println 1), 1).fst ()\n", "console" },
-        { "let g = (Some (fun () -> println 1)) ?| (fun () -> ())\ng ()\n", "console" },
+        { .source = "match [(fun () -> println 1)] with\n| g :: _ -> g ()\n| [] -> ()\n",
+          .effects = "console" },
+        { .source = "match [(fun () -> println 1)] with\n| [g] -> g ()\n| _ -> ()\n", .effects = "console" },
+        { .source = "match [(fun () -> println 1)] with\n| _ :: gs -> each (fun g -> g ()) gs\n| [] -> ()\n",
+          .effects = "console" },
+        { .source = "match Some (fun () -> println 1) with\n| Some g -> g ()\n| None -> ()\n",
+          .effects = "console" },
+        { .source = "let r: result<i64, (unit -> unit uses console)> = Error (fun () -> println 1)\n"
+                    "match r with\n| Error g -> g ()\n| Ok _ -> ()\n",
+          .effects = "console" },
+        { .source = "type H = { run: unit -> unit uses console }\n"
+                    "match { run = fun () -> println 1 } with\n| { run } -> run ()\n",
+          .effects = "console" },
+        { .source = "type U =\n    | Go of (unit -> unit uses console)\n    | No\n"
+                    "match Go (fun () -> println 1) with\n| Go g -> g ()\n| No -> ()\n",
+          .effects = "console" },
+        { .source = "type Box<'a> = { value: 'a }\n"
+                    "let box = { value = fun () -> println 1 }\nbox.value ()\n",
+          .effects = "console" },
+        { .source = "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a\n"
+                    "match Node (Leaf, fun () -> println 1) with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
+          .effects = "console" },
+        { .source = "match Some (fun () -> println 1) with\n| (Some g) as all ->\n    match all with\n"
+                    "    | Some h -> h ()\n    | None -> ()\n| None -> ()\n",
+          .effects = "console" },
+        { .source = "match ((fun () -> println 1), (fun () -> ())) with\n| (g, _) -> g ()\n",
+          .effects = "console" },
+        { .source = "match ((fun () -> println 1), (fun () -> ())) with\n| (_, g) -> g ()\n",
+          .effects = "none" },
+        { .source = "let (f, n) = ((fun (x: i64) -> println x), 1)\nf n\n", .effects = "console" },
+        { .source = "(fun (g, x) -> g x) (println, 1)\n", .effects = "console" },
+        { .source = "ignore [for g in [(fun () -> println 1)] -> g ()]\n", .effects = "console" },
+        { .source = "((fun () -> println 1), 1).fst ()\n", .effects = "console" },
+        { .source = "let g = (Some (fun () -> println 1)) ?| (fun () -> ())\ng ()\n", .effects = "console" },
     });
 }
 
@@ -115,42 +132,51 @@ TEST_CASE("EffectInference: effects survive rare ways", "[frontend][effects]")
 {
     checkMain({
         // A local function that is generic, with two types.
-        { "let f () =\n    let same x = x\n    ignore (same 1)\n    (same (fun () -> println 1)) ()\nf ()\n",
-          "console" },
-        { "let f () =\n    let run g x = g x\n    run ignore \"a\"\n    run println 1\nf ()\n", "console" },
-        { "type U =\n    | A of (unit -> unit uses console)\n    | B of (unit -> unit uses net)\n"
-          "let f (u: U) =\n    match u with\n    | A g | B g -> g ()\nf (B (fun () -> ()))\n",
-          "console, net" },
-        { "let f (r: result<i64, (unit -> unit uses console)>) = Ok (r?)\n"
-          "match f (Ok 1) with\n| Error g -> g ()\n| Ok _ -> ()\n",
-          "console" },
-        { "type H = { run: i64 -> unit uses console; id: i64 }\n"
-          "let h = { run = ignore; id = 1 }\nlet i = { h with run = println }\ni.run 1\n",
-          "console" },
-        { "let rec f = fun (n: i64) -> if n == 0 then println n else f (n - 1)\nf 3\n", "console" },
-        { "let add a b =\n    println a\n    a + b\nlet p = add 1\n", "none" },
-        { "let add a b =\n    println a\n    a + b\nlet p = add 1\nignore (p 2)\n", "console" },
-        { "let say = println\nsay 1\n", "console" },
-        { "let f () =\n    let m = map\n    m println [1]\nignore (f ())\n", "console" },
-        { "module M =\n    let f () = println 1\nM.f ()\n", "console" },
-        { "let f () =\n    let rec go n = if n == 0 then stop () else go (n - 1)\n    and stop () = println "
-          "1\n"
-          "    go 3\nf ()\n",
-          "console" },
+        { .source = "let f () =\n    let same x = x\n    ignore (same 1)\n    (same (fun () -> println 1)) "
+                    "()\nf ()\n",
+          .effects = "console" },
+        { .source = "let f () =\n    let run g x = g x\n    run ignore \"a\"\n    run println 1\nf ()\n",
+          .effects = "console" },
+        { .source = "type U =\n    | A of (unit -> unit uses console)\n    | B of (unit -> unit uses net)\n"
+                    "let f (u: U) =\n    match u with\n    | A g | B g -> g ()\nf (B (fun () -> ()))\n",
+          .effects = "console, net" },
+        { .source = "let f (r: result<i64, (unit -> unit uses console)>) = Ok (r?)\n"
+                    "match f (Ok 1) with\n| Error g -> g ()\n| Ok _ -> ()\n",
+          .effects = "console" },
+        { .source = "type H = { run: i64 -> unit uses console; id: i64 }\n"
+                    "let h = { run = ignore; id = 1 }\nlet i = { h with run = println }\ni.run 1\n",
+          .effects = "console" },
+        { .source = "let rec f = fun (n: i64) -> if n == 0 then println n else f (n - 1)\nf 3\n",
+          .effects = "console" },
+        { .source = "let add a b =\n    println a\n    a + b\nlet p = add 1\n", .effects = "none" },
+        { .source = "let add a b =\n    println a\n    a + b\nlet p = add 1\nignore (p 2)\n",
+          .effects = "console" },
+        { .source = "let say = println\nsay 1\n", .effects = "console" },
+        { .source = "let f () =\n    let m = map\n    m println [1]\nignore (f ())\n", .effects = "console" },
+        { .source = "module M =\n    let f () = println 1\nM.f ()\n", .effects = "console" },
+        { .source = "let f () =\n    let rec go n = if n == 0 then stop () else go (n - 1)\n    and stop () "
+                    "= println "
+                    "1\n"
+                    "    go 3\nf ()\n",
+          .effects = "console" },
         // A local group in a function of a group at the top level.
-        { "let rec f (n: i64): unit =\n    let rec go (m: i64): unit = if m == 0 then g n else go (m - 1)\n  "
-          "  go n\n"
-          "and g (n: i64): unit = if n == 0 then println n else f (n - 1)\nf 1\n",
-          "console" },
-        { "let mk () =\n    let g = fun f -> f ()\n    g (fun () -> println 1)\n    g\n(mk ()) (fun () -> "
-          "())\n",
-          "console" },
-        { "let r = try\n            Some (fun () -> println 1)\n        with\n        | _ -> fun () -> ()\nr "
-          "()\n",
-          "console" },
-        { "let f (o: option<(unit -> unit)>) =\n    match o with\n    | Some g -> g ()\n    | None -> ()\n"
-          "f None\n",
-          "none" },
+        { .source = "let rec f (n: i64): unit =\n    let rec go (m: i64): unit = if m == 0 then g n else go "
+                    "(m - 1)\n  "
+                    "  go n\n"
+                    "and g (n: i64): unit = if n == 0 then println n else f (n - 1)\nf 1\n",
+          .effects = "console" },
+        { .source = "let mk () =\n    let g = fun f -> f ()\n    g (fun () -> println 1)\n    g\n(mk ()) "
+                    "(fun () -> "
+                    "())\n",
+          .effects = "console" },
+        { .source = "let r = try\n            Some (fun () -> println 1)\n        with\n        | _ -> fun "
+                    "() -> ()\nr "
+                    "()\n",
+          .effects = "console" },
+        { .source = "let f (o: option<(unit -> unit)>) =\n    match o with\n    | Some g -> g ()\n    | None "
+                    "-> ()\n"
+                    "f None\n",
+          .effects = "none" },
     });
     // The limit of a function that is one of two results reaches the caller.
     auto const either =
@@ -169,38 +195,44 @@ TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][
     };
 
     auto const rows = std::vector<Row> {
-        { "let f () = println 1\n", "console" },
-        { "let f g x = g x\n", "none; + 0; + 0" },
-        { "let f g =\n    let inner x = g x\n    inner 1\n", "+ 0; + 0" },
-        { "let f k = k println\n", "+ 0; + 0; console" },
-        { "let f = map (fun (s: str) -> println s)\n", "console" },
-        { "let f a b = fun x -> b (a x)\n", "none; + 0; none; + 1; + 0 1" },
-        { "type H = { run: i64 -> unit uses console }\nlet f (h: H) = h.run 1\n", "console" },
-        { "type Handler = (str -> unit uses net) where true\nlet f (h: Handler) = h \"a\"\n", "net" },
-        { "let f (g: unit -> unit uses net) = g ()\n", "net; net" },
-        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n        f g "
-          "rest\n",
-          "none; + 0; + 0" },
-        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n"
-          "        f (fun y -> println y) rest\n",
-          "none; + 0; console + 0" },
-        { "let f () = fun g -> g ()\n", "none; + 1; + 1" },
-        { "let f = each (fun g -> g ())\n", "+ 0; + 0" },
-        { "let f () = [fun g -> g ()]\n", "none; none; none" },
-        { "let f () = fun (g: unit -> unit uses net) -> g ()\n", "none; net; net" },
-        { "let f g = g\n", "none" },
-        { "let f (g: unit -> unit) = g\n", "none; + 0; + 0" },
-        { "let f (g: (str -> unit uses console) -> unit) = g println\n", "+ 0; + 0; console" },
-        { "let f () =\n    let mut act = fun () -> ()\n    act <- (fun () -> println 1)\n    act ()\n",
-          "console" },
+        { .source = "let f () = println 1\n", .arrows = "console" },
+        { .source = "let f g x = g x\n", .arrows = "none; + 0; + 0" },
+        { .source = "let f g =\n    let inner x = g x\n    inner 1\n", .arrows = "+ 0; + 0" },
+        { .source = "let f k = k println\n", .arrows = "+ 0; + 0; console" },
+        { .source = "let f = map (fun (s: str) -> println s)\n", .arrows = "console" },
+        { .source = "let f a b = fun x -> b (a x)\n", .arrows = "none; + 0; none; + 1; + 0 1" },
+        { .source = "type H = { run: i64 -> unit uses console }\nlet f (h: H) = h.run 1\n",
+          .arrows = "console" },
+        { .source = "type Handler = (str -> unit uses net) where true\nlet f (h: Handler) = h \"a\"\n",
+          .arrows = "net" },
+        { .source = "let f (g: unit -> unit uses net) = g ()\n", .arrows = "net; net" },
+        { .source = "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n  "
+                    "      f g "
+                    "rest\n",
+          .arrows = "none; + 0; + 0" },
+        { .source = "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n"
+                    "        f (fun y -> println y) rest\n",
+          .arrows = "none; + 0; console + 0" },
+        { .source = "let f () = fun g -> g ()\n", .arrows = "none; + 1; + 1" },
+        { .source = "let f = each (fun g -> g ())\n", .arrows = "+ 0; + 0" },
+        { .source = "let f () = [fun g -> g ()]\n", .arrows = "none; none; none" },
+        { .source = "let f () = fun (g: unit -> unit uses net) -> g ()\n", .arrows = "none; net; net" },
+        { .source = "let f g = g\n", .arrows = "none" },
+        { .source = "let f (g: unit -> unit) = g\n", .arrows = "none; + 0; + 0" },
+        { .source = "let f (g: (str -> unit uses console) -> unit) = g println\n",
+          .arrows = "+ 0; + 0; console" },
+        { .source =
+              "let f () =\n    let mut act = fun () -> ()\n    act <- (fun () -> println 1)\n    act ()\n",
+          .arrows = "console" },
         // `break` in front of the head is no matter: the numbers of two functions in a group stay apart.
-        { "let rec f g n = if n == 0 then () else h g (n - 1)\nand h k n =\n    k ()\n    f (fun () -> "
-          "println 1) n\n",
-          "none; + 0; console + 0" },
-        { "let f (s: seq<i64>) =\n    for x in s do ()\n", "diverge" },
-        { "let f (s: seq<i64>) = Seq.take 3 s\n", "diverge" },
-        { "let f () =\n    while true do ()\n", "diverge" },
-        { "let f g\n    uses net\n  =\n    g ()\n", "net + 0; + 0" },
+        { .source =
+              "let rec f g n = if n == 0 then () else h g (n - 1)\nand h k n =\n    k ()\n    f (fun () -> "
+              "println 1) n\n",
+          .arrows = "none; + 0; console + 0" },
+        { .source = "let f (s: seq<i64>) =\n    for x in s do ()\n", .arrows = "diverge" },
+        { .source = "let f (s: seq<i64>) = Seq.take 3 s\n", .arrows = "diverge" },
+        { .source = "let f () =\n    while true do ()\n", .arrows = "diverge" },
+        { .source = "let f g\n    uses net\n  =\n    g ()\n", .arrows = "net + 0; + 0" },
     };
     for (auto const& [source, arrows]: rows)
     {
@@ -226,33 +258,40 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
     };
 
     auto const rows = std::vector<Row> {
-        { "let run (f: unit -> unit uses net) = f ()\nrun (fun () -> println 1)\n",
-          "2:5 Argument given console allowed net taker run\n" },
-        { "let run (f: unit -> unit uses net) = f ()\nlet go g = run g\n",
-          "2:16 Argument given none allowed net taker run what g\n" },
-        { "let run (f: unit -> unit uses process) = f ()\nrun (fun () -> println 1)\n", "" },
-        { "let f: unit -> unit = fun () -> println 1\n",
-          "1:23 Written given console allowed none taker f\n" },
-        { "type H = { run: i64 -> unit }\nlet h = { run = println }\n",
-          "2:17 Field given console allowed none taker run\n" },
-        { "type U =\n    | Go of (unit -> unit)\nlet u = Go (fun () -> println 1)\n",
-          "3:12 Field given console allowed none taker Go\n" },
-        { "let mk2 () = fun f -> lazy (f ())\n", "1:29 Lazy given none allowed none what f\n" },
-        { "let hs () = [fun f -> f ()]\nmatch hs () with\n| h :: _ -> h (fun () -> println 1)\n| [] -> ()\n",
-          "3:15 Argument given console allowed none taker hs\n" },
-        { "let x = lazy (println 1)\n", "1:15 Lazy given console allowed none\n" },
-        { "let x = seq { yield (env \"A\") }\n", "1:22 Seq given env allowed diverge\n" },
-        { "let later f = lazy (f ())\n", "1:21 Lazy given none allowed none what f\n" },
-        { "let later (f: unit -> 'a uses none) = lazy (f ())\n", "" },
-        { "let mapSeq f (s: seq<'a>) = seq { for x in s do yield (f x) }\n",
-          "1:56 Seq given none allowed diverge what f\n" },
-        { "let mapSeq (f: 'a -> 'b uses none) (s: seq<'a>) = seq { for x in s do yield (f x) }\n", "" },
-        { "let x = seq { while true do yield 1 }\n", "" },
-        { "let f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper (fun () "
-          "-> ()))\n",
-          "4:11 Lazy given console allowed none helper helper\n" },
-        { "type Handler = (str -> unit) where true\nlet h = Handler println\n",
-          "2:17 Argument given console allowed none taker Handler\n" },
+        { .source = "let run (f: unit -> unit uses net) = f ()\nrun (fun () -> println 1)\n",
+          .mismatches = "2:5 Argument given console allowed net taker run\n" },
+        { .source = "let run (f: unit -> unit uses net) = f ()\nlet go g = run g\n",
+          .mismatches = "2:16 Argument given none allowed net taker run what g\n" },
+        { .source = "let run (f: unit -> unit uses process) = f ()\nrun (fun () -> println 1)\n",
+          .mismatches = "" },
+        { .source = "let f: unit -> unit = fun () -> println 1\n",
+          .mismatches = "1:23 Written given console allowed none taker f\n" },
+        { .source = "type H = { run: i64 -> unit }\nlet h = { run = println }\n",
+          .mismatches = "2:17 Field given console allowed none taker run\n" },
+        { .source = "type U =\n    | Go of (unit -> unit)\nlet u = Go (fun () -> println 1)\n",
+          .mismatches = "3:12 Field given console allowed none taker Go\n" },
+        { .source = "let mk2 () = fun f -> lazy (f ())\n",
+          .mismatches = "1:29 Lazy given none allowed none what f\n" },
+        { .source = "let hs () = [fun f -> f ()]\nmatch hs () with\n| h :: _ -> h (fun () -> println 1)\n| "
+                    "[] -> ()\n",
+          .mismatches = "3:15 Argument given console allowed none taker hs\n" },
+        { .source = "let x = lazy (println 1)\n", .mismatches = "1:15 Lazy given console allowed none\n" },
+        { .source = "let x = seq { yield (env \"A\") }\n",
+          .mismatches = "1:22 Seq given env allowed diverge\n" },
+        { .source = "let later f = lazy (f ())\n",
+          .mismatches = "1:21 Lazy given none allowed none what f\n" },
+        { .source = "let later (f: unit -> 'a uses none) = lazy (f ())\n", .mismatches = "" },
+        { .source = "let mapSeq f (s: seq<'a>) = seq { for x in s do yield (f x) }\n",
+          .mismatches = "1:56 Seq given none allowed diverge what f\n" },
+        { .source = "let mapSeq (f: 'a -> 'b uses none) (s: seq<'a>) = seq { for x in s do yield (f x) }\n",
+          .mismatches = "" },
+        { .source = "let x = seq { while true do yield 1 }\n", .mismatches = "" },
+        { .source = "let f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper "
+                    "(fun () "
+                    "-> ()))\n",
+          .mismatches = "4:11 Lazy given console allowed none helper helper\n" },
+        { .source = "type Handler = (str -> unit) where true\nlet h = Handler println\n",
+          .mismatches = "2:17 Argument given console allowed none taker Handler\n" },
     };
     for (auto const& [source, mismatches]: rows)
     {
@@ -282,51 +321,58 @@ TEST_CASE("EffectInference: functions in records and unions with type parameters
     {
         std::string_view source;
         std::string_view effects;
-        std::string_view mismatches = {};
+        std::string_view mismatches;
     };
 
     auto const rows = std::vector<Row> {
         // What a definition returns has the effects of its parameters.
-        { "let mk (f: str -> unit) = { value = f }\n(mk loud).value \"a\"\n", "console" },
-        { "let mk (f: str -> unit) = { value = f }\n(mk quiet).value \"a\"\n", "none" },
-        { "let mk (f: str -> unit) = Some { value = f }\n"
-          "match mk loud with\n| Some b -> b.value \"a\"\n| None -> ()\n",
-          "console" },
-        { "let mk (f: str -> unit) = Node (Leaf, fun () -> f \"x\")\n"
-          "match mk loud with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
-          "console" },
-        { "let mk (f: str -> unit) (g: str -> unit) (c: bool) = if c then { value = f } else { value = g }\n"
-          "(mk quiet loud true).value \"a\"\n",
-          "console" },
-        { "let action step = { value = fun () -> step \"a\" }\n"
-          "let runAll actions = for a in actions do a.value ()\n"
-          "runAll [action loud]\n",
-          "console" },
+        { .source = "let mk (f: str -> unit) = { value = f }\n(mk loud).value \"a\"\n",
+          .effects = "console" },
+        { .source = "let mk (f: str -> unit) = { value = f }\n(mk quiet).value \"a\"\n", .effects = "none" },
+        { .source = "let mk (f: str -> unit) = Some { value = f }\n"
+                    "match mk loud with\n| Some b -> b.value \"a\"\n| None -> ()\n",
+          .effects = "console" },
+        { .source = "let mk (f: str -> unit) = Node (Leaf, fun () -> f \"x\")\n"
+                    "match mk loud with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
+          .effects = "console" },
+        { .source = "let mk (f: str -> unit) (g: str -> unit) (c: bool) = if c then { value = f } else { "
+                    "value = g }\n"
+                    "(mk quiet loud true).value \"a\"\n",
+          .effects = "console" },
+        { .source = "let action step = { value = fun () -> step \"a\" }\n"
+                    "let runAll actions = for a in actions do a.value ()\n"
+                    "runAll [action loud]\n",
+          .effects = "console" },
         // A type whose parameter is given and taken.
-        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\n((mk loud).get ()) \"a\"\n",
-          "console" },
-        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nlet c = mk quiet\nc.put loud\n",
-          "none",
-          "11:7 Argument given console allowed none taker c\n" },
+        { .source =
+              "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\n((mk loud).get ()) \"a\"\n",
+          .effects = "console" },
+        { .source = "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nlet c = mk "
+                    "quiet\nc.put loud\n",
+          .effects = "none",
+          .mismatches = "11:7 Argument given console allowed none taker c\n" },
         // No value of such a type can be changed, so one that does less fits.
-        { "let all = [{ value = loud }; { value = quiet }]\nfor b in all do b.value \"a\"\n", "console" },
-        { "let a = { value = loud }\nlet b = { value = quiet }\nlet all = [a; b]\n"
-          "for b in all do b.value \"a\"\n",
-          "console" },
-        { "let show (b: Box<(str -> unit uses console)>) = b.value \"a\"\nlet b = { value = quiet }\nshow "
-          "b\n",
-          "console" },
-        { "let show (b: Box<(str -> unit uses none)>) = b.value \"a\"\nlet b = { value = loud }\nshow b\n",
-          "none",
-          "11:6 Argument given console allowed none taker show\n" },
+        { .source = "let all = [{ value = loud }; { value = quiet }]\nfor b in all do b.value \"a\"\n",
+          .effects = "console" },
+        { .source = "let a = { value = loud }\nlet b = { value = quiet }\nlet all = [a; b]\n"
+                    "for b in all do b.value \"a\"\n",
+          .effects = "console" },
+        { .source = "let show (b: Box<(str -> unit uses console)>) = b.value \"a\"\nlet b = { value = quiet "
+                    "}\nshow "
+                    "b\n",
+          .effects = "console" },
+        { .source = "let show (b: Box<(str -> unit uses none)>) = b.value \"a\"\nlet b = { value = loud "
+                    "}\nshow b\n",
+          .effects = "none",
+          .mismatches = "11:6 Argument given console allowed none taker show\n" },
         // Here the direction is the other one.
-        { "let run (s: Sink<(str -> unit uses none)>) = ()\n"
-          "let s: Sink<(str -> unit uses console)> = { put = fun f -> f \"a\" }\nrun s\n",
-          "none" },
-        { "let run (s: Sink<(str -> unit uses console)>) = s.put loud\n"
-          "let s: Sink<(str -> unit uses none)> = { put = fun f -> f \"a\" }\nrun s\n",
-          "console",
-          "11:5 Argument given console allowed none taker s\n" },
+        { .source = "let run (s: Sink<(str -> unit uses none)>) = ()\n"
+                    "let s: Sink<(str -> unit uses console)> = { put = fun f -> f \"a\" }\nrun s\n",
+          .effects = "none" },
+        { .source = "let run (s: Sink<(str -> unit uses console)>) = s.put loud\n"
+                    "let s: Sink<(str -> unit uses none)> = { put = fun f -> f \"a\" }\nrun s\n",
+          .effects = "console",
+          .mismatches = "11:5 Argument given console allowed none taker s\n" },
     };
     for (auto const& [rest, effects, mismatches]: rows)
     {
@@ -404,27 +450,29 @@ TEST_CASE("EffectInference: a type that stands for another one, with parameters"
 TEST_CASE("EffectInference: every part of an expression counts", "[frontend][effects]")
 {
     checkMain({
-        { "(println >> ignore) \"a\"\n", "console" },
-        { "(ignore << println) \"a\"\n", "console" },
-        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\ngo (fun a b -> println b)\n", "console" },
-        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\n"
-          "let first (a: str) =\n    println a\n    fun (b: str) -> ()\ngo first\n",
-          "console" },
-        { "match 1 with\n| n when env \"A\" == None -> ()\n| _ -> ()\n", "env" },
-        { "ignore [for n in [1] when env \"A\" == None -> n]\n", "env" },
-        { "try () finally println 1\n", "console" },
-        { "while env \"A\" == None do ()\n", "env, diverge" },
-        { "ignore (true && env \"A\" == None)\n", "env" },
-        { "ignore (true || env \"A\" == None)\n", "env" },
-        { "ignore (None == env \"A\")\n", "env" },
-        { "ignore (1 + rand 1 2)\n", "random" },
-        { "ignore ([1; 2][rand 0 1])\n", "random" },
-        { "ignore (& echo (toText (rand 0 1)))\n", "random" },
-        { "ignore ((Some (fun () -> println 1)).map (fun g -> g ()))\n", "console" },
-        { "let f (r: result<i64, (unit -> unit uses console)>) =\n"
-          "    try\n        ignore (r?)\n        Ok 1\n    with\n    | Error g ->\n        g ()\n        1\n"
-          "ignore (f (Ok 1))\n",
-          "console" },
+        { .source = "(println >> ignore) \"a\"\n", .effects = "console" },
+        { .source = "(ignore << println) \"a\"\n", .effects = "console" },
+        { .source = "let go (f: str -> str -> unit) = f \"a\" \"b\"\ngo (fun a b -> println b)\n",
+          .effects = "console" },
+        { .source = "let go (f: str -> str -> unit) = f \"a\" \"b\"\n"
+                    "let first (a: str) =\n    println a\n    fun (b: str) -> ()\ngo first\n",
+          .effects = "console" },
+        { .source = "match 1 with\n| n when env \"A\" == None -> ()\n| _ -> ()\n", .effects = "env" },
+        { .source = "ignore [for n in [1] when env \"A\" == None -> n]\n", .effects = "env" },
+        { .source = "try () finally println 1\n", .effects = "console" },
+        { .source = "while env \"A\" == None do ()\n", .effects = "env, diverge" },
+        { .source = "ignore (true && env \"A\" == None)\n", .effects = "env" },
+        { .source = "ignore (true || env \"A\" == None)\n", .effects = "env" },
+        { .source = "ignore (None == env \"A\")\n", .effects = "env" },
+        { .source = "ignore (1 + rand 1 2)\n", .effects = "random" },
+        { .source = "ignore ([1; 2][rand 0 1])\n", .effects = "random" },
+        { .source = "ignore (& echo (toText (rand 0 1)))\n", .effects = "random" },
+        { .source = "ignore ((Some (fun () -> println 1)).map (fun g -> g ()))\n", .effects = "console" },
+        { .source = "let f (r: result<i64, (unit -> unit uses console)>) =\n"
+                    "    try\n        ignore (r?)\n        Ok 1\n    with\n    | Error g ->\n        g ()\n  "
+                    "      1\n"
+                    "ignore (f (Ok 1))\n",
+          .effects = "console" },
     });
     // What a function in a returned list may be given stays there.
     CHECK(mismatchesOf(analysed("let hs () = [fun (g: unit -> unit uses net) -> g ()]\n"
@@ -460,18 +508,22 @@ TEST_CASE("EffectInference: the catalogue says something about every function", 
 TEST_CASE("EffectInference: the order of a group does not matter", "[frontend][effects]")
 {
     checkMain({
-        { "let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\nf 1\n", "console" },
-        { "let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
-          "and b = fun (y: i64) -> println y\na 1\n",
-          "console" },
-        { "let f () =\n    let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
-          "    and b = fun (y: i64) -> println y\n    a 1\nf ()\n",
-          "console" },
-        { "let f () =\n    let rec a (x: i64): unit = b x\n    and b = fun (y: i64) -> println y\n    a 1\nf "
-          "()\n",
-          "console" },
-        { "let rec f (x: i64): unit = g ignore x\nand g = fun k (y: i64) -> k y\nf 1\n", "none" },
-        { "let rec f (x: i64): unit = g println x\nand g = fun k (y: i64) -> k y\nf 1\n", "console" },
+        { .source = "let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\nf 1\n",
+          .effects = "console" },
+        { .source = "let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+                    "and b = fun (y: i64) -> println y\na 1\n",
+          .effects = "console" },
+        { .source = "let f () =\n    let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+                    "    and b = fun (y: i64) -> println y\n    a 1\nf ()\n",
+          .effects = "console" },
+        { .source = "let f () =\n    let rec a (x: i64): unit = b x\n    and b = fun (y: i64) -> println y\n "
+                    "   a 1\nf "
+                    "()\n",
+          .effects = "console" },
+        { .source = "let rec f (x: i64): unit = g ignore x\nand g = fun k (y: i64) -> k y\nf 1\n",
+          .effects = "none" },
+        { .source = "let rec f (x: i64): unit = g println x\nand g = fun k (y: i64) -> k y\nf 1\n",
+          .effects = "console" },
     });
     CHECK(arrowsOf(analysed("let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\n"), "f")
           == "console");
@@ -500,18 +552,19 @@ TEST_CASE("EffectInference: a local declaration hides no parameter of the functi
 
 TEST_CASE("EffectInference: an endless sequence is no effect until it runs", "[frontend][effects]")
 {
-    checkMain({ { "let x = seq { while true do yield 1 }\n", "none" } });
+    checkMain({ { .source = "let x = seq { while true do yield 1 }\n", .effects = "none" } });
 }
 
 TEST_CASE("EffectInference: callers count what a function declares", "[frontend][effects]")
 {
     checkMain({
-        { "let run f\n    uses console\n  =\n    println \"x\"\n    f ()\n"
-          "run (fun () -> ignore (fetch \"a\"))\n",
-          "console, fs.write, net, random" },
-        { "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore ((mk \"a\") ())\n",
-          "fs.write, net, random" },
-        { "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore (mk \"a\")\n", "none" },
+        { .source = "let run f\n    uses console\n  =\n    println \"x\"\n    f ()\n"
+                    "run (fun () -> ignore (fetch \"a\"))\n",
+          .effects = "console, fs.write, net, random" },
+        { .source = "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore ((mk \"a\") ())\n",
+          .effects = "fs.write, net, random" },
+        { .source = "let mk (u: str)\n    uses none\n  = fun () -> fetch u\nignore (mk \"a\")\n",
+          .effects = "none" },
     });
     auto const idle = analysed("let f ()\n    uses net\n  = ()\nf ()\n");
     CHECK(mainOf(idle) == "net");
@@ -598,7 +651,7 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
         auto endings = Endings {};
         endings.functions.emplace(
             node, EndingOf { .ending = Ending::NotShown, .range = {}, .measure = std::move(measure) });
-        return inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node);
+        return inferEffects(source.file, {}, endings, Catalogue::builtIn(), {}).bodies.at(node);
     };
     CHECK(toString(effectsWith({}).complete) == "diverge");
     CHECK(toString(effectsWith("n").complete) == "none");
@@ -616,7 +669,7 @@ TEST_CASE("EffectInference: a recursion of which nothing is known may never end"
         auto const node = source.file.resolved.bindings.front().node;
         auto const effectsWith = [&](Endings const& endings) {
             return toString(
-                inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node).complete);
+                inferEffects(source.file, {}, endings, Catalogue::builtIn(), {}).bodies.at(node).complete);
         };
         CHECK(effectsWith({}) == "diverge");
         CHECK(effectsWith({ .functions = { { node, { .ending = Ending::Shown } } } }) == "none");
@@ -731,7 +784,7 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
     }
     // A `while` of which nothing is said may not end.
     auto const loop = inferred("while true do ()\n");
-    CHECK(toString(inferEffects(loop.file, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
+    CHECK(toString(inferEffects(loop.file, {}, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
 }
 
 TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]")
@@ -785,7 +838,7 @@ TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]"
         auto const timeFor = [&](int count) {
             auto const file = inferred(make(count));
             REQUIRE(file.diagnostics.empty());
-            return timeOf([&] { std::ignore = inferEffects(file.file, {}, Catalogue::builtIn(), {}); });
+            return timeOf([&] { std::ignore = inferEffects(file.file, {}, {}, Catalogue::builtIn(), {}); });
         };
         auto const shorter = std::max(timeFor(half), Shortest);
         CHECK(timeFor(2 * half) < MaxGrowth * shorter);
@@ -801,7 +854,7 @@ TEST_CASE("EffectInference: what the code of the library does is what it declare
         auto endings = loopsIn(file.resolved.file);
         for (auto& loop: endings.loops | std::views::values)
             loop.ending = Ending::Shown;
-        auto const effects = inferEffects(file, endings, builtInLibrary().catalogue, {});
+        auto const effects = inferEffects(file, {}, endings, builtInLibrary().catalogue, {});
         CHECK(effects.notKnown.empty());
         CHECK(mismatchesOf({ .source = {}, .effects = effects }).empty());
         for (auto const& binding: file.resolved.bindings)
@@ -830,7 +883,7 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
         if (!file.diagnostics.empty())
             continue;
         ++count;
-        auto const effects = inferEffects(file.file, {}, Catalogue::builtIn(), {});
+        auto const effects = inferEffects(file.file, {}, {}, Catalogue::builtIn(), {});
         CHECK(effects.notKnown.empty());
         CHECK(std::ranges::none_of(effects.mismatches, [](EffectMismatch const& each) {
             return each.kind == EffectMismatch::Kind::TooLarge;

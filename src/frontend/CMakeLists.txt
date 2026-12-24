@@ -7,6 +7,8 @@ add_library(endo-frontend-objects OBJECT
     Analysis.cpp
     AnalysisEffects.hpp
     AnalysisEffects.cpp
+    AnalysisOwners.hpp
+    AnalysisOwners.cpp
     AnalysisNames.hpp
     AnalysisNames.cpp
     Diagnostic.hpp
@@ -156,6 +158,8 @@ add_library(endo-frontend-objects OBJECT
     check/Ownership.cpp
     check/OwnershipAnalysis.hpp
     check/OwnershipArms.cpp
+    check/OwnershipRemarks.hpp
+    check/OwnershipRemarks.cpp
     check/OwnershipWarnings.cpp
     check/PatternMatrix.hpp
     check/PatternMatrix.cpp

@@ -129,11 +129,6 @@ TEST_CASE("PromptCheck: mistakes", "[frontend][prompt][tree]")
     CHECK_THAT(shapeOfLine("let private x = 1"), ContainsSubstring("'private' has no meaning at the prompt"));
     CHECK_THAT(shapeOfLine("let f x requires x > 0 = x + 1"),
                ContainsSubstring("'requires' is not supported yet"));
-    // Nothing checks the effects of a line yet, so none may promise any.
-    CHECK_THAT(shapeOfLine("let f (x: i64): unit uses console = println x"),
-               ContainsSubstring("'uses' is not supported yet"));
-    CHECK_THAT(shapeOfLine("let f (g: i64 -> unit uses console) = g 1"),
-               ContainsSubstring("'uses' is not supported yet"));
     CHECK_THAT(shapeOfLine("read name"),
                ContainsSubstring("'read' does not set a variable") && !ContainsSubstring("files"));
 }

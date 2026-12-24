@@ -298,6 +298,7 @@ std::optional<Hover> hoverAt(Analysis const& analysis, SourcePosition position)
         return hoverOfWord(analysis, position);
     auto documentation = documentationOf(analysis, *name->symbol);
     auto signature = signatureOf(analysis, *name, documentation);
+    signature.remarks.append_range(analysis.ownersOf(*name->symbol, documentation.parameters));
     return Hover { .range = name->range,
                    .signature = std::move(signature.text),
                    .effects = std::move(signature.effects),

@@ -73,7 +73,10 @@ void EffectGraph::pass(EffectEdgeId id)
         return;
     auto const isDeclared = includes(next.count, EffectCount::Declared);
     auto const declared = isDeclared ? from.declared - to.value.declared : EffectSet {};
-    auto const real = includes(next.count, EffectCount::Real) ? from.real - to.value.real : EffectSet {};
+    auto const given = next.kind == EffectEdgeKind::Undeclared
+                           ? from.real - typedtree::withImplied(from.declared)
+                           : from.real;
+    auto const real = includes(next.count, EffectCount::Real) ? given - to.value.real : EffectSet {};
     auto const added = (declared | real) - to.value.all();
     auto const passesUnknowns = isDeclared || next.count == EffectCount::RealAndUnknown;
     auto const areUnknownsMissing =

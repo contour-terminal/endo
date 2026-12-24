@@ -36,9 +36,9 @@ struct EndingOf
     std::string measure;
     /// If several functions call each other, the first of them in the file, at its NamePattern. Those with
     /// the same one end together or not at all.
-    std::optional<syntax::NodeId> circle {};
+    std::optional<syntax::NodeId> circle;
     /// Then also the one that is called at `range`.
-    std::optional<syntax::NodeId> callee {};
+    std::optional<syntax::NodeId> callee;
 };
 
 /// What repeats in a file.
@@ -99,7 +99,7 @@ struct BodyEffects
     bool hasOthers = false;
     /// Its own type variables that cannot stand for a type that holds a ref, see EffectScheme::shown: indices
     /// in Generics::variables, ascending.
-    std::vector<uint32_t> shown {};
+    std::vector<uint32_t> shown;
 };
 
 /// A function that is given where its effects are not allowed.

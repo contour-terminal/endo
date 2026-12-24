@@ -15,13 +15,6 @@ namespace
     /// What messages say about a value of which only the type variable is known.
     constexpr auto AnyKind = OwnedKind { .finishedBy = {}, .verb = "finish", .participle = "finished" };
 
-    [[nodiscard]] bool isCode(typedtree::Type const& type)
-    {
-        return std::holds_alternative<typedtree::FunctionType>(type)
-               || std::holds_alternative<typedtree::LazyType>(type)
-               || std::holds_alternative<typedtree::SeqType>(type);
-    }
-
     [[nodiscard]] bool isCodeOrOpen(typedtree::Type const& type)
     {
         return isCode(type) || std::holds_alternative<typedtree::TypeVariable>(type);
@@ -37,6 +30,13 @@ namespace
         };
     }
 } // namespace
+
+bool isCode(typedtree::Type const& type)
+{
+    return std::holds_alternative<typedtree::FunctionType>(type)
+           || std::holds_alternative<typedtree::LazyType>(type)
+           || std::holds_alternative<typedtree::SeqType>(type);
+}
 
 OwnedValues::OwnedValues(RuleInput const& input):
     _catalogue { input.catalogue },

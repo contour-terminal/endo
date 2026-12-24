@@ -9,7 +9,6 @@
 #include <variant>
 
 #include <frontend/check/KeptValues.hpp>
-#include <frontend/check/Resolver.hpp>
 #include <frontend/check/ValueParts.hpp>
 #include <frontend/check/ValueSources.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -203,22 +202,26 @@ std::vector<syntax::Expr const*> ValueSources::givenOnBy(syntax::Expr const& cal
     return found;
 }
 
-std::map<std::string, ResultSources, std::less<>> ValueSources::functions() const
+std::unordered_map<syntax::NodeId, ResultSources> ValueSources::functions() const
 {
-    auto result = std::map<std::string, ResultSources, std::less<>> {};
-    for (auto const& [binding, name]:
-         std::views::zip(_file.resolved.bindings, interfaceNamesOf(_file.resolved)))
+    auto result = std::unordered_map<syntax::NodeId, ResultSources> {};
+    for (auto const& [node, function]: _functions)
     {
-        auto const known = _functions.find(binding.node);
-        if (!name || known == _functions.end() || binding.kind == BindingKind::Setter)
-            continue;
-        auto const& [given, parameters, storage] = known->second;
-        auto const isUnsure = given.isUnsure || given.isCircle || !given.locals.empty();
-        auto sources = ResultSources { .hasNew = given.hasNew,
-                                       .isUnsure = isUnsure,
-                                       .owner = given.owner,
-                                       .parameters = parameters,
-                                       .stored = {} };
+        auto const& [given, parameters, storage] = function;
+        auto const isLocal = !std::ranges::contains(_file.resolved.bindings, node, &ResolvedBinding::node);
+        // A local function can give a value of the code around it.
+        auto const isOfNames = isLocal
+                               && std::ranges::all_of(given.locals | std::views::values,
+                                                      [](auto const& each) { return !each.isFunction; });
+        auto sources = ResultSources {
+            .hasNew = given.hasNew,
+            .isUnsure = given.isUnsure || given.isCircle || (!given.locals.empty() && !isOfNames),
+            .owner = given.owner.empty() && !given.locals.empty() && isOfNames
+                         ? std::string { given.locals.begin()->second.text }
+                         : given.owner,
+            .parameters = parameters,
+            .stored = {},
+        };
         // Nobody can look into the functions around it, so a parameter without an entry is not sure.
         sources.stored.assign(parameters.size(), { .canBeStored = true });
         for (auto const& [stored, parameter]: std::views::zip(sources.stored, storage.parameters))
@@ -229,7 +232,7 @@ std::map<std::string, ResultSources, std::less<>> ValueSources::functions() cons
                 kept = Kept::Unsure;
             else if (kept == Kept::Nothing)
                 kept = Kept::Never;
-        result.insert_or_assign(*name, std::move(sources));
+        result.emplace(node, std::move(sources));
     }
     return result;
 }
@@ -401,7 +404,9 @@ ValueSources::Function ValueSources::functionOf(syntax::Binding const& binding)
         body = lambda->body.get();
     }
     else if (parameters.empty() && _values.isFunction(body->id))
+    {
         return functionIn(*body);
+    }
     return functionOf(parameters, *body);
 }
 
@@ -660,16 +665,21 @@ ValueSources::Held ValueSources::ofBlock(syntax::Expr const& whole,
             forget(*binding.target, held);
             // It can have got its value anywhere in the block.
             if (let->kind == syntax::LetKind::Mutable && isThere(kept))
+            {
                 for (auto const& each: statements)
                     held = both(std::move(held), unknownIn(*each));
+            }
             else if (!isFunction)
             {
                 auto value = named(heldIn(*binding.body), kept);
                 auto const canBeStored = value.hasNew && staysAfter(whole, *binding.target) != Stays::Never;
                 held = both(std::move(held), unsureIf(std::move(value), canBeStored));
             }
-            else if (isThere(kept)) // Something holds the function, which can be called there.
+            else if (isThere(kept))
+            {
+                // Something holds the function, which can be called there.
                 held = both(std::move(held), unknownIn(*binding.body));
+            }
         }
     }
     return held;

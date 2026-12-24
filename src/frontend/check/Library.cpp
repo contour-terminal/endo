@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <ranges>
 #include <span>
 #include <string>
@@ -62,9 +63,15 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
             { .file = typed, .catalogue = *catalogue, .imported = {}, .part = nullptr, .ownership = nullptr }
         };
         auto const sources = ValueSources { typed, values }.functions();
+        auto nodes = std::map<std::string, syntax::NodeId, std::less<>> {};
+        for (auto const& [binding, name]:
+             std::views::zip(typed.resolved.bindings, interfaceNamesOf(typed.resolved)))
+            if (name && binding.kind != BindingKind::Setter)
+                nodes.insert_or_assign(*name, binding.node);
         for (auto const& [name, type]: typed.exports)
         {
-            auto const known = sources.find(name);
+            auto const node = nodes.find(name);
+            auto const known = node == nodes.end() ? sources.end() : sources.find(node->second);
             limits.emplace(
                 libraryNameOf(file.name, name),
                 BodyFacts { .variables = type.variables,
@@ -86,8 +93,18 @@ std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
     {
         auto reports = Reports {};
         auto const endings = findEndings(file, library.catalogue, {}, reports);
-        checkEffects({ .file = file, .catalogue = library.catalogue, .imported = {}, .part = nullptr },
-                     inferEffects(file, endings, library.catalogue, {}),
+        // The tests of the library look for mistakes about owners.
+        auto aboutOwners = Reports {};
+        auto const noImports = ModuleExports {};
+        auto input = RuleInput { .file = file,
+                                 .catalogue = library.catalogue,
+                                 .imported = noImports,
+                                 .part = nullptr,
+                                 .ownership = nullptr };
+        auto const ownership = findOwnership(input, aboutOwners);
+        input.ownership = &ownership;
+        checkEffects(input,
+                     inferEffects(file, ownership, endings, library.catalogue, {}),
                      endings,
                      EffectPlace::Library,
                      ImportedModules::Right,

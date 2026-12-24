@@ -173,14 +173,18 @@ namespace
             for (auto const& statement: statements)
             {
                 if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                {
                     fill(*type, prefix);
+                }
                 else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
                 {
                     if (_file.effects)
                         fill(*property);
                 }
                 else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+                {
                     fill(*let);
+                }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
@@ -345,9 +349,14 @@ ModuleInterface interfaceOf(TypedFile const& file,
         if (auto const type = file.exports.find(valueName); type != file.exports.end())
             value.type = withModule(type->second);
     if (ownership != nullptr)
-        for (auto& [valueName, value]: interface.values)
-            if (auto const known = ownership->functions.find(valueName); known != ownership->functions.end())
-                value.sources = known->second;
+        for (auto const& [binding, valueName]:
+             std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+            if (valueName && binding.kind != BindingKind::Setter)
+            {
+                auto const known = ownership->functions.find(binding.node);
+                interface.values.at(*valueName).sources =
+                    known == ownership->functions.end() ? ResultSources {} : known->second;
+            }
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);

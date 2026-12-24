@@ -85,9 +85,9 @@ class ValueSources
     ///         is passed on do not count.
     [[nodiscard]] std::vector<syntax::Expr const*> givenOnBy(syntax::Expr const& call);
 
-    /// @return What is known about the functions at the top level and the properties that can be read, by
-    ///         the names of interfaceNamesOf().
-    [[nodiscard]] std::map<std::string, ResultSources, std::less<>> functions() const;
+    /// @return What is known about the functions, also the local ones, and the halves of properties, by their
+    ///         patterns.
+    [[nodiscard]] std::unordered_map<syntax::NodeId, ResultSources> functions() const;
 
   private:
     /// Tells apart what is in a value: a local, or a `_` that stands for an argument.

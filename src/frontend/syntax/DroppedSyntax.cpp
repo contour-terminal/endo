@@ -3,6 +3,9 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <ranges>
+#include <string>
+#include <string_view>
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/DroppedSyntax.hpp>
@@ -149,6 +152,55 @@ namespace
     [[nodiscard]] bool hasDo(std::string_view text)
     {
         return hasSemicolonBefore(text, "do");
+    }
+
+    /// @return What stands between `in` and the `;` in `for x in …; do`.
+    [[nodiscard]] std::string_view wordsOfLoop(std::string_view text)
+    {
+        auto const behindName = [&] {
+            auto const rest = withoutBlanks(text.substr(std::string_view { "for" }.size()));
+            return withoutBlanks(rest.substr(simpleName(rest).size()));
+        }();
+        if (!startsWithWord(behindName, "in"))
+            return {};
+        auto const words = withoutBlanks(behindName.substr(2));
+        return withoutBlanksBehind(
+            words.substr(0, findOutside(words, [](std::string_view rest) { return rest.front() == ';'; })));
+    }
+
+    /// The loop in Endo for `for x in …; do`, up to the command: over files, the lines of a command, or
+    /// words.
+    [[nodiscard]] std::string loopOf(std::string_view text)
+    {
+        auto const name = simpleName(withoutBlanks(text.substr(std::string_view { "for" }.size())));
+        auto const words = wordsOfLoop(text);
+        auto const isPlain =
+            !words.empty() && words.find_first_of("$`'\"\\{}()<>|&~") == std::string_view::npos;
+        auto list = std::string {};
+        if (words.starts_with("$(") && words.ends_with(')'))
+        {
+            // Of several commands, the `&` and the pipe would only belong to one.
+            auto const command = words.substr(2, words.size() - 3);
+            auto const isSingle =
+                command.find_first_of(";&\n") == std::string_view::npos && !command.contains("||");
+            if (isSingle)
+                list = std::format("(& {} | (lines))?", command);
+        }
+        else if (isPlain && words.find_first_of("*?[") != std::string_view::npos)
+        {
+            list = std::format("(& ls -d {} | (lines))?", words);
+        }
+        else if (isPlain)
+        {
+            for (auto const word: words | std::views::split(' '))
+                if (!word.empty())
+                    list += std::format("{}\"{}\"", list.empty() ? "" : "; ", std::string_view { word });
+            list = std::format("[{}]", list);
+        }
+        auto loop = std::format("for {} in {} do & cmd ({})", name, list, name);
+        if (name.empty() || list.empty() || list.size() > MaxRepeatedCode || !isCode(loop))
+            loop = R"(for x in ["a"; "b"] do & cmd (x))";
+        return loop;
     }
 
     /// `case $1 in`
@@ -343,8 +395,9 @@ namespace
           .matches = hasThen },
         { .entry = { .start = "for ",
                      .message = "'; do' is not used",
-                     .hint = R"(write for x in ["a"; "b"] do & cmd, without ';' and without 'done')" },
-          .matches = hasDo },
+                     .hint = "write {}, without ';' and without 'done'" },
+          .matches = hasDo,
+          .subject = loopOf },
         { .entry = { .start = "while ",
                      .message = "'; do' is not used",
                      .hint = "write while … do & cmd, without ';' and without 'done'" },

@@ -192,7 +192,9 @@ void ValueSources::follow(Part const& part, Flow& flow)
     else if constexpr (std::is_same_v<Part, syntax::Stmt>)
     {
         if (auto const* const loop = std::get_if<syntax::For>(&part.node))
+        {
             noteHeld(*loop->pattern, *loop->source, InCode::No, flow);
+        }
         else if (auto const* const let = std::get_if<syntax::Let>(&part.node))
         {
             for (auto const& binding: let->bindings)

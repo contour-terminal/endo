@@ -21,10 +21,10 @@ namespace
     struct CausePhrase
     {
         CauseKind kind {};
-        std::string_view before;    ///< Stands in front of the name.
-        std::string_view behind;    ///< Stands behind it.
-        std::string_view unnamed;   ///< The whole, if there is no name.
-        std::string_view ending {}; ///< What may never finish; if empty, that is the name.
+        std::string_view before;  ///< Stands in front of the name.
+        std::string_view behind;  ///< Stands behind it.
+        std::string_view unnamed; ///< The whole, if there is no name.
+        std::string_view ending;  ///< What may never finish; if empty, that is the name.
     };
 
     constexpr auto CausePhrases = std::to_array<CausePhrase>({
@@ -70,6 +70,15 @@ namespace
                    : std::format("{}{}{}", phrase.before, cause.name, phrase.behind);
     }
 
+    /// @return What may never finish, for the end of a message.
+    [[nodiscard]] std::string endlessPart(EffectCause const& cause)
+    {
+        auto const& phrase = *std::ranges::find(CausePhrases, cause.kind, &CausePhrase::kind);
+        if (!phrase.ending.empty())
+            return std::string { phrase.ending };
+        return cause.name.empty() ? "this" : std::format("'{}'", cause.name);
+    }
+
     /// @param who Who may never finish, with what follows it: `'f' may` or `it may also`.
     [[nodiscard]] std::string endlessMessage(std::string_view who, EffectCause const& cause)
     {
@@ -79,19 +88,26 @@ namespace
         if (cause.kind == CauseKind::Recursion)
             return std::format(
                 "{} never finish, since {} and nothing shows that this ends", who, toString(cause));
-        auto const& phrase = *std::ranges::find(CausePhrases, cause.kind, &CausePhrase::kind);
         return std::format("{} never finish, since {}, and nothing shows that {} ends",
                            who,
                            toString(cause),
-                           !phrase.ending.empty() ? std::string { phrase.ending }
-                           : cause.name.empty()   ? std::string { "this" }
-                                                  : std::format("'{}'", cause.name));
+                           endlessPart(cause));
     }
 
     [[nodiscard]] std::size_t countOf(EffectSet effects)
     {
         return static_cast<std::size_t>(std::ranges::count_if(
             typedtree::EffectInfos, [&](auto const& info) { return effects.contains(info.effect); }));
+    }
+
+    /// @param all The effects that the reader already knows about.
+    /// @param some Those of them that a function uses.
+    /// @return The second ones, as the object of a sentence.
+    [[nodiscard]] std::string objectFor(EffectSet all, EffectSet some)
+    {
+        if (some != all)
+            return inWords(some);
+        return countOf(all) == 1 ? "it" : "them";
     }
 
     /// Follows effects from function to function.
@@ -114,14 +130,13 @@ namespace
             if (next.empty())
                 return;
             if (next.front().isAboutEnding())
+            {
                 notes.push_back(noteAt(next.front().cause.range,
                                        endlessMessage(std::format("'{}' may", name), next.front().cause)));
+            }
             else
             {
-                auto const isAll = next.front().effects == reason.effects;
-                auto const what = !isAll                         ? inWords(next.front().effects)
-                                  : countOf(reason.effects) == 1 ? std::string { "it" }
-                                                                 : std::string { "them" };
+                auto const what = objectFor(reason.effects, next.front().effects);
                 notes.push_back(
                     noteAt(next.front().cause.range,
                            std::format("'{}' uses {}, since {}", name, what, toString(next.front().cause))));

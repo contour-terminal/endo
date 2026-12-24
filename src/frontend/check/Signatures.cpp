@@ -20,6 +20,7 @@
 #include <frontend/SourcePosition.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/OpenFacts.hpp>
+#include <frontend/check/OwnershipRemarks.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <frontend/check/Target.hpp>
@@ -39,24 +40,25 @@ namespace
     class SignatureWriter
     {
       public:
-        /// @param file The module; must outlive this object.
-        /// @param imported The modules that it imports.
-        /// @param source Its text.
-        SignatureWriter(TypedFile const& file, ModuleExports const& imported, std::string_view source):
-            _file { file },
-            _lines { std::string { source } },
+        /// @param module The module; must outlive this object.
+        /// @param catalogue The built-in functions; must outlive this object.
+        SignatureWriter(ExaminedFile const& module, Catalogue const& catalogue):
+            _file { module.typed },
+            _imported { module.imported },
+            _catalogue { catalogue },
+            _lines { module.source },
             // Without a name, the types of the file are written without the module in front of them.
-            _interface { interfaceOf(file, {}, imported) },
-            _facts { openFactsOf(file, imported) }
+            _interface { interfaceOf(module.typed, {}, module.imported, &module.ownership) },
+            _facts { openFactsOf(module.typed, module.imported) }
         {
             for (auto const& [binding, valueName]:
-                 std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+                 std::views::zip(_file.resolved.bindings, interfaceNamesOf(_file.resolved)))
             {
                 _last.insert_or_assign(binding.name, binding.node);
                 if (valueName)
                     _valueNames.insert_or_assign(binding.name, *valueName);
             }
-            collect(file.resolved.file.statements);
+            collect(_file.resolved.file.statements);
         }
 
         [[nodiscard]] std::string run() &&
@@ -78,14 +80,19 @@ namespace
         {
             constexpr auto Breaks =
                 std::to_array<std::string_view>({ "\r", "\v", "\f", "\u0085", "\u2028", "\u2029" });
+            // 0 if none stands at the start.
+            auto const breakSizeOf = [&](std::string_view rest) {
+                for (auto const each: Breaks)
+                    if (rest.starts_with(each))
+                        return each.size();
+                return std::size_t { 0 };
+            };
             auto plain = std::string {};
             while (!text.empty())
             {
-                auto const found =
-                    std::ranges::find_if(Breaks, [&](auto const each) { return text.starts_with(each); });
-                auto const isBreak = found != Breaks.end();
-                plain += isBreak ? ' ' : text.front();
-                text.remove_prefix(isBreak ? found->size() : 1);
+                auto const breakSize = breakSizeOf(text);
+                plain += breakSize != 0 ? ' ' : text.front();
+                text.remove_prefix(std::max(breakSize, std::size_t { 1 }));
             }
             return plain;
         }
@@ -101,8 +108,10 @@ namespace
                         _definitions.emplace(binding.target->id, &binding);
                 }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
                         collect(block->statements);
+                }
             }
         }
 
@@ -156,6 +165,7 @@ namespace
                     addReading(path);
                     addConditions(path, binding);
                     addEnding(path);
+                    addOwners(path, parameterNamesOf(binding));
                     continue;
                 }
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
@@ -168,6 +178,7 @@ namespace
                     if (mayBe(_facts.names.at(path).isOfOthers))
                         addRemark(HiddenConditions);
                     addEnding(path);
+                    addOwners(path, {});
                 });
             }
         }
@@ -198,6 +209,7 @@ namespace
             if (mayBe(_facts.names.at(path).isOfOthers))
                 addRemark(HiddenConditions);
             addEnding(path);
+            addOwners(path, {});
         }
 
         /// @param path A name that is not private.
@@ -220,6 +232,23 @@ namespace
         {
             if (mayBe(_facts.names.at(path).waitsForProof))
                 addRemark(EndingWaits);
+        }
+
+        /// Adds who closes the values that go in and come out.
+        /// @param parameters See addDefinition().
+        void addOwners(std::string const& path, std::span<std::string const> parameters)
+        {
+            auto const& value = valueAt(path);
+            if (!value.type)
+                return;
+            for (auto const& remark: ownershipRemarks({ .type = *value.type,
+                                                        .sources = value.sources,
+                                                        .kind = value.kind,
+                                                        .parameters = parameters },
+                                                      _file,
+                                                      _imported,
+                                                      _catalogue.ownedKinds()))
+                addRemark(remark);
         }
 
         /// Writes a name with its type, and says so if something about it is not known.
@@ -504,6 +533,8 @@ namespace
         // }}}
 
         TypedFile const& _file;
+        ModuleExports const& _imported;
+        Catalogue const& _catalogue;
         SourceLines _lines;
         ModuleInterface _interface;
         OpenFactsOfFile _facts;
@@ -525,9 +556,9 @@ bool hasSignatureHeader(std::string_view text)
     return line == SignatureHeader;
 }
 
-std::string signaturesOf(TypedFile const& file, ModuleExports const& imported, std::string_view source)
+std::string signaturesOf(ExaminedFile const& file, Catalogue const& catalogue)
 {
-    return SignatureWriter { file, imported, source }.run();
+    return SignatureWriter { file, catalogue }.run();
 }
 
 } // namespace endo::frontend

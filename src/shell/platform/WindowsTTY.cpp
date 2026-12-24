@@ -10,7 +10,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
+
+#include <platform/Streams.hpp>
 
 #if defined(_WIN32)
     #include <windows.h>
@@ -152,15 +155,12 @@ std::optional<char> WindowsTTY::readCharWithTimeout(std::chrono::milliseconds ti
 
 void WindowsTTY::writeToStdout(std::string_view str) const
 {
-    DWORD written = 0;
-    WriteFile(_hStdout, str.data(), static_cast<DWORD>(str.size()), &written, nullptr);
+    std::ignore = platform::writeAll(_hStdout, str);
 }
 
 void WindowsTTY::writeToStderr(std::string_view str) const
 {
-    auto const hStderr = GetStdHandle(STD_ERROR_HANDLE);
-    DWORD written = 0;
-    WriteFile(hStderr, str.data(), static_cast<DWORD>(str.size()), &written, nullptr);
+    std::ignore = platform::writeAll(GetStdHandle(STD_ERROR_HANDLE), str);
 }
 
 bool WindowsTTY::isStderrTerminal() const noexcept

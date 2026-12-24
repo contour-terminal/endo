@@ -289,10 +289,10 @@ namespace
                 auto const& binding = let.bindings[index];
                 if (std::holds_alternative<TopLevelRef>(*orNoTarget(targetOf(binding.target->id))))
                     _locals = {};
-                auto value =
+                auto const value =
                     visitDefinition(binding, isRecursive ? std::optional { first + index } : std::nullopt);
                 if (!isRecursive)
-                    define(let, binding, std::move(value));
+                    define(let, binding, value);
             }
         }
 
@@ -322,10 +322,10 @@ namespace
         }
 
         /// Makes the names of a `let` known behind it.
-        void define(syntax::Let const& let, syntax::Binding const& binding, Value value)
+        void define(syntax::Let const& let, syntax::Binding const& binding, Value const& value)
         {
             auto const isVariable = let.kind == syntax::LetKind::Mutable;
-            bind(*binding.target, isVariable ? Value {} : std::move(value));
+            bind(*binding.target, isVariable ? Value {} : value);
             auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node);
             auto* const known = name == nullptr ? nullptr : knownOf(targetOf(binding.target->id));
             if (known == nullptr)
@@ -746,12 +746,12 @@ namespace
                 };
                 auto const isLimitedDown = isLimitedFor(SizeRelation::Less);
                 auto const isLimitedUp = isLimitedFor(SizeRelation::More);
-                if (isLimitedDown || isLimitedUp)
+                if (isLimitedDown && isLimitedUp)
+                    add(both, { { .parameter = limit.parameter, .bound = Bound::Unknown } });
+                else if (isLimitedDown || isLimitedUp)
                     add(both,
                         { { .parameter = limit.parameter,
-                            .bound = isLimitedDown && isLimitedUp ? Bound::Unknown
-                                     : isLimitedDown              ? Bound::Above
-                                                                  : Bound::Below } });
+                            .bound = isLimitedDown ? Bound::Above : Bound::Below } });
             }
             return both;
         }

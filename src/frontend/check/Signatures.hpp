@@ -4,7 +4,8 @@
 #include <string>
 #include <string_view>
 
-#include <frontend/check/Inference.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Checker.hpp>
 
 /// @file Signatures.hpp
 /// Writes down what a module offers, in the language of Natives.endoi, so that people and programs can judge
@@ -25,17 +26,13 @@ inline constexpr auto SignatureHeader =
 /// Writes the types of a module, and then its functions, values and properties, each in the order of the
 /// source and with the `///` lines above it. What the language of these files cannot say yet, such as a
 /// `requires`, stands in comments. What is private is left out. The same file always gives the same text.
-/// Whether a function gives something new or keeps an argument is not written yet: `gives new` and `keeps`.
 ///
-/// Of the rest, it never says less than the module does. A condition that it cannot name, a `let mut`, what a
-/// property can, and an ending that waits for a proof have a comment. Effects that are not known are written
-/// as `process, state`, with a comment that says so.
+/// It never says less than the module does. A condition that it cannot name, a `let mut`, what a property
+/// can, an ending that waits for a proof, and who closes a value have a comment. Effects that are not known
+/// are written as `process, state`, with a comment that says so.
 /// @param file A module without errors, with its effects.
-/// @param imported The modules that it imports.
-/// @param source Its text.
+/// @param catalogue The built-in functions that it was checked with.
 /// @return The text of the `.endoi`, with line feeds only and one at its end.
-[[nodiscard]] std::string signaturesOf(TypedFile const& file,
-                                       ModuleExports const& imported,
-                                       std::string_view source);
+[[nodiscard]] std::string signaturesOf(ExaminedFile const& file, Catalogue const& catalogue);
 
 } // namespace endo::frontend

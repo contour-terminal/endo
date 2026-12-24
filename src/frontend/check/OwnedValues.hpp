@@ -14,6 +14,9 @@
 namespace endo::frontend
 {
 
+/// @return Whether the values of a type are code that can run later: a function, `lazy` or `seq`.
+[[nodiscard]] bool isCode(typedtree::Type const& type);
+
 /// Tells by the types which expressions have to do with values that somebody has to finish.
 ///
 /// A type can be too large to look through. Then all that asks what a value holds says yes, except for the

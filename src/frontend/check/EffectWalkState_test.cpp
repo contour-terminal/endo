@@ -52,79 +52,84 @@ void checkArrows(std::vector<ArrowRow> const& rows)
 TEST_CASE("EffectWalkState: a ref that stays in its function is no effect", "[frontend][effects]")
 {
     checkArrows({
-        { "let count (xs: list<i64>) =\n"
-          "    let n = ref 0\n"
-          "    xs |> each (fun x -> n <- n.value + x)\n"
-          "    n.value\n",
-          "count",
-          "none" },
-        { "let count (xs: list<i64>) =\n"
-          "    let n = ref 0\n"
-          "    let add x = n <- n.value + x\n"
-          "    xs |> each add\n"
-          "    n.value\n",
-          "count",
-          "none" },
+        { .source = "let count (xs: list<i64>) =\n"
+                    "    let n = ref 0\n"
+                    "    xs |> each (fun x -> n <- n.value + x)\n"
+                    "    n.value\n",
+          .name = "count",
+          .arrows = "none" },
+        { .source = "let count (xs: list<i64>) =\n"
+                    "    let n = ref 0\n"
+                    "    let add x = n <- n.value + x\n"
+                    "    xs |> each add\n"
+                    "    n.value\n",
+          .name = "count",
+          .arrows = "none" },
         // The other effects stay.
-        { "let count (xs: list<i64>) =\n"
-          "    let n = ref 0\n"
-          "    xs |> each (fun x ->\n"
-          "        n.value <- n.value + x\n"
-          "        println x)\n"
-          "    n.value\n",
-          "count",
-          "console" },
+        { .source = "let count (xs: list<i64>) =\n"
+                    "    let n = ref 0\n"
+                    "    xs |> each (fun x ->\n"
+                    "        n.value <- n.value + x\n"
+                    "        println x)\n"
+                    "    n.value\n",
+          .name = "count",
+          .arrows = "console" },
         // That of a local function, called in another place.
-        { "let f () =\n"
-          "    let next () =\n"
-          "        let n = ref 0\n"
-          "        n <- 1\n"
-          "        n.value\n"
-          "    let l = lazy (next ())\n"
-          "    next () + force l\n",
-          "f",
-          "none" },
-        { "let f = fun (x: i64) ->\n"
-          "    let n = ref x\n"
-          "    n <- 1\n"
-          "    n.value\n",
-          "f",
-          "none" },
+        { .source = "let f () =\n"
+                    "    let next () =\n"
+                    "        let n = ref 0\n"
+                    "        n <- 1\n"
+                    "        n.value\n"
+                    "    let l = lazy (next ())\n"
+                    "    next () + force l\n",
+          .name = "f",
+          .arrows = "none" },
+        { .source = "let f = fun (x: i64) ->\n"
+                    "    let n = ref x\n"
+                    "    n <- 1\n"
+                    "    n.value\n",
+          .name = "f",
+          .arrows = "none" },
     });
 }
 
 TEST_CASE("EffectWalkState: a ref that others can reach is state", "[frontend][effects]")
 {
     checkArrows({
-        { "let counter () =\n    let n = ref 0\n    fun () -> n <- n.value + 1\n",
-          "counter",
-          "state; state" },
-        { "let counter () =\n    let n = ref 0\n    let next () = n <- n.value + 1\n    next\n",
-          "counter",
-          "state; state" },
-        { "let counter () =\n    let n = ref 0\n    [(fun () -> n <- n.value + 1)]\n",
-          "counter",
-          "state; state" },
-        { "let id x = x\nlet counter () =\n    let n = ref 0\n    id (fun () -> n <- n.value + 1)\n",
-          "counter",
-          "state; state" },
-        { "type Box<'a> = { content: 'a }\n"
-          "let counter () =\n"
-          "    let n = ref 0\n"
-          "    { content = fun () -> n <- n.value + 1 }\n",
-          "counter",
-          "state; state" },
-        { "let later () =\n"
-          "    let n = ref 0\n"
-          "    seq { yield (fun () -> n <- n.value + 1) }\n",
-          "later",
-          "state; state" },
-        { "let bump (c: ref<i64>) = c <- c.value + 1\n", "bump", "state" },
-        { "let f () =\n    let r = ref 0\n    let same = r\n    same.value\n", "f", "state" },
-        { "let f () = [ref 1]\n", "f", "state" },
-        { "let f () =\n    let r = ref 1\n    r\n", "f", "state" },
-        { "let bump (c: ref<i64>) = c <- 1\nlet f () =\n    let r = ref 0\n    bump r\n", "f", "state" },
-        { "let fresh () = [1; 2] |> map ref\n", "fresh", "state" },
+        { .source = "let counter () =\n    let n = ref 0\n    fun () -> n <- n.value + 1\n",
+          .name = "counter",
+          .arrows = "state; state" },
+        { .source = "let counter () =\n    let n = ref 0\n    let next () = n <- n.value + 1\n    next\n",
+          .name = "counter",
+          .arrows = "state; state" },
+        { .source = "let counter () =\n    let n = ref 0\n    [(fun () -> n <- n.value + 1)]\n",
+          .name = "counter",
+          .arrows = "state; state" },
+        { .source =
+              "let id x = x\nlet counter () =\n    let n = ref 0\n    id (fun () -> n <- n.value + 1)\n",
+          .name = "counter",
+          .arrows = "state; state" },
+        { .source = "type Box<'a> = { content: 'a }\n"
+                    "let counter () =\n"
+                    "    let n = ref 0\n"
+                    "    { content = fun () -> n <- n.value + 1 }\n",
+          .name = "counter",
+          .arrows = "state; state" },
+        { .source = "let later () =\n"
+                    "    let n = ref 0\n"
+                    "    seq { yield (fun () -> n <- n.value + 1) }\n",
+          .name = "later",
+          .arrows = "state; state" },
+        { .source = "let bump (c: ref<i64>) = c <- c.value + 1\n", .name = "bump", .arrows = "state" },
+        { .source = "let f () =\n    let r = ref 0\n    let same = r\n    same.value\n",
+          .name = "f",
+          .arrows = "state" },
+        { .source = "let f () = [ref 1]\n", .name = "f", .arrows = "state" },
+        { .source = "let f () =\n    let r = ref 1\n    r\n", .name = "f", .arrows = "state" },
+        { .source = "let bump (c: ref<i64>) = c <- 1\nlet f () =\n    let r = ref 0\n    bump r\n",
+          .name = "f",
+          .arrows = "state" },
+        { .source = "let fresh () = [1; 2] |> map ref\n", .name = "fresh", .arrows = "state" },
     });
     // The parameter of a parameter.
     auto const run = analysed("let run k =\n"
@@ -155,31 +160,43 @@ TEST_CASE("EffectWalkState: a ref that others can reach is state", "[frontend][e
 TEST_CASE("EffectWalkState: a text of a ref reads it", "[frontend][effects]")
 {
     checkArrows({
-        { "let f (r: ref<i64>) = $\"{r}\"\n", "f", "state" },
-        { "let f (r: ref<i64>) = toText r\n", "f", "state" },
-        { "let f (r: ref<i64>) = println r\n", "f", "console, state" },
-        { "let f (r: ref<i64>) = r |> toText\n", "f", "state" },
-        { "let f (r: ref<i64>) = toText (Some [(r, 1)])\n", "f", "state" },
-        { "type C = { n: ref<i64> }\nlet f (c: C) = toText c\n", "f", "state" },
-        { "type C =\n    | Empty\n    | Full of ref<i64>\nlet f (c: C) = $\"{c}\"\n", "f", "state" },
-        { "let f (rs: list<ref<i64>>) = rs |> map toText\n", "f", "state" },
-        { "let f (r: ref<i64>) = (toText >> trim) r\n", "f", "state" },
+        { .source = "let f (r: ref<i64>) = $\"{r}\"\n", .name = "f", .arrows = "state" },
+        { .source = "let f (r: ref<i64>) = toText r\n", .name = "f", .arrows = "state" },
+        { .source = "let f (r: ref<i64>) = println r\n", .name = "f", .arrows = "console, state" },
+        { .source = "let f (r: ref<i64>) = r |> toText\n", .name = "f", .arrows = "state" },
+        { .source = "let f (r: ref<i64>) = toText (Some [(r, 1)])\n", .name = "f", .arrows = "state" },
+        { .source = "type C = { n: ref<i64> }\nlet f (c: C) = toText c\n", .name = "f", .arrows = "state" },
+        { .source = "type C =\n    | Empty\n    | Full of ref<i64>\nlet f (c: C) = $\"{c}\"\n",
+          .name = "f",
+          .arrows = "state" },
+        { .source = "let f (rs: list<ref<i64>>) = rs |> map toText\n", .name = "f", .arrows = "state" },
+        { .source = "let f (r: ref<i64>) = (toText >> trim) r\n", .name = "f", .arrows = "state" },
         // The type is known where the text is made, whatever way the function takes.
-        { "let apply g x = g x\nlet f (r: ref<i64>) = apply toText r\n", "f", "state" },
-        { "let f (r: ref<i64>) =\n    let show (x: ref<i64>) = $\"{x}\"\n    show r\n", "f", "state" },
-        { "let f () =\n    let n = ref 0\n    let show () = $\"{n}\"\n    show\n", "f", "state; state" },
+        { .source = "let apply g x = g x\nlet f (r: ref<i64>) = apply toText r\n",
+          .name = "f",
+          .arrows = "state" },
+        { .source = "let f (r: ref<i64>) =\n    let show (x: ref<i64>) = $\"{x}\"\n    show r\n",
+          .name = "f",
+          .arrows = "state" },
+        { .source = "let f () =\n    let n = ref 0\n    let show () = $\"{n}\"\n    show\n",
+          .name = "f",
+          .arrows = "state; state" },
         // Only its value, or no ref at all.
-        { "let f (n: i64) = $\"{n}\"\n", "f", "none" },
-        { "let f x = toText x\n", "f", "none" },
-        { "let show x = toText x\nlet f (n: i64) = show n\n", "f", "none" },
-        { "let f (n: i64) =\n    let r = ref n\n    $\"{r.value}\"\n", "f", "none" },
+        { .source = "let f (n: i64) = $\"{n}\"\n", .name = "f", .arrows = "none" },
+        { .source = "let f x = toText x\n", .name = "f", .arrows = "none" },
+        { .source = "let show x = toText x\nlet f (n: i64) = show n\n", .name = "f", .arrows = "none" },
+        { .source = "let f (n: i64) =\n    let r = ref n\n    $\"{r.value}\"\n",
+          .name = "f",
+          .arrows = "none" },
         // A function that makes no text of it does not look into it.
-        { "let same x = x\nlet f (r: ref<i64>) = same r\n", "f", "none" },
-        { "let f (rs: list<ref<i64>>) = length rs\n", "f", "none" },
+        { .source = "let same x = x\nlet f (r: ref<i64>) = same r\n", .name = "f", .arrows = "none" },
+        { .source = "let f (rs: list<ref<i64>>) = length rs\n", .name = "f", .arrows = "none" },
         // The text of these does not look into them.
-        { "let f (g: unit -> ref<i64>) = $\"{g}\"\n", "f", "none; + 0" },
-        { "let f (l: lazy<ref<i64>>) = $\"{l}\"\n", "f", "none" },
-        { "let show x = $\"{lazy x}\"\nlet f (r: ref<i64>) = show r\n", "f", "none" },
+        { .source = "let f (g: unit -> ref<i64>) = $\"{g}\"\n", .name = "f", .arrows = "none; + 0" },
+        { .source = "let f (l: lazy<ref<i64>>) = $\"{l}\"\n", .name = "f", .arrows = "none" },
+        { .source = "let show x = $\"{lazy x}\"\nlet f (r: ref<i64>) = show r\n",
+          .name = "f",
+          .arrows = "none" },
     });
     CHECK(mismatchesOf(analysed("let total = ref 0\nlet l = lazy $\"{total}\"\n"))
           == "2:17 Lazy given state allowed none\n");
@@ -197,63 +214,77 @@ TEST_CASE("EffectWalkText: what a function makes a text of cannot hold a ref", "
     struct Row
     {
         std::string_view source;
-        std::string_view mismatches = {};
+        std::string_view mismatches;
     };
 
     auto const rows = std::vector<Row> {
-        { "let show x = toText x\nlet f (r: ref<i64>) = show r\n", "2:28 Text taker show what r\n" },
-        { "let show x = $\"<{x}>\"\nlet f (r: ref<i64>) = r |> show\n", "2:23 Text taker show what r\n" },
-        { "let show x = println [x]\nlet f (r: ref<i64>) = show (Some r)\n", "2:28 Text taker show\n" },
-        { "type C = { n: ref<i64> }\nlet show x = toText x\nlet f (c: C) = show c\n",
-          "3:21 Text taker show\n" },
+        { .source = "let show x = toText x\nlet f (r: ref<i64>) = show r\n",
+          .mismatches = "2:28 Text taker show what r\n" },
+        { .source = "let show x = $\"<{x}>\"\nlet f (r: ref<i64>) = r |> show\n",
+          .mismatches = "2:23 Text taker show what r\n" },
+        { .source = "let show x = println [x]\nlet f (r: ref<i64>) = show (Some r)\n",
+          .mismatches = "2:28 Text taker show\n" },
+        { .source = "type C = { n: ref<i64> }\nlet show x = toText x\nlet f (c: C) = show c\n",
+          .mismatches = "3:21 Text taker show\n" },
         // Through another function, in whatever order they stand.
-        { "let show x = toText x\nlet label x = show x\nlet f (r: ref<i64>) = label r\n",
-          "3:29 Text taker label what r\n" },
-        { "let rec a n x = if n == 0 then \"\" else b (n - 1) x\nand b n x = if n == 0 then toText x else a "
-          "n x\n"
-          "let f (r: ref<i64>) = a 1 r\n",
-          "3:27 Text taker a what r\n" },
-        { "let rec a = fun (n: i64) x -> (if n == 0 then \"\" else b (n - 1) x)\n"
-          "and b = fun (n: i64) x -> (if n == 0 then toText x else a n x)\nlet f (r: ref<i64>) = a 1 r\n",
-          "3:27 Text taker a what r\n" },
+        { .source = "let show x = toText x\nlet label x = show x\nlet f (r: ref<i64>) = label r\n",
+          .mismatches = "3:29 Text taker label what r\n" },
+        { .source = "let rec a n x = if n == 0 then \"\" else b (n - 1) x\nand b n x = if n == 0 then toText "
+                    "x else a "
+                    "n x\n"
+                    "let f (r: ref<i64>) = a 1 r\n",
+          .mismatches = "3:27 Text taker a what r\n" },
+        { .source =
+              "let rec a = fun (n: i64) x -> (if n == 0 then \"\" else b (n - 1) x)\n"
+              "and b = fun (n: i64) x -> (if n == 0 then toText x else a n x)\nlet f (r: ref<i64>) = a 1 r\n",
+          .mismatches = "3:27 Text taker a what r\n" },
         // What it gives reads it later.
-        { "let later x = lazy (toText x)\nlet f (r: ref<i64>) = later r\n",
-          "2:29 Text taker later what r\n" },
-        { "let later x = seq { yield (toText x) }\nlet f (r: ref<i64>) = later r\n",
-          "2:29 Text taker later what r\n" },
-        { "type G = { get: unit -> str }\nlet later x = { get = fun () -> toText x }\n"
-          "let f (r: ref<i64>) = later r\n",
-          "3:29 Text taker later what r\n" },
+        { .source = "let later x = lazy (toText x)\nlet f (r: ref<i64>) = later r\n",
+          .mismatches = "2:29 Text taker later what r\n" },
+        { .source = "let later x = seq { yield (toText x) }\nlet f (r: ref<i64>) = later r\n",
+          .mismatches = "2:29 Text taker later what r\n" },
+        { .source = "type G = { get: unit -> str }\nlet later x = { get = fun () -> toText x }\n"
+                    "let f (r: ref<i64>) = later r\n",
+          .mismatches = "3:29 Text taker later what r\n" },
         // Given as a function, there is no argument to point at.
-        { "let show x = toText x\nlet f (r: ref<i64>) = map show [r]\n", "2:27 Text taker show\n" },
-        { "let show x = toText x\nlet apply g x = g x\nlet f (r: ref<i64>) = apply show r\n",
-          "3:29 Text taker show\n" },
-        { "let show x = toText x\nlet f (r: ref<i64>) = (show >> trim) r\n", "2:24 Text taker show\n" },
-        { "let show x = toText x\nlet twice = show >> trim\nlet f (n: i64) = twice n\n" },
-        { "let show (a: str) x = a + toText x\nlet part x = show \"a\" x\nlet f (r: ref<i64>) = part r\n",
-          "3:28 Text taker part what r\n" },
-        { "let show (a: str) x = a + toText x\nlet f (r: ref<i64>) =\n    let part = show \"a\"\n    part "
-          "r\n",
-          "3:16 Text taker show\n" },
+        { .source = "let show x = toText x\nlet f (r: ref<i64>) = map show [r]\n",
+          .mismatches = "2:27 Text taker show\n" },
+        { .source = "let show x = toText x\nlet apply g x = g x\nlet f (r: ref<i64>) = apply show r\n",
+          .mismatches = "3:29 Text taker show\n" },
+        { .source = "let show x = toText x\nlet f (r: ref<i64>) = (show >> trim) r\n",
+          .mismatches = "2:24 Text taker show\n" },
+        { .source = "let show x = toText x\nlet twice = show >> trim\nlet f (n: i64) = twice n\n" },
+        { .source =
+              "let show (a: str) x = a + toText x\nlet part x = show \"a\" x\nlet f (r: ref<i64>) = part r\n",
+          .mismatches = "3:28 Text taker part what r\n" },
+        { .source = "let show (a: str) x = a + toText x\nlet f (r: ref<i64>) =\n    let part = show \"a\"\n  "
+                    "  part "
+                    "r\n",
+          .mismatches = "3:16 Text taker show\n" },
         // A record with a type parameter.
-        { "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b\nlet f (r: ref<i64>) = show { "
-          "value = r }\n",
-          "3:28 Text taker show\n" },
-        { "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b.value\nlet f (b: Box<ref<i64>>) = "
-          "show b\n",
-          "3:33 Text taker show\n" },
+        { .source =
+              "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b\nlet f (r: ref<i64>) = show { "
+              "value = r }\n",
+          .mismatches = "3:28 Text taker show\n" },
+        { .source = "type Box<'a> = { value: 'a }\nlet show (b: Box<'a>) = toText b.value\nlet f (b: "
+                    "Box<ref<i64>>) = "
+                    "show b\n",
+          .mismatches = "3:33 Text taker show\n" },
         // A local function.
-        { "let f (r: ref<i64>) =\n    let show x = toText x\n    show r\n", "3:10 Text taker show what r\n" },
-        { "let f y =\n    let show x = toText x\n    show y\nlet g (r: ref<i64>) = f r\n",
-          "4:25 Text taker f what r\n" },
-        { "let f y =\n    let rec a n x = if n == 0 then \"\" else b (n - 1) x\n"
-          "    and b n x = if n == 0 then toText x else a n x\n    a 1 y\nlet g (r: ref<i64>) = f r\n",
-          "5:25 Text taker f what r\n" },
+        { .source = "let f (r: ref<i64>) =\n    let show x = toText x\n    show r\n",
+          .mismatches = "3:10 Text taker show what r\n" },
+        { .source = "let f y =\n    let show x = toText x\n    show y\nlet g (r: ref<i64>) = f r\n",
+          .mismatches = "4:25 Text taker f what r\n" },
+        { .source =
+              "let f y =\n    let rec a n x = if n == 0 then \"\" else b (n - 1) x\n"
+              "    and b n x = if n == 0 then toText x else a n x\n    a 1 y\nlet g (r: ref<i64>) = f r\n",
+          .mismatches = "5:25 Text taker f what r\n" },
         // Only the variable of which a text is made.
-        { "let show x y = toText x\nlet f (r: ref<i64>) = show 1 r\n" },
-        { "let show x y = toText x\nlet f (r: ref<i64>) = show r 1\n", "2:28 Text taker show what r\n" },
-        { "let show x = toText x\nlet f (r: ref<i64>) = show r.value\n" },
-        { "let later x = lazy (toText x)\nlet f (n: i64) = later n\n" },
+        { .source = "let show x y = toText x\nlet f (r: ref<i64>) = show 1 r\n" },
+        { .source = "let show x y = toText x\nlet f (r: ref<i64>) = show r 1\n",
+          .mismatches = "2:28 Text taker show what r\n" },
+        { .source = "let show x = toText x\nlet f (r: ref<i64>) = show r.value\n" },
+        { .source = "let later x = lazy (toText x)\nlet f (n: i64) = later n\n" },
     };
     for (auto const& [source, mismatches]: rows)
     {
@@ -303,7 +334,7 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
     // Those that are written in Endo make none.
     for (auto const& [name, file]: builtInLibrary().files)
     {
-        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        auto const effects = inferEffects(file, {}, {}, builtInLibrary().catalogue, {});
         for (auto const& [node, scheme]: effects.definitions)
             CHECK(scheme.shown == std::vector<uint32_t> {});
     }
@@ -329,18 +360,18 @@ TEST_CASE("EffectWalkState: nothing else looks into a ref", "[frontend][effects]
 TEST_CASE("EffectWalkState: a ref leaves in whatever holds the function", "[frontend][effects]")
 {
     checkArrows({
-        { "type B<'a> = { v: 'a }\n"
-          "let keep (g: unit -> i64) = { v = g }\n"
-          "let f () =\n    let n = ref 0\n    keep (fun () -> n.value)\n",
-          "f",
-          "state; state" },
-        { "let f () =\n"
-          "    let n = ref 0\n"
-          "    let rec a = fun i -> (if i == 0 then 0 else b (i - 1))\n"
-          "    and b = fun i -> (if i == 0 then n.value else a (i - 1))\n"
-          "    a\n",
-          "f",
-          "state; state" },
+        { .source = "type B<'a> = { v: 'a }\n"
+                    "let keep (g: unit -> i64) = { v = g }\n"
+                    "let f () =\n    let n = ref 0\n    keep (fun () -> n.value)\n",
+          .name = "f",
+          .arrows = "state; state" },
+        { .source = "let f () =\n"
+                    "    let n = ref 0\n"
+                    "    let rec a = fun i -> (if i == 0 then 0 else b (i - 1))\n"
+                    "    and b = fun i -> (if i == 0 then n.value else a (i - 1))\n"
+                    "    a\n",
+          .name = "f",
+          .arrows = "state; state" },
     });
     auto const file = analysed("type W<'a> = (list<'a>) where true\n"
                                "let f (): W<list<(unit -> unit)>> =\n"
@@ -370,13 +401,13 @@ TEST_CASE("EffectWalkState: a field has to say that it changes a ref", "[fronten
 
 TEST_CASE("EffectWalkState: refs and what runs later", "[frontend][effects]")
 {
-    checkArrows({ { "let total (xs: list<i64>) = lazy {\n"
-                    "    let acc = ref 0\n"
-                    "    xs |> each (fun x -> acc <- acc.value + x)\n"
-                    "    acc.value\n"
-                    "}\n",
-                    "total",
-                    "none" } });
+    checkArrows({ { .source = "let total (xs: list<i64>) = lazy {\n"
+                              "    let acc = ref 0\n"
+                              "    xs |> each (fun x -> acc <- acc.value + x)\n"
+                              "    acc.value\n"
+                              "}\n",
+                    .name = "total",
+                    .arrows = "none" } });
     CHECK(mismatchesOf(analysed("let ticks (): seq<i64> =\n"
                                 "    let n = ref 0\n"
                                 "    seq { yield n.value }\n"))
@@ -399,12 +430,14 @@ TEST_CASE("EffectWalkState: refs and what runs later", "[frontend][effects]")
 TEST_CASE("EffectWalkState: refs and variables at the top level", "[frontend][effects]")
 {
     checkMain({
-        { "let total = ref 0\ntotal <- 1\n", "none" },
-        { "let total = ref 0\n[1; 2] |> each (fun x -> total <- total.value + x)\n", "none" },
-        { "let mut n = 0\nn <- n + 1\n", "none" },
-        { "let total = ref 0\nlet add = each (fun x -> total <- total.value + x)\n", "state" },
-        { "let next = (let n = ref 0 in fun () -> n <- n.value + 1)\n", "state" },
-        { "module M =\n    let total = ref 0\nM.total <- 1\n", "none" },
+        { .source = "let total = ref 0\ntotal <- 1\n", .effects = "none" },
+        { .source = "let total = ref 0\n[1; 2] |> each (fun x -> total <- total.value + x)\n",
+          .effects = "none" },
+        { .source = "let mut n = 0\nn <- n + 1\n", .effects = "none" },
+        { .source = "let total = ref 0\nlet add = each (fun x -> total <- total.value + x)\n",
+          .effects = "state" },
+        { .source = "let next = (let n = ref 0 in fun () -> n <- n.value + 1)\n", .effects = "state" },
+        { .source = "module M =\n    let total = ref 0\nM.total <- 1\n", .effects = "none" },
     });
     CHECK(arrowsOf(analysed("let total = ref 0\nlet add = each (fun x -> total <- total.value + x)\n"), "add")
           == "state");

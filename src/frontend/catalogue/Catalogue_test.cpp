@@ -1097,3 +1097,14 @@ TEST_CASE("Catalogue: the effects of all built-in commands", "[frontend][catalog
     }
     CHECK(expected.empty());
 }
+
+TEST_CASE("Catalogue: only the name of a built-in command finds one", "[frontend][catalogue]")
+{
+    REQUIRE(findBuiltinCommand("ls") != nullptr);
+    CHECK(findBuiltinCommand("ls")->name == "ls");
+    for (auto const name: std::to_array<std::string_view>({ "git", "", "zzz" }))
+    {
+        INFO(name);
+        CHECK(findBuiltinCommand(name) == nullptr);
+    }
+}

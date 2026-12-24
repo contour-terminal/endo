@@ -7,10 +7,10 @@ description: Endo release history and installation instructions.
 
 ## Changelog
 
-### 0.3.0 -- The New Language
+### 0.3.0 -- The New Language (not released yet)
 
 Endo has a new language, and files for older versions need changes.
-[Moving to the New Language](migration.md) lists them, and tells how to stay with 0.2.0.
+[Moving to the New Language](migration.md) lists them, and tells how to stay with the old language.
 
 **Language & Runtime**
 
@@ -24,6 +24,7 @@ Endo has a new language, and files for older versions need changes.
 - A line is checked as a whole before anything of it runs
 - Ctrl+C at the prompt gives up the line, also one over several lines
 - `exit` and Ctrl+D warn once if a job is stopped
+- What is typed while a command runs is there at the next prompt
 - Times that the prompt shows on a terminal are local times
 - Closing the terminal window ends background jobs
 - On Windows, `~` follows `HOME`, which the shell sets if it is not set
@@ -37,9 +38,10 @@ Endo has a new language, and files for older versions need changes.
 - The AI agent at the prompt
 - The playground on the website
 
-### 0.2.0 -- The Last Release with the Old Language
+### 0.2 -- The Old Language (not released, branch `release/0.2`)
 
-For those who cannot change their files yet. New since 0.1.0:
+For those who cannot change their files yet. There is no package; [Moving to the New
+Language](migration.md#staying-with-the-old-language) tells how to build it. New since 0.1.0:
 
 - `clip` copies to the clipboard through the terminal
 - `& { NAME = value } cmd` sets environment variables for one command

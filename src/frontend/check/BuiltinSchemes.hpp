@@ -31,6 +31,12 @@ namespace endo::frontend
 /// @return Whether it makes a text of them, which shows the content of refs.
 [[nodiscard]] bool makesText(std::string_view name);
 
+/// @param name A value of the catalogue.
+/// @return Whether it can be another one after each command, so that reading it has the effect `state`. The
+/// type
+///         of a value has no arrow that could say so.
+[[nodiscard]] bool changesWithCommands(std::string_view name);
+
 /// The types of all built-in names. Each one is made when it is first asked for.
 class BuiltinSchemes
 {

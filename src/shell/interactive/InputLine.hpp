@@ -104,12 +104,17 @@ class InputLine
     /// and starts a new line.
     virtual void takeTerminal() = 0;
 
-    /// Lets the next read() ignore the keys that have arrived already, and say so. Behind a line that was
+    /// Drops the keys that have arrived already, and says so. After takeTerminal(). Behind a line that was
     /// refused they can be the rest of it: the text of a here-document must not run as commands. A key that
     /// arrives later was typed after the message.
     virtual void dropTypedAhead() = 0;
 
-    /// Puts the terminal into its normal mode, for programs.
+    /// Forgets the keys that have been read already, before takeTerminal(). When Ctrl-C ends a program, the
+    /// terminal does so with those that nobody has read, and to the user they are all the same: other shells
+    /// run nothing of what was typed before it. What is typed behind the key stays.
+    virtual void forgetReadKeys() = 0;
+
+    /// Puts the terminal into its normal mode, for programs. Keys that have arrived stay for the next read().
     virtual void giveTerminal() = 0;
 
     /// Runs something in the mode of the prompt, but with Ctrl-C as a signal. Nothing that was typed is lost.
