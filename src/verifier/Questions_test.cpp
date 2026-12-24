@@ -83,9 +83,9 @@ TEST_CASE("verifier.programs")
         { "let f (n: u8) = i64 n + 1\n", "overflow" },
         { "let f (n: i64) = -n\n", "overflow!" },
         { "let f (n: i64) = if n > 0 then -n else n\n", "overflow" },
-        { "let f (a: i64) (b: i64) = if b > 0 then a / b else 0\n", "divisionByZero, overflow" },
+        { "let f (a: i64) (b: i64) = if b > 0 then a / b else 0\n", "overflow, divisionByZero" },
         // The least number divided by -1 does not fit.
-        { "let f (a: i64) (b: i64) = if b < 0 then a / b else 0\n", "divisionByZero, overflow!" },
+        { "let f (a: i64) (b: i64) = if b < 0 then a / b else 0\n", "overflow!, divisionByZero" },
         { "let f (n: i64) = if n >= 0 && n < 256 then u8 n else 0\n", "narrowing" },
         { "let f (n: i64) = if n >= 0 && n <= 256 then u8 n else 0\n", "narrowing!" },
         { "let f (a: bigint) (b: bigint) = a * b + a\n", "" },
@@ -137,11 +137,11 @@ TEST_CASE("verifier.programs")
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs - 1 do ignore xs[i]\n", "overflow, index" },
         { "let f (xs: list<i64>) =\n    for i in 0 .. length xs do ignore xs[i]\n", "index!" },
         { "let f () =\n    let mut n = 0\n    while n < 10 do\n        n <- n + 1\n    100 / n\n",
-          "overflow, divisionByZero, overflow" },
+          "overflow, overflow, divisionByZero" },
         { "let f () =\n    let mut n = 0\n    while n < 10 do\n        n <- n + 1\n    100 / (n - 10)\n",
-          "overflow, divisionByZero!, overflow, overflow" },
+          "overflow, overflow, divisionByZero!, overflow" },
         { "let f () =\n    let mut n = 5\n    while n > 0 do\n        n <- n - 1\n    100 / n\n",
-          "overflow, divisionByZero!, overflow" },
+          "overflow, overflow, divisionByZero!" },
         { "let f () =\n    let mut n: u8 = 1\n    for _ in 1 .. 3 do n <- 0\n    100 / n\n",
           "divisionByZero!" },
         { "let f () =\n    let mut n: u8 = 1\n    for _ in 1 .. 3 do ()\n    100 / n\n", "divisionByZero" },
@@ -155,8 +155,8 @@ TEST_CASE("verifier.programs")
           "divisionByZero!" },
         { "let f () =\n    let mut n: u8 = 0\n    n <- 1\n    100 / n\n", "divisionByZero" },
         { "let f () =\n    let mut n: u8 = 1\n    n <- 0\n    100 / n\n", "divisionByZero!" },
-        // What has passed a check
-        { "let f (a: u8) (b: u8) = a / b + a % b\n", "overflow!, divisionByZero!, divisionByZero" },
+        // What has passed a check. The sum is at most `a`.
+        { "let f (a: u8) (b: u8) = a / b + a % b\n", "overflow, divisionByZero!, divisionByZero" },
         // Leaving early
         { "let f (o: option<u8>) (d: u8): option<u8> =\n    if d == 0 then None? else ()\n    Some (100 / "
           "d)\n",

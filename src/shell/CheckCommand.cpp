@@ -1067,7 +1067,7 @@ namespace
           .hint = "look first whether the divisor is 0" },
         { .kind = typedtree::MarkKind::Index,
           .what = "be outside of the list",
-          .hint = "" compare the index with the length first "" },
+          .hint = "compare the index with the length first" },
         { .kind = typedtree::MarkKind::Narrowing,
           .what = "get a number that does not fit",
           .hint = "look first whether it is in the range of the type" },
