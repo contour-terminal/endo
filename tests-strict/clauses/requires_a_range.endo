@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Conditions that keep arithmetic in range
+# expect: 0C = 32F
+# expect: 100C = 212F
+# expect: 32F = 0C
+# expect: 212F = 100C
+# expect: 37C = 98F
+# expect: Classify -5C: freezing
+# expect: Classify 10C: cold
+# expect: Classify 22C: comfortable
+# expect: Classify 30C: warm
+# expect: Classify 40C: hot
+# expect: 20C (68F) is comfortable
+# expect: -10C (14F) is freezing
+# expect:
+# mode: check
+
+uses console
+
+// Nothing is colder than -273C. The upper bounds keep the arithmetic in range.
+let celsius_to_fahrenheit (c: i64): i64
+    requires c >= -273 && c <= 10000
+  = c * 9 / 5 + 32
+
+let fahrenheit_to_celsius (f: i64): i64
+    requires f >= -460 && f <= 20000
+  = (f - 32) * 5 / 9
+
+print "0C = "
+print (celsius_to_fahrenheit 0)
+println "F"
+print "100C = "
+print (celsius_to_fahrenheit 100)
+println "F"
+print "32F = "
+print (fahrenheit_to_celsius 32)
+println "C"
+print "212F = "
+print (fahrenheit_to_celsius 212)
+println "C"
+
+// Pipeline: pass value through conversion
+print "37C = "
+print (37 |> celsius_to_fahrenheit)
+println "F"
+
+// Classify temperature into human-readable categories
+let classify_temp (c: i64) =
+    if c < 0 then
+        "freezing"
+    elif c < 15 then
+        "cold"
+    elif c < 25 then
+        "comfortable"
+    elif c < 35 then "warm"
+    else "hot"
+
+print "Classify -5C: "
+println (classify_temp -5)
+print "Classify 10C: "
+println (classify_temp 10)
+print "Classify 22C: "
+println (classify_temp 22)
+print "Classify 30C: "
+println (classify_temp 30)
+print "Classify 40C: "
+println (classify_temp 40)
+
+// Combine conversion and classification into a description
+let describe_temp (c: i64): str
+    requires c >= -273 && c <= 10000
+  =
+    let f = celsius_to_fahrenheit c in
+        let category = classify_temp c in $"{c}C ({f}F) is {category}"
+
+println (describe_temp 20)
+println (describe_temp -10)

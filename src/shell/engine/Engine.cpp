@@ -55,7 +55,7 @@ namespace
                 [](runtime::Failure const& failure) {
                     return Outcome { .kind = Kind::CheckFailed,
                                      .exitCode = EXIT_FAILURE,
-                                     .message = std::format("check failed: {}", toString(failure.kind)),
+                                     .message = std::format("check failed: {}", inWords(failure.kind)),
                                      .place = FailurePlace { .session = failure.session,
                                                              .file = failure.file,
                                                              .range = failure.range } };
@@ -106,35 +106,30 @@ namespace
         return std::unexpected { std::move(outcome) };
     }
 
-    /// The functions of properties or commands that a directory config has set.
+    /// The functions of properties or commands that a directory config has set or removed.
     class FunctionChanges
     {
       public:
         /// A function in the place of another one.
         struct Change
         {
-            runtime::ShellFunctions::mapped_type own;      ///< The one that the layer has set last.
+            runtime::ShellFunctions::mapped_type own; ///< The one that the layer has set last; null if it
+                                                      ///< has removed it, as a preset does.
             runtime::ShellFunctions::mapped_type previous; ///< The one from before; null if there was none.
         };
 
-        /// Notes what differs. If the layer had set a function already, the one from before that counts.
+        /// Notes what differs. If the layer had changed a function already, the one from before that counts.
         void note(runtime::ShellFunctions const& before, runtime::ShellFunctions const& after)
         {
             for (auto const& [name, function]: after)
-            {
-                auto const found = before.find(name);
-                auto const previous = found != before.end() ? found->second : nullptr;
-                if (function == previous)
-                    continue;
-                auto const [change, isNew] =
-                    _changes.try_emplace(name, Change { .own = function, .previous = previous });
-                if (!isNew)
-                    change->second.own = function;
-            }
+                note(name, functionIn(before, name), function);
+            for (auto const& [name, function]: before)
+                if (!after.contains(name))
+                    note(name, function, nullptr);
         }
 
-        /// Takes the functions of the layer back, and puts those in their place that it had replaced. One
-        /// that was set since then stays.
+        /// Takes the functions of the layer back, and puts those in their place that it had replaced or
+        /// removed. One that was set since then stays.
         /// @param functions Those of now.
         /// @param taken Called for each function that is taken back, with its name and its Change.
         /// @return Those that are left.
@@ -144,13 +139,12 @@ namespace
         {
             for (auto const& [name, change]: _changes)
             {
-                auto const current = functions.find(name);
-                if (current == functions.end() || current->second != change.own)
+                if (functionIn(functions, name) != change.own)
                     continue;
                 if (change.previous)
-                    current->second = change.previous;
+                    functions.insert_or_assign(name, change.previous);
                 else
-                    functions.erase(current);
+                    functions.erase(name);
                 if (taken)
                     taken(name, change);
             }
@@ -158,6 +152,27 @@ namespace
         }
 
       private:
+        /// @return The function of a name; null if there is none.
+        [[nodiscard]] static runtime::ShellFunctions::mapped_type functionIn(
+            runtime::ShellFunctions const& functions, std::string const& name)
+        {
+            auto const found = functions.find(name);
+            return found != functions.end() ? found->second : nullptr;
+        }
+
+        /// Notes one function, if it differs. Null stands for none.
+        void note(std::string const& name,
+                  runtime::ShellFunctions::mapped_type const& previous,
+                  runtime::ShellFunctions::mapped_type const& own)
+        {
+            if (own == previous)
+                return;
+            auto const [change, isNew] =
+                _changes.try_emplace(name, Change { .own = own, .previous = previous });
+            if (!isNew)
+                change->second.own = own;
+        }
+
         std::map<std::string, Change, std::less<>> _changes; ///< By the name of the property or command.
     };
 
@@ -565,6 +580,13 @@ std::expected<std::optional<std::string>, Outcome> Engine::callProperty(std::str
     return resultOf(_state->session.call<std::string>(*function, limit)).transform([](std::string text) {
         return std::optional { std::move(text) };
     });
+}
+
+std::shared_ptr<void const> Engine::functionOf(std::string_view property) const
+{
+    auto const& functions = _state->session.shellFunctions();
+    auto const found = functions.find(property);
+    return found != functions.end() ? found->second : nullptr;
 }
 
 std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)

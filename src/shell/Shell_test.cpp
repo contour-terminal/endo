@@ -20,6 +20,7 @@ using namespace std::string_view_literals;
 
 using core::escape;
 
+#include <shell/completion/CoreVmCompletion.hpp>
 #include <shell/completion/FileCompleter.hpp>
 #include <shell/completion/LetBindingCompleter.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
@@ -3170,126 +3171,7 @@ TEST_CASE("shell.jobs.wait_with_job_id")
 // FileCompleter Tests
 // ============================================================================
 
-TEST_CASE("FileCompleter.prefix_match_scores_higher_than_fuzzy")
-{
-    // Create a temporary directory with "src" and "scripts" subdirectories
-    auto fs = core::platform::testing::InMemoryFileSystem {};
-    fs.addDirectory("/test/src");
-    fs.addDirectory("/test/scripts");
-    fs.setCurrentPath("/test");
-
-    core::platform::testing::TestProcessEnvironment env;
-    endo::FileCompleter completer(env, fs);
-
-    // Complete "sr" - should match both "src" (prefix) and "scripts" (fuzzy)
-    endo::CompletionContext context {
-        .type = endo::CompletionContextType::FilePath,
-        .prefix = "sr",
-        .cursorPosition = 5,
-        .fullInput = "cd sr",
-    };
-
-    auto results = completer.complete(context);
-
-    // Verify results
-    REQUIRE(results.size() == 2);
-
-    // "src" should be first because it's a prefix match (higher score)
-    // "scripts" should be second because it's only a fuzzy match
-    CHECK(results[0].displayText == "src/");
-    CHECK(results[1].displayText == "scripts/");
-
-    // Prefix match should have higher score
-    CHECK(results[0].score > results[1].score);
-
-    // Prefix match should have empty matchPositions (no highlighting needed)
-    CHECK(results[0].matchPositions.empty());
-
-    // Fuzzy match should have matchPositions for 's' and 'r'
-    CHECK_FALSE(results[1].matchPositions.empty());
-}
-
-TEST_CASE("FileCompleter.relative_prefix_stays_relative")
-{
-    // Regression: a relative nested prefix (e.g. "sub/it") must keep its relative
-    // form in the completion. On Windows, canonicalizing the parent directory would
-    // resolve it to an absolute path and rewrite the user's typed relative prefix.
-    auto fs = core::platform::testing::InMemoryFileSystem {};
-    fs.addFile("/test/sub/item.txt", "");
-    fs.setCurrentPath("/test");
-
-    core::platform::testing::TestProcessEnvironment env;
-    endo::FileCompleter completer(env, fs);
-
-    endo::CompletionContext context {
-        .type = endo::CompletionContextType::FilePath,
-        .prefix = "sub/it",
-        .cursorPosition = 6,
-        .fullInput = "cd sub/it",
-    };
-    auto const results = completer.complete(context);
-
-    REQUIRE(results.size() == 1);
-    CHECK(results[0].text == "sub/item.txt"); // Relative, not an absolute path.
-}
-
 #if defined(_WIN32)
-TEST_CASE("FileCompleter.absolute_directory_corrects_case")
-{
-    // On case-insensitive filesystems, completing an absolute directory typed in the
-    // wrong case must echo the on-disk capitalization (".../foo" -> ".../Foo/") rather
-    // than the case the user typed.
-    // Stays on the real filesystem: InMemoryFileSystem does not model case-insensitive
-    // lookup, so an injected one would make this pass without testing anything.
-    auto const tempDirGuard = core::testing::ScopedTempDir { "endo_case_completion" };
-    auto const& tempDir = tempDirGuard.path();
-    std::filesystem::create_directories(tempDir / "Foo");
-
-    core::platform::testing::TestProcessEnvironment env;
-    endo::FileCompleter completer(env, core::platform::NativeFileSystem::instance());
-
-    // Type the directory in lower-case; it resolves case-insensitively to "Foo".
-    auto const typed = core::platform::normalizePath((tempDir / "foo").string());
-    endo::CompletionContext context {
-        .type = endo::CompletionContextType::FilePath,
-        .prefix = typed,
-        .cursorPosition = typed.size() + 3,
-        .fullInput = "cd " + typed,
-    };
-    auto const results = completer.complete(context);
-
-    REQUIRE(results.size() == 1);
-    CHECK(results[0].displayText == "Foo/");
-    CHECK(results[0].text.ends_with("/Foo/"));
-    CHECK(results[0].text.find("/foo/") == std::string::npos);
-}
-
-TEST_CASE("FileCompleter.partial_prefix_corrects_case")
-{
-    // A partial directory name typed in the wrong case (even with leading upper-case,
-    // which would otherwise trigger smart-case) must still match and recase on a
-    // case-insensitive filesystem (e.g. "Lastrada-to" -> "lastrada-tools/").
-    // Real filesystem, for the same reason as the test above.
-    auto const tempDirGuard = core::testing::ScopedTempDir { "endo_partial_case_completion" };
-    auto const& tempDir = tempDirGuard.path();
-    std::filesystem::create_directories(tempDir / "lastrada-tools");
-
-    core::platform::testing::TestProcessEnvironment env;
-    endo::FileCompleter completer(env, core::platform::NativeFileSystem::instance());
-
-    auto const typed = core::platform::normalizePath((tempDir / "Lastrada-to").string());
-    endo::CompletionContext context {
-        .type = endo::CompletionContextType::FilePath,
-        .prefix = typed,
-        .cursorPosition = typed.size() + 3,
-        .fullInput = "cd " + typed,
-    };
-    auto const results = completer.complete(context);
-
-    REQUIRE(results.size() == 1);
-    CHECK(results[0].displayText == "lastrada-tools/");
-    CHECK(results[0].text.ends_with("/lastrada-tools/"));
-}
 #endif
 
 // ========================================================================
@@ -3998,78 +3880,6 @@ TEST_CASE("table.terminalWidth.minimum_column_width")
 
 #include <shell/ui/Prompt.hpp>
 
-#include <platform/Pipe.hpp>
-
-namespace
-{
-
-/// @brief Reads all available data from a pipe handle until EOF.
-/// @param handle The read end of the pipe (platform-native handle).
-/// @return The collected output as a string.
-std::string readAllFromPipe(core::platform::NativeHandle handle)
-{
-    std::string result;
-    char buf[256];
-    for (;;)
-    {
-        auto const n = core::platform::platformRead(handle, buf, sizeof(buf));
-        if (n <= 0)
-            break;
-        result.append(buf, static_cast<size_t>(n));
-    }
-    return result;
-}
-
-} // namespace
-
-TEST_CASE("shell.partial_line_indicator.emits_when_not_at_col1")
-{
-    auto pipe = endo::createPipe();
-    REQUIRE(pipe.has_value());
-
-    endo::emitPartialLineIndicator(pipe.value()->writer(), 5);
-    pipe.value()->closeWriter();
-
-    auto const output = readAllFromPipe(pipe.value()->reader());
-    pipe.value()->closeReader();
-
-    // Must contain the return symbol U+23CE (UTF-8: E2 8F 8E)
-    CHECK(output.find("\u23CE") != std::string::npos);
-    // Must contain CSI K (clear to EOL)
-    CHECK(output.find("\033[K") != std::string::npos);
-    // Must end with CR LF
-    CHECK(output.size() >= 2);
-    CHECK(output.substr(output.size() - 2) == "\r\n");
-}
-
-TEST_CASE("shell.partial_line_indicator.silent_at_col1")
-{
-    auto pipe = endo::createPipe();
-    REQUIRE(pipe.has_value());
-
-    endo::emitPartialLineIndicator(pipe.value()->writer(), 1);
-    pipe.value()->closeWriter();
-
-    auto const output = readAllFromPipe(pipe.value()->reader());
-    pipe.value()->closeReader();
-
-    CHECK(output.empty());
-}
-
-TEST_CASE("shell.partial_line_indicator.silent_on_failure")
-{
-    auto pipe = endo::createPipe();
-    REQUIRE(pipe.has_value());
-
-    endo::emitPartialLineIndicator(pipe.value()->writer(), 0);
-    pipe.value()->closeWriter();
-
-    auto const output = readAllFromPipe(pipe.value()->reader());
-    pipe.value()->closeReader();
-
-    CHECK(output.empty());
-}
-
 // ============================================================================
 // Fetch Builtin Tests
 // ============================================================================
@@ -4242,37 +4052,6 @@ TEST_CASE("shell.env.endo_shlvl_handles_malformed")
 // ShellLevelModule
 // ============================================================================
 
-#include <shell/ui/modules/ShellLevelModule.hpp>
-
-TEST_CASE("module.shell_level.hidden_at_level_zero")
-{
-    endo::ShellLevelModule module;
-    endo::PromptContext ctx;
-    ctx.shellLevel = 0;
-    CHECK_FALSE(module.shouldShow(ctx));
-}
-
-TEST_CASE("module.shell_level.visible_at_level_one")
-{
-    endo::ShellLevelModule module;
-    endo::PromptContext ctx;
-    ctx.shellLevel = 1;
-    CHECK(module.shouldShow(ctx));
-    auto const segments = module.evaluate(ctx);
-    REQUIRE(!segments.empty());
-    CHECK(segments[0].text.find("L1") != std::string::npos);
-}
-
-TEST_CASE("module.shell_level.shows_correct_level")
-{
-    endo::ShellLevelModule module;
-    endo::PromptContext ctx;
-    ctx.shellLevel = 3;
-    CHECK(module.shouldShow(ctx));
-    auto const segments = module.evaluate(ctx);
-    REQUIRE(!segments.empty());
-    CHECK(segments[0].text.find("L3") != std::string::npos);
-}
 
 // ============================================================================
 // Builtin: find
@@ -5052,7 +4831,7 @@ TEST_CASE("shell.completion.loadCompleters_populates_registry")
 {
     TestShell ts;
 
-    ts.shell.completer = std::make_unique<endo::Completer>(
+    ts.shell.completer = endo::createCoreVmCompleter(
         ts.env, ts.workingDirectory, ts.shell.history, ts.shell.fsharpState(), ts.shell.fs());
     ts.shell.loadCompleters();
 
@@ -5539,25 +5318,6 @@ TEST_CASE("shell.properties.descriptors_and_registrations_agree")
 // ============================================================================
 // The endo language in the shell's highlighters
 // ============================================================================
-
-TEST_CASE("shell.highlighters.endo_selected_by_extension_and_fence")
-{
-    TestShell ts;
-    auto const& highlighters = ts.shell.syntaxHighlighters();
-    auto const endo = highlighters.find("endo");
-    REQUIRE(endo != core::tui::LanguageId::None);
-
-    CHECK(highlighters.detectFromPath("main.endo") == endo);
-    CHECK(highlighters.detectFromPath("/home/user/scripts/init.endo") == endo);
-    CHECK(highlighters.detectFromFenceTag("endo") == endo);
-    // .endo-format is the formatter's YAML configuration, not an endo script.
-    CHECK(highlighters.detectFromPath(".endo-format") != endo);
-
-    // The registered highlighter is endo's own: a keyword is classified, not left as plain text.
-    auto const [highlights, state] = highlighters.highlightLine("let x = 42", endo);
-    REQUIRE(highlights.size() == 10);
-    CHECK(highlights.front() != core::tui::HighlightCategory::Default);
-}
 
 // ============================================================================
 // clip

@@ -17,8 +17,12 @@
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/PromptStart.hpp>
+#include <frontend/syntax/PromptWords.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
+#include <frontend/syntax/WordScope.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -93,6 +97,10 @@ struct OperatorInfo;
 /// ParserCommand.cpp that reads an expression in a command switches to that mode and back again, so the
 /// current token of a command has always been read as one.
 ///
+/// **The prompt.** parseLine() reads the parts of a line one after the other. A line break ends a part,
+/// unless it is a construct such as `let`, or the next line begins with `|`, `|>`, `&&` or `||`. The Division
+/// in the Layout tells whether a `&&` ends the part. It stops at the first error.
+///
 /// **Depth.** make() counts the levels of the tree, and Nesting those of the recursion.
 class Parser
 {
@@ -101,6 +109,17 @@ class Parser
     /// @param fileName Its name.
     /// @param diagnostics Receives the errors; must outlive the parser.
     Parser(std::string source, std::string fileName, Diagnostics& diagnostics);
+
+    /// Makes a parser for a line of the prompt.
+    /// @param source The text of the line.
+    /// @param scope The names in scope; must outlive the parser.
+    /// @param diagnostics Receives the error; must outlive the parser.
+    Parser(std::string source, WordScope const& scope, Diagnostics& diagnostics);
+
+    /// Reads a line of the prompt. Can be called once, instead of parseFile().
+    /// @param joiner The joiner of the first part.
+    /// @return Its parts.
+    [[nodiscard]] ParsedLine parseLine(Joiner joiner);
 
     /// Reads the whole file. Can be called once.
     /// @return The syntax tree.
@@ -112,6 +131,9 @@ class Parser
     [[nodiscard]] NativesFile parseNativesFile();
 
   private:
+    /// @param scope At the prompt, the names in scope; null for files.
+    Parser(std::string source, std::string fileName, WordScope const* scope, Diagnostics& diagnostics);
+
     // {{{ Helper types
 
     /// What a `;` does.
@@ -148,6 +170,15 @@ class Parser
         Condition, ///< The same and `where`, in the condition of a type or loop.
     };
 
+    /// Which `&&` and `||` end a part of a line of the prompt. All others are operators on truth values.
+    enum class Division : uint8_t
+    {
+        Never,          ///< None: in files, and wherever names can stand that the line does not know, such as
+                        ///< parameters.
+        BeforeCommands, ///< Those with a command behind them.
+        Always,         ///< All, since a command stands in front of them.
+    };
+
     /// Further right than every column.
     static constexpr auto NoColumn = std::numeric_limits<uint32_t>::max();
 
@@ -166,6 +197,7 @@ class Parser
         Place place = Place::Anywhere; ///< Where in a construct this is.
         Terminator terminator = Terminator::None;         ///< Which words end an expression.
         Surrounding surrounding = Surrounding::Statement; ///< What stands around it.
+        Division division = Division::Never;              ///< Which `&&` and `||` end the part of the line.
         char closer = '\0'; ///< The `]` or `}` that ends the innermost brackets, if they are such.
     };
 
@@ -367,6 +399,8 @@ class Parser
     /// and what has to follow it.
     struct DeclarationRule;
 
+    struct PartRule;
+
     // }}}
     // {{{ Tokens (Parser.cpp)
 
@@ -414,6 +448,7 @@ class Parser
                                             std::string_view relation,
                                             Opening const& opening);
     void failMissingCloser(HeadRule const& rule, Opening const& opening);
+    void failIncurably(std::string_view expected);
     void failMissingExpr();
     void failMissingBody(std::string_view opener, Opening const& opening);
     void failTooDeep(SourceRange range);
@@ -421,6 +456,7 @@ class Parser
     void failSingleQuotes();
     [[nodiscard]] bool failInvalidToken(std::optional<std::string> const& hint = std::nullopt);
     void failReservedAs();
+    void failWordAsName();
     void expectWord(Word word,
                     std::string_view text,
                     std::string_view relation,
@@ -542,6 +578,7 @@ class Parser
 
     [[nodiscard]] Item parseLetItem();
     [[nodiscard]] StmtPtr parseLet();
+    [[nodiscard]] bool isDefinedHere();
     void parseLetModifiers(Let& let);
     void failExportedFunction(SourceRange range);
     [[nodiscard]] Binding parseBinding(Opening const& opening, Let const& let);
@@ -596,9 +633,40 @@ class Parser
     [[nodiscard]] Identifier parseMemberName(std::string_view what);
 
     // }}}
+    // {{{ Lines of the prompt (ParserPrompt.cpp)
+
+    [[nodiscard]] static PartRule const& partRuleOf(StartKind kind) noexcept;
+    void startPart();
+    void checkPathInComment();
+    [[nodiscard]] LinePart parsePart(Joiner joiner);
+    [[nodiscard]] Item parseBareValue();
+    [[nodiscard]] Item parseBareCommand();
+    [[nodiscard]] Item parseUnitCall();
+    [[nodiscard]] Item parseStructuredList();
+    [[nodiscard]] CommandExpr readBareCommand();
+    [[nodiscard]] ExprPtr makeResultValue(SourceRange const& range, ExprPtr expr);
+    [[nodiscard]] ExprPtr makeText(CommandArgument argument);
+    [[nodiscard]] ExprPtr parseBehindValue(SourceRange const& start, ExprPtr value);
+    [[nodiscard]] std::string startingText(SourceRange const& place) const;
+    [[nodiscard]] bool dividesLine();
+    [[nodiscard]] bool endsPartOfLine();
+    void continueLine();
+    void noteNameChange(CommandArgument const& program);
+    void checkCommandAsValue(Opening const& opening, SourceRange const& name);
+
+    // }}}
+    // {{{ Words of the prompt (PromptWords.cpp)
+
+    [[nodiscard]] static std::span<ExpansionRule const> expansionRules() noexcept;
+    [[nodiscard]] ExprPtr expandText(RawString const& raw, ExpansionPlace place);
+    [[nodiscard]] ExprPtr parseShellQuoted();
+
+    // }}}
     // {{{ Commands (ParserCommand.cpp)
 
     [[nodiscard]] ExprPtr parseCommand();
+    [[nodiscard]] CommandExpr readCommand();
+    [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void endCommand(CommandExpr const& command);
     void checkCommandToken(CommandExpr const& command);
@@ -635,10 +703,14 @@ class Parser
     [[nodiscard]] ExprPtr parseExpr() { return parseOperators(Precedence::Assign); }
 
     [[nodiscard]] ExprPtr parseOperators(Precedence loosest);
+    [[nodiscard]] ExprPtr parseOperatorsBehind(SourceRange const& start,
+                                               uint32_t placeholders,
+                                               ExprPtr left,
+                                               Precedence loosest);
     [[nodiscard]] ExprPtr parseHead(HeadRule const& rule, Opening const& opening);
     [[nodiscard]] ExprPtr parseGuard();
     [[nodiscard]] static OperatorInfo const* findOperator(SyntaxToken const& token) noexcept;
-    [[nodiscard]] OperatorInfo const* operatorHere() const noexcept;
+    [[nodiscard]] OperatorInfo const* operatorHere();
     [[nodiscard]] std::string_view splitConstruct(Expr const& expr) const noexcept;
     [[nodiscard]] ExprPtr parseRightSide(OperatorInfo const& info,
                                          SourceRange const& start,
@@ -650,6 +722,7 @@ class Parser
     [[nodiscard]] ExprPtr parseArguments(SourceRange const& start, ExprPtr callee, PlaceholderBinder stage);
     [[nodiscard]] ExprPtr parseFallback(SourceRange const& start, ExprPtr expr);
     [[nodiscard]] bool startsArgument();
+    [[nodiscard]] static bool isForeignValue(SyntaxToken const& token) noexcept;
     [[nodiscard]] bool canEndCondition(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool isSign(SyntaxToken const& token) const noexcept;
     [[nodiscard]] bool canStartOperand(SyntaxToken const& token) const noexcept;
@@ -663,6 +736,9 @@ class Parser
     [[nodiscard]] static PrimaryRule const* findPrimaryRule(SyntaxToken const& token) noexcept;
     [[nodiscard]] ExprPtr parsePrimary();
     [[nodiscard]] ExprPtr parseName();
+    [[nodiscard]] std::string asWritten(SourceRange const& range, std::string_view otherwise) const;
+    void checkSignedPower(Expr const& base, Expr const& exponent);
+    void checkSeparators(List const& list, std::span<SyntaxToken const> separators);
     [[nodiscard]] ExprPtr parseParen();
     [[nodiscard]] ExprPtr parseTupleRest(SourceRange const& start, ExprPtr first, Precedence loosest);
     [[nodiscard]] ExprPtr parseList();
@@ -706,7 +782,12 @@ class Parser
     TokenCursor _cursor;
     std::string _fileName;
     Diagnostics& _diagnostics;
-    SyntaxToken _end;                                ///< What peek() returns after an error.
+    Dialect _dialect;                          ///< Whose rules the source follows.
+    WordScope const* _scope;                   ///< At the prompt, the names in scope.
+    Division _valueDivision = Division::Never; ///< Which `&&` and `||` end the current part if it is a value.
+    NameChange _nameChange = NameChange::None; ///< Whether the current part can change them.
+    bool _isIncomplete = false;                ///< Whether the first error is that the text ends too early.
+    SyntaxToken _end;                          ///< What peek() returns after an error.
     std::optional<uint32_t> _environmentColumn;      ///< In `& { NAME = … }`, the column of its statement.
     bool _failed = false;                            ///< Whether the current statement has an error.
     bool _hasReportedTab = false;                    ///< Tabs in the indentation are reported once.

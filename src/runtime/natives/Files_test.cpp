@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <istream>
 #include <iterator>
 #include <memory>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include <commands/Patterns.hpp>
 #include <runtime/natives/Files.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -65,7 +67,8 @@ struct Fixture
     /// The names that `ls` finds for a path in the directory.
     [[nodiscard]] std::vector<std::string> names(std::string_view name) const
     {
-        auto const list = files.list(path(name));
+        // With `/` in front of the name: on Windows, a `\` in front of `*` or `?` makes it ordinary.
+        auto const list = files.list(std::format("{}/{}", natives::fromSystemPath(directory.path()), name));
         REQUIRE(list);
         auto result = std::vector<std::string> {};
         std::ranges::transform(*list, std::back_inserter(result), &natives::FileInfo::name);
@@ -293,6 +296,102 @@ TEST_CASE("natives.Files.list")
     CHECK_FALSE(fixture.files.list(fixture.path("missing")));
     CHECK_FALSE(fixture.files.list(fixture.path("missing/*")));
     CHECK_FALSE(fixture.files.list("a\0b"sv));
+}
+
+TEST_CASE("natives.Files.list.quoted")
+{
+    auto const system = core::platform::testing::InMemoryFileSystem {};
+    auto const workingDirectory = core::platform::testing::TestWorkingDirectory { "/" };
+    auto const entries = FakeEntries {};
+    for (auto const* const file: { "/d/photos [2024]/a.jpg", "/d/photos [2024]/.b", "/d/x[1]", "/d/x1" })
+        REQUIRE(system.writeFile(file, ""));
+
+    for (auto const style: { natives::PathStyle::Posix, natives::PathStyle::Windows })
+    {
+        CAPTURE(style == natives::PathStyle::Windows);
+        auto const files = natives::Files {
+            { .files = system, .directory = workingDirectory, .entries = entries, .pathStyle = style }
+        };
+        auto const names = [&files](std::string_view path) {
+            auto const list = files.list(path);
+            REQUIRE(list);
+            auto result = Names {};
+            std::ranges::transform(*list, std::back_inserter(result), &natives::FileInfo::name);
+            return result;
+        };
+
+        CHECK(names(R"(/d/photos \[2024\])") == Names { ".b", "a.jpg" });
+        CHECK(names(R"(/d/photos \[2024\]/*.jpg)") == Names { "a.jpg" });
+        CHECK(names(R"(/d/photos \[2024\]/*)") == Names { ".b", "a.jpg" });
+        CHECK(names(R"(/d/x\[1\])") == Names { "x[1]" });
+        CHECK(names("/d/x[1]") == Names { "x1" });
+
+        auto const file = files.list(R"(/d/x\[1\])");
+        REQUIRE(file);
+        CHECK(file->front().path == (style == natives::PathStyle::Windows ? R"(\d\x[1])" : "/d/x[1]"));
+
+        CHECK_FALSE(files.list("/d/[z-a]"));
+    }
+}
+
+TEST_CASE("natives.Files.list.quoted.onDisk")
+{
+    auto const fixture = Fixture {};
+    fixture.makeDirectory("photos [2024]");
+    fixture.write("photos [2024]/a.jpg", "");
+    auto const quoted = [&fixture](std::string_view name) {
+        return endo::commands::quote(fixture.path(name));
+    };
+
+    auto const folder = fixture.files.list(quoted("photos [2024]"));
+    REQUIRE(folder);
+    REQUIRE(folder->size() == 1);
+    CHECK(folder->front().name == "a.jpg");
+
+    auto const missing = fixture.files.list(quoted("none [1]"));
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().contains("none [1]"));
+}
+
+TEST_CASE("natives.Files.list.quoted.networkPaths")
+{
+    struct Row
+    {
+        std::string_view written;
+        std::string_view path;
+        bool isPattern = false;
+    };
+
+    for (auto const& [written, path, isPattern]: {
+             Row { .written = R"(\\server\share)", .path = R"(\\server\share)" },
+             Row {
+                 .written = R"(\\server\share\*.txt)", .path = R"(\\server\share\*.txt)", .isPattern = true },
+             // As Command.quote writes them.
+             Row { .written = R"(\\\\server\\share)", .path = R"(\\server\share)" },
+             Row { .written = R"(\\\\server\\share\\\*.txt)", .path = R"(\\server\share\*.txt)" },
+             Row { .written = R"(\\\\server\\share\\a\[1\])", .path = R"(\\server\share\a[1])" },
+         })
+    {
+        CAPTURE(written);
+        auto const read = endo::commands::readListedPath(written, endo::commands::PathStyle::Windows);
+        REQUIRE(read);
+        CHECK(read->path == path);
+        CHECK(static_cast<bool>(read->matches) == isPattern);
+        if (read->matches)
+            CHECK(read->matches("a.txt"));
+    }
+}
+
+TEST_CASE("natives.Files.list.quoted.separatorHint")
+{
+    using endo::commands::PathStyle;
+    auto const hint = [](std::string_view written) {
+        auto const read = endo::commands::readListedPath(written, PathStyle::Windows);
+        REQUIRE(read);
+        return read->hint;
+    };
+    CHECK(hint(R"(dir\*.txt)").contains("use '/' between directories"));
+    CHECK(hint("dir/*.txt").empty());
 }
 
 TEST_CASE("natives.Files.list.relativePath")

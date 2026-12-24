@@ -179,6 +179,8 @@ namespace
 
         void write(Name const& name) { write(name.name); }
 
+        void write(BuiltinName const& name) { write(name.name); }
+
         void write(ValueParameter const& parameter) { tick(parameter.name); }
 
         void write(Placeholder const& /*placeholder*/) { write("_"); }
@@ -326,6 +328,7 @@ namespace
                     break;
                 case WordPartKind::Quoted:
                 case WordPartKind::Interpolated: write(part.value); break;
+                case WordPartKind::Expansion: list("expansion", part.value); break;
             }
         }
 

@@ -51,6 +51,18 @@ namespace
     });
     static_assert(MarkNames.size() == std::to_underlying(MarkKind::Unreachable) + 1);
 
+    /// What users read about a check that failed, by MarkKind.
+    constexpr auto MarkWords = std::to_array<std::string_view>({
+        "the result does not fit its type",
+        "division by zero",
+        "index out of range",
+        "the number does not fit the new type",
+        "shift amount out of range",
+        "negative exponent",
+        "a place was reached that is marked unreachable",
+    });
+    static_assert(MarkWords.size() == MarkNames.size());
+
     /// @return The description that the active alternative of a node variant declares.
     template <typename Kind>
     NodeInfo const& infoOf(Kind const& kind) noexcept
@@ -62,6 +74,11 @@ namespace
 std::string_view toString(MarkKind kind) noexcept
 {
     return MarkNames[std::to_underlying(kind)];
+}
+
+std::string_view inWords(MarkKind kind) noexcept
+{
+    return MarkWords[std::to_underlying(kind)];
 }
 
 NodeInfo const& nodeInfo(ExprKind const& kind) noexcept

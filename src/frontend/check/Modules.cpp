@@ -144,11 +144,16 @@ std::expected<LoadedModule, ImportError> FileModuleSource::load(std::string_view
                 .message = std::format("cannot read '{}': {}", pathForMessage(location), source.error()),
                 .searched = {},
                 .hint = {} } };
+        auto interfaceFile = location;
+        interfaceFile.replace_extension(InterfaceExtension);
+        auto interfaceName =
+            _fs.isRegularFile(interfaceFile) ? core::pathToUtf8(interfaceFile.filename()) : std::string {};
         return LoadedModule { .name = std::string { moduleName },
                               .path = canonical(location),
                               .place = base.place,
                               .source = *std::move(source),
-                              .location = std::move(location) };
+                              .location = std::move(location),
+                              .interfaceFile = std::move(interfaceName) };
     }
     return std::unexpected { missing(moduleName, bases, *file) };
 }

@@ -144,9 +144,11 @@ val Command.endLine : str -> str
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
 /// Entries that disappear meanwhile are left out.
 ///
-/// If the last part of the path has `*`, `?` or `[` in it, the entries of the directory in front of it whose
-/// names match; an empty list if none does. An `Error` if that directory is missing or cannot be read. In
-/// the other parts of a path, these signs are ordinary characters.
+/// If the last part of the path has `*`, `?` or `[…]` in it, the entries of the directory in front of it
+/// whose names match; an empty list if none does. An `Error` if that directory is missing or cannot be read.
+/// In the other parts of a path, these signs are ordinary characters. A `\` makes the next character
+/// ordinary, as `Command.quote` writes it, on Windows only in front of `*`, `?`, `[`, `]` and `\`, and not at
+/// all in a network path as it is written, such as `\\server\share\*.txt`.
 val ls : str -> result<list<FileInfo>, str> uses fs.read
 
 /// Asks a process to end: its number. On Windows it ends at once. An `Error` if there is no such process, if
@@ -307,6 +309,9 @@ val Json.query : str -> str -> result<list<str>, str>
 
 # --- Numbers ---
 
+/// The number without its sign. The smallest number of a signed type has no counterpart: it does not fit.
+val abs<'n: number> : 'n -> 'n marks overflow
+
 /// The sum of all elements, 0 for an empty list. Only the sum of all has to fit the type, not those on the
 /// way. Floats are added from the first to the last, starting with 0.
 val sum<'n: number> : list<'n> -> 'n marks overflow
@@ -446,6 +451,8 @@ val Path.temporary_directory : unit -> str uses env
 /// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
 /// On Windows, no separator is added behind a drive alone: `C:` with `b` is `C:b`, and with an empty path it
 /// stays `C:`, since `C:\` is another directory. A second path such as `\b` keeps the share of the first.
+/// In front of a second path that begins with `*` or `?`, the separator on Windows is `/`, so that the
+/// result is a pattern: a `\` there would make the character ordinary.
 val Path.join : str -> str -> str
 
 /// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,
@@ -528,6 +535,18 @@ val Completion.detailed : str -> str -> str -> Completion
 
 /// The text of a suggestion.
 val Completion.text : Completion -> str
+
+# --- The shell, for its session files ---
+
+/// Binds a key to an action of the input line, such as `"ctrl+t"` to `"transpose"`: key, action.
+val Shell.bind : str -> str -> result<unit, Error> uses state
+
+/// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
+/// variables of the environment: script, arguments.
+val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read
+
+/// Tells the terminal a variable: name, value.
+val Shell.setUserVariable : str -> str -> result<unit, Error> uses console
 
 # --- Properties of the shell ---
 

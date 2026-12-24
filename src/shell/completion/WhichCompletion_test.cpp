@@ -109,7 +109,7 @@ struct PathFixture
     [[nodiscard]] endo::CommandSpecCompleter whichCompleter() const
     {
         auto completer = endo::CommandSpecCompleter {};
-        completer.registerCommand(endo::createWhichSpec(),
+        completer.registerCommand(endo::specOf(*endo::commands::findCommand("which")),
                                   std::make_unique<endo::PathCommandQueryProvider>(index, env));
         return completer;
     }

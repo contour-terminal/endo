@@ -45,6 +45,8 @@ struct TestFile
     std::string wholeSource;
     std::vector<std::string> sessionPrompts; ///< For session tests: source split at separator
     bool isSessionTest = false;              ///< True if session-separator was specified
+    /// Whether the test starts `endo`, which has to be the one of this build. Only for the isoline mode.
+    bool needsEndo = false;
     std::vector<std::pair<std::string, std::string>> mockEnv;        ///< Mock environment variables
     std::vector<std::pair<std::string, std::string>> mockWhichPaths; ///< Mock which paths
     /// The fixed files and processes that the test sees, in the isoline mode: `structured`, see MockSystem.

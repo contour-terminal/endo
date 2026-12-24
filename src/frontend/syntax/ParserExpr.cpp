@@ -2,12 +2,20 @@
 // Expressions: operators, application, names, tuples and lists.
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
+#include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
+#include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/ShellText.hpp>
@@ -129,6 +137,19 @@ namespace
                || std::holds_alternative<StringLit>(word.node) || std::holds_alternative<BoolLit>(word.node);
     }
 
+    /// An operator between conditions, and how a construct starts that does the same with an assignment.
+    struct ConditionInfo
+    {
+        BinaryOp op;           ///< The operator.
+        std::string_view text; ///< The same as it is written.
+        std::string_view head; ///< The start of the construct.
+    };
+
+    constexpr auto Conditions = std::array {
+        ConditionInfo { .op = BinaryOp::And, .text = "&&", .head = "if …" },
+        ConditionInfo { .op = BinaryOp::Or, .text = "||", .head = "if not (…)" },
+    };
+
     /// The operators in front of an operand.
     struct PrefixInfo
     {
@@ -155,6 +176,15 @@ namespace
     [[nodiscard]] bool isSubtraction(SyntaxToken const& token) noexcept
     {
         return token.kind == Token::Number && token.text.starts_with('-') && !token.hasSpaceBefore;
+    }
+
+    /// @return Whether an expression is a number or another operand with a minus in front of it.
+    [[nodiscard]] bool hasSign(Expr const& expr) noexcept
+    {
+        if (auto const* const number = std::get_if<NumberLit>(&expr.node))
+            return number->text.starts_with('-');
+        auto const* const unary = std::get_if<Unary>(&expr.node);
+        return unary != nullptr && unary->op == UnaryOp::Negate;
     }
 
     /// @return Whether an expression is something that `<-` can change, as far as its form tells.
@@ -200,9 +230,9 @@ OperatorInfo const* Parser::findOperator(SyntaxToken const& token) noexcept
 }
 
 /// @return The operator that continues the current expression, or null if there is none.
-OperatorInfo const* Parser::operatorHere() const noexcept
+OperatorInfo const* Parser::operatorHere()
 {
-    return isBoundary(peek()) ? nullptr : findOperator(peek());
+    return isBoundary(peek()) || dividesLine() ? nullptr : findOperator(peek());
 }
 
 /// Reads the condition of a construct, or what stands in its place, and the word behind it. There is no
@@ -247,9 +277,20 @@ ExprPtr Parser::parseOperators(Precedence loosest)
     auto const nesting = Nesting { *this };
     auto const start = peek().range;
     auto const placeholders = _placeholders.count;
-    auto stage = PlaceholderBinder::Parentheses;
+    return parseOperatorsBehind(start, placeholders, parsePrefix(), loosest);
+}
 
-    auto left = parsePrefix();
+/// Reads operators and their right operands behind an operand that has been read.
+/// @param start Where that operand starts.
+/// @param placeholders The number of `_` in front of it.
+/// @param left The operand.
+/// @param loosest The weakest operator to take.
+ExprPtr Parser::parseOperatorsBehind(SourceRange const& start,
+                                     uint32_t placeholders,
+                                     ExprPtr left,
+                                     Precedence loosest)
+{
+    auto stage = PlaceholderBinder::Parentheses;
     auto const* info = operatorHere();
     while (info != nullptr && info->precedence >= loosest)
     {
@@ -301,6 +342,15 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
                                ExprPtr left,
                                PlaceholderBinder stage)
 {
+    auto const* const condition = info.op == BinaryOp::Assign && _dialect == Dialect::Prompt
+                                      ? std::get_if<Binary>(&left->node)
+                                      : nullptr;
+    auto const* const joint =
+        condition == nullptr ? nullptr : findRow(Conditions, condition->op, &ConditionInfo::op);
+    if (auto const* const name = joint == nullptr ? nullptr : std::get_if<Name>(&condition->right->node))
+        fail(peek().range,
+             std::format("'<-' cannot stand behind the '{}' of a condition", joint->text),
+             std::format("write {} then {} <- …", joint->head, name->name));
     if (info.op == BinaryOp::Assign && !isAssignable(*left))
         fail(left->range,
              "the left side of '<-' cannot be changed",
@@ -320,6 +370,7 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
     if ((info.op == BinaryOp::Pipe || isInBrackets) && continuesConstruct(peek()) && !startsDefinition(peek())
         && !startsClause(peek()))
         _layout.anchor = peek().serial;
+    continueLine();
     if (!info.op)
         return parseRange(start, std::move(left));
     auto const loosest = info.associativity == Right ? info.precedence : above(info.precedence);
@@ -340,9 +391,43 @@ ExprPtr Parser::parseRightSide(OperatorInfo const& info,
         _placeholders.stage = PlaceholderBinder::Parentheses;
     if (auto const construct = isOnNewLine ? splitConstruct(*left) : ""; !construct.empty())
         failSplit(construct, operatorRange);
+    if (info.op == BinaryOp::Power && hasSign(*left))
+        checkSignedPower(*left, *right);
     return make<Expr>(
         spanFrom(start),
         Binary { .op = *info.op, .spacing = spacing, .left = std::move(left), .right = std::move(right) });
+}
+
+/// @param range A part of the source.
+/// @param otherwise What stands for it if it is too long to show, or has more than one line.
+std::string Parser::asWritten(SourceRange const& range, std::string_view otherwise) const
+{
+    constexpr auto MaxLength = uint32_t { 30 };
+    if (range.line != range.endLine || range.endColumn - range.column > MaxLength)
+        return std::string { otherwise };
+    auto const line = _cursor.restOfLine(range);
+    auto rest = line;
+    for ([[maybe_unused]] auto const column: std::views::iota(range.column, range.endColumn))
+    {
+        if (rest.empty())
+            break;
+        rest.remove_prefix(firstCharacterOf(rest).length);
+    }
+    return std::string { line.substr(0, line.size() - rest.size()) };
+}
+
+/// Reports `-x ** 2`. In F# it is the square of -x, in mathematics and in Python it is below 0.
+/// @param base What stands in front of the `**`, with its sign.
+/// @param exponent What stands behind it.
+void Parser::checkSignedPower(Expr const& base, Expr const& exponent)
+{
+    auto const signedBase = asWritten(base.range, "-x");
+    auto plainBase = std::string_view { signedBase }.substr(1);
+    plainBase.remove_prefix(std::min(plainBase.find_first_not_of(' '), plainBase.size()));
+    auto const power = asWritten(exponent.range, "n");
+    report(spanFrom(base.range),
+           std::format("'{} ** {}' has two meanings", signedBase, power),
+           std::format("write ({}) ** {} or -({} ** {})", signedBase, power, plainBase, power));
 }
 
 /// Reads the rest of `first..last` or `first..step..last` behind the first `..`.
@@ -415,7 +500,9 @@ ExprPtr Parser::parseArguments(SourceRange const& start, ExprPtr callee, Placeho
 ExprPtr Parser::parseFallback(SourceRange const& start, ExprPtr expr)
 {
     take();
-    auto const scope = LayoutScope { *this, bodyLayout(BodyRole::Part) };
+    auto layout = bodyLayout(BodyRole::Part);
+    layout.division = _layout.division; // It has no names of its own.
+    auto const scope = LayoutScope { *this, layout };
     auto fallback = parseExpr();
     return make<Expr>(
         spanFrom(start),
@@ -427,7 +514,7 @@ bool Parser::startsArgument()
 {
     auto const& token = peek();
     if (isBoundary(token) || token.word == Word::Let || isSubtraction(token)
-        || findPrimaryRule(token) == nullptr)
+        || (findPrimaryRule(token) == nullptr && !isForeignValue(token)))
         return false;
     if (canEndCondition(token) && hasOperandBehind())
         _clause = token.serial;
@@ -700,6 +787,43 @@ ExprPtr Parser::parseTupleRest(SourceRange const& start, ExprPtr first, Preceden
     return make<Expr>(spanFrom(start), Tuple { .elements = std::move(elements) });
 }
 
+/// Reports a list such as `[1, 2; 3]`. In F# its first element is a pair.
+/// @param list The list.
+/// @param separators The tokens behind its elements.
+void Parser::checkSeparators(List const& list, std::span<SyntaxToken const> separators)
+{
+    auto const other = std::ranges::adjacent_find(separators, std::not_equal_to {}, &SyntaxToken::kind);
+    if (other == separators.end())
+        return;
+    // With semicolons alone, and with a tuple for each group between them.
+    auto flat = std::string {};
+    auto grouped = std::string {};
+    auto canShow = true;
+    auto isInGroup = false;
+    for (auto const index: std::views::iota(std::size_t { 0 }, list.elements.size()))
+    {
+        auto const text = asWritten(list.elements[index]->range, "");
+        canShow = canShow && !text.empty();
+        auto const isLast = index + 1 == list.elements.size();
+        auto const opensGroup = !isInGroup && !isLast && separators[index].kind == Token::Comma;
+        auto const closesGroup = isInGroup && (isLast || separators[index].kind == Token::Semicolon);
+        flat += std::format("{}{}", text, isLast ? "" : "; ");
+        grouped += std::format("{}{}{}", opensGroup ? "(" : "", text, closesGroup ? ")" : "");
+        isInGroup = (isInGroup || opensGroup) && !closesGroup;
+        if (!isLast)
+            grouped += isInGroup ? ", " : "; ";
+    }
+    constexpr auto MaxLength = std::size_t { 60 };
+    if (!canShow || grouped.size() > MaxLength)
+    {
+        flat = "a; b; c";
+        grouped = "(a, b); c";
+    }
+    report(std::next(other)->range,
+           "the elements of a list are separated by ';' or by ',', not by both",
+           std::format("write [{}] or [{}]", flat, grouped));
+}
+
 /// `[a; b]` or `[for …]`
 ExprPtr Parser::parseList()
 {
@@ -710,6 +834,7 @@ ExprPtr Parser::parseList()
         return parseComprehension(opening);
 
     auto list = List { .elements = {}, .separator = ListSeparator::Semicolon };
+    auto separators = std::vector<SyntaxToken> {};
     while (!at(Token::BracketClose) && !_failed)
     {
         list.elements.push_back(parseExpr());
@@ -717,8 +842,11 @@ ExprPtr Parser::parseList()
             break;
         if (list.elements.size() == 1 && at(Token::Comma))
             list.separator = ListSeparator::Comma;
+        separators.push_back(peek());
         take();
     }
+    if (!_failed)
+        checkSeparators(list, separators);
     // In a command, `[]]` is a set with a `]` in it, so the last one does not close the list.
     auto const& word = _cursor.previousText();
     if (!at(Token::BracketClose) && endsWithBracketSet(word))

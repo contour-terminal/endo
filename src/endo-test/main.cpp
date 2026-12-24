@@ -2,7 +2,6 @@
 
 #include <shell/Shell.hpp>
 #include <shell/builtins/InlineCommandDescriptor.hpp>
-#include <shell/util/GlobMatcher.hpp>
 
 #include <endo-language/TestHelper.hpp>
 
@@ -22,6 +21,7 @@
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
 #include "TestReporter.hpp"
+#include <commands/GlobText.hpp>
 
 namespace fs = std::filesystem;
 
@@ -85,6 +85,7 @@ Test File Format:
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
     # expect-clipboard-type: <t> Expected MIME type of the last copy (empty for OSC 52)
     # expect-clipboard-target: <s> Expected selection of the last copy: clipboard or primary
+    # needs-endo:                The test starts endo, the one of this build (strict tests)
     # expect-nonempty            Assert output is non-empty
     # expect-expr: <endo-expr>   Endo expression that must evaluate to true against the
                                  trimmed actual output bound to `_` (repeatable — every
@@ -220,8 +221,9 @@ struct CliOptions
 {
     if (filters.empty())
         return true;
-    return std::ranges::any_of(
-        filters, [relativePath](auto const& pattern) { return endo::globMatch(relativePath, pattern); });
+    return std::ranges::any_of(filters, [relativePath](auto const& pattern) {
+        return endo::commands::globMatch(relativePath, pattern);
+    });
 }
 
 } // namespace

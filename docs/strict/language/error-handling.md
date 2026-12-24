@@ -15,7 +15,8 @@ A function that can fail says so in its type, and its caller has to do something
 [Options and results](type-system.md#options-and-results) shows both types with a first example.
 
 A `result` that nobody looks at is an error of `endo check`. There are four ways to look at one: `match`, `?`, `?|`
-and `try`. `ignore (f x)` drops one on purpose.
+and `try`. `ignore (f x)` drops one on purpose. A few ways to lose one are
+[not noticed](variables-and-bindings.md#values-that-are-not-needed).
 
 ## Passing an Error On
 
@@ -168,7 +169,7 @@ index outside of a list, a negative exponent, shifting by too many bits, and a p
 reached after all. The program then ends with a message and exit code 1:
 
 ```text
-report.endo:12:9: check failed: divisionByZero
+report.endo:12:9: check failed: division by zero
 ```
 
 `try … with` cannot catch that. Everything that a `finally` or

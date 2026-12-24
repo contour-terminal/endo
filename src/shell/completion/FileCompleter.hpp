@@ -7,6 +7,7 @@
 #include <core/platform/ProcessEnvironment.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,10 @@ class FileCompleter: public CompletionProvider
     ///            for tilde (`~`) expansion.
     /// @param fs  Filesystem to enumerate. Completion must offer what the shell will act
     ///            on, so it reads the same filesystem the builtins do.
-    FileCompleter(core::platform::ProcessEnvironment const& env, core::platform::FileSystem const& fs);
+    /// @param takesNoFiles Whether no argument of a command is a file; none of them if this is empty.
+    FileCompleter(core::platform::ProcessEnvironment const& env,
+                  core::platform::FileSystem const& fs,
+                  std::function<bool(std::string const& command)> takesNoFiles = {});
 
     [[nodiscard]] std::vector<CompletionItem> complete(CompletionContext const& context) override;
     [[nodiscard]] bool canHandle(CompletionContextType type) const override;
@@ -32,6 +36,7 @@ class FileCompleter: public CompletionProvider
   private:
     core::platform::ProcessEnvironment const& _env;
     core::platform::FileSystem const& _fs;
+    std::function<bool(std::string const&)> _takesNoFiles;
 
     /// @brief Expands tilde to home directory.
     [[nodiscard]] std::filesystem::path expandTilde(std::string_view path) const;

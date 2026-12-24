@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -116,11 +117,16 @@ namespace
 
         void run()
         {
+            if (auto const& uses = _result.file.uses; uses && _result.kind == typedtree::FileKind::Module)
+                _diagnostics.error(uses->range,
+                                   "a module has no 'uses' line",
+                                   "delete it; each function states its own effects");
             addLaterModules(_result.file.statements, _lookup.current());
             _locals.enter();
             visitAll(_result.file.statements);
             _locals.leave();
             _result.mainLocalCount = _localCount;
+            findUnused();
         }
 
       private:
@@ -132,6 +138,56 @@ namespace
             void const* statement; ///< The Let or PropertyDecl.
             uint32_t line;         ///< The line of the name.
         };
+
+        /// Notes the definitions that nothing uses.
+        void findUnused()
+        {
+            auto used = std::unordered_set<std::size_t> {};
+            for (auto const& [node, target]: _result.targets)
+                if (auto const* const ref = std::get_if<TopLevelRef>(&target))
+                    if (auto const index = std::to_underlying(ref->binding);
+                        _result.bindings[index].node != node)
+                        used.insert(index);
+            for (auto const& [index, name]: _topNames)
+                if (!used.contains(index))
+                    _result.unused.push_back(name);
+            for (auto const& name: _unusedLocals | std::views::values)
+                _result.unused.push_back(name);
+            std::ranges::sort(_result.unused, {}, [](UnusedName const& name) {
+                return std::pair { name.range.line, name.range.column };
+            });
+        }
+
+        /// Notes the names of a definition, which have to be used.
+        void noteDefinedNames(syntax::Let const& let, syntax::Binding const& binding)
+        {
+            syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
+                auto const& name = std::get<syntax::NamePattern>(pattern.node).name;
+                auto const target = _result.targets.find(pattern.id);
+                if (target == _result.targets.end() || !isOnlyForUse(let, name))
+                    return;
+                auto defined = UnusedName { .name = name, .range = pattern.range };
+                if (auto const* const local = std::get_if<LocalRef>(&target->second))
+                    _unusedLocals.try_emplace({ _function, local->local }, std::move(defined));
+                else if (auto const* const top = std::get_if<TopLevelRef>(&target->second))
+                    _topNames.emplace_back(std::to_underlying(top->binding), std::move(defined));
+            });
+        }
+
+        /// @return Whether nobody misses a definition if nothing uses it.
+        [[nodiscard]] static bool isOnlyForUse(syntax::Let const& let, std::string_view name)
+        {
+            return let.kind != syntax::LetKind::Use && let.visibility != syntax::Visibility::Exported
+                   && !name.starts_with('_');
+        }
+
+        /// Notes that a name refers to a local.
+        void referLocal(syntax::NodeId node, Target const& local)
+        {
+            _result.targets.emplace(node, local);
+            if (auto const* const ref = std::get_if<LocalRef>(&local))
+                _unusedLocals.erase({ _function, ref->local });
+        }
 
         /// Notes the inline modules, since their functions cannot be used above them.
         void addLaterModules(std::span<syntax::StmtPtr const> statements, NameTable& names)
@@ -167,6 +223,10 @@ namespace
         void visitTop(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
             checkNames(let);
+            if (let.visibility == syntax::Visibility::Exported && _result.kind == typedtree::FileKind::Module)
+                _diagnostics.error(let.bindings.front().target->range,
+                                   "a module has no 'let export'",
+                                   "only a script or a session file changes the environment; write 'let'");
             for (auto const& binding: let.bindings)
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
                     checkDefinedOnce(std::get<syntax::NamePattern>(pattern.node).name, pattern.range, let);
@@ -358,6 +418,9 @@ namespace
                                                  .inside = {} });
                 return target;
             });
+            if (let.visibility == syntax::Visibility::Private
+                || (_result.kind == typedtree::FileKind::Script && !isFunction))
+                noteDefinedNames(let, binding);
             // What is closed at the end needs a number, also if the program gives it no name.
             if (let.kind != syntax::LetKind::Use
                 || !std::holds_alternative<syntax::WildcardPattern>(binding.target->node))
@@ -370,7 +433,9 @@ namespace
         [[nodiscard]] uint32_t walkTopFunction(syntax::Binding const& binding)
         {
             auto const outside = std::exchange(_localCount, 0);
+            auto const outsideFunction = std::exchange(_function, ++_functionCount);
             walkRightSide(binding);
+            _function = outsideFunction;
             return std::exchange(_localCount, outside);
         }
 
@@ -613,7 +678,7 @@ namespace
                 return;
             if (auto const* const local = _locals.find(parts.front()))
             {
-                _result.targets.emplace(head.id, *local);
+                referLocal(head.id, *local);
                 return;
             }
             auto const found = _lookup.find(parts, ValueKinds);
@@ -639,7 +704,7 @@ namespace
                 }
                 // An assignment to a field reads the value in front of it.
                 auto const isAssigned = access == Access::Assign && found.used == parts.size();
-                if (_reporter.reportShellProperty(
+                if (_reporter.reportShellName(
                         node.range, *found.entry, isAssigned ? IsAssigned::Yes : IsAssigned::No))
                     return;
                 if (auto const target = targetOf(*found.entry, isAssigned ? Access::Assign : Access::Read))
@@ -729,7 +794,7 @@ namespace
                 return;
             if (auto const* const local = _locals.find(parts.front()))
             {
-                _result.targets.emplace(argument.id, *local);
+                referLocal(argument.id, *local);
                 return;
             }
             auto const found = _lookup.find(parts, ValueKinds);
@@ -739,7 +804,7 @@ namespace
                 return;
             }
             if (found.result == LookupResult::Found
-                && _reporter.reportShellProperty(argument.range, *found.entry, IsAssigned::No))
+                && _reporter.reportShellName(argument.range, *found.entry, IsAssigned::No))
                 return;
             auto const target =
                 found.result == LookupResult::Found ? targetOf(*found.entry, Access::Read) : std::nullopt;
@@ -782,6 +847,12 @@ namespace
             referValue(std::array { &expr }, Access::Read);
         }
 
+        /// No definition can hide it.
+        void visit(syntax::Expr const& expr, syntax::BuiltinName const& name)
+        {
+            _result.targets.emplace(expr.id, BuiltinRef { name.name });
+        }
+
         void visit(syntax::Expr const& expr, syntax::Field const& /*field*/)
         {
             walkField(expr, Access::Read);
@@ -816,10 +887,25 @@ namespace
                     return;
                 if (call.maybeCommand && _reporter.isLikelyProgram(name->name))
                 {
+                    // `git status` has a word that means nothing in a file; `failwith "a"` does not.
+                    auto const isUnknownWord = [this](syntax::ExprPtr const& argument) {
+                        return isUnknownOption(*argument);
+                    };
+                    if (findBuiltinCommand(name->name) != nullptr
+                        || std::ranges::any_of(call.arguments, isUnknownWord))
+                    {
+                        _errors.add(call.callee->range,
+                                    name->name,
+                                    std::string { StartsLikeCommand },
+                                    "write & in front of it");
+                        return;
+                    }
                     _errors.add(call.callee->range,
                                 name->name,
-                                std::string { StartsLikeCommand },
-                                "write & in front of it");
+                                std::format("unknown name '{}'", name->name),
+                                "to run a program, write & in front of it");
+                    for (auto const& argument: call.arguments)
+                        walk(argument);
                     return;
                 }
             }
@@ -998,6 +1084,7 @@ namespace
             checkNames(let);
             auto const define = [&](syntax::Binding const& binding) {
                 bindLocals(*binding.target);
+                noteDefinedNames(let, binding);
             };
             auto const isRecursive = let.recursion == syntax::Recursion::Recursive;
             if (isRecursive)
@@ -1145,6 +1232,12 @@ namespace
         std::map<std::pair<NameTable const*, std::string_view>, Definition> _definitions;
         std::string_view _parameter; ///< The parameter whose type is visited; empty if there is none.
         uint32_t _localCount = 0;    ///< The locals so far, in the current function or in `main`.
+        uint32_t _function = 0;      ///< The function at the top level that it is in; 0 for `main`.
+        uint32_t _functionCount = 0; ///< The functions at the top level so far.
+        /// What a `let` in a block defines and nothing has used yet, by function and local.
+        std::map<std::pair<uint32_t, typedtree::LocalId>, UnusedName> _unusedLocals;
+        /// The definitions at the top level that have to be used, by their index in ResolvedFile::bindings.
+        std::vector<std::pair<std::size_t, UnusedName>> _topNames;
         syntax::Expr const* _callee = nullptr; ///< What the last visited call calls.
         NameReporter _reporter;
     };

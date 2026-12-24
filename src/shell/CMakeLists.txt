@@ -9,15 +9,9 @@
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/EndoVersion.hpp.in
                ${CMAKE_CURRENT_BINARY_DIR}/EndoVersion.hpp @ONLY)
 
-add_library(endo-shell STATIC
-    # Core
-    Shell.hpp
-    Shell.cpp
+# What today's shell and the one on Isoline share. Nothing here knows CoreVM.
+add_library(endo-shell-common STATIC
     Error.hpp
-    Job.hpp
-    Job.cpp
-    LastExitCode.hpp
-    ProcessGroup.hpp
     TTY.hpp
     TTY.cpp
     ShellIntegrationSequences.hpp
@@ -26,20 +20,55 @@ add_library(endo-shell STATIC
     ContextSignalling.cpp
     ShellIntegration.hpp
     ShellIntegration.cpp
+    UserVariable.hpp
+    UserVariable.cpp
+    history/History.hpp
+    history/History.cpp
+    history/PersistentHistory.hpp
+    history/PersistentHistory.cpp
+    history/RequiredPaths.hpp
+    history/RequiredPaths.cpp
+    output/FileTypeStyle.hpp
+    output/FileTypeStyle.cpp
+    output/TableFormatter.hpp
+    output/TableFormatter.cpp
+    ui/PromptColorResolver.hpp
+    ui/PromptColorResolver.cpp
+    ui/PromptCommandHelp.hpp
+    ui/PromptConfig.hpp
+    ui/PromptPresets.hpp
+    ui/PromptPresets.cpp
+)
+target_include_directories(endo-shell-common PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform core::tui yaml-cpp::yaml-cpp)
+if(WIN32)
+    target_sources(endo-shell-common PRIVATE platform/WindowsTestPTY.cpp platform/WindowsTTY.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(endo-shell-common PUBLIC util) # forkpty()
+endif()
+enable_sanitizers(endo-shell-common)
+enable_clang_tidy(endo-shell-common)
+
+add_library(endo-shell STATIC
+    # Core
+    Shell.hpp
+    Shell.cpp
+    Job.hpp
+    Job.cpp
+    LastExitCode.hpp
+    ProcessGroup.hpp
 
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
+    ui/LineLanguage.hpp
+    ui/CoreVmLineLanguage.hpp
+    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
-    ui/PromptColorResolver.hpp
-    ui/PromptColorResolver.cpp
-    ui/PromptConfig.hpp
     ui/PromptLayoutEngine.hpp
     ui/PromptLayoutEngine.cpp
     ui/PromptModule.hpp
-    ui/PromptPresets.hpp
-    ui/PromptPresets.cpp
     ui/Gradient.hpp
     ui/Gradient.cpp
     ui/RichConsoleReport.hpp
@@ -79,6 +108,8 @@ add_library(endo-shell STATIC
     # Completion
     completion/Completer.hpp
     completion/Completer.cpp
+    completion/CoreVmCompletion.hpp
+    completion/CoreVmCompletion.cpp
     completion/CompletionProvider.hpp
     completion/CompletionAdapter.hpp
     completion/CompletionAdapter.cpp
@@ -122,12 +153,6 @@ add_library(endo-shell STATIC
     completion/GitSpec.cpp
 
     # History
-    history/History.hpp
-    history/History.cpp
-    history/PersistentHistory.hpp
-    history/PersistentHistory.cpp
-    history/RequiredPaths.hpp
-    history/RequiredPaths.cpp
 
     # Structured Output
     output/OutputDefinition.hpp
@@ -135,16 +160,12 @@ add_library(endo-shell STATIC
     output/OutputDefinitionRegistry.cpp
     output/OutputParser.hpp
     output/OutputParser.cpp
-    output/FileTypeStyle.hpp
-    output/FileTypeStyle.cpp
     output/CoreVMTable.hpp
     output/CoreVMTable.cpp
     output/MarkdownOutput.hpp
     output/MarkdownOutput.cpp
     output/MistakeFormatter.hpp
     output/MistakeFormatter.cpp
-    output/TableFormatter.hpp
-    output/TableFormatter.cpp
     output/TableOutput.hpp
     output/TableOutput.cpp
 
@@ -165,8 +186,6 @@ add_library(endo-shell STATIC
     # Builtins
     builtins/InlineCommandDescriptor.hpp
     builtins/InlineCommandDescriptors.cpp
-    builtins/WhichDescriptor.hpp
-    builtins/WhichDescriptor.cpp
     builtins/InlineCommands.cpp
     builtins/Registration.cpp
     builtins/ProcessExecution.cpp
@@ -224,14 +243,6 @@ if(NOT ENDO_BUILTIN_CRARHDUMP)
     )
 endif()
 
-# Platform-specific implementations
-if(WIN32)
-    target_sources(endo-shell PRIVATE
-        platform/WindowsTTY.cpp
-        platform/WindowsTestPTY.cpp
-    )
-endif()
-
 find_package(Threads REQUIRED)
 
 # Platform-specific libraries
@@ -239,13 +250,10 @@ if(WIN32)
     target_link_libraries(endo-shell PUBLIC endo core::tui psapi)
 else()
     target_link_libraries(endo-shell PUBLIC endo core::tui Threads::Threads)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_libraries(endo-shell PUBLIC util) # forkpty() on Linux
-    endif()
 endif()
 
 target_link_libraries(endo-shell PRIVATE endo-frontend)
-target_link_libraries(endo-shell PUBLIC endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PUBLIC endo-shell-common endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_HAS_WASM)
     # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
     target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
@@ -260,10 +268,27 @@ if(ENDO_ISOLINE_SHELL)
     add_subdirectory(engine)
     target_sources(endo-shell PRIVATE
         engine/EngineCommand.hpp engine/EngineCommand.cpp
-        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp)
-    target_link_libraries(endo-shell PRIVATE endo-engine endo-program)
-    target_link_libraries(endo-shell PUBLIC endo-format)
+        engine/CommandsWithoutShell.hpp
+        engine/ProcessHost.hpp engine/ProcessHost.cpp
+        engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
+        engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
+        engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
+        engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
+        interactive/InputLine.hpp interactive/ShellSession.hpp
+        interactive/InteractiveCommand.hpp interactive/InteractiveCommand.cpp
+        interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
+        interactive/InterruptKey.hpp
+        interactive/PromptSession.hpp interactive/PromptSession.cpp
+        interactive/TerminalInputLine.hpp interactive/TerminalInputLine.cpp)
+    if(WIN32)
+        target_sources(endo-shell PRIVATE platform/WindowsInterruptKey.cpp)
+    else()
+        target_sources(endo-shell PRIVATE platform/PosixInterruptKey.cpp)
+    endif()
+    target_link_libraries(endo-shell PUBLIC endo-ide endo-format PRIVATE endo-engine endo-program)
     target_compile_definitions(endo-shell PUBLIC ENDO_ISOLINE_SHELL=1)
+    set_property(SOURCE engine/EngineCommand.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+                 ENDO_ISOLINE_COMMIT="${_endo_isoline_short_commit}")
 endif()
 
 # C++23 std::stacktrace may require -lstdc++exp (GCC/Clang with libstdc++)
@@ -328,10 +353,13 @@ if(ENDO_TESTING)
         ui/modules/GitModule_test.cpp
         ui/modules/HostnameModule_test.cpp
         ui/modules/PathModule_test.cpp
+        ui/modules/ShellLevelModule_test.cpp
         ui/Gradient_test.cpp
         builtins/BuiltinCommands_test.cpp
+        completion/BuiltinSpecs_test.cpp
         completion/Completer_test.cpp
         completion/FSharpCompleter_test.cpp
+        completion/FileCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
         completion/CompleterFunctionRegistry_test.cpp
         completion/ScriptedCompleter_test.cpp
@@ -349,6 +377,14 @@ if(ENDO_TESTING)
         ui/RichConsoleReport_test.cpp
         ui/SyntaxHighlighter_test.cpp
     )
+
+    if(ENDO_ISOLINE_SHELL)
+        target_sources(test-endo-shell PRIVATE
+            engine/ShellCommandWords_test.cpp
+            engine/StrictLineLanguage_test.cpp
+        )
+        target_link_libraries(test-endo-shell endo-engine)
+    endif()
 
     if(NOT ENDO_BUILTIN_CRARHDUMP)
         target_sources(test-endo-shell PUBLIC
@@ -379,6 +415,31 @@ if(ENDO_TESTING)
         enable_sanitizers(test-endo-display)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
+
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
+        target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
+        add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
+        set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
+        enable_sanitizers(test-endo-interactive)
+        enable_clang_tidy(test-endo-interactive)
+        enable_static_linking(test-endo-interactive)
+
+        # Lines of the prompt on the engine. A program of its own for the same reason as test-endo-display.
+        add_executable(test-endo-prompt
+            test_main.cpp
+            interactive/PromptCommands_test.cpp
+            interactive/PromptControl_test.cpp
+            interactive/PromptValues_test.cpp
+            interactive/PromptWords_test.cpp
+            interactive/TestPrompt.hpp
+        )
+        target_link_libraries(test-endo-prompt endo-shell endo-engine core::testing Catch2::Catch2)
+        add_test(NAME test-endo-prompt COMMAND test-endo-prompt)
+        # Until the front end reads lines of the prompt, the engine answers each with "not supported yet".
+        set_tests_properties(test-endo-prompt PROPERTIES TIMEOUT 300 DISABLED TRUE)
+        enable_sanitizers(test-endo-prompt)
+        enable_clang_tidy(test-endo-prompt)
+        enable_static_linking(test-endo-prompt)
     endif()
 
     # `endo --engine=isoline`, which only a build with ENDO_ISOLINE_SHELL knows:
@@ -386,14 +447,18 @@ if(ENDO_TESTING)
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
     # library and the commands share one object: all native ones work with the environment of the process.
     if(ENDO_ISOLINE_SHELL)
+        # Compares with today's shell, so it goes with it.
+        target_sources(test-endo-shell PRIVATE engine/SameAsBefore_test.cpp)
+        target_link_libraries(test-endo-shell endo-engine)
         set(_engine_tests
             "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
             "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
             "engine-source|tests-strict/arithmetic/exec_arith_div.endo|0|^5$|read"
             "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
             "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
-            "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: divisionByZero|read"
-            "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index|read"
+            "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
+            "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
+            "engine-failed-check|tests-trees/index-below-zero.tree|1|^test.endo:2:1: check failed: index out of range|read"
             "engine-missing-file|tests-trees/missing.tree|1|^endo: [^\n]*missing.tree: |read"
             "engine-invalid-tree|src/shell/engine/testdata/invalid.tree|1|invalid.tree:1:1: expected|read"
             "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
@@ -405,7 +470,7 @@ if(ENDO_TESTING)
     if(ENDO_ISOLINE_SHELL)
         # The formatter of the strict language is chosen by the engine that is asked for.
         add_test(NAME engine-format
-            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/tests-strict/completers/gh.endo)
+            COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/data/strict/completers/gh.endo)
         set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     endif()
     foreach(_row IN LISTS _engine_tests)
@@ -462,6 +527,11 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
+        add_test(
+            NAME check-interactive-includes
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-includes.py
+        )
+        set_tests_properties(check-interactive-includes PROPERTIES TIMEOUT 60)
         # Every old test has a twin in the strict language, or a reason why not.
         add_test(
             NAME check-converted-tests
@@ -479,6 +549,14 @@ if(ENDO_TESTING)
                     --endo-path $<TARGET_FILE:endo-bin>
             )
             set_tests_properties(check-hangup-exit PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            if(ENDO_ISOLINE_SHELL)
+                add_test(
+                    NAME check-interactive-shell
+                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
+                        --endo-path $<TARGET_FILE:endo-bin>
+                )
+                set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            endif()
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES
@@ -512,6 +590,28 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 
+# Has to stand behind the install rule of the executable, which it changes.
+if(APPLE AND ENDO_BUNDLE_RUNTIME)
+    install(CODE "
+        set(ENDO_EXECUTABLE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${ENDO_PRODUCT_NAME}\")
+        set(ENDO_SEARCH_DIRS \"${_llvm_libcxx};${_llvm_libunwind}\")
+        include(\"${CMAKE_SOURCE_DIR}/cmake/BundleMacRuntime.cmake\")
+    ")
+endif()
+
+# The licences that go with the executable: endo's own, and those of what is linked into it from source. A
+# package that was found on the system brings its own.
+set(_endo_licence_dir ${CMAKE_INSTALL_DATADIR}/doc/endo)
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt DESTINATION ${_endo_licence_dir})
+if(core-cpp_SOURCE_DIR)
+    install(FILES ${core-cpp_SOURCE_DIR}/LICENSE ${core-cpp_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/core-cpp)
+endif()
+if(ENDO_ISOLINE_SHELL)
+    install(FILES ${isoline_SOURCE_DIR}/LICENSE ${isoline_SOURCE_DIR}/NOTICE
+            DESTINATION ${_endo_licence_dir}/isoline)
+endif()
+
 # The icon theme and a desktop entry on freedesktop platforms; a no-op elsewhere.
 enable_freedesktop_integration(endo-bin)
 
@@ -524,6 +624,7 @@ if(ENDO_TESTING AND UNIX AND NOT EMSCRIPTEN)
         COMMAND ${CMAKE_COMMAND}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DCONFIG=$<CONFIG>
+            -DISOLINE_SHELL=${ENDO_ISOLINE_SHELL}
             -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestInstalledBinary.cmake
     )
     set_tests_properties(installed-binary PROPERTIES TIMEOUT 120)

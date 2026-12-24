@@ -1,0 +1,1828 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lines that people type at a prompt, and what Endo makes of them: the test of the rules D1 to D9 in
+# docs/internals/prompt.md. They come from READMEs, the documentation, tests/shell and tests/session.
+#
+# An entry has these lines:
+#
+#   with: DEFINITIONS   optional: what earlier commands have defined, divided by " ; "
+#   > TEXT              the line
+#   >> TEXT             further lines of the same input
+#   => EXPECTATION      what it is
+#
+# The expectation is one of these:
+#
+#   nothing             there is nothing to run
+#   incomplete          more text is needed
+#   error: TEXT         nothing of the line runs; the message or its hint contains TEXT
+#   WORD ; WORD …       what each part is, from left to right, however the parts are joined:
+#     command             a program or a built-in command, also `export`, `exit`, `true` and `A=1 make`
+#     value               an expression or a call
+#     statement           a definition, an assignment, or what starts with a word such as `if` or `match`
+#
+# A `#` at the start of a line that belongs to no entry is a comment.
+#
+# A line that a shell can run means the same here, or it is an error. The exceptions are decided in D1 to D3:
+#
+#   - `$NAME` as a whole word is one argument, or none if it is empty. bash divides it at blanks, zsh does not.
+#   - A pattern that matches nothing is an error, as in zsh. bash passes the pattern to the program.
+#   - A mistake anywhere in the input means that nothing runs. bash runs the lines in front of it.
+#   - `let`, `match`, `try` and the other words that start a construct belong to Endo.
+#   - What reads as a value is one, such as `1+2`, `println "a"` or `"hello world"`. A shell looks for a program
+#     of that name. If the text could well be a program, as `"/opt/my app/run"`, it is an error.
+#   - `ls` with at most one folder and `ps` alone show a table: they are values. With an option, or `ps` with any
+#     argument, they are the programs of the system.
+#   - `find`, `sort` and other built-in commands are those of Endo. They can lack options.
+
+# --- Nothing to run ---
+
+>
+=> nothing
+
+> # a comment
+=> nothing
+
+> # one
+>>
+>>   # two
+=> nothing
+
+# --- Files and folders ---
+
+> ls
+=> value
+
+> ls src
+=> value
+
+> ls "My Files"
+=> value
+
+> ls "a*b"
+=> value
+
+> ls "my dir"/*.txt
+=> command
+
+> ls "$HOME"/*.txt
+=> command
+
+> ls 'a'*
+=> command
+
+> ls src test
+=> command
+
+> ls src -la
+=> command
+
+> ls | wc -l
+=> command
+
+> ls > files.txt
+=> command
+
+> ls 2> /dev/null
+=> command
+
+> ls &
+=> command
+
+> ls && echo done
+=> value ; command
+
+> cd src && ls
+=> command ; value
+
+> ls $(git rev-parse --show-toplevel)
+=> command
+
+> ls -la
+=> command
+
+> ls -lah /var/log
+=> command
+
+> ls -ltr | tail -5
+=> command
+
+> ls *.cpp
+=> command
+
+> ls src/**/*.hpp
+=> command
+
+> ls file?.txt
+=> command
+
+> ls [a-c]*.txt
+=> command
+
+> ls //server/share
+=> value
+
+> ls ~/Downloads
+=> value
+
+> cd
+=> command
+
+> cd -
+=> command
+
+> cd ..
+=> command
+
+> cd ../..
+=> command
+
+> cd ~/projects/endo
+=> command
+
+> cd ~alice
+=> command
+
+> cd C:\Users
+=> command
+
+> cd My\ Files
+=> command
+
+> cd "$(git rev-parse --show-toplevel)"
+=> command
+
+> cd $(git rev-parse --show-toplevel)
+=> command
+
+> cp -r srcdir dstdir
+=> command
+
+> cp file.txt{,.bak}
+=> command
+
+> cp a.txt b.txt c.txt target-directory/
+=> command
+
+> cp -- -starts-with-dash.txt dest.txt
+=> command
+
+> mv photo.{jpeg,jpg}
+=> command
+
+> rm -rf build/*
+=> command
+
+> rm -rf node_modules package-lock.json
+=> command
+
+> mkdir -p src/{main,test}/java
+=> command
+
+> touch file{1..3}.txt
+=> command
+
+> ln -sf build/clang-debug/compile_commands.json
+=> command
+
+> chmod +x f
+=> command
+
+> chmod 600 ~/.ssh/id_ed25519
+=> command
+
+> chown -R $USER:$USER .
+=> command
+
+> sudo chown -R "$(whoami)" /usr/local/lib/node_modules
+=> command
+
+> du -sh * | sort -h
+=> command
+
+> df -h
+=> command
+
+> open .
+=> command
+
+> open Documents
+=> command
+
+> open -a "Google Chrome" index.html
+=> command
+
+> cat file1.txt file2.txt > combined.txt
+=> command
+
+> cat README.md | less
+=> command
+
+> tail -f /var/log/system.log
+=> command
+
+> head -n 5 file.txt
+=> command
+
+> file /bin/ls
+=> command
+
+> stat -f %z a.bin
+=> command
+
+> dd if=a of=b
+=> command
+
+> dd if=/dev/zero of=disk.img bs=1M count=100
+=> command
+
+> diff -u old.txt new.txt > fix.patch
+=> command
+
+> patch -p1 < fix.patch
+=> command
+
+> basename /usr/local/file.txt .txt
+=> command
+
+> zip -r a.zip d
+=> command
+
+> unzip a.zip -d out
+=> command
+
+> 7z x a.zip
+=> command
+
+> tar xzf node-v20.tar.gz
+=> command
+
+> tar -xvf archive.tar -C /tmp
+=> command
+
+> tar -czvf backup-$(date +%Y-%m-%d).tar.gz ~/Documents
+=> command
+
+> tar czf - src | ssh deploy@example.com "cat > src.tgz"
+=> command
+
+# --- Searching ---
+
+> find . -name "*.cpp"
+=> command
+
+> find . -name "*.o" -o -name "*.tmp"
+=> command
+
+> find . -type f -size +1M
+=> command
+
+> find . -type f -name '*.log' -delete
+=> command
+
+> find . -type f -exec chmod 644 {} +
+=> command
+
+> find . -name '*.orig' -exec rm {} \;
+=> command
+
+> find . \( -name '*.c' -o -name '*.h' \) -print
+=> command
+
+> find . -name '*.txt' -print0 | xargs -0 grep -l TODO
+=> command
+
+> grep -rn "error" src/
+=> command
+
+> grep -v '^#' f
+=> command
+
+> grep -E '^[a-z]+$' words.txt
+=> command
+
+> grep "\.c" f
+=> command
+
+> grep -rl "deprecated" --include="*.hpp" src/
+=> command
+
+> grep -c "match" *.log
+=> command
+
+> rg -n 'fn \w+' -g '*.rs'
+=> command
+
+> ps aux | grep '[n]ode'
+=> command
+
+> ps
+=> value
+
+> ps aux
+=> command
+
+> ps -ef | grep nginx | wc -l
+=> command
+
+> ps | grep zsh
+=> command
+
+> history | grep ssh
+=> command
+
+> history search git
+=> command
+
+> which "git"
+=> command
+
+> which git python3
+=> command
+
+# --- Text ---
+
+> echo hello
+=> command
+
+> echo a //b
+=> command
+
+> echo a # b
+=> command
+
+> echo a#b
+=> command
+
+> echo "a\nb"
+=> command
+
+> echo -e "a\tb"
+=> command
+
+> echo 'No $HOME here'
+=> command
+
+> echo "Literal \$name"
+=> command
+
+> echo It\'s fine
+=> command
+
+> echo "it's"
+=> command
+
+> echo 'say "hi"'
+=> command
+
+> echo $HOME
+=> command
+
+> echo ${HOME}/bin
+=> command
+
+> echo "$LINES:$COLUMNS"
+=> command
+
+> echo $?
+=> command
+
+> echo "Files: $(ls | wc -l)"
+=> command
+
+> echo 'cherry apple' | tr ' ' '\n' | sort
+=> command
+
+> echo 1 2 3 > numbers.txt
+=> command
+
+> echo "more" >> logfile.txt
+=> command
+
+> echo "export EDITOR=vim" >> ~/.zshrc
+=> command
+
+> echo "deb http://deb.debian.org/debian stable main" | sudo tee -a /etc/apt/sources.list
+=> command
+
+> printf '%s\n' a b c
+=> command
+
+> printf "%d items\n" 3
+=> command
+
+> seq 1 5
+=> command
+
+> sort file
+=> command
+
+> sort -k2 -n data.txt | uniq -c | sort -rn | head
+=> command
+
+> wc -l < README.md
+=> command
+
+> cut -d: -f1 /etc/passwd
+=> command
+
+> tr '[:upper:]' '[:lower:]' < a.txt
+=> command
+
+> awk '{print $1}' access.log
+=> command
+
+> awk -F: '{ print $1 }' /etc/passwd
+=> command
+
+> sed -i 's/foo/bar/g' config.ini
+=> command
+
+> sed -n '1,5p' a.txt
+=> command
+
+> join a.txt b.txt
+=> command
+
+> split -b 10M big.iso part-
+=> command
+
+> fold -w 80 a.txt
+=> command
+
+> log show --last 5m
+=> command
+
+> date +%Y-%m-%d
+=> command
+
+> date -u +"%Y-%m-%dT%H:%M:%SZ"
+=> command
+
+# --- git ---
+
+> git status
+=> command
+
+> git clone https://github.com/user/repo.git
+=> command
+
+> git clone git@github.com:user/repo.git && cd repo
+=> command ; command
+
+> git add -A && git commit -m "Fix the build" && git push
+=> command ; command ; command
+
+> git commit -m "fix: don't crash"
+=> command
+
+> git commit --amend --no-edit
+=> command
+
+> git log --oneline --graph --decorate --all
+=> command
+
+> git log --pretty=format:"%h %an %s" -n 10
+=> command
+
+> git log main..HEAD
+=> command
+
+> git diff HEAD^ HEAD
+=> command
+
+> git diff --name-only main...feature
+=> command
+
+> git show HEAD~1:a.cpp
+=> command
+
+> git show HEAD@{1}
+=> command
+
+> git rev-parse HEAD^{tree}
+=> command
+
+> git stash drop stash@{0}
+=> command
+
+> git checkout -b feature/login origin/main
+=> command
+
+> git checkout -- .
+=> command
+
+> git reset --hard origin/main
+=> command
+
+> git rebase -i HEAD~3
+=> command
+
+> git push -u origin main
+=> command
+
+> git push origin :old-branch
+=> command
+
+> git config --global alias.co checkout
+=> command
+
+> git config --global user.name "Ada Lovelace"
+=> command
+
+> git branch --merged | grep -v "main" | xargs git branch -d
+=> command
+
+> git submodule update --init --recursive
+=> command
+
+> git-lfs pull
+=> command
+
+> git log --since="2 weeks ago" --author=ada
+=> command
+
+> git diff HEAD | pbcopy
+=> command
+
+# --- Containers and clusters ---
+
+> docker ps -a
+=> command
+
+> docker run --rm -it ubuntu:24.04 bash
+=> command
+
+> docker run -d --name web -p 8080:80 nginx
+=> command
+
+> docker run --rm -v $(pwd):/app -w /app node:20 npm test
+=> command
+
+> docker run -v "$PWD":/app -e NODE_ENV=production app
+=> command
+
+> docker build -t app:latest .
+=> command
+
+> docker exec -it web sh -c "ls /etc"
+=> command
+
+> docker rm $(docker ps -aq)
+=> command
+
+> docker ps --format '{{.Names}}'
+=> command
+
+> docker compose up -d
+=> command
+
+> docker compose logs -f --tail=100 web
+=> command
+
+> docker system prune -af --volumes
+=> command
+
+> docker run \
+>>   --name db \
+>>   -e POSTGRES_PASSWORD=secret \
+>>   -d postgres:16
+=> command
+
+> kubectl get pods -n kube-system -o wide
+=> command
+
+> kubectl get pods -o jsonpath='{.items[*].metadata.name}'
+=> command
+
+> kubectl apply -f https://k8s.io/examples/pods/simple-pod.yaml
+=> command
+
+> helm install my-release oci://registry-1.docker.io/bitnamicharts/nginx
+=> command
+
+# --- Network ---
+
+> curl https://example.com
+=> command
+
+> curl -LO https://example.com/file.tar.gz
+=> command
+
+> curl -fsSL https://get.docker.com -o get-docker.sh
+=> command
+
+> curl -fsSL https://bun.sh/install | bash
+=> command
+
+> curl -X POST -H 'Content-Type: application/json' -d '{"name": "ada"}' http://localhost:8080/users
+=> command
+
+> curl -H "Authorization: Bearer $TOKEN" https://api.example.com/v1/me
+=> command
+
+> curl -s https://api.github.com/repos/ziglang/zig | jq -r .stargazers_count
+=> command
+
+> curl -sS --data-urlencode "q=a b" 'https://example.com/search?lang=en&page=2'
+=> command
+
+> sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+=> command
+
+> /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+=> command
+
+> wget -qO- https://example.com/key.asc | sudo gpg --dearmor -o /etc/apt/keyrings/example.gpg
+=> command
+
+> ssh user@example.com
+=> command
+
+> ssh -i ~/.ssh/id_ed25519 -p 2222 user@192.168.0.1
+=> command
+
+> ssh -L 5432:localhost:5432 user@db.example.com
+=> command
+
+> ssh host 'tail -n 100 /var/log/syslog' | grep -i error
+=> command
+
+> ssh-keygen -t ed25519 -C "ada@example.com"
+=> command
+
+> scp -r dist/ user@example.com:~/www
+=> command
+
+> rsync -avz --delete ./ host:/srv/www/
+=> command
+
+> ping -c 3 1.1.1.1
+=> command
+
+> nc -zv localhost 5432
+=> command
+
+> lsof -i :3000
+=> command
+
+> openssl rand -base64 32
+=> command
+
+# --- Building and installing ---
+
+> make
+=> command
+
+> make -j$(nproc)
+=> command
+
+> make clean all
+=> command
+
+> make CC=clang CFLAGS="-O2 -g"
+=> command
+
+> make && sudo make install
+=> command ; command
+
+> make 2>&1 | tee build.log
+=> command
+
+> make test || echo failed
+=> command ; command
+
+> time make
+=> command
+
+> ./configure --prefix=$HOME/.local
+=> command
+
+> ./configure && make && make check
+=> command ; command ; command
+
+> mkdir build && cd build && cmake ..
+=> command ; command ; command
+
+> cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+=> command
+
+> cmake --build build -j 8
+=> command
+
+> CC=clang CXX=clang++ cmake -B build
+=> command
+
+> NODE_ENV=production npm start
+=> command
+
+> LC_ALL=C make
+=> command
+
+> FOO= make
+=> command
+
+> cargo build --release
+=> command
+
+> cargo run -- --help
+=> command
+
+> go build ./...
+=> command
+
+> npm install
+=> command
+
+> npm install --save-dev typescript @types/node
+=> command
+
+> npm i -g pnpm@latest
+=> command
+
+> npm run build -- --watch
+=> command
+
+> npx create-react-app my-app
+=> command
+
+> python3 -m venv .venv
+=> command
+
+> .venv/bin/python -m pip install -U pip
+=> command
+
+> pip install -r requirements.txt
+=> command
+
+> pip install 'requests[security]>=2.8'
+=> command
+
+> python3 -c 'print(1 + 1)'
+=> command
+
+> python3 -m http.server 8000
+=> command
+
+> brew install ripgrep fd
+=> command
+
+> brew update && brew upgrade && brew cleanup
+=> command ; command ; command
+
+> brew services start postgresql@16
+=> command
+
+> sudo apt update
+=> command
+
+> sudo apt-get update && sudo apt-get install -y build-essential
+=> command ; command
+
+> sudo apt install ./package.deb
+=> command
+
+> sudo -E env "PATH=$PATH" make install
+=> command
+
+> sudo sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
+=> command
+
+> sudo systemctl restart nginx; systemctl status nginx
+=> command ; command
+
+> journalctl -u nginx --since "1 hour ago" -f
+=> command
+
+> module load gcc
+=> command
+
+> 2to3 f
+=> command
+
+> 2048-cli
+=> command
+
+> 192.168.0.1
+=> command
+
+> env
+=> command
+
+> env -i sh
+=> command
+
+> env FOO=bar printenv FOO
+=> command
+
+> vim +10 a.cpp
+=> command
+
+> code .
+=> command
+
+> man 7 signal
+=> command
+
+> psql -c "select * from users;"
+=> command
+
+> ffmpeg -i in.mov -vf "scale=1280:-1" out.mp4
+=> command
+
+> watch -n 1 'date; uptime'
+=> command
+
+> import screenshot.png
+=> command
+
+# --- Programs by path ---
+
+> ./a.sh
+=> command
+
+> ~/bin/deploy --dry-run
+=> command
+
+> /usr/bin/env python3 script.py
+=> command
+
+> ../tools/run.sh a b
+=> command
+
+> "/opt/my app/run" --all
+=> command
+
+> "/opt/my app/run" > run.log
+=> command
+
+> "/opt/my app/run"
+=> error: & "/opt/my app/run"
+
+> '/opt/my app/run'; echo done
+=> error: & '/opt/my app/run'
+
+> "$SHELL"
+=> error: & "$SHELL"
+
+> "/opt/my app/run" *
+=> error: & "/opt/my app/run" *
+
+> "/usr/local/bin/" + "tool"
+=> value
+
+> 01/sum.py
+=> command
+
+> 2024/filter.sh --all
+=> command
+
+> "$HOME"/bin/tool --help
+=> command
+
+> $EDITOR notes.txt
+=> command
+
+> $(which python3) --version
+=> command
+
+> & ls -la
+=> command
+
+> & "X:/Program Files/!Tools/tool.exe" --help
+=> command
+
+> & { A = "1" } ./tool.endo && printenv A
+=> command ; command
+
+# --- Several parts, and jobs ---
+
+> cd /tmp; ls; cd -
+=> command ; value ; command
+
+> ls;
+=> value
+
+> date;
+=> command
+
+> cd project; build
+=> command ; command
+
+> echo one
+>> echo two
+=> command ; command
+
+> echo one
+>>   echo two
+=> command ; command
+
+> cat access.log
+>>   | grep 404
+>>   | wc -l
+=> command
+
+> ls |
+>>   grep ".endo" |
+>>   wc -l
+=> command
+
+> make build &&
+>>   make test
+=> command ; command
+
+> make
+>>   && ./publish.sh
+>>   || ./notify.sh
+=> command ; command ; command
+
+> git status --short && echo "clean" || echo "failed"
+=> command ; command ; command
+
+> test -d build || mkdir build
+=> command ; command
+
+> sleep 100 &
+=> command
+
+> nohup ./server > server.log 2>&1 &
+=> command
+
+> npm run server & npm run client
+=> command ; command
+
+> sleep 1 & sleep 2 & wait
+=> command ; command ; command
+
+> sleep 100 &
+>> sleep 200 &
+>> jobs
+=> command ; command ; command
+
+> timeout -s KILL 10 ./job.sh
+=> command
+
+> jobs
+=> command
+
+> fg
+=> command
+
+> bg 1
+=> command
+
+> kill %1
+=> command
+
+> kill -9 1234
+=> command
+
+> kill $(pgrep node)
+=> command
+
+> pkill -f "node server.js"
+=> command
+
+> true
+=> command
+
+> false; true
+=> command ; command
+
+> true && echo yes
+=> command ; command
+
+> exit
+=> command
+
+> exit 3
+=> command
+
+> exit $?
+=> command
+
+# --- Redirects, here-documents ---
+
+> ./job.sh 2> /dev/null
+=> command
+
+> ./job.sh 2>> errors.txt
+=> command
+
+> ./job.sh &> all.txt
+=> command
+
+> ./job.sh > /dev/null 2>&1
+=> command
+
+> echo "usage: tool FILE" >&2
+=> command
+
+> cat <<EOF > hello.txt
+>> Hello $USER
+>>   today is $(date +%A)
+>> EOF
+=> command
+
+> cat <<'EOF' | sudo tee /etc/motd
+>> No $HOME here
+>>
+>> EOF
+=> command
+
+> echo oops 1>&2
+=> command
+
+> cat <<-EOF
+>> 	one
+>> 	EOF
+=> command
+
+> cat <<"EOF"
+>> $HOME
+>> EOF
+=> command
+
+> cat <<< (1 + 2)
+=> command
+
+> git commit -m $"{1 + 1} files"
+=> command
+
+> cat <<EOF
+>> one
+>> EOF
+>> echo two
+=> command ; command
+
+> grep -c a <<< "banana"
+=> command
+
+> cat <<EOF
+=> incomplete
+
+> cat <<EOF
+>> one
+=> incomplete
+
+# --- The environment and settings ---
+
+> export EDITOR=vim
+=> command
+
+> export PATH="$HOME/bin:$PATH"
+=> command
+
+> export PATH=$PATH:/usr/local/go/bin
+=> command
+
+> export A=1 B=2
+=> command
+
+> export PATH=~/bin:$PATH
+=> command
+
+> export GPG_TTY=$(tty)
+=> command
+
+> agent_provider <- "a"
+=> statement
+
+> LC_ALL=C "sort" names.txt
+=> command
+
+> unset FOO
+=> command
+
+> source-env "C:\Program Files\Microsoft Visual Studio\VC\vcvarsall.bat" "x64"
+=> command
+
+> set-user-var MY_MODE production
+=> command
+
+> Shell.integration <- false
+=> statement
+
+> Prompt.preset <- Prompt.Preset.EndoSignature
+=> statement
+
+> (Shell.bind "ctrl+y" "yank")?
+=> value
+
+> source ~/.config/endo/init.endo
+=> command
+
+> . ./setup-project.endo
+=> command
+
+> source-env ~/.nvm/nvm.sh
+=> command
+
+> dirconfig allow
+=> command
+
+> bind ctrl+y yank
+=> command
+
+> let export EDITOR = "nvim"
+=> statement
+
+# --- Expressions ---
+
+> 42
+=> value
+
+> 1+2
+=> value
+
+> 1 + 2
+=> value
+
+> 2 * 3
+=> value
+
+> 10/4
+=> value
+
+> (1 + 2) * 3
+=> value
+
+> -5
+=> value
+
+> 5MB
+=> value
+
+> 1.5 + 2.5
+=> value
+
+> 0xff
+=> value
+
+> "a"
+=> value
+
+> "Hello, World" |> toUpper
+=> value
+
+> 'a' |> println
+=> value
+
+> "a" == "b"
+=> value
+
+> $"{1 + 1} files"
+=> value
+
+> "a" | cat
+=> command
+
+> [1; 2; 3]
+=> value
+
+> [10; 25; 3; 42] |> filter (_ > 10) |> map (_ * 2)
+=> value
+
+> [1; 2]
+>>   |> map (_ + 1)
+>>   |> println
+=> value
+
+with: type P = { name: str; size: i64 }
+> { name = "a"; size = 3 }
+=> value
+
+> (sort [3; 1; 2])
+=> value
+
+> [3; 1; 2] |> sort
+=> value
+
+> true |> not
+=> value
+
+> not true
+=> value
+
+> println "Hello, World!"
+=> value
+
+> print "a"
+=> value
+
+> env "HOME"
+=> value
+
+> env "HOME" |> println
+=> value
+
+> exec "ls" ["-l"]
+=> value
+
+> rand 1 6
+=> value
+
+> fetch "https://example.com"
+=> value
+
+> Path.basename "/a/b.txt"
+=> value
+
+> Some 3
+=> value
+
+> $HOME |> println
+=> value
+
+> $? == 0
+=> value
+
+> "hello world"
+=> value
+
+> $(echo 42) |> println
+=> value
+
+> ls |> length
+=> value
+
+> ls src |> length
+=> value
+
+> ls |> filter (_.size > 1000000) |> sortBy _.size |> map _.name
+=> value
+
+> ps |> length
+=> value
+
+> ls | cat |> println
+=> command
+
+> ls -la  # one line for each file
+>> | (lines)
+>> |> filter (fun l -> contains ".rs" l)  # only these
+>> |> length
+=> command
+
+> docker ps | (lines) |> filter (contains "Up")
+=> command
+
+> git branch --show-current |> println
+=> command
+
+> ls |> length; echo done
+=> value ; command
+
+> println "a" ; println "b"
+=> value ; value
+
+> 1 < 2 && 2 < 3
+=> value
+
+> 1 < 2 && echo yes
+=> value ; command
+
+# --- Definitions and constructs ---
+
+> let x = 42
+=> statement
+
+> let x=1
+=> statement
+
+> let mut x = 0
+=> statement
+
+> let double x = x * 2
+=> statement
+
+> let ll ...args = & ls -l ...args
+=> statement
+
+> let gs ...args = & git status ...args
+=> statement
+
+> let user = $(whoami)
+=> statement
+
+> let user = (& whoami)?
+=> statement
+
+> let gitPath = which "git" ?| "/usr/bin/git"
+=> statement
+
+> let rec fact n =
+>>   if n <= 1 then 1
+>>   else n * fact (n - 1)
+=> statement
+
+> let f x =
+>>   let y = x + 1
+>>   y * 2
+>> f 3
+=> statement ; value
+
+> let a = 1; let b = 2; a + b
+=> statement ; statement ; value
+
+> type P = { a: i64 }
+=> statement
+
+> type Shape = | Circle of f64 | Square of f64
+=> statement
+
+> type Shape = Circle of f64 | Square of f64
+=> error: starts with a '|'
+
+> import Tools.Text
+=> statement
+
+> if 1 < 2 then println "yes" else println "no"
+=> statement
+
+> if 1 < 2 then
+>>   println "yes"
+>> else
+>>   println "no"
+=> statement
+
+> if 1 < 2 then & ls
+=> statement
+
+> for i in 1..3 do println i
+=> statement
+
+> for f in ["a"; "b"] do
+>>   & touch (f)
+=> statement
+
+> match env "EDITOR" with
+>> | Some editor -> println editor
+>> | None -> println "none"
+=> statement
+
+> while false do println "never"
+=> statement
+
+> seq { yield 1 } |> each println
+=> statement
+
+> let f x =
+=> incomplete
+
+> let x =
+=> incomplete
+
+> if 1 < 2 then
+=> incomplete
+
+> [1; 2
+=> incomplete
+
+> (1 +
+=> incomplete
+
+> echo "abc
+=> incomplete
+
+> echo 'abc
+=> incomplete
+
+> ls |
+=> incomplete
+
+> make &&
+=> incomplete
+
+> ls |>
+=> incomplete
+
+> docker run \
+=> incomplete
+
+> let = 3
+=> error: name
+
+> )
+=> error: )
+
+> ls | | cat
+=> error: |
+
+> let x = git status
+=> error: (& git status)?
+
+> private let x = 1
+=> error: private
+
+# --- Names of earlier commands ---
+
+with: let x = 1
+> x
+=> value
+
+with: let x = 1
+> x + 1
+=> value
+
+with: let x = 1
+> x+1
+=> value
+
+with: let x = 1
+> x-1
+=> value
+
+with: let x = 1
+> 3*x
+=> value
+
+with: let x = 1
+> x > 0 && echo big
+=> value ; command
+
+with: let x = 1
+> x |> println
+=> value
+
+with: let x = 6
+> x.sh a.txt
+=> error: & x.sh a.txt
+
+with: let xs = [1; 2]
+> xs[0]
+=> value
+
+with: let xs = [1; 2]
+> xs |> map (_ + 1)
+=> value
+
+with: let mut x = 1
+> x <- 3
+=> statement
+
+with: let mut x = 0
+> x <- x + 10; println x
+=> statement ; value
+
+with: let greet name = "Hello, " + name
+> greet "a"
+=> value
+
+with: let greet name = "Hello, " + name
+> greet "a" |> println
+=> value
+
+with: let now2 () = "noon"
+> now2
+=> value
+
+with: let now2 () = "noon"
+> now2 |> println
+=> value
+
+with: let ll ...args = & ls -l ...args
+> ll
+=> value
+
+with: let ll ...args = & ls -l ...args
+> ll -a src/*.cpp
+=> value
+
+with: let ll ...args = & ls -l ...args
+> ll /tmp && echo done
+=> value ; command
+
+with: let git ...args = & hub ...args
+> git-lfs pull
+=> command
+
+with: let git ...args = & hub ...args
+> git commit -m "a b"
+=> value
+
+with: let test = 5
+> test-runner --all
+=> command
+
+with: let test = 5
+> & test -f a
+=> command
+
+with: let name = "ada"
+> echo (name)
+=> command
+
+with: let gcc = 13 ; let version = 3
+> gcc-13 --version
+=> error: & gcc-13 --version
+
+with: let gcc = 13
+> gcc-13 a.c
+=> error: & gcc-13 a.c
+
+with: let x = 1
+> x-1 > 3
+=> value
+
+with: let x = 1
+> x-1 |> println
+=> value
+
+with: let x = 6
+> 2/x
+=> error: 2 / x
+
+with: let code = 1
+> code ..
+=> error: & code ..
+
+with: let x = 1
+> x > out.txt
+=> error: & x > out.txt
+
+with: let test = 5
+> test -f a
+=> error: & test -f a
+
+with: let x = 1
+> x | cat
+=> error: cat <<< (x)
+
+with: let x = 6 ; let y = 2
+> x/y
+=> error: x / y
+
+with: let x = 1
+> x = 3
+=> error: let x = 3
+
+with: let xs = [3; 1; 2]
+> sort xs
+=> error: (sort xs)
+
+with: let x = 1
+> x > 0 && println "big"
+=> error: if x > 0 then println "big"
+
+with: let greet name = "Hello, " + name
+> greet
+=> error: str -> str
+
+with: let name = "ada"
+> echo $name
+=> error: (name)
+
+> foo <- 3
+=> error: foo
+
+> let x = 1; x && echo a
+=> error: i64
+
+> head [1; 2]
+=> error: (head [1; 2])
+
+> ls -a |> length
+=> error: (ls ".")?
+
+> docker ps |> length
+=> error: str
+
+# --- What other shells write differently ---
+
+> exec "$SHELL"
+=> error: exit
+
+> exec "$SHELL" -l
+=> error: exit
+
+> env "/bin/zsh"
+=> error: & env "/bin/zsh"
+
+> echo a >&3
+=> error: channels
+
+> echo a\b
+=> error: 'a\b'
+
+> echo $(cd src && ls)
+=> error: &&
+
+with: let ll ...args = & ls -l ...args
+> ll -a > files.txt
+=> error: ls
+
+> jobs | grep make; unset A | cat
+=> error: unset
+
+> echo $((1 + 2))
+=> error: (1 + 2)
+
+> echo ${EDITOR:-vim}
+=> error: env "EDITOR"
+
+> echo ${#PATH}
+=> error: env "PATH"
+
+> echo $1
+=> error: args
+
+> echo "$@"
+=> error: args
+
+> echo $$
+=> error: jobs
+
+> kill $!
+=> error: jobs
+
+> echo `date`
+=> error: $(date)
+
+> echo $'a\tb'
+=> error: "
+
+> [ -f a.txt ] && echo yes
+=> error: test
+
+> [[ -f a.txt ]]
+=> error: test
+
+> ! grep -q a f
+=> error: ||
+
+> !!
+=> error: Ctrl-R
+
+> sudo !!
+=> error: Ctrl-R
+
+> for f in *.txt; do echo $f; done
+=> error: for
+
+> for i in 1 2 3; do echo $i; done
+=> error: for
+
+> while true; do date; sleep 1; done
+=> error: while
+
+> while read line; do echo $line; done < a.txt
+=> error: while
+
+> if [ -f a.txt ]; then cat a.txt; fi
+=> error: if
+
+> case $1 in a) echo a;; esac
+=> error: match
+
+> function f { echo a; }
+=> error: let f
+
+> mkcd() { mkdir -p "$1" && cd "$1"; }
+=> error: let mkcd
+
+> (cd sub && make)
+=> error: cd
+
+> { echo a; echo b; } > out.txt
+=> error: {
+
+> diff <(ls dir1) <(ls dir2)
+=> error: not available yet
+
+> bash <(curl -fsSL https://example.com/install.sh)
+=> error: not available yet
+
+> echo hi > >(cat)
+=> error: not available yet
+
+> make 2>&-
+=> error: 2>/dev/null
+
+> make |& tee build.log
+=> error: 2>&1 |
+
+> > app.log
+=> error: true > app.log
+
+> pip install requests>=2.0
+=> error: quotes
+
+> curl https://example.com/search?q=a&lang=en
+=> error: export lang=en
+
+> A=1
+=> error: export A=1
+
+> PATH+=:/opt/bin
+=> error: export PATH=$PATH:/opt/bin
+
+> files=(a b c)
+=> error: let files
+
+> export FOO
+=> error: export FOO=value
+
+> export
+=> error: env
+
+> make prefix=~/local install
+=> error: ~
+
+> \ls -l
+=> error: & ls
+
+> LC_ALL=C sort names.txt
+=> error: LC_ALL=C "sort"
+
+> make && sleep 1 &
+=> error: &
+
+> source ~/.bashrc
+=> error: source-env
+
+> source .venv/bin/activate
+=> error: source-env
+
+> . ~/.profile
+=> error: source-env
+
+> alias ll='ls -la'
+=> error: let ll ...args
+
+> umask 077
+=> error: sh -c
+
+> ulimit -n 4096
+=> error: sh -c
+
+> eval "$(ssh-agent -s)"
+=> error: source-env
+
+> eval $(ssh-agent)
+=> error: source-env
+
+> exec zsh -l
+=> error: exit
+
+> command -v node
+=> error: which node
+
+> type git
+=> error: which git
+
+> hash -r
+=> error: which
+
+> pushd /tmp
+=> error: cd
+
+> popd
+=> error: cd
+
+> trap 'rm -f tmp' EXIT
+=> error: finally
+
+> set -euo pipefail
+=> error: options
+
+> setopt autocd
+=> error: options
+
+> declare -a xs
+=> error: let
+
+> readonly PI=3
+=> error: let
+
+> shift
+=> error: args
+
+> bindkey -e
+=> error: bind
+
+> complete -W "a b" tool
+=> error: Completion.register
+
+> return 1
+=> error: last expression
+
+> until false; do date; done
+=> error: while not
+
+> fc -l
+=> error: history
+
+> disown
+=> error: jobs
+
+> logout
+=> error: exit
+
+> help
+=> error: --help
+
+> read name
+=> error: let name = (& read)?
+
+> open-json a.json as Config
+=> error: Json.query

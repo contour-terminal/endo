@@ -134,12 +134,13 @@ namespace
     class KeptProperties final: public runtime::ShellProperties
     {
       public:
-        [[nodiscard]] bool set(std::string_view name, runtime::PropertyValue const& value) noexcept override
+        [[nodiscard]] runtime::PropertyChange set(std::string_view name,
+                                                  runtime::PropertyValue const& value) noexcept override
         {
             if (frontend::findShellProperty(name) == nullptr)
-                return false;
+                return runtime::PropertyChange::Refused;
             _values.insert_or_assign(std::string { name }, value);
-            return true;
+            return runtime::PropertyChange::Made;
         }
 
         [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override
@@ -382,6 +383,37 @@ namespace
         std::optional<std::string> clipboardMismatch; ///< See checkClipboardExpectations().
     };
 
+    /// The endo of this build, which runs scripts in the strict language, for tests with `# needs-endo`.
+    /// Empty if this build has none, or if nothing can stand in for it in PATH, as on Windows.
+#if defined(ENDO_TEST_ENDO_PATH) && !defined(_WIN32)
+    constexpr auto TestedEndo = std::string_view { ENDO_TEST_ENDO_PATH };
+#else
+    constexpr auto TestedEndo = std::string_view {};
+#endif
+
+    /// Makes the folder whose `endo` runs a script with the endo of this build, not with one that happens to
+    /// be installed.
+    /// @return The folder, or why it cannot be made.
+    [[nodiscard]] std::expected<fs::path, std::string> makeEndoFolder(Workspace const& workspace)
+    {
+        auto& files = core::platform::NativeFileSystem::instance();
+        auto folder = workspace.folder / "bin";
+        auto const script = folder / "endo";
+        // Quoted for the shell: a `'` ends the quoted text, stands for itself, and starts the next.
+        auto path = std::string {};
+        for (auto const character: TestedEndo)
+            path += character == '\'' ? std::string { "'\\''" } : std::string { character };
+        return files.createDirectories(folder)
+            .and_then([&] {
+                return files.writeFile(script,
+                                       std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
+            })
+            .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
+            .transform([&] { return std::move(folder); })
+            .transform_error(
+                [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
+    }
+
     /// The variables that name the home directory, on one system or another.
     constexpr auto HomeVariables = std::array<std::string_view, 2> { "HOME", "USERPROFILE" };
 
@@ -443,9 +475,19 @@ namespace
         auto const output = StreamFile { workspace.folder / "output", O_WRONLY | O_APPEND | O_TRUNC };
         auto const errors = StreamFile { workspace.folder / "errors", O_WRONLY | O_APPEND | O_TRUNC };
 
-        auto environment = core::platform::testing::TestProcessEnvironment { variablesOf(test, workspace) };
+        auto variables = variablesOf(test, workspace);
+        auto namesForPrograms = variablesForPrograms(test);
+        if (test.needsEndo)
+        {
+            auto const folder = makeEndoFolder(workspace);
+            if (!folder)
+                return std::unexpected { folder.error() };
+            variables["PATH"] = std::format("{}:{}", frontend::pathForMessage(*folder), variables["PATH"]);
+            namesForPrograms.emplace("PATH");
+        }
+        auto environment = core::platform::testing::TestProcessEnvironment { std::move(variables) };
         auto processes =
-            TestProcesses { program::nativeProcesses(), environment, variablesForPrograms(test) };
+            TestProcesses { program::nativeProcesses(), environment, std::move(namesForPrograms) };
         // As in the shell, the working directory of the session is that of the process, from where programs,
         // redirects and commands take relative paths. The tests run one after the other. One that invents its
         // working directory still has a real one, so that none of its files can end up elsewhere.
@@ -648,6 +690,12 @@ namespace
                          .skipReasons = { std::format("only on {}", *test.onlyOn) },
                          .isForOtherSystem = true };
         }
+
+        // Which builds can run it differs, as which systems do: it is in no list of skipped tests.
+        if (test.needsEndo && TestedEndo.empty())
+            return { .outcome = TestOutcome::Skip,
+                     .skipReasons = { "this build cannot give a script its endo" },
+                     .isForOtherSystem = true };
 
         auto missing = std::vector<std::string> {};
         for (auto const& [name, isUsed]: MissingDirectives)

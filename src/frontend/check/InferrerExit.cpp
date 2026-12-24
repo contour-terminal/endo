@@ -26,7 +26,10 @@ void Inferrer::within(Exit exit, std::function<void()> const& body)
     _exits.pop_back();
 }
 
-std::optional<TermId> Inferrer::wrappedType(syntax::Expr const& operand, TermId type, std::string_view sign)
+std::optional<TermId> Inferrer::wrappedType(syntax::Expr const& operand,
+                                            TermId type,
+                                            std::string_view sign,
+                                            std::string hint)
 {
     auto const kind = _unifier.kind(type);
     if (kind == TermKind::Option || kind == TermKind::Result)
@@ -42,7 +45,8 @@ std::optional<TermId> Inferrer::wrappedType(syntax::Expr const& operand, TermId 
     }
     auto write = TermWriter { _unifier };
     _errors.report(valueOf(operand).range,
-                   std::format("'{}' needs an option or a result, got {}", sign, write(type)));
+                   std::format("'{}' needs an option or a result, got {}", sign, write(type)),
+                   std::move(hint));
     return std::nullopt;
 }
 
@@ -185,11 +189,25 @@ void Inferrer::addValue(syntax::Expr const& expr, TermId value, Branches& branch
     }
 }
 
+std::string Inferrer::pipedDefaultHint(syntax::Expr const& expr, syntax::Binary const& node, TermId left)
+{
+    auto const piped = _pipedInto.find(expr.id);
+    if (piped == _pipedInto.end() || _unifier.kind(left) != TermKind::Function)
+        return {};
+    auto const result = _unifier.kind(_unifier.part(left, 1));
+    if (result != TermKind::Option && result != TermKind::Result)
+        return {};
+    return std::format(
+        "write ({} |> {}) ?| {}", shortCode(*piped->second), shortCode(*node.left), shortCode(*node.right));
+}
+
 void Inferrer::defaultValue(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
-    auto const wrapped = wrappedType(*node.left, inferPlain(*node.left), "?|");
+    auto const left = inferPlain(*node.left);
+    auto const wrapped = wrappedType(*node.left, left, "?|", pipedDefaultHint(expr, node, left));
     if (!wrapped)
     {
+        _unifier.giveUp(left);
         std::ignore = infer(*node.right);
         giveUp(expr, expected);
         return;

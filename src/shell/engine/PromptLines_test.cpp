@@ -117,6 +117,26 @@ class FakeTrees final: public PromptTrees
         return endo::frontend::PromptSource { .file = {}, .text = std::format("text of {}", session) };
     }
 
+    // For directory configs, which SessionFiles_test.cpp tests.
+    [[nodiscard]] Layer openLayer() override { return Layer { 1 }; }
+
+    [[nodiscard]] std::vector<endo::frontend::ReleasedDefinition> closeLayer(Layer /*layer*/) override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::expected<std::vector<endo::frontend::NeededFile>, std::string> configFiles(
+        std::filesystem::path const& /*path*/) const override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::expected<std::vector<endo::frontend::DefinedName>, std::string> definedNames(
+        std::span<endo::frontend::NeededFile const> /*files*/) const override
+    {
+        return {};
+    }
+
   private:
     class Input final: public InputTrees
     {
@@ -259,7 +279,7 @@ TEST_CASE("PromptLines.parts")
     // A failed check is shown at its place, which can be in an earlier line.
     std::ignore = messages.take();
     CHECK(fixture.run({ { treeFile("prompt-commands-that-fail/check") } }).end == PartEnd::Failed);
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:check'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:check'" });
 }
 
 TEST_CASE("PromptLines.the_end")
@@ -420,6 +440,11 @@ TEST_CASE("PromptLines.source")
           == 1);
     CHECK(around.output.take().empty());
 
+    // What was asked for outside of a line does not run.
+    REQUIRE(around.requests.add("outer.endo").has_value());
+    CHECK(fixture.run({ { printing("alone", "alone") } }).exitCode == 0);
+    CHECK(around.output.take() == "alone\n");
+
     // One that runs itself comes to an end.
     auto count = 0;
     file("loop").parts.emplace_back(std::function<Tree()> {
@@ -469,11 +494,11 @@ TEST_CASE("PromptLines.failures_while_closing")
     auto part = FakePart { sessionTree(config) };
     part.layer = Layer { 1 };
     CHECK(fixture.run({ part }).exitCode == 2);
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:config'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:config'" });
     CHECK(fixture.run({ { leavingOpen("line", BrokenClosing) } }).exitCode == 0);
     CHECK(messages.take().empty());
     lines.leaveAll();
-    CHECK(messages.take() == Texts { "check failed: divisionByZero in 'text of session:line'" });
+    CHECK(messages.take() == Texts { "check failed: division by zero in 'text of session:line'" });
 }
 
 TEST_CASE("PromptLines.read_and_run")

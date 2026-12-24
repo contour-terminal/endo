@@ -164,13 +164,21 @@ class Analysis
     [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol) const;
 
   private:
-    friend class Analyzer;
+    friend Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue);
     struct Data;
 
     explicit Analysis(std::unique_ptr<Data const> data) noexcept;
 
     std::unique_ptr<Data const> _data;
 };
+
+/// @param examined A source with its types: a file, or a part of a line from PromptFrontEnd::examine().
+/// @param path Its path; empty for a line.
+/// @param catalogue The built-in functions that it was checked with; must outlive the result.
+/// @return What is known about it.
+[[nodiscard]] Analysis analysisOf(ExaminedFile examined,
+                                  std::filesystem::path path,
+                                  Catalogue const& catalogue);
 
 /// Reads and checks sources for a tool, up to and including the rules. They are not lowered, so what only the
 /// lowering reports, which is that something is not supported yet, is not there.

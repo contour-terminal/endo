@@ -339,10 +339,13 @@ bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name
     return true;
 }
 
-bool NameReporter::reportShellProperty(SourceRange range, NameEntry const& entry, IsAssigned isAssigned)
+bool NameReporter::reportShellName(SourceRange range, NameEntry const& entry, IsAssigned isAssigned)
 {
     auto const& target = entry.target ? entry.target : entry.setter;
-    if (!entry.isProperty || !target || !std::holds_alternative<BuiltinRef>(*target))
+    if (!target || !std::holds_alternative<BuiltinRef>(*target))
+        return false;
+    auto const isFunction = std::ranges::contains(SessionFunctions, std::string_view { entry.path });
+    if (!isFunction && !entry.isProperty)
         return false;
     // The name of its module, as in NameErrors::add().
     auto const name = std::string_view { entry.path }.substr(0, entry.path.find('.'));
@@ -351,6 +354,11 @@ bool NameReporter::reportShellProperty(SourceRange range, NameEntry const& entry
                     name,
                     std::format("'{}' belongs to the shell and can only be used in init.endo", entry.path),
                     "move it there");
+    else if (isFunction && _access == PropertyAccess::ReadOnly)
+        _errors.add(
+            range, name, std::format("a completer cannot use '{}'", entry.path), "call it in init.endo");
+    else if (isFunction)
+        return false;
     else if (isAssigned == IsAssigned::Yes && !entry.setter)
         _errors.add(range, name, std::format("'{}' can only be read", entry.path));
     else if (isAssigned == IsAssigned::Yes && _access == PropertyAccess::ReadOnly)

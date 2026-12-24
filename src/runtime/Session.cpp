@@ -317,6 +317,8 @@ namespace
 struct Session::State
 {
     EngineKind kind;
+    /// Why the session interprets although no engine was asked for; empty if it does not.
+    std::string interpretedBecause;
     api::Engine engine;
     api::ThreadPreparation thread; ///< Holds for the thread that created the session.
     std::unique_ptr<api::HeapMemoryAllocator> allocator;
@@ -441,6 +443,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
 
     auto state = std::make_unique<State>(State {
         .kind = kind,
+        .interpretedBecause = {},
         .engine = std::move(engine),
         .thread = *std::move(thread),
         .allocator = std::move(allocator),
@@ -455,22 +458,22 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     });
 
     // The state does not move, and outlives its store and with it the host functions.
-    state->hostSide->describeFailure = [records = &state->records](int32_t number, int32_t mark) {
+    state->hostSide->describeFailure = [known = &state->records](int32_t number, int32_t mark) {
         if (auto const check = describeRuntimeCheck(number, mark))
             return std::format("check failed during cleanup: {}\n", *check);
         // A check that does not exist becomes an error only if it ends the program: see endingOf().
-        auto const* const failed = findMark(*records, number, mark);
+        auto const* const failed = findMark(*known, number, mark);
         if (failed == nullptr)
             return std::string { "a check failed during cleanup\n" };
         return std::format("{}check failed during cleanup: {}\n",
-                           placeIn(records->at(static_cast<uint32_t>(number)).file, failed->range),
-                           toString(failed->kind));
+                           placeIn(known->at(static_cast<uint32_t>(number)).file, failed->range),
+                           inWords(failed->kind));
     };
-    state->hostSide->findCommand = [records = &state->records](int32_t number, int32_t command) {
-        return findIn(*records, &ModuleRecord::commands, number, command);
+    state->hostSide->findCommand = [known = &state->records](int32_t number, int32_t command) {
+        return findIn(*known, &ModuleRecord::commands, number, command);
     };
-    state->hostSide->findTable = [records = &state->records](int32_t number, int32_t table) {
-        return findIn(*records, &ModuleRecord::tables, number, table);
+    state->hostSide->findTable = [known = &state->records](int32_t number, int32_t table) {
+        return findIn(*known, &ModuleRecord::tables, number, table);
     };
     auto const services = HostServices {
         .store = *state->store,
@@ -955,8 +958,12 @@ std::expected<Session, std::string> Session::create(SessionOptions const& option
         if (options.engine)
             return State::create(*options.engine, options, host).transform(asSession);
         return State::create(EngineKind::Compiled, options, host)
-            .or_else(
-                [&](std::string const&) { return State::create(EngineKind::Interpreter, options, host); })
+            .or_else([&](std::string const& reason) {
+                return State::create(EngineKind::Interpreter, options, host).transform([&](auto state) {
+                    state->interpretedBecause = reason;
+                    return state;
+                });
+            })
             .transform(asSession);
     }
     catch (std::bad_alloc const&)
@@ -1088,6 +1095,11 @@ std::expected<Session::KeptEnding, std::string> Session::callKept(
 EngineKind Session::engine() const noexcept
 {
     return _state->kind;
+}
+
+std::string_view Session::interpretedBecause() const noexcept
+{
+    return _state->interpretedBecause;
 }
 
 } // namespace endo::runtime

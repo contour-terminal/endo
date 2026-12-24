@@ -189,6 +189,13 @@ void Parser::failExportedFunction(SourceRange range)
     fail(range, "functions cannot be exported to the environment", "remove 'export'");
 }
 
+/// @return Whether the current token stands where the name of a definition without parameters does.
+bool Parser::isDefinedHere()
+{
+    auto const next = _cursor.next().kind;
+    return next == Token::Equal || next == Token::Colon;
+}
+
 /// Reads the words between `let` and the name.
 void Parser::parseLetModifiers(Let& let)
 {
@@ -196,6 +203,8 @@ void Parser::parseLetModifiers(Let& let)
     // parameter of a function.
     while (auto const* const modifier = findRow(LetModifiers, peek().word, &LetModifier::word))
     {
+        if (isDefinedHere())
+            failWordAsName();
         auto const isRepeatedKind = choose(let.kind, modifier->kind);
         auto const isRepeatedRecursion = choose(let.recursion, modifier->recursion);
         if (choose(let.visibility, modifier->visibility) || isRepeatedKind || isRepeatedRecursion)
@@ -235,8 +244,15 @@ void Parser::checkSingleName(Let const& let, Pattern const& target)
 }
 
 /// `target parameters: type clauses = body`
+/// @param opening The construct.
+/// @param let The modifiers, and the definitions in front of an `and`.
 Binding Parser::parseBinding(Opening const& opening, Let const& let)
 {
+    // `let x=1` is the habit of other shells.
+    if (_dialect == Dialect::Prompt && !_failed)
+        _cursor.splitEqual();
+    if ((peek().word == Word::True || peek().word == Word::False) && isDefinedHere())
+        failWordAsName();
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
     auto const isName = peek().isName() && !isBoundary(peek())
@@ -252,6 +268,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     {
         auto layout = _layout;
         layout.terminator = Terminator::Clause;
+        layout.division = Division::Never;
         auto const scope = LayoutScope { *this, layout };
         if (std::holds_alternative<NamePattern>(binding.target->node))
             binding.parameters = parseParameters();
@@ -262,7 +279,17 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
     }
     auto const equal = peek().range;
     expect(Token::Equal, "after the name in", opening);
-    binding.body = parseBody("=", opening, BodyRole::Value);
+    {
+        // The scope of a line does not know parameters and the names of a group, so `b` in
+        // `let f a b = a && b` would be a program.
+        auto layout = _layout;
+        auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
+        if (!binding.parameters.empty() || isInGroup)
+            layout.division = Division::Never;
+        auto const scope = LayoutScope { *this, layout };
+        checkCommandAsValue(opening, start);
+        binding.body = parseBody("=", opening, BodyRole::Value);
+    }
     checkCommandInLet(*binding.body);
     auto const isClauseBehind = !canClauseFollow() && startsClause(peek())
                                 && peek().layoutColumn > _layout.column
@@ -281,7 +308,17 @@ std::vector<Parameter> Parser::parseParameters()
     auto parameters = std::vector<Parameter> {};
     while ((peek().isName() || std::ranges::contains(ParameterStarts, peek().kind)) && !isBoundary(peek())
            && !startsClauseBehindParameters())
+    {
+        if (!parameters.empty() && parameters.back().kind == ParameterKind::Variadic)
+        {
+            // Without the others, a call has all arguments, and no error of its own.
+            fail(parameters.back().range,
+                 "a parameter with '...' takes all arguments that are left, so it has to be the last one",
+                 "move it behind the others");
+            break;
+        }
         parameters.push_back(parseParameter());
+    }
     return parameters;
 }
 

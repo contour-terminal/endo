@@ -509,6 +509,33 @@ TEST_CASE("StrictFormatter: no keyword goes behind a command on its line", "[for
     });
 }
 
+TEST_CASE("StrictFormatter: a brace stays behind the word in front of it", "[format]")
+{
+    check({
+        { "lazy on one line", "let x = lazy { 42 }\n", "let x = lazy { 42 }\n" },
+        { "lazy on several lines",
+          "let x = lazy {\n    println \"computing\"\n    42\n}\n",
+          "let x = lazy {\n    println \"computing\"\n    42\n}\n" },
+        { "lazy with the brace below",
+          "let x =\n    lazy\n        {\n            println \"a\"\n            1\n        }\n",
+          "let x = lazy {\n    println \"a\"\n    1\n}\n" },
+        { "a function",
+          "let f = fun x -> {\n    println x\n    x\n}\n",
+          "let f = fun x -> {\n    println x\n    x\n}\n" },
+        { "a function without braces",
+          "let f = fun x ->\n    println x\n    x\n",
+          "let f = fun x ->\n    println x\n    x\n" },
+        { "a definition",
+          "let f () = {\n    println \"a\"\n    1\n}\n",
+          "let f () = {\n    println \"a\"\n    1\n}\n" },
+        { "a branch and a loop",
+          "if true then {\n    println \"a\"\n    println \"b\"\n}\nfor x in [1] do {\n    println x\n    "
+          "println x\n}\n",
+          "if true then {\n    println \"a\"\n    println \"b\"\n}\nfor x in [1] do {\n    println x\n    "
+          "println x\n}\n" },
+    });
+}
+
 TEST_CASE("StrictFormatter: line ends and the byte order mark", "[format]")
 {
     CHECK(formatted("let x = 1\r\nlet y = 2\r\n") == "let x = 1\nlet y = 2\n");

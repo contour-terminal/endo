@@ -242,6 +242,13 @@ namespace
                     if (auto const* const text = std::get_if<syntax::Interpolation>(&part.value->node))
                         addToAll(piecesOfInterpolation(*text));
                     break;
+                case WordPartKind::Expansion:
+                    // The value is computed, so nothing in it is a pattern or is divided.
+                    if (auto const* const text = std::get_if<syntax::Interpolation>(&part.value->node))
+                        addToAll(piecesOfInterpolation(*text));
+                    else
+                        addToAll({ compute(part.value.get()) });
+                    break;
                 case WordPartKind::Braces: return addBraces(part, word);
             }
             return {};

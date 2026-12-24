@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/Shell.hpp>
-#include <shell/builtins/WhichDescriptor.hpp>
 #include <shell/commands/BindCommand.hpp>
 #include <shell/output/CoreVMTable.hpp>
+#include <shell/ui/PromptCommandHelp.hpp>
 #include <shell/util/CommandResolver.hpp>
 
 #include <core/platform/Types.hpp>
@@ -14,6 +14,7 @@
 #include <ranges>
 
 #include <commands/InlineArgParser.hpp>
+#include <commands/Table.hpp>
 
 #if !defined(_WIN32)
     #include <unistd.h>
@@ -107,63 +108,7 @@ void Shell::builtinBind(CoreVM::Params& context)
     {
         core::platform::NativeHandle const outputFd =
             _redirectState.getEffectiveStdoutFd(_currentPipelineBuilder.defaultStdoutFd, _processManager);
-        (void) renderMarkdownHelp(
-            outputFd,
-            "# bind\n"
-            "\n"
-            "Manage key bindings for the line editor.\n"
-            "\n"
-            "## Usage\n"
-            "\n"
-            "`bind [OPTIONS] [KEY ACTION]`\n"
-            "\n"
-            "## Options\n"
-            "\n"
-            "| Option | Description |\n"
-            "|--------|-------------|\n"
-            "| `-l`, `--list` | List all keybindings |\n"
-            "| `-r`, `--remove` | Remove a keybinding: `bind -r ctrl+y` |\n"
-            "| `--reset` | Reset all keybindings to defaults |\n"
-            "| `-h`, `--help` | Show this help message |\n"
-            "\n"
-            "## Examples\n"
-            "\n"
-            "```\n"
-            "bind                     # List all bindings\n"
-            "bind ctrl+y redo         # Bind Ctrl+Y to redo\n"
-            "bind ctrl+y yank         # Bind Ctrl+Y to yank (Emacs-style)\n"
-            "bind -r ctrl+y           # Remove Ctrl+Y binding\n"
-            "bind --reset             # Reset to defaults\n"
-            "```\n"
-            "\n"
-            "## Key Format\n"
-            "\n"
-            "`[modifier+]...key`\n"
-            "\n"
-            "**Modifiers:** `ctrl`, `alt`, `shift`, `super`\n"
-            "\n"
-            "**Keys:** `a`-`z`, `enter`, `backspace`, `delete`, `tab`, `escape`,\n"
-            "`up`, `down`, `left`, `right`, `home`, `end`, `f1`-`f12`\n"
-            "\n"
-            "## Actions\n"
-            "\n"
-            "| Category | Actions |\n"
-            "|----------|----------|\n"
-            "| Movement | `move-forward-char`, `move-backward-char`, `move-forward-word`, "
-            "`move-backward-word`, `move-to-line-start`, `move-to-line-end`, "
-            "`move-to-buffer-start`, `move-to-buffer-end`, `move-up`, `move-down`, "
-            "`smart-move-to-line-start`, `smart-move-to-line-end` |\n"
-            "| Editing | `delete-char-backward`, `delete-char-forward`, `delete-word`, "
-            "`delete-word-backward`, `delete-big-word-backward`, `kill-to-end`, `kill-to-start`, "
-            "`transpose`, `clear-buffer` |\n"
-            "| Undo | `undo`, `redo` |\n"
-            "| Kill Ring | `yank`, `yank-pop` |\n"
-            "| Selection | `select-all` |\n"
-            "| Clipboard | `cut`, `copy`, `paste` |\n"
-            "| Control | `submit`, `abort`, `insert-newline`, `agent-mode`, "
-            "`cycle-agent-mode`, `cycle-thinking-mode`, `cycle-model` |\n"
-            "| History | `history-prev`, `history-next` |\n"
-            "| Command Palette | `command-palette` |\n");
+        (void) renderMarkdownHelp(outputFd, PromptBindHelp);
         _exitCode = 0;
         context.setResult(static_cast<CoreVM::CoreNumber>(0));
         return;
@@ -215,7 +160,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
             args.push_back(i);
     }
 
-    // Parse against whichDescriptor()'s option table through the shared parser, so `which`
+    // Parse against its option table in src/commands through the shared parser, so `which`
     // accepts the same forms as every other descriptor-driven builtin -- bundled shorts
     // (-ai), --flag=value and a `--` end-of-options marker -- from one declaration that also
     // drives the help text below and the completion spec.
@@ -224,7 +169,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
     argv.emplace_back("which"); // parseInlineArgs() skips argv[0] as the command name
     argv.insert(argv.end(), args.begin(), args.end());
 
-    auto const parsed = commands::parseInlineArgs(argv, whichDescriptor().options);
+    auto const parsed = commands::parseInlineArgs(argv, commands::findCommand("which")->options);
     auto const& programs = parsed.positionalArgs;
     bool const showAll = parsed.hasFlag("-a");
     bool const readAlias = parsed.hasFlag("-i");
@@ -258,7 +203,7 @@ void Shell::builtinWhich(CoreVM::Params& context)
         // Title, usage and the options table come from the descriptor; generateInlineHelp()
         // has no notion of exit status, so that section is appended here.
         (void) renderMarkdownHelp(outputFd,
-                                  generateInlineHelp(whichDescriptor())
+                                  commands::generateInlineHelp(*commands::findCommand("which"))
                                       + "\n## Exit Status\n"
                                         "\n"
                                         "| Code | Meaning |\n"

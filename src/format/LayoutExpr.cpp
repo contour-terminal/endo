@@ -54,27 +54,6 @@ namespace
                || std::holds_alternative<Lazy>(expr.node);
     }
 
-    /// @return Whether an expression ends with a command without brackets around it, which takes every word
-    ///         behind it on its line, `else` and `with` too.
-    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
-    {
-        if (auto const* const conditional = std::get_if<If>(&expr.node))
-            return endsInCommand(conditional->otherwise != nullptr ? *conditional->otherwise
-                                                                   : *conditional->branches.back().body);
-        if (auto const* const local = std::get_if<LetIn>(&expr.node))
-            return endsInCommand(*local->body);
-        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
-            return endsInCommand(*lambda->body);
-        if (auto const* const binary = std::get_if<Binary>(&expr.node))
-            return endsInCommand(*binary->right);
-        if (auto const* const block = std::get_if<Block>(&expr.node); block && !block->statements.empty())
-        {
-            auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node);
-            return last != nullptr && endsInCommand(*last->expr);
-        }
-        return std::holds_alternative<CommandExpr>(expr.node);
-    }
-
     /// @return Whether an expression cannot stand behind a `=`, `->` or the like on the same line.
     [[nodiscard]] bool needsOwnLine(Expr const& expr) noexcept
     {
@@ -86,9 +65,41 @@ namespace
                || std::holds_alternative<TryFinally>(expr.node) || std::holds_alternative<LetIn>(expr.node);
     }
 
+    /// @return Whether a word behind an expression on the same line would be an argument of a command.
+    [[nodiscard]] bool endsInCommand(Expr const& expr) noexcept
+    {
+        if (auto const* const block = std::get_if<Block>(&expr.node); block && !block->statements.empty())
+        {
+            auto const* const last = std::get_if<ExprStmt>(&block->statements.back()->node);
+            return last != nullptr && endsInCommand(*last->expr);
+        }
+        if (auto const* const binary = std::get_if<Binary>(&expr.node))
+            return endsInCommand(*binary->right);
+        if (auto const* const conditional = std::get_if<If>(&expr.node))
+            return endsInCommand(conditional->otherwise != nullptr ? *conditional->otherwise
+                                                                   : *conditional->branches.back().body);
+        if (auto const* const local = std::get_if<LetIn>(&expr.node))
+            return endsInCommand(*local->body);
+        if (auto const* const lambda = std::get_if<Lambda>(&expr.node))
+            return endsInCommand(*lambda->body);
+        return std::holds_alternative<CommandExpr>(expr.node);
+    }
+
+    /// @return Whether an expression is a block in braces.
+    [[nodiscard]] bool isBraced(Expr const& expr) noexcept
+    {
+        auto const* const block = std::get_if<Block>(&expr.node);
+        return block != nullptr && block->style == BlockStyle::Braces;
+    }
+
     /// @return Whether an expression that does not fit starts on the line of what it belongs to.
     [[nodiscard]] bool opensOnSameLine(Expr const& expr) noexcept
     {
+        // A brace opens on the line of the word in front of it, also behind `lazy`.
+        if (isBraced(expr))
+            return true;
+        if (auto const* const delayed = std::get_if<Lazy>(&expr.node))
+            return isBraced(*delayed->body);
         // A function with a last argument that opens so, such as `time fun () ->`.
         if (auto const* const call = std::get_if<Call>(&expr.node))
         {
@@ -133,6 +144,13 @@ void Layouter::indentedBody(Expr const& expr)
 {
     if (refuseFlat())
         return;
+    // A block in braces stays behind the word, such as `then` or `do`.
+    if (isBraced(expr) && !_out.hasCommentBetween(0, startOffset(expr.range)))
+    {
+        _out.write(" ");
+        expression(expr);
+        return;
+    }
     _out.newline();
     _out.indent();
     lines(expr);
@@ -243,6 +261,11 @@ void Layouter::layout(UnitLit const& /*node*/, Expr const& /*expr*/)
 }
 
 void Layouter::layout(Name const& node, Expr const& /*expr*/)
+{
+    _out.write(node.name);
+}
+
+void Layouter::layout(BuiltinName const& node, Expr const& /*expr*/)
 {
     _out.write(node.name);
 }
@@ -557,6 +580,7 @@ void Layouter::layout(If const& node, Expr const& /*expr*/)
     };
     if (_out.isTrying())
     {
+        // An `elif` or `else` behind a command would be one of its arguments.
         auto word = std::string_view { "if" };
         auto isBehindCommand = false;
         for (auto const& each: node.branches)

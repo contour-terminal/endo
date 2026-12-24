@@ -77,6 +77,7 @@ class Layouter
     [[nodiscard]] bool mayBeFlat(SourceRange const& range) const;
     /// @return The place behind the separator that follows a place, or the place itself.
     [[nodiscard]] std::size_t sourceBehind(std::size_t offset) const;
+
     // }}}
 
     /// Writes something on the current line, if that works.
@@ -178,6 +179,10 @@ class Layouter
     void layout(frontend::syntax::BoolLit const& node, Expr const& expr);
     void layout(frontend::syntax::UnitLit const& node, Expr const& expr);
     void layout(frontend::syntax::Name const& node, Expr const& expr);
+
+    /// Only in lines of the prompt, which nobody formats.
+    void layout(frontend::syntax::BuiltinName const& node, Expr const& expr);
+
     void layout(frontend::syntax::ValueParameter const& node, Expr const& expr);
     void layout(frontend::syntax::Placeholder const& node, Expr const& expr);
     void layout(frontend::syntax::PlaceholderLambda const& node, Expr const& expr);

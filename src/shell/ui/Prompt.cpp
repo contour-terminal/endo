@@ -2,6 +2,7 @@
 #include "Prompt.hpp"
 
 #include <core/tui/Screen.hpp>
+#include <core/tui/Theme.hpp>
 #include <core/tui/Unicode.hpp>
 
 #include "PromptPresets.hpp"
@@ -16,8 +17,6 @@
     #pragma clang diagnostic pop
 #endif
 
-#include <shell/completion/Completer.hpp>
-#include <shell/ui/SyntaxHighlighter.hpp>
 #include <shell/util/CommandResolver.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
@@ -25,13 +24,15 @@
 
 #include <algorithm>
 #include <ranges>
+#include <span>
 
 #include "PromptComponent.hpp"
 
 namespace endo
 {
 
-Prompt::Prompt(): _promptConfig { promptPreset("endo-signature") }
+Prompt::Prompt(LineLanguage& language):
+    _language { language }, _promptConfig { promptPreset("endo-signature") }
 {
     _promptStr = _promptConfig.indicator;
 }
@@ -78,10 +79,10 @@ void Prompt::initialize()
     if (!_envProvider && !_nativeEnvProvider)
         _nativeEnvProvider = core::platform::nativeProcessEnvironment();
     auto const& env = _envProvider ? *_envProvider : *_nativeEnvProvider;
-    _commandResolver = std::make_unique<CommandResolver>(env, fs);
+    _commandResolver = std::make_unique<CommandResolver>(env, fs, _language.builtinCommandNames());
 
     // Create PromptComponent
-    _promptComponent = std::make_unique<PromptComponent>();
+    _promptComponent = std::make_unique<PromptComponent>(_language);
     _promptComponent->setPromptConfig(_promptConfig);
     _promptComponent->setPrompt(_promptStr);
     _promptComponent->setMultiline(_multilineEnabled);
@@ -89,7 +90,6 @@ void Prompt::initialize()
         _promptComponent->setDynamicFieldResolver(std::move(_pendingDynamicFieldResolver));
     if (_pendingZoneSequences)
         _promptComponent->setZoneSequences(std::move(_pendingZoneSequences));
-    _promptComponent->setCompleter(_completer);
     _promptComponent->setHistory(_history);
     _promptComponent->setCommandResolver(_commandResolver.get());
 
@@ -139,6 +139,28 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
             core::tui::Rect { .x = 0, .y = 0, .width = _terminal.columns(), .height = pSize.height });
     };
     resizeToContent();
+
+    // Writes lines where the prompt stands, and draws it again below them.
+    auto const showAbove = [&](std::vector<std::string> const& lines) {
+        auto& out = _terminal.output();
+        // Hide prompt: clear inline viewport
+        _screen->clearAndRelease();
+        for (auto const& line: lines)
+        {
+            out.writeRaw(line);
+            out.carriageReturn();
+            out.linefeed();
+        }
+        out.flush();
+        // Update saved cursor to AFTER the lines so flushInline()'s restoreCursor() lands here
+        out.saveCursor();
+        // Re-render prompt below the lines. Like Ctrl+L, this draws the prompt anew at a
+        // new location, so it opens with the prompt-start zone again.
+        _promptComponent->beginNewPrompt();
+        _promptComponent->flushDeferredUpdates();
+        resizeToContent();
+        _screen->draw();
+    };
 
     // Render initial state (skip if display() already drew current state)
     if (!_displayDrewCurrentState)
@@ -208,6 +230,12 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         {
             if (_onIdle)
                 _onIdle();
+            if (_newsSource)
+                if (auto const news = _newsSource(); !news.empty())
+                {
+                    showAbove(news);
+                    continue;
+                }
             if (focusChanged)
             {
                 _promptComponent->flushDeferredUpdates();
@@ -347,25 +375,7 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         if (_promptComponent->hasPendingCompletionErrors())
         {
             auto errors = _promptComponent->takePendingCompletionErrors();
-            auto& out = _terminal.output();
-            // Hide prompt: clear inline viewport
-            _screen->clearAndRelease();
-            // Write each error line
-            for (auto const& err: errors)
-            {
-                out.writeRaw(err);
-                out.carriageReturn();
-                out.linefeed();
-            }
-            out.flush();
-            // Update saved cursor to AFTER errors so flushInline()'s restoreCursor() lands here
-            out.saveCursor();
-            // Re-render prompt below the errors. Like Ctrl+L, this draws the prompt anew at a
-            // new location, so it opens with the prompt-start zone again.
-            _promptComponent->beginNewPrompt();
-            _promptComponent->flushDeferredUpdates();
-            resizeToContent();
-            _screen->draw();
+            showAbove(errors);
             continue; // skip the normal needsRedraw path
         }
 
@@ -383,6 +393,11 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
 void Prompt::setOnIdle(std::function<void()> callback)
 {
     _onIdle = std::move(callback);
+}
+
+void Prompt::setNewsSource(std::function<std::vector<std::string>()> source)
+{
+    _newsSource = std::move(source);
 }
 
 void Prompt::setPrompt(std::string_view promptStr)
@@ -509,17 +524,10 @@ GitModule const* Prompt::gitModule() const noexcept
     return _promptComponent ? _promptComponent->gitModule() : nullptr;
 }
 
-void Prompt::setKnownFSharpNames(std::set<std::string> names)
+void Prompt::languageChanged()
 {
     if (_promptComponent)
-        _promptComponent->setKnownFSharpNames(std::move(names));
-}
-
-void Prompt::setCompleter(Completer* completer)
-{
-    _completer = completer;
-    if (_promptComponent)
-        _promptComponent->setCompleter(completer);
+        _promptComponent->languageChanged();
 }
 
 void Prompt::setHistory(History const* history)
@@ -591,59 +599,49 @@ void Prompt::resetKeyBindings()
 
 core::tui::KeyBindings const& Prompt::keyBindings() const
 {
-    // This const version needs to handle the case where promptComponent isn't initialized yet
-    // Return a static default bindings as fallback
+    // Without a terminal, or before the first prompt, there is no component.
     static auto const defaultBindings = core::tui::KeyBindings::defaults();
     if (_promptComponent)
         return _promptComponent->inputField().keyBindings();
     return defaultBindings;
 }
 
-core::tui::KeyBindings& Prompt::keyBindings()
-{
-    // Initialize to ensure _promptComponent exists
-    const_cast<Prompt*>(this)->initialize();
-    // This will crash if initialization failed (_aborted), but that's acceptable
-    // since the shell can't work without a functional terminal anyway
-    return _promptComponent->inputField().keyBindings();
-}
-
-/// @brief Writes text to the terminal output with per-grapheme syntax highlighting.
+/// @brief Writes a line of the input in its colours.
 /// @param out The terminal output to write to.
-/// @param text The source text to highlight and write.
-static void writeSyntaxHighlighted(core::tui::TerminalOutput& out, std::string_view text)
+/// @param text The line.
+/// @param colours One for each of its grapheme clusters; where they end, the default colour counts.
+/// @return How many grapheme clusters the line has.
+static std::size_t writeColoured(core::tui::TerminalOutput& out,
+                                 std::string_view text,
+                                 std::span<core::tui::HighlightCategory const> colours)
 {
-    auto const highlights = computeHighlightMap(text);
-    if (highlights.empty())
-        return;
+    auto const colourAt = [&](std::size_t index) {
+        return index < colours.size() ? colours[index] : core::tui::HighlightCategory::Default;
+    };
+    auto const write = [&](std::string_view part, core::tui::HighlightCategory category) {
+        out.writeText(
+            part,
+            core::tui::Style { .fg = core::tui::categoryColorFromIndex(
+                                   static_cast<int>(category), core::tui::currentTheme().syntaxColors) });
+    };
 
-    // Group consecutive grapheme clusters with the same category into segments.
-    // The highlight map is now per-grapheme-cluster, so we iterate grapheme
-    // clusters and look up by grapheme index.
+    // Clusters of the same colour that follow each other are written together.
+    auto index = std::size_t { 0 };
+    auto start = std::size_t { 0 };
+    auto colour = colourAt(0);
     auto segmenter = unicode::utf8_grapheme_segmenter(text);
-
-    std::size_t graphemeIdx = 0;
-    std::size_t segStartByte = 0;
-    auto currentCat = highlights[0];
-
-    for (auto it = segmenter.begin(); it != segmenter.end(); ++it, ++graphemeIdx)
+    for (auto each = segmenter.begin(); each != segmenter.end(); ++each, ++index)
     {
-        auto const clusterByte = static_cast<std::size_t>(it._clusterStart - text.data());
-        auto const cat = graphemeIdx < highlights.size() ? highlights[graphemeIdx] : TokenCategory::Default;
-
-        if (graphemeIdx > 0 && cat != currentCat)
-        {
-            // Flush the previous segment
-            out.writeText(text.substr(segStartByte, clusterByte - segStartByte),
-                          core::tui::Style { .fg = categoryColor(currentCat) });
-            segStartByte = clusterByte;
-            currentCat = cat;
-        }
+        if (colourAt(index) == colour)
+            continue;
+        auto const at = static_cast<std::size_t>(each._clusterStart - text.data());
+        write(text.substr(start, at - start), colour);
+        start = at;
+        colour = colourAt(index);
     }
-
-    // Flush remaining segment
-    if (segStartByte < text.size())
-        out.writeText(text.substr(segStartByte), core::tui::Style { .fg = categoryColor(currentCat) });
+    if (start < text.size())
+        write(text.substr(start), colour);
+    return index;
 }
 
 namespace detail
@@ -675,6 +673,7 @@ namespace detail
     int writeTransientLines(core::tui::TerminalOutput& out,
                             TransientMode mode,
                             std::string_view inputText,
+                            std::span<core::tui::HighlightCategory const> colours,
                             int columns)
     {
         // The first row holds the prompt mark: write onto it, never erase it whole (see the header).
@@ -711,7 +710,9 @@ namespace detail
                 out.carriageReturn();
                 out.clearLine();
             }
-            writeSyntaxHighlighted(out, line);
+            // The line break is a cluster too.
+            auto const written = writeColoured(out, line, colours) + 1;
+            colours = colours.subspan(std::min(written, colours.size()));
             if (linesWritten == 0)
                 clearRestOfFirstRow(line);
             ++linesWritten;
@@ -769,8 +770,8 @@ void Prompt::emitTransientPrompt(std::string_view inputText)
     detail::collapseForTransient(out, geometry);
 
     // Write transient content at row topPad (after the padding)
-    auto const linesWritten =
-        detail::writeTransientLines(out, _promptConfig.transient, inputText, _terminal.columns());
+    auto const linesWritten = detail::writeTransientLines(
+        out, _promptConfig.transient, inputText, _language.coloursOf(inputText), _terminal.columns());
 
     detail::clearBelowTransient(out, geometry, linesWritten);
 }

@@ -29,6 +29,7 @@
 #include <frontend/prompt/PromptTypes.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -84,6 +85,22 @@ std::string settingIndicator(std::string_view text, std::string_view before)
         text);
 }
 
+/// Has one property. Setting it removes all functions, as a preset of the prompt does.
+class PresetOnly final: public endo::runtime::ShellProperties
+{
+  public:
+    [[nodiscard]] endo::runtime::PropertyChange set(
+        std::string_view /*name*/, endo::runtime::PropertyValue const& /*value*/) noexcept override
+    {
+        return endo::runtime::PropertyChange::MadeWithoutFunctions;
+    }
+
+    [[nodiscard]] std::optional<endo::runtime::PropertyValue> get(std::string_view /*name*/) noexcept override
+    {
+        return std::nullopt;
+    }
+};
+
 } // namespace
 
 TEST_CASE("Engine.library_modules")
@@ -117,7 +134,7 @@ TEST_CASE("Engine.outcomes")
 
     // What was defined before the failure stays.
     CHECK(prompt.run(treeFile("prompt-commands-that-fail/check"))
-          == "check failed 1 check failed: divisionByZero");
+          == "check failed 1 check failed: division by zero");
     CHECK(prompt.counted() == "0 1 ");
     REQUIRE(prompt.last.place.has_value());
     CHECK(prompt.last.place->session == "session:check");
@@ -226,7 +243,7 @@ TEST_CASE("Engine.failures_while_a_failed_config_is_left")
     config.statements += runProgram("exit 2");
     CHECK(prompt.run(sessionTree(config), {}, Config) == "failed 2 ");
     REQUIRE(prompt.last.closing.size() == 1);
-    CHECK(prompt.last.closing.front().message == "check failed: divisionByZero");
+    CHECK(prompt.last.closing.front().message == "check failed: division by zero");
     REQUIRE(prompt.last.closing.front().place.has_value());
     CHECK(prompt.last.closing.front().place->session == "session:config");
     CHECK(prompt.engine.lastExitCode() == 2);
@@ -355,6 +372,53 @@ TEST_CASE("Engine.functions_of_properties")
     CHECK(endless.error().kind == Kind::Abandoned);
 }
 
+TEST_CASE("Engine.config_with_a_preset")
+{
+    auto around = TestSurroundings {};
+    auto properties = PresetOnly {};
+    auto surroundings = around.get();
+    surroundings.properties = &properties;
+    auto engine = Engine::create(surroundings).value();
+    auto lines = 0;
+    auto const run = [&](std::string const& statements, Layer layer) {
+        auto const tree = sessionTree({ .name = std::format("preset-{}", ++lines),
+                                        .uses = R"((builtin "Prompt.set" (type 26) (arity 2) (generics ()))
+    (builtin "Prompt.setFunction" (type 22) (arity 2) (generics)))",
+                                        .statements = statements });
+        CHECK(engine.run(tree, {}, layer).kind == Kind::Completed);
+    };
+    auto const indicator = [&] {
+        return engine.callProperty("Prompt.indicator", std::chrono::seconds { 10 });
+    };
+    auto const preset = std::string { R"((callDirect (builtin "Prompt.set") 0 @1:1-1:9 (typeArgs 2)
+  (string "Prompt.preset" 2 @1:1-1:9) (string "any" 2 @1:1-1:9)))" };
+
+    // A config that sets a preset takes the function away only until it is left.
+    run(settingIndicator("> ", ""), Layer::Prompt);
+    run(preset, Config);
+    CHECK(indicator() == std::nullopt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "> ");
+
+    // Also if it sets a function of its own, before or after that.
+    run(settingIndicator("before ", "") + preset, Config);
+    CHECK(indicator() == std::nullopt);
+    run(settingIndicator("after ", ""), Config);
+    CHECK(indicator() == "after ");
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "> ");
+
+    // What the user sets at the prompt meanwhile stays.
+    run(preset, Config);
+    run(settingIndicator("$ ", ""), Layer::Prompt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == "$ ");
+    run(settingIndicator("config ", ""), Config);
+    run(preset, Layer::Prompt);
+    CHECK(engine.leave(Config).empty());
+    CHECK(indicator() == std::nullopt);
+}
+
 TEST_CASE("Engine.release")
 {
     auto prompt = Prompt {};
@@ -448,7 +512,7 @@ TEST_CASE("Engine.modules_that_do_not_complete")
         (record ("code" "message") 6 @2:3-2:9 (int 5 1 @2:3-2:9) (string "missing" 2 @2:3-2:9))))
       (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 1)
         (arith mod 1 @1:1-1:9 (marks (0 divisionByZero)) (int 1 1 @1:1-1:9) (int 0 1 @1:1-1:9)))))"))
-          == "check failed 1 check failed: divisionByZero\nit was leaving with: Closing.endo:2:3: missing");
+          == "check failed 1 check failed: division by zero\nit was leaving with: Closing.endo:2:3: missing");
 
     // The built-in `exit` does end it.
     CHECK(import("Leaving",
@@ -552,7 +616,7 @@ TEST_CASE("Engine.interrupt_while_leaving")
     // One warning, and each failure once.
     CHECK(prompt.around.errors.take() == endo::runtime::Interrupts::Warning);
     REQUIRE(failures.size() == 2);
-    CHECK(failures[0].message == "check failed: divisionByZero");
+    CHECK(failures[0].message == "check failed: division by zero");
     CHECK(failures[1].message == "the cleanup was abandoned after Ctrl-C");
 }
 

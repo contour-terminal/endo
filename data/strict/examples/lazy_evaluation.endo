@@ -1,0 +1,55 @@
+// Defer expensive computations until their results are needed
+
+uses console
+
+// Once forced, the result is cached, so later forces return it without computing it again.
+
+// --- Basic lazy values ---
+
+let x = lazy 42
+
+print "Basic: "
+println (force x)
+
+// --- Conditional computation ---
+// Only compute what's actually needed based on a runtime condition.
+
+let rec fibonacci (n: i64): bigint =
+    if n <= 1 then bigint n
+    else fibonacci (n - 1) + fibonacci (n - 2)
+
+let smallAnswer = lazy (fibonacci 5)
+
+let largeAnswer = lazy (fibonacci 15)
+
+// Only the selected branch is ever computed.
+let needsLarge = true
+
+let selected =
+    if needsLarge then force largeAnswer
+    else force smallAnswer
+
+print "Selected fibonacci: "
+println selected
+
+// --- Memoization ---
+// The expensive computation runs only once, even if forced many times.
+
+let cached = lazy (fibonacci 10)
+
+let first = force cached
+
+let second = force cached
+
+print "First force:  "
+println first
+print "Second force: "
+println second
+print "Same result:  "
+println (first == second)
+
+// --- Lazy in pipelines ---
+
+let answer = lazy 42
+
+answer |> force |> println

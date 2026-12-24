@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <string>
-#include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
@@ -37,31 +35,6 @@ struct Highlight
     HighlightKind kind {}; ///< How it is shown.
 };
 
-/// What fits at a place.
-enum class CompletionPlace : uint8_t
-{
-    Program,  ///< The name of a program or built-in command.
-    Argument, ///< An argument of a command.
-    Path,     ///< A file or folder.
-    Value,    ///< A value or function.
-    Member,   ///< What stands behind a dot.
-    Type,     ///< A type.
-    Module,   ///< A module.
-    Variable, ///< A variable of the environment.
-    None,     ///< Nothing, as in a comment.
-};
-
-/// What a completion at one place has to know.
-struct CompletionSpot
-{
-    CompletionPlace place {};           ///< What fits here.
-    SourceRange replaced;               ///< What the completion replaces.
-    std::string prefix;                 ///< The text in it, without quotes and backslashes.
-    std::string command;                ///< For Argument: the program.
-    std::vector<std::string> arguments; ///< For Argument: those in front, as far as they are plain text.
-    std::string base;                   ///< For Member: the text in front of the dot.
-};
-
 /// A line while it is typed. Made by PromptFrontEnd::look(), on which it does not depend later. Can be moved.
 class PromptView
 {
@@ -78,11 +51,6 @@ class PromptView
 
     /// @return How the line is shown, in order, without overlaps.
     [[nodiscard]] std::span<Highlight const> highlights() const noexcept;
-
-    /// @param line The line of the cursor, from 1.
-    /// @param column The column of the cursor, from 1.
-    /// @return What a completion there has to know.
-    [[nodiscard]] CompletionSpot completionAt(uint32_t line, uint32_t column) const;
 
   private:
     friend class PromptFrontEnd;
