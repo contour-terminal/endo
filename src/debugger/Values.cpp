@@ -353,12 +353,13 @@ namespace
 
     [[nodiscard]] typedtree::Type const* typeOf(std::optional<TypeOfValue> const& type)
     {
-        return type ? &(*type->types)[type->id] : nullptr;
+        return type ? &type->tables->types[type->id] : nullptr;
     }
 
     [[nodiscard]] std::string textOf(std::optional<TypeOfValue> const& type)
     {
-        return type ? toString(frontend::Scheme { .types = *type->types, .type = type->id, .variables = {} })
+        return type ? toString(frontend::Scheme {
+                          .types = type->tables->types, .type = type->id, .variables = {} })
                     : std::string {};
     }
 
@@ -427,6 +428,15 @@ namespace
         return result;
     }
 
+    /// Whether a type has a type variable in it.
+    [[nodiscard]] bool isGeneric(typedtree::TypeTable const& types, typedtree::TypeId id)
+    {
+        auto const& type = types[id];
+        return std::holds_alternative<typedtree::TypeVariable>(type)
+               || std::ranges::any_of(partsOf(type),
+                                      [&](typedtree::TypeId part) { return isGeneric(types, part); });
+    }
+
     /// The type of a field of an object.
     [[nodiscard]] std::optional<TypeOfValue> typeOfField(std::optional<TypeOfValue> const& object,
                                                          Description const& description,
@@ -436,7 +446,7 @@ namespace
         if (type == nullptr)
             return std::nullopt;
         auto const as = [&](typedtree::TypeId id) {
-            return std::optional { TypeOfValue { .types = object->types, .id = id } };
+            return std::optional { TypeOfValue { .tables = object->tables, .id = id } };
         };
         if (auto const* const tuple = std::get_if<typedtree::TupleType>(type))
             return index < tuple->elements.size() ? as(tuple->elements[index]) : std::nullopt;
@@ -444,8 +454,58 @@ namespace
             return as(option->value);
         if (auto const* const result = std::get_if<typedtree::ResultType>(type))
             return as(description.caseNumber == 0 ? result->ok : result->error);
-        // That of a record is in the module that declares it.
-        return std::nullopt;
+        auto const* const named = std::get_if<typedtree::NamedType>(type);
+        if (named == nullptr)
+            return std::nullopt;
+        auto const& declared = object->tables->declared;
+        auto const found = declared.find({ named->module, named->name });
+        if (found == declared.end() || description.caseNumber >= found->second.size())
+            return std::nullopt;
+        auto const& fields = found->second[description.caseNumber].types;
+        if (index >= fields.size())
+            return std::nullopt;
+        auto const& types = object->tables->types;
+        if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&types[fields[index]]))
+            return variable->index < named->arguments.size() ? as(named->arguments[variable->index])
+                                                             : std::nullopt;
+        // The table has no `list<i64>` for a `list<'a>` that nobody has written.
+        return isGeneric(types, fields[index]) ? std::nullopt : as(fields[index]);
+    }
+
+    /// The value of a variable, see Values::valueOf().
+    [[nodiscard]] std::optional<RawValue> variableOf(Reader& reader,
+                                                     std::vector<isoline::debug::DebugValue> const& locals,
+                                                     DebugTables const& tables,
+                                                     codegen::DebugVariable const& variable)
+    {
+        if (std::holds_alternative<std::monostate>(variable.place))
+            return RawValue {};
+        auto const localAt = [&](uint32_t index) -> std::optional<api::Value> {
+            auto const* const value =
+                index < locals.size() ? std::get_if<api::Value>(&locals[index]) : nullptr;
+            return value == nullptr ? std::nullopt : std::optional { *value };
+        };
+        auto value = std::optional<api::Value> {};
+        if (auto const* const inLocal = std::get_if<codegen::InLocal>(&variable.place))
+            value = localAt(inLocal->local);
+        else if (auto const* const inFrame = std::get_if<codegen::InFrame>(&variable.place))
+            if (auto const object = localAt(inFrame->local);
+                object && referenceIn(*object) && !isNull(*object))
+                value = reader.field(*referenceIn(*object), inFrame->field);
+        if (!value || isUnset(*value, TypeOfValue { .tables = &tables, .id = variable.type }))
+            return std::nullopt;
+        return RawValue { value };
+    }
+
+    [[nodiscard]] ShownValue shownRaw(Reader& reader,
+                                      std::string name,
+                                      TypeOfValue const& type,
+                                      RawValue const& value,
+                                      std::string_view runtimeType)
+    {
+        if (value)
+            return shown(reader, std::move(name), type, *value, runtimeType);
+        return { .name = std::move(name), .type = textOf(type), .text = "()", .parts = {} };
     }
 } // namespace
 
@@ -461,31 +521,50 @@ std::vector<ShownValue> Values::variables(uint32_t frame,
     auto const locals = _guest->locals(frame);
     if (!locals)
         return {};
-    auto const localAt = [&](uint32_t index) -> std::optional<api::Value> {
-        auto const* const value =
-            index < locals->size() ? std::get_if<api::Value>(&(*locals)[index]) : nullptr;
-        return value == nullptr ? std::nullopt : std::optional { *value };
-    };
     auto result = std::vector<ShownValue> {};
     for (auto const* const variable: visibleAt(tables, frames[frame].location.function, place))
-    {
-        auto const type = std::optional { TypeOfValue { .types = &tables.types, .id = variable->type } };
-        if (std::holds_alternative<std::monostate>(variable->place))
-        {
-            result.push_back({ .name = variable->name, .type = textOf(type), .text = "()", .parts = {} });
-            continue;
-        }
-        auto value = std::optional<api::Value> {};
-        if (auto const* const inLocal = std::get_if<codegen::InLocal>(&variable->place))
-            value = localAt(inLocal->local);
-        else if (auto const* const inFrame = std::get_if<codegen::InFrame>(&variable->place))
-            if (auto const object = localAt(inFrame->local);
-                object && referenceIn(*object) && !isNull(*object))
-                value = reader.field(*referenceIn(*object), inFrame->field);
-        if (value && !isUnset(*value, type))
-            result.push_back(shown(reader, variable->name, type, *value, variable->runtimeType));
-    }
+        if (auto const value = variableOf(reader, *locals, tables, *variable))
+            result.push_back(shownRaw(reader,
+                                      variable->name,
+                                      { .tables = &tables, .id = variable->type },
+                                      *value,
+                                      variable->runtimeType));
     return result;
+}
+
+std::optional<RawValue> Values::valueOf(uint32_t frame,
+                                        DebugTables const& tables,
+                                        codegen::DebugVariable const& variable)
+{
+    auto reader = Reader { *_guest, *_access };
+    return _guest->locals(frame)
+        .transform([&](auto const& locals) { return variableOf(reader, locals, tables, variable); })
+        .value_or(std::nullopt);
+}
+
+std::optional<RawValue> Values::valueOf(uint32_t instance,
+                                        DebugTables const& tables,
+                                        codegen::DebugValue const& value,
+                                        std::optional<codegen::SourcePlace> main)
+{
+    if (main && *main < value.setAt)
+        return std::nullopt;
+    if (!value.global)
+        return RawValue {};
+    auto const read = _guest->global(instance, *value.global);
+    auto const* const found = read ? std::get_if<api::Value>(&*read) : nullptr;
+    if (found == nullptr || isUnset(*found, TypeOfValue { .tables = &tables, .id = value.type }))
+        return std::nullopt;
+    return RawValue { *found };
+}
+
+ShownValue Values::show(std::string name,
+                        TypeOfValue const& type,
+                        RawValue const& value,
+                        std::string_view runtimeType)
+{
+    auto reader = Reader { *_guest, *_access };
+    return shownRaw(reader, std::move(name), type, value, runtimeType);
 }
 
 std::vector<ShownValue> Values::topLevelValues(uint32_t instance,
@@ -496,20 +575,9 @@ std::vector<ShownValue> Values::topLevelValues(uint32_t instance,
     auto const scope = api::RootScope { reader.store() };
     auto result = std::vector<ShownValue> {};
     for (auto const& each: tables.values)
-    {
-        if (main && *main < each.setAt)
-            continue;
-        auto const type = std::optional { TypeOfValue { .types = &tables.types, .id = each.type } };
-        if (!each.global)
-        {
-            result.push_back({ .name = each.name, .type = textOf(type), .text = "()", .parts = {} });
-            continue;
-        }
-        auto const read = _guest->global(instance, *each.global);
-        auto const* const value = read ? std::get_if<api::Value>(&*read) : nullptr;
-        if (value != nullptr && !isUnset(*value, type))
-            result.push_back(shown(reader, each.name, type, *value, each.runtimeType));
-    }
+        if (auto const value = valueOf(instance, tables, each, main))
+            result.push_back(shownRaw(
+                reader, each.name, { .tables = &tables, .id = each.type }, *value, each.runtimeType));
     return result;
 }
 
@@ -530,7 +598,7 @@ std::vector<ShownValue> Values::parts(ValueWithParts const& value, uint32_t firs
         auto const type =
             list == nullptr
                 ? std::nullopt
-                : std::optional { TypeOfValue { .types = value.type->types, .id = list->element } };
+                : std::optional { TypeOfValue { .tables = value.type->tables, .id = list->element } };
         auto index = uint32_t { 0 };
         std::ignore = reader.forEach(object, [&](api::Value const& element) {
             if (isWanted(index))
@@ -544,7 +612,7 @@ std::vector<ShownValue> Values::parts(ValueWithParts const& value, uint32_t firs
         auto const* const ref = std::get_if<typedtree::RefType>(typeOf(value.type));
         auto const type =
             ref == nullptr ? std::nullopt
-                           : std::optional { TypeOfValue { .types = value.type->types, .id = ref->value } };
+                           : std::optional { TypeOfValue { .tables = value.type->tables, .id = ref->value } };
         if (auto const content = reader.field(object, 0))
             result.push_back(shown(reader, "value", type, *content));
         return result;

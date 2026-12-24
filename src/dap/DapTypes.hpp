@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include <debugger/DebugSession.hpp>
 #include <nlohmann/json.hpp>
 
 /// @file DapTypes.hpp
@@ -36,8 +38,8 @@ struct LaunchArguments
 struct SourceBreakpoint
 {
     int line = 0;                            ///< The line, counted from 1.
-    std::optional<std::string> condition;    ///< Not supported yet, as the next two.
-    std::optional<std::string> hitCondition; ///< How often it is passed before it counts.
+    std::optional<std::string> condition;    ///< An expression that has to be true.
+    std::optional<std::string> hitCondition; ///< How often it has to be reached, see hitRuleOf().
     std::optional<std::string> logMessage;   ///< What to print instead of stopping.
 };
 
@@ -54,7 +56,7 @@ struct Breakpoint
     uint32_t id = 0;                    ///< Names it in later events; 0 if nobody will.
     bool verified = false;              ///< Whether the program can stop there.
     int line = 0;                       ///< Where it is; not always where it was wanted.
-    std::optional<std::string> message; ///< Why it is not verified.
+    std::optional<std::string> message; ///< Why it is not verified, or what is wrong with it.
 };
 
 /// A function that is running.
@@ -83,6 +85,12 @@ struct Variable
     std::string type;                ///< The type as text; may be empty.
     uint32_t variablesReference = 0; ///< What to ask `variables` for its parts; 0 if there are none.
 };
+
+/// Reads a SourceBreakpoint::hitCondition: a number, which means exactly that often, or one behind `==`, `<`,
+/// `<=`, `>`, `>=` or `%`.
+/// @param text What the user has written.
+/// @return The rule; nothing if it is something else.
+[[nodiscard]] std::optional<debugger::HitRule> hitRuleOf(std::string_view text);
 
 // Each throws nlohmann::json::exception if a member has the wrong type, or a necessary one is missing.
 void from_json(nlohmann::json const& json, InitializeArguments& arguments);

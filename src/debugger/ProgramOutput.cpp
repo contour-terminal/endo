@@ -151,6 +151,8 @@ runtime::CtrlC ProgramOutput::takeInterrupt() noexcept
 {
     // Only the program's thread asks.
     auto const ending = _ending.load();
+    if (_asking == Asking::Debugger)
+        return ending != Ending::NotAsked ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
     auto const isPressed =
         ending == Ending::AtOnce || (ending == Ending::WithCleanup && !std::exchange(_isPressSeen, true));
     return isPressed ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
@@ -168,6 +170,14 @@ void ProgramOutput::tell(Stop const& stop) noexcept
     auto const turn = Turn { *this };
     drain();
     _events->onStopped(stop);
+}
+
+void ProgramOutput::tell(std::string_view text) noexcept
+{
+    auto const turn = Turn { *this };
+    drain();
+    if (!_hasEnded)
+        _events->onOutput(OutputKind::Debugger, text);
 }
 
 void ProgramOutput::tell(ProgramEnd const& end) noexcept

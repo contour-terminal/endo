@@ -27,12 +27,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <variant>
 #include <vector>
 
 #include <debugger/DebugSession.hpp>
 #include <debugger/DebuggedModules.hpp>
+#include <debugger/Expressions.hpp>
 #include <debugger/ProgramOutput.hpp>
 #include <debugger/Values.hpp>
 #include <isoline/debug/Debugger.hpp>
@@ -52,6 +54,8 @@ struct DebugSurroundings
     core::platform::FileSystem const& files;                          ///< Where the source is.
     std::filesystem::path endoProgram;                                ///< Runs `.endo` files.
     platform::ProcessManager& processes = program::nativeProcesses(); ///< Starts programs.
+    /// How many steps of the engine the code of an expression may take. There is a limit of time, too.
+    uint64_t stepsOfExpressions = 20'000'000;
 };
 
 /// Compiles programs and runs them under Isoline's debugger.
@@ -76,11 +80,13 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// @param options How it was launched.
     /// @param program The program. All of its modules are in Program::library.
     /// @param modules Those of them that have source.
+    /// @param expressions Compiles what the user asks for.
     /// @param output Where its output and all events go.
     DebuggedProgram(DebugSurroundings surroundings,
                     LaunchOptions options,
                     program::Program program,
                     DebuggedModules modules,
+                    std::unique_ptr<ExpressionCompiler> expressions,
                     std::unique_ptr<ProgramOutput> output);
 
     DebuggedProgram(DebuggedProgram const&) = delete;
@@ -90,13 +96,15 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     ~DebuggedProgram() override;
 
     [[nodiscard]] std::vector<Breakpoint> setBreakpoints(std::filesystem::path const& file,
-                                                         std::span<uint32_t const> lines) override;
+                                                         std::span<WantedBreakpoint const> wanted) override;
     [[nodiscard]] std::expected<void, Refusal> start() override;
     [[nodiscard]] std::expected<void, Refusal> resume(ResumeKind kind) override;
     void pause() override;
     void terminate() override;
     [[nodiscard]] std::expected<StackPage, Refusal> stack(uint32_t first, uint32_t count) override;
     [[nodiscard]] std::expected<std::vector<Scope>, Refusal> scopes(uint32_t frame) override;
+    [[nodiscard]] std::expected<Variable, std::string> evaluate(uint32_t frame,
+                                                                std::string_view expression) override;
     [[nodiscard]] std::expected<std::vector<Variable>, Refusal> variables(VariablesId group,
                                                                           uint32_t first,
                                                                           uint32_t count) override;
@@ -118,10 +126,28 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
         StopReason reason = StopReason::Step;   ///< What to say once it is reached.
     };
 
-    /// A breakpoint for the user.
+    /// What to look at where the program has reached a breakpoint of the user.
+    struct Check
+    {
+        uint32_t id = 0;         ///< Breakpoint::id.
+        WantedBreakpoint wanted; ///< What the user has said.
+        /// The condition, by the function that the line is in; none if there is none.
+        std::map<uint32_t, ExpressionCompiler::Result> conditions;
+        /// The same for the message. It gives a `str`.
+        std::map<uint32_t, ExpressionCompiler::Result> messages;
+    };
+
+    /// A Check, and how often it was reached.
+    struct CountedCheck
+    {
+        std::shared_ptr<Check const> check; ///< Never null.
+        uint32_t hits = 0;                  ///< Only with the condition true.
+    };
+
+    /// The breakpoints of the user at a line.
     struct UserBreakpoint
     {
-        uint32_t id = 0;                               ///< Breakpoint::id.
+        std::vector<CountedCheck> checks;              ///< In the order in which they were set.
         std::vector<isoline::debug::BreakpointId> set; ///< Those of the debugger.
     };
 
@@ -142,6 +168,40 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
 
     /// Runs the program, on its thread.
     void run() noexcept;
+
+    /// Makes the Check of a breakpoint. On the user's side.
+    [[nodiscard]] Check checkFor(uint32_t id,
+                                 WantedBreakpoint const& wanted,
+                                 SourceModule const& source,
+                                 SourceLines::Line const& line);
+
+    /// Looks at a breakpoint that the program has reached. On the program's thread, as all that follow.
+    /// @return The stop, if it is to stop for it.
+    [[nodiscard]] std::optional<Stop> reach(isoline::debug::PausedGuest& guest, CountedCheck& counted);
+
+    /// Computes an expression for a frame, by its place in PausedGuest::frames().
+    /// @return Its value, as long as the innermost api::RootScope; or why there is none.
+    [[nodiscard]] std::expected<RawValue, std::string> compute(isoline::debug::PausedGuest& guest,
+                                                               uint32_t frame,
+                                                               Expression& expression);
+
+    /// Finds a variable of a frame, or a field of it.
+    /// @param path The name of the variable, and those of the fields; can be empty.
+    /// @return It; nothing if there is none.
+    [[nodiscard]] std::optional<ShownValue> followPath(isoline::debug::PausedGuest& guest,
+                                                       uint32_t frame,
+                                                       std::span<std::string_view const> path) const;
+
+    /// @return Where a frame stands in its source.
+    [[nodiscard]] static codegen::SourcePlace placeOf(SourceModule const& source,
+                                                      isoline::debug::FrameInfo const& frame);
+
+    /// @return Where the top-level statements of the module of @p frame stand; nothing if they have ended.
+    [[nodiscard]] std::optional<codegen::SourcePlace> placeOfMain(
+        isoline::debug::PausedGuest const& guest, isoline::debug::FrameInfo const& frame) const;
+
+    /// @return A value for the user, who can ask for its parts until the program goes on.
+    [[nodiscard]] Variable asVariable(ShownValue value);
 
     /// Whether the goal is reached where the program is, or how it goes on.
     /// @return Nothing if it is reached.
@@ -182,7 +242,8 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     DebugSurroundings _surroundings;
     LaunchOptions _options;
     program::Program _program;
-    DebuggedModules _modules; ///< Changed on the program's thread only.
+    DebuggedModules _modules;                         ///< Changed on the program's thread only.
+    std::unique_ptr<ExpressionCompiler> _expressions; ///< Used on the user's side only.
     std::unique_ptr<ProgramOutput> _output;
 
     std::mutex _mutex;                 ///< Guards the members up to the next blank line.
@@ -193,13 +254,14 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     bool _isPauseWanted = false;       ///< Whether the user asked for a stop.
     bool _isEndWanted = false;         ///< Whether the user asked for the end.
     /// By file and line: the breakpoints that there are to be.
-    std::map<std::pair<std::size_t, uint32_t>, uint32_t> _wanted;
+    std::map<std::pair<std::size_t, uint32_t>, std::vector<std::shared_ptr<Check const>>> _wanted;
     bool _isWantedNew = false; ///< Whether the debugger does not know them yet.
 
     std::map<std::pair<std::filesystem::path, uint32_t>, uint32_t> _ids; ///< Of all breakpoints ever set.
     std::map<std::pair<std::size_t, uint32_t>, UserBreakpoint> _set;     ///< What the debugger has.
     Goal _goal;                                  ///< Used on the program's thread only, as the next three.
     std::optional<runtime::DebugAccess> _access; ///< There while the program runs.
+    runtime::Session* _session = nullptr;        ///< There as long as _access.
     std::vector<VariablesGroup> _groups;         ///< What the user can ask for at this stop.
     uint32_t _firstGroup = 1;                    ///< The VariablesId of the first one; never used again.
 

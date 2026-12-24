@@ -311,6 +311,7 @@ TEST_CASE("Values.parts")
 
 type P = { x: i64; names: list<str> }
 type S = Rect of width: f64 * height: f64 | Pair of i64 * i64
+type Shelf<'a, 'b> = { items: list<'b>; best: 'a }
 
 let f () =
     let list = [(1, "a"); (2, "b"); (3, "c")]
@@ -318,6 +319,7 @@ let f () =
     let case = Rect (1.5, 2.5)
     let pair = Pair (1, 2)
     let some = Some [1]
+    let shelf = { items = ["i"]; best = 2.5 }
     let cell = ref 7
     let many = [0..4999]
     let number = 5
@@ -327,7 +329,7 @@ f ()
 )" };
     auto const program =
         StoppedProgram { source,
-                         15,
+                         17,
                          [&](Values& values, uint32_t, auto const& tables, codegen::SourcePlace place) {
                              for (auto const& variable: values.variables(0, tables, place))
                              {
@@ -348,9 +350,11 @@ f ()
                      R"([2]: (i64, str) = (3, "c"))" });
     CHECK(shown.at("page") == Texts { R"([1]: (i64, str) = (2, "b"))" });
     CHECK(shown.at("inner") == Texts { "0: i64 = 3", R"(1: str = "c")" });
-    CHECK(shown.at("record") == Texts { "x:  = 5", R"(names:  = ["n"])" });
-    CHECK(shown.at("case") == Texts { "width:  = 1.5", "height:  = 2.5" });
-    CHECK(shown.at("pair") == Texts { "0:  = 1", "1:  = 2" });
+    CHECK(shown.at("record") == Texts { "x: i64 = 5", R"(names: list<str> = ["n"])" });
+    CHECK(shown.at("case") == Texts { "width: f64 = 1.5", "height: f64 = 2.5" });
+    CHECK(shown.at("pair") == Texts { "0: i64 = 1", "1: i64 = 2" });
+    // A type that only contains a parameter of the declared one is not shown.
+    CHECK(shown.at("shelf") == Texts { R"(items:  = ["i"])", "best: f64 = 2.5" });
     CHECK(shown.at("some") == Texts { "0: list<i64> = [1]" });
     CHECK(shown.at("cell") == Texts { "value: i64 = 7" });
     CHECK(shown.at("many").size() == MaxParts);
