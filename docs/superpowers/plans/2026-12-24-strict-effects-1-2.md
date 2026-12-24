@@ -1090,7 +1090,9 @@ can treat both functions as ones that return their argument. Behind the runtime,
 
   ```cpp
   // src/commands/CommandWord.hpp
-  enum class WordOrigin : std::uint8_t { Written, Data };
+  /// Split is a data word out of a list that the parser made, as for `$(…)`. It counts as Data everywhere, but the
+  /// note about a word that was meant as an option names another way out.
+  enum class WordOrigin : std::uint8_t { Written, Data, Split };
   /// An argument of a built-in command.
   struct CommandWord
   {
