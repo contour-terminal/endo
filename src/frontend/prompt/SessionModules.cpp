@@ -522,15 +522,17 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             std::ranges::any_of(module.imports | std::views::values, [&](std::size_t needed) {
                 return readabilityOf(modules[needed].source) == Readable::No;
             });
-        auto const stateOfModules = isUnreadable  ? ImportedModules::Unreadable
-                                    : needsFaulty ? ImportedModules::Faulty
-                                                  : ImportedModules::Right;
+        auto const stateOfModules = [&] {
+            if (isUnreadable)
+                return ImportedModules::Unreadable;
+            return needsFaulty ? ImportedModules::Faulty : ImportedModules::Right;
+        };
         auto const [typed, ownership] = checkModuleFile(module,
                                                         *_catalogue,
                                                         imported,
                                                         { .checks = _effects,
                                                           .place = EffectPlace::File,
-                                                          .modules = stateOfModules,
+                                                          .modules = stateOfModules(),
                                                           .extent = FileExtent::Whole });
         auto tree =
             module.diagnostics.hasErrors() || needsFaulty
