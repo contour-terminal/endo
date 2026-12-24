@@ -2,13 +2,14 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -34,6 +35,14 @@ enum class ImportOrigin : uint8_t
     File,  ///< A session file: its own folder first.
 };
 
+/// What was read for the imports of a file. With it, they can be loaded again without reading anything.
+struct ReadImports
+{
+    /// What each import line has found, by the importing file, as it was found, and the name.
+    std::map<std::pair<std::filesystem::path, std::string>, std::expected<LoadedModule, ImportError>> modules;
+    std::map<std::filesystem::path, std::filesystem::path> canonical; ///< The canonical paths.
+};
+
 /// The modules of a program that goes on, such as the prompt: each file is read once and keeps its name.
 ///
 /// A module counts from the moment when giveOut() gives out its tree. From then on its file is not read
@@ -51,9 +60,11 @@ class SessionModules
     /// Which module another one imports.
     struct Need
     {
-        std::filesystem::path path; ///< Its canonical path.
-        std::string name;           ///< Its name in the whole program.
-        ModulePlace place {};       ///< Where it was found.
+        std::filesystem::path path;  ///< Its canonical path.
+        std::string name;            ///< Its name in the whole program.
+        ModulePlace place {};        ///< Where it was found.
+        std::string writtenName;     ///< The name in the import line.
+        std::filesystem::path found; ///< The path under which it was found.
         auto operator<=>(Need const&) const = default;
     };
 
@@ -83,6 +94,8 @@ class SessionModules
         /// those that an import found through the module folders, and without the neighbours of these. One
         /// that is next to the file belongs here, also if the file itself lies below a module folder.
         std::vector<NeededFile> files;
+        std::vector<NeededImport> imports;   ///< Which of these the file imports itself.
+        ReadImports read;                    ///< What was read for this.
         std::vector<Diagnostic> diagnostics; ///< What is wrong in the import lines and in the modules.
         std::vector<Diagnostic> notices;     ///< Where a module was found; that a file is different now.
         /// The modules that giveOut() has to give out, dependencies first; none after an error.
@@ -98,12 +111,12 @@ class SessionModules
     /// @param file The file.
     /// @param place For Typed the working directory; for File the path of the file.
     /// @param origin What the file is.
-    /// @param texts If given, the texts of these modules, which count instead of those of their files.
-    ///              Loaded::files says whether others were needed.
+    /// @param read If given, what an earlier call has read. Then this one does not look at the files, and a
+    ///             module that is not among it is missing.
     [[nodiscard]] Loaded load(syntax::File const& file,
                               std::filesystem::path const& place,
                               ImportOrigin origin,
-                              std::optional<std::span<NeededFile const>> texts = std::nullopt);
+                              ReadImports const* read = nullptr);
 
     /// @return The one path by which a file is told apart from others.
     [[nodiscard]] std::filesystem::path canonical(std::filesystem::path const& path) const;
@@ -132,12 +145,11 @@ class SessionModules
         std::set<std::filesystem::path> changes; ///< That a file is different now.
     };
 
-    [[nodiscard]] EarlierModules earlier() const;
-    [[nodiscard]] bool isAsBefore(Module const& former) const;
+    [[nodiscard]] EarlierModules earlier(ReadImports const* read) const;
+    [[nodiscard]] bool isAsBefore(Module const& former, ReadImports const* read) const;
     [[nodiscard]] bool dropOtherImports(ImportGraph const& graph, std::span<std::vector<Need> const> needs);
     void noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded);
-    [[nodiscard]] std::vector<NeededFile> filesOf(std::vector<Need> const& needs,
-                                                  std::span<Module const> modules) const;
+    void addFiles(std::vector<Need> const& needs, std::span<Module const> modules, Loaded& loaded) const;
 
     Catalogue const* _catalogue;
     core::platform::FileSystem const* _files;

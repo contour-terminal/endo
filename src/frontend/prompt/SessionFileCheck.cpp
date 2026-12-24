@@ -243,14 +243,14 @@ namespace
                     std::string session,
                     Catalogue const& catalogue,
                     SessionModules& modules,
-                    std::optional<std::span<NeededFile const>> texts):
+                    ReadImports const* read):
             _lines { source },
             _path { path },
             _name { pathForMessage(path) },
             _part { .session = std::move(session) },
             _catalogue { catalogue },
             _modules { modules },
-            _texts { texts }
+            _read { read }
         {
             auto diagnostics = Diagnostics { _name };
             auto const file = syntax::parse(source, _name, diagnostics);
@@ -467,7 +467,7 @@ namespace
                 if (_verdicts[static_cast<std::size_t>(index)] == Verdict::Runs)
                     runs.push_back(std::move(statement));
             file.statements = std::move(runs);
-            return _modules.load(file, _path, ImportOrigin::File, _texts);
+            return _modules.load(file, _path, ImportOrigin::File, _read);
         }
 
         [[nodiscard]] Round checkOnce()
@@ -732,16 +732,16 @@ namespace
         SessionPart _part;
         Catalogue const& _catalogue;
         SessionModules& _modules;
-        std::optional<std::span<NeededFile const>> _texts; ///< See SessionModules::load().
-        std::vector<SourceRange> _places;                  ///< Where each statement stands.
-        std::vector<std::vector<std::string>> _names;      ///< What each defines.
-        std::vector<bool> _isDefinition;                   ///< See isDefinition().
-        std::vector<bool> _isOpen;                         ///< Whether each is an `open`, also a faulty one.
-        std::vector<std::string> _imports;                 ///< The module that each imports, or nothing.
-        std::vector<Verdict> _verdicts;                    ///< Whether each runs.
-        std::vector<SourceRange> _unread;                  ///< Mistakes in the syntax outside of statements.
-        std::vector<Diagnostic> _diagnostics;              ///< The errors.
-        std::vector<Diagnostic> _swallowed;                ///< What faulty statements take along.
+        ReadImports const* _read;                     ///< See SessionModules::load().
+        std::vector<SourceRange> _places;             ///< Where each statement stands.
+        std::vector<std::vector<std::string>> _names; ///< What each defines.
+        std::vector<bool> _isDefinition;              ///< See isDefinition().
+        std::vector<bool> _isOpen;                    ///< Whether each is an `open`, also a faulty one.
+        std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
+        std::vector<Verdict> _verdicts;               ///< Whether each runs.
+        std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
+        std::vector<Diagnostic> _diagnostics;         ///< The errors.
+        std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
     };
 } // namespace
@@ -752,9 +752,9 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     Catalogue const& catalogue,
                                     SessionModules& modules,
                                     OnMistake onMistake,
-                                    std::optional<std::span<NeededFile const>> texts)
+                                    ReadImports const* read)
 {
-    return FileChecker { source, path, std::move(session), catalogue, modules, texts }.check(onMistake);
+    return FileChecker { source, path, std::move(session), catalogue, modules, read }.check(onMistake);
 }
 
 namespace

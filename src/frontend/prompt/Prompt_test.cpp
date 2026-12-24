@@ -67,14 +67,10 @@ TEST_CASE("Prompt: the part around a place", "[frontend][prompt][interface]")
 
 TEST_CASE("Prompt: a directory config that does not exist", "[frontend][prompt][interface]")
 {
-    auto const test = TestFrontEnd {};
-    auto const files = test.frontEnd.configFiles("/none.endo");
-    REQUIRE_FALSE(files.has_value());
-    CHECK(files.error().starts_with("cannot read '/none.endo': "));
-
-    auto const names = test.frontEnd.definedNames({});
-    REQUIRE_FALSE(names.has_value());
-    CHECK(names.error() == "there is no config to look at");
+    auto test = TestFrontEnd {};
+    auto const config = test.frontEnd.resolveConfig("/none.endo");
+    REQUIRE_FALSE(config.has_value());
+    CHECK(config.error().starts_with("cannot read '/none.endo': "));
 }
 
 TEST_CASE("Prompt: layers, and sessions that define nothing", "[frontend][prompt][interface]")

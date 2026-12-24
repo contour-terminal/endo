@@ -71,6 +71,45 @@ class PromptInput
     std::unique_ptr<Contents> _contents; ///< Never null, but after a move.
 };
 
+/// A directory config with its modules, read once. What is shown, what a decision is about and what runs come
+/// from here, whatever the files hold later. Belongs to its PromptFrontEnd, which must outlive it. Can be
+/// moved.
+class PromptConfig
+{
+  public:
+    PromptConfig(PromptConfig&& other) noexcept;
+    PromptConfig& operator=(PromptConfig&& other) noexcept;
+    ~PromptConfig();
+
+    /// What a decision about the config has to cover, with all members of each file. See
+    /// PromptInput::neededFiles().
+    /// @return The config itself, and then its modules. One that is missing is left out. One that this shell
+    ///         keeps has the text that it keeps, not that of the disk, so a new shell asks again if it
+    ///         differs.
+    [[nodiscard]] std::span<NeededFile const> files() const noexcept;
+
+    /// The names that it brings to the prompt. Runs and remembers nothing.
+    /// @return The names in the order of the config's text, without private ones, and then the variables of
+    /// the
+    ///         environment that its modules set; or why the config does not run.
+    [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames() const;
+
+    /// Makes it ready to run, as PromptFrontEnd::readFile() does with other files.
+    /// @param layer One from PromptFrontEnd::openLayer().
+    /// @return It, with files() as its neededFiles(). With a mistake if the shell has got another version of
+    /// one
+    ///         of the modules in the meantime, since it would run that one.
+    [[nodiscard]] PromptInput read(Layer layer) const;
+
+  private:
+    friend class PromptFrontEnd;
+    struct Contents;
+
+    explicit PromptConfig(std::unique_ptr<Contents> contents);
+
+    std::unique_ptr<Contents> _contents; ///< Never null, but after a move.
+};
+
 /// Makes trees of what is typed, and knows which names are in scope. Belongs to one thread.
 class PromptFrontEnd
 {
@@ -95,36 +134,23 @@ class PromptFrontEnd
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
 
-    /// The same for a session file, which is one part. The shell compares the hash of neededFiles() with the
-    /// trusted one before it calls next(). If they differ, it drops the result, which then had no effect.
+    /// The same for a session file, which is one part. A directory config that needs the user's trust comes
+    /// from resolveConfig() instead, since this reads its modules anew.
     /// @param layer Layer::Prompt for Init, Sourced and Completer; for a config one from openLayer().
     [[nodiscard]] PromptInput readFile(std::string source,
                                        std::filesystem::path const& path,
                                        SessionFile kind,
                                        Layer layer);
 
-    /// The files whose content belongs to the hash of a directory config. Runs and remembers nothing.
+    /// Reads a directory config and its modules, once. Runs and remembers nothing.
     /// @param path The config.
-    /// @return The same list as PromptInput::neededFiles(), so the config itself comes first; or why the
-    ///         config cannot be read. A module that is missing is left out. One that this shell keeps has the
-    ///         text that it keeps, not that of the disk, so a new shell asks again if it differs.
-    [[nodiscard]] std::expected<std::vector<NeededFile>, std::string> configFiles(
-        std::filesystem::path const& path) const;
-
-    /// The names that a directory config brings to the prompt. Runs and remembers nothing.
-    /// @param files What configFiles() gave for the config. The names belong to exactly these texts, whatever
-    ///              the files hold now.
-    /// @return The names in the order of the config's text, without private ones, and then the variables of
-    /// the
-    ///         environment that its modules set; or why the config does not run. That is also so if it would
-    ///         need other modules than these by now.
-    [[nodiscard]] std::expected<std::vector<DefinedName>, std::string> definedNames(
-        std::span<NeededFile const> files) const;
+    /// @return It, also if it has mistakes; or why it cannot be read.
+    [[nodiscard]] std::expected<PromptConfig, std::string> resolveConfig(std::filesystem::path const& path);
 
     /// Has to be called after each part that next() gave out, before the next call of a function that changes
-    /// something. The const functions sourceOf(), scope(), look(), examine(), configFiles() and
-    /// definedNames() can be called in between; sourceOf() then knows the tree that just ran, also if it
-    /// defined nothing.
+    /// something. The const functions sourceOf(), scope(), look(), examine(), those of
+    /// PromptConfig, and resolveConfig() can be called in between; sourceOf() then knows the tree that just
+    /// ran, also if it defined nothing.
     /// @param counted The numbers of the exported bindings that count. An empty list: the tree ran, but
     /// nothing
     ///                counts, as with a config that failed half way; its modules stay and are not given out
@@ -176,7 +202,14 @@ class PromptFrontEnd
     [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
 
   private:
+    friend class PromptConfig;
     struct Contents;
+
+    [[nodiscard]] PromptInput readSessionFile(std::string source,
+                                              std::filesystem::path const& path,
+                                              SessionFile kind,
+                                              Layer layer,
+                                              PromptConfig::Contents const* config);
 
     std::unique_ptr<Contents> _contents; ///< Never null.
 };

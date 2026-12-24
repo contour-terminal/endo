@@ -54,13 +54,13 @@ struct CheckedSessionFile
 /// @param catalogue The built-in functions and types.
 /// @param modules Where its modules are; keeps the notices that were given.
 /// @param onMistake What a mistake means.
-/// @param texts See SessionModules::load().
+/// @param read See SessionModules::load().
 [[nodiscard]] CheckedSessionFile checkSessionFile(std::string const& source,
                                                   std::filesystem::path const& path,
                                                   std::string session,
                                                   Catalogue const& catalogue,
                                                   SessionModules& modules,
                                                   OnMistake onMistake,
-                                                  std::optional<std::span<NeededFile const>> texts = {});
+                                                  ReadImports const* read = nullptr);
 
 } // namespace endo::frontend

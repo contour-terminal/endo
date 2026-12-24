@@ -495,6 +495,20 @@ using NamesByKind = std::set<std::string>;
     return values;
 }
 
+/// Runs what was resolved.
+/// @return How it ends.
+[[nodiscard]] PartEnd runConfig(RealPrompt& prompt, endo::frontend::PromptConfig const& config, Layer layer)
+{
+    auto input = config.read(layer);
+    auto part = input.next(PartEnd::Succeeded, "/");
+    if (!part || !*part)
+        return PartEnd::Failed;
+    auto const outcome = prompt.engine.run((*part)->tree, (*part)->modules, layer);
+    auto const end = outcome.kind == Outcome::Kind::Completed ? PartEnd::Succeeded : PartEnd::Failed;
+    prompt.engine.release(prompt.frontEnd.finished((*part)->session, outcome.counted, end));
+    return end;
+}
+
 } // namespace
 
 TEST_CASE("PromptLines.a_config_changes_what_was_shown")
@@ -613,22 +627,21 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         }
 
         auto prompt = RealPrompt { .moduleFolders = { top / "lib" } };
-        auto const files = prompt.frontEnd.configFiles(config);
-        REQUIRE(files.has_value());
+        auto const resolved = prompt.frontEnd.resolveConfig(config);
+        REQUIRE(resolved.has_value());
         auto covered = std::vector<std::string> {};
-        for (auto const& file: *files | std::views::drop(1))
+        for (auto const& file: resolved->files() | std::views::drop(1))
             covered.push_back(file.path.lexically_relative(top).generic_string());
         CHECK(std::ranges::equal(covered, sample.modules));
 
-        auto const shown = prompt.frontEnd.definedNames(*files);
+        auto const shown = resolved->definedNames();
         CAPTURE((shown ? std::string {} : shown.error()));
         CHECK(shown.has_value() != sample.isFaulty);
         auto const before = variablesOf(prompt);
         auto const layer = prompt.frontEnd.openLayer();
-        auto const result = prompt.lines.runFile(
-            files->front().text, config, endo::frontend::SessionFile::DirectoryConfig, layer);
+        auto const end = runConfig(prompt, *resolved, layer);
         CAPTURE(prompt.messages.take());
-        CHECK((result.end == PartEnd::Succeeded) != sample.isFaulty);
+        CHECK((end == PartEnd::Succeeded) != sample.isFaulty);
 
         auto changed = namesIn(prompt.frontEnd, layer);
         for (auto const& [name, value]: variablesOf(prompt))
@@ -636,4 +649,39 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                 changed.insert("e " + name);
         CHECK(changed == (shown ? shownNames(*shown) : NamesByKind {}));
     }
+}
+
+TEST_CASE("PromptLines.a_config_runs_as_it_was_resolved")
+{
+    auto const root = core::testing::ScopedTempDir { "endo_swap" };
+    auto const top = std::filesystem::canonical(root / ".");
+    auto const config = top / ".local-env.endo";
+    std::ofstream { top / "One.endo", std::ios::binary } << "let ls (x: str): str = x\n";
+    std::ofstream { top / "Two.endo", std::ios::binary } << "let harmless = 1\n";
+    std::ofstream { config, std::ios::binary } << "import A\nimport B\nopen B\n";
+    auto error = std::error_code {};
+    auto const link = [&](std::string_view a, std::string_view b) {
+        std::filesystem::remove(top / "A.endo");
+        std::filesystem::remove(top / "B.endo");
+        std::filesystem::create_symlink(top / a, top / "A.endo", error);
+        if (!error)
+            std::filesystem::create_symlink(top / b, top / "B.endo", error);
+    };
+    link("One.endo", "Two.endo");
+    if (error)
+        SKIP("cannot make links here");
+
+    auto prompt = RealPrompt {};
+    auto const before = prompt.frontEnd.resolveConfig(config).value();
+    link("Two.endo", "One.endo");
+    REQUIRE_FALSE(error);
+    // The same files, but a decision about them does not hold any more.
+    auto const after = prompt.frontEnd.resolveConfig(config).value();
+    CHECK_FALSE(std::ranges::equal(before.files(), after.files()));
+    CHECK(shownNames(after.definedNames().value()) == NamesByKind { "m A", "m B", "v ls" });
+
+    auto const layer = prompt.frontEnd.openLayer();
+    CHECK(runConfig(prompt, before, layer) == PartEnd::Succeeded);
+    CHECK(namesIn(prompt.frontEnd, layer) == NamesByKind { "m A", "m B", "v harmless" });
+    CHECK(shownNames(before.definedNames().value()) == namesIn(prompt.frontEnd, layer));
 }
