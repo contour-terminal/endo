@@ -279,6 +279,7 @@ class TextTrees final: public PromptTrees
         auto statements = std::string {};
         auto commands = std::string {};
         auto uses = std::string {};
+        auto records = std::string {};
         auto locals = 0;
         for (auto const& line: divided(text, "\n"))
         {
@@ -298,6 +299,17 @@ class TextTrees final: public PromptTrees
             {
                 statements += EndlessLoop;
             }
+            else if (action == "completes")
+            {
+                records =
+                    R"((record "builtin" "Completion" 0 (field "text" 2) (field "description" 2) (field "detail" 2)))";
+                uses = R"((builtin "Completion.register" (type 16) (arity 2) (generics)))";
+                statements += std::format(
+                    R"((callDirect (builtin "Completion.register") 0 @1:1-1:9 (typeArgs) (string "{}" 2 @1:1-1:9)
+          (lambda 14 @1:1-1:9 (params (0 "arguments" 13) (1 "start" 2)) (captures) (notChecked)
+            (list 11 @1:1-1:9))))",
+                    rest);
+            }
             else if (action == "exit")
             {
                 statements += runProgram(line, std::exchange(locals, locals + 2));
@@ -313,6 +325,7 @@ class TextTrees final: public PromptTrees
         }
         return sessionTree({ .name = std::format("part-{}", ++_trees),
                              .file = file,
+                             .records = records,
                              .uses = uses,
                              .commands = commands,
                              .statements = statements });
@@ -365,7 +378,8 @@ struct Fixture
                                      return answer;
                                  } },
                            { .initFile = root / "init.endo",
-                             .completerFolders = { root / "mine", root / "installed" },
+                             .completerFolders = { root / "mine" },
+                             .shippedCompleterFolders = { root / "installed" },
                              .home = home } };
     PromptLines lines { engine, trees, around.system.directory, messages, around.requests, &session };
 
@@ -460,10 +474,12 @@ TEST_CASE("SessionFiles.start")
 
     // Completers wait until they are needed, run once and leave `$?` alone.
     engine.setLastExitCode(7);
-    session.needCompleters(lines);
-    CHECK(around.output.take() == "mine\nother\n");
-    session.needCompleters(lines);
+    session.needCompleters(lines, "tool");
+    CHECK(around.output.take() == "mine\n");
+    session.needCompleters(lines, "tool");
     CHECK(around.output.take().empty());
+    session.needCompleters(lines, "other");
+    CHECK(around.output.take() == "other\n");
     CHECK(engine.lastExitCode() == 7);
 }
 
@@ -967,6 +983,39 @@ TEST_CASE("SessionFiles.files_do_not_decide")
     CHECK(answers == Texts { "dirconfig: this works only in a line that you type" });
 }
 
+TEST_CASE("SessionFiles.only_needed_completers")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, answer, asked, session, lines] =
+        fixture;
+    auto const ranFor = [&](std::string_view command) {
+        session.needCompleters(lines, command);
+        return around.output.take();
+    };
+    fixture.write("mine/all.endo", "print all\ncompletes several");
+    fixture.write("mine/tool.endo", "print mine");
+    fixture.write("mine/empty.endo", "");
+    fixture.write("installed/several.endo", "print never");
+    fixture.write("installed/tool.endo", "print never");
+    fixture.write("installed/empty.endo", "print never");
+    fixture.write("installed/other.endo", "print other");
+    fixture.write("installed/another.endo", "print another");
+    fixture.write("installed/Hosts.endo", "print never"); // a module, only for those that import it
+
+    // One that is named like the command is the only one.
+    CHECK(ranFor("tool") == "mine\n");
+    CHECK(ranFor("empty").empty());
+    // Any of the user's can be for another command. Of the shipped ones, only that with its name is.
+    CHECK(ranFor("other") == "all\nother\n");
+    CHECK(ranFor("several").empty());
+    for (auto const* const command: { "tool", "other", "unknown", "Hosts", "", "../installed/another" })
+    {
+        CAPTURE(command);
+        CHECK(ranFor(command).empty());
+    }
+    CHECK(ranFor("another") == "another\n");
+}
+
 TEST_CASE("SessionFiles.ctrl_c_in_completers")
 {
     auto fixture = Fixture {};
@@ -978,11 +1027,11 @@ TEST_CASE("SessionFiles.ctrl_c_in_completers")
     around.host.isPressed = [&] {
         return !trees.log.empty() && trees.log.back() == "read 2 b.endo";
     };
-    session.needCompleters(lines);
+    session.needCompleters(lines, "tool");
     CHECK(around.output.take() == "a\n");
     around.host.isPressed = nullptr;
     fixture.write("mine/b.endo", "print b");
-    session.needCompleters(lines);
+    session.needCompleters(lines, "tool");
     CHECK(around.output.take() == "b\nc\n");
 }
 

@@ -80,13 +80,10 @@ namespace
                                        randomNumbers() };
     };
 
-    /// @param config The folder for the settings of all programs; nothing if the user wants none of them.
-    /// @return The folders of completers: the user's first, then what is installed, then the source tree.
-    std::vector<std::filesystem::path> completerFolders(std::optional<std::filesystem::path> const& config)
+    /// @return The folders of the completers that Endo ships: what is installed, then the source tree.
+    std::vector<std::filesystem::path> shippedCompleterFolders()
     {
         auto folders = std::vector<std::filesystem::path> {};
-        if (config)
-            folders.push_back(*config / "endo" / "completers");
         if (auto installed = platform::resolveDataDir("strict/completers"); !installed.empty())
             folders.push_back(std::move(installed));
 #if defined(ENDO_STRICT_COMPLETERS_DIR)
@@ -120,8 +117,10 @@ namespace
                                               return folder / "endo" / "init.endo";
                                           })
                                         : std::nullopt,
-                        .completerFolders =
-                            completerFolders(options.profile == Profile::Used ? config : std::nullopt),
+                        .completerFolders = options.profile == Profile::Used && config
+                                                ? std::vector { *config / "endo" / "completers" }
+                                                : std::vector<std::filesystem::path> {},
+                        .shippedCompleterFolders = shippedCompleterFolders(),
                         // Not before a config is resolved once, and what was shown of it is what runs: until
                         // then, one could bring names that `dirconfig allow` did not show.
                         .home = std::nullopt },
