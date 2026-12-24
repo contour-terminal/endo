@@ -626,6 +626,7 @@ class Parser
     void inspectStatementStart();
     [[nodiscard]] bool startsWithCommand() const noexcept;
     [[nodiscard]] bool failBareText();
+    [[nodiscard]] bool failLineOfShell();
     [[nodiscard]] Identifier parseModuleName(std::string_view statement);
     void failOtherStatement(Stmt const& statement);
     void failNoDefinition(SourceRange range);
@@ -769,6 +770,7 @@ class Parser
     [[nodiscard]] static std::string textHint(std::string_view function, std::string_view text);
     [[nodiscard]] std::string addressHint() const;
     [[nodiscard]] static std::string assignmentHint(std::string_view variable, std::string_view value);
+    [[nodiscard]] static std::string exportInFileHint(std::string_view binding);
     void checkComment(SyntaxToken const& token);
     [[nodiscard]] std::vector<EnvBinding> parseEnvironment();
     [[nodiscard]] ProgramStage parseProgramStage(std::string_view opener);

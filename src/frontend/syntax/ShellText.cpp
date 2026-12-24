@@ -472,7 +472,12 @@ std::string variableExpression(std::string_view name, VariableOrigin origin)
 
 std::string likelyExpression(std::string_view name)
 {
-    return variableExpression(name, canBeInFile(name) ? VariableOrigin::File : VariableOrigin::Environment);
+    // `USER` is hardly a value of the file.
+    auto const isUpper =
+        name.size() > 1
+        && std::ranges::none_of(name, [](char letter) { return letter >= 'a' && letter <= 'z'; });
+    return variableExpression(
+        name, canBeInFile(name) && !isUpper ? VariableOrigin::File : VariableOrigin::Environment);
 }
 
 std::string originHint(std::string_view inFile, std::string_view inEnvironment)

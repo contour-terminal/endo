@@ -207,6 +207,51 @@ TEST_CASE("Session files: a command of another shell is an error", "[frontend][p
     CHECK(test.runFile("& \"umask\" 077\n").empty());
 }
 
+TEST_CASE("Session files: what stands in an init.endo of the former language", "[frontend][prompt][files]")
+{
+    /// A line, and parts of what is said about it.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view message;
+        std::string_view hint;
+    };
+
+    constexpr auto NoExit = std::string_view { "'exit' cannot be used in a file that the shell runs" };
+    constexpr auto Separators =
+        std::string_view { "the cases are Hidden, Bar, Powerline, Rounded and Boxed" };
+    for (auto const& [source, message, hint]: {
+             Row { "exit 3", NoExit, "into an 'if'" },
+             Row { "& exit 3", NoExit, "into an 'if'" },
+             Row { "if true then exit 3", NoExit, "into an 'if'" },
+             Row { "let p () = $\"{(env \"PWD\")?} => \"", "expected option", "write ?|" },
+             Row { "echo \"welcome $USER\"", "use $\"welcome {env \"USER\" ?| \"default\"}\"", "" },
+             Row { "export EDITOR=nvim", "not available", "write let export EDITOR = \"nvim\"" },
+             Row { "bind ctrl+y yank", "only available", "write (Shell.bind \"ctrl+y\" \"yank\")?" },
+             Row { "cat <<EOF", "'<<' is only available at the prompt", "'<'" },
+             Row { "f() { echo a; }", "does not define a function", "write let f () = & cmd" },
+             Row { "function f { echo a; }", "is not a construct", "write let f () = & cmd" },
+             Row { "& unset FOO", "only available", "env -u NAME" },
+             Row { "shell_prompt_separator <- \"arrow\"", "another name", Separators },
+             Row { "shell_prompt_transient <- \"enabled\"", "another name", "Off, Minimal and Arrow" },
+             Row { "Prompt.separator <- Prompt.Separator.Arrow", "has no case 'Arrow'", Separators },
+         })
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        std::ignore = test.runFile(std::format("{}\n", source));
+        CAPTURE(test.messages, test.hints);
+        REQUIRE(test.messages.size() == 2);
+        CHECK(test.messages.back().contains(message));
+        CHECK(test.hints.back().contains(hint));
+    }
+
+    // Each line is named once, however many statements it has.
+    auto test = TestFiles {};
+    std::ignore = test.runFile("let passthrough gs ...args = & git status ...args\nlet ok = 1\n");
+    CHECK(test.messages.front().ends_with(": line 1"));
+}
+
 TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")
 {
     /// What stands in front of the marks, and what does not run.

@@ -76,14 +76,18 @@ namespace
                                        std::filesystem::path const& path)
     {
         auto lines = std::string {};
+        auto lastLine = uint32_t { 0 };
         for (auto const& [range, reason]: leftOut)
         {
+            // Several statements can stand on one line.
+            if (range.endLine == std::exchange(lastLine, range.endLine))
+                continue;
             lines += std::format("{}{}", lines.empty() ? "" : ", ", range.line);
             if (range.endLine != range.line)
                 lines += std::format(" to {}", range.endLine);
         }
         auto const isOne = leftOut.size() == 1;
-        auto const isOneLine = isOne && leftOut.front().range.line == leftOut.front().range.endLine;
+        auto const isOneLine = leftOut.front().range.line == lastLine;
         return { .severity = Severity::Warning,
                  .message = std::format("{}: {} statement{} did not run: line{} {}",
                                         pathForMessage(path.filename()),

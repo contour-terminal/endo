@@ -4,6 +4,7 @@
 #include <array>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -12,7 +13,11 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TextFunctions.hpp>
 
@@ -160,13 +165,68 @@ bool Parser::failBareText()
     return true;
 }
 
+/// Fails if a file has a line of a shell that would be read as something else: a function of a shell, a
+/// here-document of a command without `&`, or `bind` with a key.
+/// @return Whether it did.
+bool Parser::failLineOfShell()
+{
+    auto const& token = peek();
+    if (!token.isFirstOnLine || !_cursor.isAtLineStart() || !token.isName())
+        return false;
+    auto const line = _cursor.restOfLine(token.range);
+    if (auto const* const dropped = findDropped(line);
+        dropped != nullptr && dropped->where == DroppedIn::Everywhere)
+    {
+        auto const subject = droppedSubject(*dropped, line);
+        fail(token.range, filled(dropped->message, subject), filled(dropped->hint, subject));
+        return true;
+    }
+
+    auto const words = line | std::views::split(' ')
+                       | std::views::transform([](auto&& word) { return std::string_view { word }; })
+                       | std::views::filter([](std::string_view word) { return !word.empty(); })
+                       | std::ranges::to<std::vector>();
+    // `f <<g` in the middle of a line could join two functions.
+    auto last = words.back();
+    if (words.size() > 1 && last.starts_with("<<"))
+    {
+        last.remove_prefix(last.starts_with("<<-") ? 3 : 2);
+        auto const isQuoted =
+            last.size() > 2 && (last.front() == '\'' || last.front() == '"') && last.back() == last.front();
+        if (isVariableName(isQuoted ? last.substr(1, last.size() - 2) : last))
+        {
+            fail(token.range, std::string { NoHereDocument }, std::string { InputHint });
+            return true;
+        }
+    }
+
+    constexpr auto Modifiers = std::to_array<std::string_view>({ "ctrl+", "alt+", "shift+" });
+    auto const isKey = words.size() > 1 && std::ranges::any_of(Modifiers, [&](std::string_view modifier) {
+                           return words[1].starts_with(modifier);
+                       });
+    if (words.front() == "bind" && isKey)
+    {
+        fail(token.range,
+             "'bind' is only available at the prompt",
+             std::format("write (Shell.bind \"{}\" \"{}\")? in init.endo",
+                         shownCode(words[1]),
+                         words.size() > 2 ? shownCode(words[2]) : std::string_view { "yank" }));
+        return true;
+    }
+    return false;
+}
+
 /// Fails if the current token starts something that cannot stand where a statement starts.
 void Parser::inspectStatementStart()
 {
     auto const& token = peek();
+    if (_dialect != Dialect::Prompt && failLineOfShell())
+        return;
     auto const isCommand = startsWithCommand();
     if (token.word == Word::Export && (isCommand || isFollowedBy(Follower::Name)))
-        fail(token.range, "'export' is not available in files", "write: let export NAME = value");
+        fail(token.range,
+             "'export' is not available in files",
+             exportInFileHint(withoutBlanks(_cursor.restOfLine(token.range).substr(token.text.size()))));
     if (isCommand && failForeignCommand())
         return;
     if (isCommand && !failBareText())

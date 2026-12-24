@@ -12,6 +12,7 @@
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
@@ -161,9 +162,13 @@ namespace
             if (!isInFunction()
                 && (_input.part != nullptr || _input.file.resolved.kind == typedtree::FileKind::Script))
                 return false;
-            _reports.error(expr.range,
-                           "'exit' is only allowed at the top level of a script",
-                           "return a result, and call 'exit' where it is used");
+            if (_input.part == nullptr && _input.file.resolved.kind == typedtree::FileKind::Session)
+                _reports.error(
+                    expr.range, std::string { NoExitInSessionFile }, std::string { InsteadOfExit });
+            else
+                _reports.error(expr.range,
+                               "'exit' is only allowed at the top level of a script",
+                               "return a result, and call 'exit' where it is used");
             return true;
         }
 

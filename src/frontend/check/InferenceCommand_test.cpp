@@ -277,7 +277,9 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
     { .source = "& set A 1",
       .expected = "1:3 'set' is only available at the prompt -> write 'let export NAME = "
                   "value'\n" },
-    { .source = "& unset A", .expected = "1:3 'unset' is only available at the prompt\n" },
+    { .source = "& unset A",
+      .expected = "1:3 'unset' is only available at the prompt -> leave the variable out of a command: "
+                  "& env -u NAME cmd\n" },
     { .source = "& source x.endo",
       .expected = "1:3 'source' is only available at the prompt -> write 'import' to use another file\n" },
     { .source = "& bind ctrl+t transpose",

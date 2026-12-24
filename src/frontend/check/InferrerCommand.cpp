@@ -12,6 +12,7 @@
 
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Commands and pipelines.
@@ -46,6 +47,7 @@ namespace
         { .name = "source-env",
           .reason = "",
           .hint = R"(write (Shell.loadEnvironment "script.sh" [])? in init.endo)" },
+        { .name = "unset", .reason = "", .hint = "leave the variable out of a command: & env -u NAME cmd" },
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 
@@ -66,6 +68,8 @@ namespace
     constexpr auto SourceCommands = std::to_array<std::string_view>({ ".", "source" });
     constexpr auto SourceExtension = std::string_view { ".endo" };
 
+    /// The built-in command that ends a script or the shell.
+    constexpr auto ExitCommand = std::string_view { "exit" };
     /// The built-in command that changes the working directory.
     constexpr auto ChangeDirectory = std::string_view { "cd" };
     /// The built-in command that takes one line of its input.
@@ -240,6 +244,11 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         if (builtin->use == CommandUse::PromptOnly && isTypedLine())
         {
             checkPromptCommand(stage, *builtin);
+        }
+        else if (builtin->name == ExitCommand && _file.kind == typedtree::FileKind::Session)
+        {
+            _errors.report(
+                stage.program.range, std::string { NoExitInSessionFile }, std::string { InsteadOfExit });
         }
         else if (builtin->use == CommandUse::PromptOnly)
         {
