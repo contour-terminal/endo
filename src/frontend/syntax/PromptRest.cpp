@@ -43,7 +43,7 @@ namespace
 
     /// The same behind a word such as `let`.
     constexpr auto OpenInConstructs = std::to_array<std::string_view>({ "=", "->" });
-    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with" });
+    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with", "finally" });
 
     /// The words that start a construct, although they can be names elsewhere.
     constexpr auto ContextualStarts =
@@ -110,19 +110,22 @@ namespace
         explicit RestReader(std::string_view text) noexcept: _text { text } {}
 
         /// Reads the whole text.
-        /// @return Whether something is open at its end.
-        [[nodiscard]] bool read()
+        /// @return What is open at its end.
+        [[nodiscard]] RestEnd read()
         {
             while (_position < _text.size())
                 if (!readNext())
-                    return true;
+                    return RestEnd::InText;
             if (!_documents.empty())
-                return failDocument(_documents.front());
+            {
+                failDocument(_documents.front());
+                return RestEnd::InText;
+            }
             if (_open.empty())
-                return isBehindOperator();
+                return isBehindOperator() ? RestEnd::BehindOperator : RestEnd::Closed;
             _unclosed.reset(); // What an empty line has ended matters less.
             noteOpen(_open.front());
-            return true;
+            return std::ranges::max(_open, {}, &Open::end).end;
         }
 
         /// @return What has no end, once the text is read.
@@ -138,7 +141,19 @@ namespace
             /// Whether it is the last word of its line, as in `for x in a; do`. Then its body follows, which
             /// can have empty lines.
             bool hasBody = false;
+            RestEnd end = RestEnd::InText; ///< What a text ends in if this is open.
         };
+
+        /// @return Whether the last thing in front of the current place is the head of a function as other
+        /// shells
+        ///         write it, such as `f ()` or `function f`. A `{` behind it starts no value of Endo.
+        [[nodiscard]] bool isBehindShellFunction() const noexcept
+        {
+            auto const front = _text.substr(0, _end);
+            auto const head = withoutBlanks(front.substr(front.rfind('\n') + 1));
+            auto const name = simpleName(head);
+            return name == "function" || (!name.empty() && withoutBlanks(head.substr(name.size())) == "()");
+        }
 
         /// What stands in front of the current place, if a part can start there.
         enum class PartStart : uint8_t
@@ -321,10 +336,14 @@ namespace
             if (auto const* const pair = findRow(Brackets, rest.substr(0, 1), &BracketPair::open))
             {
                 // `f() {`
+                auto const hasBody = pair->open == "{" && isLineEnd(rest.substr(1));
                 _open.push_back({ .open = pair->open,
                                   .close = pair->close,
                                   .place = _position,
-                                  .hasBody = pair->open == "{" && isLineEnd(rest.substr(1)) });
+                                  .hasBody = hasBody,
+                                  .end = !hasBody                  ? RestEnd::InBracket
+                                         : isBehindShellFunction() ? RestEnd::InText
+                                                                   : RestEnd::InBody });
                 return startPart(PartStart::Other, 1);
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
@@ -371,9 +390,7 @@ namespace
 
         [[nodiscard]] bool isInBracket() const noexcept
         {
-            return std::ranges::any_of(_open, [](Open const& each) {
-                return findRow(Brackets, each.open, &BracketPair::open) != nullptr;
-            });
+            return std::ranges::any_of(_open, [](Open const& each) { return each.end != RestEnd::InText; });
         }
 
         void readFirstWord(std::string_view rest, std::string_view word, PartStart start)
@@ -658,6 +675,11 @@ namespace
 } // namespace
 
 bool isOpenAtEnd(std::string_view source)
+{
+    return endOfRest(source) != RestEnd::Closed;
+}
+
+RestEnd endOfRest(std::string_view source)
 {
     return RestReader { source }.read();
 }

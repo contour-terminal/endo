@@ -377,6 +377,14 @@ void Parser::checkCommandToken(CommandExpr const& command)
     if (isBoundary(peek()))
         return;
     auto const& token = peek();
+    if (startsMarkedCommand())
+    {
+        // Only in brackets, where the start of a line does not end what stands above it.
+        fail(token.range,
+             "a '&' at the start of a line starts another command, but the one above it has not ended",
+             "put each command in parentheses, with a ';' between the elements of a list");
+        return;
+    }
     if (auto const* const foreign = findRow(ForeignOperators, token.kind, &ForeignOperator::kind))
     {
         auto const message = foreign->message == NoMeaning

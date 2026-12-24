@@ -24,6 +24,7 @@
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptRest.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend
 {
@@ -127,17 +128,15 @@ namespace
                  .hint = {} };
     }
 
-    /// @param text From the start of something with a mistake.
-    /// @return Whether a here-document, a string or a block of another shell is open at its end. A missing
-    ///         bracket does not count here.
-    [[nodiscard]] bool leavesTextOpen(std::string_view text)
+    /// @param text From the start of a statement to that of another one.
+    /// @return It without the end of its last line. With it, endOfRest() would see an empty line, which ends
+    ///         an open bracket.
+    [[nodiscard]] std::string_view withoutLastBreak(std::string_view text) noexcept
     {
-        auto const brackets = std::ranges::count_if(
-            text, [](char character) { return std::string_view { "([{" }.contains(character); });
-        auto closed = std::string { text } + '\n';
-        for ([[maybe_unused]] auto const bracket: std::views::iota(std::ptrdiff_t { 0 }, brackets))
-            closed += ")]}";
-        return syntax::isOpenAtEnd(closed);
+        auto const last = text.rfind('\n');
+        auto const isAtLineStart =
+            last != std::string_view::npos && syntax::withoutBlanks(text.substr(last + 1)).empty();
+        return isAtLineStart ? text.substr(0, last) : text;
     }
 
     /// @param type A type as text.
@@ -403,12 +402,14 @@ namespace
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
                 // `& a &&` and `[` take the next command along, but no definition.
-                auto const isElement =
-                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(text);
+                auto const end = syntax::endOfRest(withoutLastBreak(text));
+                auto const isElement = !_isDefinition[index]
+                                       && (end == syntax::RestEnd::InBody
+                                           || (end != syntax::RestEnd::Closed && !hasEmptyLine(text)));
                 // The body of `foo ()` as other shells write it. Alone, it would be a block.
                 auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
                 isNext = false;
-                if (!isElement && !isBody && !leavesTextOpen(text))
+                if (!isElement && !isBody && end != syntax::RestEnd::InText)
                     return;
                 _verdicts[index] = Verdict::Swallowed;
             }

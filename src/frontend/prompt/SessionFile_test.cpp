@@ -215,6 +215,36 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
              Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
              Row { "& nowhere (1 +) &&\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+             Row { "& nowhere (1 +) |\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+             Row { "let a = [\n& echo mark\n& echo mark\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "let a = [|\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = (\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = {\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\n& echo mark;\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\n& echo mark &\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\r\n& echo mark\r\n& echo mark\r\nlet ok = 1\r\n", "1-3 faulty" },
+             // A block that goes on behind the `do` or `then`, and brackets in a body.
+             Row { "for x in a; do & echo mark\n& echo mark\ndone\nlet ok = 1\n", "1-3 faulty" },
+             Row { "function foo\n& echo (mark)\n& echo mark\nend\nlet ok = 1\n", "1-4 faulty" },
+             // An empty line does not end the body of a function or loop.
+             Row { "function foo\n& echo mark\n\n& echo mark\nend\nlet ok = 1\n", "1-5 faulty" },
+             Row { "function foo {\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-5 faulty" },
+             Row { "function foo\n{\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-6 faulty" },
+             Row { "for x in a; do\n& echo mark\n\n& echo mark\ndone\nlet ok = 1\n", "1-5 faulty" },
+             // Nor does a definition in a body behind another mistake.
+             Row { "function foo {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-4 faulty, 5-5 faulty" },
+             Row { "function foo\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-5 faulty, 6-6 faulty" },
+             Row { "foo () {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-4 faulty, 5-5 faulty" },
+             Row { "foo()\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-5 faulty, 6-6 faulty" },
+             Row { "try\n& echo mark\n\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-5 faulty" },
+             Row { "try\n& echo mark\nwith _ ->\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "try\n& echo mark\nfinally\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "try\n& echo mark\nwith\n| _ -> & echo mark\nfinally\n& echo mark\nlet ok = 1\n",
+                   "1-6 faulty" },
          })
     {
         CAPTURE(source);
@@ -228,6 +258,9 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
 
     // Without its end, it goes up to the end of the file.
     auto test = TestFiles {};
+    std::ignore = test.runFile("let a = [\n  & echo mark\n  & echo mark\nlet ok = 1\n");
+    CHECK_FALSE(test.runs("mark"));
+    CHECK(test.typeOf("ok") == "i64");
     CHECK(test.runFile("let ok = 1\n& cat <<EOF\n& echo mark\nlet a = 1\n") == "2-4 faulty");
     CHECK_FALSE(test.runs("mark"));
     CHECK(test.typeOf("a").empty());
@@ -644,6 +677,22 @@ TEST_CASE("Session files: an empty line ends what is open", "[frontend][prompt][
     auto test = TestFiles {};
     CHECK(test.runFile("let a = [\n& echo mark\n\n& echo free\n") == "1-2 faulty");
     CHECK_FALSE(test.runs("mark"));
+    CHECK(test.runs("free"));
+}
+
+TEST_CASE("Session files: a '&' that is first on its line starts a command", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("& echo one\n& echo two\r\n& echo three\n").empty());
+    CHECK(test.messages.empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    CHECK(test.runFile("let a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    // Below a definition with a mistake that leaves nothing open, too.
+    CHECK(test.runFile("let a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
+    CHECK(test.typeOf("ok") == "i64");
+    CHECK(test.runs("free"));
+    CHECK(test.runFile("let a = nowhere\n& echo free\n") == "1-1 faulty");
     CHECK(test.runs("free"));
 }
 
