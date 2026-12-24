@@ -2,7 +2,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,20 @@ class ProcessProvider
     /// Enumerates all visible processes on the system.
     /// @return A vector of ProcessEntry structs, one per process.
     [[nodiscard]] virtual std::vector<ProcessEntry> listProcesses() const = 0;
+
+    /// As listProcesses(), but can be stopped, as by Ctrl-C.
+    ///
+    /// An implementation that asks about one process after the other asks in between; this one asks once,
+    /// before it lists.
+    /// @param isStopped Whether to stop; empty stands for never.
+    /// @return Nothing if it was stopped.
+    [[nodiscard]] virtual std::optional<std::vector<ProcessEntry>> listUnlessStopped(
+        std::function<bool()> const& isStopped) const
+    {
+        if (isStopped && isStopped())
+            return std::nullopt;
+        return listProcesses();
+    }
 };
 
 /// Constructs the platform-native ProcessProvider implementation.

@@ -61,6 +61,20 @@ TEST_CASE("pkill spares its own process", "[commands]")
     CHECK(runWith(services, { "pgrep", "-d", ",", "endo" }) == Outcome { .output = "7,8\n" });
 }
 
+TEST_CASE("Ctrl-C ends the commands that list processes", "[commands]")
+{
+    auto services = Services {};
+    services.processList.setProcesses(
+        { { .pid = 8, .ppid = 1, .user = "user", .cpuPercent = 0, .memKb = 0, .command = "endo" } });
+    services.stop = [] {
+        return true;
+    };
+    for (auto const* const command: { "pkill", "pgrep", "pidof" })
+        CHECK(runWith(services, { command, "endo" }) == Outcome { .exitCode = 130 });
+    CHECK(runWith(services, { "ps" }) == Outcome { .exitCode = 130 });
+    CHECK(services.processes.sentSignals().empty());
+}
+
 TEST_CASE("timeout hands on its streams and variables", "[commands]")
 {
     auto services = Services {};

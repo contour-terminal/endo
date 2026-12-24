@@ -267,7 +267,9 @@ TEST_CASE("natives.Processes.list")
             .pid = 70, .ppid = 1, .user = "me", .cpuPercent = 1.5, .memKb = 2, .command = "tool\xFF" },
         ProcessEntry { .pid = 3, .ppid = 1, .user = "", .cpuPercent = 0, .memKb = 0, .command = "" },
     });
-    auto const list = fixture.processes.list();
+    auto const answer = fixture.processes.list([] { return false; });
+    REQUIRE(answer.has_value());
+    auto const& list = *answer;
     REQUIRE(list.size() == 3);
     CHECK(list[0].pid == 3);
     CHECK(list[1].pid == OwnProcess);
@@ -277,6 +279,12 @@ TEST_CASE("natives.Processes.list")
     CHECK(list[2].cpu == 1.5);
     CHECK(list[2].mem == 2048);
     CHECK(list[2].command == "tool\uFFFD");
+}
+
+TEST_CASE("natives.Processes.list.stopped")
+{
+    auto fixture = Fixture {};
+    CHECK_FALSE(fixture.processes.list([] { return true; }).has_value());
 }
 
 TEST_CASE("natives.Processes.signal")

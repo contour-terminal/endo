@@ -32,7 +32,8 @@ struct HistoryEntry
 /// @brief Persistent command history that saves to a YAML file on disk.
 ///
 /// Tracks execution frequency and timestamps for smarter completion ranking.
-/// New commands are only persisted after successful execution (exit code 0).
+/// New commands are only persisted after successful execution (exit code 0). Those that are persisted stay,
+/// also when they fail later.
 /// On first run, auto-imports history from fish, zsh, or bash.
 class PersistentHistory final: public History
 {
@@ -99,23 +100,40 @@ class PersistentHistory final: public History
     [[nodiscard]] size_t importBash(std::filesystem::path const& path);
 
   private:
-    /// @brief Writes persisted entries to disk atomically.
-    void flush();
+    /// The file as this shell has read or written it last.
+    struct FileContent
+    {
+        std::string text;                  ///< The file's text.
+        std::vector<HistoryEntry> entries; ///< What it says.
+    };
+
+    /// @brief Reads what the file holds now. It is only parsed if another shell has changed it.
+    /// @return The entries, or nothing if there is no file or it cannot be read.
+    [[nodiscard]] std::optional<std::vector<HistoryEntry>> storedEntries();
+
+    /// @brief Changes one entry in the file and leaves the others, which another shell can have written
+    /// since load(). Two shells that do this in the same moment can still lose a line.
+    /// @param entry The entry, which becomes the latest one. It gets the count of all shells.
+    void store(HistoryEntry& entry);
+
+    /// @brief Replaces the file atomically.
+    /// @param entries What it holds then, except for those that are not persisted.
+    void write(std::vector<HistoryEntry> entries);
 
     /// @brief Rebuilds the string entries cache from rich entries.
     void rebuildEntriesCache();
 
-    /// @brief Evicts the oldest/least-used entries when at capacity.
-    void evictIfNeeded();
+    /// @brief Evicts the oldest/least-used entry when at capacity.
+    void evictIfNeeded(std::vector<HistoryEntry>& entries) const;
 
     core::platform::FileSystem const& _fs;           ///< Filesystem interface for I/O.
     std::vector<HistoryEntry> _richEntries;          ///< Full entry data with metadata.
+    std::optional<FileContent> _known;               ///< Saves parsing the file for each line.
     std::vector<std::string> _entries;               ///< String cache for entries() return.
     std::filesystem::path _filePath;                 ///< Path to the history file.
     std::optional<std::filesystem::path> _home;      ///< Where other shells keep their history.
     std::optional<std::filesystem::path> _otherFile; ///< `HISTFILE`: that of zsh or bash.
     size_t _maxSize;                                 ///< Maximum number of entries.
-    bool _dirty = false;                             ///< Whether unsaved changes exist.
     std::optional<size_t> _lastAddedIndex;           ///< Index of the last added entry.
 };
 

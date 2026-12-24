@@ -23,6 +23,7 @@
 #include <commands/PidofCommand.hpp>
 #include <commands/PkillCommand.hpp>
 #include <commands/ProcessMatch.hpp>
+#include <commands/Reader.hpp>
 #include <commands/Rendering.hpp>
 #include <commands/TimeoutCommand.hpp>
 #include <platform/EnvironmentBlock.hpp>
@@ -367,8 +368,11 @@ int runPkill(Context& context, std::span<CommandWord const> arguments)
     if (options->showHelp)
         return renderHelp(context, PkillHelp);
 
+    auto const listed = context.processList.listUnlessStopped(context.stop);
+    if (!listed)
+        return StoppedExitCode;
     auto const matches = process_match::filterProcesses(
-        context.processList.listProcesses(),
+        *listed,
         { .pattern = options->pattern,
           .exactMatch = options->exactMatch,
           .caseInsensitive = options->caseInsensitive,
@@ -419,7 +423,10 @@ int runPgrep(Context& context, std::span<CommandWord const> arguments)
     if (options->showHelp)
         return renderHelp(context, PgrepHelp);
 
-    auto const matches = process_match::filterProcesses(context.processList.listProcesses(),
+    auto const listed = context.processList.listUnlessStopped(context.stop);
+    if (!listed)
+        return StoppedExitCode;
+    auto const matches = process_match::filterProcesses(*listed,
                                                         { .pattern = options->pattern,
                                                           .exactMatch = options->exactMatch,
                                                           .caseInsensitive = options->caseInsensitive,
@@ -464,8 +471,10 @@ int runPidof(Context& context, std::span<CommandWord const> arguments)
     if (options->showHelp)
         return renderHelp(context, PidofHelp);
 
-    auto const processes = pidof_cmd::findPids(
-        context.processList.listProcesses(), *options, platform::nativeProcessNameMatchPolicy());
+    auto const listed = context.processList.listUnlessStopped(context.stop);
+    if (!listed)
+        return StoppedExitCode;
+    auto const processes = pidof_cmd::findPids(*listed, *options, platform::nativeProcessNameMatchPolicy());
     if (processes.empty())
         return 1;
     if (options->quiet)
