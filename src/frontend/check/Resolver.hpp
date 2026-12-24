@@ -11,6 +11,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/Target.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -65,6 +66,7 @@ struct ResolvedFile
 {
     syntax::File file;           ///< The file.
     typedtree::FileKind kind {}; ///< What kind of file it is.
+    SourceAccess sources {};     ///< Whether a session file can run others; a typed line always can.
     /// What the names in expressions, patterns and types refer to; a name with an error is not there. For a
     /// name with modules in front, `M.x` in an expression, it is stored at the Field that names `x`. A
     /// pattern that defines a name has the target of that definition.

@@ -259,7 +259,7 @@ namespace
                     std::string session,
                     Catalogue const& catalogue,
                     SessionModules& modules,
-                    PropertyAccess access,
+                    FileAccess access,
                     ReadImports const* read):
             _lines { source },
             _path { path },
@@ -754,9 +754,9 @@ namespace
         SessionPart _part;
         Catalogue const& _catalogue;
         SessionModules& _modules;
-        PropertyAccess _access;           ///< What the file can do with the properties of the shell.
-        ReadImports const* _read;         ///< See SessionModules::load().
-        std::vector<SourceRange> _places; ///< Where each statement stands.
+        FileAccess _access;                           ///< What the file can do with the shell.
+        ReadImports const* _read;                     ///< See SessionModules::load().
+        std::vector<SourceRange> _places;             ///< Where each statement stands.
         std::vector<std::vector<std::string>> _names; ///< What each defines.
         std::vector<bool> _isDefinition;              ///< See isDefinition().
         std::vector<bool> _isOpen;                    ///< Whether each is an `open`, also a faulty one.
@@ -774,7 +774,7 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     std::string session,
                                     Catalogue const& catalogue,
                                     SessionModules& modules,
-                                    PropertyAccess access,
+                                    FileAccess access,
                                     OnMistake onMistake,
                                     ReadImports const* read)
 {

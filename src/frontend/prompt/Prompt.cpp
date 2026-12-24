@@ -1010,12 +1010,15 @@ PromptFrontEnd::~PromptFrontEnd() = default;
 
 namespace
 {
-    /// @return What a file can do with the properties of the shell. A completer runs while a line is typed,
+    /// @return What a file can do with the shell. A completer runs while a line is typed,
     /// so
     ///         it must not change them.
-    [[nodiscard]] PropertyAccess accessOf(SessionFile kind) noexcept
+    [[nodiscard]] FileAccess accessOf(SessionFile kind) noexcept
     {
-        return kind == SessionFile::Completer ? PropertyAccess::ReadOnly : PropertyAccess::Full;
+        auto const isOwn = kind == SessionFile::Init || kind == SessionFile::Sourced;
+        return { .properties =
+                     kind == SessionFile::Completer ? PropertyAccess::ReadOnly : PropertyAccess::Full,
+                 .sources = isOwn ? SourceAccess::Allowed : SourceAccess::Refused };
     }
 
     /// @param path The file as it was given.

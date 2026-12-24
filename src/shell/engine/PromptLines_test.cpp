@@ -735,6 +735,26 @@ TEST_CASE("PromptLines.init_file")
     CHECK(prompt.run("word").starts_with("127 "));
 }
 
+TEST_CASE("PromptLines.init_file_runs_others")
+{
+    using endo::frontend::SessionFile;
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    auto const write = [&](std::string_view name, std::string_view text) {
+        std::ofstream { folder / name, std::ios::binary } << text;
+    };
+    write("one.endo", "let one = 1\n& . \"two.endo\"\n& echo one\n");
+    write("two.endo", "let two = 2\n& echo two\n");
+    // A file is one part, so another one runs when it is at its end.
+    CHECK(prompt.runFile("& source \"one.endo\"\n& echo init\n") == "0 init\none\ntwo\n");
+    CHECK(prompt.run("println (one + two)") == "0 3\n");
+
+    write("wrong.endo", "let good = 1\nlet bad: i64 = \"x\"\n");
+    CHECK(prompt.runFile("& source \"wrong.endo\"\n").starts_with("1 "));
+    CHECK_FALSE(prompt.run("println good").starts_with("0 "));
+}
+
 TEST_CASE("PromptLines.init_file_with_mistakes")
 {
     auto const folder = core::testing::ScopedTempDir { "endo_init" };

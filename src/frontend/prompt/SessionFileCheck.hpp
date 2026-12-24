@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
@@ -61,7 +62,7 @@ struct CheckedSessionFile
                                                   std::string session,
                                                   Catalogue const& catalogue,
                                                   SessionModules& modules,
-                                                  PropertyAccess access,
+                                                  FileAccess access,
                                                   OnMistake onMistake,
                                                   ReadImports const* read = nullptr);
 

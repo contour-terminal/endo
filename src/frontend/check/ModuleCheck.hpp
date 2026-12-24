@@ -10,6 +10,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/FileKind.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
@@ -66,7 +67,7 @@ enum class Readable : uint8_t
 /// @param file The file.
 /// @param source Its text.
 /// @param kind What kind of file it is.
-/// @param access What it can do with the properties of the shell.
+/// @param access What it can do with the shell.
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
 /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
@@ -74,7 +75,7 @@ enum class Readable : uint8_t
 [[nodiscard]] TypedFile checkFile(syntax::File file,
                                   std::string_view source,
                                   typedtree::FileKind kind,
-                                  PropertyAccess access,
+                                  FileAccess access,
                                   Catalogue const& catalogue,
                                   ModuleExports const& imported,
                                   Diagnostics& diagnostics);

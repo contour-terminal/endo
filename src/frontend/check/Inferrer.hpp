@@ -615,6 +615,7 @@ class Inferrer
     void checkProgram(syntax::ProgramStage const& stage);
     void checkChangeDirectory(syntax::ProgramStage const& stage);
     [[nodiscard]] bool isTypedLine() const noexcept;
+    [[nodiscard]] bool isRefused(BuiltinCommand const& builtin) const noexcept;
     void checkPromptCommand(syntax::ProgramStage const& stage, BuiltinCommand const& builtin);
     /// @return The type of the value that the function gives.
     [[nodiscard]] TermId checkFunctionStage(syntax::FunctionStage const& stage, StageUse use);

@@ -1371,7 +1371,8 @@ At the prompt you type `source file.endo`. In `init.endo` and in a file that you
 `& source "file.endo"`; without the `&` it is an error that shows this form. Both `source` and `.`
 work in top-level code only, also inside an `if`, `match`, `for` or `try`, and not in a function.
 A directory configuration cannot use `source`, and neither can a script or module: share code with
-`import`. A file with a mistake does not run at all.
+`import`. A file with a mistake does not run at all. The file runs right after the line you typed; in
+`init.endo` and in a sourced file it runs when that file is at its end.
 
 !!! note
     A `.endo` file run by its path, such as `./script.endo`, runs in a process of its own and does

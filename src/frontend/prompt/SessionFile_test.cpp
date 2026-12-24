@@ -438,6 +438,63 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
               "Tools: module", "Row: type", "limit: value i64", "ls: function str -> str", "z: value i64" });
 }
 
+TEST_CASE("Session files: what runs other files", "[frontend][prompt][files]")
+{
+    // Only in top-level code, as at the prompt. A mistake leaves the statement out.
+    constexpr auto Correct = std::to_array<std::string_view>({
+        "& source \"a.endo\"\n",
+        "& . \"a.endo\"\n",
+        "if true then & source \"a.endo\"\n",
+        "for x in [\"a.endo\"] do & source (x)\n",
+    });
+
+    /// A statement, and a part of the message about it.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view message;
+    };
+
+    constexpr auto Mistakes = std::to_array<Row>({
+        { .source = "let load f = & source (f)\n", .message = "'source' cannot run in a function" },
+        { .source = "let f = fun x -> & . (x)\n", .message = "'.' cannot run in a function" },
+        { .source = "let x = lazy (& source \"a.endo\")\n", .message = "cannot run in a function" },
+        { .source = "module M =\n    let x = & source \"a.endo\"\n", .message = "cannot run in a module" },
+        { .source = "& source \"a.sh\"\n", .message = "whose name ends with '.endo'" },
+        { .source = "& source \"a.endo\" | cat\n", .message = "only command of its pipeline" },
+        { .source = "& dirconfig allow\n", .message = "'dirconfig' is only available at the prompt" },
+        { .source = "& jobs\n", .message = "'jobs' is only available at the prompt" },
+    });
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+    {
+        for (auto const source: Correct)
+        {
+            CAPTURE(source);
+            auto test = TestFiles {};
+            auto const result = test.runFile(std::string { source }, kind);
+            CAPTURE(test.messages);
+            CHECK(result.empty());
+            CHECK(test.messages.empty());
+            CHECK((test.runs("(builtinCommand \"source\"") || test.runs("(builtinCommand \".\"")));
+        }
+        for (auto const& [source, message]: Mistakes)
+        {
+            CAPTURE(source);
+            auto test = TestFiles {};
+            CHECK(test.runFile(std::string { source }, kind).starts_with("nothing runs: "));
+            CAPTURE(test.messages);
+            CHECK(std::ranges::any_of(test.messages,
+                                      [&](std::string const& each) { return each.contains(message); }));
+        }
+    }
+    for (auto const source: Correct)
+    {
+        CAPTURE(source);
+        auto test = TestFiles {};
+        CHECK(test.runFile(std::string { source }, SessionFile::Completer).starts_with("nothing runs: "));
+    }
+}
+
 TEST_CASE("Session files: a config cannot run other files", "[frontend][prompt][files]")
 {
     auto test = TestFiles {};

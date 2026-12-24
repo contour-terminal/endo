@@ -69,13 +69,14 @@ bool haveErrors(std::span<Diagnostic const> diagnostics)
 TypedFile checkFile(syntax::File file,
                     std::string_view source,
                     typedtree::FileKind kind,
-                    PropertyAccess access,
+                    FileAccess access,
                     Catalogue const& catalogue,
                     ModuleExports const& imported,
                     Diagnostics& diagnostics)
 {
     auto const name = file.name;
-    auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access);
+    auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access.properties);
+    names.sources = access.sources;
     auto typed = infer(std::move(names), catalogue, imported, diagnostics);
     checkExhaustiveness(typed, catalogue, imported, diagnostics);
     checkRules(typed, catalogue, imported, diagnostics);
@@ -99,7 +100,7 @@ TypedFile checkModuleFile(ImportedModule& module, Catalogue const& catalogue, Mo
     return checkFile(std::move(module.file),
                      module.source,
                      typedtree::FileKind::Module,
-                     PropertyAccess::None,
+                     {},
                      catalogue,
                      imported,
                      module.diagnostics);

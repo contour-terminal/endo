@@ -279,7 +279,8 @@ constexpr auto ErrorSamples = std::to_array<Sample>({
                   "value'\n" },
     { .source = "& unset A", .expected = "1:3 'unset' is only available at the prompt\n" },
     { .source = "& source x.endo",
-      .expected = "1:3 'source' is only available at the prompt -> write 'import' to use another file\n" },
+      .expected = "1:3 'source' is only available at the prompt, in init.endo and in a file that 'source' "
+                  "runs -> write 'import' to use another file\n" },
     { .source = "& bind ctrl+t transpose",
       .expected = "1:3 'bind' is only available at the prompt -> write (Shell.bind \"ctrl+t\" "
                   "\"transpose\")? in init.endo\n" },

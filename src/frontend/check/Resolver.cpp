@@ -1273,6 +1273,7 @@ ResolvedFile resolve(syntax::File file,
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
                                  .kind = kind,
+                                 .sources = {},
                                  .targets = {},
                                  .withoutEffect = {},
                                  .imports = std::move(imports),
