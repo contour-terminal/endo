@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A here-document is the input of its command
+# expect: Hello, world.
+# expect: $NAME
+# mode: prompt
+
+export NAME=world
+cat <<EOF
+Hello, $NAME.
+EOF
+cat <<'EOF'
+$NAME
+EOF

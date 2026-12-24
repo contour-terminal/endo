@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The line of a here-document cannot go on
+# expect-error: not a '\' at the end
+# expect-exit: 1
+# mode: prompt
+
+cat <<EOF \
+echo ran
+EOF

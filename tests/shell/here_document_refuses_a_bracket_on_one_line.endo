@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Inside of $(…) the word is the last thing on its line
+# expect-error: the last thing on their line
+# expect-exit: 1
+# mode: prompt
+
+echo "$(cat <<EOF)"
+echo ran
+EOF

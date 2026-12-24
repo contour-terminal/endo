@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nothing can be said behind the word of a here-document
+# expect-error: not a comment
+# expect-exit: 1
+# mode: prompt
+
+cat <<EOF # note
+echo ran
+EOF

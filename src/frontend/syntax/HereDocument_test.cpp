@@ -387,19 +387,31 @@ TEST_CASE("Behind a '<<' and its word, only more of the command line can follow"
         CAPTURE(rest);
         CHECK(whatCannotFollowHereWord(rest, TestWordScope { "" }).has_value());
     }
-    // None of its lines runs, also where the line is wrong.
-    for (std::string_view const text: {
-             "cat <<EOF # note \\\ntouch T1\nEOF",
-             "cat <<EOF \\\n -n\nEOF",
-             "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF",
-             "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF",
-             "(cat <<EOF | grep a\ntouch T1\nEOF\n)",
+
+    // None of its lines runs, also where the line is wrong: it wants the end word, and then names the rule.
+    struct Refused
+    {
+        std::string_view text;
+        std::string_view rule;
+    };
+
+    constexpr auto Command = std::string_view { "only more of the command line can follow" };
+    constexpr auto Bracket = std::string_view { "are the last thing on their line" };
+    for (auto const& [text, rule]: {
+             Refused { "cat <<EOF # note \\\ntouch T1\nEOF", Command },
+             Refused { "cat <<EOF \\\n -n\nEOF", Command },
+             Refused { "cat <<EOF &&\ntouch T1\nEOF", Command },
+             Refused { "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF", Bracket },
+             Refused { "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF", Bracket },
          })
     {
         CAPTURE(text);
         auto const input = typedInput(text);
+        CAPTURE(input.messages);
         CHECK_FALSE(input.line.isIncomplete);
-        CHECK_FALSE(input.messages.empty());
+        CHECK(input.messages.contains(rule));
+        // Without the end word, it waits, whatever is wrong with the line.
+        CHECK(typedInput(text.substr(0, text.rfind('\n'))).line.isIncomplete);
     }
 }
 

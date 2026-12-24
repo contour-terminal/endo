@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two here-documents in one line, one text after the other
+# expect: first
+# expect: second
+# mode: prompt
+
+cat <<A; cat <<B
+first
+A
+second
+B

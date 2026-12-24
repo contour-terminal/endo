@@ -179,8 +179,10 @@ println words
 They count from left to right: `> all.txt 2>&1` puts both into the file. The target stands on the same line as the
 sign. It is one text, such as `> (path)` or `> $"{name}.log"`, and no pattern.
 
-`<<<` is only available at the prompt. Here-documents (`<<`) and `<(…)` and `>(…)` are not available for now, neither
-in files nor at the prompt. Read the input from a file, or from a command in front of a `|`.
+`<<<` and here-documents (`<<`) are only available at the prompt, see
+[Here-strings and here-documents](../shell/prompt.md#here-strings-and-here-documents). `<(…)` and `>(…)` are not
+available for now, neither in files nor at the prompt. In a file, read the input from a file, or from a command in
+front of a `|`.
 
 ## Variables for a Command
 

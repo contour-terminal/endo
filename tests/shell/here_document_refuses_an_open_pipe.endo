@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The command behind a pipe cannot stand below the text
+# expect-error: the command behind it
+# expect-exit: 1
+# mode: prompt
+
+cat <<EOF |
+echo ran
+EOF
