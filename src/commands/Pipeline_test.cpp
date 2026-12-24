@@ -29,6 +29,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -877,7 +878,9 @@ TEST_CASE("commands.Pipeline.end")
         return;
 
     // Also programs that do not want to end, and what they have started: a process that is left writes a
-    // file. It ends by itself then, before this test does.
+    // file. It ends by itself then, before this test does. On a busy computer it can write that before endo
+    // has ended it, which is no fault: so what counts is a file from after the end of the pipeline.
+    auto ends = std::map<std::string, std::filesystem::file_time_type> {};
     REQUIRE(fixture.environment.set("PATH", "/bin:/usr/bin"));
     fixture.programGroup = ProgramGroup::Own;
     auto const ready = fixture.path("ready");
@@ -900,6 +903,7 @@ TEST_CASE("commands.Pipeline.end")
             arguments.insert(arguments.end(), { "sh", "-c", text });
             auto const rest = Texts { arguments.begin() + 1, arguments.end() };
             checkEnd({ before.empty() ? programNamed("sh", rest) : command("timeout", rest) });
+            ends[left] = std::filesystem::file_time_type::clock::now();
         }
     std::this_thread::sleep_for(std::chrono::milliseconds { 3500 });
     for (auto const* const name: { "nobody", "child" })
@@ -907,7 +911,9 @@ TEST_CASE("commands.Pipeline.end")
         {
             auto const left = std::format("left-{}-{}", name, count);
             INFO(left);
-            CHECK(fixture.read(left) == "(no file)");
+            auto error = std::error_code {};
+            auto const written = std::filesystem::last_write_time(fixture.directory / left, error);
+            CHECK((error || written <= ends.at(left)));
         }
 }
 

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -16,11 +17,13 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <platform/Pipe.hpp>
 #include <platform/PosixCompat.hpp>
+#include <platform/ProcessEnding.hpp>
 #include <platform/Streams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
@@ -89,6 +92,29 @@ TEST_CASE("MockProcessManager.sendSignal", "[platform][mock]")
     CHECK(pm.sentSignals().size() == 1);
     CHECK(pm.sentSignals()[0].first == 1000);
     CHECK(pm.sentSignals()[0].second == SIGTERM);
+}
+
+TEST_CASE("takeEnded.ends_who_was_just_being_created", "[platform][mock]")
+{
+    // On macOS a signal for a group misses such a process, and says of a group in which all have ended that
+    // it may not be signalled. Elsewhere one signal is enough.
+    auto group = testing::MockProcessManager {};
+    group.onSignal([&](auto, auto) -> std::expected<void, core::platform::PlatformError> {
+        if (group.sentSignals().size() <= 2)
+            return {};
+        return std::unexpected(core::platform::PlatformError::SignalFailed);
+    });
+
+#if defined(__APPLE__)
+    constexpr auto Expected = std::size_t { 3 };
+#else
+    constexpr auto Expected = std::size_t { 1 };
+#endif
+    CHECK(takeEnded(group, 1000, SignalReach::Group, GroupRest::Ends).has_value());
+    CHECK(group.sentSignals().size() == Expected);
+    CHECK(takeEnded(group, 1000, SignalReach::Group, GroupRest::GoesOn).has_value());
+    CHECK(takeEnded(group, 1000, SignalReach::Process, GroupRest::Ends).has_value());
+    CHECK(group.sentSignals().size() == Expected);
 }
 
 TEST_CASE("MockProcessProvider.basic", "[platform][mock]")

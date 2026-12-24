@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <chrono>
 #include <csignal>
+#include <ranges>
+#include <thread>
 #include <tuple>
 
 #include <platform/PosixCompat.hpp>
@@ -22,6 +25,29 @@ namespace
         if (reach == SignalReach::Process || !manager.sendSignal(groupOf(process), signal))
             std::ignore = manager.sendSignal(process, signal);
     }
+
+    /// How often a group is ended at most. On macOS a signal for a group misses a process that is just being
+    /// created, so that one has to follow. The others reach everybody at once, and Linux does not say when
+    /// only processes are left that have ended.
+#if defined(__APPLE__)
+    constexpr auto MostEndings = 50;
+#else
+    constexpr auto MostEndings = 1;
+#endif
+
+    /// Ends all that is left of a group.
+    /// @param leader Has ended, and nobody has waited for it yet.
+    void endGroup(ProcessManager& manager, core::platform::ProcessId leader)
+    {
+        for (auto const round: std::views::iota(0, MostEndings))
+        {
+            if (round != 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds { 1 });
+            // Fails if nobody is left, which is fine.
+            if (!manager.sendSignal(groupOf(leader), SIGKILL))
+                return;
+        }
+    }
 } // namespace
 
 void signalProcess(ProcessManager& manager, core::platform::ProcessId process, SignalReach reach, int signal)
@@ -36,9 +62,8 @@ std::expected<WaitResult, core::platform::PlatformError> takeEnded(ProcessManage
                                                                    SignalReach reach,
                                                                    GroupRest rest)
 {
-    // Fails if nobody is left, which is fine.
     if (reach == SignalReach::Group && rest == GroupRest::Ends)
-        std::ignore = manager.sendSignal(groupOf(process), SIGKILL);
+        endGroup(manager, process);
     return manager.wait(process);
 }
 
