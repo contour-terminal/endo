@@ -1231,6 +1231,8 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
     if (before.status == InputStatus::Faulty && source.contains("<<")
         && syntax::isOpenAtEnd(source, &memory.scope))
         return true;
+    if (before.status == InputStatus::Faulty && syntax::isInShellBlock(source, line))
+        return true;
     if (before.end == LineEnd::Broken)
         return syntax::seemsToGoOn(source, before.lastPart, line, &memory.scope);
     // Behind another mistake, the end of the text can still be missing.
