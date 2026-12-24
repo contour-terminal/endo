@@ -28,6 +28,7 @@
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Effects.hpp>
 
 namespace endo::frontend
 {
@@ -41,20 +42,6 @@ namespace
 
     /// The file whose names stand for themselves.
     constexpr auto PreludeName = std::string_view { "Prelude" };
-
-    /// The effects that `uses` can name.
-    constexpr auto Effects = std::to_array<std::string_view>({
-        "console",
-        "fs.read",
-        "fs.write",
-        "net",
-        "process",
-        "env",
-        "clock",
-        "random",
-        "state",
-        "diverge",
-    });
 
     /// The marks that a call of a built-in can have. The others belong to nodes that are no calls. The same
     /// table is in src/typedtree/ValidatorDeclarations.cpp, which offers no function to ask.
@@ -567,10 +554,33 @@ class Catalogue::Loader
                     value.name.range,
                     { .name = value.name.name,
                       .type = std::move(signature).scheme(type, std::move(limits)),
+                      .effects = function == nullptr ? effectsOfType(*value.type) : effectsOf(*function),
                       .arity = function == nullptr ? 0 : static_cast<uint32_t>(function->parameters.size()),
                       .isNative = true,
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
+    }
+
+    /// @return The effects of a function that the runtime implements.
+    [[nodiscard]] static EffectScheme effectsOf(syntax::FunctionType const& function)
+    {
+        return effectsOfHead(
+            function.parameters | std::views::transform([](syntax::FunctionTypeParameter const& parameter) {
+                return parameter.type.get();
+            }) | std::ranges::to<std::vector<syntax::TypeExpr const*>>(),
+            function.result.get(),
+            function.uses);
+    }
+
+    /// @return The effects of a function that is written in Endo.
+    [[nodiscard]] static EffectScheme effectsOf(syntax::Binding const& binding)
+    {
+        return effectsOfHead(
+            binding.parameters | std::views::transform([](syntax::Parameter const& parameter) {
+                return parameter.type.get();
+            }) | std::ranges::to<std::vector<syntax::TypeExpr const*>>(),
+            binding.type.get(),
+            binding.clauses.uses);
     }
 
     /// @return The properties as declarations, one on each line, so that their types are read like others.
@@ -693,6 +703,7 @@ class Catalogue::Loader
                     binding.target->range,
                     { .name = std::move(fullName),
                       .type = std::move(scheme),
+                      .effects = effectsOf(binding),
                       .arity = static_cast<uint32_t>(binding.parameters.size()),
                       .isNative = false,
                       .marks = {} });
@@ -741,7 +752,7 @@ class Catalogue::Loader
     static void checkEffects(Source& source, syntax::EffectList const& uses)
     {
         for (auto const& effect: uses.effects)
-            if (!std::ranges::contains(Effects, effect.name))
+            if (!typedtree::effectNamed(effect.name))
                 source.diagnostics.error(effect.range, std::format("unknown effect '{}'", effect.name));
     }
 

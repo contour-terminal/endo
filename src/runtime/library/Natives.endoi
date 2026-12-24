@@ -11,6 +11,13 @@
 # `integer` is any integer type of a fixed size, `number` is any number type. The marks of a function are
 # what has to be proven for each call; what is not proven is checked when the call runs.
 #
+# The `uses` of a function is the only source of its effects, for the checker and for the engine. Without it, the
+# function has none, so whoever adds one looks at what its implementation does. A message to standard error about
+# a failure does not count, nor that a relative path starts at the working directory. A parameter with a function
+# type without `uses` takes any function, and the effects of that one count for the caller, also if the runtime
+# keeps the function, as `Completion.register` does. One that keeps a function has the effect `state`.
+# `process` implies all other effects except `state`, which has to stand beside it.
+#
 # Indices, lengths and counts are `i64`.
 #
 # Every function has a stated result for all arguments, and a failure never looks like an ordinary result.
@@ -193,7 +200,7 @@ val time : (unit -> 'a) -> TimeSpan uses clock
 /// this name is replaced. An `Error` if the download fails, the server answers with a status outside of 200
 /// to 299, or the file cannot be written; then a file that was there before stays as it was, and no partial
 /// file is left.
-val fetch : str -> result<str, str> uses net, fs.write
+val fetch : str -> result<str, str> uses net, fs.write, random
 
 /// Serves HTTP on a port of this computer, at 127.0.0.1, until it is interrupted: port, function. The
 /// function gets the path of a request and returns the body of the answer; it is called for one request at a
@@ -558,7 +565,7 @@ val Shell.bind : str -> str -> result<unit, Error> uses state
 
 /// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
 /// variables of the environment: script, arguments.
-val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read
+val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read, state
 
 /// Tells the terminal a variable: name, value.
 val Shell.setUserVariable : str -> str -> result<unit, Error> uses console

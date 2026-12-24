@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <frontend/check/Scheme.hpp>
+#include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Effects.hpp>
+
+/// @file EffectScheme.hpp
+/// The effects in the type of a function or value. They stand beside its Scheme, since equal types have equal
+/// ids, whatever their effects are.
+
+namespace endo::frontend
+{
+
+/// What happens when one `->` of a type is passed.
+struct LatentEffects
+{
+    typedtree::EffectSet own;           ///< Its effects.
+    std::vector<uint32_t> ofParameters; ///< And those of these parameters of the function, ascending, from 0.
+    bool operator==(LatentEffects const&) const = default;
+};
+
+/// The effects of a type: one entry for each `->` in it as it is written out. An arrow stands in front of
+/// those in its parameter, and these in front of those in its result. Without entries, no arrow has an
+/// effect.
+struct EffectScheme
+{
+    std::vector<LatentEffects> arrows; ///< The entries.
+    bool operator==(EffectScheme const&) const = default;
+};
+
+/// @param effects Effects as written.
+/// @return Those that there are. Names that are none are left out.
+[[nodiscard]] typedtree::EffectSet effectsIn(syntax::EffectList const& effects);
+
+/// Reads the effects of a type that is not the head of a definition. An arrow without `uses` has none.
+/// @param type The type as written.
+/// @return One entry for each arrow. A type that is only named has none, whatever it is made of.
+[[nodiscard]] EffectScheme effectsOfType(syntax::TypeExpr const& type);
+
+/// Reads the effects of a function from its head alone.
+///
+/// They stand at the arrow of the last parameter, since fewer arguments run nothing. A parameter whose type
+/// is a function type without `uses` takes any function, and the effects of that one are added there.
+/// @param parameters The types of the parameters; null for one without a written type, such as `()`.
+/// @param result The type of the result; null if none is written.
+/// @param uses The effects of the function; none if not written.
+/// @return One entry for each arrow of the type of the function.
+[[nodiscard]] EffectScheme effectsOfHead(std::span<syntax::TypeExpr const* const> parameters,
+                                         syntax::TypeExpr const* result,
+                                         std::optional<syntax::EffectList> const& uses);
+
+/// @param types Has the type.
+/// @param type A type.
+/// @return The number of arrows in it as it is written out, and so of the entries in its EffectScheme.
+[[nodiscard]] std::size_t countArrows(typedtree::TypeTable const& types, typedtree::TypeId type);
+
+/// @param type The type of a function.
+/// @param effects Its effects.
+/// @param arguments The number of arguments of a call: at least 1, and at most as many as the type takes.
+/// @return What passing the last of them does.
+[[nodiscard]] LatentEffects effectsAtArgument(Scheme const& type,
+                                              EffectScheme const& effects,
+                                              uint32_t arguments);
+
+/// @param scheme The type of a function or value.
+/// @param effects Its effects.
+/// @param parameterNames The names of the parameters of a function, an empty one for `()`; empty if they are
+///                       not to be written.
+/// @return Both as in Natives.endoi: `(path: str) -> result<i64, str> uses fs.read`. Behind it the limits, as
+///         toString(Scheme const&) writes them.
+[[nodiscard]] std::string toString(Scheme const& scheme,
+                                   EffectScheme const& effects,
+                                   std::span<std::string const> parameterNames = {});
+
+} // namespace endo::frontend

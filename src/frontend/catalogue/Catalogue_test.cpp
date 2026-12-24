@@ -19,12 +19,14 @@
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TextFunctions.hpp>
 
 using namespace endo::frontend;
-using endo::typedtree::MarkKind;
+namespace typedtree = endo::typedtree;
+using typedtree::MarkKind;
 
 namespace
 {
@@ -66,6 +68,33 @@ struct LibraryMistake
             text += std::format(
                 "{}:{}:{}: {}\n", error.file, error.range.line, error.range.column, error.message);
     return text;
+}
+
+/// What a call of a built-in function with all its arguments does; nothing for a value.
+[[nodiscard]] LatentEffects whenCalled(std::string_view name)
+{
+    auto const* const function = Catalogue::builtIn().findFunction(name);
+    REQUIRE(function != nullptr);
+    return function->arity == 0 ? LatentEffects {}
+                                : effectsAtArgument(function->type, function->effects, function->arity);
+}
+
+/// The type of what a function returns, or of a value.
+[[nodiscard]] typedtree::TypeId resultOf(CatalogueFunction const& function)
+{
+    auto type = function.type.type;
+    for ([[maybe_unused]] auto const parameter: std::views::iota(uint32_t { 0 }, function.arity))
+        type = std::get<typedtree::FunctionType>(function.type.types[type]).result;
+    return type;
+}
+
+/// Whether a type is the built-in one with this name, or has it as a part.
+[[nodiscard]] bool mentions(typedtree::TypeTable const& types, typedtree::TypeId type, std::string_view name)
+{
+    auto const* const named = std::get_if<typedtree::NamedType>(&types[type]);
+    return (named != nullptr && named->name == name)
+           || std::ranges::any_of(partsOf(types[type]),
+                                  [&](typedtree::TypeId part) { return mentions(types, part, name); });
 }
 
 // {{{ Names in a program
@@ -407,6 +436,88 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
     }
 }
 
+TEST_CASE("Catalogue: functions have the right effects", "[frontend][catalogue][effects]")
+{
+    auto const expectations = std::to_array<std::pair<std::string_view, std::string_view>>({
+        { "map", "('a -> 'b) -> list<'a> -> list<'b>" },
+        { "fold", "'a -> ('a -> 'b -> 'a) -> list<'b> -> 'a" },
+        { "Seq.each", "('a -> unit) -> seq<'a> -> unit uses diverge" },
+        { "Seq.toList", "seq<'a> -> list<'a> uses diverge" },
+        { "time", "(unit -> 'a) -> TimeSpan uses clock" },
+        { "which", "str -> option<str> uses fs.read, env" },
+        { "Completion.register", "str -> (list<str> -> str -> list<Completion>) -> unit uses state" },
+    });
+    for (auto const& [name, type]: expectations)
+    {
+        INFO(name);
+        auto const* const function = Catalogue::builtIn().findFunction(name);
+        REQUIRE(function != nullptr);
+        CHECK(toString(function->type, function->effects) == type);
+    }
+    // The functions passed in count too, whether the runtime or Endo calls them.
+    CHECK(whenCalled("map").ofParameters == std::vector<uint32_t> { 0 });
+    CHECK(whenCalled("fold").ofParameters == std::vector<uint32_t> { 1 });
+    CHECK(whenCalled("Completion.register").ofParameters == std::vector<uint32_t> { 1 });
+
+    for (auto const& function: Catalogue::builtIn().functions())
+    {
+        INFO(function.name);
+        CHECK(function.effects.arrows.size() == countArrows(function.type.types, function.type.type));
+    }
+}
+
+// Who adds a function without a thought for its effects sees `name: none` in the difference.
+TEST_CASE("Catalogue: the effects of all functions of the runtime", "[frontend][catalogue][effects]")
+{
+    auto effects = std::string {};
+    for (auto const& function: Catalogue::builtIn().functions())
+        if (function.isNative)
+            effects += std::format("{}: {}\n", function.name, toString(whenCalled(function.name).own));
+    CHECK(effects == syntax::testing::readFile(ENDO_NATIVE_EFFECTS));
+}
+
+TEST_CASE("Catalogue: a function that keeps another one has the effect state",
+          "[frontend][catalogue][effects]")
+{
+    // These call the function that they get, and forget it before they return.
+    constexpr auto OnlyCall = std::to_array<std::string_view>({ "httpServe", "time" });
+    auto keeping = std::vector<std::string_view> {};
+    for (auto const& function: Catalogue::builtIn().functions())
+    {
+        if (!function.isNative || function.arity == 0 || whenCalled(function.name).ofParameters.empty()
+            || std::ranges::contains(OnlyCall, function.name))
+            continue;
+        INFO(function.name);
+        CHECK(whenCalled(function.name).own.contains(typedtree::Effect::State));
+        keeping.push_back(function.name);
+    }
+    CHECK(keeping == std::vector<std::string_view> { "Completion.register", "Prompt.setFunction" });
+}
+
+// `let use` and the arms of a match close such a value without a call that a reader could see.
+TEST_CASE("Catalogue: who gives a value to be closed has the effects of closing it",
+          "[frontend][catalogue][effects]")
+{
+    auto givers = std::vector<std::string_view> {};
+    for (auto const& type: Catalogue::builtIn().types())
+    {
+        if (type.closedBy.empty())
+            continue;
+        auto const closing = whenCalled(type.closedBy).own;
+        CHECK_FALSE(closing.empty());
+        for (auto const& function: Catalogue::builtIn().functions())
+        {
+            if (!mentions(function.type.types, resultOf(function), type.name))
+                continue;
+            INFO(function.name);
+            REQUIRE(function.arity > 0);
+            CHECK(closing.isSubsetOf(typedtree::withImplied(whenCalled(function.name).own)));
+            givers.push_back(function.name);
+        }
+    }
+    CHECK(givers == std::vector<std::string_view> { "File.open" });
+}
+
 TEST_CASE("Catalogue: the functions with a text behind them", "[frontend][catalogue]")
 {
     CHECK(std::ranges::is_sorted(syntax::TextFunctions));
@@ -517,6 +628,11 @@ TEST_CASE("Catalogue: mistakes in library files are reported with file and place
           .line = 1,
           .column = 7,
           .message = "the type does not use 'm" },
+        { .file = "N.endoi",
+          .source = "val f : unit -> unit uses disk",
+          .line = 1,
+          .column = 27,
+          .message = "unknown effect 'disk'" },
         { .file = "N.endoi",
           .source = "val f : i64 -> i64 uses fs.look",
           .line = 1,

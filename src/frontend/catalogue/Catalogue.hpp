@@ -15,6 +15,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
@@ -28,6 +29,8 @@ struct CatalogueFunction
     std::string name; ///< The name, with its module, as in `Option.map`.
     /// The type. For a function written in Endo, the limits follow from its body, see Catalogue::load().
     Scheme type;
+    /// The effects, as its head states them. Its body is not looked at.
+    EffectScheme effects;
     uint32_t arity {}; ///< The number of parameters; 0 for a value.
     bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
     std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
