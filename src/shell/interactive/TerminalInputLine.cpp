@@ -88,7 +88,7 @@ void TerminalInputLine::dropTypedAhead()
     auto const drop = [&](core::tui::InputEvent const& event) {
         auto const* const key = std::get_if<core::tui::KeyEvent>(&event);
         // Nobody misses an Enter alone.
-        if (key != nullptr ? key->key != core::tui::KeyCode::Enter
+        if (key != nullptr ? key->key != core::tui::KeyCode::Enter && key->key != core::tui::KeyCode::KpEnter
                            : std::holds_alternative<core::tui::PasteEvent>(event))
             hasDropped = true;
     };

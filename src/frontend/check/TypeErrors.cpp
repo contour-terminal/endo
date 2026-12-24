@@ -166,6 +166,14 @@ void TypeErrors::mismatch(
     }
 }
 
+void TypeErrors::addToHint(std::string_view more)
+{
+    if (_entries.empty())
+        return;
+    auto& hint = _entries.back().hint;
+    hint += std::format("{}{}", hint.empty() ? "" : "; ", more);
+}
+
 std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermId actual) const
 {
     if (isFloat(_unifier, expected) && expr != nullptr)
@@ -181,6 +189,10 @@ std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermI
     if (_unifier.kind(expected) == TermKind::List && _unifier.kind(actual) == TermKind::Result
         && _unifier.kind(_unifier.part(actual, 0)) == TermKind::List)
         return "take the value out of the result: write (…)? around it";
+    // `for x in (& ls) do`
+    if (_unifier.kind(expected) == TermKind::List && _unifier.kind(actual) == TermKind::Result
+        && _unifier.is(_unifier.part(actual, 0), Primitive::Str))
+        return "for the lines that a command prints, write (& cmd | (lines))?";
     auto const isFunction = _unifier.kind(actual) == TermKind::Function;
     if (isFunction && _unifier.kind(expected) != TermKind::Function
         && _unifier.kind(expected) != TermKind::Variable)

@@ -344,6 +344,16 @@ bool NameReporter::reportFormerProperty(SourceRange range, std::string_view name
     return true;
 }
 
+bool NameReporter::reportCase(SourceRange range, std::string_view property, std::string_view name)
+{
+    auto const* const row = findShellProperty(property);
+    auto const hint = row == nullptr ? std::string {} : hintForCase(*row, _catalogue, name);
+    if (hint.empty())
+        return false;
+    _errors.add(range, name, std::format("unknown name '{}'", name), hint);
+    return true;
+}
+
 bool NameReporter::reportShellName(SourceRange range, NameEntry const& entry, IsAssigned isAssigned)
 {
     auto const& target = entry.target ? entry.target : entry.setter;

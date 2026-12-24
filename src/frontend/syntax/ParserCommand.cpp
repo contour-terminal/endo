@@ -27,6 +27,25 @@ namespace endo::frontend::syntax
 
 namespace
 {
+    /// @param rest What stands behind `alias`, such as `ll='ls -la'`.
+    /// @return How to define that in Endo; empty if it is more than a program with arguments.
+    [[nodiscard]] std::string aliasHint(std::string_view rest)
+    {
+        rest = withoutBlanksBehind(withoutBlanks(rest));
+        auto const name = simpleName(rest);
+        if (name.empty() || !rest.substr(name.size()).starts_with('='))
+            return {};
+        auto command = rest.substr(name.size() + 1);
+        if (command.size() > 1 && std::string_view { "'\"" }.contains(command.front())
+            && command.find(command.front(), 1) == command.size() - 1)
+            command = command.substr(1, command.size() - 2);
+        if (command.empty() || command.size() > MaxRepeatedCode
+            || command.find_first_of("'\"$`\\|&;<>(){}") != std::string_view::npos)
+            return {};
+        auto const code = std::format("let {} ...args = & {} ...args", name, command);
+        return isCode(code) ? std::format("write {}", code) : std::string {};
+    }
+
     /// The tokens that start a word or a value.
     constexpr auto ArgumentStarts = std::array {
         Token::Identifier, Token::String, Token::DblQuoteStart, Token::FStringStart, Token::RndOpen
@@ -495,6 +514,12 @@ bool Parser::failForeignCommand()
     // `exec` alone replaces nothing.
     if (foreign->name == "exec" && argument.empty())
         return false;
+    if (foreign->name == "alias")
+        if (auto hint = aliasHint(_cursor.restOfLine(token.range).substr(token.text.size())); !hint.empty())
+        {
+            fail(token.range, filled(ForeignCommandMessage, foreign->name), std::move(hint));
+            return true;
+        }
     auto const fallback = foreign->name == "help" ? std::string_view { "cmd" } : std::string_view { "x" };
     fail(token.range,
          filled(ForeignCommandMessage, foreign->name),

@@ -7,6 +7,8 @@
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
@@ -257,6 +259,11 @@ Parser::Item Parser::parseFor()
     take();
     auto pattern = parsePattern();
     expectWord(Word::In, "in", "after the name in", opening);
+    // `for x in *.txt do`: nothing else in the language starts with a `*`.
+    if (auto const files = wordOf(_cursor.restOfLine(peek().range)); files.starts_with('*'))
+        fail(peek().range,
+             "a pattern is no list of files",
+             std::format("write (& ls -d {} | (lines))?", shownCode(files)));
     auto source = parseHead(Head, opening);
     auto clauses = Clauses {};
     auto body = parseLoopBody(opening, clauses);

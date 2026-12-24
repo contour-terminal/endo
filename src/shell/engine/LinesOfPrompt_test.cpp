@@ -317,6 +317,9 @@ TEST_CASE("LinesOfPrompt.functions_behind_a_pipe")
     // There is no such program, but a function of the library.
     CHECK(prompt("echo a | toUpper") == "'toUpper' was not found, but it is a function: write | (toUpper)\n");
     CHECK(prompt.last.exitCode == 127);
+    // One that takes what it runs stands behind no pipe.
+    CHECK(prompt("time endo-test-program")
+          == "'time' was not found, but there is a function of this name: write (time (fun () -> …))\n");
     CHECK(prompt("echo a | nosuch") == "'nosuch' was not found\n");
     CHECK(prompt("echo a | (toUpper)") == "A\n");
     // A program of this name runs, with a warning only for a function of the user.
