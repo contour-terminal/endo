@@ -351,11 +351,18 @@ TEST_CASE("commands.Jobs.interruptUnderTimeout")
     auto const directory = core::testing::ScopedTempDir { "endo_jobs" };
     auto const ready = directory / "ready";
     auto terminal = Terminal {};
-    terminal.type(std::format("timeout 15 P interrupts {}\n", ready.string()));
-    auto const deadline = std::chrono::steady_clock::now() + 10s;
-    while (!std::filesystem::exists(ready) && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(10ms);
+    terminal.type(std::format("timeout 60 P interrupts {}\n", ready.string()));
+    auto const waitFor = [](std::filesystem::path const& file) {
+        auto const deadline = std::chrono::steady_clock::now() + 15s;
+        while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(10ms);
+        INFO("waiting for the file " << file);
+        REQUIRE(std::filesystem::exists(file));
+    };
+    waitFor(ready);
     terminal.type(CtrlC);
+    waitFor(directory / "ready.first");
+    // For `timeout`, which gets each key too.
     std::this_thread::sleep_for(300ms);
     terminal.type(CtrlC);
     terminal.expect("two\r\n=> ok: ");

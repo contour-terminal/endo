@@ -9,6 +9,7 @@
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #if !defined(_WIN32)
     #include <sys/stat.h>
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -57,18 +59,40 @@ using core::platform::NativeHandle;
 namespace
 {
 
-/// Ends the tests if one of them hangs, which is how most mistakes in a pipeline show.
+endo::platform::ProcessManager& nativeProcesses()
+{
+#if defined(_WIN32)
+    return endo::platform::WindowsProcessManager::instance();
+#else
+    return endo::platform::PosixProcessManager::instance();
+#endif
+}
+
+/// Runs something that can hang itself on a thread of its own, and waits for it for a while.
+/// @param work What to run. If it takes longer, it goes on, so it may not use anything that ends before.
+/// @return Whether it is done.
+bool isDoneWithin(std::chrono::seconds limit, std::function<void()> work)
+{
+    auto done = std::make_shared<std::promise<void>>();
+    auto const future = done->get_future();
+    std::thread { [done, run = std::move(work)] {
+        run();
+        done->set_value();
+    } }.detach();
+    return future.wait_for(limit) == std::future_status::ready;
+}
+
+/// Ends the tests if one of them hangs, which is how most mistakes in a pipeline show. First it says which
+/// one, and what tells such a mistake from a system that holds programs back: whether another program starts,
+/// which programs are left, and whether the pipeline ends after all.
 class Watchdog
 {
   public:
-    Watchdog():
-        _thread { [this] {
-            auto lock = std::unique_lock { _mutex };
-            if (_hasEnded.wait_for(lock, std::chrono::seconds { 20 }, [this] { return _isDone; }))
-                return;
-            std::cerr << "A pipeline hangs.\n" << std::flush;
-            std::_Exit(EXIT_FAILURE);
-        } }
+    /// @param pipeline What runs, for the message.
+    explicit Watchdog(std::string pipeline):
+        _test { Catch::getResultCapture().getCurrentTestName() },
+        _pipeline { std::move(pipeline) },
+        _thread { [this] { watch(); } }
     {
     }
 
@@ -88,20 +112,57 @@ class Watchdog
     Watchdog& operator=(Watchdog&&) = delete;
 
   private:
+    /// How long a pipeline may take, and how long it is watched after that.
+    static constexpr auto Patience = std::chrono::seconds { 20 };
+    static constexpr auto LongerLook = std::chrono::seconds { 30 };
+    /// How long the questions to the system may take.
+    static constexpr auto QuestionPatience = std::chrono::seconds { 5 };
+
+    void watch()
+    {
+        auto const start = std::chrono::steady_clock::now();
+        if (endsWithin(Patience))
+            return;
+        std::cerr << std::format("A pipeline hangs in '{}': {}\n", _test, _pipeline) << std::flush;
+        auto const mayStart = isDoneWithin(QuestionPatience, [] {
+            auto config = endo::platform::SpawnConfig {};
+            config.program = ENDO_TEST_PROGRAM;
+            config.arguments = { "exit", "0" };
+            if (auto const process = nativeProcesses().spawn(config))
+                std::ignore = nativeProcesses().wait(*process);
+        });
+        std::cerr << (mayStart ? "Another program starts and ends as usual.\n"
+                               : "Another program does not start or end either: the system holds it back.\n")
+                  << std::flush;
+        if (!isDoneWithin(QuestionPatience, [] {
+                auto const own = endo::platform::nativeSystemInformation().ownProcess();
+                for (auto const& each: endo::platform::createNativeProcessProvider()->listProcesses())
+                    if (std::cmp_equal(each.ppid, own))
+                        std::cerr << std::format("Left: {} {}\n", each.pid, each.command) << std::flush;
+            }))
+            std::cerr << "The system does not tell which programs are left.\n" << std::flush;
+        auto const hasEnded = endsWithin(LongerLook);
+        auto const took =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start);
+        std::cerr << std::format(
+            "After {} s it {}.\n", took.count(), hasEnded ? "has ended by itself" : "still hangs")
+                  << std::flush;
+        std::_Exit(EXIT_FAILURE);
+    }
+
+    bool endsWithin(std::chrono::seconds limit)
+    {
+        auto lock = std::unique_lock { _mutex };
+        return _hasEnded.wait_for(lock, limit, [this] { return _isDone; });
+    }
+
+    std::string _test;
+    std::string _pipeline;
     std::mutex _mutex;
     std::condition_variable _hasEnded;
     bool _isDone = false;
-    std::thread _thread;
+    std::thread _thread; ///< The last one, as it uses the others.
 };
-
-endo::platform::ProcessManager& nativeProcesses()
-{
-#if defined(_WIN32)
-    return endo::platform::WindowsProcessManager::instance();
-#else
-    return endo::platform::PosixProcessManager::instance();
-#endif
-}
 
 using Texts = std::vector<std::string>;
 
@@ -161,6 +222,19 @@ std::string describe(PipelineResult const& result)
     return text;
 }
 
+/// The stages of a pipeline with their arguments, for messages.
+std::string textOf(Pipeline const& pipeline)
+{
+    auto text = std::string {};
+    for (auto const& each: pipeline.stages)
+    {
+        text += (text.empty() ? "" : " | ") + (each.name == ENDO_TEST_PROGRAM ? "P" : each.name);
+        for (auto const& argument: each.arguments)
+            text += " " + argument.text.substr(0, 40);
+    }
+    return text;
+}
+
 /// A directory, and streams that are files in it.
 class Fixture
 {
@@ -189,7 +263,7 @@ class Fixture
 
     std::string run(Pipeline const& pipeline)
     {
-        auto const watchdog = Watchdog {};
+        auto const watchdog = Watchdog { textOf(pipeline) };
         auto services = Services {
             .files = files,
             .workingDirectory = _workingDirectory,
@@ -916,7 +990,7 @@ TEST_CASE("commands.Pipeline.waitForJobAfterKill")
         REQUIRE(
             script.hasChanged.wait_for(lock, std::chrono::seconds { 10 }, [] { return script.looks == 1; }));
     }
-    auto const watchdog = Watchdog {};
+    auto const watchdog = Watchdog { "waits for a job" };
     auto const interrupts = InterruptSource { .take =
                                                   [&] {
                                                       release();
