@@ -68,6 +68,21 @@ TEST_CASE("prompt.did_you_mean")
     CHECK_THAT(prompt.take(), ContainsSubstring("'ecoh' was not found, did you mean 'echo'?"));
     std::ignore = prompt("zzz_unlikely");
     CHECK_FALSE(prompt.take().contains("did you mean"));
+
+    std::filesystem::create_directory(prompt.home / "projects");
+    CHECK(prompt("cd projcts").exitCode == 1);
+    CHECK_THAT(prompt.take(), ContainsSubstring(", did you mean 'projects'?"));
+    CHECK(prompt("cd zzz_unlikely").exitCode == 1);
+    CHECK_FALSE(prompt.take().contains("did you mean"));
+}
+
+TEST_CASE("prompt.a_command_that_was_meant_as_an_alias")
+{
+    auto prompt = TestPrompt {};
+    CHECK(prompt("let echo = & echo hi").exitCode == 0);
+    CHECK_THAT(prompt.take(), ContainsSubstring("this runs 'echo' once"));
+    CHECK(prompt("let said = & echo hi").exitCode == 0);
+    CHECK_FALSE(prompt.take().contains("once"));
 }
 
 TEST_CASE("prompt.set_user_var")
