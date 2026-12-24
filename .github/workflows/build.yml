@@ -72,16 +72,21 @@ jobs:
 
     # ── Configure ──
 
+    # Without it, the tests of the verifier that ask a solver are skipped.
+    - name: Fetch Z3
+      run: echo "ENDO_TEST_Z3=$(python3 scripts/fetch-z3.py "$RUNNER_TEMP/z3")" >> "$GITHUB_ENV"
+
     - name: Configure CMake (Linux)
       if: runner.os == 'Linux'
       run: >
         cmake --preset clang-release
+        -DENDO_TEST_Z3="$ENDO_TEST_Z3"
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
 
     - name: Configure CMake (macOS)
       if: runner.os == 'macOS'
-      run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON
+      run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON -DENDO_TEST_Z3="$ENDO_TEST_Z3"
 
     # ── Build & Test ──
 
@@ -171,6 +176,10 @@ jobs:
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master
 
+    - name: Fetch Z3
+      if: matrix.check == 'sanitizers'
+      run: echo "ENDO_TEST_Z3=$(python3 scripts/fetch-z3.py "$RUNNER_TEMP/z3")" >> "$GITHUB_ENV"
+
     # clang-debug brings ASAN, UBSAN and clang-tidy, so the stub path is not merely
     # compiled but exercised and linted, each in a job of its own. ENDO_ENABLE_AGENT=OFF is
     # the default; it is spelled out so the job's purpose survives a future change of that
@@ -181,6 +190,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
+        -DENDO_TEST_Z3="$ENDO_TEST_Z3"
         ${{ matrix.options }}
 
     - name: Build
@@ -307,8 +317,12 @@ jobs:
         Write-Host "$((Get-Command clang-cl).Source): $version"
         if ($version -notmatch "clang version ${{ env.LLVM_WINDOWS_VERSION }}") { exit 1 }
 
+    - name: Fetch Z3
+      shell: bash
+      run: echo "ENDO_TEST_Z3=$(python scripts/fetch-z3.py "$RUNNER_TEMP/z3")" >> "$GITHUB_ENV"
+
     - name: Configure CMake
-      run: cmake --preset clangcl-release
+      run: cmake --preset clangcl-release "-DENDO_TEST_Z3=$env:ENDO_TEST_Z3"
 
     # Goes on after an error: most of us cannot build for Windows, so one run has to show all errors.
     - name: Build
