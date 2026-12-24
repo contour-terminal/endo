@@ -37,21 +37,24 @@ namespace
     constexpr auto ContextualStarts =
         std::to_array<std::string_view>({ "assert", "assume", "module", "private", "unreachable" });
 
-    /// The constructs of other shells that end with a word of their own.
+    /// The constructs that end with a word of their own; all but `try` are those of other shells.
     enum class ShellBlock : uint8_t
     {
         Branch,
         Loop,
         Case,
+        Attempt,
+        Function,
         Count,
     };
 
     /// What a word does to a construct of another shell.
     enum class BlockWordRole : uint8_t
     {
-        Opens,       ///< Behind a `;` or alone on its line. Endo writes nothing like that.
-        OpensWithIn, ///< At the start of a part, if ` in` follows.
-        Closes,      ///< At the start of a part.
+        Opens,         ///< Behind a `;` or alone on its line. Of these, Endo only has `try`.
+        OpensWithIn,   ///< At the start of a part, if ` in` follows.
+        OpensWithName, ///< At the start of a line, if a name follows and no `{`.
+        Closes,        ///< At the start of a part.
     };
 
     struct ShellWord
@@ -70,6 +73,11 @@ namespace
         { .word = "done", .block = ShellBlock::Loop, .role = BlockWordRole::Closes },
         { .word = "case", .block = ShellBlock::Case, .role = BlockWordRole::OpensWithIn },
         { .word = "esac", .block = ShellBlock::Case, .role = BlockWordRole::Closes },
+        { .word = "try", .block = ShellBlock::Attempt, .role = BlockWordRole::Opens },
+        { .word = "with", .block = ShellBlock::Attempt, .role = BlockWordRole::Closes },
+        { .word = "finally", .block = ShellBlock::Attempt, .role = BlockWordRole::Closes },
+        { .word = "function", .block = ShellBlock::Function, .role = BlockWordRole::OpensWithName },
+        { .word = "end", .block = ShellBlock::Function, .role = BlockWordRole::Closes },
     });
 
     /// A here-document whose lines follow.
@@ -219,6 +227,9 @@ namespace
             if (auto const bracket = CloseBrackets.find(rest.front()); bracket != std::string_view::npos)
             {
                 _brackets[bracket] -= std::min(_brackets[bracket], std::size_t { 1 });
+                // The `{` can stand below the name of the function.
+                if (rest.front() == '}' && _brackets[bracket] == 0)
+                    _blocks[std::to_underlying(ShellBlock::Function)] = 0;
                 return 1;
             }
             switch (rest.front())
@@ -281,6 +292,12 @@ namespace
             {
                 case BlockWordRole::Opens: count += start == PartStart::Semicolon || isAlone ? 1 : 0; break;
                 case BlockWordRole::OpensWithIn: count += behind.contains(" in") ? 1 : 0; break;
+                case BlockWordRole::OpensWithName:
+                    count +=
+                        start == PartStart::Line && !withoutBlanks(behind).empty() && !behind.contains('{')
+                            ? 1
+                            : 0;
+                    break;
                 case BlockWordRole::Closes: count -= std::min(count, std::size_t { 1 }); break;
             }
         }
