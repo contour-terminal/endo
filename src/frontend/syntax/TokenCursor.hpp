@@ -278,6 +278,9 @@ class TokenCursor
     /// The current token is read again.
     void dropHereDocument();
 
+    /// @return The source from a place on, up to its end.
+    [[nodiscard]] std::string_view sourceBehind(SourceRange const& place) const noexcept;
+
     /// @return The source below the line of code of a place, behind the lines that here-documents took.
     [[nodiscard]] std::string_view textBelow(SourceRange const& place) const noexcept;
 
@@ -456,7 +459,7 @@ class TokenCursor
     SourceRange _commandEnd {};  ///< Where the last token of the last command stands.
     uint32_t _continuedLine = 0; ///< The line below the last `\` that continued one.
     std::optional<std::pair<std::size_t, std::size_t>> _hereLines; ///< The first and last line to drop.
-    std::vector<HereLines> _taken;                  ///< What here-documents took.
+    std::vector<HereLines> _taken;                                 ///< What here-documents took.
     std::size_t _takenLines = 0;                 ///< The first line that no here-document took.
     std::vector<Comment> _found;                 ///< All comments so far; place and text come at the end.
     std::vector<uint32_t> _commentEnds;          ///< See commentEnds(); empty until it is needed.

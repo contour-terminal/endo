@@ -758,10 +758,15 @@ std::string Parser::startingText(SourceRange const& place) const
         auto const number = static_cast<uint32_t>(line);
         return _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 });
     };
-    while (first <= _cursor.lineCount() && isContinuedBelow(text))
+    // A string or comment can take it further than a `\` does.
+    auto const last = place.line + codeLinesFrom(_cursor.sourceBehind(place));
+    for (; first < last && first <= _cursor.lineCount(); ++first)
     {
-        text.pop_back();
-        text += lineAt(first++);
+        if (isContinuedBelow(text))
+            text.pop_back();
+        else
+            text += '\n';
+        text += lineAt(first);
     }
     // The lines of here-documents are text, whatever they look like.
     for (auto const& delimiter: hereDelimitersIn(text))
@@ -783,7 +788,7 @@ std::string Parser::startingText(SourceRange const& place) const
         auto const number = static_cast<uint32_t>(line);
         auto const next =
             _cursor.restOfLine({ .line = number, .column = 1, .endLine = number, .endColumn = 1 });
-        if (isContinuedBelow(text))
+        if (goesOnBelow(text))
         {
             text.pop_back();
             text += next;

@@ -1476,3 +1476,94 @@ TEST_CASE("PromptLines.failure_in_a_module")
     CAPTURE(failed);
     CHECK(failed.contains(std::format("in '{}'", text)));
 }
+
+// What runs of a text line by line is never more than what runs of it pasted at once, and the text of a
+// here-document runs in neither way.
+TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
+{
+    auto const head = GENERATE(values<std::vector<std::string>>({
+        { "cat {}" },
+        { "cat {} # note \\" },
+        { "cat {} #\\" },
+        { "cat {} | cat # it's \\" },
+        { "& cat {} # note \\" },
+        { "let f () =", "    & cat {} # note \\" },
+        { "let f () = cat {}" },
+        { "if true then cat {}" },
+        { "if true then", "    cat {}" },
+        { "match 1 with | _ -> cat {}" },
+        { "for x in [1;2] do cat {}" },
+        { "let x = cat {}; echo C9" },
+        { "println \"a\" {}" },
+        { "(cat {})" },
+        { "[cat {}]" },
+        { "filter {}" },
+        { "for x in a b; do", "  cat {}" },
+        { "if true then nowhere issue repo#12 -F - {}" },
+        { "let f () = nowhere -m fix#12 -F - {}" },
+        { "let x = f((cat {})) )" },
+        { "let x = ((& cat {}))" },
+    }));
+    auto const word = GENERATE(values<std::string>({ "<<EOF", "<<'EOF'", "<< EOF", "<<- EOF", "<< 'EOF'" }));
+
+    auto lines = std::vector<std::string> {};
+    for (auto line: head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word);
+        lines.push_back(std::move(line));
+    }
+    lines.insert(lines.end(), { "echo T1", "done", "fi", "echo T2", "EOF", "echo C1" });
+    CAPTURE(joined(lines));
+
+    auto const marks = [](std::string const& printed) {
+        auto found = std::string {};
+        for (auto const& line: printed | std::views::split('\n'))
+            if (auto const text = std::string_view { line }; text.starts_with('T'))
+                found += std::format("{} ", text);
+        return found;
+    };
+    {
+        auto typed = TypedLines {};
+        typed.type(lines);
+        CAPTURE(typed.messages.all);
+        CHECK(marks(typed.around.output.take()).empty());
+    }
+    auto typed = TypedLines {};
+    if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+        typed.lines.refuseIncomplete(joined(lines));
+    CAPTURE(typed.messages.all);
+    CHECK(marks(typed.around.output.take()).empty());
+}
+
+// The `\` at the end of a path from a drive separates folders, pasted as line by line, so it joins no line.
+TEST_CASE("PromptLines.a_backslash_behind_a_path_from_a_drive_joins_no_line")
+{
+    auto const lines = std::array { std::string { "export X=C:\\dir\\" }, std::string { "echo \"$X\"" } };
+    auto typed = TypedLines {};
+    typed.type(lines);
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    std::ignore = typed.lines.runLine(joined(lines));
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.the_end_word_in_the_line_below")
+{
+    auto typed = TypedLines {};
+    typed.type(std::array<std::string, 6> { "cat << \\", "EOF", "echo T1", "", "EOF", "echo C1" });
+    CHECK(typed.around.output.take() == "echo T1\n\nC1\n");
+    CHECK(typed.messages.all.empty());
+}
+
+// Composition that is right is never refused, however it is written.
+TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
+{
+    auto const line = GENERATE(
+        values<std::string>({ "let h = not << not", "let g = not; let h = g << not", "let x = 1 ) << not" }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    typed.type(std::array { line, std::string { "echo C1" } });
+    CAPTURE(typed.messages.all);
+    CHECK(typed.around.output.take() == "C1\n");
+}

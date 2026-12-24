@@ -69,6 +69,10 @@ inline constexpr auto LineContinuation = std::string_view { "\\\n" };
 /// @param text A word, and whatever follows it.
 /// @param position Where it stands.
 /// @param dialect Whose rules it follows.
+/// @return Whether a word is `NAME=` with a path from a drive behind it, as in `export X=C:\dir\`. A `\` at
+///         its end separates folders, so it joins no line.
+[[nodiscard]] bool isDriveValue(std::string_view word) noexcept;
+
 /// @return Whether a `\` takes the meaning of the character behind it. In a path from a drive, such as
 ///         `C:\Users`, it separates folders at the prompt, too.
 [[nodiscard]] bool hasEscapes(std::string_view text, WordPosition position, Dialect dialect) noexcept;

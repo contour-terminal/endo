@@ -24,7 +24,7 @@ void PromptFeed::refuse()
     _state = State::Refused;
     // Whoever forgets a bracket does not know that the lines below belong to it.
     auto const first = std::string_view { _text }.substr(0, _text.find('\n'));
-    _shownLines = syntax::unclosedIn(first) ? 1 : lineCountOf(_text);
+    _shownLines = syntax::unclosedIn(first, &_frontEnd->scope()) ? 1 : lineCountOf(_text);
 }
 
 /// @return What was dropped with a refused text; nothing if no line was.
@@ -39,7 +39,7 @@ std::optional<FeedItem> PromptFeed::endRefused()
     auto notice =
         from == to ? std::format("line {} belongs", from) : std::format("lines {} to {} belong", from, to);
     notice += std::format(" to the refused line {} and did not run", _firstLine);
-    if (auto const unclosed = syntax::unclosedIn(text))
+    if (auto const unclosed = syntax::unclosedIn(text, &_frontEnd->scope()))
         notice += std::format(
             ": the {} in line {} {}", unclosed->what, _firstLine + unclosed->line - 1, unclosed->problem);
     return FeedNotice { std::move(notice) };
