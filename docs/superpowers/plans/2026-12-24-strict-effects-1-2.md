@@ -996,34 +996,42 @@ A gate for Task 11: the effects of Task 4b rest on it (`(& cat (path))` is `fs.r
 **The rule (R158, R159).** *One* computed argument of a built-in command is never an option, never `--` and never the
 `-` for standard input, as if it stood behind `--`. Computed are `(x)`, also `("-rf")`; `$NAME`; and a word or string
 whose first part is computed, as `$"{x}y"` and `~/x`. Written, so possibly an option, is a word that starts with text
-of the source, as `-n$"{x}"` or `$"--color={x}"`. `...list` passes options along; that is its purpose. The words of an
-unquoted `$(…)` at the prompt are such a list. Programs from outside get every argument unchanged.
+of the source, as `-n$"{x}"` or `$"--color={x}"`. Data are also the words of an unquoted `$(…)` or `$NAME` at the
+prompt, however many they are, and the names that a pattern matches. **Only `...list`, written as such, passes options
+along;** that is its purpose. Braces are text of the source: in `{-,a}`, the `-` is a written one. Programs from
+outside get every argument unchanged.
 
 **How arguments travel today** (`42f86df1`). The tree has an expression for each argument and says whether it is a
 `pattern`, but not whether it was computed: `("-rf")` and `-rf` are the same node, and a word that has to be computed
 earlier becomes a `local`. The code generator keeps one `ArgumentForm` for each argument, the runtime makes
 `commands::Argument` of it, and `expandArguments` (Pipeline.cpp) turns all into `std::string`. About twenty parsers in
-`src/commands` then compare texts; `parseInlineArgs` is only one of them. A pattern is safe already: its matches get
-`./` in front.
+`src/commands` then compare texts; `parseInlineArgs` is only one of them. **A pattern is safe already:** `expand`
+(Patterns.cpp) puts `./` in front of each match that starts with `-`, so also `./-` for a file `-`; that stays, and
+needs no mark. **An unquoted `$(…)` or `$NAME` is not:** the parser turns both into a list (`divideExpansion` in
+PromptVariables.cpp: `Prompt.words`, and `if … then [] else [$NAME]`), with the same `ArgumentKind::Splat` as a
+written `...list`.
 
 **The way chosen.** The lowering wraps such an argument in a call of a new private native,
 `Command.data : str -> str`, as `Command.notEmpty` came before it. It does so when it puts the finished node together,
-behind everything that moves values, and only for built-in commands. So version 4 of the tree stays, and a consumer
-that does not know the rule can treat the function as one that returns its argument. Behind the runtime, a type of its
-own instead of `std::string` carries the mark, so that no parser that compares texts compiles by accident.
+behind everything that moves values, and only for built-in commands. For the lists that the parser makes, there is a
+second one, `Command.dataWords : list<str> -> list<str>`; `syntax::ArgumentKind` gets the value `Words` for them, so
+that `Splat` means a written `...` only. So version 4 of the tree stays, and a consumer that does not know the rule
+can treat both functions as ones that return their argument. Behind the runtime, a type of its own instead of
+`std::string` carries the mark, so that no parser that compares texts compiles by accident.
 
 **Files:**
 - Ours: `src/runtime/library/Natives.endoi`, `src/frontend/testdata/native-effects.txt`,
-  `src/frontend/check/{LoweringNames.hpp,LowererCommand.cpp,LoweringCommand_test.cpp}`; create
+  `src/frontend/check/{LoweringNames.hpp,LowererCommand.cpp,LoweringCommand_test.cpp,EffectWalkCommand.cpp,EffectWalkCommand_test.cpp}`,
+  `src/frontend/syntax/{Syntax.hpp,PromptVariables.cpp}` and what else looks at `ArgumentKind`; create
   `src/frontend/check/{RuleOptionValues.cpp,RuleOptionValues_test.cpp}`; `docs/strict/language/command-execution.md`,
   `docs/internals/typed-tree.md` (the table of built-ins, the row "built-in command"),
   `tests-strict/commands/data_*.endo`.
 - **The engine's, only with its agreement:** `src/codegen/{Builtins.cpp,CompiledModule.hpp,LoweringCommands.cpp}`,
   `src/runtime/{CommandFunctions.cpp,NativeFunctions.cpp}`, all of `src/commands`,
-  `src/shell/engine/PromptCommandsOfShell.*`. Ask it for three things: that `Command.data` may join the natives
-  without a new version of the tree; that `commands::Command` takes `CommandWord`s; and who writes this half. Today's
-  shell runs the same commands (`src/shell/builtins/InlineCommands.cpp`), so do it **after the switch**; before that,
-  it would need a converter that makes every word a written one.
+  `src/shell/engine/PromptCommandsOfShell.*`. Ask it for three things: that `Command.data` and `Command.dataWords` may
+  join the natives without a new version of the tree; that `commands::Command` takes `CommandWord`s; and who writes
+  this half. Today's shell runs the same commands (`src/shell/builtins/InlineCommands.cpp`), so do it **after the
+  switch**; before that, it would need a converter that makes every word a written one.
 
 **Interfaces:**
 - Produces:
@@ -1044,7 +1052,7 @@ own instead of `std::string` carries the mark, so that no parser that compares t
       [[nodiscard]] bool is(std::string_view word) const noexcept;
   };
   using Command = int (*)(Context& context, std::span<CommandWord const> arguments);
-  // ArgumentForm and ArgumentKind get the value Data.
+  // codegen::ArgumentForm gets Data and DataTexts, commands::ArgumentKind gets Data.
   ```
 
   A command in a job runs as `endo --builtin NAME …`. There the marks travel as the positions of the data words:
@@ -1054,11 +1062,21 @@ own instead of `std::string` carries the mark, so that no parser that compares t
 `& find (dir) -name (p)`, `& head -n (n)`, `& grep -e (p)`, `& kill -s (name) (pid)`. The value itself is checked as
 today.
 
+**One border.** A function with `...rest` takes its words as a `list<str>`, which carries no marks. So `ll $(echo -a)`
+with `let ll ...args = & ls -l ...args` passes `-a` as an option: its author wrote `...args`. A pattern is safe there
+too, since `Prompt.expand` gives `./-a`.
+
+**What changes in the inference of Task 4b** (`canReadTerminal` in EffectWalkCommand.cpp, at `26554175`). It agrees on
+`(x)`, on a computed start, on `*.txt`, on `{-,a}` and on `...list`. Two things change: a pattern that itself starts
+with `-` counts as `Input` there, but is a name; and `$(…)` and `$NAME` count as `...list`. Now such words never are a
+`-`, but there can be none of them, and a command without any name still reads the terminal. So they add no name, and
+behind an option that takes a value the next word may be that value.
+
 - [ ] **Step 1: Write failing tests.** `LoweringCommand_test.cpp`: `& rm (f)` has
   `(callDirect (builtin "Command.data")` around the value; `& rm -r`, `& rm "-r"`, `& rm $"-{x}"`, `& rm ...fs`,
-  `& rm *$"{x}"` and `& git log (f)` have none; `& rm $"{x}y"`, `& rm ("-rf")` and `& rm ~/a` have one; the same if a
-  later argument forces the value into a local. Then programs, in `data_*.endo` and in the tests of the commands; the
-  folder is empty but for what the row names:
+  `& rm *$"{x}"` and `& git log (f)` have none; `& rm $"{x}y"`, `& rm ("-rf")` and `& rm ~/a` have one; `rm $(x)` and
+  `rm $f` at the prompt have `Command.dataWords`; the same if a later argument forces the value into a local. Then
+  programs, in `data_*.endo` and in the tests of the commands; the folder is empty but for what the row names:
 
   | Program | Result |
   |---|---|
@@ -1079,13 +1097,33 @@ today.
   | `& mkdir (h)`, `h = "--help"` | a folder `--help`, no help |
   | `& ls (flag)`, `flag = "-l"`, no such file | exit code as for any missing file, today's message and the note below |
   | `& ls ...[flag]` | the long list |
+  | files `-rf` and `keep` and a folder `d`; `rm *` | error for `d`, which is still there; `-rf` and `keep` are gone |
+  | the same at the prompt with `rm $(ls)`; and with `rm -r $(ls)` | the same; all three are gone |
+  | a file `-` with `a`, a file `b` with `b`; `cat *`, with `c` as standard input | `a`, `b`, and no `c` |
+  | the same with `cat $(ls)`; with `cat {-,b}` | `a`, `b`; `c`, `b`: the `-` is written |
+  | `echo *` with a file `-n` | `./-n` and a line break, as today |
+  | `ls $(echo -l)` at the prompt, no such file | the error for the file `-l` and the note below |
+  | `ls ...(split " " $(echo -l))` | the long list |
+  | `rm $f` with `f` empty | exit code 1, `rm: missing operand`, as today: no argument |
   | `rm (f) &` at the prompt, as a job, with `f = "-rf"` and `keep` | as the first row |
   | `& sh -c (code)`, `& git log (f)` with `f = "--oneline"` | passed on unchanged |
 
   **The note** is written once, where every command is run, not in each: if a command has written an error and one of
   its data words starts with `-` and is longer than that:
-  `ls: '-l' comes from a value, so it is no option; to pass options, write ...["-l"]`. A command without an error gets
-  none.
+  `ls: '-l' comes from a value, so it is no option; to pass options, write ...["-l"]`. For words of a list that the
+  parser made (`DataTexts`), the end is `to pass options from $(…), write ...(split " " $(…))`. A command without an
+  error gets none.
+
+  `EffectWalkCommand_test.cpp`, the rows that change or are new; the last four are typed lines:
+
+  | Program | Effects |
+  |---|---|
+  | `(& cat -*)` | `fs.read`; before: `console, fs.read` |
+  | `(& cat {-,a} b.txt)`; `(& cat ...paths)` | `console, fs.read` each, as before |
+  | `(& cat $(ls) a.txt)`; `(& cat $f a.txt)` | `fs.read`; before: `console, fs.read` (and `process` or `env` for what stands in `$`, if it has that) |
+  | `(& cat $(ls))` | `console, fs.read`: there may be no word |
+  | `(& head -n $(echo 5) a.txt)` | `console, fs.read`: without a word, `a.txt` is the number |
+  | `(& cat -- $(ls) a.txt)` | `fs.read` |
 
   `RuleOptionValues_test.cpp`: `endo check` and the editor warn where the text is known,
   `'-l' is passed to 'ls' as a name, not as an option`, hint `write it as a word: ls -l; or pass a list: ...["-l"]`:
