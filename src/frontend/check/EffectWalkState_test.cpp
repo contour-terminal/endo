@@ -303,7 +303,7 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
     // Those that are written in Endo make none.
     for (auto const& [name, file]: builtInLibrary().files)
     {
-        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        auto const effects = inferEffects(file, {}, {}, builtInLibrary().catalogue, {});
         for (auto const& [node, scheme]: effects.definitions)
             CHECK(scheme.shown == std::vector<uint32_t> {});
     }

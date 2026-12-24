@@ -38,7 +38,8 @@ namespace
     CHECK(messages(checked.diagnostics) == "");
     REQUIRE(checked.typed);
     auto const& file = *checked.typed;
-    return inferEffects(file, loopsIn(file.resolved.file), Catalogue::builtIn(), checked.imported)
+    return inferEffects(
+               file, checked.ownership, loopsIn(file.resolved.file), Catalogue::builtIn(), checked.imported)
         .main.effects.own;
 }
 

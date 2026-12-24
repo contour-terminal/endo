@@ -240,59 +240,82 @@ TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][
                             "let finish (l: Log): unit = (let use same = l in ())\n"),
                    "finish")
           == "fs.write");
-    // An arm finishes a new value that it names, but not one that something else has.
-    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
-                            "    let get () = Some h\n"
-                            "    match get () with\n"
-                            "    | Some x -> ()\n"
-                            "    | None -> ()\n"),
-                   "f")
-          == "fs.write");
-    CHECK(arrowsOf(analysed("let f (o: option<FileHandle>) =\n"
-                            "    match o with\n"
-                            "    | Some x -> ()\n"
-                            "    | None -> ()\n"),
-                   "f")
-          == "none");
-    // A loop finishes the elements of a new list.
-    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
-                            "    let get () = [h]\n"
-                            "    for x in get () do ()\n"),
-                   "f")
-          == "fs.write");
-    CHECK(arrowsOf(analysed("let f (hs: list<FileHandle>) =\n    for x in hs do ()\n"), "f") == "none");
-    // The parts of a tuple are looked at one by one.
-    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
-                            "    let get () = Some h\n"
-                            "    match (get (), 1) with\n"
-                            "    | (Some x, _) -> ()\n"
-                            "    | (None, _) -> ()\n"),
-                   "f")
-          == "fs.write");
-    CHECK(arrowsOf(analysed("let f (o: option<FileHandle>) =\n"
-                            "    match (o, 1) with\n"
-                            "    | (Some x, _) -> ()\n"
-                            "    | (None, _) -> ()\n"),
-                   "f")
-          == "none");
-    // A local function that is generic may be used for a handle.
-    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
-                            "    let look get =\n"
-                            "        match get () with\n"
-                            "        | Some x -> 1\n"
-                            "        | None -> 0\n"
-                            "    look (fun () -> Some h)\n"),
-                   "f")
-          == "process, state");
-    CHECK(arrowsOf(analysed("let f xs =\n    match head xs with\n    | Some x -> 1\n    | None -> 0\n"), "f")
-          == "none");
+}
+
+TEST_CASE("EffectWalkCommand: an arm or loop has the effects of what it finishes", "[frontend][effects]")
+{
+    constexpr auto Functions =
+        std::string_view { "let make (n: str): option<FileHandle> = unreachable\n"
+                           "let openAll (n: str): list<FileHandle> = unreachable\n"
+                           "let made (n: str): list<option<FileHandle>> = unreachable\n"
+                           "let look (h: FileHandle): i64 = unreachable\n" };
+
+    struct Row
+    {
+        std::string_view code;
+        std::string_view effects;
+    };
+
+    for (auto const& [code, effects]: std::vector<Row> {
+             // A new value is finished.
+             { "let f () =\n    match make \"a\" with\n    | Some x -> look x\n    | None -> 0\n",
+               "fs.write" },
+             { "let f () =\n    for x in openAll \"a\" do println (look x)\n", "console, fs.write" },
+             // The arm does not close what a loop has named: `o` still has it. There is a warning.
+             { "let f () =\n    for o in made \"a\" do\n        match o with\n"
+               "        | Some x -> println (look x)\n        | None -> ()\n",
+               "console" },
+             { "let f () =\n    match (make \"a\", 1) with\n    | (Some x, _) -> look x\n    | (None, _) -> "
+               "0\n",
+               "fs.write" },
+             // The alternatives name the same value.
+             { "let f () =\n    match (make \"a\", 1) with\n    | (Some x, 1) | (Some x, _) -> look x\n"
+               "    | (None, _) -> 0\n",
+               "fs.write" },
+             // One that belongs to something else is not.
+             { "let f (h: FileHandle) =\n    match h with\n    | x -> look x\n", "none" },
+             { "let pass (h: FileHandle) = h\n"
+               "let f (h: FileHandle) =\n    match pass h with\n    | x -> look x\n",
+               "none" },
+             { "let f (h: FileHandle) =\n    let get () = Some h\n    match get () with\n"
+               "    | Some x -> look x\n    | None -> 0\n",
+               "none" },
+             { "let f (o: option<FileHandle>) =\n    match (o, 1) with\n    | (Some x, _) -> look x\n"
+               "    | (None, _) -> 0\n",
+               "none" },
+             { "let f (hs: list<FileHandle>) =\n    for x in hs do println (look x)\n", "console" },
+             // Nor one that the arm gives on.
+             { "let f () =\n    match make \"a\" with\n    | Some x -> Some x\n    | None -> None\n",
+               "none" },
+             // Nobody knows whose this is, so it stays open, which has a warning of its own.
+             { "let f (get: unit -> option<FileHandle> uses none) =\n    match get () with\n"
+               "    | Some x -> look x\n    | None -> 0\n",
+               "none; none" },
+             // In a generic function, a value belongs to whoever gave it.
+             { "let f (h: FileHandle) =\n    let count get =\n        match get () with\n"
+               "        | Some x -> 1\n        | None -> 0\n    count (fun () -> Some h)\n",
+               "none" },
+             { "let f xs =\n    match head xs with\n    | Some x -> 1\n    | None -> 0\n", "none" },
+         })
+    {
+        INFO(code);
+        CHECK(arrowsOf(analysed(std::format("{}{}", Functions, code)), "f") == effects);
+    }
+
+    auto const file = analysed(std::format(
+        "{}let f () =\n    match make \"a\" with\n    | Some x -> look x\n    | None -> 0\n", Functions));
+    auto const& causes = file.effects.bodies.at(nodeOf(file, "f")).causes;
+    REQUIRE(causes.size() == 1);
+    CHECK(causes.front().kind == CauseKind::Finishes);
+    CHECK(causes.front().name == "x");
+    CHECK(causes.front().range.line == 7);
 }
 
 TEST_CASE("EffectWalkCommand: what finishes a value may not be known", "[frontend][effects]")
 {
     auto const source = inferred("let finish (h: FileHandle): unit = (let use same = h in ())\n");
     auto const effectsWith = [&](Catalogue const& catalogue) {
-        auto const effects = inferEffects(source.file, {}, catalogue, {});
+        auto const effects = inferEffects(source.file, {}, {}, catalogue, {});
         return toString(effects.bodies.at(source.file.resolved.bindings.back().node).complete);
     };
     CHECK(effectsWith(Catalogue::builtIn()) == "fs.write");
@@ -323,7 +346,7 @@ TEST_CASE("EffectWalkCommand: the words that a line gives to a function", "[fron
         auto const typed = infer(std::move(names), Catalogue::builtIn(), {}, diagnostics);
         INFO(messages(diagnostics.all() | std::ranges::to<std::vector>()));
         REQUIRE_FALSE(diagnostics.hasErrors());
-        return toString(inferEffects(typed, {}, Catalogue::builtIn(), {}).main.effects.own);
+        return toString(inferEffects(typed, {}, {}, Catalogue::builtIn(), {}).main.effects.own);
     };
     CHECK(effectsWith("a") == "none");
     CHECK(effectsWith("*.txt") == "fs.read");

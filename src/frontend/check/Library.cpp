@@ -86,8 +86,18 @@ std::vector<Diagnostic> checkLibraryEffects(CheckedLibrary const& library)
     {
         auto reports = Reports {};
         auto const endings = findEndings(file, library.catalogue, {}, reports);
-        checkEffects({ .file = file, .catalogue = library.catalogue, .imported = {}, .part = nullptr },
-                     inferEffects(file, endings, library.catalogue, {}),
+        // The tests of the library look for mistakes about owners.
+        auto aboutOwners = Reports {};
+        auto const noImports = ModuleExports {};
+        auto input = RuleInput { .file = file,
+                                 .catalogue = library.catalogue,
+                                 .imported = noImports,
+                                 .part = nullptr,
+                                 .ownership = nullptr };
+        auto const ownership = findOwnership(input, aboutOwners);
+        input.ownership = &ownership;
+        checkEffects(input,
+                     inferEffects(file, ownership, endings, library.catalogue, {}),
                      endings,
                      EffectPlace::Library,
                      ImportedModules::Right,

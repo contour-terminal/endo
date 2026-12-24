@@ -45,14 +45,6 @@ namespace endo::frontend
     }
 }
 
-/// @return Whether keptName() finds a name.
-[[nodiscard]] bool isKept(TypedFile const& file,
-                          syntax::Expr const& expr,
-                          std::predicate<Target const&> auto const& isProperty)
-{
-    return keptName(file, expr, isProperty) != nullptr;
-}
-
 /// The built-in functions whose result holds what is in their argument.
 inline constexpr auto PassingFunctions = std::to_array<std::string_view>({ "force", "ref" });
 

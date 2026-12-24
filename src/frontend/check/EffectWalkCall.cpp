@@ -881,7 +881,6 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::If const& 
 }
 
 void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
-                          syntax::Expr const& subject,
                           ShapeId shape,
                           std::vector<std::pair<ShapeId, SourceRange>>& values)
 {
@@ -890,14 +889,15 @@ void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
         bind(*arm.pattern, shape);
         walkIfAny(arm.guard);
         values.emplace_back(walk(*arm.body).shape, arm.body->range);
-        finishNewValues(*arm.pattern, subject);
+        if (auto const* const end = _ownership.findArm(arm.pattern->id))
+            finishValues(*arm.pattern, end->finishes);
     }
 }
 
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Match const& node)
 {
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
-    walkArms(node.arms, *node.subject, walk(*node.subject).shape, values);
+    walkArms(node.arms, walk(*node.subject).shape, values);
     return { .shape = join(expr.id, values) };
 }
 
@@ -920,7 +920,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::TryWith co
 
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
     values.emplace_back(isWrapped ? _shapes.part(body, 0) : body, node.body->range);
-    walkArms(node.arms, *node.body, handled, values);
+    walkArms(node.arms, handled, values);
     return { .shape = join(expr.id, values) };
 }
 

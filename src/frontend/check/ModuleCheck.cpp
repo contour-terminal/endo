@@ -52,8 +52,10 @@ namespace
 
     /// Finds out the effects of a file and compares them with what it declares.
     /// @param file The file, which has no errors. Gets its effects, unless a module with errors has none.
+    /// @param ownership Who finishes which value in it.
     /// @param imported The modules, sessions and records that it uses.
     void examineEffects(TypedFile& file,
+                        Ownership const& ownership,
                         EffectStep const& step,
                         Catalogue const& catalogue,
                         ModuleExports const& imported,
@@ -67,7 +69,7 @@ namespace
             return;
         auto reports = Reports {};
         file.endings = findEndings(file, catalogue, imported, reports);
-        file.effects = inferEffects(file, file.endings, catalogue, imported);
+        file.effects = inferEffects(file, ownership, file.endings, catalogue, imported);
         checkEffects({ .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr },
                      *file.effects,
                      file.endings,
@@ -140,7 +142,7 @@ CheckedFile checkFile(syntax::File file,
     }
     // What has the wrong type can seem to have any effects, or none.
     if (effects.checks == EffectChecks::On && !diagnostics.hasErrors())
-        examineEffects(typed, effects, catalogue, known, diagnostics);
+        examineEffects(typed, ownership, effects, catalogue, known, diagnostics);
     // A mistake can be the reason why nothing uses a name.
     if (!diagnostics.hasErrors())
         for (auto const& unused: typed.resolved.unused)
