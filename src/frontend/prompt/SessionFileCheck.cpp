@@ -255,7 +255,7 @@ namespace
 
     /// @return Whether a statement runs other files with `source` or `.`, also in a branch or loop. In a
     ///         function, that is a mistake.
-    [[nodiscard]] bool runsOthers(syntax::Stmt const& statement)
+    [[nodiscard]] bool hasSource(syntax::Stmt const& statement)
     {
         auto isAny = false;
         auto const visit = [&](this auto const& self, auto const& node) -> void {
@@ -313,13 +313,18 @@ namespace
                     _names.back() = lost->names;
                 auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
                 _imports.push_back(import == nullptr ? std::string {} : import->module.name);
-                if (access.sources == SourceAccess::Allowed && runsOthers(*statement))
+                if (access.sources == SourceAccess::Allowed && hasSource(*statement))
                     _cuts.push_back(_places.size());
             }
             judgeSyntax(file, listOf(diagnostics));
         }
 
-        [[nodiscard]] bool canBeSeveral() const noexcept { return endFrom(0) < _places.size(); }
+        /// See SessionFileParts::runsOthers().
+        [[nodiscard]] bool runsOthers() const noexcept
+        {
+            return std::ranges::any_of(_cuts,
+                                       [&](std::size_t cut) { return _verdicts[cut - 1] == Verdict::Runs; });
+        }
 
         [[nodiscard]] bool isAtEnd() const noexcept { return _isStarted && _begin == _places.size(); }
 
@@ -371,6 +376,16 @@ namespace
 
         /// See SessionFileParts::noteDefined().
         void noteDefined(std::set<std::string, std::less<>> names) { _arrived[_begin].merge(names); }
+
+        /// See SessionFileParts::noteFaultyFile().
+        void noteFaultyFile(std::span<std::string const> names)
+        {
+            auto const statement = _begin - 1;
+            _verdicts[statement] = Verdict::Faulty;
+            _names[statement].append_range(names);
+            for (auto const& name: names)
+                _arrived[_begin].erase(name);
+        }
 
         /// See SessionFileParts::restOfNames().
         [[nodiscard]] std::vector<std::string> restOfNames() const
@@ -856,7 +871,8 @@ namespace
                 if (_verdicts[index] != Verdict::Runs || !result.checked.tree)
                     addNamesOf(index, result.undefined);
             auto& diagnostics = result.checked.diagnostics;
-            if (isWhole())
+            // Of a file that runs others, more can be out in the end.
+            if (isWhole() && (!result.checked.tree || !runsOthers()))
             {
                 auto summary = end();
                 result.leftOut = std::move(summary.leftOut);
@@ -990,9 +1006,9 @@ SessionFileParts::SessionFileParts(std::string const& source,
 
 SessionFileParts::~SessionFileParts() = default;
 
-bool SessionFileParts::canBeSeveral() const noexcept
+bool SessionFileParts::runsOthers() const noexcept
 {
-    return _contents->checker.canBeSeveral();
+    return _contents->checker.runsOthers();
 }
 
 CheckedSessionFile SessionFileParts::next(std::string session, PromptScope const* earlier)
@@ -1008,6 +1024,11 @@ bool SessionFileParts::isAtEnd() const noexcept
 void SessionFileParts::noteDefined(std::set<std::string, std::less<>> names)
 {
     _contents->checker.noteDefined(std::move(names));
+}
+
+void SessionFileParts::noteFaultyFile(std::span<std::string const> names)
+{
+    _contents->checker.noteFaultyFile(names);
 }
 
 std::vector<std::string> SessionFileParts::restOfNames() const

@@ -62,6 +62,9 @@ class InputTrees
     /// @return What to say once next() has given nothing.
     [[nodiscard]] virtual std::span<frontend::Diagnostic const> closing() const { return {}; }
 
+    /// @return Whether it counts as succeeded once next() has given nothing, however the last part ended.
+    [[nodiscard]] virtual bool hasEndedWell() const { return false; }
+
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now.
     /// @return The next part to run, nothing at the end, or errors that appeared only now.

@@ -37,6 +37,8 @@ namespace
             return _input.closing();
         }
 
+        [[nodiscard]] bool hasEndedWell() const override { return _input.hasEndedWell(); }
+
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -217,6 +219,12 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         if (!*part)
         {
             show(input.closing(), source);
+            if (result.end == PartEnd::Failed && input.hasEndedWell())
+            {
+                _engine->setLastExitCode(EXIT_SUCCESS);
+                result.exitCode = EXIT_SUCCESS;
+                result.end = PartEnd::Succeeded;
+            }
             return result;
         }
 

@@ -92,6 +92,7 @@ enum class UndefinedReason : uint8_t
     Mistake,     ///< The definition has a mistake.
     LineMistake, ///< Something else in its line has one.
     Failure,     ///< It ran and failed, or was stopped.
+    FileMistake, ///< The session file that defines it has a mistake, maybe somewhere else.
 };
 
 /// @return What an interface defines, also types, cases and modules.

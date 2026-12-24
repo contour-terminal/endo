@@ -72,14 +72,14 @@ class SessionFileParts
     SessionFileParts& operator=(SessionFileParts&&) = delete;
     ~SessionFileParts();
 
-    /// @return Whether there can be several parts.
-    [[nodiscard]] bool canBeSeveral() const noexcept;
+    /// @return Whether the file runs others. Then there can be several parts, and end() has something to say.
+    [[nodiscard]] bool runsOthers() const noexcept;
 
     /// Checks the next part.
     /// @param session The name of its tree.
     /// @param earlier The names of the parts in front of it, and of the files that these have run. Only
     /// needed
-    ///                if there can be several parts.
+    ///                if runsOthers().
     /// @return The part. If a mistake means that nothing runs, that is about the whole rest.
     [[nodiscard]] CheckedSessionFile next(std::string session, PromptScope const* earlier);
 
@@ -89,6 +89,11 @@ class SessionFileParts
     /// Tells what the files that the last part has run define.
     /// @param names Their names.
     void noteDefined(std::set<std::string, std::less<>> names);
+
+    /// Tells that a file that the last part has asked for did not run to its end, since it has a mistake. The
+    /// statement with the `source` counts as faulty then. Comes behind noteDefined().
+    /// @param names What the file should have defined, but did not.
+    void noteFaultyFile(std::span<std::string const> names);
 
     /// @return The names that the parts would define that were not checked.
     [[nodiscard]] std::vector<std::string> restOfNames() const;

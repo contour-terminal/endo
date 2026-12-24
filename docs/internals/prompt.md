@@ -277,7 +277,9 @@ Messages in files that promise something of the first table "at the prompt" lose
   that it leaves open. The mistakes in the syntax are known before anything runs; a sourced file with one of those does
   not run at all. Another mistake in a later part is shown when its turn comes: `init.endo` leaves the statement out, a
   sourced file stops. The one sentence about what did not run comes at the end of such a file. A part that fails ends the
-  file, and so does a sourced file that fails. All places are those in the whole file.
+  file, and so does a sourced file that fails while it runs. A sourced file with a mistake counts in `init.endo` like a
+  faulty statement at that place: the names that it did not define are missing below, and the rest runs. A sourced file
+  that runs a faulty one stops there, as it only runs as a whole; for its `init.endo` it is the faulty one then. All places are those in the whole file.
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
   can be its lines. So are the lines below a `try` or `function foo`, and a `{ … }` right below, as below `foo ()`. Without an end, that is the rest of the file. Behind an open bracket, or behind

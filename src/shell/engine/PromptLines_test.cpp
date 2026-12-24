@@ -779,9 +779,20 @@ TEST_CASE("PromptLines.init_file_runs_others")
     CHECK(mistake.contains("init.endo: 2 statements did not run: lines 1, 3"));
     CHECK(prompt.run("three").contains("its definition in init.endo had a mistake"));
 
+    // One with a mistake costs only what it should have defined.
     write("wrong.endo", "let good = 1\nlet bad: i64 = \"x\"\n");
-    CHECK(prompt.runFile("& source \"wrong.endo\"\n").starts_with("1 "));
-    CHECK_FALSE(prompt.run("println good").starts_with("0 "));
+    auto const goesOn = prompt.runFile("& source \"wrong.endo\"\nlet export OWN = \"set\"\n");
+    CAPTURE(goesOn);
+    CHECK(goesOn.starts_with("0 "));
+    CHECK(goesOn.contains("expected i64, got str"));
+    CHECK(goesOn.contains("init.endo: 1 statement did not run: line 1"));
+    CHECK(prompt.run("echo $OWN") == "0 set\n");
+    CHECK(prompt.run("println good").contains("since wrong.endo had a mistake"));
+    // Also if it is the last statement.
+    CHECK(prompt.runFile("& echo first\n& source \"wrong.endo\"\n").starts_with("0 first\n"));
+    CHECK(prompt.run("echo $?") == "0 0\n");
+    // At the prompt, it is a failure.
+    CHECK(prompt.run("source wrong.endo").starts_with("1 "));
 }
 
 TEST_CASE("PromptLines.source_of_another_shell")

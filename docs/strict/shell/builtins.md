@@ -1380,8 +1380,9 @@ below can use its names, and can override what it sets:
 Prompt.preset <- Prompt.Preset.MinimalArrow
 ```
 
-If a sourced file has a mistake or fails, the file that asked for it stops there. A file that runs
-itself, also by way of others, is an error.
+If a sourced file has a mistake, `init.endo` leaves out that line and what needs the names of the file,
+and goes on; any other file stops there. If a sourced file fails while it runs, the file that asked for
+it stops as well. A file that runs itself, also by way of others, is an error.
 
 !!! note
     A `.endo` file run by its path, such as `./script.endo`, runs in a process of its own and does

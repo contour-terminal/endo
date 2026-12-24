@@ -673,6 +673,13 @@ void PromptScope::noteUndefined(std::span<std::string const> names,
           .import = " or import",
           .end = " failed" },
     });
+    if (reason == UndefinedReason::FileMistake)
+    {
+        for (auto const& name: names)
+            _undefined.insert_or_assign(
+                name, Undefined { .why = std::format("{} had a mistake", file), .layer = layer });
+        return;
+    }
     auto const& row = *syntax::findRow(Texts, reason, &ReasonText::reason);
     auto const place = file.empty() ? std::string {} : std::format(" in {}", file);
     for (auto const& name: names)

@@ -532,6 +532,16 @@ namespace
     {
         PromptScope scope;                            ///< The names.
         std::set<std::string, std::less<>> fromFiles; ///< Those that other files have defined, up to now.
+
+        /// A file that did not run to its end, since it or one that it runs has a mistake.
+        struct FaultyFile
+        {
+            std::string name;               ///< The one with the mistake.
+            std::vector<std::string> names; ///< What should have been defined, but was not.
+        };
+
+        std::vector<FaultyFile> faulty; ///< Those that the last part has asked for.
+        bool hasFailed = false;         ///< Whether something of these files failed while it ran.
     };
 
     /// A part that next() gave out.
@@ -620,6 +630,10 @@ namespace
                 return scope.define(nothing, {}, std::move(part->uses), part->layer);
             }
 
+            if (part->file == SessionFile::Sourced && end != PartEnd::Succeeded)
+                for (auto* const file: _openFiles)
+                    file->hasFailed = file->hasFailed || file != part->fileNames;
+
             part->missing = interface;
             for (auto const& name: names)
                 part->missing.values.erase(name);
@@ -659,6 +673,13 @@ namespace
             if (end != PartEnd::Succeeded && !isKeptOut)
                 scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
             return released;
+        }
+
+        /// Tells the file that has asked for another one that this has a mistake.
+        void noteFaulty(FileNames::FaultyFile file)
+        {
+            if (!_openFiles.empty())
+                _openFiles.back()->faulty.push_back(std::move(file));
         }
 
         /// From now on, a session file sees what parts define: its own, and those of files that it runs.
@@ -927,8 +948,8 @@ namespace
         std::filesystem::path path;
     };
 
-    /// Notes what a mistake in a session file leaves without a definition. A name of the user that is missing
-    /// must not become a program. A config has no such say.
+    /// Notes what a session file leaves without a definition. A name of the user that is missing must not
+    /// become a program. A config has no such say.
     void noteUndefinedIn(PromptMemory& memory,
                          FileUse const& use,
                          std::span<std::string const> names,
@@ -936,6 +957,20 @@ namespace
     {
         if (use.kind == SessionFile::Init || use.kind == SessionFile::Sourced)
             memory.scope.noteUndefined(names, reason, use.layer, pathForMessage(use.path.filename()));
+    }
+
+    /// Does this for a mistake. Only init.endo runs in part; another file has the mistake as a whole, and
+    /// whoever runs it has to know.
+    void noteMistakeIn(PromptMemory& memory,
+                       FileUse const& use,
+                       std::vector<std::string> names,
+                       bool isFaulty)
+    {
+        auto const isSourced = use.kind == SessionFile::Sourced;
+        noteUndefinedIn(
+            memory, use, names, isSourced ? UndefinedReason::FileMistake : UndefinedReason::Mistake);
+        if (isSourced && isFaulty)
+            memory.noteFaulty({ .name = pathForMessage(use.path.filename()), .names = std::move(names) });
     }
 
     /// The run of a session file. It is one part, unless it runs others with `source`.
@@ -990,28 +1025,43 @@ namespace
             if (!_parts)
                 return std::nullopt;
 
-            auto shown = std::vector<Diagnostic> {};
-            if (previous != PartEnd::Succeeded)
+            auto const faulty = std::exchange(_names->faulty, {});
+            auto const hasFailed = std::exchange(_names->hasFailed, false);
+            auto const isOnlyMistake = previous == PartEnd::Failed && !faulty.empty() && !hasFailed;
+            if (previous != PartEnd::Succeeded && !isOnlyMistake)
+            {
                 noteUndefinedIn(*_memory, _use, _parts->restOfNames(), UndefinedReason::Failure);
-            else
-                while (!_parts->isAtEnd())
-                {
-                    _parts->noteDefined(std::exchange(_names->fromFiles, {}));
-                    auto part = _parts->next(_memory->newSession(), &_names->scope);
-                    noteUndefinedIn(*_memory, _use, part.undefined, UndefinedReason::Mistake);
-                    shown.append_range(part.loaded.notices);
-                    shown.append_range(part.checked.diagnostics);
-                    if (part.checked.tree)
-                        return give(std::move(part), std::move(shown));
-                    if (_use.kind != SessionFile::Init)
-                    {
-                        end({});
-                        return std::unexpected { std::move(shown) };
-                    }
-                }
+                end({});
+                return std::nullopt;
+            }
+            if (!faulty.empty() && _use.kind != SessionFile::Init)
+                return stopAt(faulty);
+
+            _parts->noteDefined(std::exchange(_names->fromFiles, {}));
+            for (auto const& file: faulty)
+                _parts->noteFaultyFile(file.names);
+            auto shown = std::vector<Diagnostic> {};
+            while (!_parts->isAtEnd())
+            {
+                auto part = _parts->next(_memory->newSession(), &_names->scope);
+                shown.append_range(part.loaded.notices);
+                shown.append_range(part.checked.diagnostics);
+                auto const isStopped = !part.checked.tree && _use.kind != SessionFile::Init;
+                if (isStopped)
+                    end({});
+                noteMistakeIn(*_memory, _use, part.undefined, isStopped);
+                if (isStopped)
+                    return std::unexpected { std::move(shown) };
+                if (part.checked.tree)
+                    return give(std::move(part), std::move(shown));
+            }
+            _hasEndedWell = true;
             end(std::move(shown));
             return std::nullopt;
         }
+
+        /// See PromptInput::hasEndedWell().
+        [[nodiscard]] bool hasEndedWell() const noexcept { return _hasEndedWell; }
 
         /// See PromptInput::closing().
         [[nodiscard]] std::span<Diagnostic const> closing() const noexcept { return _closing; }
@@ -1023,6 +1073,21 @@ namespace
         }
 
       private:
+        /// Stops a sourced file, since one that it runs has a mistake: it only runs as a whole.
+        [[nodiscard]] std::unexpected<std::vector<Diagnostic>> stopAt(
+            std::span<FileNames::FaultyFile const> faulty)
+        {
+            auto rest = _parts->restOfNames();
+            end({});
+            auto const& name = faulty.front().name;
+            _memory->scope.noteUndefined(rest, UndefinedReason::FileMistake, _use.layer, name);
+            for (auto const& file: faulty)
+                rest.append_range(file.names);
+            _memory->noteFaulty({ .name = name, .names = std::move(rest) });
+            // The mistakes have been shown.
+            return std::unexpected { std::vector<Diagnostic> {} };
+        }
+
         /// @param shown What was found in a part that does not run, and was not shown yet.
         void end(std::vector<Diagnostic> shown)
         {
@@ -1070,6 +1135,7 @@ namespace
         std::unique_ptr<FileNames> _names;        ///< The same.
         std::shared_ptr<GivenPart> _given;        ///< The part that was given out last.
         std::vector<Diagnostic> _closing;
+        bool _hasEndedWell = false;
         std::optional<std::vector<LeftOutStatement>> _leftOut;
     };
 
@@ -1119,6 +1185,11 @@ std::span<LeftOutStatement const> PromptInput::leftOut() const noexcept
     if (_contents->fileRun && _contents->fileRun->leftOut())
         return *_contents->fileRun->leftOut();
     return _contents->leftOut;
+}
+
+bool PromptInput::hasEndedWell() const noexcept
+{
+    return _contents->fileRun && _contents->fileRun->hasEndedWell();
 }
 
 std::span<Diagnostic const> PromptInput::closing() const noexcept
@@ -1277,11 +1348,12 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
                                                     accessOf(kind),
                                                     onMistake,
                                                     config == nullptr ? nullptr : &config->read);
-    auto names = parts->canBeSeveral()
+    auto names = parts->runsOthers()
                      ? std::make_unique<FileNames>(FileNames { .scope = PromptScope { memory.catalogue } })
                      : nullptr;
     auto file = parts->next(memory.newSession(), names ? &names->scope : nullptr);
-    if (parts->isAtEnd())
+    // The statement with the `source` can have turned out to be faulty.
+    if (!file.checked.tree || !parts->runsOthers())
     {
         parts.reset();
         names.reset();
@@ -1305,7 +1377,7 @@ PromptInput PromptFrontEnd::readSessionFile(std::string source,
     }
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
     auto use = FileUse { .kind = kind, .layer = layer, .path = path };
-    noteUndefinedIn(memory, use, file.undefined, UndefinedReason::Mistake);
+    noteMistakeIn(memory, use, file.undefined, !file.checked.tree);
     if (file.checked.tree)
         contents->fileRun.emplace(memory,
                                   PromptSource { .file = pathForMessage(path), .text = std::move(source) },

@@ -641,18 +641,80 @@ TEST_CASE("Session files: mistakes in a file that runs others", "[frontend][prom
     {
         test.log.clear();
         test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two: i64 = \"x\"\nlet three = 1\n";
-        CHECK(test.runInit("& source \"outer.endo\"\nlet behind = 1\n") == PartEnd::Failed);
-        CHECK(test.log == "init 1-1; outer 1-2; base 1-2; ");
+        CHECK(test.runInit("& source \"outer.endo\"\nlet behind = 1\n") == PartEnd::Succeeded);
+        CHECK(test.log == "init 1-1; outer 1-2; base 1-2; init 2-2; ");
         CHECK(test.typeOf("one") == "i64");
-        CHECK(test.TestFrontEnd::run("three").contains("its definition in outer.endo had a mistake"));
-        CHECK(test.TestFrontEnd::run("behind").contains("its definition in init.endo failed"));
+        CHECK(test.TestFrontEnd::run("three").contains("since outer.endo had a mistake"));
+        // Although it ran in part, init.endo goes on.
+        CHECK(test.typeOf("behind") == "i64");
     }
     SECTION("a mistake in the syntax is known before anything runs")
     {
         test.log.clear();
         test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two = 1 +\n";
+        test.said.clear();
         CHECK(test.runInit("& source \"outer.endo\"\n") == PartEnd::Failed);
         CHECK(test.log == "init 1-1; ");
+        CHECK(test.said.contains("init.endo: 1 statement did not run: line 1\n"));
+    }
+}
+
+TEST_CASE("Session files: a sourced file with a mistake counts as a faulty statement",
+          "[frontend][prompt][files]")
+{
+    auto test = SourcingFiles {};
+    test.others["base"] = "let good = 1\nlet word: i64 = \"x\"\n";
+
+    SECTION("init.endo goes on")
+    {
+        CHECK(test.runInit("let word = 7\n"
+                           "& source \"base.endo\"\n"
+                           "let user = good\n"
+                           "let old = word\n"
+                           "let path = 1\n"
+                           "let wrong: i64 = \"x\"\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.log == "init 1-2; init 3-6; ");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.starts_with("base.endo:2: expected i64, got str\n"));
+        CHECK(test.said.contains("init.endo: 4 statements did not run: lines 2, 3, 4, 6\n"));
+        CHECK(test.said.contains(
+            ":3: this does not run, since the statement that brings 'good' has a mistake"));
+        CHECK(test.TestFrontEnd::run("good") == "line: 'good' is not defined, since base.endo had a mistake");
+    }
+    SECTION("one that has run in part")
+    {
+        test.others["more"] = "let more = 1\n";
+        test.others["base"] = "let good = 1\n& source \"more.endo\"\nlet word: i64 = \"x\"\nlet late = 1\n";
+        CHECK(test.runInit("& source \"base.endo\"\nlet user = good + more\nlet needy = late\nlet path = 1\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.typeOf("user") == "i64");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.contains("init.endo: 2 statements did not run: lines 1, 3\n"));
+        CHECK(test.TestFrontEnd::run("late").contains("since base.endo had a mistake"));
+    }
+    SECTION("a sourced file that runs a faulty one stops, and init.endo goes on")
+    {
+        test.others["outer"] = "let one = 1\n& source \"base.endo\"\nlet two = 2\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet user = one\nlet needy = two\nlet path = 1\n")
+              == PartEnd::Succeeded);
+        CAPTURE(test.said);
+        CHECK(test.log == "init 1-1; outer 1-2; init 2-4; ");
+        CHECK(test.typeOf("user") == "i64");
+        CHECK(test.typeOf("path") == "i64");
+        CHECK(test.said.contains("init.endo: 2 statements did not run: lines 1, 3\n"));
+        CHECK(test.TestFrontEnd::run("two").contains("since base.endo had a mistake"));
+    }
+    SECTION("a failure still ends both")
+    {
+        test.failing = "marked";
+        test.others["base"] = "let good = 1\n& echo marked\n";
+        test.others["outer"] = "& source \"base.endo\"\nlet two = 2\n";
+        CHECK(test.runInit("& source \"outer.endo\"\nlet path = 1\n") == PartEnd::Failed);
+        CHECK(test.log == "init 1-1; outer 1-1; base 1-2; ");
+        CHECK(test.TestFrontEnd::run("path").contains("its definition in init.endo failed"));
     }
 }
 

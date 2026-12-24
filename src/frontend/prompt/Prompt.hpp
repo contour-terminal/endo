@@ -57,6 +57,11 @@ class PromptInput
     /// of its mistakes are known before.
     [[nodiscard]] std::span<Diagnostic const> closing() const noexcept;
 
+    /// @return Whether an `init.endo` that runs others has come to its end. That is also so if the last file
+    /// that
+    ///         it asked for has a mistake: this counts as one of its own, which is no failure.
+    [[nodiscard]] bool hasEndedWell() const noexcept;
+
     /// Finds the next part that has to run, and leaves out those that `&&` and `||` skip.
     /// @param previous How the last part ended; Succeeded for the first call.
     /// @param folder The working directory now. Imports of a typed line are looked for there; a file ignores
@@ -140,7 +145,8 @@ class PromptFrontEnd
 
     /// The same for a session file. It is one part, but `init.endo` and a sourced file end one behind each
     /// statement with a `source`: the files that it asks for have to run before the next call of next(). What
-    /// follows sees their names. A part that fails ends the file.
+    /// follows sees their names. A part that fails ends the file, and so does something that fails in these
+    /// files. If one of them has a mistake, a sourced file ends as well, but `init.endo` goes on.
     ///
     /// A directory config that needs the user's trust comes from resolveConfig() instead, since this reads
     /// its modules anew.
