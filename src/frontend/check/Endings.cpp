@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <format>
 #include <initializer_list>
@@ -8,7 +7,6 @@
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -258,9 +256,7 @@ namespace
                 return leadsTo(step, compared.bound) && hasOnlyStep(loop, variable, step);
             };
             return (isStep(SizeRelation::Less) || isStep(SizeRelation::More))
-                   && std::ranges::any_of(loop.changes, [&](FoundChange const& change) {
-                          return change.variable == variable && change.isCertain;
-                      });
+                   && loop.certain.contains(variable);
         }
 
         /// @return The variable that a loop only divides; empty if there is none.
@@ -281,63 +277,43 @@ namespace
         [[nodiscard]] std::vector<bool> changingParameters(std::vector<Calls> const& calls) const
         {
             auto changing = std::vector<bool>(_found.parameters.size());
-            // For each parameter those that another function gets it as.
-            auto passedOn = std::vector<std::vector<ParameterId>>(_found.parameters.size());
-            auto open = std::vector<ParameterId> {};
-            auto const add = [&](ParameterId parameter) {
-                if (!changing[std::to_underlying(parameter)])
+            // For each parameter those that a function gets it as.
+            auto passedOn = std::vector<std::vector<std::size_t>>(_found.parameters.size());
+            auto open = std::vector<std::size_t> {};
+            auto const add = [&](std::size_t parameter) {
+                if (!changing[parameter])
                     open.push_back(parameter);
-                changing[std::to_underlying(parameter)] = true;
+                changing[parameter] = true;
             };
             for (auto const* const call: calls | std::views::join)
                 for (auto const& [parameter, argument]:
                      std::views::zip(_found.functions[call->callee].parameters, call->arguments))
-                {
-                    if (argument.relation != SizeRelation::Same
-                        || (call->caller == call->callee && argument.parameter != parameter))
-                        add(parameter);
+                    if (argument.relation == SizeRelation::Same)
+                        passedOn[std::to_underlying(argument.parameter)].push_back(
+                            std::to_underlying(parameter));
                     else
-                        passedOn[std::to_underlying(argument.parameter)].push_back(parameter);
-                }
-            addMixed(passedOn, add);
-            while (!open.empty())
-            {
-                auto const parameter = open.back();
-                open.pop_back();
-                std::ranges::for_each(passedOn[std::to_underlying(parameter)], add);
-            }
-            return changing;
-        }
-
-        /// Finds parameters that get the value of another one of the same function on the way round a circle,
-        /// as when two change places.
-        /// @param passedOn For each parameter those that another function gets it as.
-        /// @param add Called with each parameter that a value of such a mixture can reach.
-        void addMixed(std::vector<std::vector<ParameterId>> const& passedOn,
-                      std::invocable<ParameterId> auto const& add) const
-        {
-            // Parameters that are connected have one value, or change it among themselves.
-            auto groups =
-                std::views::iota(std::size_t { 0 }, passedOn.size()) | std::ranges::to<std::vector>();
-            auto const groupOf = [&](std::size_t parameter) {
-                while (groups[parameter] != parameter)
-                    parameter = groups[parameter] = groups[groups[parameter]];
-                return parameter;
-            };
+                        add(std::to_underlying(parameter));
+            // A parameter stays the same if it only ever comes back to itself. So it changes if it gets the
+            // value of one that it does not come back to, or if it comes back as another one.
+            auto const circles = circlesOf(passedOn);
             for (auto const from: std::views::iota(std::size_t { 0 }, passedOn.size()))
-                for (auto const to: passedOn[from])
-                    groups[groupOf(from)] = groupOf(std::to_underlying(to));
-            auto mixed = std::unordered_set<std::size_t> {};
+                for (auto const into: passedOn[from])
+                    if (circles[from] != circles[into])
+                        add(into);
             for (auto const& function: _found.functions)
             {
                 auto seen = std::unordered_set<std::size_t> {};
                 for (auto const parameter: function.parameters)
-                    if (auto const group = groupOf(std::to_underlying(parameter)); !seen.insert(group).second)
-                        mixed.insert(group);
+                    if (!seen.insert(circles[std::to_underlying(parameter)]).second)
+                        add(std::to_underlying(parameter));
             }
-            for (auto const parameter: std::views::iota(std::size_t { 0 }, passedOn.size()))
-                if (mixed.contains(groupOf(parameter)))
-                    add(ParameterId { static_cast<std::underlying_type_t<ParameterId>>(parameter) });
+            while (!open.empty())
+            {
+                auto const parameter = open.back();
+                open.pop_back();
+                std::ranges::for_each(passedOn[parameter], add);
+            }
+            return changing;
         }
 
         [[nodiscard]] bool changes(WrittenMeasure const& measure, std::vector<bool> const& changing) const

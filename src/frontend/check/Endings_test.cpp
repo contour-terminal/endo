@@ -61,6 +61,43 @@ TEST_CASE("Endings: a function that passes on a part of its argument ends")
     }));
 }
 
+TEST_CASE("Endings: a list that is put together again is as large as before")
+{
+    check(std::to_array<Sample>({
+        { "let rec dedupe (xs: list<i64>): list<i64> =\n    match xs with\n"
+          "    | a :: b :: rest -> if a == b then dedupe (b :: rest) else a :: dedupe (b :: rest)\n"
+          "    | _ -> xs",
+          "dedupe Shown" },
+        { "let rec merge (xs: list<i64>) (ys: list<i64>): list<i64> =\n    match xs, ys with\n"
+          "    | [], _ -> ys\n    | _, [] -> xs\n"
+          "    | x :: a, y :: b -> if x < y then x :: merge a (y :: b) else y :: merge (x :: a) b",
+          "merge Shown" },
+        // The whole list, another first element, another rest, and the wrong order.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | a :: r -> f (a :: r)",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (a :: r)\n    | _ -> "
+          "0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (a :: b :: r)\n"
+          "    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r -> f (b :: b :: r)\n"
+          "    | _ -> 0",
+          "f NotShown" },
+        // Another name of the same kind.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | a :: b :: r ->\n        let b = [1]\n"
+          "        let r = b\n        f (a :: r)\n    | _ -> 0",
+          "f NotShown" },
+        // Only one alternative has them behind each other.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n"
+          "    | ([_; b] as r) | (_ :: b :: r) -> f (b :: r)\n    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n"
+          "    | (_ :: b :: r) | ([_; b] as r) -> f (b :: r)\n    | _ -> 0",
+          "f NotShown" },
+    }));
+}
+
 TEST_CASE("Endings: a part of the argument arrives through another function")
 {
     checkWithTree(std::to_array<Sample>({
@@ -158,7 +195,21 @@ TEST_CASE("Endings: a function that can get anything is not known to end")
         { "let rec walk (t: 'a) (kids: list<'a>): unit =\n"
           "    let inner (f: 'a -> unit) (xs: list<'a>) = f t\n    inner (fun c -> walk c []) kids",
           "walk NotShown" },
+        // Every argument that can give an `'a` counts, and all have to be parts of one parameter.
+        { "let give (g: 'a -> unit) (x: 'a) (xs: list<'a>): unit = g x\n"
+          "let rec f (t: Tree): unit = give f t t.items",
+          "f NotShown" },
+        { "let both (g: 'a -> unit) (x: list<'a>) (xs: list<'a>): unit = each g x\n"
+          "let rec f (t: Tree) (u: Tree): unit = both (fun c -> f c u) u.items t.items",
+          "f NotShown" },
+        { "let give (g: 'a -> unit) (xs: list<'a>) (x: 'a): unit = g x\n"
+          "let rec f (t: Tree): unit =\n    let h = give f t.items\n    h t",
+          "f NotShown" },
+        // A `seq` computes its elements.
+        { "type T = { kids: seq<T> }\nlet rec f (t: T): unit =\n    for c in t.kids do f c", "f NotShown" },
         // One alternative gives a part, the other one everything.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs, xs with\n    | (ys, []) | (_ :: ys, _) -> f ys",
+          "f NotShown" },
         { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | (_ :: ys) | ys -> f ys",
           "f NotShown" },
     }));
@@ -180,6 +231,14 @@ TEST_CASE("Endings: a function that can get anything is not known to end")
           "walk NotShown" },
         { "let rec f (xs: list<i64>): i64 =\n    let mut ys = xs\n    match ys with\n    | [] -> 0\n"
           "    | _ :: t ->\n        ys <- t\n        f ys",
+          "f NotShown" },
+        // What a variable was at first says nothing.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | _ :: r ->\n"
+          "        let mut ys = r\n        ys <- xs\n        f ys",
+          "f NotShown" },
+        // A part of another parameter.
+        { "let rec f (a: list<i64>) (b: list<i64>): i64 =\n    match a with\n    | [] -> 0\n"
+          "    | _ :: r -> f b r",
           "f NotShown" },
         // The argument changes its place, so nothing gets smaller.
         { "let rec f (a: list<i64>) (b: list<i64>): i64 = if isEmpty a then 0 else f b a", "f NotShown" },
@@ -256,6 +315,11 @@ TEST_CASE("Endings: a function that counts away from its bound does not end")
         { "let rec f (n: i64) (b: bool): i64 =\n    match b with\n    | _ when n <= 0 -> 0\n"
           "    | true -> f (n - 1) b\n    | false -> 0",
           "f WaitsForProof" },
+        // Both limits allow both directions, but together they never end.
+        { "let rec f (n: i64) (b: bool): i64 =\n    if n == 5 then 0 elif b then f (n - 1) false else f (n + "
+          "1) "
+          "true",
+          "f NotShown" },
         // The condition does not decide about the call.
         { "let rec f (n: i64): i64 =\n    if n > 0 then println n\n    f (n - 1)", "f NotShown" },
         // Numbers without a sign are never below 0, and no number is above the largest one.
@@ -279,6 +343,75 @@ TEST_CASE("Endings: what stands in front of a && or || decides like a condition"
         { "let rec f (n: i64): bool = f (n - 1) || n == 0", "f NotShown" },
         { "let rec f (n: i64): bool = f (n - 1) && n > 0", "f NotShown" },
         { "let rec f (n: i64) (b: bool): bool = n > 0 && b && f (n - 1) b", "f WaitsForProof" },
+    }));
+}
+
+TEST_CASE("Endings: where one of two conditions is enough, both have to limit a number")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 || k then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if k || n > 0 then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n > 0 || true then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: i64) (m: i64): i64 = if n > 0 || m > 0 then f (n - 1) m else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if n <= 0 && k then 0 else f (n - 1) k", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if !(n <= 0 && k) then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 =\n    match n > 0 || k with\n    | true -> f (n - 1) k\n"
+          "    | false -> 0",
+          "f NotShown" },
+        { "let rec f (n: i64) (k: bool): bool = (n > 0 || k) && f (n - 1) k", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 || k then g (n - 1) k else 0\n"
+          "and g (n: i64) (k: bool): i64 = f n k",
+          "f NotShown, g NotShown" },
+        // On the same side, or on every side.
+        { "let rec f (n: i64) (m: i64): i64 = if n > 0 || n > m then f (n - 1) m else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n == 0 || n > 5 then f (n - 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n == 0 || n > 5 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n < 0 || n > 9 then f (n - 1) else 0", "f NotShown" },
+        // `&&` in `||`, and the other way round.
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 && k || n > 3 then f (n - 1) k else 0",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 && k || k then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if (n > 0 || k) && n > 1 then f (n - 1) k else 0",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (k: bool): i64 = if (n > 0 || k) && n < 9 then f (n - 1) k else 0",
+          "f NotShown" },
+    }));
+}
+
+TEST_CASE("Endings: behind an arm of a match, either its pattern or its guard was wrong")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (n: i64) (b: bool): i64 =\n    match b with\n    | true when n <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n with\n    | 0 when b -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (m: i64): i64 =\n    match n with\n    | 0 when n < m -> 0\n"
+          "    | _ -> f (n - 1) m",
+          "f WaitsForProof" },
+        // A tuple does not fit if one of its elements does not.
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | 0, true -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | _, true -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | 0, _ -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | (0, _) | (_, true) -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n"
+          "    | (0, _) | (_, true) -> f (n - 1) b\n    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | x, true when x <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | x, _ when x <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
     }));
 }
 
@@ -351,6 +484,19 @@ TEST_CASE("Endings: a measure has to name something that changes")
     CHECK_THAT(endingsIn("let rec f (n: i64): i64\n    decreases n\n  = if n == 0 then 0 else g n\n"
                          "and g (n: i64): i64\n    decreases n\n  = f (n - 1)"),
                !Catch::Matchers::ContainsSubstring("decreases"));
+    // Two parameters change their places on the way round, or one gets the value of the other.
+    for (auto const* const calls: { "g b a else 0", "g b b else 0" })
+    {
+        CAPTURE(calls);
+        CHECK_THAT(
+            endingsIn(std::format("let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > b then {}\n"
+                                  "and g (x: i64) (y: i64): i64\n    decreases x\n  = f x y",
+                                  calls)),
+            Equals("f WaitsForProof, g WaitsForProof"));
+    }
+    CHECK_THAT(endingsIn("let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > b then g a a else 0\n"
+                         "and g (x: i64) (y: i64): i64\n    decreases y\n  = f x y"),
+               Equals("f WaitsForProof, g WaitsForProof\n2:5 " + call));
     // A call in the body changes what is in the ref.
     CHECK_THAT(
         endingsIn("let pop (q: ref<list<i64>>): unit = q <- tail q.value\nlet queue = ref [1; 2]\n"
@@ -390,6 +536,19 @@ TEST_CASE("Endings: a loop that counts waits for a proof")
         { "let mut i = 0\nwhile i < 5 do\n    if i == 3 then i <- i + 1\n    i <- i + 1\n    if i == 4 then "
           "break",
           "while WaitsForProof" },
+        // Each branch counts.
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else i <- i + 2",
+          "while WaitsForProof" },
+        { "let mut i = 0\nwhile i < 9 do\n    println i\n    match i with\n    | 3 -> i <- i + 1\n"
+          "    | 4 ->\n        println 4\n        i <- i + 2\n    | _ -> i <- i + 3",
+          "while WaitsForProof" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then\n        i <- i + 1\n        continue\n"
+          "    else i <- i + 2",
+          "while WaitsForProof" },
+        // A `continue` of another loop.
+        { "let mut i = 0\nwhile i < 9 do\n    for k in 1..3 do\n        if k == 2 then continue\n"
+          "    i <- i + 1",
+          "while WaitsForProof" },
         // Two loops.
         { "let mut i = 0\nwhile i < 5 do\n    let mut j = 0\n    while j < i do\n        j <- j + 1\n    i "
           "<- i + 1",
@@ -406,6 +565,31 @@ TEST_CASE("Endings: any other loop is not known to end")
         { "let mut x = 9\nwhile x > 0 do x <- x / 2", "while NotShown (x)" },
         { "let mut i = 0\nwhile i < 5 do\n    if i != 3 then i <- i + 1", "while NotShown" },
         { "let mut i = 0\nwhile i < 5 do\n    if i == 3 then continue\n    i <- i + 1", "while NotShown" },
+        // The head of a loop further inside belongs to the outer one.
+        { "let mut i = 0\nwhile i < 9 do\n    for k in (if i == 3 then { continue; [1] } else [1]) do ()\n"
+          "    i <- i + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    while (if i == 3 then { continue; false } else false) do ()\n"
+          "    i <- i + 1",
+          "while NotShown, while NotShown" },
+        // The condition of an `if` can go on with the next round, too.
+        { "let mut i = 0\nwhile i < 9 do\n    if (if i == 3 then { continue; true } else true) then i <- i + "
+          "1 "
+          "else i <- i + 2",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    match i with\n    | 3 -> i <- i + 1\n    | _ -> println i",
+          "while NotShown" },
+        // One branch does not count, or it counts something else, or in the other direction.
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 elif i == 4 then i <- i + 2",
+          "while NotShown" },
+        { "let mut i = 0\nlet mut j = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else j <- j + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then i <- i + 1 else i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    match i with\n    | 3 -> println i\n    | _ -> i <- i + 1",
+          "while NotShown" },
+        { "let mut i = 0\nwhile i < 9 do\n    if i == 3 then\n        if i > 1 then continue\n"
+          "        i <- i + 1\n    else i <- i + 2",
+          "while NotShown" },
         { "let mut i = 0\nwhile i < 5 do\n    i <- i + 1\n    i <- i - 1", "while NotShown" },
         { "let mut i = 0\nlet mut j = 0\nwhile i < 5 do j <- j + 1", "while NotShown" },
         { "let mut i = 0\nwhile i < 5 || true do i <- i + 1", "while NotShown" },

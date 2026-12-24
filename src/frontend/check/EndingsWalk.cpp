@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -65,6 +66,13 @@ namespace
             std::vector<Value> elements; ///< If it is written as a tuple: its elements.
         };
 
+        /// A list that a pattern `head :: tail` has taken apart.
+        struct TakenApart
+        {
+            Target head; ///< The name for its first element.
+            Size size;   ///< The size of the whole list.
+        };
+
         /// What is known about a name.
         struct Known
         {
@@ -73,6 +81,7 @@ namespace
             std::optional<std::size_t> function;      ///< The number of a RecursiveFunction.
             std::optional<std::size_t> variable;      ///< The number of a FoundVariable.
             std::optional<uint32_t> fixedArguments;   ///< The parameters in front of a `...rest`, if any.
+            std::optional<TakenApart> list;           ///< The list that it is the tail of.
         };
 
         /// A function whose body is being visited.
@@ -393,7 +402,7 @@ namespace
             for (auto const& limit: limitsIn(*node.condition, true))
                 if (limit.variable)
                     loop.compared.push_back({ .variable = *limit.variable, .bound = limit.bound });
-            findCertain(*node.body, loop.certain);
+            loop.certain = certainIn(*node.body);
             _loops.push_back(std::move(loop));
             visit(*node.condition);
             visit(*node.body);
@@ -414,33 +423,99 @@ namespace
             closeLoop();
         }
 
-        void visitStatement(syntax::Stmt const& /*statement*/, syntax::Continue const& /*node*/)
-        {
-            if (!_loops.empty())
-                _loops.back().hasContinue = true;
-        }
-
         void closeLoop()
         {
             _found.loops.push_back(std::move(_loops.back()));
             _loops.pop_back();
         }
 
-        /// Collects the assignments that a body gets to unless something ends the round before.
-        static void findCertain(syntax::Expr const& body, std::unordered_set<syntax::NodeId>& certain)
+        /// Finds the variables from around a loop that every round assigns, unless something ends the loop.
+        /// @param body The body, or a part of it. It is not visited.
+        /// @return Their numbers.
+        [[nodiscard]] std::set<std::size_t> certainIn(syntax::Expr const& body)
         {
             auto const& expr = inside(body);
-            if (auto const* const binary = std::get_if<syntax::Binary>(&expr.node))
-            {
-                if (binary->op == syntax::BinaryOp::Assign)
-                    certain.insert(expr.id);
-            }
-            else if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
+            auto certain = std::set<std::size_t> {};
+            if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
             {
                 for (auto const& statement: block->statements)
+                {
                     if (auto const* const inner = std::get_if<syntax::ExprStmt>(&statement->node))
-                        findCertain(*inner->expr, certain);
+                        certain.merge(certainIn(*inner->expr));
+                    if (hasContinue(*statement))
+                        break;
+                }
             }
+            else if (auto const* const binary = std::get_if<syntax::Binary>(&expr.node))
+            {
+                if (binary->op == syntax::BinaryOp::Assign && !hasContinue(expr))
+                    if (auto const variable = variableWrittenBy(*binary->left))
+                        certain.insert(*variable);
+            }
+            else if (auto const* const branches = std::get_if<syntax::If>(&expr.node))
+            {
+                auto const isPlain =
+                    std::ranges::none_of(branches->branches, [](syntax::Branch const& branch) {
+                        return hasContinue(*branch.condition);
+                    });
+                if (branches->otherwise && isPlain)
+                {
+                    certain = certainIn(*branches->otherwise);
+                    for (auto const& branch: branches->branches)
+                        keepOnly(certain, certainIn(*branch.body));
+                }
+            }
+            else if (auto const* const match = std::get_if<syntax::Match>(&expr.node))
+            {
+                auto const isPlain = !hasContinue(*match->subject)
+                                     && std::ranges::none_of(match->arms, [](syntax::Arm const& arm) {
+                                            return arm.guard && hasContinue(*arm.guard);
+                                        });
+                if (isPlain)
+                {
+                    certain = certainIn(*match->arms.front().body);
+                    for (auto const& arm: match->arms | std::views::drop(1))
+                        keepOnly(certain, certainIn(*arm.body));
+                }
+            }
+            return certain;
+        }
+
+        /// Removes the variables that are not also in others.
+        static void keepOnly(std::set<std::size_t>& variables, std::set<std::size_t> const& others)
+        {
+            std::erase_if(variables, [&](std::size_t variable) { return !others.contains(variable); });
+        }
+
+        /// @return Whether a part of a loop has a `continue` for it, and not for a loop further inside. Only
+        /// the
+        ///         body of a loop is inside of it: its condition or source belongs to the loop around.
+        template <typename Part>
+        [[nodiscard]] static bool hasContinue(Part const& part)
+        {
+            auto found = false;
+            auto const look = [&]<typename Node>(this auto const& self, Node const& node) -> void {
+                if constexpr (std::is_same_v<Node, syntax::Stmt>)
+                {
+                    found = found || std::holds_alternative<syntax::Continue>(node.node);
+                    if (auto const* const loop = std::get_if<syntax::While>(&node.node))
+                        return self(*loop->condition);
+                    if (auto const* const loop = std::get_if<syntax::For>(&node.node))
+                        return self(*loop->source);
+                }
+                syntax::forEachChild(node, self);
+            };
+            look(part);
+            return found;
+        }
+
+        /// @param target The left side of an assignment.
+        /// @return The variable that it changes. A ref can be changed by its name alone.
+        [[nodiscard]] std::optional<std::size_t> variableWrittenBy(syntax::Expr const& target)
+        {
+            auto const& left = inside(target);
+            auto const* const named = knownOf(left);
+            return named != nullptr && named->variable ? named->variable : variableReadBy(left);
         }
 
         /// @return The variable whose value an expression is: `x`, or `r.value`.
@@ -464,23 +539,17 @@ namespace
                        : nullptr;
         }
 
-        Value assign(syntax::Expr const& expr, syntax::Binary const& node)
+        Value assign(syntax::Binary const& node)
         {
-            auto const& left = inside(*node.left);
-            auto const* const named = knownOf(left);
-            // A ref can be changed by its name alone.
-            auto const variable =
-                named != nullptr && named->variable ? named->variable : variableReadBy(left);
+            auto const variable = variableWrittenBy(*node.left);
             if (!variable)
-                visit(left);
+                visit(*node.left);
             visit(*node.right);
             if (!variable)
                 return {};
             auto const step = stepIn(*node.right, *variable);
             for (auto& loop: _loops)
-                loop.changes.push_back({ .variable = *variable,
-                                         .step = step,
-                                         .isCertain = !loop.hasContinue && loop.certain.contains(expr.id) });
+                loop.changes.push_back({ .variable = *variable, .step = step });
             auto& changed = _found.variables[*variable];
             changed.isAssigned = true;
             changed.isAssignedElsewhere |= changed.functions != _functions;
@@ -610,9 +679,12 @@ namespace
             if (binary->op == syntax::BinaryOp::And || binary->op == syntax::BinaryOp::Or)
             {
                 auto limits = limitsIn(*binary->left, holds);
-                limits.append_range(limitsIn(*binary->right, holds));
+                auto const right = limitsIn(*binary->right, holds);
                 // Both sides are true in `a && b`, and false in `a || b` if that is false.
-                return (binary->op == syntax::BinaryOp::And) == holds ? limits : eitherOf(limits);
+                if ((binary->op == syntax::BinaryOp::And) != holds)
+                    return eitherOf(limits, right);
+                add(limits, right);
+                return limits;
             }
             if (!isComparison(binary->op))
                 return mentionedIn(expr);
@@ -657,25 +729,39 @@ namespace
             return limits;
         }
 
-        /// @param limits What two conditions say.
-        /// @return What is known about the parameters if one of the two is true. Two different sides are an
-        ///         unknown one.
-        [[nodiscard]] static std::vector<Limit> eitherOf(std::vector<Limit> const& limits)
+        /// @param first What one condition says.
+        /// @param second What another one says.
+        /// @return What is known about the parameters if one of the two is true. A parameter can count in a
+        ///         direction only if both limit it there.
+        [[nodiscard]] static std::vector<Limit> eitherOf(std::vector<Limit> const& first,
+                                                         std::vector<Limit> const& second)
         {
-            auto merged = std::vector<Limit> {};
-            for (auto const& limit: limits | std::views::filter(&Limit::isOfParameter))
-                if (auto const found = std::ranges::find(merged, limit.parameter, &Limit::parameter);
-                    found == merged.end())
-                    merged.push_back({ .parameter = limit.parameter, .bound = limit.bound });
-                else if (found->bound != limit.bound)
-                    found->bound = Bound::Unknown;
-            return merged;
+            auto both = std::vector<Limit> {};
+            for (auto const& limit: first | std::views::filter(&Limit::isOfParameter))
+            {
+                auto const isLimitedFor = [&](SizeRelation step) {
+                    auto const size = Size { .relation = step, .parameter = *limit.parameter };
+                    return isLimitedBy(first, size) && isLimitedBy(second, size);
+                };
+                auto const isLimitedDown = isLimitedFor(SizeRelation::Less);
+                auto const isLimitedUp = isLimitedFor(SizeRelation::More);
+                if (isLimitedDown || isLimitedUp)
+                    add(both,
+                        { { .parameter = limit.parameter,
+                            .bound = isLimitedDown && isLimitedUp ? Bound::Unknown
+                                     : isLimitedDown              ? Bound::Above
+                                                                  : Bound::Below } });
+            }
+            return both;
         }
 
         /// @return Whether a parameter that counts gets to a limit that decides about the current part.
-        [[nodiscard]] bool isLimited(Size size) const
+        [[nodiscard]] bool isLimited(Size size) const { return isLimitedBy(_limits, size); }
+
+        /// @return Whether one of some limits stops a parameter that counts.
+        [[nodiscard]] static bool isLimitedBy(std::vector<Limit> const& limits, Size size)
         {
-            return std::ranges::any_of(_limits, [&](Limit const& limit) {
+            return std::ranges::any_of(limits, [&](Limit const& limit) {
                 return limit.parameter == size.parameter && leadsTo(size.relation, limit.bound);
             });
         }
@@ -710,6 +796,8 @@ namespace
             auto* const known = knownOf(targetOf(pattern.id));
             if (known == nullptr)
                 return;
+            // Another alternative may take the list apart in another way.
+            known->list.reset();
             if (!_isLaterAlternative)
                 *known = { .definition = pattern.id, .value = value };
             else if (known->value.size != value.size)
@@ -741,10 +829,20 @@ namespace
                 bind(*element, { .size = sizeOfElement(value.size) });
         }
 
+        /// @return What a pattern defines, if it is only a name.
+        [[nodiscard]] Target const* nameIn(syntax::Pattern const& pattern) const
+        {
+            return std::holds_alternative<syntax::NamePattern>(pattern.node) ? targetOf(pattern.id) : nullptr;
+        }
+
         void bindNode(syntax::Pattern const& /*pattern*/, syntax::ConsPattern const& node, Value const& value)
         {
             bind(*node.head, { .size = sizeOfElement(value.size) });
             bind(*node.tail, { .size = sizeOfRest(value.size) });
+            auto const* const head = nameIn(*node.head);
+            auto* const tail = nameIn(*node.tail) == nullptr ? nullptr : knownOf(targetOf(node.tail->id));
+            if (head != nullptr && tail != nullptr && !_isLaterAlternative)
+                tail->list = { .head = *head, .size = value.size };
         }
 
         void bindNode(syntax::Pattern const& /*pattern*/,
@@ -856,7 +954,7 @@ namespace
             if (_file.resolved.withoutEffect.contains(expr.id))
                 return {};
             if (node.op == syntax::BinaryOp::Assign)
-                return assign(expr, node);
+                return assign(node);
             if (node.op == syntax::BinaryOp::Pipe)
                 return apply(*node.right, { { .expr = node.left.get() } }, expr.range);
             auto const left = visit(*node.left);
@@ -868,6 +966,8 @@ namespace
                 return {};
             }
             auto const right = visit(*node.right);
+            if (node.op == syntax::BinaryOp::Cons)
+                return { .size = sizeOfCons(inside(*node.left), inside(*node.right)) };
             if (!wholeNumberType(expr.id))
                 return {};
             if (node.op == syntax::BinaryOp::Remainder && right.size.relation == SizeRelation::Same)
@@ -876,6 +976,18 @@ namespace
             return left.size.relation == SizeRelation::Same && step != SizeRelation::Unknown
                        ? Value { .size = { .relation = step, .parameter = left.size.parameter } }
                        : Value {};
+        }
+
+        /// @return The size of `head :: tail`. It is known if a pattern gave both names to the parts of one
+        ///         list, since then it has the same elements as that list.
+        [[nodiscard]] Size sizeOfCons(syntax::Expr const& head, syntax::Expr const& tail)
+        {
+            auto const* const first = targetOf(head.id);
+            auto const* const rest = knownOf(tail);
+            return first != nullptr && std::holds_alternative<syntax::Name>(head.node) && rest != nullptr
+                           && rest->list && rest->list->head == *first
+                       ? rest->list->size
+                       : Size {};
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::If const& node)
@@ -917,15 +1029,12 @@ namespace
             for (auto const& arm: arms)
             {
                 bind(*arm.pattern, value);
-                auto const isAny = fitsAll(*arm.pattern);
+                auto const limitsIf = [&](bool fits) {
+                    return subject == nullptr ? std::vector<Limit> {}
+                                              : limitsOfPattern(*subject, *arm.pattern, fits);
+                };
                 auto limits = others;
-                if (!isAny && subject != nullptr)
-                {
-                    add(limits, limitsOfPattern(*subject, *arm.pattern, true));
-                    // Without its guard, the pattern fits in the next arms too, or not.
-                    add(others,
-                        arm.guard ? mentionedIn(*subject) : limitsOfPattern(*subject, *arm.pattern, false));
-                }
+                add(limits, limitsIf(true));
                 visitLimited(limits, [&] {
                     if (!arm.guard)
                     {
@@ -935,20 +1044,24 @@ namespace
                     visit(*arm.guard);
                     visitLimited(limitsIn(*arm.guard, true), [&] { visit(*arm.body); });
                 });
+                // The next arms run if the pattern did not fit, or if the guard is false.
                 if (!arm.guard)
-                    continue;
-                // The next arms run if the guard is false, or if the pattern did not fit.
-                for (auto limit: limitsIn(*arm.guard, false))
-                {
-                    limit.bound = isAny ? limit.bound : Bound::Unknown;
-                    add(others, { limit });
-                }
+                    add(others, limitsIf(false));
+                else if (fitsAll(*arm.pattern))
+                    add(others, limitsIn(*arm.guard, false));
+                else
+                    add(others, eitherOf(limitsIf(false), limitsIn(*arm.guard, false)));
             }
         }
 
         /// @return Whether a pattern matches every value and so tells nothing about it.
         [[nodiscard]] static bool fitsAll(syntax::Pattern const& pattern)
         {
+            if (auto const* const as = std::get_if<syntax::AsPattern>(&pattern.node))
+                return fitsAll(*as->pattern);
+            if (auto const* const tuple = std::get_if<syntax::TuplePattern>(&pattern.node))
+                return std::ranges::all_of(tuple->elements,
+                                           [](syntax::PatternPtr const& each) { return fitsAll(*each); });
             return std::holds_alternative<syntax::NamePattern>(pattern.node)
                    || std::holds_alternative<syntax::WildcardPattern>(pattern.node);
         }
@@ -959,10 +1072,43 @@ namespace
                                                          syntax::Pattern const& pattern,
                                                          bool fits)
         {
-            auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
-            auto const* const truth =
-                literal == nullptr ? nullptr : std::get_if<syntax::BoolLit>(&literal->literal->node);
-            return truth == nullptr ? mentionedIn(subject) : limitsIn(subject, truth->value == fits);
+            // What always fits tells nothing, and nothing comes behind it.
+            if (fitsAll(pattern))
+                return {};
+            if (auto const* const as = std::get_if<syntax::AsPattern>(&pattern.node))
+                return limitsOfPattern(subject, *as->pattern, fits);
+
+            auto all = std::vector<std::vector<Limit>> {};
+            auto const* const alternatives = std::get_if<syntax::OrPattern>(&pattern.node);
+            auto const* const elements = std::get_if<syntax::TuplePattern>(&pattern.node);
+            auto const* const values = std::get_if<syntax::Tuple>(&inside(subject).node);
+            if (alternatives != nullptr)
+            {
+                for (auto const& alternative: alternatives->alternatives)
+                    all.push_back(limitsOfPattern(subject, *alternative, fits));
+            }
+            else if (elements != nullptr && values != nullptr
+                     && elements->elements.size() == values->elements.size())
+            {
+                for (auto const& [element, each]: std::views::zip(values->elements, elements->elements))
+                    if (!fitsAll(*each))
+                        all.push_back(limitsOfPattern(*element, *each, fits));
+            }
+            else
+            {
+                auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
+                auto const* const truth =
+                    literal == nullptr ? nullptr : std::get_if<syntax::BoolLit>(&literal->literal->node);
+                return truth == nullptr ? mentionedIn(subject) : limitsIn(subject, truth->value == fits);
+            }
+            // All elements of a tuple have to fit, but only one alternative.
+            auto limits = std::move(all.front());
+            for (auto const& more: all | std::views::drop(1))
+                if ((elements != nullptr) == fits)
+                    add(limits, more);
+                else
+                    limits = eitherOf(limits, more);
+            return limits;
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::Comprehension const& node)
