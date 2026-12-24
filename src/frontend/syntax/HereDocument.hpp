@@ -95,22 +95,26 @@ struct HereOperator
 [[nodiscard]] bool startsRefusedComment(char before) noexcept;
 
 /// Whether, by the raw text alone, the text of a here-document of a refused line has not ended. It starts in
-/// the next line of the source, whatever is open there, and ends at the first line that is its word.
+/// the next line of the source, whatever is open there, and ends at the first line that is its word. A `<<`
+/// in a comment counts, too, unless it is certain that it is one.
 /// @param source The refused lines.
 /// @param scope The names in scope.
 [[nodiscard]] bool isHereTextOpen(std::string_view source, WordScope const& scope);
+
+/// What must not follow a `<<WORD` on its line.
+struct HereMistake
+{
+    std::string_view what; ///< The end of a message.
+    std::string_view hint; ///< What to do about it.
+};
 
 /// Behind `<<WORD`, its line may only hold more of the command line, since its text starts in the next line:
 /// words, strings and `$(…)` that close there, redirects, `|`, `&&`, `||`, `;`, `&` and further `<<WORD`.
 /// @param rest The line behind the word.
 /// @param scope The names in scope.
-/// @return What else stands there, as the end of a message; nothing if the line is right.
-[[nodiscard]] std::optional<std::string_view> whatCannotFollowHereWord(std::string_view rest,
-                                                                       WordScope const& scope);
-
-/// @param code The source up to a place.
-/// @return Whether a bracket or `$(` is open there.
-[[nodiscard]] bool isInBracketsAt(std::string_view code);
+/// @return What else stands there; nothing if the line is right.
+[[nodiscard]] std::optional<HereMistake> whatCannotFollowHereWord(std::string_view rest,
+                                                                  WordScope const& scope);
 
 /// Where the lines of here-documents end. All readers of a source ask here, so that they agree.
 /// @param below The source behind the line that starts them.

@@ -416,6 +416,131 @@ TEST_CASE("Behind a '<<' and its word, only more of the command line can follow"
     }
 }
 
+TEST_CASE("Only what is open in front of a '<<' counts as a bracket", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    for (std::string_view const head: {
+             "let f (x: 'a) = & cat <<EOF | cat",
+             "let f (x: option<'a>) =\n    & cat <<EOF | cat",
+             "let f () =\n    // see (a\n    & cat <<EOF | cat",
+             "let f () =\n    # smile :-(\n    & cat <<EOF | cat",
+             "let f () =\n    (* a ( b *)\n    & cat <<EOF | cat",
+             "let f () =\n    println $\"{\"(\"}\"\n    & cat <<EOF | cat",
+             "let f () =\n    println $\"({1}\"\n    & cat <<EOF | cat",
+             "let f () =\n    println \"$(echo a) (\"\n    & cat <<EOF | cat",
+             "let f () =\n    println '('\n    & cat <<EOF | cat",
+             "echo 'it(' \"(\" [a] {b} \\(; cat <<EOF | cat",
+         })
+    {
+        auto const input = typedInput(std::format("{}\necho T1\nEOF", head));
+        CAPTURE(head, input.messages);
+        CHECK(input.messages.empty());
+        CHECK_FALSE(input.line.isIncomplete);
+    }
+
+    // What is open is still found, also in a hole and behind such a comment.
+    for (std::string_view const head: {
+             "echo \"$(cat <<EOF | cat",
+             "let x = (& cat <<EOF | cat",
+             "let x = [(& cat <<EOF | cat",
+             "let f () =\n    let x = ( // a )\n        & cat <<EOF | cat",
+             "println $\"{(& cat <<EOF | cat",
+         })
+    {
+        auto const input = typedInput(std::format("{}\necho T1\nEOF", head));
+        CAPTURE(head, input.messages);
+        CHECK(input.messages.contains("are the last thing on their line"));
+        CHECK(input.messages.contains("write '| cat' in a line below the end word"));
+    }
+}
+
+TEST_CASE("What a refused line of a here-document suggests can be typed", "[frontend][prompt][here]")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+
+    struct Refused
+    {
+        std::string_view line;
+        std::string_view problem;
+        std::string_view example; ///< What the hint shows; empty for the rest in a line of its own.
+    };
+
+    for (auto const& [line, problem, example]: {
+             Refused { "cat <<EOF |", "the command behind it", "cat <<EOF | tr a-z A-Z" },
+             Refused { "cat <<EOF &&", "the command behind it", "cat <<EOF && echo done" },
+             Refused { "cat <<EOF ||", "the command behind it", "cat <<EOF || echo failed" },
+             Refused { "cat <<EOF \\", "a '\\' at the end", "cat <<EOF -n" },
+             Refused { "cat <<EOF && # note", "a comment", "cat <<EOF && echo done" },
+             Refused { "cat <<EOF && // it's", "a comment", "cat <<EOF && echo done" },
+             Refused { "cat <<EOF && println 1", "a definition or an expression", "cat <<EOF && echo done" },
+             Refused { "cat <<EOF # note", "a comment", "" },
+             Refused { "cat <<EOF ;# note", "a comment", "" },
+             Refused { "cat <<EOF; true // it's", "a comment", "" },
+             Refused { "cat <<EOF; echo it's", "a string that goes on below", "" },
+             Refused { "cat <<EOF; echo a//it's", "a string that goes on below", "" },
+             Refused { "cat <<EOF; println 1", "a definition or an expression", "" },
+         })
+    {
+        CAPTURE(line);
+        auto const messages = typedInput(std::format("{}\necho T1\nEOF", line)).messages;
+        CAPTURE(messages);
+        CHECK(messages.contains(std::format("and its word, not {}", problem)));
+        CHECK(messages.contains("in a line of its own below the end word") == example.empty());
+        if (example.empty())
+            continue;
+        CHECK(messages.contains(std::format("in front of the text, as in {}", example)));
+        CHECK(typedInput(std::format("{}\necho T1\nEOF", example)).messages.empty());
+    }
+
+    // `|>` takes a value, so the output gets a name.
+    auto const messages = typedInput("cat <<EOF |> println\necho T1\nEOF").messages;
+    CAPTURE(messages);
+    CHECK(messages.contains("let text = $(cat <<EOF, with the ')' below the end word"));
+    CHECK(messages.contains("text |> println"));
+    CHECK(typedInput("let text = $(cat <<EOF\necho T1\nEOF\n)").messages.empty());
+
+    // In brackets, all that follows the word has to move.
+    for (std::string_view const behind: { "| tr a b)\"", "| tr a b", "-n", "> out" })
+    {
+        CAPTURE(behind);
+        auto const refused = typedInput(std::format("echo \"$(cat <<EOF {}\necho T1\nEOF\n)\"", behind));
+        CAPTURE(refused.messages);
+        CHECK(refused.messages.contains(std::format("write '{}' in a line below the end word", behind)));
+        auto const isClosed = behind.contains(')');
+        auto const moved = typedInput(
+            std::format("echo \"$(cat <<EOF\necho T1\nEOF\n{}{}", behind, isClosed ? "" : "\n)\""));
+        CAPTURE(moved.messages);
+        CHECK(moved.messages.empty());
+    }
+    CHECK(typedInput("echo \"$(cat <<EOF)\"\necho T1\nEOF")
+              .messages.contains("close the bracket in a line below the end word"));
+    CHECK(typedInput("echo \"$(cat <<EOF \\\necho T1\nEOF\n)\"").messages.contains("leave the '\\' out"));
+}
+
+TEST_CASE("Of a refused line, a '<<' takes lines unless it stands in a comment for certain",
+          "[frontend][prompt][here]")
+{
+    auto const scope = TestWordScope { "" };
+    CHECK_FALSE(isHereTextOpen("cat <<fi # <<EOF\ntext\nfi", scope));
+    CHECK(isHereTextOpen("cat <<fi # <<EOF\ntext", scope));
+    // None of these is one for certain.
+    for (std::string_view const source: {
+             "cat <<fi repo#12 <<EOF\ntext\nfi",
+             "cat <<fi \"a # <<EOF\ntext\nfi",
+             "cat <<fi 'a # ' <<EOF\ntext\nfi",
+             "cat <<fi \\ # <<EOF\ntext\nfi",
+             "cat << # <<EOF\ntext\n#",
+             "cat <<- # <<EOF\ntext\n#",
+             "echo 'a\nb <<fi # ' <<EOF\ntext\nfi",
+         })
+    {
+        CAPTURE(source);
+        CHECK(isHereTextOpen(source, scope));
+    }
+}
+
 TEST_CASE("A part that is read on its own passes the texts of the parts in front", "[frontend][prompt][here]")
 {
     if (endo::frontend::testing::hasNoHereDocuments())

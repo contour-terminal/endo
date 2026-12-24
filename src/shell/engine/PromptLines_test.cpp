@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iostream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -206,7 +207,7 @@ class KeptMessages final: public PromptMessages
   public:
     void show(Diagnostic const& diagnostic, std::string_view source) override
     {
-        all.push_back(std::format("{} in '{}'", diagnostic.message, source));
+        all.push_back(std::format("{} HINT {} in '{}'", diagnostic.message, diagnostic.hint, source));
     }
 
     void show(std::string_view text) override { all.emplace_back(text); }
@@ -400,6 +401,96 @@ TEST_CASE("PromptLines.a_here_document_is_never_run")
     CAPTURE(typed.messages.all);
     CHECK_FALSE(std::filesystem::exists(typed.written));
     CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_here_document_behind_a_bracket_that_is_none")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto const given = GENERATE(values<HereCase>({
+        { { "let f (x: 'a) = & cat <<EOF | cat", "@", "EOF", "", "f 1" }, "@\n" },
+        { { "let f (x: option<'a>) =", "    & cat <<EOF | cat", "@", "EOF", "", "f (Some 1)" }, "@\n" },
+        { { "let f () =", "    // see (a", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" }, "@\n" },
+        { { "let f () =", "    (* a ( b *)", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" }, "@\n" },
+        { { "let f () =", "    println $\"{\"(\"}\"", "    & cat <<EOF | cat", "@", "EOF", "", "f ()" },
+          "(\n@\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+        CHECK(typed.messages.all.empty());
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+        CHECK(typed.messages.all.empty());
+    }
+    SECTION("as init.endo, which has no here-documents")
+    {
+        std::ignore = typed.lines.runFile(joined(lines) + "\n& echo after\n",
+                                          typed.around.directory / "init.endo",
+                                          endo::frontend::SessionFile::Init,
+                                          Layer::Prompt);
+        CHECK(printedBy(typed).empty());
+        CHECK_FALSE(typed.messages.all.empty());
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+}
+
+// What the hints for a line that ends too early show, and what they say about the rest of the line.
+TEST_CASE("PromptLines.the_way_out_of_a_refused_here_document_works")
+{
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<EOF | tr a-z A-Z", "text", "EOF" }, "TEXT\n" },
+        { { "cat <<EOF && echo done", "text", "EOF" }, "text\ndone\n" },
+        { { "cat <<EOF || echo failed", "text", "EOF" }, "text\n" },
+        { { "cat <<EOF -n", "text", "EOF" }, "     1\ttext\n" },
+        { { "cat <<EOF", "text", "EOF", "# note" }, "text\n" },
+        { { "let text = $(cat <<EOF", "text", "EOF", ")", "text |> println" }, "text\n" },
+        { { "echo \"$(cat <<EOF", "text", "EOF", "| tr a-z A-Z", ")\"" }, "TEXT\n" },
+        { { "echo \"$(cat <<EOF", "text", "EOF", "| tr a-z A-Z)\"" }, "TEXT\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = given.lines;
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+    }
+    CAPTURE(typed.messages.all);
+    CHECK(typed.messages.all.empty());
+}
+
+// The `<<EOF` in the comment starts no text, so the line behind `fi` is code.
+TEST_CASE("PromptLines.a_here_document_in_a_comment_holds_nothing_back")
+{
+    auto typed = TypedLines {};
+    typed.type(std::array { std::string { "cat <<fi # <<EOF" },
+                            typed.command(),
+                            std::string { "fi" },
+                            std::string { "echo C1" } });
+    CAPTURE(typed.messages.all);
+    CHECK(typed.around.output.take() == "C1\n");
+    CHECK_FALSE(typed.messages.all.empty());
+    CHECK_FALSE(std::filesystem::exists(typed.written));
 }
 
 TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
@@ -1709,3 +1800,43 @@ TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
     CAPTURE(typed.messages.all);
     CHECK(typed.around.output.take() == "C1\n");
 }
+// PROBE-BEGIN
+TEST_CASE("PROBE", "[.]")
+{
+    auto in = std::ifstream { "/private/tmp/claude-501/s/770765048184/scratchpad/here-fix/probe.txt" };
+    auto all = std::string { std::istreambuf_iterator<char> { in }, {} };
+    for (auto const part: all | std::views::split(std::string_view { "====\n" }))
+    {
+        auto text = std::string { std::string_view { part } };
+        if (text.ends_with('\n'))
+            text.pop_back();
+        std::cout << "######## " << text << "\n";
+        auto const show = [](std::string_view how, TypedLines& typed) {
+            auto diag = std::string {};
+            std::cout << "-- " << how << ": [" << typed.around.output.take() << "]\n";
+            for (auto const& message: typed.messages.all)
+                std::cout << "   ! " << message.substr(0, 230) << "\n";
+        };
+        {
+            auto typed = TypedLines {};
+            auto lines = std::vector<std::string> {};
+            for (auto const line: text | std::views::split('\n'))
+                lines.emplace_back(std::string_view { line });
+            typed.type(lines);
+            show("typed", typed);
+        }
+        {
+            auto typed = TypedLines {};
+            if (typed.lines.runLine(text).status == InputStatus::Incomplete)
+                typed.lines.refuseIncomplete(text);
+            show("pasted", typed);
+        }
+        {
+            auto typed = TypedLines {};
+            std::ignore = typed.lines.runFile(text + "\n", typed.around.directory / "init.endo",
+                                              endo::frontend::SessionFile::Init, Layer::Prompt);
+            show("init", typed);
+        }
+    }
+}
+// PROBE-END
