@@ -130,6 +130,8 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         { .source = "", .text = "" },
         { .source = "let private a (): i64 = 1\nlet b (): i64 = a ()\n", .text = "\nval b : unit -> i64\n" },
         // Types keep the way they are written.
+        { .source = "gc type Node = { next: ref<option<Node>> }\n",
+          .text = "\ngc type Node = { next: ref<option<Node>> }\n" },
         { .source = "type Port = i64 where self >= 1 && self <= 65535\n",
           .text = "\ntype Port = i64 where self >= 1 && self <= 65535\n" },
         { .source = "/// Two.\r\ntype T<'x> =\r\n    /// One.\r\n    | A of 'x // a\r\n    | B\r\n",
@@ -487,8 +489,8 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             return text.substr(position, next == std::string::npos ? next : next - position);
         };
         for (auto const& type: offered.types | std::views::keys)
-            CHECK((text.contains(std::format("\ntype {} ", type))
-                   || text.contains(std::format("\ntype {}<", type))));
+            CHECK((text.contains(std::format("type {} ", type))
+                   || text.contains(std::format("type {}<", type))));
         for (auto const& [name, value]: offered.values)
         {
             // It stands at the type.

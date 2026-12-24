@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <filesystem>
 #include <format>
 #include <optional>
 
 #include <z3.h>
 
+#include <platform/InstallPaths.hpp>
 #include <verifier/Z3Library.hpp>
 
 #ifdef ENDO_Z3_LIBRARY
-    #include <filesystem>
-
-    #include <platform/InstallPaths.hpp>
     #if defined(_WIN32)
         #include <windows.h>
     #else
@@ -61,14 +60,21 @@ namespace
         return function != nullptr;
     }
 
-    [[nodiscard]] std::optional<Functions> load()
+    [[nodiscard]] std::optional<std::filesystem::path> libraryFile()
     {
         auto const program = platform::executablePath();
         if (!program)
             return std::nullopt;
         // The same place in an installed endo and in the folder where it was built.
-        auto const folder = program->parent_path().parent_path() / "lib" / "endo";
-        auto* const library = openLibrary(folder / ENDO_Z3_LIBRARY);
+        return program->parent_path().parent_path() / "lib" / "endo" / ENDO_Z3_LIBRARY;
+    }
+
+    [[nodiscard]] std::optional<Functions> load()
+    {
+        auto const file = libraryFile();
+        if (!file)
+            return std::nullopt;
+        auto* const library = openLibrary(*file);
         if (library == nullptr)
             return std::nullopt;
         auto z3 = Functions {};
@@ -83,6 +89,12 @@ namespace
         return isWhole ? std::optional { z3 } : std::nullopt;
     }
 #else
+    [[nodiscard]] std::optional<std::filesystem::path> libraryFile()
+    {
+        auto const program = platform::executablePath();
+        return program ? std::optional { std::filesystem::path { *program } } : std::nullopt;
+    }
+
     [[nodiscard]] std::optional<Functions> load()
     {
         return Functions { .setParameter = &::Z3_global_param_set,
@@ -136,6 +148,11 @@ std::unique_ptr<ScriptRunner> loadZ3()
 {
     auto const functions = load();
     return functions ? std::make_unique<Z3>(*functions) : nullptr;
+}
+
+std::optional<std::filesystem::path> z3File()
+{
+    return libraryFile();
 }
 
 } // namespace endo::verifier

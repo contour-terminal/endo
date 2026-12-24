@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type that can reach itself through a ref has no mark
+# expect-error: a 'Node' can reach itself through 'next', so counting alone would never free it
+# mode: check
+
+uses console
+
+type Node = { name: str; next: ref<option<Node>> }
+
+println "a"

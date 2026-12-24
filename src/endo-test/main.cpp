@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "TestFileParser.hpp"
 #include "TestReporter.hpp"
 #include <commands/GlobText.hpp>
+#include <verifier/SolverWorker.hpp>
 
 namespace fs = std::filesystem;
 
@@ -229,6 +231,12 @@ int main(int argc, char* argv[])
     // in every executable, so omitting it is no longer a hang -- but this main() omitting it is how a
     // .endo test's CRT assert once held a ctest run for 58 minutes.
     core::testing::suppressWindowsDialogs();
+
+    // Another one that proves something has started this one to ask Z3, as endo itself does.
+    auto const args = std::span<char const* const> { argv, static_cast<std::size_t>(argc) };
+    if (!args.empty())
+        if (auto const exitCode = endo::verifier::runSolverWorker(args.subspan(1)))
+            return *exitCode;
 
     auto opts = parseArgs(argc, argv);
     if (!opts.has_value())

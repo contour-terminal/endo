@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A file with the line 'requires proof' runs, since all of it is proven
+# expect: 3
+# expect: None
+# expect:
+# mode: check
+
+uses console
+requires proof
+
+let share (total: i64 where self >= 0) (people: i64): option<i64> =
+    if people > 0 then Some (total / people)
+    else None
+
+match share 7 2 with
+| Some each -> println each
+| None -> println "nobody"
+
+println (share 7 0)

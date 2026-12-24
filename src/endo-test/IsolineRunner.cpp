@@ -52,6 +52,7 @@
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/ShellProperties.hpp>
+#include <verifier/InstalledSolver.hpp>
 
 namespace endo::test
 {
@@ -301,7 +302,8 @@ namespace
                     return failed(std::string { ErrorNotFound });
                 return skipped(errors | std::views::transform(&frontend::Diagnostic::message)
                                | std::ranges::to<std::vector>());
-            case program::RejectionKind::Mistake: break;
+            case program::RejectionKind::Mistake:
+            case program::RejectionKind::NotProven: break;
         }
         auto const parseErrors = parseErrorsIn(std::move(source.text), frontend::pathForMessage(source.path));
         std::erase_if(errors, [&](frontend::Diagnostic const& error) {
@@ -687,8 +689,13 @@ namespace
             return failed(source.error());
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), source->searchPaths };
-        auto program = program::compile(
-            source->path, source->text, modules, program::EmbeddedLibrary::instance(), effects);
+        auto program = program::compile(source->path,
+                                        source->text,
+                                        modules,
+                                        program::EmbeddedLibrary::instance(),
+                                        effects,
+                                        codegen::InterruptChecks::InLongRuns,
+                                        { .demand = {}, .solver = verifier::openInstalledSolver });
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))
@@ -713,10 +720,7 @@ std::expected<fs::path, std::string> makeEndoFolder(fs::path const& parent)
     for (auto const character: TestedEndo)
         path += character == '\'' ? std::string { "'\\''" } : std::string { character };
     return files.createDirectories(folder)
-        .and_then([&] {
-            return files.writeFile(script,
-                                   std::format("#!/bin/sh\nexec '{}' \"$@\"\n", path));
-        })
+        .and_then([&] { return files.writeFile(script, std::format("#!/bin/sh\nexec '{}' \"$@\"\n", path)); })
         .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
         .transform([&] { return std::move(folder); })
         .transform_error(

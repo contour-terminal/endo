@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: parseF64 takes infinity, but not not-a-number
+# expect: (Error "not a number", Ok inf)
+# mode: check
+
+uses console
+
+println (parseF64 "nan", parseF64 "inf")

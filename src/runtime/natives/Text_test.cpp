@@ -153,7 +153,6 @@ TEST_CASE("natives.Text.parseF64")
         INFO(text);
         CHECK(natives::parseF64(text) == expected);
     }
-    CHECK(std::isnan(natives::parseF64("nan").value()));
     CHECK(std::signbit(natives::parseF64("-1e-400").value()));
 
     for (std::string_view const text: { "1e309", "-1e99999999999999999999" })
@@ -162,7 +161,7 @@ TEST_CASE("natives.Text.parseF64")
         CHECK(natives::parseF64(text).error() == "the number is too large for an f64");
     }
     for (std::string_view const text:
-         { "", "-", "+1", " 1", "1 ", "1.", ".5", "1e", "1e+", "-nan", "0x10", "infinity" })
+         { "", "-", "+1", " 1", "1 ", "1.", ".5", "1e", "1e+", "nan", "-nan", "0x10", "infinity" })
     {
         INFO(text);
         CHECK(natives::parseF64(text).error() == "not a number");

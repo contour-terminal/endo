@@ -23,6 +23,9 @@ Endo has a new language, and files for older versions need changes.
 - A directory config (`.local-env.endo`) without a right `uses` line does not run any more. Run `endo check --fix` on it,
   look at the change, and allow it again with `dirconfig allow`. In `init.endo` and files that it sources, a missing line
   is a warning, and they run
+- Functions, loops and types can have [contracts](language/contracts.md). They are checked while a program runs, and
+  `endo check --prove` proves that no check can fail
+- A file with the line `requires proof` runs only if all of it is proven, and `endo --proven FILE` asks that of any file
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
 
 **Editors**

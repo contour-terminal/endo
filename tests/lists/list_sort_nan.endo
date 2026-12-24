@@ -10,7 +10,8 @@
 
 uses console
 
-let nan = 0.0 / 0.0
+let zero = 0.0
+let nan = zero / zero
 
 println (sort [2.0; nan; -1.0; nan; 1.0])
 [(nan, "a"); (1.0, "b"); (nan, "c"); (1.0, "d"); (0.5, "e")] |> sortBy (_.fst) |> println

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A file with the line 'requires proof' does not run if something in it is not proven
+
+uses console
+requires proof
+
+let share (total: i64 where self >= 0) (people: i64): i64 = total / people
+
+println (share 7 2)

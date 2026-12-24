@@ -141,6 +141,11 @@ TEST_CASE("Type declarations", "[frontend][parser]")
           "(type Vec 'a (: 'n bigint) (list 'a) where (== (call length self) 'n))" },
         { "type Vec<'a>= list<'a> where p self", "(type Vec 'a (list 'a) where (call p self))" },
         { "type F =\n    i64 -> str\n    where p self", "(type F (-> i64 str) where (call p self))" },
+        { "gc type N = { x: i64 }", "(type gc N (record (: x i64)))" },
+        { "/// One.\ngc type N<'a> = | A of 'a\nf", "(type gc N 'a (union (A 'a)))\nf" },
+        { "module M =\n    gc type N = { x: i64 }", "(module M (block (type gc N (record (: x i64)))))" },
+        { "let gc = 1\ngc", "(let gc 1)\ngc" },
+        { "gc 5", "(call gc 5)" },
         { "type Point = { x: i64; y: i64 }", "(type Point (record (: x i64) (: y i64)))" },
         { "type P =\n    { x: i64 where self > 0\n      type: 'str -> list<str> }",
           "(type P (record (: x (where i64 (> self 0))) (: type (-> 'str (list str)))))" },
@@ -200,6 +205,10 @@ TEST_CASE("Definitions with clauses", "[frontend][parser]")
         { "let rec f x\n    decreases x\n  = g x\nand g x\n    decreases x\n  = f x",
           "(let rec f (x) (decreases x) (call g x) and g (x) (decreases x) (call f x))" },
         { "uses fs.read, net\nf x", "(uses fs.read net)\n(call f x)" },
+        { "uses net\nrequires proof\nf x", "(uses net)\n(requires proof)\n(call f x)" },
+        { "requires proof # all of it\n\nf x", "(requires proof)\n(call f x)" },
+        { "requires proof", "(requires proof)" },
+        { "let proof = 1", "(let proof 1)" },
         { "uses none\n'a' |> f", "(uses none)\n(|> \"a\" f)" },
         { "while a do\n    invariant x > 0\n    invariant 'n > 0\n    decreases y\n    'a' |> f\n    g",
           "(while a (invariant (> x 0)) (invariant (> 'n 0)) (decreases y) (block (|> \"a\" f) g))" },
@@ -439,4 +448,30 @@ TEST_CASE("The parts of a type declaration have ranges of their own", "[frontend
     auto const& vector = std::get<NamedType>(first.parts.back().type->node);
     CHECK(textAt(Source, vector.arguments.back()->range) == "('n + 1)");
     CHECK(textAt(Source, declaration.condition->range) == "p self");
+}
+
+TEST_CASE("The mark of a type belongs to its declaration", "[frontend][parser]")
+{
+    constexpr auto Source = std::string_view { "gc type N = { x: i64 }" };
+    auto const result = parsed(Source);
+    REQUIRE(result.diagnostics.empty());
+    auto const& statement = *result.file.statements.front();
+    CHECK(textAt(Source, statement.range) == Source);
+    auto const& declaration = std::get<TypeDecl>(statement.node);
+    REQUIRE(declaration.collected.has_value());
+    CHECK(textAt(Source, *declaration.collected) == "gc");
+}
+
+TEST_CASE("A marked type is the next definition behind a missing bracket", "[frontend][parser]")
+{
+    auto const result = parsed("let f = (1 +\ngc type N = { x: i64 }\nlet a = 1");
+    CHECK(result.diagnostics.size() == 1);
+    CHECK(std::ranges::any_of(result.file.statements, [](StmtPtr const& each) {
+        auto const* const type = std::get_if<TypeDecl>(&each->node);
+        return type != nullptr && type->collected.has_value();
+    }));
+    // On a line of its own, it is a name.
+    auto const alone = parsed("gc\ntype N = { x: i64 }");
+    REQUIRE(alone.file.statements.size() == 2);
+    CHECK_FALSE(std::get<TypeDecl>(alone.file.statements.back()->node).collected.has_value());
 }

@@ -179,6 +179,7 @@ TEST_CASE("PromptRest: what a faulty text would define", "[frontend][prompt][res
     CHECK(definitionsIn("let rec f x = ) and g x = 1") == Names { { "f", "g" } });
     CHECK(definitionsIn("let f = \"a and b\"") == Names { { "f" } });
     CHECK(definitionsIn("type T = )") == Names { { "T" } });
+    CHECK(definitionsIn("gc type T = )") == Names { { "T" } });
     CHECK(definitionsIn("type git") == Names { {} });
     CHECK(definitionsIn("module load gcc") == Names { {} });
     CHECK(definitionsIn("echo a ); let b = 1 && let c = 2") == Names { {}, { "b" }, { "c" } });
