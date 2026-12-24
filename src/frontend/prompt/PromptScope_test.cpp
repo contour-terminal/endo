@@ -145,7 +145,11 @@ endo::typedtree::ExprId importOfFirst(TestTree& t)
         t.i64);
 }
 
-SessionUses const UsesFirst { .imports = { { .session = "session:1", .name = "t" } }, .kept = {} };
+/// @return What a session uses that holds on to `t` of the first one.
+SessionUses usesFirst()
+{
+    return { .imports = { { .session = "session:1", .name = "t" } }, .kept = {} };
+}
 
 } // namespace
 
@@ -378,7 +382,7 @@ TEST_CASE("PromptScope: what is released", "[frontend][prompt][scope]")
     SECTION("not what a function of a later line uses")
     {
         sessions.add("session:1", "let t = 1");
-        sessions.add("session:2", "let f () = 1", UsesFirst);
+        sessions.add("session:2", "let f () = 1", usesFirst());
         CHECK(sessions.add("session:3", "let t = 2").empty());
         CHECK(sessions.add("session:4", "let t = 3") == Released { { .session = "session:3", .name = "t" } });
         CHECK(sessions.add("session:5", "let f () = 2")
@@ -402,7 +406,7 @@ TEST_CASE("PromptScope: what is released", "[frontend][prompt][scope]")
     SECTION("what a config defines, when it is closed, unless something uses it")
     {
         sessions.add("session:1", "let t = 1\nlet u = 1", {}, ConfigLayer);
-        sessions.add("session:2", "let f () = 1", UsesFirst);
+        sessions.add("session:2", "let f () = 1", usesFirst());
         CHECK(sessions.scope.close(ConfigLayer) == Released { { .session = "session:1", .name = "u" } });
     }
     SECTION("no type")

@@ -445,7 +445,7 @@ void Parser::checkVariable(std::string_view name, SourceRange const& range)
                  "write a command of its own that sets '{}', or its value instead of '${}'", name, name));
         return;
     }
-    auto const environment = std::format("(env \"{}\" ?| \"\")", shownCode(name));
+    auto const environment = std::format(R"((env "{}" ?| ""))", shownCode(name));
     auto const meaning = _scope->meaningOf(name);
     auto const isOwn = std::ranges::contains(_ownNames, name);
     auto const isUser = meaning.origin == WordOrigin::User;

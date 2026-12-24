@@ -140,7 +140,7 @@ TEST_CASE("PromptAlias: where the words end", "[frontend][prompt][alias]")
              { .line = "ll -a # all", .tree = "(call ll (words -a))" },
              { .line = "& ll -a", .tree = "(command (run ll -a))" },
              // In an expression it is called like every function.
-             { .line = "let a = ll \"a\" \"b\"", .tree = "(let a (call ll \"a\" \"b\"))" },
+             { .line = R"(let a = ll "a" "b")", .tree = R"((let a (call ll "a" "b")))" },
          }))
     {
         CAPTURE(line);
@@ -156,7 +156,7 @@ TEST_CASE("PromptAlias: parameters in front of the list", "[frontend][prompt][al
              { .line = "at src -a", .tree = "(call at \"src\" (words -a))" },
              { .line = "at src", .tree = "(call at \"src\" (list))" },
              { .line = R"(at "my dir" *.c)", .tree = R"((call at "my dir" (words (word (glob *) .c))))" },
-             { .line = "at (\"a\" + \"b\") c", .tree = "(call at (+ \"a\" \"b\") (words c))" },
+             { .line = R"(at ("a" + "b") c)", .tree = R"((call at (+ "a" "b") (words c)))" },
          }))
     {
         CAPTURE(line);

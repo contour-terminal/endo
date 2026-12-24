@@ -26,7 +26,7 @@ namespace
 {
 
 constexpr auto Definitions = std::string_view {
-    "let name = \"a\" ; let xs = [1; 2] ; let now2 () = 3 ; let greet name = name ; let export NAME = \"a\""
+    R"(let name = "a" ; let xs = [1; 2] ; let now2 () = 3 ; let greet name = name ; let export NAME = "a")"
 };
 
 /// A line that has been read, with what was reported.
@@ -140,10 +140,10 @@ TEST_CASE("PromptVariables: no word becomes a path from the root", "[frontend][p
         { .typed = "rm -rf ${DIR}/* b",
           .contains = "${DIR} is not set or empty, so '${DIR}/*' would mean '/*'" },
         { .typed = "rm -rf $(pwd)/x", .contains = "$(pwd) is empty, so '$(pwd)/x' would mean '/x'" },
-        { .typed = "rm -rf \"$(ls \"/a\")/x\"", .contains = "would mean '/x'" },
+        { .typed = R"(rm -rf "$(ls "/a")/x")", .contains = "would mean '/x'" },
         { .typed = "rm \"$(git\nlog)/x\" b", .contains = "$(git is empty, so '$(git' would mean '/x'" },
         { .typed = "rm $A$B/x", .contains = "$A$B is not set or empty, so '$A$B/x' would mean '/x'" },
-        { .typed = "rm \"$A\"\"$B/x\"", .contains = "$A$B is not set or empty" },
+        { .typed = R"(rm "$A""$B/x")", .contains = "$A$B is not set or empty" },
         { .typed = "rm \"\"$A/x", .contains = "would mean '/x'" },
         { .typed = "rm $A{/x,/y}", .contains = "would mean '{/x,/y}'" },
         { .typed = "echo a > $DIR/x", .contains = "would mean '/x'" },
@@ -165,7 +165,7 @@ TEST_CASE("PromptVariables: no word becomes a path from the root", "[frontend][p
                                    "rm \"$DIR x/y\"",
                                    "echo $?/x",
                                    "echo \"$?/x\"",
-                                   "rm $\"{env \"DIR\" ?| \"\"}/x\"",
+                                   R"(rm $"{env "DIR" ?| ""}/x")",
                                    "println \"$DIR/x\"" })
     {
         CAPTURE(text);
@@ -187,7 +187,7 @@ TEST_CASE("PromptVariables: outputs", "[frontend][prompt][words]")
         { .typed = "echo \"a $(date '+%d x') b\" c", .inFile = "& echo $\"a {(& date '+%d x')?} b\" c" },
         { .typed = "echo \"a\n$(git\nlog) b\" c", .inFile = "& echo $\"a\n{(& git log)?} b\" c" },
         { .typed = "$(b) |> println", .inFile = "(& b)? |> println" },
-        { .typed = "echo $\"{\"$(a)\"}/b\" c", .inFile = "& echo $\"{$\"{(& a)?}\"}/b\" c" },
+        { .typed = "echo $\"{\"$(a)\"}/b\" c", .inFile = R"(& echo $"{$"{(& a)?}"}/b" c)" },
     });
     for (auto const& [text, inFile]: Cases)
     {
@@ -213,15 +213,15 @@ TEST_CASE("PromptVariables: outputs", "[frontend][prompt][words]")
 TEST_CASE("PromptVariables: values in expressions", "[frontend][prompt][words]")
 {
     constexpr auto Cases = std::to_array<SameCase>({
-        { .typed = "let dir = $HOME", .inFile = "let dir = (env \"HOME\" ?| \"\")" },
-        { .typed = "let HOME = $HOME", .inFile = "let HOME = (env \"HOME\" ?| \"\")" },
+        { .typed = "let dir = $HOME", .inFile = R"(let dir = (env "HOME" ?| ""))" },
+        { .typed = "let HOME = $HOME", .inFile = R"(let HOME = (env "HOME" ?| ""))" },
         { .typed = "let user = $(whoami)", .inFile = "let user = (& whoami)?" },
-        { .typed = "println \"$HOME\\n\\$a\"", .inFile = "println $\"{(env \"HOME\" ?| \"\")}\\n\\$a\"" },
-        { .typed = "if $USER == \"root\" then println \"r\"",
-          .inFile = "if (env \"USER\" ?| \"\") == \"root\" then println \"r\"" },
-        { .typed = "echo $\"{$HOME}/b\"", .inFile = "& echo $\"{(env \"HOME\" ?| \"\")}/b\"" },
-        { .typed = "println $HOME 1", .inFile = "println (env \"HOME\" ?| \"\") 1" },
-        { .typed = "$HOME |> println", .inFile = "(env \"HOME\" ?| \"\") |> println" },
+        { .typed = R"(println "$HOME\n\$a")", .inFile = R"(println $"{(env "HOME" ?| "")}\n\$a")" },
+        { .typed = R"(if $USER == "root" then println "r")",
+          .inFile = R"(if (env "USER" ?| "") == "root" then println "r")" },
+        { .typed = "echo $\"{$HOME}/b\"", .inFile = R"(& echo $"{(env "HOME" ?| "")}/b")" },
+        { .typed = "println $HOME 1", .inFile = R"(println (env "HOME" ?| "") 1)" },
+        { .typed = "$HOME |> println", .inFile = R"((env "HOME" ?| "") |> println)" },
     });
     for (auto const& [text, inFile]: Cases)
     {
@@ -254,7 +254,7 @@ TEST_CASE("PromptVariables: a name of the user is no variable", "[frontend][prom
         { .typed = "let f x = println \"$x\"", .contains = "(x) for it" },
         { .typed = "xs |> map (fun y -> $y)", .contains = "(y) for it" },
         { .typed = "for f in [\"a\"] do & echo $f", .contains = "(f) for it" },
-        { .typed = "match Some \"a\" with | Some z -> $z | None -> \"\"", .contains = "(z) for it" },
+        { .typed = R"(match Some "a" with | Some z -> $z | None -> "")", .contains = "(z) for it" },
         { .typed = "echo $(now2)", .contains = "(now2 ()) for the function, or $(& now2)" },
     });
     for (auto const& [text, part]: Cases)
@@ -278,7 +278,7 @@ TEST_CASE("PromptVariables: what would silently mean something else is an error"
         { .typed = "echo \"$UID\"", .contains = "$(id -u)" },
         { .typed = "echo $_", .contains = "only other shells set" },
         { .typed = "echo $LINES", .contains = "$(tput lines)" },
-        { .typed = "kill $PPID", .contains = "write (env \"PPID\" ?| \"\") to read it all the same" },
+        { .typed = "kill $PPID", .contains = R"(write (env "PPID" ?| "") to read it all the same)" },
         { .typed = "echo $path", .contains = "$PATH" },
         { .typed = "echo $HOME\xc3\xa4", .contains = "${HOME}" },
         { .typed = "echo \"$HOME\xc3\xa4\"", .contains = "${HOME}" },
@@ -288,8 +288,8 @@ TEST_CASE("PromptVariables: what would silently mean something else is an error"
         { .typed = "echo $((1))", .contains = "$((…))" },
         { .typed = "echo ${A:-b}", .contains = "${…}" },
         { .typed = "let $x = 1", .contains = "expected a name or pattern, but found '$x'" },
-        { .typed = "match \"a\" with | \"$x\" -> 1 | _ -> 2", .contains = "is not replaced in this string" },
-        { .typed = "println \"a\\qb\"", .contains = "'\\q' is no escape" },
+        { .typed = R"(match "a" with | "$x" -> 1 | _ -> 2)", .contains = "is not replaced in this string" },
+        { .typed = R"(println "a\qb")", .contains = "'\\q' is no escape" },
     });
     for (auto const& [text, part]: Cases)
     {

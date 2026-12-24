@@ -49,7 +49,7 @@ struct SessionUses
     std::set<std::string, std::less<>> kept;
     /// What its functions use while they run, by their exported names. When a function is released, nothing
     /// can call it any more, so it does not hold on to this either.
-    std::map<std::string, std::set<ReleasedDefinition>, std::less<>> byFunction {};
+    std::map<std::string, std::set<ReleasedDefinition>, std::less<>> byFunction;
     /// Whether it has a command that can change the names in scope, or uses a function that has one.
     syntax::NameChange nameChange {};
 };

@@ -209,7 +209,8 @@ namespace
         };
         auto const& giver = command->stages[command->stages.size() - 2];
         auto const* const taker = std::get_if<syntax::FunctionStage>(&command->stages.back());
-        if (taker == nullptr || !isInPlace(giver))
+        auto const* const taken = taker == nullptr ? nullptr : taker->function.get();
+        if (taken == nullptr || !isInPlace(giver))
             return {};
         // Between the two functions stands `) | (`.
         auto const front = textAt(source,
@@ -217,8 +218,9 @@ namespace
                                     .column = expr->range.column,
                                     .endLine = place.endLine,
                                     .endColumn = place.endColumn });
-        auto const* const inner = std::get_if<syntax::Paren>(&taker->function->node);
-        auto const next = textAt(source, inner == nullptr ? taker->function->range : inner->inner->range);
+        auto const* const paren = std::get_if<syntax::Paren>(&taken->node);
+        auto const* const shown = paren == nullptr || !paren->inner ? taken : paren->inner.get();
+        auto const next = textAt(source, shown->range);
         if (front.empty() || next.empty())
             return {};
         return std::format("({}{}))? |> {}", front.starts_with('&') ? "" : "& ", front, next);
