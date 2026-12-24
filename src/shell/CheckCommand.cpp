@@ -24,6 +24,7 @@
 
 #include "CheckFixes.hpp"
 #include "CheckSignatures.hpp"
+#include "SourceFolder.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
@@ -277,16 +278,6 @@ namespace
     // }}}
     // {{{ Files
 
-    /// Folders with files that other programs made. Hidden folders are left out too.
-    constexpr auto SkippedFolders = std::to_array<std::string_view>({ "build", "node_modules" });
-
-    /// @return Whether a folder that was found is searched.
-    [[nodiscard]] bool isSearched(std::filesystem::path const& folder)
-    {
-        auto const name = frontend::pathForMessage(folder.filename());
-        return !name.starts_with('.') && !std::ranges::contains(SkippedFolders, name);
-    }
-
     /// @return An error about a whole file or folder.
     [[nodiscard]] Diagnostic failure(std::string message, std::filesystem::path const& path)
     {
@@ -297,60 +288,49 @@ namespace
                  .hint = {} };
     }
 
-    /// Searches a folder. Links to folders are not followed.
+    /// Searches a folder.
     /// @param signatures With Yes, only modules are looked for.
+    /// @param leadingOut Receives the links that lead out of it.
     /// @return The files with Endo source in it and below, in order, or why there are none.
     [[nodiscard]] std::expected<std::vector<std::filesystem::path>, Diagnostic> filesBelow(
-        FileSystem const& fs, std::filesystem::path const& root, Signatures signatures)
+        FileSystem const& fs,
+        std::filesystem::path const& root,
+        Signatures signatures,
+        std::set<std::filesystem::path>& leadingOut)
     {
-        auto const isWanted = [&](std::filesystem::path const& file) {
-            return signatures == Signatures::No || frontend::fileKindOf(file) == typedtree::FileKind::Module;
-        };
-        auto files = std::vector<std::filesystem::path> {};
-        auto folders = std::vector { root };
-        while (!folders.empty())
-        {
-            auto const folder = std::move(folders.back());
-            folders.pop_back();
-            auto const entries = fs.listDirectory(folder);
-            if (!entries)
-                return std::unexpected(failure("cannot read this folder", folder));
-            for (auto const& entry: *entries)
-            {
-                auto path = folder / entry.path.filename();
-                if (fs.isDirectory(path))
-                {
-                    if (!entry.isSymlink && isSearched(path))
-                        folders.push_back(std::move(path));
-                }
-                else if (path.extension() == frontend::EndoExtension && isWanted(path)
-                         && fs.isRegularFile(path))
-                {
-                    files.push_back(std::move(path));
-                }
-            }
-        }
-        if (files.empty())
+        auto found = findSourceFiles(fs, root, SearchedFolders::Source);
+        if (!found)
+            return std::unexpected(failure("cannot read this folder", found.error().folder));
+        leadingOut.insert(found->leadingOut.begin(), found->leadingOut.end());
+        if (signatures == Signatures::Yes)
+            std::erase_if(found->files, [](std::filesystem::path const& file) {
+                return frontend::fileKindOf(file) != typedtree::FileKind::Module;
+            });
+        if (found->files.empty())
             return std::unexpected(failure(signatures == Signatures::Yes
                                                ? "there is no module in this folder"
                                                : "there is no .endo file in this folder",
                                            root));
-        std::ranges::sort(files);
-        return files;
+        return std::move(found->files);
     }
 
     /// Reads the files.
     /// @param paths The files and folders that were asked for.
     /// @param signatures With Yes, only the modules in a folder count.
+    /// @param leadingOut Receives the links that lead out of the folders.
     /// @return The files, or an error for each path that is of no use.
     [[nodiscard]] std::expected<std::vector<InputFile>, std::vector<Diagnostic>> readFiles(
-        FileSystem const& fs, std::span<std::filesystem::path const> paths, Signatures signatures)
+        FileSystem const& fs,
+        std::span<std::filesystem::path const> paths,
+        Signatures signatures,
+        std::set<std::filesystem::path>& leadingOut)
     {
         auto inputs = std::vector<InputFile> {};
         auto failures = std::vector<Diagnostic> {};
         for (auto const& path: paths)
         {
-            auto files = fs.isDirectory(path) ? filesBelow(fs, path, signatures) : std::vector { path };
+            auto files =
+                fs.isDirectory(path) ? filesBelow(fs, path, signatures, leadingOut) : std::vector { path };
             if (!files)
             {
                 failures.push_back(std::move(files.error()));
@@ -396,9 +376,11 @@ namespace
         Extent proofs {};  ///< For duties(). They are in the tree, and not every file has one.
         Extent support {}; ///< For what is not supported yet, which is found only after all errors are gone.
         Extent text {};    ///< For the clauses and manual resources, which need text that can be parsed.
-        Extent effects {}; ///< For the effects.
-        Extent endings {}; ///< For the loops and functions that wait for a proof, if they were looked for.
-        Extent imports {}; ///< Whether all modules that it imports were checked.
+        /// For the effects, and for the loops and functions that wait for a proof. Without EffectChecks::On,
+        /// nobody has looked for them.
+        Extent effects {};
+        EffectChecks checks {}; ///< Whether effects were checked.
+        Extent imports {};      ///< Whether all modules that it imports were checked.
 
         /// @return How many diagnostics have the severity.
         [[nodiscard]] std::size_t count(Severity severity) const
@@ -530,7 +512,7 @@ namespace
             return std::pair { entry.kind, entry.origin };
         });
 
-        auto report = Report { .origin = file.origin, .result = {} };
+        auto report = Report { .origin = file.origin, .result = {}, .checks = effects };
         auto& whole = report.result;
         whole.file = std::move(file.name);
         auto diagnostics = DiagnosticMerger { whole.diagnostics };
@@ -543,10 +525,7 @@ namespace
             if (!whole.tree || (result.tree && result.tree->marks().size() > whole.tree->marks().size()))
                 whole.tree = std::move(result.tree);
             if (!result.effects)
-            {
                 report.effects = Extent::Part;
-                report.endings = effects == EffectChecks::On ? Extent::Part : Extent::All;
-            }
             else if (!whole.effects)
                 whole.effects = result.effects;
             merge(whole.waiting, std::move(result.waiting));
@@ -935,8 +914,12 @@ namespace
         { .label = "waiting for a proof",
           .name = "what waits for a proof",
           .known = waitingIn,
+          // Without the checks, the last line of the summary says that nobody looks for loops.
           .isKnown =
-              [](Report const& report) { return isTextKnown(report) && report.endings == Extent::All; },
+              [](Report const& report) {
+                  return isTextKnown(report)
+                         && (report.checks == EffectChecks::Off || report.effects == Extent::All);
+              },
           .others = {},
           .places = waitingPlaces,
           .needed = {} },
@@ -1041,23 +1024,39 @@ namespace
         }
     }
 
-    /// Prints the summary. Modules that were only imported count too, but not as files.
-    void printSummary(std::ostream& out, std::span<Report const> reports, EffectChecks effects)
+    /// Names the files that nobody could check for effects, although they have no error themselves.
+    void printUnexamined(std::ostream& out, std::span<Report const> reports)
+    {
+        for (auto const& report: reports)
+            if (report.checks == EffectChecks::On && report.effects == Extent::Part
+                && report.count(Severity::Error) == 0)
+                out << std::format("effects not checked, since a module has errors: {}\n",
+                                   report.result.file);
+    }
+
+    /// Prints the summary. `uncorrected` is the number of files that `--fix` had to leave as they were: with
+    /// one of them, it is not `ok`. Modules that were only imported count too, but not as files.
+    void printSummary(std::ostream& out,
+                      std::span<Report const> reports,
+                      EffectChecks effects,
+                      std::size_t uncorrected)
     {
         auto const files = std::ranges::count(reports, Origin::Asked, &Report::origin);
         auto const errors = sumOf(reports, [](Report const& each) { return each.count(Severity::Error); });
         auto const warnings =
             sumOf(reports, [](Report const& each) { return each.count(Severity::Warning); });
-        out << std::format("{}: {}, {}{}\n",
-                           errors == 0 ? "ok" : "failed",
+        out << std::format("{}: {}, {}{}{}\n",
+                           errors == 0 && uncorrected == 0 ? "ok" : "failed",
                            counted(static_cast<std::size_t>(files), " file", " files"),
                            errors == 0 ? "no errors" : counted(errors, " error", " errors"),
-                           warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"));
+                           warnings == 0 ? "" : ", " + counted(warnings, " warning", " warnings"),
+                           uncorrected == 0 ? "" : std::format(", {} not corrected", uncorrected));
         auto findings = std::vector<Finding> {};
         for (auto const& line: SummaryLines)
             if (line.needed == EffectChecks::Off || effects == EffectChecks::On)
                 findings.push_back(findingOf(line, reports));
         printFindings(out, findings);
+        printUnexamined(out, reports);
         if (effects == EffectChecks::Off && !reports.empty())
             out << std::format("not checked yet in any file: {}\n",
                                NeverChecked | std::views::join_with(std::string_view { ", " })
@@ -1189,8 +1188,10 @@ namespace
                  { "dutiesKnown", report.proofs == Extent::All },
                  // Inside of something that is not supported, nobody looked for more.
                  { "kindsNotSupportedKnown", report.proofs == Extent::All },
-                 { "waitingKnown", report.text == Extent::All && report.endings == Extent::All },
+                 { "waitingKnown", report.text == Extent::All && report.effects == Extent::All },
                  { "effectsKnown", areEffectsKnown(report) },
+                 // What a file declares is known without the checks, what it does is not.
+                 { "unlimitedEffectsKnown", areEffectsKnown(report) },
                  { "manualKnown", report.text == Extent::All } };
     }
 
@@ -1216,32 +1217,50 @@ namespace
     // }}}
     // {{{ Corrections
 
-    /// Corrects the files and tells what became of each.
-    /// @return The exit status, as far as the corrections decide it.
-    [[nodiscard]] int correctFiles(std::ostream& out,
-                                   std::ostream& err,
-                                   FileSystem const& fs,
-                                   frontend::ModuleSource& modules,
-                                   std::span<InputFile const> inputs,
-                                   ErrorStyle style)
+    /// What the corrections mean for the rest of the command.
+    struct Corrections
     {
-        auto status = EXIT_SUCCESS;
+        int status = EXIT_SUCCESS;   ///< The exit status, as far as they decide it.
+        std::size_t uncorrected = 0; ///< How many files were left as they were.
+    };
+
+    /// Corrects the files and tells what became of each.
+    [[nodiscard]] Corrections correctFiles(std::ostream& out,
+                                           std::ostream& err,
+                                           FileSystem const& fs,
+                                           frontend::ModuleSource& modules,
+                                           std::span<InputFile const> inputs,
+                                           CheckSettings const& settings)
+    {
+        // Afterwards, a file has lost its other names.
+        auto shared = std::set<std::filesystem::path> {};
+        if (settings.namesOf)
+            for (auto const& input: inputs)
+                if (settings.namesOf(input.path) > 1)
+                    shared.insert(input.path);
+
         auto const outcome = fixFiles(fs, modules, inputs);
+        auto result = Corrections { .uncorrected = outcome.failures.size() };
         for (auto const& [kind, path, message]: outcome.failures)
         {
-            auto const isWritten = kind == FixFailureKind::NotWritten;
-            print(err,
-                  failure(std::format("this file {}: {}",
-                                      isWritten ? "cannot be written" : "is not corrected",
-                                      message),
-                          path),
-                  {},
-                  style);
-            status = std::max(status, isWritten ? ExitUsage : EXIT_FAILURE);
+            auto const isUnwritten = kind == FixFailureKind::NotWritten;
+            auto const* const what = isUnwritten ? "cannot be written" : "is not corrected";
+            print(
+                err, failure(std::format("this file {}: {}", what, message), path), {}, settings.errorStyle);
+            result.status = std::max(result.status, isUnwritten ? ExitUsage : EXIT_FAILURE);
         }
         for (auto const& path: outcome.corrected)
-            out << std::format("corrected: {}\n", frontend::pathForMessage(path));
-        return status;
+        {
+            auto const target =
+                fs.isSymlink(path)
+                    ? std::format(" (a link to {})", frontend::pathForMessage(fs.weaklyCanonical(path)))
+                    : std::string {};
+            out << std::format("corrected: {}{}{}\n",
+                               frontend::pathForMessage(path),
+                               target,
+                               shared.contains(path) ? "; its other names keep the old text" : "");
+        }
+        return result;
     }
 
     /// Names the modules that need a correction and have not been given.
@@ -1341,8 +1360,10 @@ namespace
             return EXIT_SUCCESS;
         }
 
+        auto const isFixing = options->fix == Fix::Yes;
+        auto leadingOut = std::set<std::filesystem::path> {};
         auto const read = [&] {
-            return readFiles(fs, options->paths, options->signatures)
+            return readFiles(fs, options->paths, options->signatures, leadingOut)
                 .transform_error([&](std::vector<Diagnostic> const& failures) {
                     for (auto const& failure: failures)
                         print(err, failure, {}, settings.errorStyle);
@@ -1350,24 +1371,26 @@ namespace
                 });
         };
         auto inputs = read();
+        for (auto const& link: leadingOut)
+            err << leadsOutMessage(link, isFixing ? "correct" : "check");
         if (!inputs)
             return inputs.error();
 
         auto searchPaths = options->modulePaths;
         searchPaths.append_range(settings.modulePaths);
         auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
-        auto const isFixing = options->fix == Fix::Yes;
         auto const isWritingSignatures = options->signatures == Signatures::Yes;
         auto const effects = isFixing || isWritingSignatures ? EffectChecks::On : settings.effects;
-        auto status = EXIT_SUCCESS;
+        auto corrections = Corrections {};
         if (isFixing)
         {
-            status = correctFiles(out, err, fs, modules, *inputs, settings.errorStyle);
+            corrections = correctFiles(out, err, fs, modules, *inputs, settings);
             // What the files have now is what counts.
             inputs = read();
             if (!inputs)
                 return inputs.error();
         }
+        auto status = corrections.status;
         auto reports = checkFiles(modules, *inputs, effects);
         // Signatures have effects in any case.
         auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules, EffectChecks::On };
@@ -1383,7 +1406,7 @@ namespace
                 printDiagnostics(err, reports, settings.errorStyle);
                 if (isFixing)
                     printUntouched(out, reports);
-                printSummary(out, reports, effects);
+                printSummary(out, reports, effects, corrections.uncorrected);
                 break;
             case Output::Json: printJson(out, reports, effects); break;
             case Output::Tree:

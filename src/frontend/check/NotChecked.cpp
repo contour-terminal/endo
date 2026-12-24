@@ -179,7 +179,7 @@ std::vector<Waiting> findWaiting(syntax::File const& file, typedtree::FileKind k
 
 std::vector<EffectUse> findUnlimitedEffects(syntax::File const& file,
                                             typedtree::FileKind kind,
-                                            EffectsOfFile const& effects)
+                                            std::optional<EffectsOfFile> const& effects)
 {
     auto uses = std::vector<EffectUse> {};
     auto const add = [&](SourceRange const& range, typedtree::Effect effect, EffectOrigin origin) {
@@ -201,9 +201,12 @@ std::vector<EffectUse> findUnlimitedEffects(syntax::File const& file,
     auto const places = EffectPlaces { file, kind };
     for (auto const* const list: places.lists())
         addDeclared(*list);
-    addFound(effects.main);
-    for (auto const& [_, body]: effects.bodies)
-        addFound(body);
+    if (effects)
+    {
+        addFound(effects->main);
+        for (auto const& [_, body]: effects->bodies)
+            addFound(body);
+    }
 
     // A function and the one around it can have the same cause.
     std::ranges::sort(uses);

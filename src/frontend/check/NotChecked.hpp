@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,11 +79,11 @@ struct EffectUse
 /// and `diverge`, which may never finish.
 /// @param file The file.
 /// @param kind What kind of file it is.
-/// @param effects Its effects.
+/// @param effects Its effects. Without them, only what it declares is found.
 /// @return The places in their order.
 [[nodiscard]] std::vector<EffectUse> findUnlimitedEffects(syntax::File const& file,
                                                           typedtree::FileKind kind,
-                                                          EffectsOfFile const& effects);
+                                                          std::optional<EffectsOfFile> const& effects);
 
 /// @param file The file. It can have errors.
 /// @return Every `let manual` with all that belongs to it, in their order.

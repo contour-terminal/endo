@@ -108,6 +108,12 @@ class LateBuffer: public std::stringbuf
     return static_cast<std::size_t>(std::ranges::distance(text | std::views::split(part))) - 1;
 }
 
+/// @return What a file has.
+[[nodiscard]] std::string textOf(core::platform::FileSystem const& files, std::filesystem::path const& path)
+{
+    return files.readFile(path).value_or("<cannot be read>");
+}
+
 /// @return The value of `file` of each entry.
 [[nodiscard]] std::vector<std::string> namesOf(nlohmann::json const& entries)
 {
@@ -481,6 +487,7 @@ TEST_CASE("CheckCommand: links in a folder")
     std::filesystem::create_symlink(root.path() / "other" / "linked.endo", project / "link.endo", error);
     if (error)
         SKIP("this system does not let the user make links");
+    std::filesystem::create_symlink(project / "a.endo", project / "inside.endo", error);
     std::filesystem::create_symlink(root.path() / "nowhere.endo", project / "broken.endo", error);
     std::filesystem::create_directory_symlink(root.path() / "other", project / "folder", error);
     std::filesystem::create_directory_symlink(project, project / "loop", error);
@@ -490,7 +497,27 @@ TEST_CASE("CheckCommand: links in a folder")
     auto const outcome = run(files, { folder.c_str(), "--json" });
     CHECK(outcome.status == 0);
     CHECK(namesOf(nlohmann::json::parse(outcome.out).at("files"))
-          == std::vector { (project / "a.endo").generic_string(), (project / "link.endo").generic_string() });
+          == std::vector { (project / "a.endo").generic_string() });
+    // What is outside is named, once.
+    CHECK(countOf(outcome.err, " leads out of the folder: name it to check it\n") == 2);
+    CHECK(countOf(outcome.err, (project / "link.endo").generic_string() + " leads") == 1);
+    CHECK(countOf(outcome.err, (project / "folder").generic_string() + " leads") == 1);
+
+    // Nothing outside changes.
+    auto const fixed = run(files, { "--fix", folder.c_str(), folder.c_str() });
+    CHECK(countOf(fixed.err, "link.endo leads out of the folder: name it to correct it\n") == 1);
+    CHECK(!fixed.out.contains("link.endo"));
+    CHECK(textOf(files, root.path() / "other" / "linked.endo") == "println \"a\"\n");
+    CHECK(textOf(files, project / "a.endo") == "uses console\n\nprintln \"a\"\n");
+
+    // A link that is named is followed.
+    auto const link = (project / "link.endo").generic_string();
+    auto const named = run(files, { "--fix", link.c_str() });
+    CHECK(named.out.starts_with(
+        std::format("corrected: {} (a link to {})\n",
+                    link,
+                    files.weaklyCanonical(root.path() / "other" / "linked.endo").generic_string())));
+    CHECK(textOf(files, root.path() / "other" / "linked.endo") == "uses console\n\nprintln \"a\"\n");
 }
 
 TEST_CASE("CheckCommand: a script and a link to it that is a module")
@@ -613,7 +640,9 @@ TEST_CASE("CheckCommand: JSON")
     auto const& faulty = reports.at(1);
     CHECK(faulty.at("dutiesKnown") == false);
     CHECK(faulty.at("kindsNotSupportedKnown") == false);
-    CHECK(faulty.at("waitingKnown") == true);
+    // Nobody has looked for loops and recursions.
+    CHECK(correct.at("waitingKnown") == false);
+    CHECK(faulty.at("waitingKnown") == false);
     CHECK(faulty.at("manualKnown") == true);
     REQUIRE(faulty.at("diagnostics").size() == 1);
     auto const& diagnostic = faulty.at("diagnostics").at(0);
@@ -678,13 +707,9 @@ namespace
 /// The settings of a run that checks effects.
 [[nodiscard]] CheckSettings withEffects()
 {
-    return { .modulePaths = {}, .errorStyle = {}, .effects = endo::frontend::EffectChecks::On };
-}
-
-/// @return What a file has.
-[[nodiscard]] std::string textOf(core::platform::FileSystem const& files, std::filesystem::path const& path)
-{
-    return files.readFile(path).value_or("<cannot be read>");
+    return {
+        .modulePaths = {}, .errorStyle = {}, .effects = endo::frontend::EffectChecks::On, .namesOf = {}
+    };
 }
 
 /// A function that needs `uses console`, without and with it.
@@ -793,7 +818,16 @@ TEST_CASE("CheckCommand: files that may do anything or never finish")
     CHECK(uses.at(1).at("declared") == false);
     CHECK(uses.at(1).at("line") == 2);
 
-    // Without the checks, there is only the line that says so.
+    // Without the checks, only what is written is known.
+    auto const off = nlohmann::json::parse(run(files, { "/p", "--json" }).out).at("files");
+    REQUIRE(off.at(0).at("unlimitedEffects").size() == 1);
+    CHECK(off.at(0).at("unlimitedEffects").at(0).at("declared") == true);
+    CHECK(off.at(2).at("unlimitedEffects").at(0).at("effect") == "diverge");
+    CHECK(off.at(0).at("unlimitedEffectsKnown") == false);
+    CHECK(off.at(2).at("waitingKnown") == false);
+    CHECK(report.at("files").at(0).at("unlimitedEffectsKnown") == true);
+
+    // There is only the line that says so.
     CHECK(run(files, { "/p/a.endo" }).out == complete("ok: 1 file, no errors\n"));
 }
 
@@ -813,6 +847,15 @@ TEST_CASE("CheckCommand: effects that are not known are not none")
     auto const off = nlohmann::json::parse(run(files, { "/p/b.endo", "--json" }).out).at("files").at(0);
     CHECK(off.at("effects").is_null());
     CHECK(off.at("effectsKnown") == false);
+}
+
+TEST_CASE("CheckCommand: a file whose modules have errors has effects that nobody knows")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/main.endo", "import Tools\nTools.say \"a\"\n");
+    files.addFile("/p/Tools.endo", "let say (s: str): unit = println s\nlet x: i64 = \"a\"\n");
+    CHECK(run(files, { "/p" }, withEffects())
+              .out.contains("\neffects not checked, since a module has errors: /p/main.endo\n"));
 }
 
 TEST_CASE("CheckCommand: JSON has the corrections")
@@ -906,8 +949,15 @@ TEST_CASE("CheckCommand: --fix leaves alone what it cannot make better")
         { "/p/a.endo",
           "uses console\n\nlet later (f: unit -> i64 uses none): lazy<i64> = lazy (f ())\n"
           "let loud () =\n    println 1\n    2\nprintln (force (later loud))\n",
-          "error: this file is not corrected: then it would have another error: a 'lazy' has to be pure, but "
+          "error: this file is not corrected: then it would have another error, in line 3 of the new text at "
+          "'f': a 'lazy' has to be pure, but "
           "this uses console\n  --> /p/a.endo\n" },
+        // The new error is about the same text as the old one, but elsewhere.
+        { "/p/a.endo",
+          "type U =\n    | Go of (unit -> unit)\nlet later (u: U): lazy<unit> =\n    match u with\n"
+          "    | Go act -> lazy (act ())\nlet private act = fun () -> println 1\nlet go (): U = Go act\n"
+          "ignore (later (go ()))\n",
+          "then it would have another error, in line 5 of the new text at 'act': " },
         { "/p/a.endo",
           "uses net, // why\n    console\n\nprintln 1\n",
           "error: this file is not corrected: a comment stands in what the correction replaces\n  --> "
@@ -918,7 +968,37 @@ TEST_CASE("CheckCommand: --fix leaves alone what it cannot make better")
     auto const outcome = run(files, { "--fix", path.c_str() });
     CHECK(textOf(files, path) == source);
     CHECK(outcome.err.contains(message));
+    CHECK(outcome.out.starts_with("failed: 1 file, "));
     CHECK(!outcome.out.contains("corrected: "));
+    CHECK(outcome.status == 1);
+}
+
+TEST_CASE("CheckCommand: --fix says that the other names of a file keep the old text")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "println 1\n");
+    files.addFile("/p/b.endo", "println 1\n");
+    files.addFile("/p/c.endo", "uses console\n\nprintln 1\n");
+    auto settings = CheckSettings {};
+    settings.namesOf = [](std::filesystem::path const& path) {
+        return path == "/p/b.endo" ? std::uintmax_t { 1 } : std::uintmax_t { 2 };
+    };
+    CHECK(run(files, { "--fix", "/p" }, settings)
+              .out.starts_with("corrected: /p/a.endo; its other names keep the old text\n"
+                               "corrected: /p/b.endo\nok: "));
+}
+
+TEST_CASE("CheckCommand: --fix leaves errors that it does not know how to correct")
+{
+    // The error that stays has moved by two lines.
+    constexpr auto Source =
+        std::string_view { "let mut n = 1\nlet x = lazy (println 1)\nforce x\nprintln n\n" };
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", std::string { Source });
+    auto const outcome = run(files, { "--fix", "/p/a.endo" });
+    CHECK(textOf(files, "/p/a.endo") == std::format("uses console\n\n{}", Source));
+    CHECK(
+        outcome.err.starts_with("error: a 'lazy' has to be pure, but this uses console\n  --> /p/a.endo:4:"));
     CHECK(outcome.status == 1);
 }
 

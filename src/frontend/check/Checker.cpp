@@ -273,10 +273,10 @@ void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports
         auto const& main = file.effects->main;
         result.effects = main.effects.own | main.complete;
         result.waiting = findWaiting(source, file.resolved.kind, file.endings);
-        result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, *file.effects);
     }
     else
         result.waiting = findClauses(source);
+    result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, file.effects);
     result.manualResources = findManualResources(source);
     if (!result.isCorrect())
         return;

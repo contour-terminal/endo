@@ -10,11 +10,13 @@
 #include <iostream>
 #include <print>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 
 #include "ReplaceFile.hpp"
+#include "SourceFolder.hpp"
 #include <format/FormatConfig.hpp>
 
 namespace endo::format
@@ -188,6 +190,7 @@ int runFormatCommand(std::span<char const* const> args,
 
     // Expand directories into .endo file lists
     std::vector<std::string> expandedFiles;
+    auto passedOver = std::set<std::filesystem::path> {};
     for (auto const& path: opts.files)
     {
         if (files.isDirectory(path))
@@ -197,15 +200,20 @@ int runFormatCommand(std::span<char const* const> args,
                 std::print(stderr, "endo format: {}: is a directory (use --recursive)\n", path);
                 return EXIT_FAILURE;
             }
-            std::error_code ec;
-            for (auto const& entry: std::filesystem::recursive_directory_iterator(std::string(path), ec))
-                if (!ec && entry.is_regular_file() && entry.path().extension() == ".endo")
-                    expandedFiles.emplace_back(entry.path().string());
-            if (ec)
+            auto const found = findSourceFiles(files, path, SearchedFolders::All);
+            if (!found)
             {
-                std::print(stderr, "endo format: error reading directory {}: {}\n", path, ec.message());
+                std::print(stderr,
+                           "endo format: error reading directory {}: {}\n",
+                           found.error().folder.string(),
+                           found.error().message);
                 return EXIT_FAILURE;
             }
+            for (auto const& file: found->files)
+                expandedFiles.emplace_back(file.string());
+            for (auto const& link: found->leadingOut)
+                if (passedOver.insert(link).second)
+                    std::print(stderr, "{}", leadsOutMessage(link, "format"));
         }
         else
         {

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <span>
 #include <vector>
@@ -37,6 +38,9 @@ struct CheckSettings
     ErrorStyle errorStyle {}; ///< How errors are printed.
     /// Whether effects and endings are checked. With `--fix` and `--signatures` they always are.
     frontend::EffectChecks effects = frontend::DefaultEffectChecks;
+    /// Tells how many names a file has (hard links), since `--fix` gives only one of them the new text.
+    /// Empty: nobody knows.
+    std::function<std::uintmax_t(std::filesystem::path const&)> namesOf;
 };
 
 /// @param environment Read for `HOME`, which has the user's modules, and for `NO_COLOR`.

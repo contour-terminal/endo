@@ -16,8 +16,9 @@ endo check --fix tools           # corrects the `uses` of the files, then checks
 endo check --signatures tools    # writes what each module offers into a file beside it
 ```
 
-In a folder, hidden folders and those named `build` or `node_modules` are left out. Modules that a file imports are
-checked too.
+In a folder, hidden folders and those named `build` or `node_modules` are left out. A link in it that
+leads to a file or folder outside is passed over and named; to check such a file, name the link itself. Modules that a
+file imports are checked too.
 
 !!! note
 
@@ -108,9 +109,13 @@ and the script starts with `uses console` afterwards. Then it reports what is le
   `not corrected, since it is only imported: …`.
 - A file that is a module under one name and, through a link, a script under another is not changed.
 - Nothing is written before all corrections are known. A file stays as it is if its correction would bring an error
-  that it did not have, or would remove a comment. An error says so.
+  that it did not have, or would remove a comment. An error says so, and the summary begins with `failed`, also if the
+  file only had a warning.
 - A file is replaced as a whole or not at all, and keeps its permissions. If one cannot be written, the others are.
-- A file with a wrong type or another error of that kind gets no correction, since its effects are not known.
+  A link stays one, and the file behind it is replaced. If a file has several names (hard links), only the one that was
+  given gets the new text, and a line says so. Extended attributes and access lists are not kept.
+- A file with a wrong type or another error of that kind gets no correction, since its effects are not known. The files that
+  import it are named: `effects not checked, since a module has errors: …`.
 
 `--fix` cannot be combined with `--json` or `--tree`.
 
@@ -181,10 +186,11 @@ something else. Nothing else reads these files yet.
       "effects": null,
       "effectsKnown": false,
       "unlimitedEffects": [],
+      "unlimitedEffectsKnown": false,
       "waiting": [
         { "what": "requires", "line": 4, "column": 5, "endLine": 4, "endColumn": 22 }
       ],
-      "waitingKnown": true
+      "waitingKnown": false
     }
   ],
   "modules": [],
@@ -197,10 +203,12 @@ something else. Nothing else reads these files yet.
 - `diagnostics` has the errors and warnings, each with `severity`, `message`, `hint`, `fix`, `file` and its place.
 - `fix` of a diagnostic has the changes that correct it: each has a place and the `text` that stands there afterwards.
 - `waiting` has what the line `waiting for a proof` counts. `what` is the word of a clause, `loop` or `recursion`; for
-  a recursion, `name` is the function.
+  a recursion, `name` is the function. As long as effects are not checked, nobody looks for loops and recursions, and
+  `waitingKnown` is `false`.
 - `effects` has the names of the effects of the top-level code. It is `null` if they are not known, which is always so
   as long as effects are not checked. An empty list means that there are none.
-- `unlimitedEffects` has each place that declares or has `process` or `diverge`.
+- `unlimitedEffects` has each place that declares or has `process` or `diverge`. As long as effects are not checked,
+  only what is declared is there, and `unlimitedEffectsKnown` is `false`.
 - `duties` are the places behind the line `not verified`.
 - `notCheckedInAnyFile` has what the last line of the text names. It is the same for every program.
 - A field that ends with `Known` is `false` if the list next to it may be incomplete, because the file has errors.

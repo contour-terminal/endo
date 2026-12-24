@@ -25,6 +25,9 @@ namespace
             if (created)
                 return name;
             failure = created.error();
+            // Another name helps only if this one is taken.
+            if (!files.exists(name) && !files.isSymlink(name))
+                break;
         }
         return std::unexpected { failure };
     }

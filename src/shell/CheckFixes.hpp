@@ -49,9 +49,10 @@ struct FixOutcome
 /// Corrects files by what their diagnostics propose, until nothing is left to correct, and writes those that
 /// have changed. Nothing is written before all corrections are known.
 ///
-/// A file is written only if its new text can be parsed, has no error that the old one did not have, has a
-/// tree if the old one had one, and has lost no comment; and if nobody has changed it in the meantime. Any
-/// other stays as it is, and then the files that import it are corrected for its old text.
+/// A file is written only if its new text can be parsed, has only errors that the
+/// old one has at the same places, has a tree if the old one had one, and has lost no comment; and if nobody
+/// has changed it in the meantime. Any other stays as it is, and then the files that import it are corrected
+/// for its old text.
 /// @param fs Where the files are.
 /// @param modules Finds the modules. Those that are not among the files are not changed.
 /// @param files The files that were asked for. One that is there twice counts once.

@@ -49,8 +49,8 @@ struct CheckResult
     /// What its top-level code does, with all that it calls. Nothing if that is not known: effects are not
     /// checked, or there is an error in types.
     std::optional<typedtree::EffectSet> effects;
-    /// Where it declares or has `process` or `diverge`, in the order of the places. Empty if `effects` has
-    /// nothing.
+    /// Where it declares or has `process` or `diverge`, in the order of the places. Without
+    /// `effects`, only what it declares is known.
     std::vector<EffectUse> unlimitedEffects;
 
     /// @return Whether the file and all modules that it needs have no errors.

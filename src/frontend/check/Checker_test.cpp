@@ -589,7 +589,8 @@ TEST_CASE("Checker: what waits for a proof once it is known what ends")
     // Nobody has looked for loops, so the measure is what is left to say.
     auto const off = with(EffectChecks::Off);
     CHECK(placesOf(off.waiting) == std::vector<std::string> { "6:5 requires", "7:5 decreases" });
-    CHECK(off.unlimitedEffects.empty());
+    CHECK((off.unlimitedEffects | std::views::transform(isDeclared) | std::ranges::to<std::vector>())
+          == std::vector<std::string> { "1:1 process declared", "11:5 diverge declared" });
 }
 
 TEST_CASE("Checker: a command has a tree and is not listed as not checked")
