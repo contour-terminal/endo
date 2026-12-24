@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,18 @@ struct ImportGraph
     std::string name;
 };
 
+/// The modules that a program has already, if it goes on, such as the prompt.
+struct EarlierModules
+{
+    /// The names of those that stay as they are, by canonical path. In the graph, they have their name and
+    /// the present text of their file, but no syntax tree and no imports.
+    std::map<std::filesystem::path, std::string> kept;
+    /// The names that others have to get, by canonical path.
+    std::map<std::filesystem::path, std::string> named;
+    /// All names that no other module can get.
+    std::set<std::string, std::less<>> taken;
+};
+
 /// Loads and parses the modules that a file imports, and those that they import.
 ///
 /// A module is loaded once, by the first import that reaches it. If several links lead to it, and a module
@@ -55,10 +68,12 @@ struct ImportGraph
 /// @param source Finds the modules.
 /// @param diagnostics Receives the errors for the import lines of the file; those of a module are in
 ///                    ImportedModule::diagnostics.
+/// @param earlier The modules that the program has already.
 /// @return The modules that could be loaded.
 [[nodiscard]] ImportGraph loadImports(syntax::File const& file,
                                       std::filesystem::path const& path,
                                       ModuleSource& source,
-                                      Diagnostics& diagnostics);
+                                      Diagnostics& diagnostics,
+                                      EarlierModules const& earlier = {});
 
 } // namespace endo::frontend

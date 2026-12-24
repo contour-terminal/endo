@@ -77,11 +77,13 @@ In a file, write the `&` in front; at the prompt it may be left out.
 
 ### Variable Completion
 
-After `$` or inside `${`, endo completes environment variables and `$?`.
+After `$` or `${`, also in double quotes, and behind `export` and `unset`, Endo completes the names of
+environment variables, those of `let export` included. The value is shown beside the name, unless it may be a
+secret, as for a name with `KEY`, `TOKEN` or `PASS` in it.
 
 ```
 $ echo $HO<Tab>
-  $HOME   $HOSTNAME
+  HOME   HOMEBREW_PREFIX
 ```
 
 ### F# Dot-Access Completion
@@ -291,16 +293,21 @@ imports and the standard library.
 
 ### Where to Put Completers
 
-Completer scripts are loaded from two directories, in this order:
+Completer scripts are in two directories:
 
 | Location | Purpose |
 |----------|---------|
-| `~/.config/endo/completers/` | **User completers** -- loaded first, so they can override bundled ones. |
-| `share/endo/completers/` (relative to the endo installation) | **Bundled completers** -- shipped with endo. |
+| `~/.config/endo/completers/` | **User completers** -- they come before the bundled ones. |
+| `share/endo/strict/completers/` (relative to the endo installation) | **Bundled completers** -- shipped with endo. |
 
 If a file with the same name exists in both directories, the user version takes precedence
-and the bundled version is skipped. All `.endo` files in each directory are loaded in
-alphabetical order. A completer with a mistake does not run at all.
+and the bundled version is skipped. A completer with a mistake does not run at all.
+
+Completers run when you first complete the arguments of a command that needs them. If one of
+yours is named like the command, such as `git.endo` for `git`, only that one runs. Otherwise all
+of yours run, in alphabetical order, since each can be for any command. A bundled completer runs
+only for the command of its name, and only if nothing else completes it. So name a file like its
+command: then the first **Tab** is fast.
 
 !!! tip
     To override a bundled completer, create a file with the same name in

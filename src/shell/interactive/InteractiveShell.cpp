@@ -23,7 +23,10 @@ namespace
       public:
         explicit Listener(ShellSession& session) noexcept: _session { &session } {}
 
-        void colorSchemeChanged(core::tui::ColorScheme scheme) override { _session->setColorScheme(scheme); }
+        [[nodiscard]] PromptConfig colorSchemeChanged(core::tui::ColorScheme scheme) override
+        {
+            return _session->setColorScheme(scheme);
+        }
 
         [[nodiscard]] std::vector<std::string> takeNews() override { return _session->takeNews(); }
 
@@ -48,7 +51,7 @@ namespace
     }
 } // namespace
 
-int InteractiveShell::run()
+ShellEnd InteractiveShell::run()
 {
     auto& [input, session, integration, tty, clock] = _parts;
     if (auto const code = session.start())
@@ -87,6 +90,8 @@ int InteractiveShell::run()
 
 std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook const& look)
 {
+    // Until the terminal is in its normal mode, Ctrl-C is a key. From then on it is meant for this line.
+    _parts.session.expectLine();
     _parts.input.giveTerminal();
     setTitle(line);
     trying([&] { _parts.integration.commandStarted(line, look.directory); });
@@ -98,17 +103,21 @@ std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook
     if (result.memory == LineMemory::Kept)
         _parts.input.remember(line);
     if (_parts.session.terminal() == TerminalState::Present && !result.shellExit)
+    {
         _parts.input.takeTerminal();
+        if (result.fitness == LineFitness::Refused)
+            _parts.input.dropTypedAhead();
+    }
     return result.shellExit;
 }
 
-int InteractiveShell::finish(int code, TerminalState terminal)
+ShellEnd InteractiveShell::finish(int code, TerminalState terminal)
 {
     _parts.session.end(terminal);
     if (terminal == TerminalState::Gone)
-        return EXIT_SUCCESS;
+        return { .exitCode = EXIT_SUCCESS, .terminal = terminal };
     trying([&] { _parts.integration.sessionEnded(code); });
-    return code;
+    return { .exitCode = code, .terminal = terminal };
 }
 
 void InteractiveShell::setTitle(std::string title) const

@@ -446,14 +446,10 @@ int runDate(Context& context, std::span<std::string const> arguments)
     auto time = std::chrono::system_clock::to_time_t(context.system.now());
     if (!date.empty())
     {
-        if (!date.starts_with('@'))
+        auto const given = parseEpoch(date);
+        if (!given)
             return fail(context, std::format("date: unsupported date string '{}' (use @EPOCH)", date));
-        auto seconds = 0LL;
-        auto const* const end = date.data() + date.size();
-        auto const [stoppedAt, error] = std::from_chars(date.data() + 1, end, seconds);
-        if (error != std::errc {} || stoppedAt != end)
-            return fail(context, std::format("date: invalid date '{}'", date));
-        time = static_cast<std::time_t>(seconds);
+        time = *given;
         // A given date is always shown in the format, whatever other options ask for.
         isEpoch = false;
         isIso = false;

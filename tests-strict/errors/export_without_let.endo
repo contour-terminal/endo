@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: export without let in a file
-# expect-parse-error: write: let export NAME = value
+# expect-parse-error: write let export EDITOR = "vi"
 # mode: check
 
 export EDITOR="vi"

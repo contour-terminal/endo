@@ -23,6 +23,7 @@ enum class CompletionPlace : uint8_t
              ///< first word of a line can be either.
     Argument, ///< An argument of a command.
     Path,     ///< The file of a redirect, as behind `>`.
+    Variable, ///< The name of an environment variable, as behind `$`, `${` and `export` at the prompt.
     Value,    ///< What an expression or statement can start with.
     Function, ///< A function that takes the value in front of a `|>`.
     Member,   ///< What stands behind a dot, or in the list of an `open`.

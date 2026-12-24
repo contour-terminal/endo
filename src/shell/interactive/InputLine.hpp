@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <shell/ui/PromptConfig.hpp>
+
+#include <core/tui/KeyBindings.hpp>
 #include <core/tui/Terminal.hpp>
 
 #include <chrono>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -24,6 +28,9 @@ struct PromptLook
     std::chrono::milliseconds lastDuration { 0 }; ///< How long the last line took.
     /// What the functions of the prompt gave, by the names of their properties, such as `Prompt.indicator`.
     std::map<std::string, std::string, std::less<>> texts;
+    std::optional<PromptConfig> config = std::nullopt; ///< How the prompt looks, if that has changed.
+    core::tui::KeyBindings bindings;                   ///< What the keys do.
+    bool hyperlinks = true;                            ///< Whether paths can be clicked.
 };
 
 /// The user has entered a line.
@@ -67,7 +74,8 @@ class InputListener
 
     /// Called if the terminal has become dark or light.
     /// @param scheme What it is now.
-    virtual void colorSchemeChanged(core::tui::ColorScheme scheme) = 0;
+    /// @return How the prompt looks from now on.
+    [[nodiscard]] virtual PromptConfig colorSchemeChanged(core::tui::ColorScheme scheme) = 0;
 
     /// Asked now and then while the user types.
     /// @return Lines to show above the prompt, without their ends.
@@ -89,6 +97,11 @@ class InputLine
     /// Puts the terminal into the mode of the prompt. If the last output has no line end, this shows a mark
     /// and starts a new line.
     virtual void takeTerminal() = 0;
+
+    /// Lets the next read() ignore the keys that have arrived already, and say so. Behind a line that was
+    /// refused they can be the rest of it: the text of a here-document must not run as commands. A key that
+    /// arrives later was typed after the message.
+    virtual void dropTypedAhead() = 0;
 
     /// Puts the terminal into its normal mode, for programs.
     virtual void giveTerminal() = 0;

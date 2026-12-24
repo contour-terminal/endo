@@ -837,6 +837,27 @@ TEST_CASE("PromptComponent.marks_multiline_input", "[prompt]")
           });
 }
 
+TEST_CASE("PromptComponent.no_refresh_without_a_line_of_modules", "[prompt]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    auto const useLayout = [&](PromptLayoutKind layout) {
+        auto config = comp.promptConfig();
+        config.layout = layout;
+        comp.setPromptConfig(std::move(config));
+    };
+    useLayout(PromptLayoutKind::TwoLine);
+    // With the focus, all modules are due.
+    comp.setTerminalFocused(false);
+    comp.setTerminalFocused(true);
+    CHECK(comp.moduleRefreshTimeoutMs() == 0);
+    // Nothing draws them now, so waiting for no time at all would never end.
+    useLayout(PromptLayoutKind::SingleLine);
+    CHECK(comp.moduleRefreshTimeoutMs() == -1);
+    useLayout(PromptLayoutKind::TwoLine);
+    CHECK(comp.moduleRefreshTimeoutMs() == 0);
+}
+
 TEST_CASE("PromptComponent.marks_right_prompt", "[prompt]")
 {
     auto coreVm = CoreVmLineLanguage {};
@@ -1195,6 +1216,21 @@ TEST_CASE("PromptComponent.completion_leaves_the_cursor_behind_the_word", "[prom
 
     CHECK(comp.text() == "a<chosen> b");
     CHECK(comp.inputField().cursor() == std::string_view { "a<chosen>" }.size());
+}
+
+TEST_CASE("PromptComponent.two_tabs_with_text_in_between_are_no_double_tab", "[prompt][language]")
+{
+    auto language = TestLanguage {};
+    auto comp = PromptComponent { language };
+    type(comp, "a");
+    (void) comp.processInput(tabEvent());
+    type(comp, "b");
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
+
+    // This one asks for the list, so nothing is put in.
+    (void) comp.processInput(tabEvent());
+    CHECK(comp.text() == "b<chosen>");
 }
 
 TEST_CASE("CoreVmLineLanguage.inserted_tells_where_the_word_ends", "[prompt][language]")

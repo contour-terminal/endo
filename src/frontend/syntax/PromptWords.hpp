@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <endo-language/lexer/Lexer.hpp>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +24,18 @@ enum class ExpansionPlace : uint8_t
 {
     DoubleQuotes, ///< In a `"…"` of a command.
     HereDocument, ///< Between `<<EOF` and `EOF`.
+    Expression,   ///< In a `"…"` of an expression, which has the escapes of files.
+};
+
+/// The tokens at the prompt that stand for the value of a variable, the last exit code or an output.
+inline constexpr auto ExpansionStarts =
+    std::array { Token::DollarName, Token::DollarBraceName, Token::DollarQuestion, Token::DollarRndOpen };
+
+/// An escape in a string.
+struct EscapeText
+{
+    std::string text;   ///< What it stands for.
+    std::size_t length; ///< How many bytes it takes.
 };
 
 /// One thing that is special in a text.

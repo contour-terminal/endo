@@ -848,6 +848,7 @@ namespace
             auto kind = FileKind {};
             auto version = uint32_t { 0 };
             auto session = std::string {};
+            auto module = std::string {};
             return inOrder(
                 [&] { return open("tree"); },
                 [&] { return readVersion(version); },
@@ -855,7 +856,10 @@ namespace
                 [&] { return readKind(version, kind); },
                 [&] { return version == SessionVersion ? readSessionName(session) : Status {}; },
                 [&] {
-                    _tree = Tree { std::move(name), kind, std::move(session) };
+                    return kind == FileKind::Module && isAt(TokenKind::String) ? read(module) : Status {};
+                },
+                [&] {
+                    _tree = Tree { std::move(name), kind, std::move(session), std::move(module) };
                     return open("types");
                 },
                 [&] { return readUntilClosed([&] { return readTypeEntry(); }); },

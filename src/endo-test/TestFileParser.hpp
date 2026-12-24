@@ -21,6 +21,7 @@ enum class TestMode : std::uint8_t
     Shell,      ///< Execute through a real Shell instance (for script/module e2e tests)
     Wasm,       ///< Compile to WebAssembly and execute under wasmtime
     Isoline,    ///< Check and run a program in the strict language on Isoline
+    Prompt,     ///< Type the lines into a session of the prompt on Isoline
 };
 
 /// Parsed metadata and source from an .endo test file.

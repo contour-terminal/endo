@@ -5,26 +5,32 @@
 #include <core/platform/ProcessEnvironment.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <format>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <set>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/ModuleOrder.hpp>
 #include <runtime/Session.hpp>
+#include <runtime/ShellProperties.hpp>
 #include <runtime/natives/Library.hpp>
 
 namespace endo::engine
@@ -40,6 +46,15 @@ namespace
 
     /// `$?` if nobody reads the output: that of a program that ended by `SIGPIPE`.
     constexpr auto NobodyReadsExitCode = 141;
+
+    /// See commands::Services::explainMissing. For functions of the user, the front end gives a warning.
+    std::string explainFunction(std::string_view name)
+    {
+        auto const* const function = frontend::Catalogue::builtIn().findFunction(name);
+        return function == nullptr || function->arity == 0
+                   ? std::string {}
+                   : std::format(", but it is a function: write | ({})", name);
+    }
 
     /// The outcome of what could not run, or not go on.
     Outcome abandoned(std::string reason)
@@ -68,7 +83,8 @@ namespace
                 [](runtime::Failed const& failed) {
                     return Outcome { .kind = Kind::Failed,
                                      .exitCode = failed.code,
-                                     .message = failed.hasSpoken ? std::string {} : failed.message };
+                                     .message = failed.hasSpoken ? std::string {} : failed.message,
+                                     .failure = failed.message };
                 },
                 [](runtime::Exited const& exited) {
                     return Outcome { .kind = Kind::Exited, .exitCode = exited.code };
@@ -106,80 +122,118 @@ namespace
         return std::unexpected { std::move(outcome) };
     }
 
-    /// The functions of properties or commands that a directory config has set or removed.
-    class FunctionChanges
+    /// Variables by their names; nothing stands for one that is not set.
+    using Variables = std::map<std::string, std::optional<std::string>, std::less<>>;
+
+    /// Properties of the shell by their names, without functions.
+    using Properties = std::map<std::string, std::optional<runtime::PropertyValue>, std::less<>>;
+
+    /// What a directory config has changed among things that have names, such as variables.
+    /// @tparam Things They, in a map by name. An empty value there stands for none.
+    template <typename Things>
+    class Changes
     {
       public:
-        /// A function in the place of another one.
+        using Thing = Things::mapped_type;
+
+        /// A thing in the place of another one.
         struct Change
         {
-            runtime::ShellFunctions::mapped_type own; ///< The one that the layer has set last; null if it
-                                                      ///< has removed it, as a preset does.
-            runtime::ShellFunctions::mapped_type previous; ///< The one from before; null if there was none.
+            Thing own;      ///< What the layer has set last; empty if it has removed it.
+            Thing previous; ///< What was there before; empty if there was nothing.
         };
 
-        /// Notes what differs. If the layer had changed a function already, the one from before that counts.
-        void note(runtime::ShellFunctions const& before, runtime::ShellFunctions const& after)
+        /// Notes what differs. If the layer had changed a thing already, and nobody else since then, what was
+        /// there before that counts.
+        void note(Things const& before, Things const& after)
         {
-            for (auto const& [name, function]: after)
-                note(name, functionIn(before, name), function);
-            for (auto const& [name, function]: before)
+            for (auto const& [name, thing]: after)
+                note(name, thingIn(before, name), thing);
+            for (auto const& [name, thing]: before)
                 if (!after.contains(name))
-                    note(name, function, nullptr);
+                    note(name, thing, Thing {});
         }
 
-        /// Takes the functions of the layer back, and puts those in their place that it had replaced or
-        /// removed. One that was set since then stays.
-        /// @param functions Those of now.
-        /// @param taken Called for each function that is taken back, with its name and its Change.
+        /// Gives up what a later layer has changed again. If that is left, what was there before this layer
+        /// comes back.
+        /// @param later The changes of the later layer.
+        void passTo(Changes& later)
+        {
+            std::erase_if(_changes, [&](auto const& entry) {
+                auto const& [name, change] = entry;
+                auto const found = later._changes.find(name);
+                if (found == later._changes.end() || found->second.previous != change.own)
+                    return false;
+                found->second.previous = change.previous;
+                return true;
+            });
+        }
+
+        /// Takes back what the layer has set, and puts that in its place which it had replaced or removed.
+        /// What was changed since then stays.
+        /// @param things Those of now.
+        /// @param taken Called for each thing that is taken back, with its name and its Change.
         /// @return Those that are left.
-        [[nodiscard]] runtime::ShellFunctions undoneIn(
-            runtime::ShellFunctions functions,
-            std::function<void(std::string const&, Change const&)> const& taken = {}) const
+        [[nodiscard]] Things undoneIn(
+            Things things, std::function<void(std::string const&, Change const&)> const& taken = {}) const
         {
             for (auto const& [name, change]: _changes)
             {
-                if (functionIn(functions, name) != change.own)
+                if (thingIn(things, name) != change.own)
                     continue;
                 if (change.previous)
-                    functions.insert_or_assign(name, change.previous);
+                    things.insert_or_assign(name, change.previous);
                 else
-                    functions.erase(name);
+                    things.erase(name);
                 if (taken)
                     taken(name, change);
             }
-            return functions;
+            return things;
+        }
+
+        /// @return The change of the thing with this name; null if there is none.
+        [[nodiscard]] Change const* find(std::string_view name) const
+        {
+            auto const found = _changes.find(name);
+            return found != _changes.end() ? &found->second : nullptr;
         }
 
       private:
-        /// @return The function of a name; null if there is none.
-        [[nodiscard]] static runtime::ShellFunctions::mapped_type functionIn(
-            runtime::ShellFunctions const& functions, std::string const& name)
+        /// @return The thing of a name; empty if there is none.
+        [[nodiscard]] static Thing thingIn(Things const& things, std::string const& name)
         {
-            auto const found = functions.find(name);
-            return found != functions.end() ? found->second : nullptr;
+            auto const found = things.find(name);
+            return found != things.end() ? found->second : Thing {};
         }
 
-        /// Notes one function, if it differs. Null stands for none.
-        void note(std::string const& name,
-                  runtime::ShellFunctions::mapped_type const& previous,
-                  runtime::ShellFunctions::mapped_type const& own)
+        /// Notes one thing, if it differs.
+        void note(std::string const& name, Thing const& previous, Thing const& own)
         {
             if (own == previous)
                 return;
             auto const [change, isNew] =
                 _changes.try_emplace(name, Change { .own = own, .previous = previous });
-            if (!isNew)
-                change->second.own = own;
+            if (isNew)
+                return;
+            if (change->second.own != previous)
+                change->second.previous = previous;
+            change->second.own = own;
         }
 
-        std::map<std::string, Change, std::less<>> _changes; ///< By the name of the property or command.
+        std::map<std::string, Change, std::less<>> _changes; ///< By name.
     };
+
+    using FunctionChanges = Changes<runtime::ShellFunctions>;
+    using VariableChanges = Changes<Variables>;
+
+    /// `cd` keeps these up to date, so they go with the working directory and not with a config.
+    constexpr auto VariablesOfDirectory = std::to_array<std::string_view>({ "OLDPWD", "PWD" });
 
     /// What a directory config can change, as it was before.
     struct Before
     {
-        std::set<std::string> variables; ///< The names of the variables.
+        Variables variables;
+        Properties properties;
         runtime::ShellFunctions functions;
         runtime::ShellFunctions completers;
     };
@@ -192,9 +246,10 @@ struct Engine::State
     {
         /// The names of those that can have left something open, in the order they ran.
         std::vector<std::string> sessions;
-        std::vector<std::string> variables; ///< Those that they have added to the environment.
-        FunctionChanges functions;          ///< Those of properties.
-        FunctionChanges completers;         ///< Those that complete the arguments of commands.
+        VariableChanges variables;
+        Changes<Properties> properties; ///< Those that are no functions.
+        FunctionChanges functions;      ///< Those of properties.
+        FunctionChanges completers;     ///< Those that complete the arguments of commands.
     };
 
     /// A module that ran to its end. It does not run again, although leaving a directory config undoes what
@@ -202,10 +257,11 @@ struct Engine::State
     struct LoadedModule
     {
         std::string name;
-        std::vector<std::string> imports;             ///< The names of those that it imports itself.
-        std::map<std::string, std::string> variables; ///< Those that it has set, with their values.
-        /// Those of them that leaving a layer has unset. They are set again when the module is needed again.
-        std::map<std::string, std::string> undone;
+        std::vector<std::string> imports; ///< The names of those that it imports itself.
+        Variables variables;              ///< Those that it has set, with their values.
+        /// Those of them that leaving a layer has taken back, with what is in their place now. They are set
+        /// again when the module is needed again.
+        std::map<std::string, VariableChanges::Change> undone;
         runtime::ShellFunctions completers; ///< Those that it has set, by command.
         /// Those of them that leaving a layer has taken back, with what is in their place now.
         std::map<std::string, FunctionChanges::Change> undoneCompleters;
@@ -213,6 +269,7 @@ struct Engine::State
 
     runtime::Host* host;                             ///< Never null.
     core::platform::ProcessEnvironment* environment; ///< Never null.
+    runtime::ShellProperties* properties;            ///< Null if the shell has none.
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
     std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
@@ -235,8 +292,11 @@ struct Engine::State
     /// @return As load().
     [[nodiscard]] Outcome loadLibrary(std::span<codegen::CompiledModule const> users);
 
-    /// @return All variables with their values.
-    [[nodiscard]] std::map<std::string, std::string> variables() const;
+    /// @return All variables with their values, but not those of the working directory.
+    [[nodiscard]] Variables variables() const;
+
+    /// @return All properties with their values, but no functions.
+    [[nodiscard]] Properties propertyValues() const;
 
     /// Undoes for modules that are needed now what leaving a layer has done: sets their variables again and
     /// the functions that complete arguments. Whatever somebody else has changed since then stays. Afterwards
@@ -245,9 +305,13 @@ struct Engine::State
     /// @param modules Those that it needs and that may not be loaded yet.
     void restoreModules(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules);
 
-    /// Unsets variables, and remembers for the modules those that they had set.
-    /// @param names The variables.
-    void undoVariables(std::span<std::string const> names);
+    /// Takes variables back, and remembers for the modules those that they had set.
+    /// @param changes Those of a layer.
+    void undoVariables(VariableChanges const& changes);
+
+    /// Takes properties back.
+    /// @param changes Those of a layer.
+    void undoProperties(Changes<Properties> const& changes) const;
 
     /// Takes back the functions that complete arguments, and remembers for the modules those that they had
     /// set.
@@ -338,12 +402,22 @@ Outcome Engine::State::load(typedtree::Tree const& tree, std::span<typedtree::Tr
     return {};
 }
 
-std::map<std::string, std::string> Engine::State::variables() const
+Variables Engine::State::variables() const
 {
-    auto all = std::map<std::string, std::string> {};
+    auto all = Variables {};
     for (auto& name: environment->keys())
-        if (auto value = environment->get(name))
-            all.emplace(std::move(name), *std::move(value));
+        if (auto value = environment->get(name); value && !std::ranges::contains(VariablesOfDirectory, name))
+            all.emplace(std::move(name), std::move(value));
+    return all;
+}
+
+Properties Engine::State::propertyValues() const
+{
+    auto all = Properties {};
+    if (properties != nullptr)
+        for (auto const name: properties->names())
+            if (auto value = properties->get(name))
+                all.emplace(name, std::move(value));
     return all;
 }
 
@@ -358,15 +432,15 @@ void Engine::State::restoreModules(typedtree::Tree const& tree, std::span<typedt
             needed.insert_range(module.imports);
 
     // If several have set the same one, the last that ran counts.
-    auto undone = std::map<std::string, std::string> {};
+    auto undone = std::map<std::string, VariableChanges::Change> {};
     for (auto const& module: loadedModules)
         if (needed.contains(module.name))
-            for (auto const& [name, value]: module.undone)
-                undone.insert_or_assign(name, value);
-    for (auto const& [name, value]: undone)
+            for (auto const& [name, change]: module.undone)
+                undone.insert_or_assign(name, change);
+    for (auto const& [name, change]: undone)
     {
-        if (!environment->get(name))
-            std::ignore = environment->setAndExport(name, value);
+        if (environment->get(name) == change.previous)
+            std::ignore = environment->setAndExport(name, change.own.value());
         for (auto& module: loadedModules)
             module.undone.erase(name);
     }
@@ -400,17 +474,29 @@ void Engine::State::undoCompleters(FunctionChanges const& changes)
         }));
 }
 
-void Engine::State::undoVariables(std::span<std::string const> names)
+void Engine::State::undoVariables(VariableChanges const& changes)
 {
-    for (auto const& name: names)
-    {
-        // One that is gone already was unset by somebody else, who meant it.
-        if (environment->get(name))
+    std::ignore =
+        changes.undoneIn(variables(), [&](std::string const& name, VariableChanges::Change const& change) {
             for (auto& module: loadedModules)
                 if (auto const set = module.variables.find(name); set != module.variables.end())
-                    module.undone.insert_or_assign(name, set->second);
-        std::ignore = environment->unset(name);
-    }
+                    module.undone.insert_or_assign(
+                        name, VariableChanges::Change { .own = set->second, .previous = change.previous });
+            std::ignore = change.previous ? environment->setAndExport(name, *change.previous)
+                                          : environment->unset(name);
+        });
+}
+
+void Engine::State::undoProperties(Changes<Properties> const& changes) const
+{
+    if (properties == nullptr)
+        return;
+    auto const wanted = changes.undoneIn(propertyValues());
+    // In this order, since a preset changes those behind it.
+    for (auto const name: properties->names())
+        if (auto const value = wanted.find(name);
+            value != wanted.end() && properties->get(name) != value->second)
+            std::ignore = properties->set(name, value->second.value());
 }
 
 Outcome Engine::State::run(typedtree::Tree const& tree,
@@ -436,16 +522,16 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
 
 Before Engine::State::current() const
 {
-    return { .variables = environment->keys() | std::ranges::to<std::set>(),
+    return { .variables = variables(),
+             .properties = propertyValues(),
              .functions = session.shellFunctions(),
              .completers = session.completers() };
 }
 
 void Engine::State::noteChanges(LayerContents& contents, Before const& before) const
 {
-    std::ranges::copy_if(environment->keys(),
-                         std::back_inserter(contents.variables),
-                         [&](std::string const& name) { return !before.variables.contains(name); });
+    contents.variables.note(before.variables, variables());
+    contents.properties.note(before.properties, propertyValues());
     contents.functions.note(before.functions, session.shellFunctions());
     contents.completers.note(before.completers, session.completers());
 }
@@ -456,7 +542,7 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
     if (found == layers.end())
         return {};
     // Taken out first, so that nothing is closed twice.
-    auto const contents = std::move(layers.extract(found).mapped());
+    auto contents = std::move(layers.extract(found).mapped());
     auto failures = std::vector<ClosingFailure> {};
     for (auto const& name: contents.sessions | std::views::reverse)
     {
@@ -467,7 +553,15 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
         if (!failure.message.empty() && !std::ranges::contains(failures, failure))
             failures.push_back(std::move(failure));
     }
+    for (auto& [number, later]: std::ranges::subrange { layers.upper_bound(layer), layers.end() })
+    {
+        contents.variables.passTo(later.variables);
+        contents.properties.passTo(later.properties);
+        contents.functions.passTo(later.functions);
+        contents.completers.passTo(later.completers);
+    }
     undoVariables(contents.variables);
+    undoProperties(contents.properties);
     session.setShellFunctions(contents.functions.undoneIn(session.shellFunctions()));
     undoCompleters(contents.completers);
     return failures;
@@ -479,11 +573,16 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     auto options = runtime::SessionOptions {};
     options.library = &surroundings.library;
     options.commands.emplace(surroundings.services);
+    options.commands->explainMissing = [more = surroundings.services.explainMissing](std::string_view name) {
+        auto text = explainFunction(name);
+        return text.empty() && more ? more(name) : text;
+    };
     options.properties = surroundings.properties;
     options.display = surroundings.display;
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {
         return Engine { std::make_unique<State>(State { .host = &surroundings.host,
                                                         .environment = &surroundings.services.environment,
+                                                        .properties = surroundings.properties,
                                                         .session = std::move(session),
                                                         .layers = {},
                                                         .loadedModules = {},
@@ -506,6 +605,7 @@ Outcome Engine::run(typedtree::Tree const& tree,
     auto const isConfig = layer != frontend::Layer::Prompt;
     auto const before = isConfig ? _state->current() : Before {};
     auto outcome = _state->run(tree, modules, layer);
+    outcome.reached = outcome.counted;
     if (isConfig)
         _state->noteChanges(_state->layers[layer], before);
     if (isConfig && outcome.kind != Kind::Completed)
@@ -546,6 +646,11 @@ void Engine::release(std::span<frontend::ReleasedDefinition const> definitions)
                                 return runtime::DefinitionName { .session = each.session, .name = each.name };
                             })
                             | std::ranges::to<std::vector>());
+}
+
+bool Engine::completes(std::string_view command) const
+{
+    return _state->session.completer(command) != nullptr;
 }
 
 std::expected<std::vector<Completion>, Outcome> Engine::complete(std::string_view command,
@@ -592,6 +697,15 @@ std::shared_ptr<void const> Engine::functionOf(std::string_view property) const
 std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)
 {
     return _state->leave(layer);
+}
+
+std::optional<bool> Engine::hadVariable(frontend::Layer layer, std::string_view name) const
+{
+    auto const contents = _state->layers.find(layer);
+    if (contents == _state->layers.end())
+        return std::nullopt;
+    auto const* const change = contents->second.variables.find(name);
+    return change != nullptr ? std::optional { change->previous.has_value() } : std::nullopt;
 }
 
 std::vector<ClosingFailure> Engine::leaveAll()

@@ -11,7 +11,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <commands/CommandError.hpp>
@@ -21,6 +23,7 @@
 namespace endo::commands
 {
 
+struct Ending;
 struct JobPlan;
 
 /// Settings of a terminal, such as whether it echoes keys. Only the JobTerminal that made them can read them.
@@ -59,6 +62,10 @@ class JobTerminal
     /// @return The current settings, or null if the system does not tell.
     [[nodiscard]] virtual std::unique_ptr<TerminalMode> mode() const = 0;
 
+    /// @return Whether it collects whole lines, as it does unless a program such as an editor has taken over
+    ///         the screen. Can be called in any thread.
+    [[nodiscard]] virtual bool readsLines() const { return true; }
+
     /// @param mode Settings that mode() of this object returned.
     virtual void setMode(TerminalMode const& mode) = 0;
 };
@@ -95,6 +102,15 @@ struct JobInfo
     JobState state = JobState::Running;                                 ///< What it is doing.
     JobMark mark = JobMark::None;                                       ///< Whether it is the current one.
     std::optional<CommandError> error = std::nullopt;                   ///< If it has ended and failed.
+};
+
+/// How the last pipeline in the foreground ended or stopped, if a signal did that.
+struct SignaledEnd
+{
+    std::int64_t code = 0;  ///< The code of its error.
+    int signal = 0;         ///< The signal.
+    bool isStopped = false; ///< Whether it is only stopped.
+    bool operator==(SignaledEnd const&) const = default;
 };
 
 /// The jobs of a session.
@@ -153,6 +169,18 @@ class Jobs
     /// @return An empty text, also if jobs have failed; or how Ctrl-C ended the waiting.
     [[nodiscard]] PipelineResult waitForAll(InterruptSource const& interrupts);
 
+    /// Tells all jobs that the terminal is gone, as other shells do: SIGHUP, and stopped ones go on so that
+    /// they can end. One that ignores the signal, as with `nohup`, lives on.
+    void hangUp() const;
+
+    /// Notes how a pipeline in the foreground has ended, for takeSignaledEnd(). Also called for one that is
+    /// no job, as without job control.
+    /// @param endings Those of its stages; each has one.
+    void noteEnd(std::span<std::optional<Ending> const> endings);
+
+    /// @return How the last pipeline in the foreground ended, once; nothing if no signal did that.
+    [[nodiscard]] std::optional<SignaledEnd> takeSignaledEnd() { return std::exchange(_signaledEnd, {}); }
+
     /// `jobs`.
     /// @return All jobs by their numbers, also those that have ended and were not reported yet.
     [[nodiscard]] std::vector<JobInfo> list() const;
@@ -202,6 +230,7 @@ class Jobs
     platform::ProcessManager* _processes;    ///< Never null.
     JobTerminal* _terminal;                  ///< Null without a terminal.
     std::vector<std::unique_ptr<Job>> _jobs; ///< By their numbers.
+    std::optional<SignaledEnd> _signaledEnd; ///< See takeSignaledEnd().
     std::uint64_t _lastUse = 0;              ///< Counts which job is the current one.
 };
 

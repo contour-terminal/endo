@@ -42,8 +42,12 @@ void Parser::endStatement()
              "indent it to continue the line above");
     else if (at(Token::Pipe) && !token.isFirstOnLine)
         fail(token.range,
-             "a '|' between commands is only available at the prompt",
-             "to pass a value to a function, write '|>'");
+             _dialect == Dialect::Prompt
+                 ? forDialect("a '|' between commands is only available at the prompt")
+                 : "a '|' without a command in front of it is only available at the prompt",
+             _dialect == Dialect::Prompt ? "to pass a value to a function, write '|>'"
+                                         : "to pass a value to a function, write '|>'; to run programs, "
+                                           "write & in front of the first");
     else if (!token.isFirstOnLine || !token.startsStatement())
         failExpected("the end of the statement");
     else
@@ -55,6 +59,13 @@ void Parser::endStatement()
 
 /// Reads a statement or expression, at the top level or in a block.
 Parser::Item Parser::parseItem()
+{
+    auto item = readItem();
+    checkPathInComment();
+    return item;
+}
+
+Parser::Item Parser::readItem()
 {
     static constexpr auto Rules = std::array {
         StatementRule { .word = Word::Let, .parse = &Parser::parseLetItem },
@@ -133,7 +144,9 @@ ExprPtr Parser::parseBlock(BlockStyle style, Item first)
         constexpr auto Closing = std::array { Token::RndClose, Token::BracketClose, Token::BraceClose };
         auto const isMisplaced =
             std::ranges::contains(Closing, peek().kind) || (at(Token::Equal) && !canClauseFollow());
-        if (_layout.surrounding == Surrounding::Statement && isMisplaced)
+        // At the prompt, a line that begins with one is a part of its own: only that is wrong, not the block.
+        auto const isNextPart = _dialect == Dialect::Prompt && peek().isFirstOnLine;
+        if (_layout.surrounding == Surrounding::Statement && isMisplaced && !isNextPart)
             failExpected("the end of the statement");
         auto const range = _cursor.current().range;
         lostNames = recoverInBlock(_layout.anchor);

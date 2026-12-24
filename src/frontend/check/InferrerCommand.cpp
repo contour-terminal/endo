@@ -12,6 +12,9 @@
 
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/PromptOnlyCommands.hpp>
+#include <frontend/check/Rules.hpp>
+#include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Commands and pipelines.
@@ -31,10 +34,11 @@ namespace
     };
 
     constexpr auto NoJobs = std::string_view { ", since files have no jobs" };
+    constexpr auto WhereSourceRuns = std::string_view { ", in init.endo and in a file that 'source' runs" };
 
     /// Those for which there is more to say than that.
     constexpr auto PromptOnlyInfos = std::to_array<PromptOnlyInfo>({
-        { .name = ".", .reason = "", .hint = "write 'import' to use another file" },
+        { .name = ".", .reason = WhereSourceRuns, .hint = "write 'import' to use another file" },
         { .name = "bg", .reason = NoJobs, .hint = "" },
         { .name = "bind", .reason = "", .hint = R"(write (Shell.bind "ctrl+t" "transpose")? in init.endo)" },
         { .name = "exit", .reason = "", .hint = "write 'exit' without '&'" },
@@ -42,13 +46,32 @@ namespace
         { .name = "fg", .reason = NoJobs, .hint = "" },
         { .name = "jobs", .reason = NoJobs, .hint = "" },
         { .name = "set", .reason = "", .hint = "write 'let export NAME = value'" },
-        { .name = "source", .reason = "", .hint = "write 'import' to use another file" },
+        { .name = "source", .reason = WhereSourceRuns, .hint = "write 'import' to use another file" },
         { .name = "source-env",
           .reason = "",
           .hint = R"(write (Shell.loadEnvironment "script.sh" [])? in init.endo)" },
+        { .name = "unset", .reason = "", .hint = "leave the variable out of a command: & env -u NAME cmd" },
         { .name = "wait", .reason = NoJobs, .hint = "" },
     });
 
+    /// A command that the front end rewrites at the start of a line, so it means nothing elsewhere.
+    struct RewrittenCommand
+    {
+        std::string_view name; ///< The command.
+        std::string_view hint; ///< What to write.
+    };
+
+    constexpr auto RewrittenCommands = std::to_array<RewrittenCommand>({
+        { .name = "exit", .hint = "write exit without '&', on its own" },
+        { .name = "export", .hint = "write export NAME=value without '&', on its own" },
+        { .name = "set", .hint = "write export NAME=value" },
+    });
+
+    /// The commands that run a file of Endo. For those of other shells there is another one.
+    constexpr auto SourceCommands = std::to_array<std::string_view>({ ".", "source" });
+
+    /// The built-in command that ends a script or the shell.
+    constexpr auto ExitCommand = std::string_view { "exit" };
     /// The built-in command that changes the working directory.
     constexpr auto ChangeDirectory = std::string_view { "cd" };
     /// The built-in command that takes one line of its input.
@@ -74,6 +97,18 @@ namespace
         return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
     }
 
+    /// @return How an argument ends, if that is written out; nothing if it shows only when it runs.
+    [[nodiscard]] std::optional<std::string_view> endOf(syntax::CommandArgument const& argument)
+    {
+        if (argument.kind != syntax::ArgumentKind::Word || argument.parts.empty())
+            return std::nullopt;
+        auto const& part = argument.parts.back();
+        if (!part.value)
+            return part.text;
+        auto const* const quoted = std::get_if<syntax::StringLit>(&part.value->node);
+        return quoted == nullptr ? std::nullopt : std::optional<std::string_view> { quoted->value };
+    }
+
     /// @return The first argument of `read` that is the name of a variable, or null if there is none.
     [[nodiscard]] syntax::CommandArgument const* variableOfRead(
         std::span<syntax::CommandArgument const> arguments)
@@ -90,6 +125,27 @@ namespace
         return nullptr;
     }
 } // namespace
+
+std::optional<PromptOnlyText> promptOnlyText(std::string_view name, std::span<std::string const> words)
+{
+    auto const* const builtin = findBuiltinCommand(name);
+    if (builtin == nullptr || builtin->use != CommandUse::PromptOnly)
+        return std::nullopt;
+    auto const* const info = syntax::findRow(PromptOnlyInfos, name, &PromptOnlyInfo::name);
+    auto text = PromptOnlyText {
+        .message =
+            std::format("'{}' is only available at the prompt{}", name, info == nullptr ? "" : info->reason),
+        .hint = std::string { info == nullptr ? "" : info->hint },
+    };
+    // The keys of the user, unless they show or remove bindings, for which files have nothing.
+    if (name == "bind" && (words.empty() || words.front().starts_with('-')))
+        text.hint = "files can only make a binding, with Shell.bind in init.endo";
+    else if (name == "bind" && words.size() == 2)
+        text.hint = std::format(R"(write (Shell.bind "{}" "{}")? in init.endo)",
+                                syntax::shownCode(words[0]),
+                                syntax::shownCode(words[1]));
+    return text;
+}
 
 // {{{ Words
 
@@ -180,18 +236,58 @@ void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
                        "remove it");
 }
 
+/// @return Whether this is a line of the prompt, and not a file.
+bool Inferrer::isTypedLine() const noexcept
+{
+    return _file.kind == typedtree::FileKind::Session && _file.file.name.empty();
+}
+
+/// @return Whether a command is only for the prompt, and this file is no place for it.
+bool Inferrer::isRefused(BuiltinCommand const& builtin) const noexcept
+{
+    auto const canStand =
+        isTypedLine() || (builtin.scope == CommandScope::TopLevel && _file.sources == SourceAccess::Allowed);
+    return builtin.use == CommandUse::PromptOnly && !canStand;
+}
+
+/// Checks a command that only the prompt has, in a place where it can stand.
+void Inferrer::checkPromptCommand(syntax::ProgramStage const& stage, BuiltinCommand const& builtin)
+{
+    if (auto const* const row = syntax::findRow(RewrittenCommands, builtin.name, &RewrittenCommand::name))
+        _errors.report(stage.program.range,
+                       std::format("'{}' is no command that '&' or '|' can run", builtin.name),
+                       std::string { row->hint });
+    if (!std::ranges::contains(SourceCommands, builtin.name) || stage.arguments.empty())
+        return;
+    auto const& file = stage.arguments.front();
+    if (auto const end = endOf(file); end && !canBeSourced(*end))
+        _errors.report(file.range, notSourcedMessage(builtin.name), std::string { NotSourcedHint });
+}
+
 void Inferrer::checkProgram(syntax::ProgramStage const& stage)
 {
     if (auto const* const builtin = builtinCommandOf(stage))
     {
-        if (builtin->use == CommandUse::PromptOnly)
+        if (builtin->name == ExitCommand && _file.kind == typedtree::FileKind::Session && !isTypedLine())
         {
-            auto const* const info = syntax::findRow(PromptOnlyInfos, builtin->name, &PromptOnlyInfo::name);
-            _errors.report(stage.program.range,
-                           std::format("'{}' is only available at the prompt{}",
-                                       builtin->name,
-                                       info == nullptr ? "" : info->reason),
-                           std::string { info == nullptr ? "" : info->hint });
+            _errors.report(
+                stage.program.range, std::string { NoExitInSessionFile }, std::string { InsteadOfExit });
+        }
+        else if (isRefused(*builtin))
+        {
+            auto words = std::vector<std::string> {};
+            for (auto const& argument: stage.arguments)
+            {
+                auto& word = words.emplace_back();
+                for (auto const& part: argument.parts)
+                    word += part.text;
+            }
+            auto text = promptOnlyText(builtin->name, words).value();
+            _errors.report(stage.program.range, std::move(text.message), std::move(text.hint));
+        }
+        else if (builtin->use == CommandUse::PromptOnly)
+        {
+            checkPromptCommand(stage, *builtin);
         }
         else if (builtin->name == ChangeDirectory)
         {
@@ -200,9 +296,10 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         else if (builtin->name == ReadLine)
         {
             if (auto const* const variable = variableOfRead(stage.arguments))
-                _errors.report(variable->range,
-                               "'read' does not set a variable in files",
-                               "write 'let name = (& read)?'");
+                _errors.report(
+                    variable->range,
+                    std::format("'read' does not set a variable{}", isTypedLine() ? "" : " in files"),
+                    "write 'let name = (& read)?'");
         }
     }
     checkWord(stage.program);
@@ -210,6 +307,15 @@ void Inferrer::checkProgram(syntax::ProgramStage const& stage)
         checkCommandArgument(argument);
     for (auto const& redirect: stage.redirects)
         checkRedirect(redirect);
+}
+
+bool Inferrer::isTypedAlone(syntax::Expr const& expr) const
+{
+    auto const& file = _file.file;
+    if (_file.kind != typedtree::FileKind::Session || !file.name.empty() || file.statements.size() != 1)
+        return false;
+    auto const* const line = std::get_if<syntax::ExprStmt>(&file.statements.front()->node);
+    return line != nullptr && line->expr->id == expr.id;
 }
 
 TermId Inferrer::checkFunctionStage(syntax::FunctionStage const& stage, StageUse use)
@@ -221,12 +327,13 @@ TermId Inferrer::checkFunctionStage(syntax::FunctionStage const& stage, StageUse
         return result;
 
     auto const type = _aliases.plain(result);
-    auto const isPrinted = use == StageUse::Printed;
+    auto const isPrinted = use != StageUse::Input;
     // Such as `exit 1`, which has any type.
     if (_unifier.kind(type) == TermKind::Variable && !_unifier.isNumber(type))
         expect(type, isPrinted ? primitive(Primitive::Unit) : text);
     if (_unifier.kind(type) == TermKind::Any || _unifier.is(type, Primitive::Str)
-        || (isPrinted && _unifier.is(type, Primitive::Unit)))
+        || (isPrinted && _unifier.is(type, Primitive::Unit))
+        || (use == StageUse::Shown && _unifier.kind(type) != TermKind::Function))
         return result;
 
     auto write = TermWriter { _unifier };
@@ -248,24 +355,44 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
     for (auto const& stage: node.stages)
         if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
             programs.push_back(program);
-    auto const runs = [](syntax::ProgramStage const* stage, std::string_view name) {
+    // One that is only for the prompt has been reported in a file.
+    auto const isMisplaced = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin != nullptr && builtin->name == name;
+        if (builtin == nullptr || isRefused(*builtin)
+            || syntax::findRow(RewrittenCommands, builtin->name, &RewrittenCommand::name) != nullptr)
+            return false;
+        auto const isFirst = stage == std::get_if<syntax::ProgramStage>(&node.stages.front());
+        return (builtin->placement == CommandPlacement::OnlyStage && node.stages.size() > 1)
+               || (builtin->placement == CommandPlacement::First && !isFirst);
     };
-    for (auto const* const stage: programs)
+    if (auto const found = std::ranges::find_if(programs, isMisplaced); found != programs.end())
     {
-        if (node.stages.size() == 1 || !runs(stage, ChangeDirectory))
-            continue;
-        _errors.report(stage->program.range,
-                       "'cd' must be the only command of its pipeline",
-                       "write it on a line of its own");
-        break;
+        auto const& builtin = *builtinCommandOf(**found);
+        if (builtin.placement == CommandPlacement::OnlyStage)
+            _errors.report((*found)->program.range,
+                           std::format("'{}' must be the only command of its pipeline", builtin.name),
+                           "write it on a line of its own");
+        else
+            _errors.report((*found)->program.range,
+                           std::format("'{}' reads no input", builtin.name),
+                           std::format("write it first, as in {} | …", builtin.name));
     }
 
-    // One that is only for the prompt has been reported.
+    // Only the shell itself can change its state, so not a process beside it.
+    auto const changesShell = [&](syntax::ProgramStage const* stage) {
+        auto const* const builtin = builtinCommandOf(*stage);
+        return builtin != nullptr && builtin->placement != CommandPlacement::Anywhere;
+    };
+    if (node.placement == syntax::JobPlacement::Background)
+        if (auto const found = std::ranges::find_if(programs, changesShell); found != programs.end())
+            _errors.report((*found)->program.range,
+                           std::format("'{}' cannot run in the background", builtinCommandOf(**found)->name),
+                           "leave out the '&' behind it");
+
+    // One that is only for the prompt has been reported in a file, and cannot see them in a line.
     auto const canSeeVariables = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin == nullptr || builtin->use == CommandUse::PromptOnly
+        return builtin == nullptr || isRefused(*builtin)
                || std::ranges::contains(ProgramRunners, builtin->name);
     };
     if (!node.env.empty() && std::ranges::none_of(programs, canSeeVariables))
@@ -277,10 +404,17 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
 
 // }}}
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::WordList const& node, TermId expected)
+{
+    for (auto const& word: node.words)
+        checkCommandArgument(word);
+    give(expr, expected, _unifier.make(TermKind::List, { primitive(Primitive::Str) }));
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, TermId expected)
 {
     auto const errorsBefore = _errors.count();
-    auto const place = _result.commands.at(expr.id);
+    auto& place = _result.commands.at(expr.id);
     for (auto const& variable: node.env)
     {
         auto const type = infer(*variable.value);
@@ -290,6 +424,8 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
             expect(plain, primitive(Primitive::Str));
         checkTextual(variable.value->range, type, { .what = "the value of a variable", .hint = "" });
     }
+    if (node.input)
+        check(*node.input, primitive(Primitive::Str));
     checkPipeline(node);
     // What the last stage gives.
     auto value = primitive(Primitive::Str);
@@ -301,11 +437,19 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node, 
             continue;
         }
         auto const isLast = &stage == &node.stages.back();
-        auto const useOfLast = place == CommandPlace::Value ? StageUse::Value : StageUse::Printed;
+        auto const useOfPrinted = isTypedAlone(expr) ? StageUse::Shown : StageUse::Printed;
+        auto const useOfLast = place == CommandPlace::Value ? StageUse::Value : useOfPrinted;
         auto const type =
             checkFunctionStage(std::get<syntax::FunctionStage>(stage), isLast ? useOfLast : StageUse::Input);
-        if (isLast)
-            value = type;
+        if (!isLast)
+            continue;
+        value = type;
+        auto const plain = _aliases.plain(type);
+        auto const isPrinted = _unifier.kind(plain) == TermKind::Any || _unifier.is(plain, Primitive::Str)
+                               || _unifier.is(plain, Primitive::Unit);
+        // The prompt shows the value of the whole then.
+        if (useOfLast == StageUse::Shown && !isPrinted)
+            place = CommandPlace::Value;
     }
 
     // What is wrong in it can be the reason why it does not fit to what is around it.

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <span>
@@ -67,6 +68,25 @@ int main(int argc, char const* argv[])
         if (arguments.size() > 2)
             std::ofstream { arguments[2] } << "ready\n"; // Says to a test that it runs.
         std::this_thread::sleep_for(std::chrono::milliseconds { toNumber(value) });
+        std::cout << "done\n";
+        return 0;
+    }
+    if (action == "until")
+    {
+        // until FILE [SECONDS]: waits until the file is there, so that a test need not guess a time.
+        auto const limit = std::chrono::seconds { arguments.size() > 2 ? toNumber(arguments[2]) : 60 };
+        auto const end = std::chrono::steady_clock::now() + limit;
+        while (!std::filesystem::exists(value))
+        {
+            if (std::chrono::steady_clock::now() >= end)
+            {
+                std::cerr << "endo-test-program: '" << value << "' did not appear\n";
+                return 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds { 5 });
+        }
+        // So that whoever should wait for this program, and does not, is through before it says "done".
+        std::this_thread::sleep_for(std::chrono::milliseconds { 200 });
         std::cout << "done\n";
         return 0;
     }

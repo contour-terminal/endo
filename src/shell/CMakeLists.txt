@@ -12,6 +12,8 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/EndoVersion.hpp.in
 # What today's shell and the one on Isoline share. Nothing here knows CoreVM.
 add_library(endo-shell-common STATIC
     Error.hpp
+    ModuleFolders.hpp
+    ModuleFolders.cpp
     TTY.hpp
     TTY.cpp
     ShellIntegrationSequences.hpp
@@ -270,6 +272,7 @@ if(ENDO_ISOLINE_SHELL)
         engine/EngineCommand.hpp engine/EngineCommand.cpp
         engine/CommandsWithoutShell.hpp
         engine/ProcessHost.hpp engine/ProcessHost.cpp
+        engine/PromptLineReader.hpp engine/PromptLineReader.cpp
         engine/ShellCommandWords.hpp engine/ShellCommandWords.cpp
         engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
         engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
@@ -279,6 +282,7 @@ if(ENDO_ISOLINE_SHELL)
         interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
         interactive/InterruptKey.hpp
         interactive/PromptSession.hpp interactive/PromptSession.cpp
+        interactive/ShellVariables.hpp interactive/ShellVariables.cpp
         interactive/TerminalInputLine.hpp interactive/TerminalInputLine.cpp)
     if(WIN32)
         target_sources(endo-shell PRIVATE platform/WindowsInterruptKey.cpp)
@@ -319,6 +323,7 @@ target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_
 target_compile_definitions(endo-shell PRIVATE
     ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
     ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
+    ENDO_STRICT_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/strict/completers"
 )
 
 if(ENDO_TRACE_VM)
@@ -416,8 +421,9 @@ if(ENDO_TESTING)
         enable_clang_tidy(test-endo-display)
         enable_static_linking(test-endo-display)
 
-        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp)
-        target_link_libraries(test-endo-interactive endo-shell core::testing Catch2::Catch2)
+        add_executable(test-endo-interactive test_main.cpp interactive/InteractiveShell_test.cpp
+            interactive/PromptSession_test.cpp interactive/ShellVariables_test.cpp)
+        target_link_libraries(test-endo-interactive endo-shell endo-engine endo-program core::testing Catch2::Catch2)
         add_test(NAME test-endo-interactive COMMAND test-endo-interactive)
         set_tests_properties(test-endo-interactive PROPERTIES TIMEOUT 60)
         enable_sanitizers(test-endo-interactive)
@@ -435,8 +441,7 @@ if(ENDO_TESTING)
         )
         target_link_libraries(test-endo-prompt endo-shell endo-engine core::testing Catch2::Catch2)
         add_test(NAME test-endo-prompt COMMAND test-endo-prompt)
-        # Until the front end reads lines of the prompt, the engine answers each with "not supported yet".
-        set_tests_properties(test-endo-prompt PROPERTIES TIMEOUT 300 DISABLED TRUE)
+        set_tests_properties(test-endo-prompt PROPERTIES TIMEOUT 300)
         enable_sanitizers(test-endo-prompt)
         enable_clang_tidy(test-endo-prompt)
         enable_static_linking(test-endo-prompt)
@@ -587,6 +592,12 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/definitions/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/definitions)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
+if(ENDO_ISOLINE_SHELL)
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/completers/
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/completers)
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/stdlib/
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/stdlib)
+endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
 

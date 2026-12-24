@@ -22,6 +22,7 @@
 #include <tuple>
 #include <utility>
 
+#include "ModuleFolders.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
@@ -193,7 +194,7 @@ namespace
         }
         text += "\n"
                 "Modules are looked for next to the file that imports them, then in the folders of\n"
-                "--module-path, then in ~/.config/endo/modules.\n"
+                "--module-path, then in ~/.config/endo/modules, then among those that come with Endo.\n"
                 "\n"
                 "Exit status: 0 without errors; 1 with errors, also if an imported module cannot be read or\n"
                 "--tree finds no tree; 2 for wrong usage, for a FILE that cannot be read, or if the output\n"
@@ -1065,9 +1066,7 @@ namespace
 
 CheckSettings checkSettingsFor(core::Environment const& environment, ErrorTarget target)
 {
-    auto settings = CheckSettings {};
-    if (auto const home = environment.get("HOME"); home && !home->empty())
-        settings.modulePaths.push_back(std::filesystem::path { *home } / ".config" / "endo" / "modules");
+    auto settings = CheckSettings { .modulePaths = moduleFolders({}, environment) };
     if (target == ErrorTarget::Terminal && environment.get("NO_COLOR").value_or("").empty())
         settings.errorStyle = ErrorStyle::Colored;
     return settings;

@@ -1,2 +1,5 @@
 env_block_cleared: the program ignores the result of the command, so its error is not printed
 prompt_indicator_string: a text is no longer an indicator, and an indicator cannot be read
+env_block_and_or: a block holds for the first command of `&&` and `||` only, no longer for the line
+env_block_mixed_ok: a block in front of a built-in command such as `rm` is an error now
+env_block_script_stage: a script is a process of its own, so the block applies to it and ends with it

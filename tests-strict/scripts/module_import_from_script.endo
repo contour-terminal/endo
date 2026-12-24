@@ -1,0 +1,17 @@
+# description: Script can import and call a module function
+# expect: 36
+# mode: check
+# needs-endo:
+
+# aux-file: Math.endo
+let square (x: i64): i64 = x * x
+# aux-file: compute.endo
+uses console
+
+import Math
+
+println (Math.square 6)
+# main-file:
+uses process
+
+& ./compute.endo

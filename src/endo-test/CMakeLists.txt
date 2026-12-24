@@ -20,6 +20,7 @@ if(ENDO_TESTING)
         MockClipboard.hpp MockClipboard.cpp
         MockSystem.hpp MockSystem.cpp
         OutputCheck.hpp OutputCheck.cpp
+        PromptRunner.hpp PromptRunner.cpp
         Shard.hpp
         SkipLists.hpp SkipLists.cpp
         TestProcesses.hpp TestProcesses.cpp

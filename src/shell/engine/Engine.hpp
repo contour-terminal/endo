@@ -71,9 +71,15 @@ struct Outcome
     /// Why, for people, without the place. Empty if there is nothing to say, also if a program or command
     /// failed that ran, as it has normally said why.
     std::string message;
+    /// The message of the `Error` that it left with, with the place in front if it is a file. Also if nobody
+    /// needs to show it, as a program that ran has said why it failed. Empty if it ended otherwise.
+    std::string failure;
     /// The numbers of the exported definitions that count; nothing if the tree could not run at all. Only
     /// from Engine::run().
     std::optional<std::vector<typedtree::BindingId>> counted;
+    /// The same, but also those of a directory config that did not run to its end and so has none that count.
+    /// They tell how far it came.
+    std::optional<std::vector<typedtree::BindingId>> reached;
     std::optional<FailurePlace> place; ///< Only for CheckFailed, and not for all of them.
     /// What went wrong while a directory config was left at once that did not run to its end.
     std::vector<ClosingFailure> closing;
@@ -124,8 +130,8 @@ class Engine
     /// Compiles and runs a prompt command or a session file, and sets `$?`.
     ///
     /// If a directory config, so anything of another layer than Layer::Prompt, does not run to its end, it
-    /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
-    /// and none of its definitions counts. Variables that it has changed or removed stay so.
+    /// leaves nothing open and nothing defined: it is left at once, see leave(), and none of its definitions
+    /// counts.
     /// @param tree The tree, of kind session.
     /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
     ///                leaving a config has undone what they had set, variables and functions that complete
@@ -156,6 +162,9 @@ class Engine
     /// @param definitions The definitions, as the front end names them.
     void release(std::span<frontend::ReleasedDefinition const> definitions);
 
+    /// @return Whether a program has registered a function that completes the arguments of a command.
+    [[nodiscard]] bool completes(std::string_view command) const;
+
     /// Lets the function complete that a program has registered for a command.
     /// @param command The command.
     /// @param arguments Its arguments in front of the cursor, without the one that is being typed.
@@ -182,10 +191,11 @@ class Engine
     /// @return Which function is set as it, to tell it from another one; null if there is none.
     [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
 
-    /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties and those for completion that it has replaced.
-    /// `$?` stays as it is, and so do variables that a config has changed or removed, and properties that are
-    /// no functions.
+    /// Closes what the commands of a layer have left open, the last first. What a config has set, replaced or
+    /// removed gets back what was there before: variables, properties of the shell, and functions for
+    /// completion. But what somebody else has changed since then stays, and so do `$?`, the working directory
+    /// and its variables `PWD` and `OLDPWD`. If a later layer has changed the same, its value stays, and the
+    /// one from before comes back when that is left.
     ///
     /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
     /// not closed any more.
@@ -196,6 +206,13 @@ class Engine
     /// Leaves all layers, the last first and the prompt at the end. For the end of the shell.
     /// @return As leave(); also for Ctrl-C, all layers count as one.
     [[nodiscard]] std::vector<ClosingFailure> leaveAll();
+
+    /// @param layer That of a directory config.
+    /// @param name A variable of the environment.
+    /// @return Whether the variable was set before the config set or removed it; nothing if the config has
+    /// not
+    ///         changed it.
+    [[nodiscard]] std::optional<bool> hadVariable(frontend::Layer layer, std::string_view name) const;
 
   private:
     struct State;

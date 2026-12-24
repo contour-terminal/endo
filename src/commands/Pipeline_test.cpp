@@ -347,6 +347,53 @@ TEST_CASE("commands.Pipeline.variables")
           == "ok: [found]");
 }
 
+TEST_CASE("commands.Pipeline.systemProgram")
+{
+    auto fixture = Fixture {};
+    // Without a program, the command says what it does not know.
+    REQUIRE(fixture.environment.set("PATH", fromSystemPath(fixture.directory.path())));
+    CHECK(fixture.run({ command("ls", { "-la" }) }).starts_with("1: "));
+    CHECK(fixture.read("errors").contains("ls: unknown option '-la'"));
+    CHECK(fixture.run({ command("head", { "-n", "-1" }) }).starts_with("1: "));
+    CHECK(fixture.read("errors").contains("head: invalid number of lines: '-1'"));
+
+    auto const test = std::filesystem::path { ENDO_TEST_PROGRAM };
+    auto const pathOf = [&](std::string const& name) {
+        return fixture.directory / (name + test.extension().string());
+    };
+    for (auto const* const name: { "ls", "ps", "head", "find", "mkdir" })
+        std::filesystem::copy_file(test, pathOf(name));
+
+    CHECK(fixture.run({ command("ls", { "-la", "a b" }) }) == "ok: [-la][a b]");
+    CHECK(fixture.run({ command("ps", { "aux" }), command("cat") }) == "ok: [aux]");
+    CHECK(fixture.run({ command("echo", { "x" }), command("ls", { "-l" }) }) == "ok: [-l]");
+
+    CHECK(fixture.run({ command("head", { "-n", "-1" }) }) == "ok: [-n][-1]");
+    CHECK(fixture.run({ command("find", { ".", "-delete" }) }) == "ok: [.][-delete]");
+
+    // What a command knows stays with it.
+    CHECK(fixture.run({ command("echo", { "a\nb" }), command("head", { "-n", "1" }) }) == "ok: a");
+    CHECK(fixture.run({ command("ls", { "--", fixture.path("input") }) }) == "ok: " + fixture.path("input"));
+    CHECK(fixture.run({ command("ps", { "--help" }) }).contains("List all processes."));
+    // So does everything of one that changes files.
+    CHECK(fixture.run({ command("mkdir", { "-p", fixture.path("new") }) }) == "ok: ");
+    CHECK(std::filesystem::is_directory(fixture.directory / "new"));
+
+    // The threads that wait can outlive the test.
+    static auto manager = endo::platform::testing::MockProcessManager {};
+    auto started = std::filesystem::path {};
+    manager.onSpawn([&](endo::platform::SpawnConfig const& config)
+                        -> std::expected<core::platform::ProcessId, core::platform::PlatformError> {
+        started = config.program;
+        return std::unexpected(core::platform::PlatformError::ExecFailed);
+    });
+    auto jobs = Jobs { manager, nullptr };
+    fixture.jobs = &jobs;
+    CHECK(fixture.run(Pipeline { .stages = { command("ls", { "-l" }) }, .placement = Placement::Background })
+              .starts_with("126: "));
+    CHECK(started.filename() == pathOf("ls").filename());
+}
+
 TEST_CASE("commands.Pipeline.endoScript")
 {
     // Endo runs it, so it needs no permission to be executed.

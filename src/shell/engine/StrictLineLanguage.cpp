@@ -42,8 +42,6 @@ namespace
     constexpr auto NameScore = 100;
     /// What each rank takes away from that.
     constexpr auto RankScore = 5;
-    /// The same for a built-in command.
-    constexpr auto BuiltinCommandScore = 80;
 
     [[nodiscard]] HighlightCategory colourOf(HighlightKind kind)
     {
@@ -163,6 +161,7 @@ namespace
             case CompletionPlace::Program:
             case CompletionPlace::Argument:
             case CompletionPlace::Path:
+            case CompletionPlace::Variable:
             case CompletionPlace::Member:
             case CompletionPlace::Field:
             case CompletionPlace::Import: break;
@@ -186,20 +185,6 @@ namespace
                                            .builtin = {},
                                            .rank = 0 });
         return candidates;
-    }
-
-    /// @param prefix The word so far.
-    /// @return The commands that Endo implements itself, as far as they fit.
-    [[nodiscard]] std::vector<CompletionItem> builtinCommands(std::string_view prefix)
-    {
-        auto shown = std::vector<CompletionCandidate> {};
-        for (auto const& builtin: frontend::BuiltinCommands)
-            shown.push_back({ .text = std::string { builtin.name },
-                              .displayText = std::string { builtin.name },
-                              .description = "built-in command",
-                              .detail = {},
-                              .kind = CompletionKind::Command });
-        return applyFuzzyScoring(shown, prefix, BuiltinCommandScore);
     }
 } // namespace
 
@@ -281,17 +266,13 @@ std::vector<CompletionItem> StrictLineLanguage::candidatesIn(frontend::Analysis 
         other.place = place;
         return other;
     };
-    if (spot.place == CompletionPlace::Program)
-    {
-        // A word that nothing is known about is read as a program, but it can become any name.
-        if (spot.quotes == WordQuotes::None)
-            addNames(with(CompletionPlace::Value));
-        append(items, builtinCommands(spot.prefix));
-    }
+    // A word that nothing is known about is read as a program, but it can become any name.
+    if (spot.place == CompletionPlace::Program && spot.quotes == WordQuotes::None)
+        addNames(with(CompletionPlace::Value));
     // `open Tools` opens a module if there is one of that name, and otherwise runs the program `open`.
     if (spot.place == CompletionPlace::Argument && spot.command == "open" && spot.arguments.empty())
         addNames(with(CompletionPlace::Open));
-    if (isInCommand(spot.place))
+    if (isInCommand(spot.place) || spot.place == CompletionPlace::Variable)
         append(items, _words.complete(spot, text, cursor, purpose));
     else
         addNames(spot);
@@ -363,6 +344,11 @@ EditedLine StrictLineLanguage::inserted(std::string_view text, std::size_t curso
             else
                 insideOfQuote = 1;
         }
+    }
+    else if (spot.place == CompletionPlace::Variable && text.substr(0, start).ends_with("${")
+             && !behind.starts_with('}'))
+    {
+        word += '}';
     }
     auto const end = start + word.size() - insideOfQuote;
     return { .text = std::string { text.substr(0, start) }.append(word).append(behind), .cursor = end };

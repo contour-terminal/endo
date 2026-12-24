@@ -207,6 +207,19 @@ TEST_CASE("commands.Jobs.stopAndContinue")
     terminal.run("fg", "1: there is no job");
 }
 
+TEST_CASE("commands.Jobs.systemProgram")
+{
+    // The command does not know the word, so this is a program, which can be stopped.
+    auto const directory = core::testing::ScopedTempDir { "endo_jobs" };
+    std::filesystem::copy_file(ENDO_TEST_PROGRAM, directory / "ps");
+    auto terminal = Terminal { { { "PATH", directory.string() } } };
+    terminal.type("ps suspend\n");
+    terminal.expect("=> " + stopped("ps suspend"));
+    terminal.type("fg\n");
+    terminal.expect("continued");
+    terminal.expect("=> ok: ");
+}
+
 TEST_CASE("commands.Jobs.commandsOfThePrompt")
 {
     auto terminal = Terminal {};
@@ -416,6 +429,26 @@ TEST_CASE("commands.Jobs.lookRightAfterKill")
         REQUIRE(end);
         CHECK(end->signal == SIGTERM);
     }
+}
+
+TEST_CASE("commands.Jobs.signals")
+{
+    auto terminal = Terminal {};
+    terminal.type("P ready-wait 9000\n");
+    terminal.expect("\nready");
+    terminal.type(CtrlZ);
+    terminal.expect("$ ");
+    terminal.run("signal", std::format("148 by {}, stopped", SIGTSTP));
+    terminal.run("signal", "none");
+
+    // Both end: the one that is stopped, and the one in the background.
+    terminal.type("P wait 9000 &\n");
+    terminal.expect("$ ");
+    terminal.run("hangup", "ok");
+    terminal.run("wait 1", "129: ");
+    terminal.run("wait 2", "129: ");
+    terminal.run("P exit 3", "3: ");
+    terminal.run("signal", "none");
 }
 
 TEST_CASE("commands.Jobs.none")

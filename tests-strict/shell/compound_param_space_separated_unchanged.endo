@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: $TEST_ROWS $TEST_WIDTH should remain two separate arguments (space-separated)
+# mock-env: TEST_ROWS=35
+# mock-env: TEST_WIDTH=127
+# expect: 35 127
+# expect: 
+# mode: prompt
+
+echo $TEST_ROWS $TEST_WIDTH

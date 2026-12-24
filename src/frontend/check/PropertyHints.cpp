@@ -136,6 +136,12 @@ namespace
     }
 } // namespace
 
+std::string casesHint(ShellProperty const& property, Catalogue const& catalogue)
+{
+    auto const cases = casesOf(property, catalogue);
+    return cases.empty() ? std::string {} : std::format("the cases are {}", listed(cases));
+}
+
 std::string hintForText(ShellProperty const& property, Catalogue const& catalogue, syntax::Expr const& value)
 {
     if (auto const instead = valueFor(property, catalogue, value))
@@ -160,8 +166,18 @@ std::string hintForFormerName(ShellProperty const& property,
     auto const isPossible =
         access == PropertyAccess::Full || (access == PropertyAccess::ReadOnly && !isAssigned);
     auto const instead = isAssigned ? valueFor(property, catalogue, *value) : std::nullopt;
-    auto const text =
-        instead ? std::format("{} <- {}", property.name, *instead) : std::string { property.name };
+    auto const isText = isAssigned && std::holds_alternative<syntax::StringLit>(valueOf(*value).node);
+    auto const cases = isText && !instead ? casesOf(property, catalogue) : std::vector<std::string_view> {};
+    auto text = std::string { property.name };
+    if (instead)
+    {
+        text = std::format("{} <- {}", property.name, *instead);
+    }
+    else if (!cases.empty())
+    {
+        text = std::format(
+            "{} <- {}.{}; the cases are {}", property.name, property.type, cases.front(), listed(cases));
+    }
     return syntax::filled(isPossible ? "write {}" : "write in init.endo: {}", text);
 }
 

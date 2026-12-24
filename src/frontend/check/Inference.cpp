@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -12,6 +14,7 @@
 #include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/SessionPart.hpp>
 #include <frontend/check/TypeErrors.hpp>
 #include <frontend/check/TypeOutput.hpp>
 #include <frontend/check/Unifier.hpp>
@@ -19,19 +22,57 @@
 namespace endo::frontend
 {
 
+namespace
+{
+    /// `None` or `[]` alone at the prompt is only shown, so it does not matter which type its missing part
+    /// has. A function is no value that can be shown, and says that it needs an argument.
+    /// @param file The part that was typed.
+    void closeBareValue(syntax::File const& file,
+                        InferredTypes const& types,
+                        Unifier& unifier,
+                        TypeErrors& errors)
+    {
+        auto const* const line = file.statements.size() == 1
+                                     ? std::get_if<syntax::ExprStmt>(&file.statements.front()->node)
+                                     : nullptr;
+        auto const type = line == nullptr ? std::nullopt : types.typeOf[std::to_underlying(line->expr->id)];
+        if (!type)
+            return;
+        auto const isOpen = [&](TermId part) {
+            return unifier.kind(part) == TermKind::Variable;
+        };
+        auto const parts = unifier.partsFirst(*type);
+        if (unifier.kind(unifier.resolve(*type)) == TermKind::Function && std::ranges::any_of(parts, isOpen))
+        {
+            auto write = TermWriter { unifier };
+            errors.report(line->expr->range, missingArgumentMessage(*line->expr, write(*type)));
+            unifier.giveUp(*type);
+            return;
+        }
+        for (auto const part: parts)
+            if (isOpen(part))
+                // If that does not fit, the type stays unknown, which is reported.
+                std::ignore = unifier.unify(part, unifier.primitive(typedtree::Primitive::Unit));
+    }
+} // namespace
+
 TypedFile infer(ResolvedFile file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
-                Diagnostics& diagnostics)
+                Diagnostics& diagnostics,
+                std::set<TypeName> const* shown)
 {
     auto result = TypedFile { .resolved = std::move(file) };
-    auto declared = DeclaredTypes {};
+    auto declared = DeclaredTypes { shown };
     auto unifier = Unifier { [&](TypeName const& type, TypeLimit limit) {
-        return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
-                                            : declared.meets(type, limit);
-    } };
+                                return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
+                                                                    : declared.meets(type, limit);
+                            },
+                             [&](TypeName const& type) { return declared.textOf(type); } };
     auto errors = TypeErrors { unifier, result.resolved.misread };
     auto types = Inferrer { result.resolved, catalogue, imported, declared, unifier, errors }.run();
+    if (shown != nullptr && result.resolved.file.name.empty())
+        closeBareValue(result.resolved.file, types, unifier, errors);
     writeTypes(result, types, declared, unifier, errors);
     result.commands = std::move(types.commands);
     std::move(errors).moveTo(diagnostics);

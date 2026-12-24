@@ -6,6 +6,7 @@
 #include <core/platform/PathUtils.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <optional>
 
@@ -60,15 +61,31 @@ std::vector<std::pair<std::string, std::string>> const& PathCommandIndex::entrie
     if (auto currentKey = CommandResolver::resolutionCacheKey(_env); currentKey != _cacheKey)
     {
         _cacheKey = std::move(currentKey);
-        _entries = scan();
+        _entries = scan(std::numeric_limits<std::size_t>::max()).value();
     }
     return _entries;
 }
 
-std::vector<std::pair<std::string, std::string>> PathCommandIndex::scan() const
+std::span<std::pair<std::string, std::string> const> PathCommandIndex::entriesIfFast(
+    std::size_t mostFiles) const
+{
+    if (auto currentKey = CommandResolver::resolutionCacheKey(_env); currentKey != _cacheKey)
+    {
+        auto scanned = scan(mostFiles);
+        if (!scanned)
+            return {};
+        _cacheKey = std::move(currentKey);
+        _entries = *std::move(scanned);
+    }
+    return _entries;
+}
+
+std::optional<std::vector<std::pair<std::string, std::string>>> PathCommandIndex::scan(
+    std::size_t mostFiles) const
 {
     // Sorted, and first occurrence wins: the reported path is the one that would run.
     auto commands = std::map<std::string, std::string> {};
+    auto files = std::size_t { 0 };
 
     auto const extensions = CommandResolver::executableExtensions(_env);
 
@@ -79,13 +96,17 @@ std::vector<std::pair<std::string, std::string>> PathCommandIndex::scan() const
         auto const listing = _fs.listDirectory(dir);
         if (!listing)
             continue;
+        // Whether each of them is executable is another question to the system.
+        files += listing->size();
+        if (files > mostFiles)
+            return std::nullopt;
 
         for (auto const& entry: *listing)
             if (auto name = commandNameFor(_fs, entry, extensions))
                 commands.try_emplace(*std::move(name), core::platform::normalizePath(entry.path));
     }
 
-    return { commands.begin(), commands.end() };
+    return std::vector<std::pair<std::string, std::string>> { commands.begin(), commands.end() };
 }
 
 } // namespace endo

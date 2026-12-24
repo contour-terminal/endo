@@ -182,6 +182,8 @@ class Layouter
 
     /// Only in lines of the prompt, which nobody formats.
     void layout(frontend::syntax::BuiltinName const& node, Expr const& expr);
+    /// As above.
+    void layout(frontend::syntax::WordList const& node, Expr const& expr);
 
     void layout(frontend::syntax::ValueParameter const& node, Expr const& expr);
     void layout(frontend::syntax::Placeholder const& node, Expr const& expr);

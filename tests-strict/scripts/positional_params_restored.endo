@@ -1,0 +1,30 @@
+# description: Positional parameters are restored after inner script execution
+# expect: inner_arg
+# expect: outer_arg
+# mode: check
+# needs-endo:
+# skip: until the switch, a script starts others with the old engine
+
+# aux-file: inner.endo
+uses console
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+println first
+# aux-file: outer.endo
+uses console, process
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+& ./inner.endo inner_arg
+println first
+# main-file:
+uses process
+
+& ./outer.endo outer_arg

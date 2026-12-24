@@ -373,6 +373,11 @@ namespace
                     std::ranges::for_each(program->arguments, [&](auto const& argument) { check(argument); });
         }
 
+        void found(syntax::Expr const& /*expr*/, syntax::WordList const& list)
+        {
+            std::ranges::for_each(list.words, [&](auto const& argument) { check(argument); });
+        }
+
         [[nodiscard]] bool isCorrect() const noexcept { return _isCorrect; }
 
       private:

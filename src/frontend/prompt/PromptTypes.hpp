@@ -47,6 +47,10 @@ enum class InputStatus : uint8_t
     Incomplete, ///< More text is needed.
     Faulty,     ///< It has mistakes, and nothing of it runs.
     Ready,      ///< It can run. An init.endo or a config can have mistakes all the same, see leftOut().
+    /// It can run as Ready can, but further lines can belong to it, such as an `else` below an `if`. An empty
+    /// line ends it, or one that does not belong to it: see PromptFrontEnd::goesOnWith(). Only typed lines
+    /// have it. look() says it also if the checks find a mistake, which a further line can mend.
+    Open,
 };
 
 /// One tree to run.
@@ -89,11 +93,27 @@ struct DefinedName
     auto operator<=>(DefinedName const&) const = default;
 };
 
+/// An import line, and the file that it leads to.
+struct NeededImport
+{
+    std::string name;            ///< The name as in the line.
+    std::filesystem::path found; ///< The path under which the module was found, with links.
+    std::filesystem::path path;  ///< As ModuleSource::canonical() gives it.
+    auto operator<=>(NeededImport const&) const = default;
+};
+
 /// A file that belongs to a session file, with its text.
 struct NeededFile
 {
     std::filesystem::path path; ///< As ModuleSource::canonical() gives it.
     std::string text;
+    /// Of the session file itself its path as it was given, with links: its modules are looked for from
+    /// there. Empty for a module.
+    std::filesystem::path location;
+    /// What it imports of the files that belong to the session file, sorted. The same files can have other
+    /// meanings if two links swap their targets, so a decision about the files has to cover this too.
+    std::vector<NeededImport> imports;
+    bool operator==(NeededFile const&) const = default;
 };
 
 /// Why a statement is left out.
@@ -108,6 +128,9 @@ struct LeftOutStatement
 {
     SourceRange range;
     LeftOutReason reason {};
+    /// Whether nothing behind it counts either, also not what follows in other parts of the same file: it has
+    /// a `<<` that is not understood.
+    bool isToTheEnd = false;
 };
 
 /// The text of an earlier input.

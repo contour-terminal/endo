@@ -16,36 +16,14 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ImportGraph.hpp>
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/Modules.hpp>
-#include <frontend/check/NotChecked.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
-
-/// What came out for one file.
-struct CheckResult
-{
-    std::string file; ///< Its name: as it was given, or the whole path of a module.
-    /// The name by which the trees of the program refer to it, see ImportedModule::name; empty for the file
-    /// that was asked for.
-    std::string module;
-    std::string source; ///< Its text, for formatDiagnostic().
-    /// Its tree. Absent if the file or a module that it needs has an error, and if the file uses something
-    /// that is not supported yet: then `notChecked` has an entry that says what.
-    /// The results of several calls can share it.
-    std::shared_ptr<typedtree::Tree const> tree;
-    std::vector<Diagnostic> diagnostics;      ///< Everything that was found in it.
-    std::vector<NotChecked> notChecked;       ///< What nothing checks yet, in the order of the places.
-    std::vector<SourceRange> manualResources; ///< Every `let manual`.
-    /// The names of the modules with errors that it needs, directly or not, in alphabetical order. Their
-    /// errors are in the results for them.
-    std::vector<std::string> faultyModules;
-
-    /// @return Whether the file and all modules that it needs have no errors.
-    [[nodiscard]] bool isCorrect() const;
-};
 
 /// What is known about a file before it is lowered, also if it has errors. It can be moved; nothing in it
 /// refers to the Checker.
@@ -91,7 +69,11 @@ class Checker
     /// @param path Its path as the user gave it. An empty one stands for the prompt.
     /// @return The result for the file, followed by those for all modules that it needs, in the order in
     ///         which they initialise.
-    [[nodiscard]] std::vector<CheckResult> check(std::string source, std::filesystem::path const& path);
+    /// @param session The name of the tree if the file is a session file. Whoever runs several gives each a
+    ///                name of its own, for which typedtree::isSessionName() is true.
+    [[nodiscard]] std::vector<CheckResult> check(std::string source,
+                                                 std::filesystem::path const& path,
+                                                 std::string session = std::string { CheckedSession });
 
     /// Does the same up to the rules, without lowering, for tools that show what is known about a file. This
     /// result does not depend on earlier calls either: it has all errors of the file and of each module.
@@ -107,13 +89,6 @@ class Checker
     [[nodiscard]] std::size_t keptModules() const noexcept { return _interfaces.size(); }
 
   private:
-    /// Whether a text is UTF-8.
-    enum class Readable : uint8_t
-    {
-        No,
-        Yes,
-    };
-
     /// The interface of a known module, and those of the modules that it imports.
     struct Interface
     {
@@ -166,25 +141,6 @@ class Checker
     [[nodiscard]] ExaminedFile examineWith(std::string source,
                                            std::filesystem::path const& path,
                                            std::vector<CheckResult>* results);
-
-    /// Runs the steps between the loading of the imports and the lowering.
-    /// @param file The file.
-    /// @param source Its text.
-    /// @param kind What kind of file it is.
-    /// @param access What it can do with the properties of the shell.
-    /// @param imported What it imports.
-    /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
-    /// @return The file with its types.
-    [[nodiscard]] TypedFile runSteps(syntax::File file,
-                                     std::string_view source,
-                                     typedtree::FileKind kind,
-                                     PropertyAccess access,
-                                     ModuleExports const& imported,
-                                     Diagnostics& diagnostics) const;
-
-    /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
-    /// @param result Has the names, the diagnostics and the faulty modules.
-    void complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const;
 
     /// Checks a module, unless that has been done.
     /// @param module The module. Gets all its diagnostics, and keeps its syntax tree.

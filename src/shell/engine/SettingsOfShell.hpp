@@ -69,6 +69,7 @@ class SettingsOfShell final: public runtime::ShellProperties
     [[nodiscard]] runtime::PropertyChange set(std::string_view name,
                                               runtime::PropertyValue const& value) noexcept override;
     [[nodiscard]] std::optional<runtime::PropertyValue> get(std::string_view name) noexcept override;
+    [[nodiscard]] std::span<std::string_view const> names() const noexcept override;
 
     /// @return The settings now. Stays valid, and changes, as long as this object.
     [[nodiscard]] ShellSettings const& settings() const noexcept { return _settings; }
