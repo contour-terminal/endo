@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Tree.hpp>
 
 /// @file TypeConditions.hpp
 /// Finds out which values have to fulfil a condition that is written in a type.
@@ -36,8 +37,13 @@ using TypeConditions = std::set<std::string, std::less<>>;
 /// - The condition in the type of a parameter becomes a `requires` of the function, and that in the type of
 /// its
 ///   result an `ensures`.
+/// - That in the type of a value becomes an `ensures` of its definition. If it is a `let mut`, whatever is
+///   assigned to it has to fulfil this too.
 ///
 /// Conditions at other places, such as in the type of a field or of a list, stay as they are.
-void liftConditions(syntax::File& file);
+/// Those of a `let mut` at the top level do so in a file that others can use, as they could assign to it.
+/// @param file The file.
+/// @param kind What kind of file it is.
+void liftConditions(syntax::File& file, typedtree::FileKind kind);
 
 } // namespace endo::frontend

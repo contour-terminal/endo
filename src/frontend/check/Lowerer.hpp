@@ -76,6 +76,8 @@ class Lowerer
         bool isMutable = false; ///< Whether it can be assigned.
         /// The environment variable that has its value as text; empty if there is none.
         std::string exportedAs;
+        /// For a variable, the clauses of its definition, among which are the conditions of its type.
+        syntax::Clauses const* clauses = nullptr;
         /// For a function with a `...rest`: how many parameters stand in front of it.
         std::optional<uint32_t> fixedArguments;
     };
@@ -151,6 +153,8 @@ class Lowerer
         std::vector<LocalInfo> locals;                     ///< The locals of the tree, by their number.
         std::unordered_map<LocalId, LocalId> names;        ///< For locals of the source, that of the tree.
         std::unordered_map<LocalId, GenericName> generics; ///< The locals of the source that are generic.
+        /// TopLevelInfo::clauses for the locals of the source that are variables.
+        std::unordered_map<LocalId, syntax::Clauses const*> variables;
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
@@ -285,9 +289,9 @@ class Lowerer
     /// @return How an arm finishes its new values, in the order in which the tree binds them.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm);
     /// Lowers the body of a loop, which finishes the elements of a new list.
-    [[nodiscard]] ExprId roundOf(syntax::For const& loop);
+    [[nodiscard]] ExprId roundOf(syntax::Stmt const& statement, syntax::For const& loop);
     /// @return The body of a `for` behind the checks of its `invariant`s.
-    [[nodiscard]] ExprId checkedRound(syntax::For const& loop);
+    [[nodiscard]] ExprId checkedRound(syntax::Stmt const& statement, syntax::For const& loop);
     /// Adds the checks behind a `for`: those of each `invariant` that does not name the element.
     void addChecksBehind(std::vector<ExprId>& statements, syntax::For const& loop);
     /// @param values What an arm or a round of a loop finishes. Its names are bound already.
@@ -347,6 +351,14 @@ class Lowerer
     [[nodiscard]] ExprId letRec(std::span<syntax::Binding const> bindings,
                                 std::span<LocalId const> locals,
                                 SourceRange range);
+    /// Lowers the right side of an assignment, with checks of the conditions in the type of the variable.
+    /// @param clauses Those of its definition; null if it has none.
+    [[nodiscard]] ExprId assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses);
+    /// Notes in front of each round, or behind the loop, what is known of the variables that a loop assigns
+    /// to: each assignment has looked at the conditions in their types.
+    void addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop);
+    /// @return Whether a condition gives the same whenever it is looked at, for the same `self`.
+    [[nodiscard]] bool isLasting(syntax::Expr const& condition) const;
     /// Lowers what stands behind the `=`, as a lambda if there are parameters.
     [[nodiscard]] ExprId rightSide(syntax::Binding const& binding);
     [[nodiscard]] LocalId bindDefinition(syntax::Binding const& binding, bool isMutable);

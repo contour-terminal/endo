@@ -57,13 +57,20 @@ bool isLifted(syntax::TypeDecl const& declaration)
 
 namespace
 {
+    /// Who can assign to the `let mut`s among some statements.
+    enum class Variables : uint8_t
+    {
+        OfThisFile,
+        OfOthersToo, ///< Files that know nothing of the condition.
+    };
+
     /// See liftConditions().
     class Lifter
     {
       public:
         explicit Lifter(uint32_t& nodeCount): _nodeCount { nodeCount } {}
 
-        void lift(std::vector<syntax::StmtPtr>& statements)
+        void lift(std::vector<syntax::StmtPtr>& statements, Variables variables)
         {
             auto all = std::vector<syntax::StmtPtr> {};
             // Of two types with one name, only the first one counts.
@@ -79,15 +86,14 @@ namespace
                 }
                 else if (auto* const module = std::get_if<syntax::ModuleDecl>(&node))
                 {
-                    lift(*module->body);
+                    lift(*module->body, variables);
                 }
                 else if (auto* const let = std::get_if<syntax::Let>(&node))
                 {
                     for (auto& binding: let->bindings)
                     {
                         lift(binding);
-                        // What can be assigned to would need a check at each assignment.
-                        if (let->kind != syntax::LetKind::Mutable)
+                        if (let->kind != syntax::LetKind::Mutable || variables == Variables::OfThisFile)
                             liftOfValue(binding);
                     }
                 }
@@ -104,15 +110,15 @@ namespace
 
       private:
         /// Looks at the statements of a block. Functions elsewhere in an expression keep their conditions.
-        void lift(syntax::Expr& expr)
+        void lift(syntax::Expr& expr, Variables variables)
         {
             if (auto* const block = std::get_if<syntax::Block>(&expr.node))
-                lift(block->statements);
+                lift(block->statements, variables);
         }
 
         void lift(syntax::Binding& binding)
         {
-            lift(*binding.body);
+            lift(*binding.body, Variables::OfThisFile);
             if (binding.parameters.empty())
                 return;
             auto lifted = std::vector<syntax::Clause> {};
@@ -190,7 +196,9 @@ namespace
             auto const add = [&](std::string const& name, syntax::FieldDecl& field) {
                 auto* const conditioned =
                     field.type ? std::get_if<syntax::ConditionedType>(&field.type->node) : nullptr;
-                auto self = conditioned == nullptr ? nullptr : copyOf(*conditioned->base);
+                if (conditioned == nullptr)
+                    return;
+                auto self = copyOf(*conditioned->base);
                 if (self == nullptr)
                     return;
                 functions.push_back(
@@ -271,9 +279,11 @@ namespace
     };
 } // namespace
 
-void liftConditions(syntax::File& file)
+void liftConditions(syntax::File& file, typedtree::FileKind kind)
 {
-    Lifter { file.nodeCount }.lift(file.statements);
+    auto const variables =
+        kind == typedtree::FileKind::Script ? Variables::OfThisFile : Variables::OfOthersToo;
+    Lifter { file.nodeCount }.lift(file.statements, variables);
 }
 
 } // namespace endo::frontend

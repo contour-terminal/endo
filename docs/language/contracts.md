@@ -47,6 +47,7 @@ println (gcd 48 18)
 - A condition is a `bool`. It can call functions, but these must be pure and must end.
 - `requires` and `ensures` see the parameters. `invariant` and `assert` see every name around them, also those of a
   `let mut`.
+- The `where` in the type of a `let mut` holds for each value that is assigned to it.
 - **Whole numbers in a condition have no limits.** `requires a + b <= 100` never overflows, whatever `a` and `b` are.
   A condition can also compare whole numbers of different types, such as an `i64` with a `u8`.
 
@@ -110,9 +111,9 @@ It does not prove that `None` is right: nothing in the contract asks for that.
 
 ## What Does Not Work Yet
 
-- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, of a `let mut`, of a parameter of a `fun`, or of
-  a field of a generic type is read, but not checked. A program with one does not run. Give the type a name, as in
-  `type Port = i64 where …`.
+- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, of a parameter of a `fun`, or of a field of a
+  generic type is read, but not checked. A program with one does not run. Give the type a name, as in
+  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
   type does not run.

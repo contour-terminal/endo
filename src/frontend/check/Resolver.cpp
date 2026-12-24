@@ -1443,7 +1443,7 @@ ResolvedFile resolve(syntax::File file,
                      PropertyAccess access,
                      NameTable const* earlier)
 {
-    liftConditions(file);
+    liftConditions(file, kind);
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
                                  .kind = kind,

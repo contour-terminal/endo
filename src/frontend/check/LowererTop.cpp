@@ -36,6 +36,9 @@ void Lowerer::collect(syntax::Let const& let)
             auto const number = std::to_underlying(std::get<TopLevelRef>(*target).binding);
             auto& info = _topLevel.at(number);
             info.isMutable = let.kind == syntax::LetKind::Mutable;
+            // A pattern with several names keeps its conditions, see liftConditions().
+            if (info.isMutable)
+                info.clauses = &binding.clauses;
             if (let.visibility == syntax::Visibility::Exported)
                 info.exportedAs = std::get<syntax::NamePattern>(name.node).name;
             if (_file.resolved.bindings.at(number).kind != BindingKind::Function)

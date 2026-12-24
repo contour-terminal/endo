@@ -233,6 +233,20 @@ TEST_CASE("verifier.contracts")
         // A call that breaks a condition does not make the condition a contradiction.
         { "let same (n: i64): i64\n    requires n > 0\n  = n\nlet f () =\n    assert same 0 == 0\n    1\n",
           "requires!, assert" },
+        // What a variable can be is asked at each assignment, and known in each round.
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 1\n    k <- 2\n    k <- n\n    k\n",
+          "ensures, where, where!" },
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 9\n    while n / k > 5 do\n"
+          "        if k > 1 then k <- k - 1\n        else break\n    100 / k\n",
+          "ensures, overflow, divisionByZero, overflow, where, overflow, divisionByZero" },
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 9\n    for i in 1..n do\n"
+          "        println (100 / k)\n        k <- i\n    100 / k\n",
+          "ensures, overflow, divisionByZero, where, overflow, divisionByZero" },
+        // Another variable in the condition can change, so nothing is known in the next round.
+        { "let f (n: i64) =\n    let mut low = 1\n    let mut k: (i64 where self >= low) = 9\n    while n > "
+          "k do\n"
+          "        assert k >= low\n        low <- 20\n        k <- 21\n    k\n",
+          "ensures, assert!, where" },
         // Who calls it has to make sure of it.
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", "requires" },
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 0\n", "requires!" },
