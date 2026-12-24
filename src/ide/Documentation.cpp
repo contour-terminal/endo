@@ -74,6 +74,21 @@ namespace
         return uses->effects | std::views::transform(&syntax::Effect::name) | std::ranges::to<std::vector>();
     }
 
+    /// @return The names of the parameters of a function, see Documentation::parameters; none for a value.
+    [[nodiscard]] std::vector<std::string> parametersOf(syntax::Binding const& binding)
+    {
+        // With a type, that one counts, and it has no names.
+        auto const* const lambda = binding.parameters.empty() && !binding.type
+                                       ? std::get_if<syntax::Lambda>(&binding.body->node)
+                                       : nullptr;
+        auto const nameOf = [](syntax::Parameter const& parameter) {
+            auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node);
+            return name == nullptr ? std::string {} : name->name;
+        };
+        return (lambda == nullptr ? binding.parameters : lambda->parameters) | std::views::transform(nameOf)
+               | std::ranges::to<std::vector>();
+    }
+
     /// @return A part of a source as it is written.
     [[nodiscard]] std::string textIn(SourceLines const& lines, SourceRange const& range)
     {
@@ -110,7 +125,10 @@ namespace
             if (auto const* const let = std::get_if<syntax::Let>(&statement.node))
                 for (auto const& binding: let->bindings)
                     if (binding.target->range == _name)
+                    {
                         _found.effects = namesOf(binding.clauses.uses);
+                        _found.parameters = parametersOf(binding);
+                    }
             if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement.node);
                 type != nullptr && type->name.range == _name)
                 _found.declaration = textIn(_lines, statement.range);
@@ -147,12 +165,17 @@ namespace
         for (auto const& value: natives.values)
         {
             auto const* const function = std::get_if<syntax::FunctionType>(&value.type->node);
-            library.values.emplace(value.name.name,
-                                   Documentation { .text = textAbove(lines, value.range.line),
-                                                   .effects = function == nullptr
-                                                                  ? std::vector<std::string> {}
-                                                                  : namesOf(function->uses),
-                                                   .declaration = {} });
+            library.values.emplace(
+                value.name.name,
+                Documentation {
+                    .text = textAbove(lines, value.range.line),
+                    .effects = function == nullptr ? std::vector<std::string> {} : namesOf(function->uses),
+                    .declaration = {},
+                    .parameters = function == nullptr
+                                      ? std::vector<std::string> {}
+                                      : function->parameters
+                                            | std::views::transform(&syntax::FunctionTypeParameter::name)
+                                            | std::ranges::to<std::vector>() });
         }
         for (auto const& type: natives.closedTypes)
             library.types.emplace(type.name.name,
@@ -188,7 +211,8 @@ namespace
                         libraryNameOf(file, module + name->name),
                         Documentation { .text = textAbove(lines, binding.target->range.line),
                                         .effects = namesOf(binding.clauses.uses),
-                                        .declaration = {} });
+                                        .declaration = {},
+                                        .parameters = parametersOf(binding) });
         }
     }
 

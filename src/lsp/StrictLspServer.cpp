@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <format/StrictFormatter.hpp>
+#include <frontend/Fixes.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Definition.hpp>
@@ -120,6 +121,97 @@ namespace
         return DiagnosticSeverity::Error;
     }
 
+    /// A diagnostic, and how the editor sees it.
+    struct PublishedDiagnostic
+    {
+        frontend::Diagnostic const* source {}; ///< The diagnostic; never null.
+        Json json;                             ///< The same for the editor, with the notes that belong to it.
+    };
+
+    [[nodiscard]] std::vector<PublishedDiagnostic> publishedIn(std::string const& uri,
+                                                               Analysis const& analysis)
+    {
+        auto const& lines = analysis.lines();
+        auto result = std::vector<PublishedDiagnostic> {};
+        for (auto const& diagnostic: analysis.diagnostics())
+        {
+            auto const range = toProtocol(lines, diagnostic.range);
+            // A note belongs to what stands in front of it.
+            if (diagnostic.severity == Severity::Note && !result.empty())
+            {
+                result.back().json["relatedInformation"].push_back(
+                    Json { { "location", Location { .uri = uri, .range = range } },
+                           { "message", diagnostic.message } });
+                continue;
+            }
+            auto message = diagnostic.message;
+            if (!diagnostic.hint.empty())
+                message += "\nhint: " + diagnostic.hint;
+            result.push_back({ .source = &diagnostic,
+                               .json = lsp::Diagnostic { .range = range,
+                                                         .severity = toProtocol(diagnostic.severity),
+                                                         .source = "endo",
+                                                         .message = std::move(message),
+                                                         .data = {} } });
+        }
+        return result;
+    }
+
+    /// @return The diagnostics of a document for the editor.
+    [[nodiscard]] Json diagnosticsIn(std::string const& uri, Analysis const& analysis)
+    {
+        auto result = Json::array();
+        for (auto& each: publishedIn(uri, analysis))
+            result.push_back(std::move(each.json));
+        return result;
+    }
+
+    // }}}
+    // {{{ Corrections
+
+    /// The only kind of action that there is.
+    constexpr auto QuickFix = std::string_view { "quickfix" };
+
+    /// @return Whether the editor asks for corrections. It can name kinds, and an empty one stands for all.
+    [[nodiscard]] bool wantsCorrections(Json const& params)
+    {
+        auto const only = Json::json_pointer { "/context/only" };
+        return !params.contains(only) || std::ranges::any_of(params.at(only), [](Json const& kind) {
+            auto const name = kind.get<std::string>();
+            return name.empty() || name == QuickFix;
+        });
+    }
+
+    /// @return Whether two ranges have a place in common, if only where one ends and the other starts.
+    [[nodiscard]] bool touch(Range const& left, Range const& right)
+    {
+        auto const place = [](Position const& position) {
+            return std::pair { position.line, position.character };
+        };
+        return place(left.start) <= place(right.end) && place(right.start) <= place(left.end);
+    }
+
+    /// @return The changes that make the same text as applyFixes() does for this diagnostic alone.
+    [[nodiscard]] std::vector<lsp::TextEdit> correctionOf(SourceLines const& lines,
+                                                          frontend::Diagnostic const& diagnostic)
+    {
+        auto const corrected = correctText(lines.source(), std::span { &diagnostic, 1 });
+        auto edits = std::vector<lsp::TextEdit> {};
+        // How far the old and the new text are copied.
+        auto oldEnd = std::size_t { 0 };
+        auto newEnd = std::size_t { 0 };
+        for (auto const& part: corrected.parts)
+        {
+            newEnd += part.begin - oldEnd;
+            edits.push_back({ .range = { .start = toProtocol(lines, lines.positionAt(part.begin)),
+                                         .end = toProtocol(lines, lines.positionAt(part.end)) },
+                              .newText = corrected.text.substr(newEnd, part.length) });
+            newEnd += part.length;
+            oldEnd = part.end;
+        }
+        return edits;
+    }
+
     // }}}
     // {{{ Completion
 
@@ -173,13 +265,14 @@ namespace
 StrictLspServer::StrictLspServer(std::istream& input,
                                  std::ostream& output,
                                  core::platform::FileSystem const& files,
-                                 std::vector<std::filesystem::path> searchPaths):
+                                 std::vector<std::filesystem::path> searchPaths,
+                                 EffectChecks effects):
     _input { input },
     _output { output },
     _catalogue { Catalogue::builtIn() },
     _files { files, std::move(searchPaths) },
     _modules { _files },
-    _analyzer { _catalogue, _modules }
+    _analyzer { _catalogue, _modules, effects }
 {
 }
 
@@ -225,6 +318,7 @@ Json StrictLspServer::answer(Json const& id, std::string const& method, Json con
         { .method = "initialize", .answer = &StrictLspServer::initialize },
         { .method = "shutdown", .answer = &StrictLspServer::shutdown },
         { .method = "textDocument/hover", .answer = &StrictLspServer::hover },
+        { .method = "textDocument/codeAction", .answer = &StrictLspServer::codeAction },
         { .method = "textDocument/definition", .answer = &StrictLspServer::definition },
         { .method = "textDocument/completion", .answer = &StrictLspServer::completion },
         { .method = "completionItem/resolve", .answer = &StrictLspServer::resolveCompletion },
@@ -305,6 +399,7 @@ Json StrictLspServer::initialize(Json const& params)
               { "textDocumentSync",
                 Json { { "openClose", true }, { "change", WholeText }, { "save", true } } },
               { "hoverProvider", true },
+              { "codeActionProvider", Json { { "codeActionKinds", Json::array({ QuickFix }) } } },
               { "definitionProvider", true },
               { "documentFormattingProvider", true },
               { "completionProvider",
@@ -374,7 +469,7 @@ void StrictLspServer::exit(Json const& /*params*/)
 void StrictLspServer::analyse(std::string const& uri, std::filesystem::path const& path, std::string text)
 {
     auto document = Document { .path = path, .analysis = _analyzer.analyze(path, std::move(text)) };
-    publish(uri, diagnosticsOf(uri, document.analysis));
+    publish(uri, diagnosticsIn(uri, document.analysis));
     _documents.insert_or_assign(uri, std::move(document));
 }
 
@@ -481,32 +576,6 @@ void StrictLspServer::publish(std::string const& uri, Json diagnostics)
                                   Json { { "uri", uri }, { "diagnostics", std::move(diagnostics) } }));
 }
 
-Json StrictLspServer::diagnosticsOf(std::string const& uri, Analysis const& analysis) const
-{
-    auto const& lines = analysis.lines();
-    auto result = Json::array();
-    for (auto const& diagnostic: analysis.diagnostics())
-    {
-        auto const range = toProtocol(lines, diagnostic.range);
-        // A note belongs to what stands in front of it.
-        if (diagnostic.severity == Severity::Note && !result.empty())
-        {
-            result.back()["relatedInformation"].push_back(Json {
-                { "location", Location { .uri = uri, .range = range } }, { "message", diagnostic.message } });
-            continue;
-        }
-        auto message = diagnostic.message;
-        if (!diagnostic.hint.empty())
-            message += "\nhint: " + diagnostic.hint;
-        result.push_back(lsp::Diagnostic { .range = range,
-                                           .severity = toProtocol(diagnostic.severity),
-                                           .source = "endo",
-                                           .message = std::move(message),
-                                           .data = {} });
-    }
-    return result;
-}
-
 // }}}
 // {{{ Requests about a place
 
@@ -521,6 +590,34 @@ Json StrictLspServer::hover(Json const& params)
         return nullptr;
     return lsp::Hover { .contents = MarkupContent { .value = ide::toMarkdown(*found) },
                         .range = toProtocol(lines, found->range) };
+}
+
+Json StrictLspServer::codeAction(Json const& params)
+{
+    auto const* const document = documentOf(params);
+    auto actions = Json::array();
+    if (document == nullptr || !wantsCorrections(params))
+        return actions;
+    auto const uri = uriIn(params);
+    auto const range = params.at("range").get<Range>();
+    auto const& lines = document->analysis.lines();
+    for (auto const& [diagnostic, json]: publishedIn(uri, document->analysis))
+    {
+        // Without a certain correction there is only the hint in the message.
+        if (diagnostic->fix.empty() || !touch(toProtocol(lines, diagnostic->range), range))
+            continue;
+        auto action = Json(CodeAction {
+            .title = diagnostic->hint.empty() ? "correct: " + diagnostic->message : diagnostic->hint,
+            .kind = std::string { QuickFix },
+            .edit = WorkspaceEdit { .changes = { { uri, correctionOf(lines, *diagnostic) } } },
+            .diagnostics = {},
+            .isPreferred = true,
+            .data = {} });
+        // As it was sent, so that the editor knows which one is meant.
+        action["diagnostics"] = Json::array({ json });
+        actions.push_back(std::move(action));
+    }
+    return actions;
 }
 
 Json StrictLspServer::definition(Json const& params)

@@ -19,10 +19,14 @@ using endo::ide::testing::Workspace;
 namespace
 {
 
-/// @return The hover at the `^`: signature, effects and text, each on a line of its own if it is there.
-[[nodiscard]] std::string hoverOf(std::string_view text, std::vector<FileEntry> const& files = {})
+/// @return The hover at the `^`: signature, effects, what is not known, and text, each on a line of its own
+/// if
+///         it is there.
+[[nodiscard]] std::string hoverOf(std::string_view text,
+                                  std::vector<FileEntry> const& files = {},
+                                  EffectChecks effects = EffectChecks::Off)
 {
-    auto workspace = Workspace { files };
+    auto workspace = Workspace { files, effects };
     auto const [source, position] = marked(text);
     auto const hover = hoverAt(workspace.analyzer().analyze("/p/t.endo", source), position);
     if (!hover)
@@ -30,9 +34,17 @@ namespace
     auto result = hover->signature;
     for (auto const& effect: hover->effects)
         result += "\nuses " + effect;
+    if (!hover->remark.empty())
+        result += "\n" + hover->remark;
     if (!hover->text.empty())
         result += "\n" + hover->text;
     return result;
+}
+
+/// @return The first lines of the hover where effects are checked, without the comment of something built in.
+[[nodiscard]] std::string checkedHoverOf(std::string_view text, std::vector<FileEntry> const& files = {})
+{
+    return hoverOf(text, files, EffectChecks::On);
 }
 
 [[nodiscard]] std::string definitionOf(std::string_view text, std::vector<FileEntry> const& files = {})
@@ -121,6 +133,86 @@ TEST_CASE("Hover: words and signs of the language", "[ide][hover]")
     CHECK(hoverOf("let x = \"le^t\"") == "nothing");
     CHECK(hoverOf("& echo le^t") == "nothing");
     CHECK(hoverOf("let x = 1\n\n\n^") == "nothing");
+}
+
+TEST_CASE("Hover: the effects of functions", "[ide][hover][effects]")
+{
+    auto const load = std::string { "type Config = { text: str }\n"
+                                    "let load (path: str): result<Config, str>\n    uses fs.read\n  =\n"
+                                    "    match File.readAll path with\n    | Ok text -> Ok { text = text }\n"
+                                    "    | Error e -> Error \"no\"\n" };
+    CHECK(checkedHoverOf(load + "ignore (lo^ad \"a\")")
+          == "let load : (path: str) -> result<Config, str> uses fs.read");
+    // What is not declared is what was found.
+    CHECK(checkedHoverOf("uses console\n\nlet say (x: i64) = println x\nsa^y 1")
+          == "let say : (x: i64) -> unit uses console");
+    CHECK(checkedHoverOf("let add^ a b = a + b\nignore (add 1 2)")
+          == "let add : (a: i64) -> (b: i64) -> i64");
+    CHECK(checkedHoverOf("let show^ x = $\"{x}\"\nignore (show 1)")
+          == "let show<'a: refFree> : (x: 'a) -> str");
+    CHECK(checkedHoverOf("let x^ = 1\nignore x") == "let x : i64");
+}
+
+TEST_CASE("Hover: the effects of what is built in", "[ide][hover][effects]")
+{
+    CHECK(
+        checkedHoverOf("uses console\n\nprint^ln 1").starts_with("let println : 'a -> unit uses console\n"));
+    CHECK(checkedHoverOf("ignore (ma^p (_ + 1) [1])")
+              .starts_with("let map : (convert: 'a -> 'b) -> (xs: list<'a>) -> list<'b>\n"));
+    CHECK(checkedHoverOf("ignore (So^me 1)") == "case Some : i64 -> option<i64>");
+}
+
+TEST_CASE("Hover: the effects of local names", "[ide][hover][effects]")
+{
+    CHECK(checkedHoverOf("uses console\n\nlet f () =\n    let say (x: i64) = println x\n    sa^y 1\nf ()")
+          == "say : (x: i64) -> unit uses console");
+    // It calls the parameter of the function around it, so it is not without effects.
+    CHECK(checkedHoverOf("let f (g: i64 -> i64) =\n    let twice (x: i64) = g (g x)\n    twi^ce 1\n"
+                         "ignore (f (_ + 1))")
+          == "twice: i64 -> i64\neffects not known");
+    CHECK(checkedHoverOf("let f (g: i64 -> i64) = g^ 1\nignore (f (_ + 1))")
+          == "g: i64 -> i64\neffects not known");
+    CHECK(checkedHoverOf("uses console\n\nlet f (g: i64 -> unit uses console) = g^ 1\nf println")
+          == "g : i64 -> unit uses console");
+}
+
+TEST_CASE("Hover: the effects of fields, cases and properties", "[ide][hover][effects]")
+{
+    constexpr auto Types = std::string_view { "uses console\n\ntype Job = { run: i64 -> unit uses console }\n"
+                                              "type Step = | Go of (i64 -> unit uses console) | Stop\n" };
+    CHECK(checkedHoverOf(std::string { Types } + "let f (j: Job) = j.ru^n 1\nf { run = println }")
+          == "field Job.run : i64 -> unit uses console");
+    CHECK(checkedHoverOf(std::string { Types } + "ignore (G^o println)")
+          == "case Step.Go : (i64 -> unit uses console) -> Step");
+    CHECK(checkedHoverOf("uses env\n\nlet home with get () = env \"HOME\" ?| \"\"\nignore ho^me")
+          == "property home : str\n    get uses env");
+    CHECK(checkedHoverOf("uses state\n\nlet mut n = 1\nn <- 2\nignore n^")
+          == "let mut n : i64\n    get uses state");
+}
+
+TEST_CASE("Hover: the effects of names of other files", "[ide][hover][effects]")
+{
+    auto const tools = [](std::string_view content) {
+        return std::vector<FileEntry> { { .path = "/p/Tools.endo", .content = std::string { content } } };
+    };
+    CHECK(checkedHoverOf("uses console\n\nimport Tools\nTools.sa^y 1",
+                         tools("let say (x: i64): unit\n    uses console\n  = println x\n"))
+          == "let say : (x: i64) -> unit uses console");
+}
+
+TEST_CASE("Hover: effects that are not known are not passed over", "[ide][hover][effects]")
+{
+    // After an error, nobody has looked for effects. What is declared counts all the same.
+    constexpr auto Broken = std::string_view { "\nlet wrong: i64 = \"a\"" };
+    CHECK(checkedHoverOf(std::string { "let f^ (x: i64) = x" }.append(Broken))
+          == "let f: i64 -> i64\neffects not known");
+    CHECK(checkedHoverOf(
+              std::string { "let f^ (x: i64): unit\n    uses console\n  = println x" }.append(Broken))
+          == "let f: i64 -> unit\nuses console");
+    CHECK(checkedHoverOf(std::string { "let x^ = 1" }.append(Broken)) == "let x : i64");
+    CHECK(toMarkdown(
+              { .range = {}, .signature = "f", .effects = {}, .text = "One.", .remark = "effects not known" })
+          == "```endo\nf\n```\n\neffects not known\n\nOne.");
 }
 
 TEST_CASE("Hover: as Markdown", "[ide][hover]")

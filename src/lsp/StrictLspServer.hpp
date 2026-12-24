@@ -56,10 +56,12 @@ class StrictLspServer
     /// @param output Where the answers go; must outlive this object.
     /// @param files The file system with the modules; must outlive this object.
     /// @param searchPaths The folders where modules are looked for besides that of the importing file.
+    /// @param effects Whether effects and endings are checked.
     StrictLspServer(std::istream& input,
                     std::ostream& output,
                     core::platform::FileSystem const& files,
-                    std::vector<std::filesystem::path> searchPaths);
+                    std::vector<std::filesystem::path> searchPaths,
+                    frontend::EffectChecks effects = frontend::DefaultEffectChecks);
 
     /// Answers messages until the editor ends the connection.
     /// @return 0 if it asked for the shutdown before, or else 1.
@@ -94,6 +96,7 @@ class StrictLspServer
     [[nodiscard]] Json initialize(Json const& params);
     [[nodiscard]] Json shutdown(Json const& params);
     [[nodiscard]] Json hover(Json const& params);
+    [[nodiscard]] Json codeAction(Json const& params);
     [[nodiscard]] Json definition(Json const& params);
     [[nodiscard]] Json completion(Json const& params);
     [[nodiscard]] Json resolveCompletion(Json const& params);
@@ -113,7 +116,6 @@ class StrictLspServer
     void updateAll();
     void analyse(std::string const& uri, std::filesystem::path const& path, std::string text);
     void publish(std::string const& uri, Json diagnostics);
-    [[nodiscard]] Json diagnosticsOf(std::string const& uri, frontend::Analysis const& analysis) const;
     /// @return The document that a request is about; null if it is not open.
     [[nodiscard]] Document const* documentOf(Json const& params) const;
     /// @return The URI of a file, as the editor calls it if it is open.

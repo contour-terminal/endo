@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/check/EffectScheme.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <ide/Documentation.hpp>
 #include <ide/Hover.hpp>
@@ -21,6 +22,9 @@ using namespace frontend;
 
 namespace
 {
+    /// Nothing at all would read as if there were none.
+    constexpr auto EffectsNotKnown = std::string_view { "effects not known" };
+
     /// @return The words of the `let` around a definition in the file, as `let mut`.
     [[nodiscard]] std::string letOf(Analysis const& analysis, Symbol const& symbol)
     {
@@ -53,38 +57,99 @@ namespace
         return scheme;
     }
 
-    [[nodiscard]] std::string signatureOf(Analysis const& analysis,
-                                          NameAt const& name,
-                                          Documentation const& documentation)
+    /// The signature of something, and what the hover says about its effects beside it.
+    struct Signature
+    {
+        std::string text;                 ///< See Hover::signature.
+        std::vector<std::string> effects; ///< See Hover::effects.
+        std::string remark;               ///< See Hover::remark.
+    };
+
+    /// @return What stands in front of a name in its signature.
+    [[nodiscard]] std::string frontOf(Analysis const& analysis, Symbol const& symbol)
+    {
+        switch (symbol.kind)
+        {
+            case SymbolKind::Local:
+            case SymbolKind::Condition: return {};
+            case SymbolKind::Value:
+            case SymbolKind::Function: return letOf(analysis, symbol) + " ";
+            case SymbolKind::Property: return "property ";
+            case SymbolKind::Case: return "case ";
+            case SymbolKind::Field: return "field ";
+            case SymbolKind::Module: return "module ";
+            case SymbolKind::Type: return "type ";
+        }
+        return {};
+    }
+
+    /// @return A line for each half of a property that does something, and for reading a variable.
+    [[nodiscard]] std::string accessorsOf(ValueEffects const& effects)
+    {
+        auto text = std::string {};
+        for (auto const& [word, half]:
+             { std::pair { "get", &effects.get }, std::pair { "set", &effects.set } })
+            if (*half && !(*half)->own.empty())
+                text += std::format("\n    {} uses {}", word, typedtree::toString((*half)->own));
+        return text;
+    }
+
+    /// Writes a signature with the effects, which were checked.
+    /// @param front What stands in front of the name.
+    /// @param type Its type; nothing if it is not known.
+    [[nodiscard]] Signature withEffects(Analysis const& analysis,
+                                        Symbol const& symbol,
+                                        std::string const& front,
+                                        std::string const& name,
+                                        std::optional<Scheme> const& type,
+                                        Documentation const& documentation)
+    {
+        auto const effects = analysis.effectsOf(symbol);
+        auto const arrows = type ? countArrows(type->types, type->type) : 0;
+        auto const isKnown = type && effects && effects->type.arrows.size() == arrows;
+        auto const accessors = effects ? accessorsOf(*effects) : std::string {};
+        // A value without a function in it can have none.
+        if (isKnown || (type && arrows == 0 && symbol.kind != SymbolKind::Property))
+        {
+            auto const inType =
+                isKnown ? effects->type : EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
+            return { .text = front + declarationOf(name, *type, inType, documentation.parameters) + accessors,
+                     .effects = {},
+                     .remark = {} };
+        }
+        // What is declared counts for callers, whatever the body does.
+        return { .text = front + name + (type ? ": " + toString(*type) : "") + accessors,
+                 .effects = documentation.effects,
+                 .remark = documentation.effects.empty() ? std::string { EffectsNotKnown } : std::string {} };
+    }
+
+    [[nodiscard]] Signature signatureOf(Analysis const& analysis,
+                                        NameAt const& name,
+                                        Documentation const& documentation)
     {
         auto const& symbol = *name.symbol;
+        auto const front = frontOf(analysis, symbol);
+        if (symbol.kind == SymbolKind::Module || symbol.kind == SymbolKind::Type)
+            return { .text =
+                         documentation.declaration.empty() ? front + symbol.name : documentation.declaration,
+                     .effects = documentation.effects,
+                     .remark = {} };
         auto type = analysis.typeOf(symbol);
         if (type && symbol.kind == SymbolKind::Field)
             type = resultOf(*std::move(type));
         // The cases of the language are known only where they are used.
         if (!type && name.node)
             type = analysis.typeOf(*name.node);
-        auto const typed = [&](std::string const& text) {
-            return type ? std::format("{}: {}", text, toString(*type)) : text;
-        };
-        auto const owned =
-            symbol.owner && !symbol.owner->name.empty() && symbol.owner->module != BuiltinModule
-                ? std::format("{}.{}", symbol.owner->name, symbol.name)
-                : symbol.name;
-        switch (symbol.kind)
-        {
-            case SymbolKind::Local:
-            case SymbolKind::Condition: return typed(symbol.name);
-            case SymbolKind::Value:
-            case SymbolKind::Function: return typed(letOf(analysis, symbol) + " " + symbol.name);
-            case SymbolKind::Property: return typed("property " + symbol.name);
-            case SymbolKind::Case: return typed("case " + owned);
-            case SymbolKind::Field: return typed("field " + owned);
-            case SymbolKind::Module: return "module " + symbol.name;
-            case SymbolKind::Type:
-                return documentation.declaration.empty() ? "type " + symbol.name : documentation.declaration;
-        }
-        return symbol.name;
+        auto const hasOwner = (symbol.kind == SymbolKind::Case || symbol.kind == SymbolKind::Field)
+                              && symbol.owner && !symbol.owner->name.empty()
+                              && symbol.owner->module != BuiltinModule;
+        auto const full = hasOwner ? std::format("{}.{}", symbol.owner->name, symbol.name) : symbol.name;
+        // A condition has no effects.
+        if (analysis.effectChecks() == EffectChecks::On && symbol.kind != SymbolKind::Condition)
+            return withEffects(analysis, symbol, front, full, type, documentation);
+        return { .text = front + full + (type ? ": " + toString(*type) : ""),
+                 .effects = documentation.effects,
+                 .remark = {} };
     }
 
     /// @return Whether a place is in a comment, or in a string or word of a command, where nothing has the
@@ -161,10 +226,12 @@ std::optional<Hover> hoverAt(Analysis const& analysis, SourcePosition position)
     if (name == nullptr)
         return hoverOfWord(analysis, position);
     auto documentation = documentationOf(analysis, *name->symbol);
+    auto signature = signatureOf(analysis, *name, documentation);
     return Hover { .range = name->range,
-                   .signature = signatureOf(analysis, *name, documentation),
-                   .effects = std::move(documentation.effects),
-                   .text = std::move(documentation.text) };
+                   .signature = std::move(signature.text),
+                   .effects = std::move(signature.effects),
+                   .text = std::move(documentation.text),
+                   .remark = std::move(signature.remark) };
 }
 
 std::string toMarkdown(Hover const& hover)
@@ -179,6 +246,8 @@ std::string toMarkdown(Hover const& hover)
             effects += std::format("{}`{}`", effects.empty() ? "" : ", ", effect);
         parts.push_back("Uses " + effects);
     }
+    if (!hover.remark.empty())
+        parts.push_back(hover.remark);
     if (!hover.text.empty())
     {
         auto text = std::string {};

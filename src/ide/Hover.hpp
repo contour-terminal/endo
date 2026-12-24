@@ -13,10 +13,12 @@ namespace endo::ide
 /// What is shown about the name or word at a place.
 struct Hover
 {
-    frontend::SourceRange range;      ///< The name or word.
-    std::string signature;            ///< What it is, as code: `let twice: i64 -> i64`; empty for a word.
-    std::vector<std::string> effects; ///< The effects that are written at its definition, as `console`.
-    std::string text;                 ///< The comment at its definition, or what the word does. Markdown.
+    frontend::SourceRange range; ///< The name or word.
+    std::string signature;       ///< What it is, as code: `let twice: i64 -> i64`; empty for a word.
+    /// The effects that are written at its definition, as `console`; empty if `signature` has all effects.
+    std::vector<std::string> effects;
+    std::string text;      ///< The comment at its definition, or what the word does. Markdown.
+    std::string remark {}; ///< What is not known about it, if effects were checked; else empty.
 };
 
 /// @param analysis A source.
