@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <platform/Pipe.hpp>
@@ -23,6 +24,13 @@
 #include <platform/Streams.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 #include <platform/testing/MockProcessProvider.hpp>
+
+#if !defined(_WIN32)
+    #include <sys/resource.h>
+
+    #include <fcntl.h>
+    #include <unistd.h>
+#endif
 
 #if defined(_WIN32)
     #include <memory>
@@ -206,6 +214,51 @@ TEST_CASE("PosixProcessManager.spawn_restores_SIGPIPE", "[platform]")
     std::signal(SIGPIPE, previous);
     CHECK(result.signaled);
     CHECK(result.signal == SIGPIPE);
+}
+
+TEST_CASE("PosixProcessManager.child_gets_only_its_handles", "[platform]")
+{
+    // The last number that is allowed is one of them, and there are more than the system lists at once.
+    constexpr auto Limit = 1000;
+    auto before = rlimit {};
+    REQUIRE(getrlimit(RLIMIT_NOFILE, &before) == 0);
+    auto lower = before;
+    lower.rlim_cur = Limit;
+    REQUIRE(setrlimit(RLIMIT_NOFILE, &lower) == 0);
+
+    auto const directory = core::testing::ScopedTempDir { "endo_handles" };
+    auto& manager = PosixProcessManager::instance();
+    auto const output = manager.openFile(directory / "output", O_WRONLY | O_CREAT);
+    REQUIRE(output.has_value());
+    auto handles = std::vector<int> {};
+    for ([[maybe_unused]] auto const each: std::views::iota(0, 600))
+        handles.push_back(dup(*output));
+    for (auto const number: { Limit - 2, Limit - 1 })
+        handles.push_back(fcntl(*output, F_DUPFD, number));
+    CHECK(handles.back() == Limit - 1);
+
+    // All that is open in the program, as far as the test knows of it.
+    auto script = std::string { "for fd in" };
+    for (auto const handle: handles)
+        script += std::format(" {}", handle);
+    script += "; do if [ -e /dev/fd/$fd ]; then echo $fd; fi; done";
+    auto const openWith = [&](std::vector<core::platform::NativeHandle> keepOpen) {
+        auto config = SpawnConfig {};
+        config.stdoutFd = *output;
+        config.keepOpenFds = std::move(keepOpen);
+        REQUIRE(ftruncate(*output, 0) == 0);
+        REQUIRE(lseek(*output, 0, SEEK_SET) == 0);
+        CHECK(runShell(script, config).exitCode == 0);
+        return contentOf(directory / "output");
+    };
+    CHECK(openWith({}).empty());
+    CHECK(openWith({ handles[0], handles[500], Limit - 2 })
+          == std::format("{}\n{}\n{}\n", handles[0], handles[500], Limit - 2));
+
+    for (auto const handle: handles)
+        manager.closeHandle(handle);
+    manager.closeHandle(*output);
+    CHECK(setrlimit(RLIMIT_NOFILE, &before) == 0);
 }
 
 TEST_CASE("PosixProcessManager.spawn_redirects_errors_to_the_old_output", "[platform]")

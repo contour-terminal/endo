@@ -12,6 +12,7 @@
     #include <core/platform/UniqueFd.hpp>
 
     #include <algorithm>
+    #include <array>
     #include <cerrno>
     #include <csignal>
     #include <filesystem>
@@ -22,6 +23,7 @@
     #include <mutex>
     #include <optional>
     #include <ranges>
+    #include <span>
     #include <string>
     #include <system_error>
     #include <utility>
@@ -102,6 +104,35 @@ namespace
       private:
         sigset_t _before {};
     };
+
+    #if defined(__APPLE__)
+    /// Closes what the system lists as open in this process, except the standard descriptors and @p keepOpen.
+    /// The limit can be a million, and to try each number takes longer than all the rest of a start.
+    ///
+    /// Safe between fork and exec, as it allocates nothing.
+    /// @return Whether all is closed. If not, each number has to be tried.
+    bool closeListedHandlesExcept(std::span<core::platform::NativeHandle const> keepOpen) noexcept
+    {
+        auto open = std::array<proc_fdinfo, 256> {};
+        while (true)
+        {
+            auto const size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, open.data(), sizeof(open));
+            if (size <= 0)
+                return false;
+            auto const listed =
+                std::span { open }.first(static_cast<std::size_t>(size) / sizeof(proc_fdinfo));
+            auto hasClosed = false;
+            for (auto const& each: listed)
+                if (each.proc_fd > STDERR_FILENO && !std::ranges::contains(keepOpen, each.proc_fd))
+                    hasClosed = ::close(each.proc_fd) == 0 || hasClosed;
+            if (listed.size() < open.size())
+                return true;
+            // There can be more than the list has room for.
+            if (!hasClosed)
+                return false;
+        }
+    }
+    #endif
 
     /// Whether the user has stopped @p pid.
     bool isStopped(core::platform::ProcessId pid)
@@ -321,12 +352,7 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         redirect(errors, STDERR_FILENO);
 
         if (config.closeExtraFds)
-        {
-            if (keepOpen.empty())
-                closeExtraHandles();
-            else
-                closeExtraHandlesExcept(keepOpen);
-        }
+            closeExtraHandlesExcept(keepOpen);
 
         if (!envp.empty())
             setProcessEnvironmentBlock(envp.data());
@@ -524,14 +550,7 @@ void PosixProcessManager::closeHandle(core::platform::NativeHandle handle) noexc
 
 void PosixProcessManager::closeExtraHandles() noexcept
 {
-    #if defined(__linux__)
-    close_range(STDERR_FILENO + 1, ~0U, 0);
-    #else
-    // Fallback for non-Linux: manually close FDs 3 and above
-    int const maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX));
-    for (int fd = STDERR_FILENO + 1; fd < maxFd; ++fd)
-        ::close(fd);
-    #endif
+    closeExtraHandlesExcept({});
 }
 
 void PosixProcessManager::closeExtraHandlesExcept(
@@ -555,6 +574,10 @@ void PosixProcessManager::closeExtraHandlesExcept(
         first = kept + 1;
     }
     #else
+        #if defined(__APPLE__)
+    if (closeListedHandlesExcept(keepOpen))
+        return;
+        #endif
     int const maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX));
     for (int fd = STDERR_FILENO + 1; fd < maxFd; ++fd)
     {
