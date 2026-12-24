@@ -9,7 +9,7 @@ alpha
 # aux-file: tree/sub/b.txt
 beta
 # main-file:
-uses console, process, fs.read, fs.write
+uses console, fs.read, fs.write, clock
 
 & rm -r tree
 & find .

@@ -47,8 +47,9 @@ A function without an annotation that works for any type can be used with severa
 parameters](type-system.md#type-parameters).
 
 What a function does outside of itself, and what it demands and promises, stands between its signature and the `=`:
-`uses`, `requires`, `ensures`, `decreases`, in this order. `endo check` reads these clauses, but does not check yet
-whether they hold; see [What is checked](index.md#what-is-checked).
+`uses`, `requires`, `ensures`, `decreases`, in this order. [Effects](effects.md) explains `uses` and `decreases`.
+`endo check` reads the other two, but does not check yet whether they hold; see [What is
+checked](index.md#what-is-checked).
 
 ## Functions as Values
 
@@ -167,8 +168,8 @@ println (sumTo 0 100000)
 # => 5000050000
 ```
 
-It is planned that a recursive function must be shown to end, or say `uses diverge`. Today one that never ends is
-not reported.
+A recursive function has to [end](effects.md#what-ends): it passes on only a part of what it got, or something gets
+smaller each time. Otherwise it says `uses diverge`.
 
 ## Any Number of Arguments
 

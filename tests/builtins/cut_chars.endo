@@ -5,6 +5,6 @@
 # expect: foo
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "hello\nfoobar" | cut -c 1-3

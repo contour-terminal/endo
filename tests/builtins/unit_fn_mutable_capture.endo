@@ -6,7 +6,7 @@
 # expect: 3
 # mode: check
 
-uses console
+uses console, state
 
 let mut counter: bigint = 0
 

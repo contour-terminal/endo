@@ -10,7 +10,7 @@
 # aux-file: -x/-delete
 content
 # main-file:
-uses console, process, fs.read, fs.write
+uses console, fs.read, fs.write, clock
 
 let folder = "-x"
 let delete = "-delete"

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What a function that is passed on does counts where it is called
+# expect: 1
+# expect: 2
+# expect: 3
+# mode: check
+
+uses console, state
+
+let twice (f: i64 -> unit) (n: i64) =
+    f n
+    f (n + 1)
+
+let mut last = 0
+
+let note (n: i64): unit
+    uses console, state
+  =
+    println n
+    last <- n
+
+twice note 1
+println (last + 1)

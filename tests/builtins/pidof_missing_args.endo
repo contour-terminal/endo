@@ -4,6 +4,6 @@
 # expect-exit: 2
 # mode: check
 
-uses console, process
+uses console, env
 
 & pidof

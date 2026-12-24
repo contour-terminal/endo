@@ -40,7 +40,6 @@ For the sample `average.endo` of the [start page](index.md#a-first-program):
 ```text
 ok: 1 file, no errors
 not verified: 2 places still need a proof
-not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
 With an error, the first line begins with `failed`, and the errors stand above it:
@@ -52,38 +51,35 @@ error: the two sides have different types: i64 and f64
              ^^^^^^^^^^
   fix: convert one side, as in 'f64 n'
 failed: 1 file, 1 error
-not counted because of errors in 1 file: places to prove, kinds not supported yet
-not checked yet in any file: effects (uses), whether loops and recursion end
+not counted because of errors in 1 file: places to prove, kinds not supported yet, what waits for a proof, what may do anything, what may never finish
 ```
 
-The last line is always there, except with `--fix` and `--signatures`. Any other line that would count nothing is left out. These lines can follow the first
-one:
+A line that would count nothing is left out. These lines can follow the first one:
 
 | Line | Meaning |
 |---|---|
 | `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, shifting by too many bits, `unreachable`. `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
-| `waiting for a proof: 1 clause` | clauses that are only read so far: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below. With `--fix` or `--signatures`, also loops and functions that call themselves and have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place, and a `decreases` counts with them |
+| `waiting for a proof: 1 clause` | clauses that are only read so far: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below. Also [loops and recursive functions](effects.md#what-ends) that have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place, and a `decreases` counts with them |
 | `not supported yet: …` | names something that the checker cannot translate yet, such as `tryPort`. The file has no errors because of it, but cannot be translated |
-| `may do anything: 3 files use process` | only with `--fix` or `--signatures`: files that start other programs, or declare that they may |
-| `may never finish: 1 file uses diverge` | only with `--fix` or `--signatures`: files with something that nothing shows to end, or that declare it |
+| `may do anything: 3 files use process` | files that start other programs, or declare that they may |
+| `may never finish: 1 file uses diverge` | files with something that nothing shows to end, or that declare it |
 | `manual resources: 1` | values bound with `let manual`, which nothing closes by itself |
 | `not counted because of errors in …` | what is not known, since a file has errors |
-| `not checked yet in any file: …` | what `endo check` does not look at in any program, whatever the program declares: whether a `uses` is missing or incomplete, and whether loops and recursive functions end |
 
 In the conditions of such clauses, only the names are checked: an unknown name is an error. Types and fields are
 not, so `requires n > "a"` for a number `n` is not reported. Nothing says whether a condition holds. A program with
-such a clause, or with any [type with a condition](type-system.md#types-with-a-condition), cannot run
+such a clause other than `decreases`, or with any [type with a condition](type-system.md#types-with-a-condition), cannot run
 before `endo check` can check such conditions.
 
 `at least` stands in front of a number if a part of it is not known. Places in imported modules are counted too.
 
 **`ok` does not mean that the program is proven to be right.** It means that no error was found among those that
-`endo check` looks for: names, types outside of conditions, missing cases and ignored results. See [What Is
+`endo check` looks for: names, types outside of conditions, missing cases, ignored results, and [effects](effects.md) that a file does not declare. See [What Is
 Checked](index.md#what-is-checked).
 
 ## Correcting Files
 
-`endo check --fix` checks effects and endings too, and writes what is missing in a `uses` into the files. For this
+`endo check --fix` writes what is missing in a `uses` into the files. For this
 script
 
 ```text
@@ -166,13 +162,13 @@ val average : (xs: list<i64>) -> option<i64>
 - `///` lines above a definition are copied. All other comments, also those inside of a type, are left out, and so is
   what is `private`.
 
-The effects are checked for this, as with `--fix`. Only modules have signatures: a script or session file as `FILE` is
+Only modules have signatures: a script or session file as `FILE` is
 wrong usage, and in a folder they are passed over. A module with errors, also in a module that it imports, gets no
 file, and an old one stays as it is. A `Tools.endoi` that does not begin with the line above is not replaced.
 
 Later, `endo check` without the option warns `'Tools.endoi' is out of date` if the module was asked for and now offers
 something else. If the module, or one that it imports, has an error, there is nothing to compare the file with, and the
-warning is `'Tools.endoi' may be out of date`. That includes a missing `uses`, which a normal check does not report yet.
+warning is `'Tools.endoi' may be out of date`.
 Nothing else reads these files yet.
 
 `--signatures` cannot be combined with `--json` or `--tree`. With `--fix`, the files are corrected first.
@@ -204,19 +200,18 @@ Nothing else reads these files yet.
       "kindsNotSupportedKnown": true,
       "manual": [],
       "manualKnown": true,
-      "effects": null,
-      "effectsKnown": false,
+      "effects": [],
+      "effectsKnown": true,
       "unlimitedEffects": [],
-      "unlimitedEffectsKnown": false,
+      "unlimitedEffectsKnown": true,
       "waiting": [
         { "what": "requires", "line": 4, "column": 5, "endLine": 4, "endColumn": 22 }
       ],
-      "waitingKnown": false
+      "waitingKnown": true
     }
   ],
   "modules": [],
-  "modulesKnown": true,
-  "notCheckedInAnyFile": ["effects (uses)", "whether loops and recursion end"]
+  "modulesKnown": true
 }
 ```
 
@@ -224,14 +219,10 @@ Nothing else reads these files yet.
 - `diagnostics` has the errors and warnings, each with `severity`, `message`, `hint`, `fix`, `file` and its place.
 - `fix` of a diagnostic has the changes that correct it: each has a place and the `text` that stands there afterwards.
 - `waiting` has what the line `waiting for a proof` counts. `what` is the word of a clause, `loop` or `recursion`; for
-  a recursion, `name` is the function. As long as effects are not checked, nobody looks for loops and recursions, and
-  `waitingKnown` is `false`.
-- `effects` has the names of the effects of the top-level code. It is `null` if they are not known, which is always so
-  as long as effects are not checked. An empty list means that there are none.
-- `unlimitedEffects` has each place that declares or has `process` or `diverge`. As long as effects are not checked,
-  only what is declared is there, and `unlimitedEffectsKnown` is `false`.
+  a recursion, `name` is the function.
+- `effects` has the names of the effects of the top-level code. It is `null` if they are not known. An empty list means that there are none.
+- `unlimitedEffects` has each place that declares or has `process` or `diverge`.
 - `duties` are the places behind the line `not verified`.
-- `notCheckedInAnyFile` has what the last line of the text names. It is the same for every program.
 - A field that ends with `Known` is `false` if the list next to it may be incomplete, because the file has errors.
 
 Errors in the programs are part of the object. Wrong usage and files that cannot be read go to the error output, and

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that no effect has
+# expect-error: unknown effect 'disk'
+# mode: check
+
+uses disk
+
+println 1

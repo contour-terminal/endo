@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that changes a variable of the script
+# expect-error: 'next' uses state, since it uses the variable 'n' in line 13
+# mode: check
+
+uses state
+
+let mut n = 0
+
+let next (): unit
+    uses none
+  = n <- n + 1
+
+next ()

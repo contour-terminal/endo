@@ -5,9 +5,11 @@
 # expect:
 # mode: check
 
-uses console
+uses console, diverge
 
-let steps (start: bigint): i64 =
+let steps (start: bigint): i64
+    uses diverge
+  =
     let mut n = start
     let mut count = 0
     while n != 1 do

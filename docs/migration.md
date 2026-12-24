@@ -567,10 +567,9 @@ let update () =
 
 ### Effects
 
-A file whose top-level code does something to the outside begins with a `uses` line.
-
-**The `uses` line is accepted, but not checked yet:** a file without it runs. Write it now all the same,
-since it will be checked.
+A file whose top-level code does something to the outside begins with a `uses` line. A script without it does not run, and
+the error shows the line to write; `endo check --fix` writes it. In `init.endo`, it is a warning.
+[Effects](language/effects.md) has all rules.
 
 <!-- strict -->
 <!-- endo-no-check -->
@@ -586,7 +585,7 @@ if File.exists "/etc/hosts" then
 | `console` | input and output in the terminal, the clipboard |
 | `fs.read`, `fs.write` | files and folders |
 | `net` | the network |
-| `process` | starting programs. It includes all others |
+| `process` | starting programs. It includes all others except `state` |
 | `env` | variables of the environment, the working directory, user and processes |
 | `clock`, `random` | time and random numbers |
 | `state` | shared data that changes, properties of the shell, registering a completer |
@@ -595,7 +594,6 @@ if File.exists "/etc/hosts" then
 - An exported function in a module needs a `uses` line of its own. Functions in `init.endo` and in scripts do
   not.
 - A loop or recursion that visibly comes to an end needs nothing. For any other, write `uses diverge`.
-  This is also accepted, but not checked yet; write it now, since it will be checked.
 - At the prompt you never write effects.
 
 ### Modules

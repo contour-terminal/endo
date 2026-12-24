@@ -5,7 +5,7 @@
 # expect-clipboard: foo
 # mode: check
 
-uses console, process
+uses console
 
 let x = (& clip foo)?
 print $"[{x}] done"

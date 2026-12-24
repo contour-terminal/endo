@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that is returned states its effects in the type
+# expect: before
+# expect: called with 3
+# mode: check
+
+uses console
+
+let logger (what: str): i64 -> unit uses console = fun n -> println $"{what} {n}"
+
+let log = logger "called with"
+
+println "before"
+log 3

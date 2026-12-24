@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What an imported function declares counts for who calls it
+# expect: Hello, Ada
+# mode: check
+
+# aux-file: Greeting.endo
+let greet (name: str): unit
+    uses console
+  =
+    println $"Hello, {name}"
+
+let quiet (name: str): str = $"Hello, {name}"
+# main-file:
+uses console
+
+import Greeting
+
+ignore (Greeting.quiet "Ada")
+Greeting.greet "Ada"

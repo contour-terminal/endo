@@ -3,7 +3,7 @@
 # description: Chain of references
 # mode: check
 
-uses console
+uses none
 
 let a = 1
 

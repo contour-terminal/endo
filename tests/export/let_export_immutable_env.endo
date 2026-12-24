@@ -5,7 +5,7 @@
 # expect-env: W=99
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export W = 99
 

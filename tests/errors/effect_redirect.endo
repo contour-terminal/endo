@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A redirect writes to a file
+# expect-error: this script uses fs.write, since it writes to a file in line 9
+# mode: check
+
+uses console
+
+& echo a > b

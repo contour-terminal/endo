@@ -3,7 +3,7 @@
 # description: Boolean literal patterns in match
 # mode: check
 
-uses console
+uses none
 
 let r =
     match true with

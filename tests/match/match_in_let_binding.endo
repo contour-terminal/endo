@@ -3,7 +3,7 @@
 # description: Match as part of let binding chain
 # mode: check
 
-uses console
+uses none
 
 let x = 10
 

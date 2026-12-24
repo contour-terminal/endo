@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two functions that call each other for ever
+# expect-error: 'a' may never finish, since it and 'b' call each other, and nothing shows that this ends
+# mode: check
+
+uses none
+
+let rec a (n: i64): i64
+    uses none
+  = b n
+and b (n: i64): i64
+    uses none
+  = a n
+
+ignore (a 1)

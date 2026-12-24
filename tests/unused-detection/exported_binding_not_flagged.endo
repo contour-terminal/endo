@@ -3,4 +3,6 @@
 # description: Exported binding is not flagged as unused
 # mode: check
 
+uses env, state
+
 let export PATH = "/usr/bin"

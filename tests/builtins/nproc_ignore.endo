@@ -4,6 +4,6 @@
 # expect-expr: (parseI64 _ ?| 0) > 0
 # mode: check
 
-uses console, process
+uses console, env
 
 & nproc --ignore=99999

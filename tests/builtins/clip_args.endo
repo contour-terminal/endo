@@ -4,6 +4,6 @@
 # expect-clipboard: hello world
 # mode: check
 
-uses console, process
+uses console
 
 & clip hello world

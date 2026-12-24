@@ -19,6 +19,7 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/TestFixes.hpp>
 #include <isoline/api/Engine.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
@@ -83,7 +84,9 @@ class CountingLibrary final: public program::LibraryModules
 {
     auto const files = moduleFiles();
     auto modules = frontend::FileModuleSource { files, {} };
-    return program::compile("/w/t.endo", std::move(source), modules, library);
+    // The programs are about how they run, so they leave out what they do.
+    auto text = frontend::testing::withEffects(std::move(source), modules, "/w/t.endo");
+    return program::compile("/w/t.endo", std::move(text), modules, library);
 }
 
 /// @return What a source prints and how it ends, or why it is rejected.
@@ -139,8 +142,8 @@ TEST_CASE("Program.the_marks_of_data_cannot_be_called")
 
 TEST_CASE("Program.a_failed_check_names_its_place")
 {
-    CHECK(outcomeOf("#!/usr/bin/env endo\nlet f (x: i64) = 10 / x\nprintln (f 0)")
-              .starts_with("exit 1 /w/t.endo:2:"));
+    CHECK(outcomeOf("#!/usr/bin/env endo\nuses console\nlet f (x: i64) = 10 / x\nprintln (f 0)")
+              .starts_with("exit 1 /w/t.endo:3:"));
 }
 
 TEST_CASE("Program.mistakes_have_their_places")
@@ -156,12 +159,12 @@ TEST_CASE("Program.mistakes_have_their_places")
 
 TEST_CASE("Program.a_warning_says_that_it_is_one")
 {
-    auto const program =
-        compiled("let f (b: bool) =\n    match b with\n    | _ -> 1\n    | true -> 2\nprintln (f true)");
+    auto const program = compiled(
+        "uses console\nlet f (b: bool) =\n    match b with\n    | _ -> 1\n    | true -> 2\nprintln (f true)");
     REQUIRE(program.has_value());
     REQUIRE(program->warnings.size() == 1);
     CHECK(program::toLine(program->warnings.front())
-          == "/w/t.endo:4:7: warning: this pattern is never reached (remove it)");
+          == "/w/t.endo:5:7: warning: this pattern is never reached (remove it)");
 }
 
 TEST_CASE("Program.mistakes_in_modules_name_their_file")

@@ -5,6 +5,6 @@
 # expect-exit: 1
 # mode: check
 
-uses console, process
+uses console, env
 
 & pgrep -c no-such-program-xyzzy-12345
