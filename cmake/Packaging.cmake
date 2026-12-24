@@ -137,6 +137,11 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_DEBIAN_PACKAGE_SECTION "shells")
     set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    if(NOT ENABLE_STATIC_LINKING)
+        # Loaded only when something is fetched (src/http/CurlLibrary.cpp), so no tool finds it in the program.
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libcurl4t64 | libcurl4")
+        set(CPACK_RPM_PACKAGE_REQUIRES "libcurl.so.4()(64bit)")
+    endif()
     set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "${ENDO_PRODUCT_HOMEPAGE}")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
