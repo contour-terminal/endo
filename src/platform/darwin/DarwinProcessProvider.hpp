@@ -6,10 +6,13 @@
 #include <span>
 #include <vector>
 
-#include <sys/proc_info.h>
 #include <sys/types.h>
 
 #include <platform/ProcessProvider.hpp>
+
+// Of <sys/proc_info.h>, which only macOS has: tools read this file on other systems too.
+struct proc_bsdshortinfo;
+struct proc_taskinfo;
 
 namespace endo::platform
 {
