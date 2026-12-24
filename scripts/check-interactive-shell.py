@@ -10,6 +10,7 @@ POSIX only. Exit 0 = pass, 1 = fail, 77 = skipped (no pseudo terminal here).
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import re
 import select
@@ -484,6 +485,30 @@ def check_init(endo: str, home: str) -> None:
     shell.has_ended()
 
 
+def check_whole_output(endo: str, home: str) -> None:
+    """The shell's own sequences are whole if signals come while the terminal reads slowly and has no more room."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    # Long, as the sequences repeat it. Pasted, so it is drawn only once.
+    line = b"println 7 # " + b"x" * 600
+    shell.send(b"\x1b[200~" + line + b"\x1b[201~")
+    shell.read_until(PROMPT)
+    shell.read(0.5)
+    shell.send(b"\r")
+    end = time.monotonic() + WAIT_SECONDS
+    while FINISHED not in shell.output and time.monotonic() < end:
+        os.kill(shell.pid, signal.SIGCHLD)
+        time.sleep(0.005)
+        if select.select([shell.terminal], [], [], 0)[0]:
+            shell.output += os.read(shell.terminal, 50)
+    shown = shell.read_until(FINISHED)
+    variable = b"\x1b]1337;SetUserVar=WEZTERM_PROG=" + base64.b64encode(line) + b"\x1b\\"
+    expect("the variable and the output", (variable in shown, b"\\7\r\n" in shown), (True, True))
+    shell.read_until(PROMPT)
+    shell.hang_up()
+    shell.has_ended()
+
+
 def check_idle_prompt(endo: str, home: str) -> None:
     """A prompt that nobody uses writes nothing, and with a clock that is on the screen one frame a second."""
     seconds = 3
@@ -732,6 +757,7 @@ def main() -> int:
             check_lines(endo, home)
             check_init(endo, home)
             check_directory_config(endo, home)
+            check_whole_output(endo, home)
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
