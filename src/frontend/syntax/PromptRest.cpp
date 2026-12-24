@@ -43,7 +43,7 @@ namespace
 
     /// The same behind a word such as `let`.
     constexpr auto OpenInConstructs = std::to_array<std::string_view>({ "=", "->" });
-    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with" });
+    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with", "finally" });
 
     /// The words that start a construct, although they can be names elsewhere.
     constexpr auto ContextualStarts =
@@ -54,7 +54,7 @@ namespace
     {
         Opens,         ///< Behind a `;` or alone on its line. Of these, Endo only has `try`.
         OpensWithIn,   ///< At the start of a part, if ` in` follows.
-        OpensWithName, ///< At the start of a line, if a name follows and no `{`.
+        OpensWithName, ///< At the start of a line or behind a `;`, if a name follows and no `{`.
         Closes,        ///< At the start of a part.
     };
 
@@ -80,6 +80,11 @@ namespace
         { .word = "function", .close = "end", .role = BlockWordRole::OpensWithName },
         { .word = "end", .close = "end", .role = BlockWordRole::Closes },
     });
+
+    /// The words that have an `end` in fish, besides `function`. Elsewhere they mean something else, so they
+    /// count only in such a function.
+    constexpr auto WordsWithEnd =
+        std::to_array<std::string_view>({ "begin", "for", "if", "switch", "while" });
 
     /// A here-document whose lines follow.
     struct Document
@@ -329,9 +334,10 @@ namespace
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
             {
+                auto const isBrace = rest.front() == '}' && std::ranges::contains(_open, "}", &Open::close);
                 close(rest.substr(0, 1));
                 // The `{` can stand below the name of the function.
-                if (rest.front() == '}' && !std::ranges::contains(_open, "}", &Open::close))
+                if (isBrace && !std::ranges::contains(_open, "}", &Open::close))
                     std::erase_if(_open, [](Open const& each) { return each.close == "end"; });
                 return 1;
             }
@@ -387,6 +393,10 @@ namespace
             }
             if (std::ranges::contains(OpenWords, word))
                 _start = PartStart::Other;
+            auto const isStart = start == PartStart::Line || start == PartStart::Semicolon;
+            if (isStart && std::ranges::contains(WordsWithEnd, word)
+                && std::ranges::contains(_open, "end", &Open::close))
+                _open.push_back({ .open = word, .close = "end", .place = _position, .hasBody = true });
             auto const* const row = findRow(ShellWords, word, &ShellWord::word);
             if (row == nullptr)
                 return;
@@ -395,7 +405,7 @@ namespace
             constexpr auto In = std::string_view { " in" };
             auto const place = behind.find(In);
             auto const isIn = row->role == BlockWordRole::OpensWithIn && place != std::string_view::npos;
-            auto const isNamed = row->role == BlockWordRole::OpensWithName && start == PartStart::Line
+            auto const isNamed = row->role == BlockWordRole::OpensWithName && isStart
                                  && !withoutBlanks(behind).empty() && !behind.contains('{');
             auto const isOpened =
                 (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn
