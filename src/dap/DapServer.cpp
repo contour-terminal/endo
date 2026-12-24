@@ -94,8 +94,14 @@ namespace
     }
 } // namespace
 
-DapServer::DapServer(std::istream& input, std::ostream& output, debugger::IDebugLauncher& launcher):
-    _input { &input }, _channel { output }, _launcher { &launcher }
+DapServer::DapServer(std::istream& input,
+                     std::ostream& output,
+                     debugger::IDebugLauncher& launcher,
+                     std::vector<std::filesystem::path> moduleFolders):
+    _input { &input },
+    _channel { output },
+    _launcher { &launcher },
+    _moduleFolders { std::move(moduleFolders) }
 {
 }
 
@@ -198,7 +204,7 @@ void DapServer::launch(Request const& request, json const& arguments)
     auto session =
         _launcher->launch({ .program = pathOf(wanted.program),
                             .arguments = wanted.args,
-                            .moduleFolders = {},
+                            .moduleFolders = _moduleFolders,
                             .stopAtStart = wanted.stopOnEntry && _isDebugging ? debugger::StopAtStart::Yes
                                                                               : debugger::StopAtStart::No },
                           *this);

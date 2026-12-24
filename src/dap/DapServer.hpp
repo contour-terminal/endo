@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <istream>
 #include <memory>
 #include <ostream>
@@ -27,7 +28,11 @@ class DapServer final: private debugger::IDebugEvents
     /// @param input Where the messages of the client come from. Must outlive this object, as the others.
     /// @param output Where those for the client go. Nobody else may write to it.
     /// @param launcher Makes the program ready.
-    DapServer(std::istream& input, std::ostream& output, debugger::IDebugLauncher& launcher);
+    /// @param moduleFolders LaunchOptions::moduleFolders of the program.
+    DapServer(std::istream& input,
+              std::ostream& output,
+              debugger::IDebugLauncher& launcher,
+              std::vector<std::filesystem::path> moduleFolders = {});
 
     /// Answers the client until it goes. Then the program has ended, too.
     void run();
@@ -91,6 +96,7 @@ class DapServer final: private debugger::IDebugEvents
     std::istream* _input; ///< Never null.
     DapChannel _channel;
     debugger::IDebugLauncher* _launcher; ///< Never null.
+    std::vector<std::filesystem::path> _moduleFolders;
     InitializeArguments _client;
     bool _isInitialized = false;
     bool _isDebugging = true; ///< Whether the program can stop; not with `noDebug`.
