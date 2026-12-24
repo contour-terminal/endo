@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include <frontend/Diagnostic.hpp>
@@ -470,11 +471,16 @@ TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 
 TEST_CASE("In a file, '<<' stays an error", "[frontend][prompt][here]")
 {
-    for (auto const* const source: { "& cat <<EOF", "& cat <<< a" })
+    for (auto const& [source, message]: {
+             std::pair { "& cat <<EOF", "there are no here-documents in files" },
+             std::pair { "& cat <<< a", "'<<<' is only available at the prompt" },
+         })
     {
+        CAPTURE(source);
         auto const result = syntax::testing::parsed(source);
         REQUIRE(result.diagnostics.size() == 1);
-        CHECK(result.diagnostics.front().message.contains(" available"));
+        CAPTURE(result.diagnostics.front().message);
+        CHECK(result.diagnostics.front().message.contains(message));
     }
 }
 
