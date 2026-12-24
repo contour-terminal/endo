@@ -217,6 +217,10 @@ TEST_CASE("DebugTables.top_level_values")
         globals.push_back(*value.global);
         CHECK(std::to_underlying(value.type) < module.debug.types.size());
     }
+    CHECK(module.debug.main == functionsNamed(module, "main").front());
+    // `let start = { x = Geometry.origin; y = 0 }`
+    CHECK(module.debug.values.front().name == "start");
+    CHECK(module.debug.values.front().setAt == SourcePlace { .line = 53, .column = 43 });
     CHECK(std::ranges::find(shown, "huge bigint") != shown.end());
     CHECK(std::ranges::find(shown, "tenth box_f32") != shown.end());
     CHECK(std::ranges::find(shown, "label string") != shown.end());

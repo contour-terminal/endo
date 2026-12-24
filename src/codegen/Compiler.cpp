@@ -377,7 +377,7 @@ namespace
     {
         auto const& tree = module.tree();
         auto& builder = module.builder();
-        auto tables = DebugTables { .types = tree.types(), .variables = {}, .values = {} };
+        auto tables = DebugTables { .types = tree.types(), .variables = {}, .values = {}, .main = 0 };
 
         // The code of an owner is written in one go.
         auto known = std::map<typedtree::LocalId, SourceLocal> {};
@@ -412,13 +412,20 @@ namespace
         {
             if (!std::holds_alternative<typedtree::Value>(binding.definition) || binding.name.empty())
                 continue;
-            auto const& storage = module.value(typedtree::BindingId { static_cast<uint32_t>(index) });
+            auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+            auto const& storage = module.value(id);
+            auto const set = initialisationOf(tree, id).value_or(typedtree::SourceRange {});
             tables.values.push_back(
                 { .name = binding.name,
                   .global = storage.global().transform([&](GlobalRef it) { return builder.indexOf(it); }),
                   .type = binding.type,
-                  .runtimeType = std::string { storage.representation().runtimeType } });
+                  .runtimeType = std::string { storage.representation().runtimeType },
+                  .setAt = { .line = set.endLine, .column = set.endColumn } });
         }
+        // The last one of the name: a function of the user can be called `main`, too.
+        for (auto const& function: builder.functions())
+            if (function.name() == "main")
+                tables.main = builder.indexOf(function.ref());
         return tables;
     }
 

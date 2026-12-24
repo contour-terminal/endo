@@ -54,6 +54,14 @@ struct DebugVariable
     typedtree::SourceRange visible;
 };
 
+/// A place in the source, which counts from 1.
+struct SourcePlace
+{
+    uint32_t line = 0;   ///< The line.
+    uint32_t column = 0; ///< The column.
+    auto operator<=>(SourcePlace const&) const = default;
+};
+
 /// A top-level value.
 struct DebugValue
 {
@@ -61,6 +69,8 @@ struct DebugValue
     std::optional<uint32_t> global; ///< The index of the global that holds it; nothing for a `unit`.
     typedtree::TypeId type {};      ///< Its type, one of DebugTables::types.
     std::string runtimeType;        ///< As DebugVariable::runtimeType.
+    /// Where the top-level statements stand once it has its value. Before, it is 0 or null.
+    SourcePlace setAt;
 };
 
 /// The variables of a module. What the compiler has invented is left out.
@@ -69,14 +79,7 @@ struct DebugTables
     typedtree::TypeTable types;           ///< What the types refer to.
     std::vector<DebugVariable> variables; ///< By function, in the order in which they are bound.
     std::vector<DebugValue> values;       ///< The top-level values, in the order of the source.
-};
-
-/// A place in the source, which counts from 1.
-struct SourcePlace
-{
-    uint32_t line = 0;   ///< The line.
-    uint32_t column = 0; ///< The column.
-    auto operator<=>(SourcePlace const&) const = default;
+    uint32_t main = 0;                    ///< The index of the function with the top-level statements.
 };
 
 /// Finds the variables that a name can mean at a place.
