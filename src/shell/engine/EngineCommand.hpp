@@ -63,13 +63,14 @@ namespace endo::engine
 /// `endo --engine=isoline --lines`. A line that is incomplete goes on in the next one, and an
 /// indented block waits for the line behind it, see frontend::PromptFeed. There is no prompt, and no
 /// init.endo or directory config is read.
+/// @param moduleFolders The folders where imports are looked for after the working directory.
 /// @return The code that `exit` was called with, or else `$?` after the last line.
-[[nodiscard]] int runLines();
+[[nodiscard]] int runLines(std::vector<std::filesystem::path> const& moduleFolders);
 
 /// The same on another terminal, for tests.
 /// @param tty Where the lines come from, and where all output goes.
 /// @return As runLines().
-[[nodiscard]] int runLines(TTY& tty);
+[[nodiscard]] int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders = {});
 
 /// How strict programs run on this machine, found by starting a session as a program would: a line of
 /// `endo --version`, such as `Engine: Isoline 29830117c9a4, compiled`. Where the machine refuses to compile,

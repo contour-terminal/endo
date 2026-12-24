@@ -182,7 +182,7 @@ int runOnIsoline(ParsedArgs const& parsed)
         .moduleFolders = folders,
     };
     if (parsed.readsLines)
-        return endo::engine::runLines();
+        return endo::engine::runLines(folders);
     if (!parsed.command.empty())
         return endo::interactive::runText(std::string { parsed.command }, texts(parsed.commandArgs), options);
     if (!parsed.scriptFile.empty())
