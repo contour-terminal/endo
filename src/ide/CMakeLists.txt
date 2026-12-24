@@ -18,14 +18,24 @@ add_library(endo-ide STATIC
     Hover.hpp
     HoverInfo.hpp
     Hover.cpp
+    InlayHints.hpp
+    InlayHints.cpp
     Members.hpp
     Members.cpp
     Occurrences.hpp
     Occurrences.cpp
     OpenModules.hpp
     OpenModules.cpp
+    Outline.hpp
+    Outline.cpp
+    Regions.hpp
+    Regions.cpp
     Rename.hpp
     Rename.cpp
+    SemanticTokens.hpp
+    SemanticTokens.cpp
+    SignatureHelp.hpp
+    SignatureHelp.cpp
     SymbolType.hpp
     SymbolType.cpp
     TreeWalk.hpp
@@ -47,10 +57,16 @@ if(ENDO_TESTING)
         Completion_test.cpp
         CompletionContext_test.cpp
         CompletionSpot_test.cpp
+        Corpus_test.cpp
         Definition_test.cpp
         Hover_test.cpp
+        InlayHints_test.cpp
         Occurrences_test.cpp
+        Outline_test.cpp
+        Regions_test.cpp
         Rename_test.cpp
+        SemanticTokens_test.cpp
+        SignatureHelp_test.cpp
     )
     target_link_libraries(test-endo-ide endo-ide core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-ide PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests")
