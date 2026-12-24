@@ -571,7 +571,7 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
         { { "false && cat {} || echo or" }, Here::Takes, "", "or\n" },
         { { "false && cat {} && echo and" }, Here::Takes, "", "" },
         { { "cat {} | cat" }, Here::Takes, "", "T" },
-        { { "cat {} > /dev/stderr; echo x" }, Here::Takes, "", "x\n" },
+        { { "cat {} > /dev/null; echo x" }, Here::Takes, "", "x\n" },
         // The text starts in the next line, so the command cannot go on there.
         { { "cat {} &&" }, Here::Refuses, "echo and", "" },
         { { "cat {} ||" }, Here::Refuses, "echo or", "" },
