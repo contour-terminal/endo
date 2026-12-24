@@ -248,7 +248,8 @@ TEST_CASE("ExploreTool.scope_prepended_to_question", "[agent][explore]")
     auto tool = ExploreTool(provider, noopShellExec, ExploreConfig {});
     tool.setSystemPrompt("You are an explorer.");
 
-    [[maybe_unused]] auto _ = tool.execute(nlohmann::json { { "question", "What does it do?" }, { "scope", "src/agent/" } });
+    [[maybe_unused]] auto _ =
+        tool.execute(nlohmann::json { { "question", "What does it do?" }, { "scope", "src/agent/" } });
 
     // The user message sent to the inner agent should contain both scope and question
     // We can verify the provider received a message (generateCallCount == 1)
@@ -265,4 +266,27 @@ TEST_CASE("ExploreTool.provider_error_returns_tool_error", "[agent][explore]")
     auto result = tool.execute(nlohmann::json { { "question", "test" } });
     REQUIRE(!result.has_value());
     CHECK(result.error().message.find("Explore sub-agent failed") != std::string::npos);
+}
+
+TEST_CASE("ExploreTool.only_runs_what_needs_no_question", "[agent][explore][permissions]")
+{
+    auto commands = std::vector<std::string> {};
+    auto const note = [&](std::string const& command, std::chrono::milliseconds /*timeout*/) {
+        commands.push_back(command);
+        return ShellExecResult { .output = "", .exitCode = 0 };
+    };
+    auto const git = [](std::string const& subcommand, std::vector<std::string> const& args) {
+        return ToolCall { .id = "call",
+                          .name = "git",
+                          .arguments = { { "subcommand", subcommand }, { "args", args } } };
+    };
+    auto provider = MockProvider {};
+    provider.pendingToolCalls = { git("commit", { "-m", "x" }),
+                                  git("push", {}),
+                                  git("status; rm x", {}),
+                                  git("branch", { "x" }),
+                                  git("log", { "-1" }) };
+    auto tool = ExploreTool(provider, note, ExploreConfig {});
+    REQUIRE(tool.execute({ { "question", "what?" } }).has_value());
+    CHECK(commands == std::vector<std::string> { "git log -1" });
 }

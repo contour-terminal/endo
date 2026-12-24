@@ -138,3 +138,16 @@ TEST_CASE("GitTool.missing_subcommand", "[agent][tools]")
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().message.find("subcommand") != std::string::npos);
 }
+
+TEST_CASE("GitTool.arguments_cannot_start_another_command", "[agent][tools]")
+{
+    auto capturedCommand = std::string {};
+    auto tool = GitTool(makeCapturingCallback(capturedCommand));
+
+    auto const args = nlohmann::json {
+        { "subcommand", "status" },
+        { "args", nlohmann::json::array({ ";", "rm", "-rf", "it's" }) },
+    };
+    REQUIRE(tool.execute(args).has_value());
+    CHECK(capturedCommand == R"(git status ";" rm -rf "it's")");
+}

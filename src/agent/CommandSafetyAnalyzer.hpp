@@ -24,8 +24,11 @@ struct CommandAnalysis
 /// Stateless analyzer for classifying shell command risk.
 ///
 /// Examines a command string against known pattern lists to determine
-/// whether it is read-only, mutating, destructive, or interactive (blocked).
+/// whether it is read-only, mutating, unknown, destructive, or interactive (blocked).
 /// For piped/chained commands, returns the highest risk segment.
+///
+/// A command is only read-only if everything in it is known to be: the command, its options, and that the
+/// line consists of plain words. Everything else is at least ToolRisk::Unknown, so the user is asked.
 class CommandSafetyAnalyzer
 {
   public:

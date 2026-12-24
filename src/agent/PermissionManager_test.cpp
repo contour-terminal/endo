@@ -33,24 +33,81 @@ TEST_CASE("PermissionManager.blocked_always_denied", "[agent][permissions]")
     CHECK_FALSE(callbackInvoked);
 }
 
-TEST_CASE("PermissionManager.mutating_prompts_once_then_remembered", "[agent][permissions]")
+TEST_CASE("PermissionManager.mutating_prompts_until_allowed_for_the_session", "[agent][permissions]")
 {
     auto pm = PermissionManager(PermissionConfig {});
     auto promptCount = 0;
+    auto answer = PermissionDecision::Approved;
     pm.setPromptCallback([&](PermissionPrompt const&) {
         ++promptCount;
-        return PermissionDecision::Approved;
+        return answer;
     });
 
-    // First call: prompts
-    auto d1 = pm.checkPermission("write_file", ToolRisk::Mutating, {});
-    CHECK(d1 == PermissionDecision::Approved);
-    CHECK(promptCount == 1);
+    // A plain yes counts once.
+    CHECK(pm.checkPermission("write_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
+    CHECK(pm.checkPermission("write_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
+    CHECK(promptCount == 2);
+    CHECK(pm.approvedTools().empty());
 
-    // Second call: auto-approved (remembered)
-    auto d2 = pm.checkPermission("write_file", ToolRisk::Mutating, {});
-    CHECK(d2 == PermissionDecision::Approved);
-    CHECK(promptCount == 1);
+    answer = PermissionDecision::ApprovedForSession;
+    CHECK(pm.checkPermission("write_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
+    CHECK(promptCount == 3);
+
+    // From now on the answer does not matter.
+    answer = PermissionDecision::Denied;
+    CHECK(pm.checkPermission("write_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
+    CHECK(promptCount == 3);
+
+    // It is only about that tool, and only about calls that are no worse.
+    CHECK(pm.checkPermission("edit_file", ToolRisk::Mutating, {}) == PermissionDecision::Denied);
+    CHECK(pm.checkPermission("write_file", ToolRisk::Unknown, {}) == PermissionDecision::Denied);
+    CHECK(pm.checkPermission("write_file", ToolRisk::Destructive, {}) == PermissionDecision::Denied);
+    CHECK(promptCount == 6);
+}
+
+TEST_CASE("PermissionManager.unknown_and_destructive_are_never_remembered", "[agent][permissions]")
+{
+    for (auto const policy: { PermissionPolicy::Ask, PermissionPolicy::TrustSession })
+        for (auto const risk: { ToolRisk::Unknown, ToolRisk::Destructive })
+        {
+            auto pm = PermissionManager(PermissionConfig { .policy = policy });
+            auto promptCount = 0;
+            pm.setPromptCallback([&](PermissionPrompt const& prompt) {
+                ++promptCount;
+                CHECK_FALSE(canApproveForSession(prompt.riskLevel));
+                return PermissionDecision::ApprovedForSession;
+            });
+            CHECK(pm.checkPermission("shell_execute", risk, {}) == PermissionDecision::Approved);
+            CHECK(pm.checkPermission("shell_execute", risk, {}) == PermissionDecision::Approved);
+            CHECK(promptCount == 2);
+            CHECK(pm.approvedTools().empty());
+        }
+}
+
+TEST_CASE("PermissionManager.unknown_without_questions", "[agent][permissions]")
+{
+    auto readOnly = PermissionManager(PermissionConfig { .policy = PermissionPolicy::ReadOnly });
+    CHECK(readOnly.checkPermission("shell_execute", ToolRisk::Unknown, {}) == PermissionDecision::Denied);
+    auto noCallback = PermissionManager(PermissionConfig {});
+    CHECK(noCallback.checkPermission("shell_execute", ToolRisk::Unknown, {}) == PermissionDecision::Denied);
+}
+
+TEST_CASE("PermissionManager.preview_shows_everything", "[agent][permissions]")
+{
+    auto pm = PermissionManager(PermissionConfig {});
+    auto shown = std::string {};
+    pm.setPromptCallback([&](PermissionPrompt const& prompt) {
+        shown = prompt.commandPreview;
+        return PermissionDecision::Denied;
+    });
+
+    auto const longLine = std::string(200, 'a') + "; rm x";
+    (void) pm.checkPermission("shell_execute", ToolRisk::Unknown, { { "command", longLine } });
+    CHECK(shown == longLine);
+    (void) pm.checkPermission("endo_execute", ToolRisk::Unknown, { { "source", "deleteFile x" } });
+    CHECK(shown == "deleteFile x");
+    (void) pm.checkPermission("some_other_tool", ToolRisk::Mutating, { { "target", "everything" } });
+    CHECK(shown.contains("everything"));
 }
 
 TEST_CASE("PermissionManager.destructive_always_prompts", "[agent][permissions]")
@@ -134,7 +191,7 @@ TEST_CASE("PermissionManager.reset_approvals", "[agent][permissions]")
     auto promptCount = 0;
     pm.setPromptCallback([&](PermissionPrompt const&) {
         ++promptCount;
-        return PermissionDecision::Approved;
+        return PermissionDecision::ApprovedForSession;
     });
 
     (void) pm.checkPermission("write_file", ToolRisk::Mutating, {});

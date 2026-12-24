@@ -19,6 +19,12 @@ namespace endo::agent
 
 namespace
 {
+    /// @return The error of a turn that the user has cancelled.
+    auto cancelledError() -> AgentError
+    {
+        return { .code = AgentErrorCode::Cancelled, .message = "Cancelled" };
+    }
+
     /// Truncates a tool result's content if it exceeds the maximum allowed size.
     /// Appends a marker indicating how many bytes were omitted.
     void truncateToolResult(ToolResult& result, size_t maxSize)
@@ -200,6 +206,9 @@ auto AgentSession::processMessage(std::string_view userMessage,
             });
         }
         _history.addMessage(std::move(toolResultMsg));
+
+        if (_isCancelled && _isCancelled())
+            return std::unexpected(cancelledError());
     }
 
     auto const errorMsg = std::format("Tool loop exceeded {} iterations", _maxToolIterations);
@@ -482,6 +491,9 @@ auto AgentSession::processMessageForPlan(
         }
         _history.addMessage(std::move(toolResultMsg));
 
+        if (_isCancelled && _isCancelled())
+            return std::unexpected(cancelledError());
+
         // Clear stream callback for subsequent iterations
         streamCb = nullptr;
     }
@@ -536,6 +548,42 @@ void AgentSession::setTraceEventCallback(TraceEventCallback callback)
     _traceEventCallback = std::move(callback);
 }
 
+void AgentSession::setCancelCheck(std::function<bool()> isCancelled)
+{
+    _isCancelled = std::move(isCancelled);
+}
+
+auto AgentSession::whyRefused(ToolCall const& call) -> std::string
+{
+    // One answer of the model can ask for several calls. Whoever cancels means all that have not run yet.
+    if (_isCancelled && _isCancelled())
+        return std::format("Cancelled by the user: {}", call.name);
+    if (!_permissionManager)
+        return {};
+
+    // Arguments of other types than the tool wants make the classification throw. What cannot be judged does
+    // not run.
+    try
+    {
+        auto const* const tool = _toolRegistry->findTool(call.name);
+        auto const risk = tool != nullptr ? tool->classifyRisk(call.arguments) : ToolRisk::Unknown;
+        switch (_permissionManager->checkPermission(call.name, risk, call.arguments))
+        {
+            case PermissionDecision::Approved: return {};
+            case PermissionDecision::Denied: return std::format("Permission denied for tool: {}", call.name);
+            case PermissionDecision::Blocked: return std::format("Tool is blocked: {}", call.name);
+            case PermissionDecision::Cancelled:
+                return std::format("Permission prompt cancelled for tool: {}", call.name);
+            case PermissionDecision::ApprovedForSession: break;
+        }
+        return std::format("Tool not approved: {}", call.name);
+    }
+    catch (nlohmann::json::exception const& error)
+    {
+        return std::format("Invalid arguments for tool {}: {}", call.name, error.what());
+    }
+}
+
 auto AgentSession::executeToolCalls(std::span<ToolCall const> calls) -> std::vector<ToolResult>
 {
     auto results = std::vector<ToolResult> {};
@@ -546,67 +594,42 @@ auto AgentSession::executeToolCalls(std::span<ToolCall const> calls) -> std::vec
         if (_toolStatusCallback)
             _toolStatusCallback(call);
 
-        // Permission check: classify risk and check with permission manager.
-        if (_permissionManager)
+        if (auto refusal = whyRefused(call); !refusal.empty())
         {
-            auto risk = ToolRisk::Mutating;
-            if (auto const* tool = _toolRegistry->findTool(call.name))
-                risk = tool->classifyRisk(call.arguments);
+            auto deniedResult = ToolResult {
+                .callId = call.id,
+                .content = std::move(refusal),
+                .isError = true,
+            };
 
-            auto const decision = _permissionManager->checkPermission(call.name, risk, call.arguments);
-            if (decision != PermissionDecision::Approved)
+            if (_tracer)
             {
-                auto errorMsg = std::string {};
-                switch (decision)
-                {
-                    case PermissionDecision::Denied:
-                        errorMsg = std::format("Permission denied for tool: {}", call.name);
-                        break;
-                    case PermissionDecision::Blocked:
-                        errorMsg = std::format("Tool is blocked: {}", call.name);
-                        break;
-                    case PermissionDecision::Cancelled:
-                        errorMsg = std::format("Permission prompt cancelled for tool: {}", call.name);
-                        break;
-                    default: errorMsg = std::format("Tool not approved: {}", call.name); break;
-                }
-
-                auto deniedResult = ToolResult {
+                _tracer->writeToolCall(ToolTraceEntry {
+                    .timestamp = utcTimestampNow(),
                     .callId = call.id,
-                    .content = errorMsg,
-                    .isError = true,
-                };
-
-                if (_tracer)
-                {
-                    _tracer->writeToolCall(ToolTraceEntry {
-                        .timestamp = utcTimestampNow(),
-                        .callId = call.id,
-                        .toolName = call.name,
-                        .arguments = call.arguments,
-                        .resultContent = deniedResult.content,
-                        .resultIsError = true,
-                        .duration = std::chrono::milliseconds { 0 },
-                    });
-                }
-                if (_traceEventCallback)
-                {
-                    _traceEventCallback(TraceToolCallEvent {
-                        .name = call.name,
-                        .arguments = call.arguments,
-                        .resultContent = deniedResult.content,
-                        .resultIsError = true,
-                        .duration = std::chrono::milliseconds { 0 },
-                    });
-                }
-
-                if (_toolResultCallback)
-                    _toolResultCallback(
-                        call.name, deniedResult.content, true, std::chrono::milliseconds { 0 });
-
-                results.push_back(std::move(deniedResult));
-                continue;
+                    .toolName = call.name,
+                    .arguments = call.arguments,
+                    .resultContent = deniedResult.content,
+                    .resultIsError = true,
+                    .duration = std::chrono::milliseconds { 0 },
+                });
             }
+            if (_traceEventCallback)
+            {
+                _traceEventCallback(TraceToolCallEvent {
+                    .name = call.name,
+                    .arguments = call.arguments,
+                    .resultContent = deniedResult.content,
+                    .resultIsError = true,
+                    .duration = std::chrono::milliseconds { 0 },
+                });
+            }
+
+            if (_toolResultCallback)
+                _toolResultCallback(call.name, deniedResult.content, true, std::chrono::milliseconds { 0 });
+
+            results.push_back(std::move(deniedResult));
+            continue;
         }
 
         auto const startTime = std::chrono::steady_clock::now();

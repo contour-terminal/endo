@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include <agent/AgentConfig.hpp>
@@ -30,7 +31,11 @@ class ExploreTool final: public AgentTool
     /// @param provider The LLM provider for the inner agent session.
     /// @param shellExecCb Callback for shell execution (used by inner GitTool).
     /// @param config Configuration for the explore sub-agent.
-    ExploreTool(LlmProvider& provider, ShellExecuteCallback shellExecCb, ExploreConfig config);
+    /// @param isCancelled Returns whether the user has cancelled the turn; may be empty.
+    ExploreTool(LlmProvider& provider,
+                ShellExecuteCallback shellExecCb,
+                ExploreConfig config,
+                std::function<bool()> isCancelled = {});
 
     /// @brief Sets or replaces the system prompt for the inner exploration agent.
     /// @param systemPrompt The system prompt text.
@@ -48,6 +53,7 @@ class ExploreTool final: public AgentTool
     ShellExecuteCallback _shellExecCb;
     std::string _systemPrompt;
     ExploreConfig _config;
+    std::function<bool()> _isCancelled;
 };
 
 } // namespace endo::agent

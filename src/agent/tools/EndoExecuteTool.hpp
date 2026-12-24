@@ -45,6 +45,9 @@ class EndoExecuteTool final: public AgentTool
     [[nodiscard]] auto execute(nlohmann::json const& arguments)
         -> std::expected<ToolResult, ToolError> override;
 
+    /// A program can do anything.
+    [[nodiscard]] auto riskLevel() const noexcept -> ToolRisk override { return ToolRisk::Unknown; }
+
   private:
     EndoExecuteCallback _executeCallback;
 };

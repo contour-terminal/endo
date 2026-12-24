@@ -23,6 +23,8 @@ AgentWorker::AgentWorker(AgentSession& session, core::platform::MessageQueue<Fro
             ToolResultMessage { .name = name, .content = content, .isError = isError, .duration = duration });
     });
 
+    _session.setCancelCheck(makeCancelCheck());
+
     // Wire trace event callback to push TraceEventMessage to outbound queue.
     _session.setTraceEventCallback(
         [this](TraceEvent const& event) { _outbound.push(TraceEventMessage { .event = event }); });
@@ -31,6 +33,7 @@ AgentWorker::AgentWorker(AgentSession& session, core::platform::MessageQueue<Fro
 AgentWorker::~AgentWorker()
 {
     stop();
+    _session.setCancelCheck({});
 }
 
 void AgentWorker::start()
@@ -48,11 +51,45 @@ void AgentWorker::stop()
     if (_thread.joinable())
     {
         _thread.request_stop();
+        // Whoever waits for an answer or is about to run a tool has to give up.
+        _cancelled.store(true, std::memory_order_relaxed);
         _inbound.shutdown();
         _askUserResponses.shutdown();
         _permissionResponses.shutdown();
         _thread.join();
     }
+}
+
+void AgentWorker::cancel()
+{
+    // The flag counts at once, also while a tool runs. The message counts if the worker has not yet begun
+    // with the prompt that it stands behind.
+    _cancelled.store(true, std::memory_order_relaxed);
+    _inbound.push(CancelMessage {});
+}
+
+auto AgentWorker::isCancelled() -> bool
+{
+    // run() is busy with the turn, so it does not read what has arrived.
+    while (auto const message = _inbound.tryPop())
+    {
+        if (std::holds_alternative<CancelMessage>(*message)
+            || std::holds_alternative<ShutdownMessage>(*message))
+            _cancelled.store(true, std::memory_order_relaxed);
+        else if (auto const* const answer = std::get_if<UserAnswerMessage>(&*message))
+            _askUserResponses.push(*answer);
+        else if (auto const* const decision = std::get_if<PermissionResponseMessage>(&*message))
+            _permissionResponses.push(*decision);
+        // A new prompt or an approved plan means nothing during a turn.
+    }
+    return _cancelled.load(std::memory_order_relaxed) || _inbound.isShutdown();
+}
+
+auto AgentWorker::makeCancelCheck() -> std::function<bool()>
+{
+    return [this] {
+        return isCancelled();
+    };
 }
 
 auto AgentWorker::makeAskUserCallback() -> AskUserCallback
@@ -62,30 +99,9 @@ auto AgentWorker::makeAskUserCallback() -> AskUserCallback
         _outbound.push(AskUserRequest { .requestId = requestId, .question = question });
 
         // Block until the main thread provides an answer.
-        // The run() loop is blocked inside handlePrompt() during tool execution,
-        // so we must drain _inbound ourselves to route UserAnswerMessage → _askUserResponses.
         while (true)
         {
-            // Drain _inbound: route responses to their queues, handle Cancel/Shutdown.
-            while (auto inMsg = _inbound.tryPop())
-            {
-                std::visit(
-                    [this](auto const& m) {
-                        using MsgType = std::decay_t<decltype(m)>;
-                        if constexpr (std::is_same_v<MsgType, CancelMessage>)
-                            _cancelled.store(true, std::memory_order_relaxed);
-                        else if constexpr (std::is_same_v<MsgType, UserAnswerMessage>)
-                            _askUserResponses.push(m);
-                        else if constexpr (std::is_same_v<MsgType, PermissionResponseMessage>)
-                            _permissionResponses.push(m);
-                        else if constexpr (std::is_same_v<MsgType, ShutdownMessage>)
-                            _cancelled.store(true, std::memory_order_relaxed);
-                        // PlanApproveMessage, UserPromptMessage: ignored during blocking waits.
-                    },
-                    *inMsg);
-            }
-
-            if (_cancelled.load(std::memory_order_relaxed))
+            if (isCancelled())
                 return UserAnswer { .cancelled = true };
 
             auto response = _askUserResponses.popFor(std::chrono::milliseconds(200));
@@ -105,29 +121,9 @@ auto AgentWorker::makePermissionCallback() -> PermissionPromptCallback
         _outbound.push(PermissionRequest { .requestId = requestId, .prompt = prompt });
 
         // Block until the main thread provides a decision.
-        // Same drain pattern as makeAskUserCallback().
         while (true)
         {
-            // Drain _inbound: route responses to their queues, handle Cancel/Shutdown.
-            while (auto inMsg = _inbound.tryPop())
-            {
-                std::visit(
-                    [this](auto const& m) {
-                        using MsgType = std::decay_t<decltype(m)>;
-                        if constexpr (std::is_same_v<MsgType, CancelMessage>)
-                            _cancelled.store(true, std::memory_order_relaxed);
-                        else if constexpr (std::is_same_v<MsgType, UserAnswerMessage>)
-                            _askUserResponses.push(m);
-                        else if constexpr (std::is_same_v<MsgType, PermissionResponseMessage>)
-                            _permissionResponses.push(m);
-                        else if constexpr (std::is_same_v<MsgType, ShutdownMessage>)
-                            _cancelled.store(true, std::memory_order_relaxed);
-                        // PlanApproveMessage, UserPromptMessage: ignored during blocking waits.
-                    },
-                    *inMsg);
-            }
-
-            if (_cancelled.load(std::memory_order_relaxed))
+            if (isCancelled())
                 return PermissionDecision::Cancelled;
 
             auto response = _permissionResponses.popFor(std::chrono::milliseconds(200));
@@ -185,7 +181,7 @@ void AgentWorker::run(std::stop_token stopToken)
 void AgentWorker::handlePrompt(UserPromptMessage const& msg, std::stop_token const& stopToken)
 {
     _busy.store(true, std::memory_order_relaxed);
-    _cancelled.store(false, std::memory_order_relaxed);
+    _cancelled.store(stopToken.stop_requested(), std::memory_order_relaxed);
 
     _outbound.push(ThinkingStartMessage {});
 
@@ -236,29 +232,7 @@ auto AgentWorker::makeStreamCallback(std::stop_token const& stopToken) -> Stream
     return [this, &stopToken](std::string_view token) -> bool {
         if (stopToken.stop_requested())
             return false;
-        if (_cancelled.load(std::memory_order_relaxed))
-            return false;
-
-        // Drain _inbound: route responses to their queues, handle Cancel/Shutdown.
-        while (auto inMsg = _inbound.tryPop())
-        {
-            std::visit(
-                [this](auto const& m) {
-                    using MsgType = std::decay_t<decltype(m)>;
-                    if constexpr (std::is_same_v<MsgType, CancelMessage>)
-                        _cancelled.store(true, std::memory_order_relaxed);
-                    else if constexpr (std::is_same_v<MsgType, UserAnswerMessage>)
-                        _askUserResponses.push(m);
-                    else if constexpr (std::is_same_v<MsgType, PermissionResponseMessage>)
-                        _permissionResponses.push(m);
-                    else if constexpr (std::is_same_v<MsgType, ShutdownMessage>)
-                        _cancelled.store(true, std::memory_order_relaxed);
-                    // PlanApproveMessage, UserPromptMessage: ignored during streaming.
-                },
-                *inMsg);
-        }
-
-        if (_cancelled.load(std::memory_order_relaxed))
+        if (isCancelled())
             return false;
 
         _outbound.push(TokenMessage { .token = std::string(token) });
@@ -269,7 +243,7 @@ auto AgentWorker::makeStreamCallback(std::stop_token const& stopToken) -> Stream
 void AgentWorker::handlePlanExecution(PlanApproveMessage const& msg, std::stop_token const& stopToken)
 {
     _busy.store(true, std::memory_order_relaxed);
-    _cancelled.store(false, std::memory_order_relaxed);
+    _cancelled.store(stopToken.stop_requested(), std::memory_order_relaxed);
 
     // Optionally compact conversation before execution to free context window space.
     if (msg.compactFirst)

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <agent/tools/AgentTool.hpp>
 
@@ -38,7 +39,9 @@ class ShellExecuteTool final: public AgentTool
   public:
     /// @brief Constructs a shell execution tool with the given callback.
     /// @param executeCallback Callback that performs the actual command execution.
-    explicit ShellExecuteTool(ShellExecuteCallback executeCallback);
+    /// @param blockedPatterns Texts that no command may contain, see PermissionConfig::blockedPatterns.
+    explicit ShellExecuteTool(ShellExecuteCallback executeCallback,
+                              std::vector<std::string> blockedPatterns = {});
 
     [[nodiscard]] auto name() const noexcept -> std::string_view override;
     [[nodiscard]] auto definition() const -> ToolDefinition override;
@@ -48,6 +51,7 @@ class ShellExecuteTool final: public AgentTool
 
   private:
     ShellExecuteCallback _executeCallback;
+    std::vector<std::string> _blockedPatterns;
 };
 
 } // namespace endo::agent

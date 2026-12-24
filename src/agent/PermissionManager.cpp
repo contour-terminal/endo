@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <format>
 
+#include <agent/GitCommand.hpp>
 #include <agent/PermissionManager.hpp>
+#include <agent/Types.hpp>
 
 namespace endo::agent
 {
@@ -54,7 +56,7 @@ auto PermissionManager::checkPermission(std::string_view toolName,
     if (_config.policy == PermissionPolicy::TrustSession && baseRisk == ToolRisk::Mutating)
         return PermissionDecision::Approved;
 
-    // Check session-level approvals (Mutating tools remembered after first prompt).
+    // Check session-level approvals.
     auto const toolNameStr = std::string(toolName);
     if (baseRisk == ToolRisk::Mutating && _approvedTools.contains(toolNameStr))
         return PermissionDecision::Approved;
@@ -72,15 +74,11 @@ auto PermissionManager::checkPermission(std::string_view toolName,
 
     auto const decision = _promptCallback(prompt);
 
-    // "Yes, always for this tool" is signaled by returning Approved
-    // when the tool is Mutating — the caller (AgentWorker) handles
-    // distinguishing "Yes" vs "Yes, always" via the prompt UI and
-    // calls approvedTools or records the approval.
-    // Here we just record mutating approvals on success.
-    if (decision == PermissionDecision::Approved && baseRisk == ToolRisk::Mutating)
+    if (decision != PermissionDecision::ApprovedForSession)
+        return decision;
+    if (canApproveForSession(baseRisk))
         _approvedTools.insert(toolNameStr);
-
-    return decision;
+    return PermissionDecision::Approved;
 }
 
 void PermissionManager::resetApprovals()
@@ -103,24 +101,17 @@ auto PermissionManager::buildCommandPreview(std::string_view toolName, nlohmann:
         return arguments.value("command", std::string {});
 
     if (toolName == "git")
-    {
-        auto preview = std::string { "git " };
-        preview += arguments.value("subcommand", std::string {});
-        if (arguments.contains("args") && arguments["args"].is_array())
-        {
-            for (auto const& arg: arguments["args"])
-            {
-                if (arg.is_string())
-                {
-                    preview += ' ';
-                    preview += arg.get<std::string>();
-                }
-            }
-        }
-        return preview;
-    }
+        return gitCommandLine(gitCall(arguments));
 
-    return {};
+    if (toolName == "endo_execute")
+        return arguments.value("source", std::string {});
+
+    // The description names the file.
+    if (toolName == "write_file" || toolName == "edit_file")
+        return {};
+
+    // Any other tool, such as one of an MCP server: only its arguments say what it would do.
+    return dumpJson(arguments, 2);
 }
 
 auto PermissionManager::buildDescription(std::string_view toolName, nlohmann::json const& arguments)

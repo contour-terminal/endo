@@ -13,7 +13,7 @@ namespace endo::agent
 /// - subcommand: The git subcommand (e.g. "status", "diff", "log").
 /// - args: Additional arguments for the subcommand.
 ///
-/// Read-only subcommands are auto-approved. Dangerous patterns
+/// Calls that are known to change nothing are auto-approved, see classifyGitCall(). Dangerous patterns
 /// (push --force, reset --hard, clean -f) are blocked.
 class GitTool final: public AgentTool
 {

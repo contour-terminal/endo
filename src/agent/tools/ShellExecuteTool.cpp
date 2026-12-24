@@ -14,8 +14,9 @@ namespace
     constexpr auto MaxOutputSize = size_t { 30'000 };
 } // namespace
 
-ShellExecuteTool::ShellExecuteTool(ShellExecuteCallback executeCallback):
-    _executeCallback(std::move(executeCallback))
+ShellExecuteTool::ShellExecuteTool(ShellExecuteCallback executeCallback,
+                                   std::vector<std::string> blockedPatterns):
+    _executeCallback(std::move(executeCallback)), _blockedPatterns(std::move(blockedPatterns))
 {
 }
 
@@ -28,7 +29,8 @@ auto ShellExecuteTool::definition() const -> ToolDefinition
 {
     return ToolDefinition {
         .name = "shell_execute",
-        .description = "Executes a shell command and returns the output (stdout + stderr combined). "
+        .description = "Executes a line of the Endo shell and returns the output (stdout + stderr combined). "
+                       "Each line runs in a shell of its own, so cd and variables do not last. "
                        "Use this for running build commands, tests, installing packages, etc. "
                        "Output is truncated at 30KB.",
         .inputSchema =
@@ -94,7 +96,7 @@ auto ShellExecuteTool::classifyRisk(nlohmann::json const& arguments) const -> To
     if (command.empty())
         return ToolRisk::Mutating;
 
-    auto const analysis = CommandSafetyAnalyzer::classify(command);
+    auto const analysis = CommandSafetyAnalyzer::classify(command, _blockedPatterns);
     return analysis.risk;
 }
 
