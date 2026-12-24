@@ -4,11 +4,13 @@
 #include <compare>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/SourcePosition.hpp>
+#include <typedtree/Effects.hpp>
 #include <typedtree/Tree.hpp>
 
 /// What the headers of the prompt's front end share. See docs/internals/prompt.md.
@@ -63,6 +65,10 @@ struct PromptPart
     /// Modules that it needs, dependencies first. One can come again; the engine ignores a name that it has.
     std::vector<typedtree::Tree> modules;
     std::vector<Diagnostic> notices; ///< To show before it runs, such as where a module was found.
+    /// What it does, with all that it calls, whether that is declared or not. What is not known counts as
+    /// `process, state`. How the prompt shows a value is not in it. Nothing with EffectChecks::Off: then it
+    /// may do anything.
+    std::optional<typedtree::EffectSet> effects;
 };
 
 /// A definition that nothing can reach any more. The engine drops its value.

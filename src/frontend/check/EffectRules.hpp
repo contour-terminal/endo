@@ -29,8 +29,11 @@ enum class EffectPlace : uint8_t
 {
     File,          ///< Its top-level code declares its effects.
     LoadedSession, ///< `init.endo` or a sourced file that the prompt runs: a wrong `uses` line is a warning.
-    TypedLine,     ///< It has nothing to declare.
-    Library,       ///< A library file. As a module.
+    /// A part of such a file, if that has several. Its top-level code is compared with what the file declares
+    /// once all parts are known, see checkTopLevelEffects().
+    SessionPart,
+    TypedLine, ///< It has nothing to declare.
+    Library,   ///< A library file. As a module.
 };
 
 /// Whether the modules that a file imports have no errors, with those that they import.
@@ -56,5 +59,19 @@ void checkEffects(RuleInput const& input,
                   EffectPlace place,
                   ImportedModules modules,
                   Reports& reports);
+
+/// Does this only for the code at the top level of a file whose parts were checked one by one.
+/// @param input The whole file. Its types are not needed.
+/// @param effects The effects of all parts.
+/// @param endings What ends in them.
+/// @param place LoadedSession.
+/// @param modules Faulty also if a part is missing.
+/// @param reports See checkEffects().
+void checkTopLevelEffects(RuleInput const& input,
+                          EffectsOfFile const& effects,
+                          Endings const& endings,
+                          EffectPlace place,
+                          ImportedModules modules,
+                          Reports& reports);
 
 } // namespace endo::frontend

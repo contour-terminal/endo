@@ -162,6 +162,8 @@ val Command.endLine : str -> str
 val Prompt.show : 'a -> unit uses console
 
 /// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
+/// Reading it has the effect `state`, since each command changes it. A value has no arrow that could carry a
+/// `uses`, so its name stands in changesWithCommands().
 val Prompt.lastExitCode : i64
 
 /// The words of a text, divided at blanks, tabs and line breaks; no word is empty. Only the prompt has it, for

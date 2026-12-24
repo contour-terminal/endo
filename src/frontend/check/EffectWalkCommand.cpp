@@ -359,13 +359,14 @@ EffectWalk::Value EffectWalk::readImportedProperty(syntax::NodeId node,
 {
     auto const* const known = importedName(import);
     auto const* const value = valueOf(import);
+    auto const name = std::string { writtenName(import.name) };
     if (known == nullptr || value == nullptr || !value->effects)
-        return readUnknownProperty(node, import.name, range);
+        return readUnknownProperty(node, name, range);
     countEffects(value->effects->get ? value->effects->get->own : _shapes.notKnown(),
                  CauseKind::Property,
-                 import.name,
+                 name,
                  range);
-    return useKnown(node, *known, import.name, range);
+    return useKnown(node, *known, name, range);
 }
 
 EffectWalk::Value EffectWalk::readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range)
@@ -381,7 +382,8 @@ void EffectWalk::writeImportedProperty(ImportRef const& import, ShapeId value, S
     auto const* const known = valueOf(import);
     auto const isKnown = known != nullptr && known->effects && known->effects->set;
     auto const effects = isKnown ? known->effects->set->own : _shapes.notKnown();
-    writeForeignProperty(import.name, effects, value, range);
+    countUndeclared(import, range);
+    writeForeignProperty(std::string { writtenName(import.name) }, effects, value, range);
 }
 
 void EffectWalk::writeForeignProperty(std::string const& name,

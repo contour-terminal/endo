@@ -350,6 +350,9 @@ class EffectWalk
                                  std::string const& text,
                                  SourceRange range);
     [[nodiscard]] Value useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range);
+    /// Counts what something of an earlier part of the session does although it does not declare it: that is
+    /// only a warning in a file that the prompt loads. A module with such an error does not run.
+    void countUndeclared(ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useLanguageFunction(syntax::NodeId node, typedtree::EffectSet effects);
     [[nodiscard]] Value useCase(syntax::NodeId node, CaseRef const& target);

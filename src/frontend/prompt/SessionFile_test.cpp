@@ -33,9 +33,9 @@ namespace
 /// A front end that also reads session files.
 struct TestFiles: TestFrontEnd
 {
-    std::string tree;                  ///< The tree of the last file, as text; empty if there was none.
-    std::vector<std::string> messages; ///< What was said about the last file, with the lines.
-    std::vector<std::string> hints;    ///< The hints of these.
+    std::string tree {};                  ///< The tree of the last file, as text; empty if there was none.
+    std::vector<std::string> messages {}; ///< What was said about the last file, with the lines.
+    std::vector<std::string> hints {};    ///< The hints of these.
 
     /// Reads a file and "runs" it.
     /// @param source The file.
@@ -697,12 +697,12 @@ namespace
 /// Runs files that run others with `source`, as the shell does: behind the part that asks for it.
 struct SourcingFiles: TestFrontEnd
 {
-    std::map<std::string, std::string, std::less<>> others; ///< The texts of the other files.
-    std::string log;   ///< For each part that ran the file and its lines, as `init 1-3`, and what fails.
-    std::string trees; ///< All that ran, as text.
-    std::string said;  ///< All messages, each on a line, as `init.endo:3: text`.
-    std::vector<LeftOutStatement> leftOut; ///< What did not run of the last file.
-    std::string failing;                   ///< A part whose tree has this text fails.
+    std::map<std::string, std::string, std::less<>> others {}; ///< The texts of the other files.
+    std::string log {};   ///< For each part that ran the file and its lines, as `init 1-3`, and what fails.
+    std::string trees {}; ///< All that ran, as text.
+    std::string said {};  ///< All messages, each on a line, as `init.endo:3: text`.
+    std::vector<LeftOutStatement> leftOut {}; ///< What did not run of the last file.
+    std::string failing {};                   ///< A part whose tree has this text fails.
 
     void say(std::span<Diagnostic const> diagnostics)
     {
@@ -1368,4 +1368,158 @@ TEST_CASE("Session files: a config that fails drops its imports and types", "[fr
     CHECK(test.frontEnd.scope().names().empty());
     CHECK(test.runFile(source, SessionFile::DirectoryConfig).empty());
     CHECK(test.frontEnd.scope().names().size() == 4);
+}
+
+namespace
+{
+
+/// A session file, and what has to become of it if effects are checked.
+struct FileWithEffects
+{
+    std::string_view source;
+    std::string_view leftOut;          ///< See TestFiles::runFile().
+    std::vector<std::string> messages; ///< See TestFiles::messages.
+    std::string_view effects;          ///< What it does.
+};
+
+} // namespace
+
+TEST_CASE("Session files: a file of the user runs, whatever it declares",
+          "[frontend][prompt][files][effects]")
+{
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+        for (auto const& [source, leftOut, messages, effects]: std::vector<FileWithEffects> {
+                 { "println 1\nlet x = 1\n",
+                   "",
+                   { "1: this file uses console, since it calls 'println' in line 1" },
+                   "console" },
+                 { "uses console\nprintln 1\nprintln (env \"A\")\n",
+                   "",
+                   { "1: this file uses env, since it calls 'env' in line 3" },
+                   "console, env" },
+                 { "uses console, net\nprintln 1\n",
+                   "",
+                   { "1: net is declared, but nothing here uses it" },
+                   "console" },
+                 { "uses consle\nprintln 1\n", "", { "1: unknown effect 'consle'" }, "console" },
+                 // Its caller does it too.
+                 { "uses none\nlet private f () uses none = println 1\nf ()\n",
+                   "",
+                   { "2: 'f' uses console, since it calls 'println' in line 2" },
+                   "console" },
+                 { "let rec count (n: i64): i64 = count n\n",
+                   "",
+                   { "1: 'count' may never finish, since it calls itself in line 1 and nothing shows that "
+                     "this ends" },
+                   "none" },
+             })
+        {
+            CAPTURE(source);
+            auto test = TestFiles { { .checks = EffectChecks::On } };
+            CHECK(test.runFile(std::string { source }, kind) == leftOut);
+            CHECK(test.messages == messages);
+            CHECK(test.effects == std::vector { std::string { effects } });
+
+            // Without the checks, nothing is said, and nothing is known.
+            auto off = TestFiles { { .checks = EffectChecks::Off } };
+            CHECK(off.runFile(std::string { source }, kind) == leftOut);
+            CHECK(off.messages.empty());
+            CHECK(off.effects == std::vector<std::string> { "not known" });
+        }
+
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile("println 1\n").empty());
+    CHECK(test.hints == std::vector<std::string> { "write before the first statement: uses console" });
+}
+
+TEST_CASE("Session files: a function where its effects are not allowed is a mistake",
+          "[frontend][prompt][files][effects]")
+{
+    constexpr auto Source = std::string_view { "uses none\nlet a = lazy (println 1)\nlet b = 2\n" };
+    auto init = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(init.runFile(std::string { Source }) == "2-2 faulty");
+    CAPTURE(init.messages);
+    CHECK(init.messages.size() == 2);
+    CHECK(init.typeOf("b") == "i64");
+    CHECK(init.typeOf("a").empty());
+
+    auto sourced = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(sourced.runFile(std::string { Source }, SessionFile::Sourced).starts_with("nothing runs"));
+
+    // What a statement uses that is left out is not unused.
+    auto hidden = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(hidden.runFile("uses net, fs.write, random\nlet x: i64 = fetch \"a\"\n")
+          == "nothing runs: 2-2 faulty");
+    CHECK(hidden.runFile("uses net, fs.write, random\nlet x: i64 = fetch \"a\"\nlet y = 1\n")
+          == "2-2 faulty");
+    CAPTURE(hidden.messages);
+    CHECK(std::ranges::none_of(hidden.messages, [](auto const& each) { return each.contains("declared"); }));
+}
+
+TEST_CASE("Session files: configs and completers declare what they do", "[frontend][prompt][files][effects]")
+{
+    for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
+    {
+        for (auto const* const source: { "println 1\n",
+                                         "uses net\nprintln 1\n",
+                                         "uses none\nlet f () uses none = println 1\n",
+                                         "uses none\nlet rec f (n: i64): i64 = f n\n",
+                                         "uses none\nlet a = lazy (println 1)\n" })
+        {
+            CAPTURE(source);
+            auto test = TestFiles { { .checks = EffectChecks::On } };
+            CHECK(test.runFile(source, kind).starts_with("nothing runs"));
+            CHECK(test.messages.size() == 1);
+        }
+        auto test = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(test.runFile("uses console\nprintln 1\nlet f () = env \"A\"\n", kind).empty());
+        CHECK(test.messages.empty());
+        CHECK(test.effects == std::vector<std::string> { "console" });
+    }
+}
+
+TEST_CASE("Session files: names of files keep their effects", "[frontend][prompt][files][effects]")
+{
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile("let hello () = println 1\n"
+                       "let wrong () uses none = println 1\n"
+                       "let behind () = wrong ()\n"
+                       "let home with get () uses none = env \"HOME\"\n"
+                       "let mut n = 1\n")
+              .empty());
+    test.effects.clear();
+    for (auto const* const line: { "hello ()", "wrong ()", "behind ()", "home", "n <- 2" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(test.run(line).contains("line:"));
+    }
+    // What a function does without saying so counts here all the same. Behind another one, it may be
+    // anything.
+    CHECK(test.effects
+          == std::vector<std::string> { "console", "console", "process, state", "env", "state" });
+
+    // A line takes the name for itself.
+    CHECK(test.run("let hello () = 1") == "1-17");
+    CHECK(test.run("hello ()") == "1-9");
+    CHECK(test.effects.back() == "none");
+}
+
+TEST_CASE("Session files: the 'uses' of a file is compared once with all of its parts",
+          "[frontend][prompt][files][effects]")
+{
+    auto const saidOf = [](std::string const& source) {
+        auto test = SourcingFiles { { .checks = EffectChecks::On } };
+        test.others["base"] = "let other () = env \"A\"\n";
+        CHECK(test.runInit(source) == PartEnd::Succeeded);
+        return test.said;
+    };
+    CHECK(saidOf("uses process, state, console\nprintln 1\n& source \"base.endo\"\nprintln 2\n") == "");
+    CHECK(saidOf("println 1\n& source \"base.endo\"\nignore (other ())\n")
+          == "init.endo:2: this file uses process and state, since it runs 'source' in line 2\n");
+    CHECK(saidOf("uses process, state\n& source \"base.endo\"\nlet f () uses none = println 1\nf ()\n")
+          == "init.endo:3: 'f' uses console, since it calls 'println' in line 3\n");
+    CHECK(saidOf("uses process\nlet mut n = 1\n& source \"base.endo\"\nn <- 2\n")
+          == "init.endo:1: this file uses state, since it runs 'source' in line 3\n");
+    CHECK(saidOf("uses procss\nlet x = 1\n& source \"base.endo\"\nlet y = 2\n")
+          == "init.endo:1: unknown effect 'procss'\n");
 }

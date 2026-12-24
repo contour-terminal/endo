@@ -177,6 +177,8 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
         return readShellProperty(node, name, range);
     if (auto const effects = effectsOfLanguageName(name))
         return useLanguageFunction(node, *effects);
+    if (changesWithCommands(name))
+        countEffects({ typedtree::Effect::State }, CauseKind::Variable, name, range);
     auto known = _builtins.find(name);
     if (known == _builtins.end())
     {
@@ -255,18 +257,32 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
     return &*entry->second;
 }
 
+void EffectWalk::countUndeclared(ImportRef const& import, SourceRange range)
+{
+    auto const* const value = valueOf(import);
+    if (value == nullptr || !value->effects || !isSession(import.module))
+        return;
+    auto const further = mayBe(value->furtherEffects) ? NotKnownEffects : EffectSet {};
+    countEffects(value->undeclared | further,
+                 CauseKind::Call,
+                 std::string { writtenName(import.name) },
+                 range,
+                 EffectCount::Real);
+}
+
 EffectWalk::Value EffectWalk::useImport(syntax::NodeId node, ImportRef const& import, SourceRange range)
 {
+    countUndeclared(import, range);
     if (isProperty(import))
         return readImportedProperty(node, import, range);
+    auto const name = std::string { writtenName(import.name) };
     auto const* const value = valueOf(import);
     auto const isKnown = value != nullptr && value->effects && value->effects->get;
-    countEffects(
-        isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, import.name, range);
+    countEffects(isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, name, range);
     auto const* const known = importedName(import);
     if (known == nullptr)
         return unknownValue();
-    return useKnown(node, *known, import.name, range);
+    return useKnown(node, *known, name, range);
 }
 
 /// `ref`, `force` and `args`.

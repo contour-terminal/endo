@@ -49,36 +49,42 @@ namespace
         }
         return std::nullopt;
     }
-
-    /// Finds out the effects of a file and compares them with what it declares.
-    /// @param file The file, which has no errors. Gets its effects, unless a module with errors has none.
-    /// @param ownership Who finishes which value in it.
-    /// @param imported The modules, sessions and records that it uses.
-    void examineEffects(TypedFile& file,
-                        Ownership const& ownership,
-                        EffectStep const& step,
-                        Catalogue const& catalogue,
-                        ModuleExports const& imported,
-                        Diagnostics& diagnostics)
-    {
-        // A module with an error in its types tells nothing about its effects. That is reported there.
-        // Without an error anywhere, what a module does not tell counts as if it could do anything.
-        if (step.modules == ImportedModules::Faulty
-            && !std::ranges::all_of(imported | std::views::values,
-                                    [](auto const& module) { return knowsEffects(*module); }))
-            return;
-        auto reports = Reports {};
-        file.endings = findEndings(file, catalogue, imported, reports);
-        file.effects = inferEffects(file, ownership, file.endings, catalogue, imported);
-        checkEffects({ .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr },
-                     *file.effects,
-                     file.endings,
-                     step.place,
-                     step.modules,
-                     reports);
-        std::move(reports).moveTo(diagnostics);
-    }
 } // namespace
+
+void examineEffects(TypedFile& file,
+                    Ownership const& ownership,
+                    EffectStep const& step,
+                    Catalogue const& catalogue,
+                    ModuleExports const& imported,
+                    Diagnostics& diagnostics)
+{
+    if (step.checks == EffectChecks::Off)
+        return;
+    // A module with an error in its types tells nothing about its effects. That is reported there.
+    // Without an error anywhere, what a module does not tell counts as if it could do anything.
+    if (step.modules == ImportedModules::Faulty
+        && !std::ranges::all_of(imported | std::views::values,
+                                [](auto const& module) { return knowsEffects(*module); }))
+        return;
+    auto reports = Reports {};
+    file.endings = findEndings(file, catalogue, imported, reports);
+    file.effects = inferEffects(file, ownership, file.endings, catalogue, imported);
+    // Who uses an effect can be in a statement that is missing, as in a module with errors.
+    auto const modules = step.extent == FileExtent::Part ? ImportedModules::Faulty : step.modules;
+    checkEffects({ .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr },
+                 *file.effects,
+                 file.endings,
+                 step.place,
+                 modules,
+                 reports);
+    std::move(reports).moveTo(diagnostics);
+}
+
+std::optional<typedtree::EffectSet> topLevelEffectsOf(TypedFile const& file)
+{
+    return file.effects.transform(
+        [](EffectsOfFile const& effects) { return effects.main.effects.own | effects.main.complete; });
+}
 
 bool CheckResult::isCorrect() const
 {
@@ -141,7 +147,7 @@ CheckedFile checkFile(syntax::File file,
         diagnostics.error(*wrongByte, "this is not valid UTF-8", "save the file as UTF-8");
     }
     // What has the wrong type can seem to have any effects, or none.
-    if (effects.checks == EffectChecks::On && !diagnostics.hasErrors())
+    if (!diagnostics.hasErrors())
         examineEffects(typed, ownership, effects, catalogue, known, diagnostics);
     // A mistake can be the reason why nothing uses a name.
     if (!diagnostics.hasErrors())
@@ -190,14 +196,9 @@ void completeResult(CheckResult& result,
     if (findWrongByte(result.source))
         return;
     auto const& source = file.resolved.file;
-    if (file.effects)
-    {
-        auto const& main = file.effects->main;
-        result.effects = main.effects.own | main.complete;
-        result.waiting = findWaiting(source, file.resolved.kind, file.endings);
-    }
-    else
-        result.waiting = findClauses(source);
+    result.effects = topLevelEffectsOf(file);
+    result.waiting =
+        file.effects ? findWaiting(source, file.resolved.kind, file.endings) : findClauses(source);
     result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, file.effects);
     result.manualResources = findManualResources(source);
     if (!result.isCorrect())
