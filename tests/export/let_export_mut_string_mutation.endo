@@ -3,6 +3,9 @@
 # description: Let export mut string mutation
 # expect: world
 # expect-env: S=world
+# mode: check
+
+uses console, env
 
 let export mut S = "hello"
 

@@ -2,7 +2,11 @@
 #
 # description: Simple let-in binding
 # expect: 15
+# mode: check
 
-let r = let x = 5 in x + 10
+uses console
+
+let r =
+    let x = 5 in x + 10
 
 print r

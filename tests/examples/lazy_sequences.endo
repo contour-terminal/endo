@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Build lazy sequences with seq { yield …; yield! … }
+# expect: First 3 numbers:
+# expect: 1
+# expect: 2
+# expect: 3
+# expect: All numbers:
+# expect: 1
+# expect: 2
+# expect: 3
+# expect: 4
+# expect: 5
+# expect: 6
+# expect: 7
+# expect: 8
+# expect: Doubled and taken:
+# expect: 2
+# expect: 4
+# expect: 6
+# expect:
+# source-file: examples/lazy_sequences.endo
+# mode: check

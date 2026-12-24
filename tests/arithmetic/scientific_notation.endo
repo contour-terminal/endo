@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Scientific notation
-# expect: 1e+10
+# expect: 10000000000.0
+# mode: check
+
+uses console
 
 print 1e10

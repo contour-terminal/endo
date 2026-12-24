@@ -3,9 +3,12 @@
 # description: Chained pipeline operations
 # expect: 12
 # expect:
+# mode: check
 
-let double x = x * 2
+uses console
 
-let inc x = x + 1
+let double (x: bigint) = x * 2
+
+let inc (x: bigint) = x + 1
 
 5 |> inc |> double |> println

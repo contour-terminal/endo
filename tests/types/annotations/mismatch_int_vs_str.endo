@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Should fail IR generation
-# expect-error:
+# expect-error: expected i64, got str
+# mode: check
 
-let x: int = "hello"
+let x: i64 = "hello"

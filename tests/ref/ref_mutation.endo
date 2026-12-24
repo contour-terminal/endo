@@ -4,6 +4,9 @@
 # expect: 10
 # expect: 20
 # expect:
+# mode: check
+
+uses console
 
 let r = ref 10
 

@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: (_ * _ + _) desugars to fun __x -> __x * __x + __x
-# expect: 12
+# description: Every placeholder of a lambda is the same parameter
+# expect: 12.0
+# mode: check
 
-let f = (_ * _ + _)
+uses console
 
-print (f 3)
+let f: f64 -> f64 = (_ * _ + _)
+
+print (f 3.0)

@@ -2,6 +2,9 @@
 #
 # description: Exec print variable
 # expect: world
+# mode: check
+
+uses console
 
 let msg = "world"
 

@@ -2,12 +2,15 @@
 #
 # description: Bare call mutual recursion bare
 # expect: 1
+# mode: check
 
-let rec isEven n =
+uses console
+
+let rec isEven (n: bigint) =
     match n with
     | 0 -> 1
     | _ -> isOdd (n - 1)
-and isOdd n =
+and isOdd (n: bigint) =
     match n with
     | 0 -> 0
     | _ -> isEven (n - 1)

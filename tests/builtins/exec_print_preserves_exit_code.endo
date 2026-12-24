@@ -2,6 +2,9 @@
 #
 # description: Verify that print doesn't affect exit code
 # expect: test
+# mode: check
+
+uses console
 
 print "test"
 

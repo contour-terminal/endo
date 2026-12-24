@@ -2,9 +2,12 @@
 #
 # description: Named function (let f x = ...) captures outer variable
 # expect: 105
+# mode: check
 
-let offset = 100
+uses console
 
-let addOffset x = x + offset
+let offset: bigint = 100
+
+let addOffset (x: bigint) = x + offset
 
 print (addOffset 5)

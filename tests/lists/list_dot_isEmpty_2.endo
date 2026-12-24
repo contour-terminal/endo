@@ -2,7 +2,10 @@
 #
 # description: List dot isEmpty
 # expect: true
+# mode: check
 
-let xs: list<int> = []
+uses console
+
+let xs: list<i64> = []
 
 print xs.isEmpty

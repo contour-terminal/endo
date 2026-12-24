@@ -2,5 +2,8 @@
 #
 # description: List print single
 # expect: [42]
+# mode: check
+
+uses console
 
 print [42]

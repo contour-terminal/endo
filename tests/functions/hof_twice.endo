@@ -2,8 +2,11 @@
 #
 # description: Apply function to result of itself
 # expect: 12
+# mode: check
 
-let double x = x * 2
+uses console
+
+let double (x: bigint) = x * 2
 
 let twice f x = f (f x)
 

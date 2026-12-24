@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Lambda applied directly: (fun x -> x * 2) 5
-# mode: ir-only
+# description: Placeholder lambda applied directly
+# expect: 10.0
+# mode: check
 
-let result = (_ * 2) 5
+uses console
+
+print ((_ * 2.0) 5.0)

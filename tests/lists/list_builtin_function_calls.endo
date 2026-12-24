@@ -2,7 +2,10 @@
 #
 # description: Native callback calls as list elements
 # expect: [3; 5]
+# mode: check
 
-let r = [string_length "abc"; string_length "hello"]
+uses console
+
+let r = [grapheme_length "abc"; grapheme_length "hello"]
 
 print r

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Blocks in braces as the body of a function
+# expect: true
+# expect: true
+# expect: 20
+# expect:
+# source-file: examples/computation-expressions.endo
+# mode: check

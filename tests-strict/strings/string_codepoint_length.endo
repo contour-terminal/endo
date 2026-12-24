@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: codepoint_length returns Unicode codepoint count
-# expect: 4
-# mode: check
-
-uses console
-
-print (codepoint_length "café")

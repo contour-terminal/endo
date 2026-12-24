@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: no file has size > 10000
-# mode: structured
 # expect: true
+# mock-system: structured
+# mode: check
 
-print (ls |> filter (_.size > 10000) |> isEmpty)
+uses console, fs.read
+
+print ((ls ".")? |> filter (_.size > 10000B) |> isEmpty)

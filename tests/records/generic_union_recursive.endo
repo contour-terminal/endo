@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Recursive generic union type (binary tree) with TypeApp
+# description: Recursive generic union type (binary tree)
 # expect: 42
+# mode: check
+
+uses console
 
 type Tree<'a> =
     | Leaf of 'a

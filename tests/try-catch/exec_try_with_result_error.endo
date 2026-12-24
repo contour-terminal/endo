@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ? operator on Error propagates the Error
+# mode: check
 
-let unwrap res = res?
+let unwrap (res: result<i64, i64>) = Ok (res?)
 
 let r = unwrap (Error 404)
+
+ignore r

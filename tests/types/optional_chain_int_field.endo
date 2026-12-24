@@ -2,8 +2,11 @@
 #
 # description: Optional chain int field
 # expect: 30
+# mode: check
 
-type P = { age: int }
+uses console
+
+type P = { age: i64 }
 
 let x = Some { age = 30 }
 

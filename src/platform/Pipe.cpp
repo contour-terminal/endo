@@ -14,6 +14,7 @@
     #include <fcntl.h>
     #include <unistd.h>
 
+    #include <platform/KeptObject.hpp>
     #include <platform/posix/DescriptorInheritance.hpp>
 #endif
 
@@ -29,10 +30,11 @@ namespace
     /// A function-local static (initialized on first use) is used instead of a
     /// namespace-scope static so the potentially-throwing @c core::log::Category
     /// construction does not run during static initialization
-    /// (bugprone-throwing-static-initialization).
+    /// (bugprone-throwing-static-initialization). It is kept, since threads can still make pipes while the
+    /// process ends.
     auto& pipeLog()
     {
-        static auto pipeTag = core::log::Category("platform.pipe", "Platform pipe operations");
+        static auto& pipeTag = makeKept<core::log::Category>("platform.pipe", "Platform pipe operations");
         return pipeTag;
     }
 } // namespace

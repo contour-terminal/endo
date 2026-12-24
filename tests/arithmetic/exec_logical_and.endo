@@ -2,6 +2,9 @@
 #
 # description: Exec logical and
 # expect: 1
+# mode: check
+
+uses console
 
 let a = 5
 

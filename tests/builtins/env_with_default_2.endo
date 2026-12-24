@@ -3,6 +3,9 @@
 # description: Pattern: provide a default value for missing env vars
 # mock-env: KEY=val
 # expect: 1
+# mode: check
+
+uses console, env
 
 let r =
     match env "KEY" with

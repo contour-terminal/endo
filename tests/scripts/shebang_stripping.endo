@@ -1,8 +1,14 @@
 # description: Shebang line is stripped before script execution
-# mode: shell
 # expect: after shebang
+# mode: check
+# needs-endo:
+
 # aux-file: shebang.endo
 #!/usr/bin/env endo
-echo after shebang
+uses console
+
+println "after shebang"
 # main-file:
-./shebang.endo
+uses process
+
+& ./shebang.endo

@@ -3,6 +3,9 @@
 # description: Basic lazy + force
 # expect: 42
 # expect:
+# mode: check
+
+uses console
 
 let x = lazy 42
 

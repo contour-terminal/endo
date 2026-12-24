@@ -2,8 +2,11 @@
 #
 # description: Option.bind applies function that returns Option
 # expect: 5
+# mode: check
 
-let half (x: int) =
+uses console
+
+let half (x: i64) =
     if x % 2 == 0 then Some (x / 2)
     else None
 

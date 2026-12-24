@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: if-then-else branches: empty list and non-empty list — should succeed (both List type)
-# mode: ir-only
+# mode: check
 
 let x =
     if true then []

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: empty string is falsy ("")
-# expect: no
-
-if "" then print "yes"
-else print "no"

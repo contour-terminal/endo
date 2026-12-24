@@ -2,7 +2,10 @@
 #
 # description: markdown constructor stores content string
 # expect: # Hello
+# mode: check
+
+uses console
 
 let md = markdown "# Hello"
 
-print (Markdown.content md)
+print (md.content)

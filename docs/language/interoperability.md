@@ -1,5 +1,8 @@
 # Interoperability: F# Style vs Bash Style
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 ### 13.1 When to Use Each Style
 
 | Task | Recommended Style | Example |

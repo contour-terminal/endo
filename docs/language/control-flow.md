@@ -1,149 +1,119 @@
+---
+title: Control Flow
+description: if, for, while, break and continue in files.
+---
+
 # Control Flow
 
-### 9.1 If Expression
+## `if`
 
-`if` is an expression that returns a value. The `else` branch is optional — when
-omitted, the false branch returns unit (like F#).
-
+<!-- tests/docs/branches.endo -->
 <!-- endo-no-check -->
 ```endo
-# Simple if expression
-let status = if count > 0 then "has items" else "empty"
-let max = if a > b then a else b
-let sign = if n < 0 then -1 elif n > 0 then 1 else 0
+uses console
 
-# Multi-line if expression
-let category =
-    if age < 13 then
-        "child"
-    elif age < 20 then
-        "teenager"
-    elif age < 65 then
-        "adult"
+let describe (temperature: f64): str =
+    if temperature < 0.0 then "freezing"
+    elif temperature < 25.0 then "mild"
     else
-        "senior"
+        let above = temperature - 25.0
+        $"{above} degrees too warm"
 
-# Multi-expression branches (offside rule)
-# Indented lines beyond the `if` column continue the branch.
-let rec process (n: int) =
-    if n <= 0 then
-        let result = 42
-        println $"Done: {result}"
-        result
-    else
-        println $"Step {n}"
-        process (n - 1)
+println (describe 10.0)
+# => mild
 
-# If expression at statement level (for side effects)
-if fileExists path then
-    println "File found"
-else
-    println "File not found"
-    exit 1
+println (describe 27.5)
+# => 2.5 degrees too warm
 
-# Optional else — if without else returns unit
-let mut x = 0
-if condition then x <- 42
-print x
-
-if verbose then print "debug info"
-
-# Chained conditions
-if status == 200 then
-    println "OK"
-elif status == 404 then
-    println "Not found"
-elif status >= 500 then
-    println "Server error"
-else
-    println $"Unknown: {status}"
-
-# Single-line
-if test -f $file then cat $file else echo "missing"
-
-# Parentheses optional around condition
-if (count > 0) then process
-if count > 0 then process           # Same thing
+if describe 10.0 == "mild" then
+    println "no coat"
+    println "no hat"
+# => no coat
+# => no hat
 ```
 
-### 9.2 Match Expression
+- The condition is a `bool`. A number or a text is an error there.
+- `if` is an expression: it gives the value of the branch that is taken. All branches have the same type.
+- Without `else`, the branch must be something that gives no value, such as `println`. `let x = if c then 1` is an
+  error.
+- A branch can be on the same line, or be a block of its own in the next lines, indented. There is no `end`.
+- `else if` can be written `elif`.
+- On one line, an `if` inside of a larger expression goes into parentheses: `(if n > 0 then 5 else 6) + 1`.
 
-See [Pattern Matching](pattern-matching.md) for comprehensive coverage.
+For a choice between several forms of a value, use [`match`](pattern-matching.md).
 
+## `for`
+
+<!-- tests/docs/loops.endo -->
 <!-- endo-no-check -->
 ```endo
-# Match as expression
-let description =
-    match status with
-    | 200 -> "OK"
-    | 404 -> "Not Found"
-    | code when code >= 500 -> "Server Error"
-    | _ -> "Unknown"
+uses console
 
-# Match as statement
-match command with
-| "start" -> startServer
-| "stop" -> stopServer
-| "status" -> showStatus
-| cmd -> println $"Unknown command: {cmd}"
-```
+for name in ["Ann"; "Bob"] do
+    println name
+# => Ann
+# => Bob
 
-### 9.3 Loops
-
-Loop bodies use the **offside rule** — statements indented past the `for`/`while`
-keyword belong to the body. No closing keyword is needed.
-
-<!-- endo-no-check -->
-```endo
-# For-in loop over list
-for item in [1; 2; 3; 4; 5] do
-    println $"Item: {item}"
-
-# For-in over range
 for i in 1..10 do
-    println $"Count: {i}"
+    if i == 2 then continue
+    if i == 4 then break
+    println i
+# => 1
+# => 3
 
-for i in 10..-1..1 do
-    println $"Countdown: {i}"
-
-# For-in over command output
-for file in $(ls *.txt) do
-    println $"Processing: {file}"
-    wc -l $file
-
-# For-in with destructuring
-for (name, value) in entries do
-    println $"{name} = {value}"
-
-for { host; port } in servers do
-    ping $host
-
-# While loop
-let mut n = 10
-while n > 0 do
-    println $"Countdown: {n}"
-    n <- n - 1
-
-# Infinite loop with break
-while true do
-    let input = read
-    if input == "quit" then break
-    process input
-
-# Break and continue
-for item in items do
-    if item == "skip" then continue
-    if item == "stop" then break
-    process item
-
-# While with complex condition
-while hasMoreData && !cancelled do
-    processNextBatch
-
-# Single-line loops
-for x in [1; 2; 3] do print x
-while count > 0 do count <- count - 1
+for (name, age) in [("Ann", 30); ("Bob", 12)] do println $"{name} is {age}"
+# => Ann is 30
+# => Bob is 12
 ```
 
----
-**See also:** [Pattern Matching](pattern-matching.md) | [Error Handling](error-handling.md) | [Command Execution](command-execution.md)
+- `for` runs over a list, a range or a [sequence](lazy-evaluation.md#sequences). Texts, options and other values
+  cannot be used directly; `graphemes text` gives the characters of a text as a list.
+- `1..10` includes both ends. `10..-1..1` counts down, `1..2..9` takes every second number.
+- The name can be a pattern that always fits, such as `(name, age)`.
+- The body gives no value. A value in it that is not used is an error.
+- `for x in xs when …` exists only in a [comprehension](lists-and-collections.md#comprehensions). In a loop, use
+  `if` in the body.
+- There is no `for i = 1 to 10`, and no `done`.
+
+`xs |> each f` calls `f` for each element, without a loop. A new list from an old one is shorter with [`map`,
+`filter`](lists-and-collections.md#functions) or a comprehension than with a loop.
+
+## `while`
+
+<!-- tests/docs/while_loop.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
+
+let steps (start: bigint): i64 =
+    let mut n = start
+    let mut count = 0
+    while n != 1 do
+        n <- if n % 2 == 0 then n / 2 else 3 * n + 1
+        count <- count + 1
+    count
+
+println (steps 6)
+# => 8
+```
+
+A `while` loop goes on as long as its condition is true. What changes from one round to the next is a `let mut` or a
+`ref`.
+
+It is planned that each `while` loop must be shown to end, or that the function says `uses diverge`. Today a loop
+that never ends is not reported. `invariant` and `decreases` at the start of the body are read, but not checked yet;
+a program with them does not run.
+
+## Leaving a Loop
+
+- `break` ends the innermost loop, `continue` goes on with its next round.
+- Both stand only inside of a loop. A function that is defined in the loop, also `fun x -> …`, does not count as
+  inside.
+- Neither can leave a `finally`.
+- To leave a function early, there is only [`?`](error-handling.md#passing-an-error-on). There is no `return`. If a
+  loop looks for something, a recursive function or `find` is often clearer.
+
+## Commands
+
+A command on a line of its own that fails ends the script or function. Its exit code is no condition:
+`if & cmd then` is an error. Use `match` on the result; see [Failure](command-execution.md#failure).

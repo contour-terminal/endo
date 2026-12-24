@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that computes its value
+# expect: 68.0
+# expect: 100.0
+# expect:
+# mode: check
+
+uses console
+
+let private mut celsius = 20.0
+
+let fahrenheit
+    with get () = celsius * 1.8 + 32.0
+    and set value = celsius <- (value - 32.0) / 1.8
+
+println fahrenheit
+# => 68.0
+
+fahrenheit <- 212.0
+
+println celsius
+# => 100.0

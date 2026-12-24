@@ -2,8 +2,11 @@
 #
 # description: String field used in f-string interpolation
 # expect: Hello, Diana!
+# mode: check
 
-type Person = { name: string; age: int }
+uses console
+
+type Person = { name: str; age: i64 }
 
 let p = { name = "Diana"; age = 28 }
 

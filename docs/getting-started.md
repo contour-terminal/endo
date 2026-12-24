@@ -21,9 +21,7 @@ Before building, ensure you have:
     Endo uses modern C++23 features including `std::expected`, `std::format`, and `constexpr`
     extensively. CI builds it with Clang 22 on Linux and with Homebrew's current LLVM on macOS.
 
-    A build with tests, the default, also compiles [Isoline](https://github.com/contour-terminal/isoline),
-    which needs Clang 19 or newer. With an older compiler, configure with `-DENDO_TESTING=OFF` and leave
-    `ENDO_ISOLINE_SHELL` off, its default.
+    It also compiles [Isoline](https://github.com/contour-terminal/isoline), which needs Clang 19 or newer.
 
 ## Build from Source
 
@@ -71,6 +69,14 @@ for local inference, which noticeably lengthens the first build. The official pa
 sudo cmake --install build/clang-release
 ```
 
+## Missing for a While
+
+Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps`, the
+debugger (`endo --dap`) and compiling to WebAssembly (`endo -o`) are not available yet. What else
+changes is on the page [Moving to the New Language](migration.md).
+
+`endo format` writes a file in the standard form, see [Formatting](format.md).
+
 ## Launch Endo
 
 After building, launch the interactive shell:
@@ -81,7 +87,7 @@ After building, launch the interactive shell:
 
 You should see the Endo prompt. Try a few commands:
 
-```endo
+```endo-prompt
 # Classic shell commands work as expected
 echo "Hello from Endo!"
 ls -la
@@ -90,35 +96,52 @@ pwd
 
 ## Hello World
 
-### Shell Style
+### At the Prompt
 
-```endo
+```endo-prompt
 echo "Hello, World!"
 ```
 
-### F# Style
+### As a Script
+
+Save this as `hello.endo` and run `endo hello.endo`:
 
 ```endo
+uses console
+
 let greeting = "Hello, World!"
 println greeting
+# => Hello, World!
 ```
+
+The `uses` line says what the script does outside of itself: here it writes to the terminal.
+`endo check hello.endo` checks a file without running it.
 
 ### With String Interpolation
 
 ```endo
+uses console
+
 let name = "World"
 println $"Hello, {name}!"
+# => Hello, World!
 ```
 
-### Combining Shell and F#
+### Combining Commands and Values
+
+A command starts with `&`. In parentheses it gives its output as a `result<str, Error>`, and `?`
+takes the text out of it, or stops the script if the command failed.
 
 ```endo
-# Capture shell output and process it functionally
-let user = & whoami
+uses process, console
+
+// Capture the output of a command and use it
+let user = (& whoami)?
 println $"Welcome, {user}!"
 
-# Pipe shell output into F# functions
-ls | lines |> length |> fun n -> println $"Found {n} entries"
+// Pipe the output of a command into functions
+let entries = (& ls | (lines))? |> length
+println $"Found {entries} entries"
 ```
 
 ## Run the Tests
@@ -140,16 +163,19 @@ ctest --preset=clang-debug
 Endo loads `~/.config/endo/init.endo` on startup. You can place aliases, prompt
 configuration, and other setup there:
 
-```endo
+```endo-prompt
 # ~/.config/endo/init.endo
 
 # Set the prompt preset
-shell_prompt_preset <- "endo-signature"
+Prompt.preset <- Prompt.Preset.EndoSignature
 
 # Define aliases
 let ll ...args = & exa -l ...args
 let gs ...args = & git status ...args
 ```
+
+`init.endo` is a file, so a command in it starts with `&`. If it has a mistake, Endo prints file,
+line and replacement, and runs every other statement, except those that need the faulty one.
 
 To start Endo without loading this file, use `--no-profile`:
 

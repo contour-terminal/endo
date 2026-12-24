@@ -3,6 +3,9 @@
 # description: Option type Some and None matching
 # expect: 42
 # expect:
+# mode: check
+
+uses console
 
 let x = Some 42
 

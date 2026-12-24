@@ -2,6 +2,9 @@
 #
 # description: match with when guard on integer comparison
 # expect: big
+# mode: check
+
+uses console
 
 let x = 42
 

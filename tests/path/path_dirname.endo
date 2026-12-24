@@ -2,5 +2,8 @@
 #
 # description: Path.dirname returns the parent-directory portion
 # expect: a/b
+# mode: check
+
+uses console
 
 println (Path.dirname "a/b/c")

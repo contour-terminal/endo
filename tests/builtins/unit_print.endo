@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Unit print
-# expect: 0
+# expect: ()
+# mode: check
+
+uses console
 
 print ()

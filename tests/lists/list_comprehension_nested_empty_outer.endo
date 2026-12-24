@@ -2,5 +2,8 @@
 #
 # description: List comprehension nested empty outer
 # expect: []
+# mode: check
+
+uses console
 
 print [for x in [] -> for y in [1; 2] -> x + y]

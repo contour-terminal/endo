@@ -3,7 +3,10 @@
 # description: Variable arguments
 # expect: hello
 # expect: 
+# mode: check
+# only-on: posix
+
+uses process
 
 let arg = "hello"
-
-exec "/bin/echo" arg
+(exec "/bin/echo" [arg])?

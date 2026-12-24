@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Builtin string from float
-# expect: 3.14
-# mode: check
-
-uses console
-
-print (toText 3.14)

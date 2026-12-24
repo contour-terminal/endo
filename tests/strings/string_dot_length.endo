@@ -2,7 +2,10 @@
 #
 # description: String dot length
 # expect: 5
+# mode: check
+
+uses console
 
 let s = "hello"
 
-print s.length
+print s.grapheme_length

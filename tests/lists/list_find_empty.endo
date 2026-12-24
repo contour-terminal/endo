@@ -2,6 +2,9 @@
 #
 # description: List find empty
 # expect: none
+# mode: check
+
+uses console
 
 match find (_ > 0) [] with
 | Some v -> print v

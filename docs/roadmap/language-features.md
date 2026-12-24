@@ -5,6 +5,9 @@ description: Implementation status of F# language features in Endo.
 
 # Language Features Roadmap
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 This document tracks the implementation status of F# language features in Endo as defined
 in the language specification.
 
@@ -307,7 +310,7 @@ in the language specification.
 
 ## Completion System
 
-- [x] Shared completion infrastructure in `endo-language`
+- [x] Shared completion infrastructure
 - [x] Context analyzer, candidate generators, orchestrator
 - [x] Shell completion adapter with fuzzy scoring
 - [x] LSP `textDocument/completion` support

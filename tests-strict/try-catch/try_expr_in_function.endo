@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Try expression inside a function (required for error propagation)
-# mode: check
-
-let unwrap (opt: option<i64>) = Some (opt?)
-
-let r = unwrap (Some 42)

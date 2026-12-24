@@ -3,6 +3,9 @@
 # description: markdown pipeline create and extract text
 # expect: Hello
 # expect:
+# mode: check
+
+uses console
 
 let md = "# Hello" |> markdown
 

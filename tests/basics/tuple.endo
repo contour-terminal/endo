@@ -2,6 +2,9 @@
 #
 # description: Tuple
 # expect: (1, 2)
-# expect: 
+# expect:
+# mode: check
 
-(1, 2)
+uses console
+
+println (1, 2)

@@ -12,7 +12,7 @@ namespace endo
 
 std::filesystem::path shippedModuleFolder()
 {
-    return platform::resolveDataDir("strict/stdlib");
+    return platform::resolveDataDir("stdlib");
 }
 
 std::vector<std::filesystem::path> moduleFolders(std::vector<std::filesystem::path> first,

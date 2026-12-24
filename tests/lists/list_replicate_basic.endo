@@ -2,5 +2,8 @@
 #
 # description: List replicate basic
 # expect: [42; 42; 42]
+# mode: check
+
+uses console
 
 print (replicate 3 42)

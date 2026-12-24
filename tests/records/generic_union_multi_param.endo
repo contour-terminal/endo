@@ -2,12 +2,15 @@
 #
 # description: Multi-parameter generic union type
 # expect: 42
+# mode: check
+
+uses console
 
 type Either<'a, 'b> =
     | Left of 'a
     | Right of 'b
 
-let e = Left 42
+let e: Either<i64, str> = Left 42
 
 match e with
 | Left x -> print x

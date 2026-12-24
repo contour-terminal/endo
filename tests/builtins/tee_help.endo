@@ -2,5 +2,8 @@
 #
 # description: tee --help shows usage
 # expect-nonempty
+# mode: check
 
-tee --help
+uses console, process
+
+& tee --help

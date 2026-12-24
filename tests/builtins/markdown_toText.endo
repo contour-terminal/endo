@@ -2,6 +2,9 @@
 #
 # description: Markdown.toText strips formatting characters
 # expect: Hello World
+# mode: check
+
+uses console
 
 let md = markdown "# Hello World"
 

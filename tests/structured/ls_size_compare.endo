@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Filter ls entries by Size comparison with literal
-# mode: structured
-# expect: [docs; script.sh]
+# expect: ["docs"; "script.sh"]
+# mock-system: structured
+# mode: check
 
-print (ls |> filter (_.size > 100B) |> map (_.name))
+uses console, fs.read
+
+print ((ls ".")? |> filter (_.size > 100B) |> map (_.name))

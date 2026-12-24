@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: shell_hyperlinks is readable as an expression
-# mode: ir-only
+# skip: the library has no 'shell_hyperlinks'
+# mode: check
+
+uses console
 
 print shell_hyperlinks

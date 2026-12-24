@@ -2,6 +2,11 @@
 #
 # description: try-finally: body returns 42, finally runs print, result is 42
 # expect: cleanup42
+# mode: check
+
+# Left as written, since what `try` and `finally` run stands on their lines.
+# endo format off
+uses console
 
 let f x =
     try 42

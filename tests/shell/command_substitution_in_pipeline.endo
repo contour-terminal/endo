@@ -2,5 +2,6 @@
 #
 # description: Command substitution as pipeline source
 # expect: 2
+# mode: prompt
 
-$(echo 42) |> string_length |> print
+$(echo 42) |> grapheme_length |> print

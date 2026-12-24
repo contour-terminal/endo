@@ -2,5 +2,8 @@
 #
 # description: Access bytes field on Size from constructor
 # expect: 1024
+# mode: check
+
+uses console
 
 print (Size.fromKB 1).bytes

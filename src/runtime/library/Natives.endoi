@@ -150,7 +150,7 @@ val ps : unit -> list<ProcessInfo> uses env
 val Command.quote : str -> str
 
 /// The home directory of the user with this name, as `~name` in a command. For the empty text the one of the
-/// current user, from the variable `HOME`, on Windows from `USERPROFILE`. If there is none, `~` and the name,
+/// current user, from the variable `HOME`, on Windows else from `USERPROFILE`. If there is none, `~` and the name,
 /// never the empty text.
 val Command.home : str -> str uses env
 

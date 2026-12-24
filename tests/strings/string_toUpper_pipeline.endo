@@ -2,5 +2,8 @@
 #
 # description: String toUpper pipeline
 # expect: HELLO
+# mode: check
+
+uses console
 
 print ("hello" |> toUpper)

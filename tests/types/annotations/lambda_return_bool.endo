@@ -2,7 +2,10 @@
 #
 # description: Lambda return type annotation with bool
 # expect: true
+# mode: check
 
-let f = fun (x: int) : bool -> x > 0
+uses console
+
+let f = fun (x: i64): bool -> x > 0
 
 print (f 5)

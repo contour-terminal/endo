@@ -74,6 +74,7 @@ void TerminalInputLine::takeTerminal()
     // Those from before are not meant for the prompt, see onSigtstp().
     SignalHandler::processSignalFd();
     SignalHandler::processPendingSignals();
+    _prompt.continueAfterEof();
     _prompt.resume();
     _hasTerminal = true;
 }
@@ -144,6 +145,8 @@ Input TerminalInputLine::read(InputListener& listener)
         return EndOfInput {};
     if (_prompt.lastAction() == PromptComponent::Action::Submit)
         return EnteredLine { std::move(text) };
+    if (_prompt.lastAction() == PromptComponent::Action::Abort)
+        return InterruptedLine {};
     return AbandonedLine {};
 }
 

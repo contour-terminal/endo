@@ -2,8 +2,11 @@
 #
 # description: Function-compiled (UCALL) function calls as list elements
 # expect: [2; 4; 6]
+# mode: check
 
-let f (x: int): int = x * 2
+uses console
+
+let f (x: bigint): bigint = x * 2
 
 let r = [f 1; f 2; f 3]
 

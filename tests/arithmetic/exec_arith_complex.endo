@@ -2,6 +2,9 @@
 #
 # description: Precedence: 2 + 3 * 4 = 14
 # expect: 14
+# mode: check
+
+uses console
 
 let x = 2 + 3 * 4
 

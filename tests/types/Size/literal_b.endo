@@ -2,5 +2,8 @@
 #
 # description: Size literal in bytes
 # expect: 42 B
+# mode: check
+
+uses console
 
 print 42B

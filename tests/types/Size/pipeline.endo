@@ -2,6 +2,9 @@
 #
 # description: Size value passed through pipeline
 # expect: 1 MB
+# mode: check
+
+uses console
 
 let s = Size.fromMB 1
 

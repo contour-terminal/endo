@@ -2,5 +2,8 @@
 #
 # description: Size literal in gigabytes
 # expect: 2 GB
+# mode: check
+
+uses console
 
 print 2GB

@@ -1,9 +1,10 @@
-# description: String.startsWith checks prefix
-# module-path: STDLIB
+# description: startsWith checks prefix
 # expect: true
 # expect: false
 # expect:
+# mode: check
 
-import String
-println (String.startsWith "he" "hello")
-println (String.startsWith "world" "hello")
+uses console
+
+println (startsWith "he" "hello")
+println (startsWith "world" "hello")

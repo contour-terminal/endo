@@ -3,6 +3,9 @@
 # description: ListPattern wildcard element does not corrupt subsequent arms
 # expect: specific
 # expect:
+# mode: check
+
+uses console
 
 let f args prefix =
     let c = ["z"]

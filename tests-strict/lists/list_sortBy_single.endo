@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List sortBy single
-# expect: [42]
-# mode: check
-
-uses console
-
-print (sortBy (_) [42])

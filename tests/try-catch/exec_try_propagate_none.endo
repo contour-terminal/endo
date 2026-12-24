@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ? operator on None propagates the None - function early returns
+# mode: check
 
-let unwrap opt = opt?
+let unwrap (opt: option<i64>) = Some (opt?)
 
 let r = unwrap None

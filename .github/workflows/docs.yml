@@ -23,25 +23,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Build WASM playground
-      - name: Pre-generate libunicode tablegen files
-        run: |
-          cmake -B build/native -DCPM_SOURCE_CACHE=.cache/cpm -DCMAKE_BUILD_TYPE=Release -DENDO_TESTING=OFF -GNinja
-          cmake --build build/native --target unicode
-      - name: Setup Emscripten
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: '3.1.51'
-      - name: Configure WASM build
-        run: emcmake cmake --preset emscripten-release
-      - name: Build WASM playground
-        run: cmake --build --preset emscripten-release --target endo-wasm
-      - name: Copy WASM artifacts to docs
-        run: |
-          mkdir -p docs/assets/js
-          cp build/emscripten-release/src/endo-language/endo-playground.js docs/assets/js/
-          cp build/emscripten-release/src/endo-language/endo-playground.wasm docs/assets/js/
-
       # Build and deploy documentation
       - name: Install Python dependencies
         run: |

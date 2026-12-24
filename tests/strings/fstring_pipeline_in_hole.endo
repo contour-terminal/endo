@@ -2,5 +2,8 @@
 #
 # description: Fstring pipeline in hole
 # expect: len=5
+# mode: check
 
-print $"len={"hello" |> string_length}"
+uses console
+
+print $"len={"hello" |> grapheme_length}"

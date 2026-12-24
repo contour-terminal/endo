@@ -4,6 +4,9 @@
 # mock-env: USER=testuser
 # expect: testuser
 # expect: 
+# mode: check
+
+uses console
 
 let name = (env "USER")?
 

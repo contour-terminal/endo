@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Simple pipeline: value |> function
-# mode: ir-only
+# mode: check
 
-let double x = x * 2
+let double (x: bigint) = x * 2
 
 let result = 5 |> double

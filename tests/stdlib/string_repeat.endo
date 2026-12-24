@@ -1,11 +1,12 @@
-# description: String.repeat repeats a string n times
-# module-path: STDLIB
+# description: repeat repeats a string n times
 # expect: hahaha
 # expect:
 # expect: x
 # expect:
+# mode: check
 
-import String
-println (String.repeat 3 "ha")
-println (String.repeat 0 "ha")
-println (String.repeat 1 "x")
+uses console
+
+println (repeat 3 "ha")
+println (repeat 0 "ha")
+println (repeat 1 "x")

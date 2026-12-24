@@ -3,6 +3,9 @@
 # description: String concatenation
 # expect: hello world
 # expect:
+# mode: check
+
+uses console
 
 let a = "hello "
 

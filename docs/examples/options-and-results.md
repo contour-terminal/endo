@@ -3,91 +3,136 @@
 Covers Endo's approach to safe value handling using `Option` types (`Some`/`None`), `Result` types (`Ok`/`Error`), the `?` propagation operator, and `try-with` error recovery.
 
 ```endo
-// Option and Result types for safe value handling
+uses console
 
 // Option: Some wraps a value, None represents absence
 let some_val = Some 42
-let no_val = None
 
-let get_or_default opt =
+let no_val: option<i64> = None
+
+let get_or_default (opt: option<i64>) =
     match opt with
     | Some n -> n
     | None -> 0
 
-print "Some 42 -> "; println (get_or_default some_val)
-print "None -> "; println (get_or_default no_val)
+print "Some 42 -> "
+println (get_or_default some_val)
+print "None -> "
+println (get_or_default no_val)
 
 // Result: Ok wraps success, Error wraps failure
-let ok_val = Ok 100
-let err_val = Error 404
+let ok_val: result<i64, i64> = Ok 100
 
-let unwrap_result r =
+let err_val: result<i64, i64> = Error 404
+
+let unwrap_result (r: result<i64, i64>) =
     match r with
     | Ok n -> n
     | Error e -> e
 
-print "Ok 100 -> "; println (unwrap_result ok_val)
-print "Error 404 -> "; println (unwrap_result err_val)
+print "Ok 100 -> "
+println (unwrap_result ok_val)
+print "Error 404 -> "
+println (unwrap_result err_val)
 
-// The ? operator propagates errors (unwraps Ok/Some, returns Error/None)
-let unwrap opt = opt?
-let r1 = unwrap (Some 42)
-print "unwrap Some 42 = "; println r1
+// The ? operator unwraps Some and Ok, and returns None and Error to the caller
+let same_option (opt: option<i64>): option<i64> = Some (opt?)
 
-let unwrap_res res = res?
-let r2 = unwrap_res (Ok 77)
-print "unwrap Ok 77 = "; println r2
+print "same_option (Some 42) = "
+println (same_option some_val)
+print "same_option None = "
+println (same_option no_val)
+
+let same_result (res: result<i64, i64>): result<i64, i64> = Ok (res?)
+
+print "same_result (Ok 100) = "
+println (same_result ok_val)
+print "same_result (Error 404) = "
+println (same_result err_val)
 
 // try-with for error recovery
-let getValue x = Ok x
-let safe = try getValue 42 with | Error e -> 0
-print "try Ok 42 = "; println safe
+let getValue (x: i64): result<i64, i64> = Ok x
 
-let getErr x = Error x
-let handled = try getErr 99 with | Error e -> e
-print "try Error 99 = "; println handled
+let safe =
+    try getValue 42 with
+    | Error _ -> 0
+
+print "try Ok 42 = "
+println safe
+
+let getErr (x: i64): result<i64, i64> = Error x
+
+let handled =
+    try getErr 99 with
+    | Error e -> e
+
+print "try Error 99 = "
+println handled
 
 // Multi-arm try-with for specific error codes
-let r3 = try getErr 1 with
+let r3 =
+    try getErr 1 with
     | Error 1 -> 10
     | Error 2 -> 20
     | Error _ -> 0
-print "Error 1 matched = "; println r3
 
-let r4 = try getErr 2 with
-    | Error 1 -> 10
-    | Error 2 -> 20
-    | Error _ -> 0
-print "Error 2 matched = "; println r4
+print "Error 1 matched = "
+println r3
 
-let r5 = try getErr 99 with
+let r4 =
+    try getErr 2 with
     | Error 1 -> 10
     | Error 2 -> 20
     | Error _ -> 0
-print "Error 99 fallback = "; println r5
+
+print "Error 2 matched = "
+println r4
+
+let r5 =
+    try getErr 99 with
+    | Error 1 -> 10
+    | Error 2 -> 20
+    | Error _ -> 0
+
+print "Error 99 fallback = "
+println r5
 
 // Guards in try-with arms
-let r6 = try getErr 5 with
+let r6 =
+    try getErr 5 with
     | Error e when e > 3 -> 100
     | Error _ -> 0
-print "Error 5 (>3 guard) = "; println r6
+
+print "Error 5 (>3 guard) = "
+println r6
 
 // Option handling with try-with
-let getOpt x = Some x
-let r7 = try getOpt 42 with | None -> 0
-print "try Some 42 = "; println r7
+let getOpt (x: i64) = Some x
 
-let getNone x = None
-let r8 = try getNone 0 with | None -> 99
-print "try None = "; println r8
+let r7 =
+    try getOpt 42 with
+    | None -> 0
+
+print "try Some 42 = "
+println r7
+
+let getNone (): option<i64> = None
+
+let r8 =
+    try getNone () with
+    | None -> 99
+
+print "try None = "
+println r8
 ```
 
-## Real-World Example: `which` Builtin
+## Real-World Example: `which`
 
-The `which` builtin returns `Option<string>` in F# mode, making it a natural fit for
-option handling patterns:
+In an expression, `which` returns an `option<str>`, which fits the patterns for options:
 
 ```endo
+uses console, env, fs.read
+
 // Check if a tool is available and get its path
 match which "git" with
 | Some path -> println $"git found at: {path}"

@@ -2,5 +2,8 @@
 #
 # description: Size literal with legacy underscore MB syntax
 # expect: 5 MB
+# mode: check
+
+uses console
 
 print 5MB

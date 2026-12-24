@@ -2,9 +2,12 @@
 #
 # description: HOF indirect dispatch — filter with predicate parameter via IUCALL
 # expect: [2; 4]
+# mode: check
 
-let is_even (x: int) = x % 2 == 0
+uses console
 
-let myfilter (pred: int -> bool) (xs: list<int>) = filter pred xs
+let is_even (x: i64) = x % 2 == 0
+
+let myfilter (pred: i64 -> bool) (xs: list<i64>) = filter pred xs
 
 print (myfilter is_even [1; 2; 3; 4; 5])

@@ -3,6 +3,9 @@
 # description: Basic seq with yield
 # expect: [1; 2; 3]
 # expect:
+# mode: check
+
+uses console, diverge
 
 let s = seq {
     yield 1
@@ -10,4 +13,4 @@ let s = seq {
     yield 3
 }
 
-s |> toList |> println
+s |> Seq.toList |> println

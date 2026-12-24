@@ -2,6 +2,9 @@
 #
 # description: Top-level ? unwraps Some value
 # expect: 42
+# mode: check
+
+uses console
 
 let x = (Some 42)?
 

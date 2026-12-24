@@ -2,6 +2,9 @@
 #
 # description: Tuple snd direct
 # expect: 2
+# mode: check
+
+uses console
 
 let snd t =
     match t with

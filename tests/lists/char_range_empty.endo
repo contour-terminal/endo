@@ -2,5 +2,8 @@
 #
 # description: Reverse range with no step → empty list
 # expect: []
+# mode: check
+
+uses console
 
 print ['z'..'a']

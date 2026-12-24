@@ -2,6 +2,9 @@
 #
 # description: Print bool false
 # expect: false
+# mode: check
+
+uses console
 
 let x = false
 

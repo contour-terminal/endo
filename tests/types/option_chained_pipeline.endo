@@ -2,7 +2,10 @@
 #
 # description: Chaining multiple Option.map calls in pipeline with Option.defaultValue
 # expect: 11
+# mode: check
 
-print (Some 5 |> Option.map (_ * 2)
-    |> Option.map (_ + 1)
-    |> Option.defaultValue 0)
+uses console
+
+let x: option<bigint> = Some 5
+
+print (x |> Option.map (_ * 2) |> Option.map (_ + 1) |> Option.defaultValue 0)

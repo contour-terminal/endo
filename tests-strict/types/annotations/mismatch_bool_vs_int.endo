@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Should fail IR generation
-# expect-error: expected bool, got i64
-# mode: check
-
-let x: bool = 42

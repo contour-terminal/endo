@@ -2,6 +2,9 @@
 #
 # description: Exec comparison gt
 # expect: 1
+# mode: check
+
+uses console
 
 let r =
     match 0 with

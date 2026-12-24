@@ -3,6 +3,9 @@
 # description: Exec print mixed
 # expect: hello world
 # expect: 
+# mode: check
+
+uses console
 
 print "hello "
 println "world"

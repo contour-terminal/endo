@@ -2,6 +2,9 @@
 #
 # description: List nth out of bounds
 # expect: -1
+# mode: check
+
+uses console
 
 let r =
     match nth 5 [10; 20; 30] with

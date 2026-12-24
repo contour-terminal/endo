@@ -2,8 +2,11 @@
 #
 # description: A record boolean field that is true takes the then branch
 # expect: T
+# mode: check
 
-type R = { flag: bool; name: string }
+uses console
+
+type R = { flag: bool; name: str }
 
 let r = { flag = true; name = "x" }
 

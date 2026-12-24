@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Extract command from first element
-# mode: structured
 # expect: /sbin/init
+# mock-system: structured
+# mode: check
 
-match head ps with
+uses console, env
+
+match head (ps ()) with
 | Some p -> print p.command
 | None -> print "empty"

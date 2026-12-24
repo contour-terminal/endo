@@ -2,6 +2,9 @@
 #
 # description: Both branches have multiple expressions
 # expect: 6
+# mode: check
+
+uses console
 
 let r =
     if true then

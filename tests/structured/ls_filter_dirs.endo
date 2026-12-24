@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Filter to only directories — should get 1 (docs)
-# mode: structured
 # expect: 1
+# mock-system: structured
+# mode: check
 
-let dirs = ls |> filter (_.isDir == true)
+uses console, fs.read
+
+let dirs = (ls ".")? |> filter (_.isDir == true)
 
 print (length dirs)

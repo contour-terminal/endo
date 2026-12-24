@@ -2,6 +2,9 @@
 #
 # description: Let export bool
 # expect: true
+# mode: check
+
+uses console, env
 
 let export X = true
 

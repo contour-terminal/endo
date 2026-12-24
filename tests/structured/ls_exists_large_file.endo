@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: check if any file has size > 1000
-# mode: structured
 # expect: true
+# mock-system: structured
+# mode: check
 
-print (ls |> exists (_.size > 1000))
+uses console, fs.read
+
+print ((ls ".")? |> exists (_.size > 1000B))

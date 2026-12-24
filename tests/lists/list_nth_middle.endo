@@ -2,6 +2,9 @@
 #
 # description: List nth middle
 # expect: 20
+# mode: check
+
+uses console
 
 let r =
     match nth 1 [10; 20; 30] with

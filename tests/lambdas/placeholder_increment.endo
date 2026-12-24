@@ -2,7 +2,10 @@
 #
 # description: (_ + 1) desugars to fun __x -> __x + 1
 # expect: 6
+# mode: check
 
-let inc = (_ + 1)
+uses console
+
+let inc: bigint -> bigint = (_ + 1)
 
 print (inc 5)

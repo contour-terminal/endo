@@ -2,7 +2,10 @@
 #
 # description: Partial application in pipeline: value |> func arg
 # expect: 15
+# mode: check
 
-let add x y = x + y
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
 
 print (10 |> add 5)

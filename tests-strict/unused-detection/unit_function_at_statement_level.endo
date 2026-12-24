@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Unit function at statement level is fine
-# expect: hello
-# mode: check
-
-uses console
-
-print "hello"

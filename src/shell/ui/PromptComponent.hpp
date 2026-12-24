@@ -227,6 +227,16 @@ class PromptComponent: public core::tui::Component
     /// Call once per event batch, before drawing.
     void flushDeferredUpdates();
 
+    /// @brief Does what is due while nothing is typed: the deferred updates, and the modules whose time has
+    /// come, such as a clock.
+    /// @return Whether the next render() shows something else than the last one. If not, nothing needs to be
+    /// drawn, so a prompt that waits writes nothing.
+    [[nodiscard]] bool updateWhileWaiting();
+
+    /// @brief Says that the next render() differs for a reason that updateWhileWaiting() cannot see, such as
+    /// a theme that the screen was given.
+    void markStale() noexcept { _isStale = true; }
+
     /// @brief Sets the terminal focus state for visual feedback.
     ///
     /// When unfocused, prompt chrome (left bar, separators) is dimmed
@@ -291,7 +301,6 @@ class PromptComponent: public core::tui::Component
         Abort,          ///< User aborted (Ctrl+C).
         Eof,            ///< User pressed Ctrl+D on empty line.
         ClearScreen,    ///< User requested screen clear (Ctrl+L).
-        AgentMode,      ///< User pressed '#' on empty prompt to enter agent mode.
         CommandPalette, ///< User pressed Ctrl+Shift+P to open the command palette.
         NewPrompt,      ///< User requested a new prompt without executing current input.
     };
@@ -301,6 +310,9 @@ class PromptComponent: public core::tui::Component
 
   private:
     core::tui::InputField _inputField;
+    /// @return Whether an event is Ctrl+C where it copies nothing, so that it gives up the line.
+    [[nodiscard]] bool givesUp(core::tui::InputEvent const& event) const;
+
     core::tui::CompletionPopup _completionPopup;
     core::tui::CommandPalettePopup _commandPalette;
     core::tui::FuzzyPickerPopup _fuzzyFileFinder;
@@ -309,6 +321,8 @@ class PromptComponent: public core::tui::Component
     SuggestFn _suggestFn;    ///< Optional injected ghost-text source; overrides _language when set.
     PromptZoneSequenceFn _zoneSequences; ///< Source of the semantic prompt zone marks (none when empty).
     bool _newPromptPending = false;      ///< Next render marks the first prompt row `Start`.
+    bool _isStale = false;               ///< Whether something has changed since the last render.
+    int _rightRoom = 0;                  ///< Columns that the last render had for the modules on the right.
     bool _terminalFocused = true;        ///< Terminal focus state for visual dimming.
     CommandResolver* _commandResolver = nullptr;
     History const* _history = nullptr;
@@ -343,6 +357,15 @@ class PromptComponent: public core::tui::Component
     void updateModuleCache(std::vector<std::string> const& moduleNames,
                            ModuleSensitivity changedFlags,
                            bool timerExpired);
+
+    /// @brief Evaluates the modules that have changed, or whose time has come.
+    void refreshModules(bool timerExpired);
+
+    /// @return The columns that @p modules take, with a space between two.
+    [[nodiscard]] static int widthOf(std::vector<PromptSegments> const& modules);
+
+    /// @brief The segments of the modules that are on the screen: those on the right only if they fit.
+    [[nodiscard]] PromptSegments shownModules() const;
 
     /// @brief Builds a flat segment vector from the per-module cache (for layout engine).
     [[nodiscard]] std::vector<PromptSegments> buildModuleVector(

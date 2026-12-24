@@ -2,6 +2,9 @@
 #
 # description: Use accumulator style since non-tail recursion (h + sum t) is not supported
 # expect: 10
+# mode: check
+
+uses console
 
 let rec sumAcc acc xs =
     match xs with

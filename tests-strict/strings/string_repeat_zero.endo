@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: String repeat zero
-# mode: check
-
-uses console
-
-print (repeat 0 "x")

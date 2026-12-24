@@ -2,7 +2,10 @@
 #
 # description: Lambda return type annotation with str
 # expect: hello
+# mode: check
 
-let f = fun (x: string) : string -> x
+uses console
+
+let f = fun (x: str): str -> x
 
 print (f "hello")

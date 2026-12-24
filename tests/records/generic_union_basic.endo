@@ -2,6 +2,9 @@
 #
 # description: Simple generic union type with type erasure
 # expect: 42
+# mode: check
+
+uses console
 
 type Box<'a> =
     | Wrap of 'a

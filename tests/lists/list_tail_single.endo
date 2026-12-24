@@ -2,5 +2,8 @@
 #
 # description: List tail single
 # expect: []
+# mode: check
+
+uses console
 
 print (tail [1])

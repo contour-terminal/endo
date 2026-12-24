@@ -2,10 +2,14 @@
 #
 # description: For in tuple both
 # expect: 10
+# mode: check
 
-let mut r = 0
+uses console
 
-for (x, y) in [(1, 2); (3, 4)] do
+let pairs: list<(bigint, bigint)> = [(1, 2); (3, 4)]
+let mut r: bigint = 0
+
+for (x, y) in pairs do
     r <- r + x + y
 
 print r

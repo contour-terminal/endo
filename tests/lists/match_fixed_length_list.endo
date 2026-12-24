@@ -2,6 +2,9 @@
 #
 # description: Match fixed length list
 # expect: 30
+# mode: check
+
+uses console
 
 let x = [10; 20]
 

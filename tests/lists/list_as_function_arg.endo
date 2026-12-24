@@ -2,6 +2,9 @@
 #
 # description: Pass list to function and operate on it
 # expect: 5
+# mode: check
+
+uses console
 
 let first xs =
     match xs with

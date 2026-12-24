@@ -3,6 +3,9 @@
 # description: Lazy expression captures variables from enclosing scope
 # expect: 30
 # expect:
+# mode: check
+
+uses console
 
 let a = 10
 

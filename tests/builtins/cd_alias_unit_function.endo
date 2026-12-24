@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: defining a directory alias as a unit function compiles cleanly (issue #96 alternative)
-# mode: ir-only
+# mode: check
 
-let cdr () = & cd /tmp
+uses console, process
 
-cdr ()
+let cdr () = & cd /
+
+(cdr ())?

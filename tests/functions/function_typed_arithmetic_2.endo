@@ -2,7 +2,10 @@
 #
 # description: Integer arithmetic with typed params compiles as function
 # expect: 25
+# mode: check
 
-let sq (x: int) = x * x
+uses console
+
+let sq (x: bigint) = x * x
 
 print (sq 5)

@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Top-level ? on Error exits with code 1
-# expect-exit: 1
-# mode: check
-
-let failed: result<i64, i64> = Error 404
-let x = failed?

@@ -2,6 +2,9 @@
 #
 # description: FileMode.owner returns octal owner digit (0-7)
 # expect: 7
+# mode: check
+
+uses console
 
 let m = FileMode.fromBits 493
 

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List groupBy identity
-# expect: [(1, [1]); (2, [2]); (3, [3])]
-# mode: check
-
-uses console
-
-print (groupBy (_) [1; 2; 3])

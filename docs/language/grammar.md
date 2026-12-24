@@ -1,365 +1,218 @@
-# EBNF Grammar
+---
+title: Grammar
+description: The syntax of files in a formal notation.
+---
+
+# Grammar
+
+This page describes what the parser of `endo check` accepts in files. The other pages explain what it means. The
+rules for [indentation](#layout) stand in words, because they do not fit the notation.
+
+| Notation | Meaning |
+|---|---|
+| `"let"` | this text |
+| `Expr` | another rule |
+| `A B` | one after the other |
+| `A \| B` | one of them |
+| `[ A ]` | may be missing |
+| `{ A }` | any number of times, also never |
+| `(* … *)` | a remark |
+
+## Files
 
 ```ebnf
-(* ============================================ *)
-(* Endo Language Grammar - EBNF Specification  *)
-(* ============================================ *)
+File        = [ Uses ] { Statement } ;
+Uses        = "uses" ( "none" | Effect { "," Effect } ) ;
+Effect      = Name { "." Name } ;
 
-(* ---------- Top-level ---------- *)
+Statement   = Let | Property | TypeDef | Module | Import | Open
+            | For | While | "break" | "continue" | "yield" [ "!" ] Expr
+            | "assert" Operators
+            | "assume" Operators "because" Text
+            | Expr ;
 
-program         = { statement } ;
-
-(* ---------- Statements ---------- *)
-
-statement       = let_statement
-                | type_definition
-                | for_statement
-                | while_statement
-                | match_statement
-                | try_statement
-                | return_statement
-                | break_statement
-                | continue_statement
-                | export_statement
-                | import_statement
-                | expression_statement
-                ;
-
-let_statement   = "let" [ "export" | "private" ] [ "rec" ] [ "mut" ] [ "use" | "manual" ] let_binding { "and" let_binding }
-                ;
-let_binding     = pattern [ type_annotation ] "=" expression
-                | identifier { pattern } [ type_annotation ] "=" expression
-                ;
-
-type_definition = "type" identifier [ type_params ] "=" type_body ;
-type_params     = "<" type_var { "," type_var } ">" ;
-type_var        = "'" lowercase_ident ;
-lowercase_ident = lowercase_letter { lowercase_letter | digit | "_" } ;
-type_body       = record_type | union_type | type ;
-
-record_type     = "{" field_def { ";" field_def } [ ";" ] "}" ;
-field_def       = identifier ":" type ;
-
-union_type      = [ "|" ] union_case { "|" union_case } ;
-union_case      = identifier [ "of" union_fields ] ;
-union_fields    = union_field { "*" union_field } ;
-union_field     = [ identifier ":" ] type ;
-
-for_statement   = "for" pattern "in" expression [ ";" ] "do" block "end" ;
-
-while_statement = "while" expression [ ";" ] "do" block "end" ;
-
-match_statement = "match" expression "with" { match_arm } ;
-match_arm       = "|" pattern [ "when" expression ] "->" block_or_expr ;
-
-try_statement   = "try" block "with" { match_arm } [ "finally" block ] ;
-
-return_statement   = "return" [ expression ] ;
-break_statement    = "break" ;
-continue_statement = "continue" ;
-export_statement   = "export" identifier [ "=" expression ] ;
-import_statement   = "import" string_literal [ "as" identifier ]
-                   | "from" string_literal "import" import_list ;
-import_list        = "(" identifier { "," identifier } ")" | "*" ;
-
-expression_statement = expression ;
-
-block           = { statement [ ";" ] } ;
-block_or_expr   = block | expression ;
-
-(* ---------- Types ---------- *)
-
-type            = function_type ;
-function_type   = tuple_type [ "->" function_type ] ;
-tuple_type      = type_application { "," type_application } ;
-type_application = type_atom [ "<" type { "," type } ">" ] ;
-type_atom       = "int" | "float" | "str" | "bool" | "unit"
-                | "list" | "option" | "result"
-                | identifier
-                | "(" type ")"
-                ;
-
-type_annotation = ":" type ;
-
-(* ---------- Expressions ---------- *)
-
-expression      = let_in_expression ;
-
-let_in_expression = "let" [ "use" | "manual" ] pattern "=" expression "in" expression
-                  | lambda_expression
-                  ;
-
-lambda_expression = "fun" { pattern } [ ":" base_type ] "->" expression
-                  | if_expression
-                  ;
-
-if_expression   = "if" expression "then" expr_sequence [ "else" expr_sequence ]
-                | match_expression
-                ;
-
-expr_sequence   = expression                                          (* single expression *)
-                | expression NEWLINE { expression NEWLINE } expression (* multi-expression via offside rule *)
-                ;
-
-match_expression = "match" expression "with" { match_arm }
-                 | pipeline_expression
-                 ;
-
-pipeline_expression = logical_or { "|>" [ NEWLINE ] logical_or } ;
-
-logical_or      = logical_and { "||" [ NEWLINE ] logical_and } ;
-logical_and     = comparison { "&&" [ NEWLINE ] comparison } ;
-comparison      = range { comparison_op range } ;
-range           = additive [ ".." additive [ ".." additive ] ] ;
-additive        = multiplicative { ( "+" | "-" ) multiplicative } ;
-multiplicative  = power { ( "*" | "/" | "%" ) power } ;
-power           = unary [ "**" power ] ;
-unary           = [ "!" | "-" ] postfix ;
-postfix         = application { postfix_op } ;
-postfix_op      = "?" | "." identifier | "[" expression "]" | "?." identifier | "?|" expression ;
-application     = primary { primary } ;
-
-primary         = literal
-                | identifier
-                | "_"
-                | "(" expression ")"
-                | "(" expression "," expression { "," expression } ")"
-                | list_expression
-                | record_expression
-                | lazy_expression
-                | seq_expression
-                | command_substitution
-                | variable_expansion
-                | shell_command_expr
-                ;
-
-lazy_expression = "lazy" primary ;
-
-seq_expression  = "seq" "{" { seq_yield } "}" ;
-seq_yield       = "yield" [ "!" ] expression ;
-
-literal         = integer_literal
-                | float_literal
-                | size_literal
-                | timespan_literal
-                | string_literal
-                | "true" | "false"
-                | "()"
-                ;
-
-size_literal    = ( integer_literal | float_literal ) size_suffix ;
-size_suffix     = "B" | "KB" | "MB" | "GB" | "TB" ;
-
-timespan_literal = ( integer_literal | float_literal ) timespan_suffix ;
-timespan_suffix  = "ms" | "s" | "min" | "h" ;
-
-list_expression = "[" [ list_elements ] "]" ;
-list_elements   = expression { ";" expression } [ ";" ]
-                | expression ".." expression [ ".." expression ]
-                | "for" pattern "in" expression [ "when" expression ] "->" expression
-                ;
-
-record_expression = "{" [ record_base ] field_assign { ";" field_assign } [ ";" ] "}" ;
-record_base     = expression "with" ;
-field_assign    = identifier [ "=" expression ] ;
-
-command_substitution = "$(" pipeline ")" | "`" { command_char } "`" ;
-variable_expansion   = "$" identifier
-                     | "${" expansion_body "}"
-                     | "$((" arithmetic_expr "))"
-                     ;
-expansion_body  = identifier [ expansion_op ] ;
-expansion_op    = ":-" word | ":+" word | "#" pattern_str | "%" pattern_str
-                | "/" pattern_str "/" word ;
-
-(* ---------- Patterns ---------- *)
-
-pattern         = or_pattern ;
-or_pattern      = as_pattern { "|" as_pattern } ;
-as_pattern      = cons_pattern [ "as" identifier ] ;
-cons_pattern    = primary_pattern { "::" primary_pattern } ;
-
-primary_pattern = "_"
-                | literal
-                | identifier
-                | identifier primary_pattern
-                | "(" pattern ")"
-                | "(" pattern "," pattern { "," pattern } ")"
-                | "[" [ list_pattern_elements ] "]"
-                | "{" [ record_pattern_fields ] "}"
-                ;
-
-list_pattern_elements = pattern { ";" pattern } [ ";" pattern "..." ] ;
-record_pattern_fields = field_pattern { ";" field_pattern } [ ";" "_" ] ;
-field_pattern   = identifier [ "=" pattern ] ;
-
-(* ---------- Commands and Pipelines ---------- *)
-
-shell_command_expr = "&" [ env_block ] command_chain ;
-command_chain   = pipeline { ( "&&" | "||" ) [ NEWLINE ] pipeline } ;
-env_block       = "{" { NEWLINE } env_binding { ( ";" | NEWLINE ) { NEWLINE } env_binding }
-                  [ ";" ] { NEWLINE } "}" ;
-env_binding     = identifier "=" expression ;
-                  (* spaces around "=" are required; a value that is itself a
-                     shell_command_expr must be parenthesised: { H = (& cmd) } *)
-
-pipeline        = command { "|" [ NEWLINE ] command } [ "&" ] ;
-command         = simple_command { redirect } ;
-simple_command  = word { word } ;
-
-(* Multi-line continuation (parser-level rule, not a pure CFG):
-   - A NEWLINE appearing after `|`, `|>`, `&&`, `||` is consumed as whitespace
-     (trailing operator form).
-   - A NEWLINE followed by one of the same operators is consumed as whitespace
-     (leading operator form).
-   - Inside `command`, a NEWLINE followed by a word at a column strictly
-     greater than the program name's column is consumed as whitespace
-     (indentation form). *)
-
-redirect        = ">" word
-                | ">>" word
-                | "<" word
-                | "2>" word
-                | "2>>" word
-                | "2>&1"
-                | "&>" word
-                | "<<<" word
-                | "<<" heredoc_delimiter
-                ;
-
-word            = bare_word | string_literal | variable_expansion | glob_pattern ;
-
-heredoc_delimiter = identifier | "'" identifier "'" ;
-
-(* ---------- Lexical Elements ---------- *)
-
-identifier      = ( letter | "_" ) { letter | digit | "_" } ;
-bare_word       = ( letter | digit | "_" | "-" | "." | "/" | "~" | "=" )+ ;
-glob_pattern    = { glob_char | "[" char_class "]" } ;
-glob_char       = "*" | "?" | any_char ;
-char_class      = { char_range | single_char } ;
-char_range      = single_char "-" single_char ;
-
-integer_literal = [ "-" ] digits
-                | "0x" hex_digits
-                | "0o" octal_digits
-                | "0b" binary_digits
-                ;
-
-float_literal   = [ "-" ] digits "." digits [ exponent ] ;
-exponent        = ( "e" | "E" ) [ "+" | "-" ] digits ;
-
-string_literal  = double_string | single_string ;
-double_string   = '"' { string_char | escape_seq | interpolation } '"' ;
-single_string   = "'" { any_char_except_quote } "'" ;
-escape_seq      = "\\" ( "n" | "t" | "r" | "\\" | '"' | "$" ) ;
-interpolation   = "$" identifier
-                | "${" expression "}"
-                | "$(" pipeline ")"
-                | "$((" arithmetic_expr "))"
-                ;
-
-comparison_op   = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
-
-letter          = "a".."z" | "A".."Z" ;
-digit           = "0".."9" ;
-digits          = digit { digit } ;
-hex_digits      = hex_digit { hex_digit } ;
-hex_digit       = digit | "a".."f" | "A".."F" ;
-octal_digits    = octal_digit { octal_digit } ;
-octal_digit     = "0".."7" ;
-binary_digits   = binary_digit { binary_digit } ;
-binary_digit    = "0" | "1" ;
-
-(* ---------- Comments ---------- *)
-
-comment         = "#" { any_char } newline
-                | "//" { any_char } newline
-                | "(*" { any_char | comment } "*)"
-                ;
+Import      = "import" ModuleName ;
+Open        = "open" ModuleName [ "with" "(" Name { "," Name } ")" ] ;
+Module      = "module" Name "=" Block ;
+ModuleName  = Name { "." Name } ;
 ```
 
----
+- `Uses` at the start stands only in scripts and session files.
+- `Import`, `Open`, `Module`, `TypeDef` and `Property` stand only at the top level of a file or in a `Module`. The
+  block of a `Module` has only definitions.
+- `break` and `continue` stand only in loops, and `yield` only in `seq`.
+- `Name` in `Module` and `ModuleName` begins with a capital letter.
 
-## Appendix: Quick Reference Card
+## Definitions
 
-```
-+----------------------------------------------------------------------+
-|                     ENDO LANGUAGE QUICK REFERENCE                     |
-+----------------------------------------------------------------------+
-| BINDINGS                                                             |
-|   let x = 42                    Immutable binding                    |
-|   let mut x = 42                Mutable binding                      |
-|   let export X = 42             Bind and export as env var           |
-|   x <- x + 1                    Mutation                             |
-|   let (a, b) = tuple            Destructuring                        |
-+----------------------------------------------------------------------+
-| FUNCTIONS                                                            |
-|   let f x y = x + y             Named function (curried)             |
-|   let f = fun x -> x * 2        Lambda                               |
-|   _.field, _ + 1                Placeholder lambda sugar              |
-|   let add5 = add 5              Partial application                  |
-|   f >> g                        Forward composition                  |
-+----------------------------------------------------------------------+
-| TYPES                                                                |
-|   int, float, str, bool, unit   Primitives                           |
-|   list<T>, option<T>            Generics                             |
-|   result<T, E>                  Error handling                       |
-|   { name: str; age: int }       Record                               |
-|   | Case1 | Case2 of T          Union                                |
-+----------------------------------------------------------------------+
-| LISTS                                                                |
-|   [1; 2; 3]                     List literal                         |
-|   [1..10]                       Range                                |
-|   head :: tail                  Cons                                 |
-|   list1 @ list2                 Concatenate                          |
-|   [for x in xs -> x * 2]        Comprehension                        |
-+----------------------------------------------------------------------+
-| PATTERN MATCHING                                                     |
-|   match x with                                                       |
-|   | pattern -> result           Basic arm                            |
-|   | p when guard -> result      With guard                           |
-|   | p1 | p2 -> result           Or pattern                           |
-|   | p as name -> result         As pattern                           |
-+----------------------------------------------------------------------+
-| PIPELINES                                                            |
-|   x |> f |> g                   Function pipeline                    |
-|   cmd1 | cmd2                   Shell pipeline                       |
-|   cmd | lines |> map f          Mixed                                |
-+----------------------------------------------------------------------+
-| CONTROL FLOW                                                         |
-|   if cond then a [else b]       If expression (else optional)         |
-|   for x in xs do block end      For loop                             |
-|   while cond do block end       While loop                           |
-+----------------------------------------------------------------------+
-| ERROR HANDLING                                                       |
-|   let x = cmd?                  Propagate error                      |
-|   Ok value, Error e             Result constructors                  |
-|   Some x, None                  Option constructors                  |
-|   try block with | e -> ...     Try-with                             |
-+----------------------------------------------------------------------+
-| LAZY EVALUATION                                                      |
-|   lazy expr                     Deferred computation                 |
-|   force lazyVal                 Evaluate and cache result            |
-|   lazyVal |> force              Pipeline force                       |
-+----------------------------------------------------------------------+
-| HTTP                                                                 |
-|   fetch url                       Download to file -> result<str,str>|
-|   fetch url headers               Download with custom headers       |
-+----------------------------------------------------------------------+
-| SHELL FEATURES                                                       |
-|   $VAR, ${VAR}                  Variable expansion                   |
-|   ${VAR:-default}               Default value                        |
-|   $(command)                    Command substitution                 |
-|   > >> < 2>&1                   Redirections                         |
-|   <<EOF ... EOF                 Here document                        |
-|   <(cmd) >(cmd)                 Process substitution                 |
-+----------------------------------------------------------------------+
+```ebnf
+Let         = "let" { Modifier } Binding { "and" Binding } ;
+Modifier    = "mut" | "use" | "manual" | "rec" | "private" | "export" ;
+Binding     = ( Name { Parameter } | Pattern ) [ ":" Type ] { Clause } "=" Block ;
+Parameter   = [ "..." ] ( Name | "(" Pattern [ ":" Type ] ")" | "(" ")" | ListPattern | RecordPattern ) ;
+
+Clause      = Uses
+            | "requires" Condition
+            | "ensures" Condition
+            | "decreases" Condition ;
+Condition   = Operators ;
+
+Property    = "let" [ "private" ] Name "with" Accessor [ "and" Accessor ] ;
+Accessor    = ( "get" "(" ")" | "set" Parameter ) [ ":" Type ] { Clause } "=" Block ;
 ```
 
----
+- Of the modifiers, one of `mut`, `use` and `manual` is possible, one of `private` and `export`, and `rec`.
+- `mut`, `rec` and `export` need a name, no pattern.
+- The clauses stand in this order. `requires` and `ensures` can be repeated.
+- `...` belongs to the last parameter.
 
-*This specification is a living document. As endo evolves, this document will be updated to reflect new features and refinements.*
+## Types
 
----
-**See also:** [Implementation Notes](implementation-notes.md) | [Lexical Elements](lexical-elements.md) | [Philosophy & Goals](index.md)
+```ebnf
+Type        = PlainType [ "where" Condition ] ;
+PlainType   = TypeOperand { "->" TypeOperand } [ Uses ] ;
+TypeOperand = "(" Name ":" Type ")" | TypeAtom ;
+TypeAtom    = TypeName [ "<" TypeArg { "," TypeArg } ">" ]
+            | TypeVariable
+            | "(" ")"
+            | "(" Type { "," Type } ")" ;
+TypeArg     = TypeAtom | Number | "(" Expr ")" ;
+TypeName    = Name { "." Name } | "lazy" | "seq" ;
+TypeVariable = "'" Name ;
+
+TypeDef     = "type" Name [ "<" TypeParam { "," TypeParam } ">" ] "=" TypeBody [ "where" Condition ] ;
+TypeParam   = TypeVariable [ ":" Type ] ;
+TypeBody    = "{" Field { ";" Field } [ ";" ] "}"
+            | [ "|" ] Case { "|" Case }
+            | PlainType ;
+Field       = Name ":" Type ;
+Case        = Name [ "of" Part { "*" Part } ] ;
+Part        = [ Name ":" ] TypeAtom ;
+```
+
+## Expressions
+
+```ebnf
+Expr        = Operators [ "<-" Expr ] ;
+Operators   = Operand { Operator Operand } ;
+Operand     = { "-" | "!" } Call ;
+Call        = Postfix { Postfix } [ "?|" Expr ] ;
+Postfix     = Atom { "." Name | "?." Name | "[" Expr "]" | "?" } ;
+
+Atom        = Number | Text | "true" | "false" | Name | "_" | "unreachable"
+            | "(" ")"
+            | "(" Expr { "," Expr } ")"
+            | "[" [ Expr { ( ";" | "," ) Expr } [ ";" | "," ] ] "]"
+            | "[" Generator { Generator } Expr "]"
+            | "{" FieldValue { ";" FieldValue } [ ";" ] "}"
+            | "{" Expr "with" FieldValue { ";" FieldValue } [ ";" ] "}"
+            | "{" Statement { ";" Statement } "}"
+            | If | Match | Try | LetIn | Function | Lazy | Sequence | Command ;
+
+FieldValue  = Name [ "=" Block ] ;
+Generator   = "for" Pattern "in" Expr [ "when" Operators ] "->" ;
+
+If          = "if" Operators "then" Block
+              { "elif" Operators "then" Block } [ "else" Block ] ;
+Match       = "match" Operators { "," Operators } "with" Arm { Arm } ;
+Arm         = "|" Pattern [ "when" Operators ] "->" Block ;
+Try         = "try" Block ( "with" Arm { Arm } | "finally" Block ) ;
+LetIn       = Let "in" Block ;
+Function    = "fun" Parameter { Parameter } [ ":" Type ] "->" Block ;
+Lazy        = "lazy" ( Call | Block ) ;
+Sequence    = "seq" "{" [ Statement { ";" Statement } ] "}" ;
+
+For         = "for" Pattern "in" Operators "do" LoopBody ;
+While       = "while" Operators "do" LoopBody ;
+LoopBody    = { "invariant" Condition | "decreases" Condition } Block ;
+```
+
+- `Block` is described under [Layout](#layout).
+- `Operator` is one of the operators with two sides. All of them, and which one comes first, are in the table under
+  [Which operator comes first](operators-and-pipelines.md#which-operator-comes-first). `a .. b` and `a .. step .. b`
+  make a range.
+- `not` is a function and no operator: `not x` is a call.
+- The `[` of `xs[i]` touches what stands in front of it. With a space, it starts a list.
+- A sign directly in front of a `**` is an error.
+- In a list, the elements are separated by `;` or by `,`, but not by both.
+- The type of the result behind `fun` has no `->` in it without parentheses.
+
+## Patterns
+
+```ebnf
+Pattern     = PatternTuple { "|" PatternTuple } ;
+PatternTuple = Element { "," Element } ;
+Element     = PatternAtom { "::" PatternAtom } [ "as" Name ] ;
+PatternAtom = "_" | Name | Number | Text | "true" | "false"
+            | CaseName [ PatternAtom ]
+            | "(" ")" | "(" Pattern ")"
+            | ListPattern | RecordPattern ;
+CaseName    = Name { "." Name } ;
+ListPattern = "[" [ ItemPattern { ";" ItemPattern } [ ";" ] ] "]" ;
+RecordPattern = "{" FieldPattern { ";" FieldPattern } [ ";" ] "}" ;
+FieldPattern = "_" | Name [ "=" ItemPattern ] ;
+ItemPattern = Element { "|" Element } ;
+```
+
+A `CaseName` begins with a capital letter, or its last part does. Every other name is a new name for the value. A
+number can have a sign.
+
+## Commands
+
+```ebnf
+Command     = "&" [ Variables ] Program { "|" Stage } ;
+Variables   = "{" Name "=" Expr { ";" Name "=" Expr } [ ";" ] "}" ;
+Stage       = Program | "(" Expr ")" ;
+Program     = Word { Argument | Redirect } ;
+Argument    = Word | "(" Expr ")" | "..." Name | "..." "(" Expr ")" ;
+Redirect    = ( "<" | ">" | ">>" | "2>" | "2>>" | "&>" | "&>>" ) ( Word | "(" Expr ")" )
+            | "2>&1" ;
+Word        = WordPart { WordPart } ;         (* the parts touch each other *)
+WordPart    = BareText | Text ;
+```
+
+`BareText` is everything up to a space, a line break, a quote or one of `|`, `<`, `>`, `(`, `)`, `;` and `&`. What
+`*`, `?`, `[…]`, `{…}` and `~` mean in it is described under [Arguments](command-execution.md#arguments). In the
+head of an `if`, `match`, `for` or `while`, a command stands in parentheses.
+
+## Words, Numbers and Texts
+
+```ebnf
+Name        = NamePart { "-" NamePart } ;                           (* no reserved word *)
+NamePart    = ( Letter | "_" ) { Letter | Digit | "_" } ;
+Number      = Digits [ Unit ]
+            | Digits "." Digits [ Exponent ] [ Unit ]
+            | Digits Exponent
+            | "0x" HexDigits | "0o" OctalDigits | "0b" BinaryDigits ;
+Exponent    = ( "e" | "E" ) [ "+" | "-" ] Digits ;
+Unit        = "B" | "KB" | "MB" | "GB" | "TB" | "ms" | "s" | "min" | "h" ;
+Text        = '"' { Character | Escape } '"'
+            | "'" { Character } "'"
+            | '$"' { Character | Escape | "{{" | "}}" | "{" Expr "}" } '"' ;
+Escape      = "\" ( '"' | "\" | "n" | "t" | "r" | "$" | "u{" HexDigits "}" ) ;
+```
+
+Behind a `-`, a `NamePart` starts with a letter from A to Z, large or small.
+
+The [reserved words](lexical-elements.md#reserved-words) and the comments are listed under Lexical elements.
+
+## Layout
+
+A `Block` is one of these:
+
+- a statement on the same line, behind the `=`, `then`, `->`, `do` or whatever it belongs to;
+- one or more statements in the next lines, indented more than the line that they belong to, and all in the same
+  column. The value of the block is its last statement.
+
+The other rules:
+
+- A new statement starts in the column of the one before it. A line that is indented more continues the statement
+  above it.
+- `;` separates statements on one line.
+- An operator at the start of a line continues the line above if it is indented more than the statement. `|>`, `&&`
+  and `||` can also stand in the column of the statement.
+- The arms of a `match` or `try` that start a line stand in one column. That can be the column of the `match`
+  itself.
+- `else` and `elif` at the start of a line are not further left than their `if`.
+- Inside of parentheses, brackets and braces, lines can break anywhere between the parts.
+- In braces, a new line can stand in place of a `;`. In a list, it cannot.

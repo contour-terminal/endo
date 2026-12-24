@@ -2,6 +2,9 @@
 #
 # description: pipeline |> operator spanning multiple lines
 # expect: 3
+# mode: check
+
+uses console
 
 let result = [1; 2; 3] |> length
 

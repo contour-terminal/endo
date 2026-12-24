@@ -1,7 +1,11 @@
 # description: Script exit code propagates to the caller
-# mode: shell
 # expect-exit: 42
+# mode: check
+# needs-endo:
+
 # aux-file: fail.endo
 exit 42
 # main-file:
-./fail.endo
+uses process
+
+& ./fail.endo

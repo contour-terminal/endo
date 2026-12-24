@@ -3,9 +3,12 @@
 # expect: HELLO
 # expect: hello
 # expect:
+# mode: check
+
+uses console
 
 import String
-open String with (upper, lower)
+open String with (rev)
 
-println (upper "hello")
-println (lower "HELLO")
+println (rev "olleh" |> toUpper)
+println (rev "OLLEH" |> toLower)

@@ -2,5 +2,8 @@
 #
 # description: List groupBy all same key
 # expect: [(0, [1; 2; 3])]
+# mode: check
+
+uses console
 
 print (groupBy (fun x -> 0) [1; 2; 3])

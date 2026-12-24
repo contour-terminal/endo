@@ -2,5 +2,8 @@
 #
 # description: Fstring float conversion
 # expect: pi=3.14
+# mode: check
+
+uses console
 
 print $"pi={3.14}"

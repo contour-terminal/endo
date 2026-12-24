@@ -1,6 +1,0 @@
-bare_call_cross_prompt: a definition used by a later prompt belongs to the prompt
-passthrough_explicit_int_return_type: `let passthrough` is removed
-passthrough_explicit_nonint_return_type_error: `let passthrough` is removed
-passthrough_return_type: `let passthrough` is removed
-passthrough_unit_function: `let passthrough` is removed
-passthrough_variadic: `let passthrough` is removed

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: 0000 → "---------"
-# expect: ---------
-# mode: check
-
-uses console
-
-print (formatMode (FileMode.fromBits 0))

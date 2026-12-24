@@ -2,6 +2,9 @@
 #
 # description: DateTime.fromEpoch access second field
 # expect: 20
+# mode: check
+
+uses console
 
 let d = DateTime.fromEpoch 1700000000
 

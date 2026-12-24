@@ -2,7 +2,11 @@
 #
 # description: Read-only computed property (getter only)
 # expect: hello
+# mode: check
 
-let Greeting with get () = "hello"
+uses console
+
+let Greeting
+    with get () = "hello"
 
 print Greeting

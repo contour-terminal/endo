@@ -2,5 +2,8 @@
 #
 # description: List sort basic
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 print (sort [3; 1; 2])

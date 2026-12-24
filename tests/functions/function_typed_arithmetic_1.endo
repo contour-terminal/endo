@@ -2,7 +2,10 @@
 #
 # description: Integer arithmetic with typed params compiles as function
 # expect: 7
+# mode: check
 
-let add (x: int) (y: int) = x + y
+uses console
+
+let add (x: bigint) (y: bigint) = x + y
 
 print (add 3 4)

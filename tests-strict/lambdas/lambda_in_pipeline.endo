@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Lambda in pipeline: 5 |> (fun x -> x * 2)
-# mode: check
-
-uses console
-
-let result: bigint = 5 |> (_ * 2)

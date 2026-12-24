@@ -2,9 +2,12 @@
 #
 # description: Typed HOF with indirect call (IUCALL) — named function, no captures
 # expect: 10
+# mode: check
 
-let double (x: int) = x * 2
+uses console
 
-let apply (f: int -> int) (x: int) = f x
+let double (x: bigint) = x * 2
+
+let apply (f: bigint -> bigint) (x: bigint) = f x
 
 print (apply double 5)

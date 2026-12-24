@@ -2,6 +2,9 @@
 #
 # description: 'get' as a binding name (not modifier) when followed by '='
 # expect: 5
+# mode: check
+
+uses console
 
 let get = 5
 

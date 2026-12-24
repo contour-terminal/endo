@@ -2,8 +2,11 @@
 #
 # description: TypeAnnotation partial application
 # expect: 7
+# mode: check
 
-let add (x: int) (y: int): int = x + y
+uses console
+
+let add (x: bigint) (y: bigint): bigint = x + y
 
 let add3 = add 3
 

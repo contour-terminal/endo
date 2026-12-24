@@ -2,16 +2,23 @@
 #
 # description: Error propagates through nested try-finally: both finally blocks run
 # expect: io7
+# mode: check
+
+uses console
 
 let fail x = Error 7
 
 let inner x =
-    try (fail x)?
-    finally print "i"
+    try
+        (fail x)?
+    finally
+        print "i"
 
 let outer x =
-    try (inner x)?
-    finally print "o"
+    try
+        (inner x)?
+    finally
+        print "o"
 
 let r =
     match outer 0 with

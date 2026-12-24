@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: cal rejects non-numeric year with exit code 1
-# mode: shell
 # expect-exit: 1
+# mode: check
 
-cal abc
+uses console, process
+
+& cal abc

@@ -2,5 +2,8 @@
 #
 # description: ln --help shows usage
 # expect-nonempty
+# mode: check
 
-ln --help
+uses console, process
+
+& ln --help

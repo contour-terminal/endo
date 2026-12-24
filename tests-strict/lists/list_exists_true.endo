@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List exists true
-# expect: true
-# mode: check
-
-uses console
-
-print (exists (_ > 3) [1; 2; 3; 4; 5])

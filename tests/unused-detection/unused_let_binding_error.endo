@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Unused let binding produces an error
-# mode: ir-only
-# unused-detection: true
-# expect-error: is defined but never used
+# description: A value of a script that nothing uses is a warning
+# expect-warning: 'x' is never used
+# mode: check
 
 let x = 42

@@ -2,5 +2,8 @@
 #
 # description: 0644 = 420 — has read bits
 # expect: true
+# mode: check
 
-print (isReadable 420)
+uses console
+
+print (isReadable (FileMode.fromBits 420))

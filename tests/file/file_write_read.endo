@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: File.writeAll and File.readAll compile and dispatch correctly
-# mode: ir-only
+# expect: Hello, World!
+# expect:
+# mode: check
 
-let path = $"{Path.temporary_directory}/endo_test_file_write_read.txt"
+uses console, fs.read, fs.write, env
+
+let path = $"{Path.temporary_directory ()}/endo_test_file_write_read.txt"
 
 ignore (File.writeAll path "Hello, World!")
 

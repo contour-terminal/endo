@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Mixing int and string in list literal should be a type error
-# expect-error: expected i64, got str
-# mode: check
-
-let r = [1; "hello"]

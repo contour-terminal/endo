@@ -4,6 +4,9 @@
 # expect:
 # expect: a
 # expect:
+# mode: check
+
+uses console
 
 import String
 println (String.rev "hello")

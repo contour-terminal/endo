@@ -59,6 +59,12 @@ bool Prompt::ready() const
     return !_aborted;
 }
 
+void Prompt::continueAfterEof()
+{
+    if (_initialized && !_terminalGone)
+        _aborted = false;
+}
+
 void Prompt::initialize()
 {
     if (_initialized)
@@ -263,10 +269,15 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
             }
             else if (nowFocused)
             {
+                // Only if something shown has changed: a prompt that waits writes nothing.
+                auto const hadTooltip = _screen->isTooltipVisible();
                 _screen->tickHover();
-                _promptComponent->flushDeferredUpdates();
-                resizeToContent();
-                _screen->draw();
+                auto const changed = _promptComponent->updateWhileWaiting();
+                if (changed || hadTooltip != _screen->isTooltipVisible())
+                {
+                    resizeToContent();
+                    _screen->draw();
+                }
             }
             continue;
         }
@@ -308,63 +319,19 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
             switch (_promptComponent->processInput(ev))
             {
                 case PromptComponent::Action::Submit: {
-                    // Redraw to clear ghost text before moving cursor
-                    _screen->draw();
-                    auto& out = _terminal.output();
-                    auto const inputText = std::string(_promptComponent->text());
-                    if (_promptConfig.transient != TransientMode::Off)
-                    {
-                        emitTransientPrompt(inputText);
-                    }
-                    else
-                    {
-                        // Move cursor past the editor region (including bottom padding)
-                        auto const totalLines = _promptComponent->inputField().lineCount();
-                        auto const cursorLine = _promptComponent->inputField().cursorLine();
-                        auto const linesToMoveDown =
-                            totalLines - cursorLine - 1 + _promptComponent->bottomPadding();
-                        if (linesToMoveDown > 0)
-                            out.moveDown(linesToMoveDown);
-                    }
-                    out.carriageReturn();
-                    out.linefeed();
-                    out.enableReflow();
-                    out.flush();
+                    auto inputText = std::string(_promptComponent->text());
+                    leaveLine();
                     _lastAction = PromptComponent::Action::Submit;
                     co_return inputText;
                 }
-                case PromptComponent::Action::NewPrompt: {
+                case PromptComponent::Action::NewPrompt:
                     // Abandon current input and start a fresh prompt
-                    _screen->draw();
-                    auto& out = _terminal.output();
-                    auto const inputText = std::string(_promptComponent->text());
-                    if (_promptConfig.transient != TransientMode::Off)
-                    {
-                        emitTransientPrompt(inputText);
-                    }
-                    else
-                    {
-                        auto const totalLines = _promptComponent->inputField().lineCount();
-                        auto const cursorLine = _promptComponent->inputField().cursorLine();
-                        auto const linesToMoveDown =
-                            totalLines - cursorLine - 1 + _promptComponent->bottomPadding();
-                        if (linesToMoveDown > 0)
-                            out.moveDown(linesToMoveDown);
-                    }
-                    out.carriageReturn();
-                    out.linefeed();
-                    out.enableReflow();
-                    out.flush();
+                    leaveLine();
                     _lastAction = PromptComponent::Action::NewPrompt;
                     co_return {};
-                }
                 case PromptComponent::Action::Abort:
-                    // Ctrl+C - clear line and return empty
-                    _terminal.output().writeText("^C", {});
-                    _terminal.output().carriageReturn();
-                    _terminal.output().linefeed();
-                    _terminal.output().enableReflow();
-                    _terminal.output().flush();
+                    // Ctrl+C - the text stays on the screen, but nowhere else
+                    leaveLine("^C");
                     _promptComponent->clear();
                     _lastAction = PromptComponent::Action::Abort;
                     co_return {};
@@ -377,12 +344,6 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
                     _aborted = true;
                     _lastAction = PromptComponent::Action::Eof;
                     co_return {};
-                case PromptComponent::Action::AgentMode: {
-                    _promptComponent->clear();
-                    _screen->clearAndRelease();
-                    _lastAction = PromptComponent::Action::AgentMode;
-                    co_return {};
-                }
                 case PromptComponent::Action::CommandPalette: needsRedraw = true; break;
                 case PromptComponent::Action::Changed: needsRedraw = true; break;
                 case PromptComponent::Action::ClearScreen: {
@@ -504,6 +465,8 @@ void Prompt::setTheme(core::tui::Theme theme)
 {
     if (_screen)
         _screen->setTheme(theme);
+    if (_promptComponent)
+        _promptComponent->markStale();
 }
 
 void Prompt::setPromptConfig(PromptConfig config)
@@ -789,7 +752,37 @@ namespace detail
 
 } // namespace detail
 
-void Prompt::emitTransientPrompt(std::string_view inputText)
+void Prompt::leaveLine(std::string_view mark)
+{
+    if (!mark.empty())
+        _promptComponent->inputField().setCursor(_promptComponent->text().size());
+    // Redraw to clear ghost text before moving cursor
+    _screen->draw();
+    auto& out = _terminal.output();
+    if (_promptConfig.transient != TransientMode::Off)
+    {
+        emitTransientPrompt(_promptComponent->text(), mark);
+    }
+    else
+    {
+        if (!mark.empty())
+            out.writeText(mark, {});
+        // Move cursor past the editor region (including bottom padding)
+        auto const& field = _promptComponent->inputField();
+        if (auto const linesToMoveDown =
+                field.lineCount() - field.cursorLine() - 1 + _promptComponent->bottomPadding();
+            linesToMoveDown > 0)
+            out.moveDown(linesToMoveDown);
+    }
+    out.carriageReturn();
+    out.linefeed();
+    out.enableReflow();
+    out.flush();
+    // The next prompt is drawn as a whole, also where it looks like this one.
+    _screen->releaseCursor();
+}
+
+void Prompt::emitTransientPrompt(std::string_view inputText, std::string_view mark)
 {
     if (_promptConfig.transient == TransientMode::Off)
         return;
@@ -807,8 +800,10 @@ void Prompt::emitTransientPrompt(std::string_view inputText)
     detail::collapseForTransient(out, geometry);
 
     // Write transient content at row topPad (after the padding)
+    auto colours = _language.coloursOf(inputText);
+    colours.resize(colours.size() + mark.size(), core::tui::HighlightCategory::Default);
     auto const linesWritten = detail::writeTransientLines(
-        out, _promptConfig.transient, inputText, _language.coloursOf(inputText), _terminal.columns());
+        out, _promptConfig.transient, std::string { inputText }.append(mark), colours, _terminal.columns());
 
     detail::clearBelowTransient(out, geometry, linesWritten);
 }

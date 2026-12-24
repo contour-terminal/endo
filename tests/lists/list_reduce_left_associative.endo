@@ -2,8 +2,11 @@
 #
 # description: (10 - 3) - 2 = 5
 # expect: 5
+# mode: check
 
-let r = reduce (fun a b -> a - b) [10; 3; 2]
+uses console
+
+let r = reduce (fun (a: bigint) b -> a - b) [10; 3; 2]
 
 match r with
 | Some v -> print v

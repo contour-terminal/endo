@@ -2,6 +2,9 @@
 #
 # description: Match on 3-deep nested cons (a :: b :: c :: rest)
 # expect: 60
+# mode: check
+
+uses console
 
 let x = [10; 20; 30; 40; 50]
 

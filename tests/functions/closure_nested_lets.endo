@@ -2,13 +2,16 @@
 #
 # description: Closure captures from nested let bindings
 # expect: 36
+# mode: check
 
-let x = 5
+uses console
 
-let y = 10
+let x: bigint = 5
 
-let z = 20
+let y: bigint = 10
 
-let f (n: int) = x + y + z + n
+let z: bigint = 20
+
+let f (n: bigint) = x + y + z + n
 
 print (f 1)

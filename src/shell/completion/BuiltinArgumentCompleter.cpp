@@ -2,12 +2,12 @@
 #include "BuiltinArgumentCompleter.hpp"
 #include <shell/completion/CompletionAdapter.hpp>
 
-#include <endo-language/ide/CompletionItem.hpp>
-
 #include <core/tui/KeyBindings.hpp>
 
 #include <array>
 #include <string_view>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

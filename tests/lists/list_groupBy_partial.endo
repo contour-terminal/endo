@@ -2,6 +2,9 @@
 #
 # description: List groupBy partial
 # expect: [(1, [1; 3]); (0, [2])]
+# mode: check
+
+uses console
 
 let byParity = groupBy (_ % 2)
 

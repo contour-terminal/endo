@@ -2,6 +2,9 @@
 #
 # description: Non-matching cons pattern falls through to empty pattern
 # expect: 99
+# mode: check
+
+uses console
 
 let x = []
 

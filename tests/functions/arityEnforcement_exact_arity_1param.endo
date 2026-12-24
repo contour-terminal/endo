@@ -2,7 +2,10 @@
 #
 # description: 1-param function called with exactly 1 arg must succeed
 # expect: 4
+# mode: check
 
-let f x = x + 1
+uses console
+
+let f (x: bigint): bigint = x + 1
 
 print (f 3)

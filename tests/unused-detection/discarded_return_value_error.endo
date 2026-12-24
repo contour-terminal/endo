@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Discarded function return value produces an error
-# mode: ir-only
-# unused-detection: true
-# expect-error: Return value is discarded
+# expect-error: this value is not used
+# mode: check
 
-let f (x: int): int = x + 1
+let f (x: bigint): bigint = x + 1
 
 f 5

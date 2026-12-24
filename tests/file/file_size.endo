@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: File.size dispatches correctly
-# mode: ir-only
+# expect: 5
+# expect:
+# mode: check
 
-let path = $"{Path.temporary_directory}/endo_test_file_size.txt"
+uses console, fs.read, fs.write, env
+
+let path = $"{Path.temporary_directory ()}/endo_test_file_size.txt"
 
 ignore (File.writeAll path "hello")
 

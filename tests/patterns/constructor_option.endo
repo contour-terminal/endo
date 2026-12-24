@@ -3,6 +3,9 @@
 # description: Constructor pattern matching on Option
 # expect: 42
 # expect:
+# mode: check
+
+uses console
 
 let x = Some 42
 

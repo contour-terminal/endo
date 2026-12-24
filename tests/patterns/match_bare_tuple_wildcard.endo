@@ -2,6 +2,9 @@
 #
 # description: Match bare tuple wildcard
 # expect: 2
+# mode: check
+
+uses console
 
 let r =
     match (1, 2) with

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Flatpak completer: subcommand completion
-# source-file: data/completers/flatpak.endo
 # expect: run
 # expect: install
 # expect: uninstall
@@ -36,5 +35,9 @@
 # expect: permission-set
 # expect: permission-show
 # expect:
+# source-file: data/completers/flatpak.endo
+# mode: check
 
-let _ = flatpak_complete [] "" |> each println
+uses console
+
+flatpak_complete [] "" |> each (println _.text)

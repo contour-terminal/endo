@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: CTest completer: fallback returns empty
-# source-file: data/completers/ctest.endo
 # expect-exit: 0
 # expect:
+# source-file: data/completers/ctest.endo
+# mode: check
 
-let _ = ctest_complete ["x"] "" |> each println
+uses console
+
+ctest_complete ["x"] "" |> each (println _.text)

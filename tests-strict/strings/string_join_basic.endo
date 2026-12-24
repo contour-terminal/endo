@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: String join basic
-# expect: a-b-c
-# mode: check
-
-uses console
-
-print (join "-" (split "," "a,b,c"))

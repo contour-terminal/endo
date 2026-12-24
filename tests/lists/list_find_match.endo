@@ -2,6 +2,9 @@
 #
 # description: List find match
 # expect: 4
+# mode: check
+
+uses console
 
 match find (_ > 3) [1; 2; 3; 4; 5] with
 | Some v -> print v

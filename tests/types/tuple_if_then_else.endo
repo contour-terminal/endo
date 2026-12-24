@@ -2,6 +2,11 @@
 #
 # description: Tuple with if-then-else elements
 # expect: ok
+# mode: check
+
+# Left as written, since an `else` begins a line inside a tuple.
+# endo format off
+uses console
 
 let t = (if true then 1
 else 2, if false then 3

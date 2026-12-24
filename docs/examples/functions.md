@@ -3,65 +3,83 @@
 A tour of Endo's function features: named functions, lambdas, closures, partial application, pipelines, and let-in expressions.
 
 ```endo
-// Functions, lambdas, closures, partial application, and pipelines
+uses console
+
+// bigint has no limits, so these functions work for every argument. Arithmetic on i64 has to stay in
+// range; checkedAdd and its relatives say when it does not.
 
 // Named functions
-let double x = x * 2
+let double (x: bigint) = x * 2
+
 println (double 5)
 
-let add x y = x + y
+let add (x: bigint) (y: bigint) = x + y
+
 println (add 3 4)
 
-let compute x y = (x + y) * 2
+let compute (x: bigint) (y: bigint) = (x + y) * 2
+
 println (compute 3 4)
 
 // Lambda expressions (anonymous functions)
-let triple = fun x -> x * 3
+let triple: bigint -> bigint = _ * 3
+
 println (triple 5)
 
-let result = (fun x y -> x + y) 3 4
-println result
+let seven = (fun (x: bigint) (y: bigint) -> x + y) 3 4
+
+println seven
 
 // Closures capture variables from enclosing scope
-let multiplier = 10
-let scale = fun x -> x * multiplier
+let multiplier: bigint = 10
+
+let scale: bigint -> bigint = _ * multiplier
+
 println (scale 7)
 
-let offset = 100
-let addOffset x = x + offset
+let offset: bigint = 100
+
+let addOffset (x: bigint) = x + offset
+
 println (addOffset 5)
 
 // Partial application (currying)
 let add5 = add 5
+
 println (add5 10)
 
-let mul x y z = x * y * z
+let mul (x: bigint) (y: bigint) (z: bigint) = x * y * z
+
 let mul2 = mul 2
+
 let mul2x3 = mul2 3
+
 println (mul2x3 4)
 
 // Pipelines: value |> function
 println (5 |> double)
 
-let inc x = x + 1
+let inc (x: bigint) = x + 1
+
 println (5 |> double |> inc)
 
 println (10 |> add 5)
 
 // Pipelines with inline lambdas
-println (5 |> (fun x -> x * 2) |> (fun x -> x + 1))
+println (bigint 5 |> (_ * 2) |> (_ + 1))
 
 // Let-in expressions (scoped bindings)
 println (let x = 7 in x * 3)
 
 let r =
     let a = 1 in
-    let b = 2 in
-    a + b
+        let b = 2 in a + b
+
 println r
 
 // Functions as values
 let f = add
+
 println (f 3 4)
 ```
 

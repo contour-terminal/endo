@@ -2,6 +2,9 @@
 #
 # description: Functions without type annotations fall back to AST inlining but still work
 # expect: [99]
+# mode: check
+
+uses console
 
 let make x = x :: []
 

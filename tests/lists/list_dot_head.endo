@@ -2,6 +2,9 @@
 #
 # description: List dot head
 # expect: 10
+# mode: check
+
+uses console
 
 let xs = [10; 20; 30]
 

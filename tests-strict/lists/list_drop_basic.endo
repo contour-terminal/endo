@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List drop basic
-# expect: [4; 5]
-# mode: check
-
-uses console
-
-print (drop 3 [1; 2; 3; 4; 5])

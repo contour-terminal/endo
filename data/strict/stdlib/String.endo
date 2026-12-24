@@ -1,8 +1,0 @@
-// String utility functions for the Endo standard library.
-//
-// What the built-in functions already do is not repeated here: use grapheme_length, toUpper, toLower,
-// trim, startsWith, endsWith, contains, repeat, bytes, codepoints, graphemes, byte_length and
-// codepoint_length.
-
-/// Returns the string with its grapheme clusters in reverse order.
-let rev (value: str): str = split "" value |> reverse |> join ""

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Test that executeSource returns an error on parse failure
-# expect-error:
+# expect-parse-error: expected a body after the
+# mode: check
 
 let x = 

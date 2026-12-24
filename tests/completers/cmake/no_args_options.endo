@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: CMake completer: option completion with no prior args
-# source-file: data/completers/cmake.endo
 # expect: --preset
 # expect: --list-presets
 # expect: --build
@@ -21,5 +20,9 @@
 # expect: --version
 # expect: --help
 # expect:
+# source-file: data/completers/cmake.endo
+# mode: check
 
-let _ = cmake_complete [] "-" |> each println
+uses console
+
+cmake_complete [] "-" |> each (println _.text)

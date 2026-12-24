@@ -2,8 +2,11 @@
 #
 # description: List reduce single
 # expect: 42
+# mode: check
 
-let r = reduce (fun a b -> a + b) [42]
+uses console
+
+let r = reduce (fun (a: bigint) b -> a + b) [42]
 
 match r with
 | Some v -> print v

@@ -5,12 +5,12 @@
 #include <shell/completion/PathCommandIndex.hpp>
 #include <shell/history/History.hpp>
 
-#include <endo-language/ide/CompletionItem.hpp>
-
 #include <core/platform/ProcessEnvironment.hpp>
 
 #include <string>
 #include <vector>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

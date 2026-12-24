@@ -2,6 +2,9 @@
 #
 # description: Negative number
 # expect: -7
-# expect: 
+# expect:
+# mode: check
 
-(-7)
+uses console
+
+println (-7)

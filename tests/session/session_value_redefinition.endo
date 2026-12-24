@@ -3,6 +3,7 @@
 # description: Session value redefinition
 # expect: 100
 # session-separator: ---
+# mode: prompt
 
 let x = 42
 

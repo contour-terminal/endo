@@ -2,9 +2,12 @@
 #
 # description: Multi-slot constructor (Rectangle of int * int), match + extract both slots
 # expect: 30
+# mode: check
+
+uses console
 
 type Shape =
-    | Rectangle of int * int
+    | Rectangle of i64 * i64
     | Point
 
 let s = Rectangle (10, 20)

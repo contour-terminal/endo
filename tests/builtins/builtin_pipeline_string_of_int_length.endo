@@ -2,7 +2,10 @@
 #
 # description: Builtin pipeline string of int length
 # expect: 2
+# mode: check
 
-let r = 42 |> string_of_int |> string_length
+uses console
+
+let r = 42 |> toText |> grapheme_length
 
 print r

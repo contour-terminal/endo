@@ -2,6 +2,9 @@
 #
 # description: Unwrapping Some with a string value should print the string, not a raw pointer
 # expect: hello
+# mode: check
+
+uses console
 
 let x = (Some "hello")?
 

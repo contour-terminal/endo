@@ -2,6 +2,9 @@
 #
 # description: List nth last
 # expect: 30
+# mode: check
+
+uses console
 
 let r =
     match nth 2 [10; 20; 30] with

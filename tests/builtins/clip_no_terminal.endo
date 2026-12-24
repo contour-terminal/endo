@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: clip fails without a controlling terminal
-# mode: shell
 # mock-clipboard: none
 # expect-exit: 1
 # expect: clip: no controlling terminal to send the clipboard sequence to
+# mode: check
 
-clip text
+uses console, process
+
+& clip text 2>&1

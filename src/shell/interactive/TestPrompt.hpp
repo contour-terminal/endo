@@ -114,7 +114,7 @@ class TestPrompt
 /// Lines that belong together, and what comes of them.
 struct PromptRow
 {
-    std::string_view name;          ///< For messages: the case of today's shell that it comes from.
+    std::string_view name;          ///< For messages: the case of the shell before the switch that it comes from.
     std::vector<std::string> lines; ///< They run one after the other.
     std::string_view output;        ///< What all of them write.
     int exitCode = 0;               ///< Of the last line.

@@ -2,8 +2,11 @@
 #
 # description: Match expression with constructor and literal payload - fallback
 # expect: 0
+# mode: check
 
-let getErr x = Error x
+uses console
+
+let getErr (x: i64): result<i64, i64> = Error x
 
 let r =
     match getErr 99 with

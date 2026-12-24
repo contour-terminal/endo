@@ -2,9 +2,9 @@
 #include "CommandSpecCompleter.hpp"
 #include <shell/completion/CompletionAdapter.hpp>
 
-#include <endo-language/ide/CompletionContext.hpp>
-
 #include <algorithm>
+
+#include <ide/CompletionContext.hpp>
 
 namespace endo
 {

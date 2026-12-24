@@ -1,8 +1,10 @@
 // Temperature conversion and classification
 
-let celsius_to_fahrenheit c = c * 9 / 5 + 32
+uses console
 
-let fahrenheit_to_celsius f = (f - 32) * 5 / 9
+let celsius_to_fahrenheit (c: i64): i64 = c * 9 / 5 + 32
+
+let fahrenheit_to_celsius (f: i64): i64 = (f - 32) * 5 / 9
 
 print "0C = "
 print (celsius_to_fahrenheit 0)
@@ -23,7 +25,7 @@ print (37 |> celsius_to_fahrenheit)
 println "F"
 
 // Classify temperature into human-readable categories
-let classify_temp c =
+let classify_temp (c: i64) =
     if c < 0 then
         "freezing"
     elif c < 15 then
@@ -34,7 +36,7 @@ let classify_temp c =
     else "hot"
 
 print "Classify -5C: "
-println (classify_temp (0 - 5))
+println (classify_temp -5)
 print "Classify 10C: "
 println (classify_temp 10)
 print "Classify 22C: "
@@ -44,10 +46,10 @@ println (classify_temp 30)
 print "Classify 40C: "
 println (classify_temp 40)
 
-// Compose conversion + classification into a description
-let describe_temp c =
+// Combine conversion and classification into a description
+let describe_temp (c: i64): str =
     let f = celsius_to_fahrenheit c in
-        let cat = classify_temp c in string_of_int c + "C (" + string_of_int f + "F) is " + cat
+        let category = classify_temp c in $"{c}C ({f}F) is {category}"
 
 println (describe_temp 20)
-println (describe_temp (0 - 10))
+println (describe_temp -10)

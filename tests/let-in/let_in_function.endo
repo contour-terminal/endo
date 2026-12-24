@@ -2,7 +2,11 @@
 #
 # description: Function binding in let-in
 # expect: 10
+# mode: check
 
-let r = let double x = x * 2 in double 5
+uses console
+
+let r =
+    let double (x: bigint) = x * 2 in double 5
 
 print r

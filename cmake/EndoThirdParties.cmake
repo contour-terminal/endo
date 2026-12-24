@@ -380,8 +380,7 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # ==============================================================================
 # Isoline - WebAssembly runtime
 # ==============================================================================
-# Endo's future runtime, which will replace CoreVM. Only tests use it so far, and endo itself with
-# ENDO_ISOLINE_SHELL, so a build with neither does not fetch it. Pinned to a commit: Isoline has no
+# Endo's runtime. Pinned to a commit: Isoline has no
 # release yet. Fetched as an archive, since CPM would clone the whole history to reach a commit. A defect
 # in Isoline is fixed there and picked up by moving the pin, never worked around here.
 #
@@ -392,7 +391,7 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # executable, and every build whose core-cpp or Isoline changed relinks the tool that makes it and runs it
 # again, so it cannot outlive what it was compiled with.
 set(ENDO_USE_ISOLINE OFF)
-if((ENDO_TESTING OR ENDO_ISOLINE_SHELL) AND NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN)
     set(ENDO_USE_ISOLINE ON)
 endif()
 if(ENDO_USE_ISOLINE)

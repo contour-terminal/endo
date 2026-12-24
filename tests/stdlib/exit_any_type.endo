@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: exit fits where any type is expected, and a code above 255 ends with 255
+# expect: three
+# expect:
+# expect-exit: 255
+# mode: check
+
+uses console
+
+let count: i64 = 3
+
+let text: str =
+    if count == 3 then "three"
+    else exit 1
+
+println text
+exit 300

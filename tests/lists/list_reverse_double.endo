@@ -2,5 +2,8 @@
 #
 # description: List reverse double
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 print (reverse (reverse [1; 2; 3]))

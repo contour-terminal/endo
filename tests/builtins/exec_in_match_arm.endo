@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: exec inside match arm (parenthesized to disambiguate from |)
-# mode: ir-only
+# expect: test
+# mode: check
+# only-on: posix
+
+uses process
 
 let x = Some "/bin/echo"
 
 match x with
-| Some p -> (exec p "test")
+| Some p -> (exec p ["test"])?
 | None -> ()

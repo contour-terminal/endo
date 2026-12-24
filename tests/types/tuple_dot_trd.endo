@@ -2,6 +2,9 @@
 #
 # description: Tuple dot trd
 # expect: 30
+# mode: check
+
+uses console
 
 let t = (10, 20, 30)
 

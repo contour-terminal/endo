@@ -2,5 +2,8 @@
 #
 # description: nproc --help shows usage
 # expect-nonempty
+# mode: check
 
-nproc --help
+uses console, process
+
+& nproc --help

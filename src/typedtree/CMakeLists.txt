@@ -1,5 +1,5 @@
 # The typed tree: the interface between the strict front end and its consumers.
-# docs/internals/typed-tree.md describes it. It must not depend on CoreVM.
+# docs/internals/typed-tree.md describes it.
 
 add_library(endo-typedtree STATIC
     EnumSet.hpp

@@ -1,4 +1,0 @@
-annotations/session_function_multiple_calls.endo: definitions across prompts belong to the prompt
-annotations/session_function_recursive.endo: definitions across prompts belong to the prompt
-annotations/session_function_with_closure.endo: definitions across prompts belong to the prompt
-annotations/session_persistence.endo: definitions across prompts belong to the prompt

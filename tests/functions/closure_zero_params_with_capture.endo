@@ -2,6 +2,9 @@
 #
 # description: Thunk with capture — uses untyped parameter, falls back to AST inlining
 # expect: 42
+# mode: check
+
+uses console
 
 let x = 42
 

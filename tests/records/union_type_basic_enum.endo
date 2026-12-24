@@ -2,6 +2,9 @@
 #
 # description: Unit constructors only (enum-like ADT), match all variants
 # expect: 2
+# mode: check
+
+uses console
 
 type Color =
     | Red

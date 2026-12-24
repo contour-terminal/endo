@@ -1,15 +1,21 @@
 # description: Circular dependency is detected and reported
-# expect-error:
+# expect-error: circular import
+# mode: check
+
 # aux-file: CycleA.endo
 import CycleB
 
-let f (x: int): int = x
+let f (x: bigint): bigint = x
 
 # aux-file: CycleB.endo
 import CycleA
 
-let g (x: int): int = x
+let g (x: bigint): bigint = x
 
 # main-file:
+
+uses console
+
 import CycleA
+
 print (CycleA.f 1)

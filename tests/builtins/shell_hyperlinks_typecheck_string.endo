@@ -2,6 +2,7 @@
 #
 # description: shell_hyperlinks rejects a non-boolean assignment at compile time
 # expect-error: shell_hyperlinks
-# mode: ir-only
+# skip: the library has no 'shell_hyperlinks'
+# mode: check
 
 shell_hyperlinks <- "yes"

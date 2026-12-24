@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The options of the lexer that the strict front end relies on.
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
 #include <string>
 #include <utility>
+
+#include <lexer/Lexer.hpp>
 
 using endo::Lexer;
 using endo::LexerStart;

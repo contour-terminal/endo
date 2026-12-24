@@ -2,6 +2,9 @@
 #
 # description: Parenthesized form still works
 # expect: 7
+# mode: check
+
+uses console
 
 let r =
     match (3, 4) with

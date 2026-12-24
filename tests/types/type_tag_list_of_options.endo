@@ -3,5 +3,8 @@
 # description: Type tag list of options
 # expect: [Some "a"; None]
 # expect: 
+# mode: check
+
+uses console
 
 println [Some "a", None]

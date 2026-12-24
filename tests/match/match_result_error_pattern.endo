@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Match with Error value
-# mode: ir-only
+# mode: check
+
+uses console
 
 let res = Error 404
 

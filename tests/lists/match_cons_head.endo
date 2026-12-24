@@ -2,6 +2,9 @@
 #
 # description: Match cons head
 # expect: 1
+# mode: check
+
+uses console
 
 let x = [1; 2; 3]
 

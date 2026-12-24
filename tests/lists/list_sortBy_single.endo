@@ -2,5 +2,8 @@
 #
 # description: List sortBy single
 # expect: [42]
+# mode: check
+
+uses console
 
 print (sortBy (_) [42])

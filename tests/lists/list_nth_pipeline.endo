@@ -2,6 +2,9 @@
 #
 # description: List nth pipeline
 # expect: 2
+# mode: check
+
+uses console
 
 let r =
     match [1; 2; 3] |> nth 1 with

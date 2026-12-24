@@ -2,6 +2,9 @@
 #
 # description: Single-line if-then-else still works
 # expect: 2
+# mode: check
+
+uses console
 
 let x =
     if false then 1

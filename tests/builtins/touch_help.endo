@@ -2,5 +2,8 @@
 #
 # description: touch --help shows usage
 # expect-nonempty
+# mode: check
 
-touch --help
+uses console, process
+
+& touch --help

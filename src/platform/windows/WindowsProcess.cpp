@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <platform/EnvironmentBlock.hpp>
+#include <platform/KeptObject.hpp>
 #include <platform/PosixCompat.hpp>
 #include <platform/Process.hpp>
 #include <platform/windows/ChildProcess.hpp>
@@ -102,7 +103,8 @@ namespace
 
 WindowsProcessManager& WindowsProcessManager::instance()
 {
-    static WindowsProcessManager pm;
+    // Threads wait with it for processes until the very end, see Jobs.
+    static auto& pm = makeKept<WindowsProcessManager>();
     return pm;
 }
 

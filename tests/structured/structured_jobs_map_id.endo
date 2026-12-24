@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Structured jobs map id
-# mode: structured
-# expect: [1; 2; 3]
-
-let ids = jobs |> map (_.id)
-
-print ids

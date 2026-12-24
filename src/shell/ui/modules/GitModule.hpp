@@ -3,6 +3,8 @@
 
 #include <shell/ui/PromptModule.hpp>
 
+#include <core/Environment.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -27,6 +29,15 @@ struct GitInfo
 /// @return The branch (`HEAD` when detached) and the staged and unstaged counts, untracked files
 ///         counting as unstaged; @c GitInfo::valid is false where the output names no branch.
 [[nodiscard]] GitInfo parseGitStatus(std::string_view porcelainV2);
+
+/// @brief Prepares `git status` for a directory, to be run on a thread that nobody waits for.
+///
+/// Such a thread can still run while the process ends and its static objects are destroyed. So all that is
+/// needed of the environment is read here, and not by the thread.
+/// @param cwd The directory.
+/// @param environment Where PATH is read from, now.
+/// @return What runs git and reads its answer. It can be called from any thread, also during the exit.
+[[nodiscard]] std::function<GitInfo()> gitStatusQuery(std::string cwd, core::Environment const& environment);
 
 /// @brief Prompt module that displays Git branch and status information.
 ///
@@ -101,7 +112,7 @@ class GitModule final: public PromptModule
     ///        for `cwd`. Never blocks.
     void refreshIfNeeded(std::string const& cwd) const;
 
-    QueryFn _queryFn;
+    QueryFn _queryFn; ///< Empty for gitStatusQuery().
     mutable GitInfo _cache;
     mutable std::string _cachedCwd;
     mutable std::chrono::steady_clock::time_point _cacheTime;

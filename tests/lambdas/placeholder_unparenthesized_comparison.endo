@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: _ > 0 (no parens) desugars to fun __x -> __x > 0
+# description: Placeholder lambda without parentheses
 # expect: true
+# mode: check
+
+uses console
 
 let isPositive = _ > 0
 

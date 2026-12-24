@@ -2,5 +2,10 @@
 #
 # description: List hof map reverse
 # expect: [6; 4; 2]
+# mode: check
 
-print ([1; 2; 3] |> map (_ * 2) |> reverse)
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print (numbers |> map (_ * 2) |> reverse)

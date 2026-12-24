@@ -3,6 +3,7 @@
 # description: Session function using persisted value
 # expect: 15
 # session-separator: ---
+# mode: prompt
 
 let x = 10
 

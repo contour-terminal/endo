@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Verify :: is right-associative: 1 :: 2 :: 3 :: [] = 1 :: (2 :: (3 :: []))
-# expect: [1; 2; 3]
-# mode: check
-
-uses console
-
-print (1 :: 2 :: 3 :: [])

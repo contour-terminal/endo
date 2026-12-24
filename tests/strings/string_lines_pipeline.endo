@@ -2,6 +2,9 @@
 #
 # description: lines in pipeline context
 # expect: 2
+# mode: check
+
+uses console
 
 let text = "hello\nworld"
 

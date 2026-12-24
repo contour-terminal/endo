@@ -3,6 +3,9 @@
 # description: Exec println variable
 # expect: world
 # expect: 
+# mode: check
+
+uses console
 
 let msg = "world"
 

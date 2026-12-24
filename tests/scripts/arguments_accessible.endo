@@ -1,9 +1,25 @@
 # description: Script arguments are accessible via $1 and $2
-# mode: shell
 # expect: hello
 # expect: world
+# mode: check
+# needs-endo:
+
 # aux-file: greet.endo
-echo $1
-echo $2
+uses console
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+let second =
+    match args with
+    | _ :: b :: _ -> b
+    | _ -> ""
+
+println first
+println second
 # main-file:
-./greet.endo hello world
+uses process
+
+& ./greet.endo hello world

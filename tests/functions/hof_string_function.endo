@@ -2,6 +2,9 @@
 #
 # description: HOF with string function
 # expect: hello!
+# mode: check
+
+uses console
 
 let shout s = s + "!"
 

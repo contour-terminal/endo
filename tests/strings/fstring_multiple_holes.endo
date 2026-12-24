@@ -2,6 +2,9 @@
 #
 # description: Fstring multiple holes
 # expect: a=1, b=2
+# mode: check
+
+uses console
 
 let a = 1
 

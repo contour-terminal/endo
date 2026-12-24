@@ -2,5 +2,10 @@
 #
 # description: List zip empty right
 # expect: []
+# mode: check
 
-print (zip [1; 2; 3] [])
+uses console
+
+let empty: list<i64> = []
+
+print (zip [1; 2; 3] empty)

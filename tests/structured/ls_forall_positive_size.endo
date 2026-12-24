@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: all sizes are > 0
-# mode: structured
 # expect: true
+# mock-system: structured
+# mode: check
 
-print (ls |> forall (_.size > 0))
+uses console, fs.read
+
+print ((ls ".")? |> forall (_.size > 0B))

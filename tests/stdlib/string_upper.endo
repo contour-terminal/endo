@@ -1,11 +1,12 @@
-# description: String.upper converts to uppercase
-# module-path: STDLIB
+# description: toUpper converts to uppercase
 # expect: HELLO
 # expect:
 # expect: HELLO WORLD
 # expect:
+# mode: check
 
-import String
-println (String.upper "hello")
-println (String.upper "")
-println (String.upper "Hello World")
+uses console
+
+println (toUpper "hello")
+println (toUpper "")
+println (toUpper "Hello World")

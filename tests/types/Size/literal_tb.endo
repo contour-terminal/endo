@@ -2,5 +2,8 @@
 #
 # description: Size literal in terabytes
 # expect: 1 TB
+# mode: check
+
+uses console
 
 print 1TB

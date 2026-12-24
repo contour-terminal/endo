@@ -2,6 +2,9 @@
 #
 # description: let export mut should work
 # expect: 10
+# mode: check
+
+uses console, env
 
 let export mut X = 10
 

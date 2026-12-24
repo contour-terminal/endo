@@ -2,10 +2,12 @@
 #
 # description: Chained ? with pattern match on result
 # expect: 42
+# mode: check
 
-let wrap x = Ok x
+uses console
 
-let f x = (wrap (wrap x)?)?
+let wrap x: result<i64, str> = Ok x
+let f x: result<i64, str> = Ok ((wrap (wrap x)?)?)
 
 let r =
     match (f 42) with

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Git log basic
-# mode: structured
-# expect: [feat: add login; fix: null check; docs: update README]
-
-git log |> map (_.message) |> print

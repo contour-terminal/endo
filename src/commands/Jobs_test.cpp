@@ -3,12 +3,14 @@
 #include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -105,7 +107,20 @@ class Terminal
         std::ignore = nativeProcesses().sendSignal(_shell, SIGKILL);
         // First, since on macOS a process ends only once its terminal has shown all of its output.
         close(_keyboard);
-        std::ignore = nativeProcesses().wait(_shell);
+        auto const deadline = std::chrono::steady_clock::now() + 20s;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            auto const end = nativeProcesses().wait(_shell, endo::platform::WaitFlag::NoHang);
+            if (!end || !end->running)
+                return;
+            std::this_thread::sleep_for(5ms);
+        }
+        std::cerr << std::format(
+            "The shell of '{}', process {}, is still there 20 s after SIGKILL: the system "
+            "does not let it go.\n",
+            Catch::getResultCapture().getCurrentTestName(),
+            _shell)
+                  << std::flush;
     }
 
     Terminal(Terminal const&) = delete;
@@ -184,6 +199,22 @@ TEST_CASE("commands.Jobs.foregroundOwnsTerminal")
     terminal.expect("\nsome text\r\nsome text");
     terminal.type(CtrlD);
     terminal.expect("=> ok: ");
+}
+
+TEST_CASE("commands.Jobs.readsBeforeTheShellGoesOn")
+{
+    // The program runs already when the shell has only just started it, and must own the terminal by then.
+    // Otherwise the system stops it, and on macOS its read fails when it goes on.
+    auto terminal = Terminal { { { "ENDO_TEST_GAP", "late-shell" } } };
+    for (auto const* const line: { "P copy", "P copy | cat" })
+    {
+        terminal.type(std::format("{}\n", line));
+        terminal.expect("::");
+        terminal.type("first\n");
+        terminal.expect("\nfirst\r\nfirst");
+        terminal.type(CtrlD);
+        terminal.expect("=> ok: ");
+    }
 }
 
 TEST_CASE("commands.Jobs.stopAndContinue")
@@ -351,11 +382,18 @@ TEST_CASE("commands.Jobs.interruptUnderTimeout")
     auto const directory = core::testing::ScopedTempDir { "endo_jobs" };
     auto const ready = directory / "ready";
     auto terminal = Terminal {};
-    terminal.type(std::format("timeout 15 P interrupts {}\n", ready.string()));
-    auto const deadline = std::chrono::steady_clock::now() + 10s;
-    while (!std::filesystem::exists(ready) && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(10ms);
+    terminal.type(std::format("timeout 60 P interrupts {}\n", ready.string()));
+    auto const waitFor = [](std::filesystem::path const& file) {
+        auto const deadline = std::chrono::steady_clock::now() + 15s;
+        while (!std::filesystem::exists(file) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(10ms);
+        INFO("waiting for the file " << file);
+        REQUIRE(std::filesystem::exists(file));
+    };
+    waitFor(ready);
     terminal.type(CtrlC);
+    waitFor(directory / "ready.first");
+    // For `timeout`, which gets each key too.
     std::this_thread::sleep_for(300ms);
     terminal.type(CtrlC);
     terminal.expect("two\r\n=> ok: ");

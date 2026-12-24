@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: captured function with non-string explicit return type is rejected
-# expect-error: Type mismatch
+# expect-error: gives result<unit, Error>, but i64 is needed
+# mode: check
 
-let f (): int = & echo hello
+uses console
+
+let f (): i64 = & echo hello
 
 f () |> ignore

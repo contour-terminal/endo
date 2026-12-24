@@ -2,12 +2,15 @@
 #
 # description: Compose chain
 # expect: 9
+# mode: check
 
-let a x = x + 1
+uses console
 
-let b x = x * 2
+let a (x: bigint) = x + 1
 
-let c x = x - 3
+let b (x: bigint) = x * 2
+
+let c (x: bigint) = x - 3
 
 let f = a >> b >> c
 

@@ -3,6 +3,7 @@
 # description: Define function in first prompt, call it in second prompt
 # expect: 10
 # session-separator: ---
+# mode: prompt
 
 let double x = x * 2
 

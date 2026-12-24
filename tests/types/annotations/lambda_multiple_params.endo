@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation lambda multiple params
 # expect: 7
+# mode: check
 
-let f = fun (x: int) (y: int) -> x + y
+uses console
+
+let f = fun (x: bigint) (y: bigint) -> x + y
 
 print (f 3 4)

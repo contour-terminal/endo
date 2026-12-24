@@ -5,6 +5,9 @@ description: Built-in AI agent — setup, providers, and quick start.
 
 # AI Agent Overview
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 !!! warning "Experimental -- opt-in at build time"
 
     The agent features are experimental and are **not compiled in by default**, and

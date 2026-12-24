@@ -2,5 +2,10 @@
 #
 # description: List tail empty
 # expect: []
+# mode: check
 
-print (tail [])
+uses console
+
+let empty: list<i64> = []
+
+print (tail empty)

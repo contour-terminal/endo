@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Fstring arithmetic
-# expect: Sum is 7
-# mode: check
-
-uses console
-
-print $"Sum is {3 + 4}"
