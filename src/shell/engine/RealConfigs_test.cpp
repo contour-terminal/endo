@@ -238,6 +238,13 @@ TEST_CASE("RealConfigs.a_mistake_comes_with_its_repair")
     REQUIRE_FALSE(answer.has_value());
     CHECK(answer.error().message.contains("'export' is not available in files"));
     CHECK(answer.error().message.contains("fix: write let export MODE = \"dev\""));
+
+    // It repeats code of whoever has made the project, but nothing that steers the terminal.
+    fixture.write("b/.local-env.endo", "export A='\x1b[2J\x07'\n");
+    auto const trap = fixture.session.runDirconfig({ { "allow", (fixture.home / "b").string() } });
+    REQUIRE_FALSE(trap.has_value());
+    CHECK(trap.error().message.contains("fix: write let export A = '\uFFFD[2J\uFFFD'"));
+    CHECK(trap.error().message.find_first_of("\x1b\x07") == std::string::npos);
 }
 
 TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")

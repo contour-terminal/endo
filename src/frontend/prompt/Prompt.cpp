@@ -1316,6 +1316,7 @@ namespace
     }
 
     /// @return The errors, each on a line with its place, and behind each its hint on a line of its own.
+    ///         Both can repeat code of a stranger, so nothing in them steers the terminal.
     /// @param file The file that they are about, for those without one.
     [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics,
                                        std::filesystem::path const& file)
@@ -1325,12 +1326,12 @@ namespace
             if (each.severity == Severity::Error)
                 text += std::format("{}{}:{}:{}: {}{}{}",
                                     text.empty() ? "" : "\n",
-                                    each.file.empty() ? pathForMessage(file) : each.file,
+                                    printable(each.file.empty() ? pathForMessage(file) : each.file),
                                     each.range.line,
                                     each.range.column,
-                                    each.message,
+                                    printable(each.message),
                                     each.hint.empty() ? "" : "\nfix: ",
-                                    each.hint);
+                                    printable(each.hint));
         return text;
     }
 } // namespace
