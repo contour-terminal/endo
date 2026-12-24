@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 
 #include <frontend/Diagnostic.hpp>
@@ -26,6 +27,8 @@ struct EndingOf
 {
     Ending ending {};  ///< Whether it ends.
     SourceRange range; ///< The call that decides, or the `while`.
+    /// With NotShown: what a `decreases` could name, as in `b` for `gcd b (a % b)`; else empty.
+    std::string measure;
 };
 
 /// What repeats in a file.

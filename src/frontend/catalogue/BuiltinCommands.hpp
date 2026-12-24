@@ -34,7 +34,7 @@ struct BuiltinCommand
 ///
 /// Some effects that a name does not tell: `rm -i` and `mv -i` ask on the terminal, `tail -f` never ends,
 /// `find -mtime` compares with the time, `mktemp` makes up a name, `history clear` empties the file, and
-/// `dirconfig` runs the files that it allows.
+/// `dirconfig` runs the files that it allows. `cp` has no `-i` yet, but has the effects of `mv` already.
 inline constexpr auto BuiltinCommands = [] {
     using enum typedtree::Effect;
     return std::to_array<BuiltinCommand>({
@@ -46,7 +46,7 @@ inline constexpr auto BuiltinCommands = [] {
         { .name = "cat", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "cd", .use = CommandUse::Files, .effects = { Env } },
         { .name = "clip", .use = CommandUse::Files, .effects = { Console } },
-        { .name = "cp", .use = CommandUse::Files, .effects = { FsRead, FsWrite } },
+        { .name = "cp", .use = CommandUse::Files, .effects = { Console, FsRead, FsWrite } },
         { .name = "cut", .use = CommandUse::Files, .effects = { FsRead } },
         { .name = "date", .use = CommandUse::Files, .effects = { Clock } },
         { .name = "dirconfig", .use = CommandUse::PromptOnly, .effects = { Process } },
