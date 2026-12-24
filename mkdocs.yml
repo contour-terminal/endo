@@ -76,6 +76,7 @@ nav:
     - Variables & Bindings: language/variables-and-bindings.md
     - Functions: language/functions.md
     - Effects: language/effects.md
+    - Contracts: language/contracts.md
     - Lists & Collections: language/lists-and-collections.md
     - Pattern Matching: language/pattern-matching.md
     - Operators & Pipelines: language/operators-and-pipelines.md

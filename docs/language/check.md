@@ -27,6 +27,7 @@ file imports are checked too.
 | `--module-path=DIR` | looks for modules in this folder too. Can be given several times |
 | `--fix` | writes what corrects a missing or wrong `uses` into the files, see [below](#correcting-files) |
 | `--signatures` | writes for each module `Tools.endo` a file `Tools.endoi` with what it offers, see [below](#signatures) |
+| `--prove` | proves that no check can fail while the files run, see [below](#proving) |
 | `--json` | prints one JSON object with all results instead of text |
 | `--tree` | prints the typed tree of one file, see [below](#the-typed-tree) |
 | `-h`, `--help` | prints a short help |
@@ -58,24 +59,60 @@ A line that would count nothing is left out. These lines can follow the first on
 
 | Line | Meaning |
 |---|---|
-| `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, shifting by too many bits, `unreachable`. `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
-| `waiting for a proof: 1 clause` | clauses that are only read so far: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below. Also [loops and recursive functions](effects.md#what-ends) that have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place, and a `decreases` counts with them |
-| `not supported yet: …` | names something that the checker cannot translate yet, such as `tryPort`. The file has no errors because of it, but cannot be translated |
+| `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, shifting by too many bits, `unreachable`, a condition of a [contract](contracts.md). Without `--prove`, `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
+| `waiting for a proof: 1 clause` | a `where` at a place where it is only read so far, see [Contracts](contracts.md#what-does-not-work-yet). Also [loops and recursive functions](effects.md#what-ends) that have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place |
+| `not supported yet: …` | names something that the checker cannot translate yet. The file has no errors because of it, but cannot be translated |
+| `proven: 12 places cannot fail` | with `--prove`: places of the first kind for which there is a proof |
+| `assumed: 1 'assume' is checked only when the program runs` | with `--prove`: an `assume` that nothing proves. What is proven can rest on it |
 | `may do anything: 3 files use process` | files that start other programs, or declare that they may |
 | `may never finish: 1 file uses diverge` | files with something that nothing shows to end, or that declare it |
 | `manual resources: 1` | values bound with `let manual`, which nothing closes by itself |
 | `not counted because of errors in …` | what is not known, since a file has errors |
-
-In the conditions of such clauses, only the names are checked: an unknown name is an error. Types and fields are
-not, so `requires n > "a"` for a number `n` is not reported. Nothing says whether a condition holds. A program with
-such a clause other than `decreases`, or with any [type with a condition](type-system.md#types-with-a-condition), cannot run
-before `endo check` can check such conditions.
 
 `at least` stands in front of a number if a part of it is not known. Places in imported modules are counted too.
 
 **`ok` does not mean that the program is proven to be right.** It means that no error was found among those that
 `endo check` looks for: names, types outside of conditions, missing cases, ignored results, and [effects](effects.md) that a file does not declare. See [What Is
 Checked](index.md#what-is-checked).
+
+## Proving
+
+`endo check --prove` looks for a proof that no check can fail, for any input. What it cannot prove is an error. For
+
+```text
+let share (total: i64) (people: i64): i64 = total / people
+```
+
+it prints
+
+```text
+error: this can give a number that does not fit, for example with total = -9223372036854775808, people = -1
+  --> share.endo:1:45
+  | let share (total: i64) (people: i64): i64 = total / people
+                                                ^^^^^^^^^^^^^^
+  fix: limit the numbers, compute with 'bigint', or use a function such as 'checkedAdd'
+error: this can divide by zero, for example with people = 0
+  --> share.endo:1:45
+  | let share (total: i64) (people: i64): i64 = total / people
+                                                ^^^^^^^^^^^^^^
+  fix: look first whether the divisor is 0
+failed: 1 file, 2 errors
+not verified: 2 places still need a proof
+```
+
+What the function needs is a [contract](contracts.md): with `requires people > 0`, the function is proven, and each call
+has to show that it gives a positive number.
+
+- It needs the solver [Z3](https://github.com/Z3Prover/z3), found as `z3` in the `PATH` or named in the variable
+  `ENDO_Z3`. Without it, the command ends with status 2.
+- An `assume` is not proven. The running program checks it, and what follows from it counts as proven.
+- Of a function that is called, only its contract is known, not its body. Of a loop, only its `invariant` is known.
+- If the `requires` of a function contradict each other, nobody can call it, and that is an error.
+- **A proof can be missing although the program is right.** Then say more: an `invariant`, an `ensures`, or an `assert`
+  on the way.
+- Loops and recursion have to [end](effects.md#what-ends) too, unless the function says `uses diverge`. If the measure
+  is not a part of a list or union, write a `decreases` with a number, or with several as `(a, b)`.
+- It says nothing about what files, programs and the network do, nor about memory: a program can still run out of it.
 
 ## Correcting Files
 

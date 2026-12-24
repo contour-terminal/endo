@@ -18,6 +18,7 @@ Source → Lexer → Parser → Checker → Typed tree → Code generator → We
 | `src/shell/` | Interactive shell: prompt, job control, completion, history, TTY abstraction. `engine/` runs the code, `interactive/` is the session at the prompt |
 | `src/frontend/` | Parser, names, types and rules of the language, and the translation into the typed tree. `prompt/` reads what is typed, and the files of a session. Knows neither the runtime nor the shell |
 | `src/typedtree/` | The typed tree, what the front end hands on: its data, text form and validator. Described in `docs/internals/typed-tree.md` |
+| `src/verifier/` | Proves that no check of a typed tree can fail: turns its marks into questions (`Questions`), writes them as SMT-LIB and asks Z3 (`Z3Solver`). Knows neither the front end nor the runtime. Each new row of `Questions_test.cpp` has a wrong twin that must not be proven |
 | `src/lsp/` | Language server: diagnostics, hover, completion, definitions and formatting |
 | `src/platform/` | endo's own OS abstraction: processes (`ProcessManager`), `Pipe`, `ProcessProvider`, `ProjectFileTree`, install paths. The generic layer is core-cpp's `core::platform` |
 | `src/agent/` | AI agent integration (LLM providers, MCP client) |
