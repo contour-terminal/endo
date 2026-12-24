@@ -37,7 +37,13 @@ class Shell:
     """A shell on a terminal of its own, with an empty home directory."""
 
     def __init__(
-        self, endo: str, home: str, ignored: tuple[int, ...] = (), folder: str = "", hold: bool = False
+        self,
+        endo: str,
+        home: str,
+        ignored: tuple[int, ...] = (),
+        folder: str = "",
+        hold: bool = False,
+        blocked: tuple[int, ...] = (),
     ) -> None:
         """With @p hold it runs below a process that says on the terminal when it is stopped, as a shell in a
         shell does. The system stops no process that nobody could continue."""
@@ -47,6 +53,7 @@ class Shell:
         if self.pid == 0:
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
             # Nothing is drawn on a terminal without a size.
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
             os.chdir(folder or home)
@@ -539,8 +546,12 @@ def check_line_help(endo: str, home: str) -> None:
     shell.hang_up()
 
 
-def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
-    shell = Shell(endo, home, ignored)
+def check_hang_up(
+    endo: str, home: str, ending: str, ignored: tuple[int, ...] = (), blocked: tuple[int, ...] = ()
+) -> None:
+    """The terminal goes away. If SIGHUP is blocked, the shell only learns it from the end of the input, as it does
+    now and then if that arrives first."""
+    shell = Shell(endo, home, ignored, blocked=blocked)
     shell.read_until(PROMPT)
     shell.hang_up()
     expect("hang-up", shell.has_ended(), ending)
@@ -565,8 +576,9 @@ def main() -> int:
             check_stop(endo, home)
             check_start(endo, home)
             check_line_help(endo, home)
-            check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
-            check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")
+            check_hang_up(endo, home, f"signal {int(signal.SIGHUP)}")
+            check_hang_up(endo, home, f"signal {int(signal.SIGHUP)}", blocked=(signal.SIGHUP,))
+            check_hang_up(endo, home, "exit 0", ignored=(signal.SIGHUP,))
         except AssertionError as failure:
             print(f"FAIL: {failure}")
             return 1

@@ -76,10 +76,12 @@ InterruptCatcher::~InterruptCatcher()
         std::ignore = std::signal(SIGINT, _before);
 }
 
+// Neither of these two may ignore the signal for a moment, to learn what handled it before: one that comes in
+// that moment would be lost.
 HangUpCatcher::HangUpCatcher()
 {
 #if !defined(_WIN32)
-    if (std::signal(SIGHUP, SIG_IGN) != SIG_IGN)
+    if (heedsHangUp())
         std::ignore = std::signal(SIGHUP, noteHangUp);
 #endif
 }
@@ -87,8 +89,18 @@ HangUpCatcher::HangUpCatcher()
 HangUpCatcher::~HangUpCatcher()
 {
 #if !defined(_WIN32)
-    if (std::signal(SIGHUP, SIG_IGN) != SIG_IGN)
+    if (heedsHangUp())
         std::ignore = std::signal(SIGHUP, SIG_DFL);
+#endif
+}
+
+bool heedsHangUp() noexcept
+{
+#if defined(_WIN32)
+    return false;
+#else
+    struct sigaction present {};
+    return sigaction(SIGHUP, nullptr, &present) == 0 && present.sa_handler != SIG_IGN;
 #endif
 }
 
@@ -105,7 +117,14 @@ void renewClosingPatience() noexcept
 void endByHangUp() noexcept
 {
 #if !defined(_WIN32)
+    if (!heedsHangUp())
+        return;
     std::ignore = std::signal(SIGHUP, SIG_DFL);
+    // Whoever started this process can have blocked it.
+    auto hangUp = sigset_t {};
+    sigemptyset(&hangUp);
+    sigaddset(&hangUp, SIGHUP);
+    pthread_sigmask(SIG_UNBLOCK, &hangUp, nullptr);
     std::ignore = std::raise(SIGHUP);
 #endif
 }

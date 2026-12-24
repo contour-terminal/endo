@@ -500,7 +500,8 @@ TerminalState PromptSession::terminal() const
 
 void PromptSession::end(TerminalState terminal)
 {
-    if (terminal == TerminalState::Gone && engine::hasHungUp())
+    // Also if only the terminal's input has ended so far.
+    if (terminal == TerminalState::Gone && engine::heedsHangUp())
     {
         _state->jobs.hangUp();
         // A program that did not want to end has used it up.

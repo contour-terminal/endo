@@ -253,7 +253,7 @@ TEST_CASE("InteractiveShell.order")
     // Before the first prompt, and while it stands.
     fixture.session.news = { { "job 1 has ended" }, { "job 2 has ended" } };
 
-    CHECK(fixture.shell.run() == 0);
+    CHECK(fixture.shell.run().exitCode == 0);
     CHECK(fixture.events == Events { "start",       "take",        "job 1 has ended",
                                      "Ctrl-C on",   "look",        "Ctrl-C off",
                                      "title /home", "prompt",      "above the prompt: job 2 has ended",
@@ -286,7 +286,7 @@ TEST_CASE("InteractiveShell.refused_line")
     fixture.session.results = {
         { "cat <<", { .outcome = { .status = 1, .signal = std::nullopt }, .fitness = LineFitness::Refused } },
     };
-    CHECK(fixture.shell.run() == 0);
+    CHECK(fixture.shell.run().exitCode == 0);
     CHECK(std::ranges::count(fixture.events, "drop") == 1);
     auto const drop = std::ranges::find(fixture.events, "drop");
     REQUIRE(drop != fixture.events.begin());
@@ -302,7 +302,7 @@ TEST_CASE("InteractiveShell.exit")
     fixture.input.newScheme = core::tui::ColorScheme::Light;
     fixture.session.results = { { " exit 3",
                                   { .outcome = { .status = 3, .signal = std::nullopt }, .shellExit = 3 } } };
-    CHECK(fixture.shell.run() == 3);
+    CHECK(fixture.shell.run() == ShellEnd { .exitCode = 3, .terminal = TerminalState::Present });
     REQUIRE(fixture.events.size() > 3);
     CHECK(Events { fixture.events.end() - 3, fixture.events.end() }
           == Events { "run  exit 3", "finished;3", "end" });
@@ -315,24 +315,25 @@ TEST_CASE("InteractiveShell.exit_at_the_start")
 {
     auto fixture = Fixture {};
     fixture.session.startExit = 4;
-    CHECK(fixture.shell.run() == 4);
+    CHECK(fixture.shell.run().exitCode == 4);
     CHECK(fixture.events == Events { "start", "end" });
 }
 
 TEST_CASE("InteractiveShell.terminal_goes_away")
 {
+    constexpr auto Gone = ShellEnd { .exitCode = 0, .terminal = TerminalState::Gone };
     auto fixture = Fixture {};
     SECTION("at the prompt")
     {
         fixture.input.inputs = { TerminalIsGone {}, EnteredLine { "never" } };
-        CHECK(fixture.shell.run() == 0);
+        CHECK(fixture.shell.run() == Gone);
         CHECK(Events { fixture.events.end() - 2, fixture.events.end() } == Events { "prompt", "end" });
     }
     SECTION("before anybody has noticed")
     {
         fixture.tty.isGone = true;
         fixture.input.inputs = { EnteredLine { "a" }, TerminalIsGone {} };
-        CHECK(fixture.shell.run() == 0);
+        CHECK(fixture.shell.run() == Gone);
         CHECK(std::ranges::contains(fixture.events, "run a"));
     }
     SECTION("while a line runs")
@@ -342,14 +343,14 @@ TEST_CASE("InteractiveShell.terminal_goes_away")
         fixture.session.results = {
             { "exit 3", { .outcome = { .status = 3, .signal = std::nullopt }, .shellExit = 3 } }
         };
-        CHECK(fixture.shell.run() == 0);
+        CHECK(fixture.shell.run() == Gone);
         // Nothing is written to it any more.
         CHECK(Events { fixture.events.end() - 2, fixture.events.end() } == Events { "run exit 3", "end" });
     }
     SECTION("in a function of the prompt")
     {
         fixture.session.isLostWhileLooking = true;
-        CHECK(fixture.shell.run() == 0);
+        CHECK(fixture.shell.run() == Gone);
         CHECK(fixture.events == Events { "start", "take", "Ctrl-C on", "look", "Ctrl-C off", "end" });
     }
     CHECK(fixture.session.ended == TerminalState::Gone);
@@ -359,6 +360,6 @@ TEST_CASE("InteractiveShell.title_steers_nothing")
 {
     auto fixture = Fixture {};
     fixture.input.inputs = { EnteredLine { "echo \u201Ca\u201D\n\tb\033]0;evil\007" } };
-    CHECK(fixture.shell.run() == 0);
+    CHECK(fixture.shell.run().exitCode == 0);
     CHECK(std::ranges::contains(fixture.events, "title echo \u201Ca\u201D  b\uFFFD]0;evil\uFFFD"));
 }
