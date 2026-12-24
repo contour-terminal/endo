@@ -173,6 +173,7 @@ add_library(endo-frontend-objects OBJECT
     check/RuleExports.cpp
     check/RuleClosedResults.cpp
     check/RuleLostResults.cpp
+    check/RuleOptionValues.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
     check/RuleRecursiveTypes.cpp
@@ -393,6 +394,7 @@ if(ENDO_TESTING)
         check/Program_test.cpp
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
+        check/RuleOptionValues_test.cpp
         check/Rules_test.cpp
         check/Signatures_test.cpp
         check/Unifier_test.cpp

@@ -427,7 +427,7 @@ check.
 | variable | `(set "NAME" @range` | one `str` | a variable for the external programs of this `command` |
 | input | `(input @range` | one `str` | what the first stage reads |
 | external program | `(program @range` | the name (a `str`), any number of arguments, any number of redirects | a stage that runs a file, given by name or path |
-| built-in command | `(builtinCommand "name" @range` | any number of arguments, any number of redirects | a stage that runs a command of the built-in catalogue |
+| built-in command | `(builtinCommand "name" @range` | any number of arguments, any number of redirects | a stage that runs a command of the built-in catalogue. Arguments that are a call of [`Command.data` or `Command.dataWords`](#built-ins-for-commands) are never options |
 | pattern | `(pattern @range` | one `str` | an argument for each file that matches, see [File name patterns](#file-name-patterns) |
 | redirect | `(redirect kind @range` | one `str`, or none for `errorsToOutput` and [`outputToErrors`](#built-ins-and-commands-of-the-prompt) | see [Redirects](#redirects) |
 
@@ -582,14 +582,16 @@ part starts normally after a Ctrl-C. A further Ctrl-C while it runs counts as on
 
 ### Built-ins for commands
 
-These are ordinary functions of the built-in catalogue, called by `callDirect`. Each has the type `str -> str`,
-arity 1, no generics and no marks.
+These are functions of the built-in catalogue, called by `callDirect`. Each has the type `str -> str`, arity 1, no
+generics and no marks; only `Command.dataWords` has the type `list<str> -> list<str>`. No program can name the last two.
 
 | Built-in | Meaning |
 |---|---|
 | `Command.quote` | Puts `\` in front of each `*`, `?`, `[`, `]` and `\`, so that a `pattern` matches the text itself. |
 | `Command.home` | The home directory of the user with that name. `""` is the current user, whose directory is the value of the variable `HOME`, on Windows, if that is not set, of `USERPROFILE`. If there is none, the result is `~` followed by the name. |
 | `Command.endLine` | Adds a line feed, unless the text is empty or ends with one. |
+| `Command.data` | The text itself. The producer puts the call directly into an argument of a `builtinCommand` that starts with something computed, and nowhere else. To the command, this argument is data: never an option, a `--`, or a `-` for the standard input. |
+| `Command.dataWords` | The list itself. The same for each element of a list that the producer made of a `$NAME` or `$(command)`. A list that the program writes as `...list` has no such call, so its elements can be options. |
 
 ### Example of a command
 

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd, mkdir and ls take a computed argument for a name, and say why it was no option
+# expect: true
+# expect: true
+# expect: cd: true
+# expect: ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])
+# expect: exit 2, not passed on
+# mode: check
+# skip: until the commands know data words
+
+uses console, process, state, fs.read, fs.write
+
+let help = "--help"
+& mkdir (help)
+println (File.exists help)
+
+let dash = "-"
+& mkdir (dash)
+ignore (File.writeAll "-/inside" "")
+& cd (dash)
+println (File.exists "inside")
+& cd ..
+match (& cd ("no-such-folder")) with
+| Ok _ -> println "changed"
+| Error e -> println $"cd: {contains "no-such-folder" e.message}"
+
+let errors () = (File.readAll "errors" ?| "") |> lines
+
+let flag = "-l"
+match (& ls (flag) 2> errors) with
+| Ok _ -> println "listed"
+| Error _ -> println (last (errors ()) ?| "")
+
+// With -P, grep is the program of the system, which could not tell the value from an option.
+let pattern = "-r"
+match (& grep -P (pattern) errors 2> errors) with
+| Ok _ -> println "found"
+| Error e ->
+    println $"exit {e.code}, {if exists (contains "comes from a value") (errors ()) then "not passed on" else "?"}"

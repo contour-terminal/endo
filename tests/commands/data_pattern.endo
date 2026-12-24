@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The names that a pattern finds are no options, but a dash in braces is a written one
+# expect: ./-n
+# expect: a
+# expect: b
+# expect: c
+# expect: b
+# mode: prompt
+
+let put (path: str) (text: str) = ignore (File.writeAll path text)
+
+put "-n" ""
+echo -*
+rm -- -n
+put "-" "a\n"
+put "b" "b\n"
+echo c | cat *
+echo c | cat {-,b}

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A computed argument of rm is the name of a file, also if it looks like an option
+# expect: false true
+# expect: false true
+# expect: false true
+# expect: exit 1, still there: true
+# expect: still there: false
+# mode: check
+# skip: until the commands know data words
+
+uses console, process, fs.read, fs.write
+
+let f = "-rf"
+
+let put (path: str) = ignore (File.writeAll path "")
+
+let show () = println $"{File.exists "-rf"} {File.exists "keep"}"
+
+put "keep"
+
+put "-rf"
+& rm (f)
+show ()
+
+put "-rf"
+& rm ("-rf")
+show ()
+
+put "-rf"
+& rm $"{f}"
+show ()
+
+// Nor does it make another option of what stands behind it.
+put "-rf"
+& mkdir d
+put "d/file"
+match (& rm (f) d 2> errors) with
+| Ok _ -> println "removed"
+| Error e -> println $"exit {e.code}, still there: {File.exists "d/file"}"
+
+// A list passes options along.
+& rm ...([f; "d"])
+println $"still there: {File.exists "d"}"
