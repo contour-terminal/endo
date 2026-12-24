@@ -152,6 +152,20 @@ TEST_CASE("EndingsGroup: a function outside of the circle does not matter")
     }));
 }
 
+TEST_CASE("EndingsGroup: a measure can name a parameter that changes places with another one")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > 0 then g b a else 0\n"
+          "and g (a: i64) (b: i64): i64\n    decreases b\n  = f a b",
+          "f WaitsForProof, g WaitsForProof" },
+        // Without the exchange, nothing changes.
+        { "let rec f (a: i64) (b: i64): i64\n    decreases a\n  = if a > 0 then g a b else 0\n"
+          "and g (a: i64) (b: i64): i64 = f a b",
+          "f NotShown, g NotShown\n2:5 nothing in this 'decreases' changes from one call to the next -> "
+          "name what gets smaller, or write: uses diverge\n" },
+    }));
+}
+
 TEST_CASE("EndingsGroup: large circles")
 {
     // Only the last parameter gets smaller, and each function gets it from the one in front.

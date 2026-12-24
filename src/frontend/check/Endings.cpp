@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <format>
 #include <initializer_list>
@@ -7,7 +8,9 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -296,6 +299,7 @@ namespace
                     else
                         passedOn[std::to_underlying(argument.parameter)].push_back(parameter);
                 }
+            addMixed(passedOn, add);
             while (!open.empty())
             {
                 auto const parameter = open.back();
@@ -303,6 +307,37 @@ namespace
                 std::ranges::for_each(passedOn[std::to_underlying(parameter)], add);
             }
             return changing;
+        }
+
+        /// Finds parameters that get the value of another one of the same function on the way round a circle,
+        /// as when two change places.
+        /// @param passedOn For each parameter those that another function gets it as.
+        /// @param add Called with each parameter that a value of such a mixture can reach.
+        void addMixed(std::vector<std::vector<ParameterId>> const& passedOn,
+                      std::invocable<ParameterId> auto const& add) const
+        {
+            // Parameters that are connected have one value, or change it among themselves.
+            auto groups =
+                std::views::iota(std::size_t { 0 }, passedOn.size()) | std::ranges::to<std::vector>();
+            auto const groupOf = [&](std::size_t parameter) {
+                while (groups[parameter] != parameter)
+                    parameter = groups[parameter] = groups[groups[parameter]];
+                return parameter;
+            };
+            for (auto const from: std::views::iota(std::size_t { 0 }, passedOn.size()))
+                for (auto const to: passedOn[from])
+                    groups[groupOf(from)] = groupOf(std::to_underlying(to));
+            auto mixed = std::unordered_set<std::size_t> {};
+            for (auto const& function: _found.functions)
+            {
+                auto seen = std::unordered_set<std::size_t> {};
+                for (auto const parameter: function.parameters)
+                    if (auto const group = groupOf(std::to_underlying(parameter)); !seen.insert(group).second)
+                        mixed.insert(group);
+            }
+            for (auto const parameter: std::views::iota(std::size_t { 0 }, passedOn.size()))
+                if (mixed.contains(groupOf(parameter)))
+                    add(ParameterId { static_cast<std::underlying_type_t<ParameterId>>(parameter) });
         }
 
         [[nodiscard]] bool changes(WrittenMeasure const& measure, std::vector<bool> const& changing) const
