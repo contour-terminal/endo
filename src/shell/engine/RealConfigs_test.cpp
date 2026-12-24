@@ -86,7 +86,10 @@ struct Fixture
                                          whileAsked();
                                      return std::optional<std::string> { "y" };
                                  } },
-                           { .initFile = root / "init.endo", .completerFolders = {}, .home = home } };
+                           { .initFile = root / "init.endo",
+                             .completerFolders = {},
+                             .moduleFolders = { home / "lib" },
+                             .home = home } };
     PromptLines lines { engine, *trees, around.system.directory, messages, around.requests, &session };
 
     Fixture()
@@ -248,4 +251,32 @@ TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
     fixture.allow("a");
     CHECK(fixture.asked.contains("  harmless: i64\n"));
     CHECK(fixture.asked.contains("  outer: i64\n"));
+}
+
+TEST_CASE("RealConfigs.a_module_of_the_shell")
+{
+    // The user need not know its files, and no question is about them.
+    auto fixture = Fixture {};
+    fixture.write("lib/Shared.endo", "let shared = 1\n");
+    fixture.write("lib/Tools/Text.endo", "let text = 1\n");
+    fixture.write("a/.local-env.endo", "import Shared\nimport Tools.Text\n");
+    fixture.allow("a");
+    CHECK(fixture.asked.contains("  Shared: module\n"));
+    CHECK(fixture.asked.contains("  Tools: module\n"));
+    CHECK(fixture.enter("a").empty());
+    fixture.write("lib/Shared.endo", "let shared = 2\n");
+    auto const again = fixture.enter("a");
+    CAPTURE(again);
+    CHECK_FALSE(again.contains(Changed));
+    CHECK(fixture.hasName("Shared"));
+
+    // The project has others of these names, and one that nobody else has.
+    fixture.write("b/Shared.endo", "let shared = 3\n");
+    fixture.write("b/Tools/Text.endo", "let text = 3\n");
+    fixture.write("b/Own.endo", "let own = 3\n");
+    fixture.write("b/.local-env.endo", "import Shared\nimport Tools.Text\nimport Own\n");
+    fixture.allow("b");
+    CHECK(fixture.asked.contains("  Shared: module   <- hides the module of this name\n"));
+    CHECK(fixture.asked.contains("  Tools: module   <- hides the module of this name\n"));
+    CHECK(fixture.asked.contains("  Own: module\n"));
 }

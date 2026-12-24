@@ -43,6 +43,8 @@ struct SessionPlaces
     std::vector<std::filesystem::path> completerFolders;
     /// The same for the completers that Endo ships. Each is named like the only command that it is for.
     std::vector<std::filesystem::path> shippedCompleterFolders;
+    /// Where the shell looks for modules, wherever a file lies: the user's own and those that come with Endo.
+    std::vector<std::filesystem::path> moduleFolders = {};
     /// The last folder in which configs are looked for on the way up; without it there are none, and
     /// `dirconfig` refuses to work.
     std::optional<std::filesystem::path> home;
@@ -252,11 +254,19 @@ class SessionFiles final: public PartFollower
         std::span<std::string const> argument) const;
 
     /// @param config The config; what it has defined itself while it is active is hidden by nothing.
+    /// @param imports What it imports of its own files.
     /// @param names  The names that it defines.
     /// @return A line for each name. First come all variables of the environment and all names that hide
     ///         something; of the others there are at most MostNames, and the rest is counted.
     [[nodiscard]] std::string describe(std::filesystem::path const& config,
+                                       std::span<frontend::NeededImport const> imports,
                                        std::span<frontend::DefinedName const> names) const;
+
+    /// @param name    The name of a module.
+    /// @param imports What a config imports of its own files.
+    /// @return Whether the shell has another module of this name in its folders.
+    [[nodiscard]] bool hidesModule(std::string_view name,
+                                   std::span<frontend::NeededImport const> imports) const;
 
     void say(std::string_view text);
 

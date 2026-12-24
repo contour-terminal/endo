@@ -18,7 +18,6 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
-#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
@@ -246,13 +245,6 @@ int runInput(std::vector<std::string> const& arguments,
             "endo: standard input is read as a script; for a command as at the prompt, "
             "use: endo -c 'ls -la'");
     return run(NativeTTY::instance(), Name, std::move(program), arguments);
-}
-
-std::vector<std::filesystem::path> withUserModules(std::vector<std::filesystem::path> first)
-{
-    if (auto const config = core::platform::configHome())
-        first.push_back(*config / "endo" / "modules");
-    return first;
 }
 
 int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)

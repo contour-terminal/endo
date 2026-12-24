@@ -34,6 +34,7 @@
 #include "CompileCommand.hpp"
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
+#include "ModuleFolders.hpp"
 #include "Shell.hpp"
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include "engine/EngineCommand.hpp"
@@ -157,6 +158,14 @@ bool isOptionOfShells(std::string_view arg, std::string_view last = "")
 }
 
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
+/// @param parsed The options.
+/// @return The folders where modules are looked for.
+std::vector<std::filesystem::path> moduleFoldersFor(ParsedArgs const& parsed)
+{
+    return endo::moduleFolders(parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>(),
+                               core::LiveEnvironment {});
+}
+
 /// Runs what the options ask for on Isoline.
 /// @param parsed The options.
 /// @return The exit code.
@@ -175,8 +184,7 @@ int runOnIsoline(ParsedArgs const& parsed)
     auto const texts = [](std::vector<std::string_view> const& arguments) {
         return arguments | std::ranges::to<std::vector<std::string>>();
     };
-    auto const folders = endo::engine::withUserModules(
-        parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>());
+    auto const folders = moduleFoldersFor(parsed);
     auto const options = endo::interactive::ShellOptions {
         .profile = parsed.noProfile ? endo::interactive::Profile::LeftOut : endo::interactive::Profile::Used,
         .moduleFolders = folders,
@@ -505,8 +513,10 @@ int main(int argc, char const* argv[])
         std::ignore = _setmode(_fileno(stdout), _O_BINARY);
     #endif
         auto const files = core::platform::NativeFileSystem {};
-        auto searchPaths = parsed.modulePaths | std::ranges::to<std::vector<std::filesystem::path>>();
-        return endo::lsp::StrictLspServer { std::cin, std::cout, files, std::move(searchPaths) }.run();
+        return endo::lsp::StrictLspServer {
+            std::cin, std::cout, files, moduleFoldersFor(parsed), endo::EndoVersionString
+        }
+            .run();
 #else
         return endo::lsp::LspServer {}.run();
 #endif

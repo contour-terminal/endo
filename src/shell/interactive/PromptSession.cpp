@@ -343,6 +343,8 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
         return std::unexpected { std::move(engine.error()) };
     state->engine.emplace(*std::move(engine));
     state->functions.emplace(*state->engine, state->messages);
+    auto places = parts.places;
+    places.moduleFolders = parts.moduleFolders;
     state->sessionFiles.emplace(
         engine::SessionFiles::Parts {
             .engine = *state->engine,
@@ -362,7 +364,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                 },
             .ask = [self = state.get()](std::string_view text) { return self->ask(text); },
         },
-        parts.places);
+        std::move(places));
     state->lines.emplace(*state->engine,
                          *state->trees,
                          parts.workingDirectory,
