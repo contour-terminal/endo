@@ -50,6 +50,15 @@ TEST_CASE("prompt.jobs_that_do_not_exist")
     }
 }
 
+TEST_CASE("prompt.did_you_mean")
+{
+    auto prompt = TestPrompt {};
+    CHECK(prompt("ecoh hi").exitCode == 127);
+    CHECK_THAT(prompt.take(), ContainsSubstring("'ecoh' was not found, did you mean 'echo'?"));
+    std::ignore = prompt("zzz_unlikely");
+    CHECK_FALSE(prompt.take().contains("did you mean"));
+}
+
 TEST_CASE("prompt.set_user_var")
 {
     // ShellIntegration.set_user_var_builtin_writes_to_the_terminal

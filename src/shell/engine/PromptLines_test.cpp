@@ -502,6 +502,40 @@ TEST_CASE("PromptLines.source")
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
 }
 
+TEST_CASE("PromptLines.typed_or_from_a_file")
+{
+    auto around = TestSurroundings {};
+    auto surroundings = around.get();
+    PromptLines const* running = nullptr;
+    auto asked = Texts {};
+    surroundings.services.explainMissing = [&](std::string_view name) {
+        asked.push_back(std::format("{} {}", name, running->isRunningTyped() ? "typed" : "file"));
+        return std::string { ", or so" };
+    };
+    auto engine = Engine::create(surroundings).value();
+    auto trees = FakeTrees {};
+    auto messages = KeptMessages {};
+    auto lines = PromptLines { engine, trees, around.system.directory, messages, around.requests };
+    running = &lines;
+    REQUIRE(around.system.directory.changeDirectory(around.directory.path()));
+    auto const missing = [](std::string const& name) {
+        return sessionTree(
+            { .name = name,
+              .statements = runStage(std::format(R"((program @1:1-1:9 (string "{}" 2 @1:1-1:9)))", name)) });
+    };
+
+    std::ofstream { around.directory / "file.endo" } << "file";
+    trees.lines["file"].parts.emplace_back(missing("nosuch-b"));
+    auto& line = trees.lines["line"];
+    line.parts.emplace_back(missing("nosuch-a"));
+    line.parts.emplace_back(runningBuiltin("s", "source", "file.endo"), PartEnd::Failed);
+    line.parts.emplace_back(missing("nosuch-c"), PartEnd::Failed);
+    CHECK(lines.runLine("line").exitCode == 127);
+    CHECK(asked == Texts { "nosuch-a typed", "nosuch-b file", "nosuch-c typed" });
+    CHECK_FALSE(lines.isRunningTyped());
+    CHECK(messages.take().front().contains("'nosuch-a' was not found, or so"));
+}
+
 TEST_CASE("PromptLines.source_of_a_mistake")
 {
     auto fixture = Fixture {};

@@ -216,7 +216,9 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
 
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
+        _isRunningTyped = ending == Ending::CanFollow;
         auto const outcome = _engine->run(tree, modules, layer);
+        _isRunningTyped = false;
         show(outcome.message, outcome.place);
         show(outcome.closing);
         result.exitCode = outcome.exitCode;
