@@ -7,13 +7,14 @@ under `isoline::debug`; `src/debugger/` turns instructions into lines and variab
 |---|---|
 | Breakpoints on lines, also while the program runs | Complete |
 | Continue, step over, into and out, pause | Complete |
-| Stack, scopes, variables and their parts | Complete; the fields of records and cases have no type |
+| Stack, scopes, variables and their parts | Complete |
 | Output and end of the program as events | Complete |
 | Ending the program: nothing more of it runs but cleanup | Complete |
 | `launch` with arguments, `stopOnEntry`, `noDebug` | Complete |
-| Conditions, hit counts and log messages of breakpoints | Not yet |
+| Conditions, hit counts and log messages of breakpoints | Complete |
+| Evaluating expressions without effects, watches | Complete; not those that call a function of a variable or read a `ref` |
 | Breakpoints on functions and on errors | Not yet |
-| Evaluating expressions, watches, changing variables | Not yet |
+| Changing variables | Not yet |
 | Input for the program | Not yet |
 | `attach`, and debugging what is typed at the prompt | Not yet |
 

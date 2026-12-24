@@ -185,6 +185,57 @@ def stops_with_variables(endo: str, folder: Path) -> None:
         editor.expect_end()
 
 
+def computes_expressions(endo: str, folder: Path) -> None:
+    with Editor(endo, folder) as editor:
+        program = write(folder, PROGRAM)
+        editor.ask("initialize", adapterID="endo")
+        editor.ask("launch", program=str(program))
+        editor.event("initialized")
+        breakpoints = [
+            {"line": 6, "logMessage": "sum {sum}, n {n}"},
+            {"line": 6, "condition": "n == 4"},
+            {"line": 6, "condition": "n / 0 == 1", "hitCondition": "2"},
+        ]
+        answer = editor.ask("setBreakpoints", source={"path": str(program)}, breakpoints=breakpoints)
+        expect("breakpoints", [each["verified"] for each in answer["breakpoints"]], [True] * 3)
+        editor.ask("configurationDone")
+
+        # The condition that fails is told, and stops the program.
+        stop = editor.event("stopped")
+        expect("reason with the failed condition", "n / 0 == 1" in stop["text"], True)
+        editor.ask("continue", threadId=1)
+        editor.event("stopped")
+        frame = editor.ask("stackTrace", threadId=1)["stackFrames"][0]["id"]
+
+        def value(expression: str) -> tuple[str, str]:
+            answer = editor.ask("evaluate", expression=expression, frameId=frame, context="watch")
+            return answer["result"], answer["type"]
+
+        def refusal(expression: str) -> str:
+            try:
+                return f"no refusal, but {value(expression)}"
+            except Failure as failure:
+                return str(failure).removeprefix("evaluate: ")
+
+        expect("a variable", value("n"), ("4", "i64"))
+        expect("functions", value("numbers |> map (_ * 2) |> filter (_ > n + 2)"), ("[8]", "list<i64>"))
+        expect("a function of the program", value("total numbers 100"), ("107", "i64"))
+        expect("a failed check", refusal("numbers[9]").startswith("check failed: "), True)
+        expect("effects", refusal("println n").startswith("the expression uses console"), True)
+        endless = "let mut left = 9000000000000\nfor _ in 1..9000000000000 do\n    left <- left - 1\nleft"
+        expect("what takes too long", refusal(endless), "it takes too long")
+
+        editor.ask("continue", threadId=1)
+        expect("exit code of the program", editor.event("exited")["exitCode"], 0)
+        printed = [each["body"] for each in editor.kept if each.get("event") == "output"]
+        told = "".join(each["output"] for each in printed if each["category"] == "console")
+        expect("messages", "sum 10, n 3" in told and "sum 13, n 4" in told, True)
+        text = "".join(each["output"] for each in printed if each["category"] == "stdout")
+        expect("output of the program", text.replace("\r\n", "\n"), "from a command\nanswer 17\n")
+        editor.ask("disconnect")
+        editor.expect_end()
+
+
 def runs_nothing_more_after_a_stop(endo: str, folder: Path) -> None:
     with Editor(endo, folder) as editor:
         editor.start(write(folder, LINES), [4])
@@ -237,6 +288,7 @@ def ends_a_command_when_told_by_a_signal(endo: str, folder: Path) -> None:
 
 CHECKS = [
     stops_with_variables,
+    computes_expressions,
     runs_nothing_more_after_a_stop,
     ends_when_the_editor_goes,
     ends_a_command_when_the_editor_goes,

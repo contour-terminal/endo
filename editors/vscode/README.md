@@ -6,7 +6,8 @@ Language support and debugging for the [Endo](https://github.com/contour-termina
 
 - **Syntax highlighting** -- TextMate grammar covering keywords, strings (shell-style, literal, and F#-style interpolated), numbers, size/timespan literals, comments, operators, and types
 - **Language intelligence** (via LSP) -- mistakes with quick fixes, hover info, completions, signature help, go-to-definition, references, rename, outline, call hierarchy, inlay hints, formatting
-- **Debugging** -- breakpoints on lines, steps, pause, the stack, and variables with their types
+- **Debugging** -- breakpoints on lines, with conditions, hit counts and log messages, steps, pause, the
+  stack, variables with their types, and watches
 - **Code snippets** -- common patterns like `let`, `fun`, `match`, `if`, `for`, `type`, `seq`, `try`
 - **Zero-config F5** -- press F5 on any `.endo` file to debug it immediately, no `launch.json` required
 
