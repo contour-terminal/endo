@@ -17,6 +17,7 @@
 #include <frontend/Analysis.hpp>
 #include <frontend/AnalysisEffects.hpp>
 #include <frontend/AnalysisNames.hpp>
+#include <frontend/AnalysisOwners.hpp>
 #include <frontend/check/TreeUses.hpp>
 
 namespace endo::frontend
@@ -435,6 +436,12 @@ SymbolFacts Analysis::factsOf(Symbol const& symbol) const
 {
     return effectChecks() == EffectChecks::On ? factsOfSymbol(*this, _data->catalogue, symbol)
                                               : SymbolFacts {};
+}
+
+std::vector<std::string> Analysis::ownersOf(Symbol const& symbol,
+                                            std::span<std::string const> parameters) const
+{
+    return ownersOfSymbol(*this, _data->file.examined.ownership, _data->catalogue, symbol, parameters);
 }
 
 Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):

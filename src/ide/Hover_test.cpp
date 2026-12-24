@@ -389,6 +389,40 @@ TEST_CASE("Hover: what is not declared is shown", "[ide][hover][effects]")
     CHECK(inTools("let f^ (g: i64 -> unit): unit = g 1\n") == "let f : (g: i64 -> unit) -> unit");
 }
 
+TEST_CASE("Hover: who closes what goes in and comes out", "[ide][hover]")
+{
+    constexpr auto New = std::string_view { "\ngives a new value: whoever calls it closes it" };
+    constexpr auto Unknown = std::string_view { "\nwho closes the result is not known" };
+    auto const files = std::vector<FileEntry> {
+        { .path = "/p/Tools.endo",
+          .content = "let make (p: str): result<FileHandle, str>\n    uses fs.read, fs.write\n"
+                     "  = File.open p \"r\"\n"
+                     "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n" }
+    };
+    // It is known whether effects are checked or not.
+    for (auto const effects: { EffectChecks::Off, EffectChecks::On })
+    {
+        auto const hover = [&](std::string_view text) {
+            return hoverOf(text, files, effects);
+        };
+        CHECK(hover("import Tools\nlet use a = (Tools.ma^ke \"a\")?").contains(New));
+        CHECK(hover("import Tools\nlet f (h: FileHandle) = Tools.ha^nd ignore h").contains("\nmay keep 'h'"));
+        // Of two definitions of a script, the one that is meant counts.
+        CHECK(hover("let f (h: FileHandle) = h\nlet f^ (p: str) = File.open p \"r\"").contains(New));
+        CHECK_FALSE(hover("let f^ (h: FileHandle) = h\nlet f (p: str) = File.open p \"r\"").contains("\n"));
+        // Local ones.
+        CHECK(hover("let f () =\n    let ma^ke (p: str) = File.open p \"r\"\n    make \"a\"").contains(New));
+        CHECK_FALSE(hover("let f (h: FileHandle) =\n    let get^ () = h\n    get ()").contains("clos"));
+        CHECK(hover("let f (work: FileHandle -> FileHandle) (h: FileHandle) = wo^rk h").contains(Unknown));
+        // What is built in.
+        CHECK(hover("let f (p: str) = File.op^en p \"r\"").contains(New));
+        CHECK(hover("let f (xs: list<i64>) = hea^d xs").contains(Unknown));
+        CHECK_FALSE(hover("print^ln 1").contains("clos"));
+        CHECK_FALSE(hover("ex^it 1").contains("clos"));
+        CHECK_FALSE(hover("ignore (So^me 1)").contains("clos"));
+    }
+}
+
 TEST_CASE("Hover: definitions that a later one hides", "[ide][hover][effects]")
 {
     CHECK(checkedHoverOf("let mut n^ = 1\nn <- 2\nlet n = 5\nignore n")

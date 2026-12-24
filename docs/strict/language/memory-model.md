@@ -116,6 +116,11 @@ while it is in use loses data. The warning comes for
 - what an arm of a `try` takes out of an `Error`;
 - the files of a list that a `for` goes through, if one of the above holds for the list.
 
+What Endo has found out about a function stands in its hover in the editor, and in the file that
+[`endo check --signatures`](check.md#signatures) writes: `may keep 'h'`, `gives a new value: whoever calls it closes it` or
+`who closes the result is not known`. If neither line is there about a result that can hold a file, that belongs to a name,
+such as a parameter.
+
 There is also a warning for a new file that no name takes: `| Ok _ -> …`, a `_` behind arms that do not take the file,
 `ignore (File.open …)`, `(File.open …).isOk`, or one that is passed directly to a function other than `File.close`.
 Nothing in the program closes such a file, unless that function does. `for r in map openLog folders do match r with …`

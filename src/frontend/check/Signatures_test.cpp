@@ -17,6 +17,7 @@
 #include <frontend/check/EffectPlaces.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/OwnershipRemarks.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -48,7 +49,7 @@ namespace
     for (auto const& each: file.diagnostics)
         if (each.severity == Severity::Error)
             return std::format("{}:{} {}", each.range.line, each.range.column, each.message);
-    auto const text = signaturesOf(file.typed, file.imported, source);
+    auto const text = signaturesOf(file, builtInLibrary().catalogue);
     auto const header = std::format("{}\n", SignatureHeader);
     REQUIRE(text.starts_with(header));
     return text.substr(header.size());
@@ -110,6 +111,9 @@ val largest<'a: ordered> : (xs: list<'a>) -> option<'a>
 val average : (xs: list<i64>) -> option<i64>
 #   requires xs != []
 val twice : (f: 'a -> 'a) -> (x: 'a) -> 'a
+#   may keep 'f'
+#   may keep 'x'
+#   who closes the result is not known
 /// Not more than that.
 val Inner.limit : i64
 )");
@@ -291,6 +295,80 @@ TEST_CASE("Signatures: an ending that waits for a proof", "[frontend][signatures
           == "\nval f : (xs: list<i64>) -> i64\n");
 }
 
+TEST_CASE("Signatures: who closes what goes in and comes out", "[frontend][signatures]")
+{
+    /// A definition, and the lines below its type.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view remarks;
+    };
+
+    constexpr auto New = std::string_view { "#   gives a new value: whoever calls it closes it\n" };
+    constexpr auto Unknown = std::string_view { "#   who closes the result is not known\n" };
+    auto const rows = std::vector<Row> {
+        // It gets a file.
+        { "let look (h: FileHandle): bool\n    uses fs.read\n  = (File.readLine h).isOk\n", "" },
+        { "let private isGood (_h: FileHandle): bool = true\nlet save (cell: ref<seq<bool>>) (h: "
+          "FileHandle): unit\n    uses state\n"
+          "  = cell.value <- seq { yield (isGood h) }\n",
+          "#   may keep 'h'\n" },
+        { "let hand (work: FileHandle -> unit) (h: FileHandle): unit = work h\n", "#   may keep 'h'\n" },
+        { "let hook (f: list<str> -> str -> list<Completion>): unit\n    uses state\n"
+          "  = Completion.register \"a\" f\n",
+          "#   may keep 'f'\n" },
+        { "let put (cell: ref<'a>) (x: 'a): unit\n    uses state\n  = cell.value <- x\n",
+          "#   may keep 'x'\n" },
+        { "let count (cell: ref<i64>) (n: i64): unit\n    uses state\n  = cell.value <- n\n", "" },
+        // It gives one, also inside of something.
+        { "let make (p: str): result<FileHandle, str>\n    uses fs.read, fs.write\n  = File.open p \"r\"\n",
+          New },
+        { "type Log = { file: FileHandle; name: str }\n"
+          "let make (p: str): result<Log, str>\n    uses fs.read, fs.write\n  =\n"
+          "    match File.open p \"r\" with\n"
+          "    | Ok h -> Ok { file = h; name = p }\n"
+          "    | Error e -> Error e\n",
+          New },
+        { "let same (h: FileHandle): FileHandle = h\n", "" },
+        { "let private first (): FileHandle = unreachable\nlet manual log = first ()\nlet current (): "
+          "option<FileHandle> = Some log\n",
+          "" },
+        { "let private first (): FileHandle = unreachable\nlet manual log = first ()\n"
+          "let either (c: bool): result<FileHandle, str>\n    uses fs.read, fs.write\n"
+          "  = if c then Ok log else File.open \"a\" \"r\"\n",
+          Unknown },
+        // What a function gives is up to the caller, and so is what a type variable stands for.
+        { "let withFile (p: str) (work: FileHandle -> 'a): result<'a, str>\n    uses fs.read, fs.write\n  =\n"
+          "    let use file = (File.open p \"r\")?\n    Ok (work file)\n",
+          Unknown },
+        { "let id (x: 'a): 'a = x\n", "" },
+        { "let top (xs: list<'a>): option<'a> = head xs\n", Unknown },
+        { "let largest (xs: list<'a>): option<'a> = head (sort xs)\n", "" },
+        // A property.
+        { "let Log with\n    get (): result<FileHandle, str>\n        uses fs.read, fs.write\n"
+          "      = File.open \"log\" \"r\"\n",
+          "#   get uses fs.read, fs.write\n#   gives a new value: whoever calls it closes it\n" },
+        { "let Hook with\n    set (f: unit -> str) = ignore f\n",
+          "#   set\n#   may keep what is assigned to it\n" },
+    };
+    auto const remarksIn = [](std::string const& text) {
+        auto remarks = std::string {};
+        for (auto const line: text | std::views::split('\n'))
+            if (auto const each = std::string_view { line }; each.starts_with("#   "))
+                remarks.append(each).append("\n");
+        return remarks;
+    };
+    for (auto const& [source, remarks]: rows)
+    {
+        INFO(source);
+        auto const text = signatures(source);
+        INFO(text);
+        CHECK(text.contains("val "));
+        CHECK(remarksIn(text) == remarks);
+        CHECK(canBeRead(text));
+    }
+}
+
 TEST_CASE("Signatures: types of other modules have their names", "[frontend][signatures]")
 {
     CHECK(signatures("import Prices\nopen Prices\ntype Item = { price: Price }\n"
@@ -307,7 +385,7 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
     auto file = examined(Source);
     REQUIRE(file.typed.effects.has_value());
     file.typed.effects.reset();
-    auto const text = signaturesOf(file.typed, file.imported, Source);
+    auto const text = signaturesOf(file, builtInLibrary().catalogue);
     CHECK(
         text
         == std::format("{}\n"
@@ -328,7 +406,7 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
 
 TEST_CASE("Signatures: which files were written by the command", "[frontend][signatures]")
 {
-    CHECK(hasSignatureHeader(signaturesOf(examined("").typed, {}, "")));
+    CHECK(hasSignatureHeader(signaturesOf(examined(""), builtInLibrary().catalogue)));
     CHECK(hasSignatureHeader(std::format("{}\r\nval a : i64\r\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("{} Or do.\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("\n{}\n", SignatureHeader)));
@@ -341,6 +419,7 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
     constexpr auto MostPasses = 3;
     auto count = 0;
     auto compared = 0;
+    auto keeping = std::ptrdiff_t { 0 };
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
         auto source = program.source;
@@ -356,13 +435,14 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             continue;
         ++count;
         INFO(program.name);
-        auto const text = signaturesOf(file.typed, file.imported, source);
+        auto const text = signaturesOf(file, builtInLibrary().catalogue);
         INFO(text);
         CHECK(text.ends_with('\n'));
-        CHECK_FALSE(text.contains("not known"));
+        CHECK_FALSE(text.contains("type is not known"));
+        CHECK_FALSE(text.contains("effects are not known"));
         CHECK(canBeRead(text));
         // Nothing is missing.
-        auto const offered = interfaceOf(file.typed, {}, file.imported);
+        auto const offered = interfaceOf(file.typed, {}, file.imported, &file.ownership);
         auto const entryOf = [&](std::string_view name) {
             auto const position = std::min(text.find(std::format("\nval {} : ", name)),
                                            text.find(std::format("\nval {}<", name)));
@@ -406,6 +486,40 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             CHECK((value.effects->type.shown.value_or(std::vector<uint32_t> {}).empty()
                    || entry.contains("refFree") || entry.contains(": comparable")
                    || entry.contains(": ordered")));
+            if (value.kind != ValueKind::Value)
+                continue;
+            auto const& types = value.type->types;
+            auto const isAny = [&](endo::typedtree::Type const& type) {
+                auto const* const variable = std::get_if<endo::typedtree::TypeVariable>(&type);
+                return variable != nullptr && value.type->variables.at(variable->index).empty();
+            };
+            auto kept = std::ptrdiff_t { 0 };
+            auto surelyShown = std::ptrdiff_t { 0 };
+            auto number = std::size_t { 0 };
+            auto result = value.type->type;
+            while (auto const* const function = std::get_if<endo::typedtree::FunctionType>(&types[result]))
+            {
+                auto const& parameter = types[function->parameter];
+                auto const isKept = number >= value.sources.stored.size()
+                                    || value.sources.stored[number] != StoredArgument {};
+                kept += isKept ? 1 : 0;
+                surelyShown +=
+                    isKept
+                            && (isAny(parameter)
+                                || std::holds_alternative<endo::typedtree::FunctionType>(parameter))
+                        ? 1
+                        : 0;
+                result = function->result;
+                ++number;
+            }
+            auto const shown =
+                std::ranges::distance(entry | std::views::split(std::string_view { "#   may keep " })) - 1;
+            CHECK(shown >= surelyShown);
+            CHECK(shown <= kept);
+            keeping += shown;
+            CHECK((!value.sources.isUnsure || number == 0 || !isAny(types[result])
+                   || entry.contains(UnknownOwner)));
+            CHECK((!entry.contains(GivesNewValue) || (value.sources.hasNew && !value.sources.isUnsure)));
         }
         // The catalogue has no conditions, no named types and no such limit.
         if (text.contains(" where ") || text.contains("refFree")
@@ -426,7 +540,7 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
         auto loaded = load(text);
         if (!loaded)
         {
-            // Signatures do not say yet which functions keep what they get. The catalogue wants to know.
+            // Which functions keep what they get stands in comments. The catalogue wants to have a word.
             auto lines = text | std::views::split('\n') | std::ranges::to<std::vector<std::string>>();
             for (auto const& each: loaded.error())
                 if (each.message.contains("takes code that it could keep"))
@@ -461,6 +575,7 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
     }
     CHECK(count > 300);
     CHECK(compared > 300);
+    CHECK(keeping > 5);
 }
 
 TEST_CASE("Signatures: the last definition of each name of a session", "[frontend][signatures]")
@@ -472,6 +587,6 @@ TEST_CASE("Signatures: the last definition of each name of a session", "[fronten
                                                "let private old = 2\n" };
     auto const file = examined(Source, {}, "/init.endo");
     REQUIRE(file.typed.resolved.kind == endo::typedtree::FileKind::Session);
-    CHECK(signaturesOf(file.typed, file.imported, Source)
+    CHECK(signaturesOf(file, builtInLibrary().catalogue)
           == std::format("{}\n\nval f : (s: str) -> str\n", SignatureHeader));
 }

@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <ranges>
 #include <span>
 #include <string>
@@ -62,9 +63,15 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
             { .file = typed, .catalogue = *catalogue, .imported = {}, .part = nullptr, .ownership = nullptr }
         };
         auto const sources = ValueSources { typed, values }.functions();
+        auto nodes = std::map<std::string, syntax::NodeId, std::less<>> {};
+        for (auto const& [binding, name]:
+             std::views::zip(typed.resolved.bindings, interfaceNamesOf(typed.resolved)))
+            if (name && binding.kind != BindingKind::Setter)
+                nodes.insert_or_assign(*name, binding.node);
         for (auto const& [name, type]: typed.exports)
         {
-            auto const known = sources.find(name);
+            auto const node = nodes.find(name);
+            auto const known = node == nodes.end() ? sources.end() : sources.find(node->second);
             limits.emplace(
                 libraryNameOf(file.name, name),
                 BodyFacts { .variables = type.variables,
