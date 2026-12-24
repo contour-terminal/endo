@@ -262,7 +262,6 @@ TEST_CASE("Debugger.steps_stop_where_a_person_expects_it")
         { "docs/own_errors.endo",
           { 28 },
           { 28, 23, 17, 18, 19, 24, 23, 17, 18, 24, 25, 26, 23, 17, 18, 19, 20, 24, 25 } },
-        { "docs/lazy_values.endo", { 13, 18, 21, 25 }, { 13, 18, 21, 14, 15, 25 } },
         // Sequences run where they are used.
         { "docs/sequences.endo", { 18, 22, 27, 28, 29, 28, 29, 28, 29, 28 }, {} },
     }));
@@ -291,6 +290,20 @@ TEST_CASE("Debugger.steps_through_loops_in_loops_and_values_over_several_lines")
                                       "println table\n" };               // 14
     CHECK(Debugged { source, StopAtStart::Yes }.walk(ResumeKind::StepOver)
           == Lines { 3, 5, 6, 7, 8, 9, 9, 10, 8, 9, 9, 10, 11, 12, 13, 12, 13, 12, 14 });
+}
+
+TEST_CASE("Debugger.steps_into_a_lazy_value_where_it_is_computed")
+{
+    auto const source = std::string { "uses console\n"              // 1
+                                      "let answer = lazy {\n"       // 2
+                                      "    let six = 6\n"           // 3
+                                      "    six * 7\n"               // 4
+                                      "}\n"                         // 5
+                                      "println answer\n"            // 6
+                                      "println (force answer)\n"    // 7
+                                      "println (force answer)\n" }; // 8
+    CHECK(Debugged { source, StopAtStart::Yes }.walk(ResumeKind::StepOver) == Lines { 2, 6, 7, 8 });
+    CHECK(Debugged { source, StopAtStart::Yes }.walk(ResumeKind::StepIn) == Lines { 2, 6, 7, 3, 4, 8 });
 }
 
 TEST_CASE("Debugger.finally_is_seen_on_both_ways")
