@@ -194,6 +194,9 @@ TEST_CASE("Engine.contracts_are_checked")
             "self",
             "println (M.tryPort 0)" },
           "check failed 1 check failed: division by zero" },
+        { { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    println x", "f 1" }, "completed 0 1\n" },
+        { { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    println x", "f 0" },
+          "check failed 1 check failed: the condition of an 'ensures' does not hold" },
         // The names of the parameters stand for the parts of a tuple.
         { { "let first ((a, b): (i64, i64)): i64\n    requires a < b\n  = a", "println (first (1, 2))" },
           "completed 0 1\n" },

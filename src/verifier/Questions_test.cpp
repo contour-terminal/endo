@@ -387,6 +387,11 @@ TEST_CASE("verifier.types_with_a_condition")
         { "let f (n: i64): (i64 where self > n) = n\n", "ensures!" },
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = m\n", "ensures!" },
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = n\n", "ensures" },
+        // The value of a definition
+        { "let x: (i64 where self > 0) = 5\nlet y = 100 / x\n", "ensures, overflow, divisionByZero" },
+        { "let x: (i64 where self >= 0) = 0\nlet y = 100 / x\n", "ensures, overflow, divisionByZero!" },
+        { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    100 / x\n",
+          "ensures!, overflow, divisionByZero" },
         // Records and cases
         { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 1; b = 2 }\n", "where" },
         { "type R = { a: i64; b: i64 } where self.a < self.b\nlet f () = { a = 2; b = 1 }\n", "where!" },

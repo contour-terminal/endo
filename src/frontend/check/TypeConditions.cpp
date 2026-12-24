@@ -82,7 +82,12 @@ namespace
                 else if (auto* const let = std::get_if<syntax::Let>(&node))
                 {
                     for (auto& binding: let->bindings)
+                    {
                         lift(binding);
+                        // What can be assigned to would need a check at each assignment.
+                        if (let->kind != syntax::LetKind::Mutable)
+                            liftOfValue(binding);
+                    }
                 }
                 else if (auto* const property = std::get_if<syntax::PropertyDecl>(&node))
                 {
@@ -119,6 +124,17 @@ namespace
             binding.clauses.conditions.insert(binding.clauses.conditions.begin(),
                                               std::make_move_iterator(lifted.begin()),
                                               std::make_move_iterator(lifted.end()));
+        }
+
+        /// The condition in the type of a value is an `ensures` of its definition.
+        static void liftOfValue(syntax::Binding& binding)
+        {
+            if (!binding.parameters.empty() || !binding.type
+                || !std::holds_alternative<syntax::NamePattern>(binding.target->node))
+                return;
+            auto lifted = std::vector<syntax::Clause> {};
+            lift(binding.type, syntax::ClauseKind::Ensures, binding.body->id, lifted);
+            std::ranges::move(lifted, std::back_inserter(binding.clauses.conditions));
         }
 
         static void lift(syntax::TypePtr& type,
