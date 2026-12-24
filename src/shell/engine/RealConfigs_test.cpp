@@ -230,6 +230,16 @@ TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
     CHECK(fixture.asked.empty());
 }
 
+TEST_CASE("RealConfigs.a_mistake_comes_with_its_repair")
+{
+    auto fixture = Fixture {};
+    fixture.write("a/.local-env.endo", "export MODE=dev\n");
+    auto const answer = fixture.session.runDirconfig({ { "allow", (fixture.home / "a").string() } });
+    REQUIRE_FALSE(answer.has_value());
+    CHECK(answer.error().message.contains("'export' is not available in files"));
+    CHECK(answer.error().message.contains("fix: write let export MODE = \"dev\""));
+}
+
 TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
 {
     auto fixture = Fixture {};
