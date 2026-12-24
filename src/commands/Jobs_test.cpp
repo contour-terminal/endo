@@ -3,12 +3,14 @@
 #include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -105,7 +107,20 @@ class Terminal
         std::ignore = nativeProcesses().sendSignal(_shell, SIGKILL);
         // First, since on macOS a process ends only once its terminal has shown all of its output.
         close(_keyboard);
-        std::ignore = nativeProcesses().wait(_shell);
+        auto const deadline = std::chrono::steady_clock::now() + 20s;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            auto const end = nativeProcesses().wait(_shell, endo::platform::WaitFlag::NoHang);
+            if (!end || !end->running)
+                return;
+            std::this_thread::sleep_for(5ms);
+        }
+        std::cerr << std::format(
+            "The shell of '{}', process {}, is still there 20 s after SIGKILL: the system "
+            "does not let it go.\n",
+            Catch::getResultCapture().getCurrentTestName(),
+            _shell)
+                  << std::flush;
     }
 
     Terminal(Terminal const&) = delete;

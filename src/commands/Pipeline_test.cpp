@@ -131,6 +131,7 @@ class Watchdog
             if (auto const process = nativeProcesses().spawn(config))
                 std::ignore = nativeProcesses().wait(*process);
         });
+        // The system can hold some programs back and not this one.
         std::cerr << (mayStart ? "Another program starts and ends as usual.\n"
                                : "Another program does not start or end either: the system holds it back.\n")
                   << std::flush;
@@ -138,14 +139,24 @@ class Watchdog
                 auto const own = endo::platform::nativeSystemInformation().ownProcess();
                 for (auto const& each: endo::platform::createNativeProcessProvider()->listProcesses())
                     if (std::cmp_equal(each.ppid, own))
-                        std::cerr << std::format("Left: {} {}\n", each.pid, each.command) << std::flush;
+                        std::cerr << std::format(
+                            "Left: {} {}{}\n",
+                            each.pid,
+                            each.command,
+                            each.command.contains("test-endo-com")
+                                ? " (has not begun its program, so the system holds it back)"
+                                : "")
+                                  << std::flush;
             }))
             std::cerr << "The system does not tell which programs are left.\n" << std::flush;
         auto const hasEnded = endsWithin(LongerLook);
         auto const took =
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start);
-        std::cerr << std::format(
-            "After {} s it {}.\n", took.count(), hasEnded ? "has ended by itself" : "still hangs")
+        // If this process is there much longer than that, the system does not let it go.
+        std::cerr << std::format("After {} s it {}. This process ends at {:%T} UTC.\n",
+                                 took.count(),
+                                 hasEnded ? "has ended by itself" : "still hangs",
+                                 std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()))
                   << std::flush;
         std::_Exit(EXIT_FAILURE);
     }

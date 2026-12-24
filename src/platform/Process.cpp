@@ -285,9 +285,12 @@ std::expected<core::platform::ProcessId, core::platform::PlatformError> PosixPro
         // held back: the system asks nobody whether this process may take the terminal.
         if (config.processGroup.has_value())
         {
-            setpgid(0, config.processGroup.value());
-            if (config.foregroundTerminal != core::platform::InvalidHandle)
-                tcsetpgrp(config.foregroundTerminal, getpgrp());
+            auto const group = *config.processGroup == 0 ? getpid() : *config.processGroup;
+            setpgid(0, group);
+            // It is still in the group of the parent if the wanted one has ended already. That must not get
+            // the terminal from here; the parent decides then.
+            if (config.foregroundTerminal != core::platform::InvalidHandle && getpgrp() == group)
+                tcsetpgrp(config.foregroundTerminal, group);
         }
 
         // Reset signals to default behavior.
