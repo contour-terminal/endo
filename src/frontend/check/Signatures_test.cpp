@@ -283,7 +283,8 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             REQUIRE(read != nullptr);
             CHECK(toString(read->type, read->effects)
                   == toString(value->second.type.value(), value->second.effects.value().type));
-            CHECK(read->effects == value->second.effects->type);
+            // The catalogue has no refFree, so it cannot know which variables are shown.
+            CHECK(read->effects.arrows == value->second.effects->type.arrows);
             ++compared;
         }
     }
