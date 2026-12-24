@@ -140,7 +140,9 @@ share.endo:4:61: this can divide by zero, for example with total = 0, people = 0
 - An `assume` and a condition that is [only read so far](#what-does-not-work-yet) are errors here, since nothing proves
   them. So is a loop or recursion that is not shown to end, unless the file says `uses diverge`.
 - The prompt, `endo -c` and session files such as `init.endo` run without a proof.
-- The proof is made each time before the program starts, which takes a moment. The checks stay in the running program.
+- What Z3 has shown is kept in the folder `endo/proofs` of your caches, such as `~/.cache`, so a program that has not
+  changed starts without asking it again. You can delete that folder at any time.
+- The checks stay in the running program.
 
 **What a proof does not cover:**
 

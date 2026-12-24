@@ -6,6 +6,8 @@ add_library(endo-verifier STATIC
     DirectSolver.hpp
     InstalledSolver.cpp
     InstalledSolver.hpp
+    KeptProofs.cpp
+    KeptProofs.hpp
     Messages.cpp
     Messages.hpp
     Proofs.cpp
@@ -35,6 +37,7 @@ enable_clang_tidy(endo-verifier)
 if(ENDO_TESTING)
     add_executable(test-endo-verifier
         test_main.cpp
+        KeptProofs_test.cpp
         Messages_test.cpp
         SmtLib_test.cpp
         SolverProcess_test.cpp

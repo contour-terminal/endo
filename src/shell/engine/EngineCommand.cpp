@@ -18,6 +18,7 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <print>
 #include <string>
@@ -127,6 +129,18 @@ namespace
             });
     }
 
+    /// @param program The path of a program, or what stands for one.
+    /// @return The solver that proves it, and that keeps what it has shown if there is a folder for that.
+    [[nodiscard]] std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError> solverFor(
+        std::filesystem::path const& program)
+    {
+        auto const caches = core::platform::cacheHome();
+        if (!caches)
+            return verifier::openInstalledSolver();
+        return verifier::openKeepingSolver(
+            core::platform::NativeFileSystem::instance(), *caches / "endo" / "proofs", program);
+    }
+
     /// Compiles source. A `#!` line stays: it is a comment, and the places count it.
     /// @param path Its file, or what stands for one.
     [[nodiscard]] std::expected<program::Program, Messages> compileText(
@@ -143,7 +157,7 @@ namespace
                                 program::EmbeddedLibrary::instance(),
                                 frontend::DefaultEffectChecks,
                                 codegen::InterruptChecks::InLongRuns,
-                                { .demand = demand, .solver = verifier::openInstalledSolver })
+                                { .demand = demand, .solver = [&] { return solverFor(path); } })
             .transform_error(
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }

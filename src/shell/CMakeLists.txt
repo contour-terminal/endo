@@ -409,6 +409,8 @@ if(ENDO_TESTING)
         )
         set_tests_properties(${_name} PROPERTIES
             TIMEOUT 300
+            # Proofs are kept there, and not among those of the user.
+            ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-caches"
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:endo-test-program>")
     endforeach()
 

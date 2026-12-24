@@ -107,8 +107,10 @@ namespace
             return failed("effects are not checked");
         auto const solver =
             request.solver ? request.solver() : std::unexpected { verifier::SolverError::NotFound };
+        constexpr auto NoSolver =
+            std::string_view { "the solver Z3, which comes with endo, is missing or does not start" };
         if (!solver)
-            return failed("the solver Z3, which comes with endo, is missing or does not start");
+            return failed(NoSolver);
 
         auto modules = verifier::Modules {};
         for (auto const& file: files)
@@ -120,8 +122,13 @@ namespace
             auto& file = files[index];
             if (!needed[index])
                 continue;
-            if (!proving::addProofErrors(file, modules, **solver, proving::Assumptions::Refused))
-                return failed("the solver ended without an answer");
+            // One that keeps proofs starts only now.
+            if (auto const counts =
+                    proving::addProofErrors(file, modules, **solver, proving::Assumptions::Refused);
+                !counts)
+                return failed(counts.error() == verifier::SolverError::NotUnderstood
+                                  ? "the solver gave no answer that endo understands"
+                                  : NoSolver);
             std::ranges::copy_if(file.diagnostics, std::back_inserter(unproven), isError);
         }
         return unproven;
