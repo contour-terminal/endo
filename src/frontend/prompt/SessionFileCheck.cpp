@@ -105,6 +105,21 @@ namespace
             });
     }
 
+    /// @return Where the first `<<` stands in a text, in whatever it stands, also in a string or comment;
+    /// nothing without one. A `<<<` has no lines of text below it, so it does not count.
+    [[nodiscard]] std::optional<std::size_t> hereOperatorIn(std::string_view text)
+    {
+        auto start = text.find("<<");
+        while (start != std::string_view::npos)
+        {
+            auto const end = std::min(text.find_first_not_of('<', start), text.size());
+            if (end - start != 3)
+                return start;
+            start = text.find("<<", end);
+        }
+        return std::nullopt;
+    }
+
     /// @param leftOut What does not run of a file; not empty.
     /// @return One line about it, for the start of the shell.
     [[nodiscard]] Diagnostic summaryOf(std::span<LeftOutStatement const> leftOut,
@@ -685,15 +700,23 @@ namespace
         /// @return Where the text ends that was taken: at the next statement that does not belong to it.
         std::size_t swallow(std::size_t start)
         {
-            // Nobody knows where the text of a `<<` that is not understood ends, so nothing below counts.
-            if (auto const hereLine = lineOfHereOperator(start))
-            {
-                _endedByLine = std::min(*hereLine, _endedByLine.value_or(*hereLine));
-                for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
-                    if (startOfStatement(index) > start)
-                        _verdicts[index] = Verdict::Swallowed;
-                return _lines.source().size();
-            }
+            auto const end = takeWhatIsOpen(start);
+            // Nobody knows where the text of a `<<` that is not understood ends, so nothing below counts. A
+            // line of that text can have ended what is open, such as a `fi`.
+            auto const here = hereOperatorIn(std::string_view { _lines.source() }.substr(start, end - start));
+            if (!here)
+                return end;
+            auto const line = _lines.positionAt(start + *here).line;
+            _endedByLine = std::min(line, _endedByLine.value_or(line));
+            for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
+                if (startOfStatement(index) > start)
+                    _verdicts[index] = Verdict::Swallowed;
+            return _lines.source().size();
+        }
+
+        /// See swallow(), which looks for a `<<` in it.
+        std::size_t takeWhatIsOpen(std::size_t start)
+        {
             // Whether a bracket or operator has taken a command along. Then it takes all up to an empty line,
             // whatever closes it: how those commands are divided is only a guess.
             auto isOpen = false;
@@ -717,24 +740,6 @@ namespace
                 _verdicts[index] = Verdict::Swallowed;
             }
             return _lines.source().size();
-        }
-
-        /// @return The line of the first `<<` between the start of something with a mistake and the next
-        /// statement,
-        ///         in whatever it stands, also in a string or comment; nothing without one.
-        [[nodiscard]] std::optional<uint32_t> lineOfHereOperator(std::size_t start) const
-        {
-            auto next = _lines.source().size();
-            for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
-                if (auto const each = startOfStatement(index); each > start)
-                {
-                    next = each;
-                    break;
-                }
-            auto const found = std::string_view { _lines.source() }.substr(start, next - start).find("<<");
-            if (found == std::string_view::npos)
-                return std::nullopt;
-            return _lines.positionAt(start + found).line;
         }
 
         /// Takes a statement out.

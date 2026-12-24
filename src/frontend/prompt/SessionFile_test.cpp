@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -918,6 +919,78 @@ TEST_CASE("Session files: every line of a file with 'source' runs, or is named",
                 }
                 CHECK(std::ranges::count(test.said, '\n') >= 2);
             }
+}
+
+TEST_CASE("Session files: nothing runs below a '<<' that is refused, in no part", "[frontend][prompt][files]")
+{
+    auto const sentence = [](uint32_t line) {
+        return std::format("did not run, since line {} has a '<<' that is not understood", line);
+    };
+
+    struct Row
+    {
+        std::string_view refused; ///< With the text and what ends it.
+        uint32_t line;            ///< Where its `<<` stands, from 1.
+        uint32_t from = 1;        ///< From where on it is named together with the rest of the file.
+    };
+
+    auto const [refused, line, from] = GENERATE(values<Row>({
+        { .refused = "let f () = cat << EOF\necho mark\nEOF\n", .line = 1 },
+        { .refused = "& cat <<EOF\n& echo mark\nEOF\n", .line = 1 },
+        // A line of the text ends the block.
+        { .refused = "if [ -f x ]; then\nx=\"$(cat <<EOF)\"\nfi\n& echo mark\nEOF\nfi\n", .line = 2 },
+        { .refused = "if [ -f x ]; then\ncat <<A && echo \"$(cat <<B)\"\nfi\n& echo mark\nA\nB\nfi\n",
+          .line = 2 },
+        { .refused = "for x in a b; do\ncat <<EOF\ndone\n& echo mark\nEOF\ndone\n", .line = 2, .from = 2 },
+        { .refused = "for x in a b; do\n& echo a\nx=\"$(cat <<EOF)\"\ndone\n& echo mark\nEOF\ndone\n",
+          .line = 3 },
+    }));
+    CAPTURE(refused);
+    auto const below = std::format("{}& source \"base.endo\"\nlet late = 1\n& echo mark\n", refused);
+    auto test = SourcingFiles {};
+    test.others["base"] = "let other = 1\n";
+
+    SECTION("in the first part")
+    {
+        std::ignore = test.runInit(below);
+        CAPTURE(test.said, test.log);
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK(test.said.contains(std::format("line {} to the end {}", from, sentence(line))));
+        REQUIRE_FALSE(test.leftOut.empty());
+        CHECK(test.leftOut.back().isToTheEnd);
+    }
+    SECTION("in the second part")
+    {
+        test.others["first"] = "let early = 1\n";
+        std::ignore = test.runInit(std::format("& source \"first.endo\"\nlet own = early\n{}", below));
+        CAPTURE(test.said, test.log);
+        CHECK(test.log.starts_with("init 1-1; first 1-1; init 2-"));
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK(test.typeOf("own") == "i64");
+        CHECK(test.said.contains(std::format("line {} to the end {}", from + 2, sentence(line + 2))));
+        REQUIRE_FALSE(test.leftOut.empty());
+        CHECK(test.leftOut.back().isToTheEnd);
+    }
+    SECTION("in a sourced file")
+    {
+        test.others["outer"] = std::format("let above = 1\n{}", below);
+        std::ignore = test.runInit("& source \"outer.endo\"\nlet ok = 1\n");
+        CAPTURE(test.said, test.log);
+        CHECK_FALSE(test.log.contains("base"));
+        CHECK_FALSE(test.log.contains("outer"));
+        CHECK(test.typeOf("above").empty());
+        CHECK(test.typeOf("ok") == "i64");
+    }
+    CHECK_FALSE(test.trees.contains("mark"));
+    CHECK(test.typeOf("late").empty());
+    CHECK(test.typeOf("other").empty());
+}
+
+TEST_CASE("Session files: a '<<<' that is refused takes nothing along", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("if true; then\n& cat <<<word\nfi\n& echo free\n") == "1-3 faulty");
+    CHECK(test.runs("free"));
 }
 
 TEST_CASE("Session files: a config cannot run other files", "[frontend][prompt][files]")
