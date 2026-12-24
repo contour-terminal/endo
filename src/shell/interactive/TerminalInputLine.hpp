@@ -64,8 +64,8 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
 
     void takeTerminal() override;
 
-    void dropTypedAhead() override { _prompt.dropTypedAhead(); }
-
+    void dropTypedAhead() override;
+    void forgetReadKeys() override;
     void giveTerminal() override;
     void withInterrupt(std::function<void()> const& run) override;
     void print(std::vector<std::string> const& lines) override;

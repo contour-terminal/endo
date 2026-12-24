@@ -29,8 +29,8 @@ functional programming.
 | Windows Support (Milestone 4) | Stubs in place | Platform abstraction designed; Windows backends pending |
 | Developer Tools (Milestone 5) | Partial | LSP server with the main features; debugger and profiling pending |
 | Structured Data (Milestone 6) | Largely complete | Structured builtins, pipeline integration |
-| [Language Features](language-features.md) | Not updated | The language of the versions up to 0.2.0 |
-| [Structured Data](structured-data.md) | Not updated | Structured data in the versions up to 0.2.0 |
+| [Language Features](language-features.md) | Not updated | The language of the versions before 0.3.0 |
+| [Structured Data](structured-data.md) | Not updated | Structured data in the versions before 0.3.0 |
 
 ## Milestone Summary
 

@@ -112,6 +112,8 @@ class PreparedInput final: public InputLine
 
     void dropTypedAhead() override { _events->emplace_back("drop"); }
 
+    void forgetReadKeys() override { _events->emplace_back("forget"); }
+
     void giveTerminal() override { _events->emplace_back("give"); }
 
     void withInterrupt(std::function<void()> const& run) override
@@ -321,6 +323,21 @@ TEST_CASE("InteractiveShell.refused_line")
     REQUIRE(drop != fixture.events.begin());
     CHECK(*std::prev(drop) == "take");
     CHECK(std::ranges::find(fixture.events, "run ls") > drop);
+}
+
+TEST_CASE("InteractiveShell.line_ended_by_a_key")
+{
+    // Only what was typed before the key is forgotten, so that happens before anything else is read.
+    auto fixture = Fixture {};
+    fixture.input.inputs = { EnteredLine { "sleep 9" }, EnteredLine { "ls" } };
+    fixture.session.results = {
+        { "sleep 9", { .outcome = { .status = 130, .signal = std::nullopt }, .ending = LineEnding::ByKey } },
+    };
+    CHECK(fixture.shell.run().exitCode == 0);
+    CHECK(std::ranges::count(fixture.events, "forget") == 1);
+    auto const forget = std::ranges::find(fixture.events, "forget");
+    REQUIRE(forget != fixture.events.end());
+    CHECK(*std::next(forget) == "take");
 }
 
 TEST_CASE("InteractiveShell.exit")

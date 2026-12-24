@@ -304,6 +304,11 @@ struct PromptSession::State
             lines->refuseIncomplete(line);
         std::ignore = host.flush();
         shellExit = result.shellExit;
+        // A program can also end with this code by itself; then the line has failed, but was not stopped.
+        ending = result.end == frontend::PartEnd::Stopped && !shellExit
+                         && result.exitCode == commands::StoppedExitCode
+                     ? LineEnding::ByKey
+                     : LineEnding::Own;
         if (shellExit && askToLeave(hasWarned) == Leaving::Refused)
         {
             shellExit.reset();
@@ -374,6 +379,7 @@ struct PromptSession::State
     std::optional<int> shellExit;           ///< See LineResult::shellExit.
     bool hasWarnedOfJobs = false;           ///< Whether askToLeave() has refused, and no line has run since.
     LineFitness fitness = LineFitness::Fit; ///< Of the last line.
+    LineEnding ending = LineEnding::Own;    ///< Of the last line.
     std::string folder;                     ///< The working directory when it was last known.
 };
 
@@ -532,7 +538,8 @@ LineResult PromptSession::run(std::string const& line)
     return { .outcome = outcome,
              .shellExit = _state->shellExit,
              .memory = isKept ? LineMemory::Kept : LineMemory::Forgotten,
-             .fitness = _state->fitness };
+             .fitness = _state->fitness,
+             .ending = outcome.stopped ? LineEnding::ByKey : _state->ending };
 }
 
 PromptConfig PromptSession::setColorScheme(core::tui::ColorScheme scheme)
