@@ -255,6 +255,22 @@ TEST_CASE("Session files: only init.endo runs in part", "[frontend][prompt][file
     CHECK(test.typeOf("ok") == "i64");
 }
 
+TEST_CASE("Session files: only a completer cannot change the shell", "[frontend][prompt][files]")
+{
+    // Tab runs it, while the user types a line.
+    auto const source = std::string { "uses state\nPrompt.layout <- Prompt.Layout.TwoLine\n" };
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced, SessionFile::DirectoryConfig })
+    {
+        auto test = TestFiles {};
+        auto const result = test.runFile(source, kind);
+        CAPTURE(test.messages);
+        CHECK(result.empty());
+    }
+    auto test = TestFiles {};
+    CHECK(test.runFile(source, SessionFile::Completer).starts_with("nothing runs: "));
+    CHECK_FALSE(test.messages.empty());
+}
+
 TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][files]")
 {
     auto const half = End { .end = PartEnd::Failed, .counted = { { "a" } } };
@@ -410,7 +426,8 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         return names ? std::string {} : names.error();
     };
     CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
-    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Wrong\n")
+          == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
 

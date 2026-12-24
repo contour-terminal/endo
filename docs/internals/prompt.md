@@ -269,7 +269,7 @@ Messages in files that promise something of the first table "at the prompt" lose
   `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
   is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
 - **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
-  hide a command, too; and the variables that `let export` sets in the modules it runs, those of the user included. A
+  hide a command, too; and the variables that `let export` sets. A
   config with a mistake has no names, but an error that says why it does not run.
 
 ### D8. Strict and lenient

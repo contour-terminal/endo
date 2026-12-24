@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <format>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <utility>
 

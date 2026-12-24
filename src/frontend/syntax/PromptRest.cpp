@@ -301,12 +301,21 @@ namespace
             return rest.empty() || rest.starts_with('#');
         }
 
+        /// Whether there was something to close.
+        enum class Closed : uint8_t
+        {
+            No,
+            Yes,
+        };
+
         /// Takes out the last thing that ends like this.
-        void close(std::string_view end)
+        Closed close(std::string_view end)
         {
             auto const last = std::ranges::find(_open | std::views::reverse, end, &Open::close);
-            if (last != _open.rend())
-                _open.erase(std::next(last).base());
+            if (last == _open.rend())
+                return Closed::No;
+            _open.erase(std::next(last).base());
+            return Closed::Yes;
         }
 
         /// @return How long what stands here is; nothing if its end is missing.
@@ -334,11 +343,10 @@ namespace
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
             {
-                auto const isBrace = rest.front() == '}' && std::ranges::contains(_open, "}", &Open::close);
-                close(rest.substr(0, 1));
                 // The `{` can stand below the name of the function.
-                if (isBrace && !std::ranges::contains(_open, "}", &Open::close))
-                    std::erase_if(_open, [](Open const& each) { return each.close == "end"; });
+                if (close(rest.substr(0, 1)) == Closed::Yes && rest.front() == '}' && !_open.empty()
+                    && _open.back().open == "function")
+                    _open.pop_back();
                 return 1;
             }
             switch (rest.front())
@@ -395,7 +403,7 @@ namespace
                 _start = PartStart::Other;
             auto const isStart = start == PartStart::Line || start == PartStart::Semicolon;
             if (isStart && std::ranges::contains(WordsWithEnd, word)
-                && std::ranges::contains(_open, "end", &Open::close))
+                && std::ranges::contains(_open, "function", &Open::open))
                 _open.push_back({ .open = word, .close = "end", .place = _position, .hasBody = true });
             auto const* const row = findRow(ShellWords, word, &ShellWord::word);
             if (row == nullptr)
@@ -405,17 +413,17 @@ namespace
             constexpr auto In = std::string_view { " in" };
             auto const place = behind.find(In);
             auto const isIn = row->role == BlockWordRole::OpensWithIn && place != std::string_view::npos;
-            auto const isNamed = row->role == BlockWordRole::OpensWithName && isStart
-                                 && !withoutBlanks(behind).empty() && !behind.contains('{');
+            auto const isFunction = row->role == BlockWordRole::OpensWithName && isStart && !isLineEnd(behind)
+                                    && !behind.contains('{');
             auto const isOpened =
                 (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn
-                || isNamed;
+                || isFunction;
             if (isOpened)
                 _open.push_back(
                     { .open = row->word,
                       .close = row->close,
                       .place = _position,
-                      .hasBody = isNamed || isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
+                      .hasBody = isFunction || isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
             else if (row->role == BlockWordRole::Closes)
                 close(row->close);
         }
