@@ -42,7 +42,8 @@ namespace
                 rest.remove_prefix(rest.empty() ? std::size_t { 0 } : firstCharacterOf(rest).length);
             return source.size() - rest.size();
         };
-        if (source.empty() || place.line != place.endLine)
+        // An internal error can have no place at all, which is line 0.
+        if (source.empty() || place.line == 0 || place.line != place.endLine)
             return {};
         auto const start = offsetOf(place.line, place.column);
         return source.substr(start, offsetOf(place.endLine, place.endColumn) - start);
@@ -520,10 +521,11 @@ CheckedPart checkPart(syntax::File file,
     result.imported = needed;
     addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, catalogue, known, diagnostics);
-    checkRules(typed, catalogue, known, diagnostics, &part);
+    auto ownership = checkRules(typed, catalogue, known, diagnostics, &part);
 
     if (!diagnostics.hasErrors())
-        result.tree = lower(typed, catalogue, known, diagnostics, &part);
+        result.tree = lower(typed, ownership, catalogue, known, diagnostics, &part);
+    result.ownership = std::move(ownership);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
     result.divided = dividedByType(typed, result.diagnostics);
     sharpen(result.diagnostics, typed, source);

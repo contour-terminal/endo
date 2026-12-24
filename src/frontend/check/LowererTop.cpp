@@ -133,7 +133,7 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
 
 void Lowerer::closeAtEnd(syntax::Pattern const& target)
 {
-    auto const close = _uses.closingFunctionOf(typeOf(target.id));
+    auto const close = _uses.closingFunctionOf(typeOf(target));
     auto const* const topLevel = topLevelOf(target.id);
     if (!close || topLevel == nullptr)
         notSupported(target.range, not_lowered::UseOfParts);
@@ -166,7 +166,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     };
     leaveOut(clausesOf(parts));
     auto parameters = bindParameters(parts.parameters);
-    auto const result = resultOf(typeOf(binding.target->id), parameters.params.size());
+    auto const result = resultOf(typeOf(*binding.target), parameters.params.size());
     auto const body =
         within({ .target = {}, .type = result }, [&] { return functionBody(parameters, *parts.body); });
 
@@ -180,7 +180,7 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
             lowered.group = std::get<TopLevelRef>(*first).binding;
     auto const& known = _file.resolved.bindings.at(std::to_underlying(target.binding));
     _tree.addBinding({ .name = nameInTree(known),
-                       .type = typeOf(binding.target->id),
+                       .type = typeOf(*binding.target),
                        .generics = genericsOf(binding.target->id),
                        .outlivesCommand = outlivesCommand(),
                        .isPrivate = known.visibility == syntax::Visibility::Private,
@@ -192,10 +192,10 @@ void Lowerer::addTopValue(syntax::Let const& let, syntax::Pattern const& name)
 {
     auto const& known =
         _file.resolved.bindings.at(std::to_underlying(std::get<TopLevelRef>(*targetOf(name.id)).binding));
-    if (!_uses.type(typeOf(name.id)))
+    if (!_uses.type(typeOf(name)))
         notSupported(name.range, not_lowered::BuiltinTypes);
     _tree.addBinding({ .name = known.name,
-                       .type = typeOf(name.id),
+                       .type = typeOf(name),
                        .generics = genericsOf(name.id),
                        .isMutable = let.kind == syntax::LetKind::Mutable,
                        .outlivesCommand = outlivesCommand(),
@@ -218,7 +218,7 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     {
         _main.push_back(initialise(target, value, range));
         if (isExported && std::holds_alternative<syntax::NamePattern>(target.node))
-            _main.push_back(setVariable(*topLevelOf(target.id), typeOf(target.id), range, Position::Inner));
+            _main.push_back(setVariable(*topLevelOf(target.id), typeOf(target), range, Position::Inner));
         return;
     }
 
@@ -240,7 +240,7 @@ void Lowerer::topValue(syntax::Let const& let, syntax::Binding const& binding, S
     _main.push_back(takeApart(value, parts, behind(std::move(statements), last), range));
     if (isExported)
         for (auto const* const name: found)
-            _main.push_back(setVariable(*topLevelOf(name->id), typeOf(name->id), range, Position::Inner));
+            _main.push_back(setVariable(*topLevelOf(name->id), typeOf(*name), range, Position::Inner));
 }
 
 ExprId Lowerer::setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position)

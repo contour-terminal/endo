@@ -14,6 +14,7 @@
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/NotChecked.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
@@ -62,6 +63,13 @@ enum class Readable : uint8_t
 /// @return Whether there is an error among diagnostics.
 [[nodiscard]] bool haveErrors(std::span<Diagnostic const> diagnostics);
 
+/// A file that went through all checks.
+struct CheckedFile
+{
+    TypedFile typed;     ///< The file with its types.
+    Ownership ownership; ///< Who finishes which value in it.
+};
+
 /// Runs the steps between the loading of the imports and the lowering.
 /// @param file The file.
 /// @param source Its text.
@@ -71,22 +79,22 @@ enum class Readable : uint8_t
 /// @param imported What it imports.
 /// @param diagnostics Receives the errors. If the text is no UTF-8, that is the only one in the end.
 /// @return The file with its types.
-[[nodiscard]] TypedFile checkFile(syntax::File file,
-                                  std::string_view source,
-                                  typedtree::FileKind kind,
-                                  PropertyAccess access,
-                                  Catalogue const& catalogue,
-                                  ModuleExports const& imported,
-                                  Diagnostics& diagnostics);
+[[nodiscard]] CheckedFile checkFile(syntax::File file,
+                                    std::string_view source,
+                                    typedtree::FileKind kind,
+                                    PropertyAccess access,
+                                    Catalogue const& catalogue,
+                                    ModuleExports const& imported,
+                                    Diagnostics& diagnostics);
 
 /// Runs these steps for a module.
 /// @param module The module. Gets all its diagnostics, and loses its syntax tree to the result.
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
 /// @return The module with its types.
-[[nodiscard]] TypedFile checkModuleFile(ImportedModule& module,
-                                        Catalogue const& catalogue,
-                                        ModuleExports const& imported);
+[[nodiscard]] CheckedFile checkModuleFile(ImportedModule& module,
+                                          Catalogue const& catalogue,
+                                          ModuleExports const& imported);
 
 /// @param file A module that went through checkModuleFile().
 /// @param module The same module, for its name and its text.
@@ -99,11 +107,13 @@ enum class Readable : uint8_t
 /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
 /// @param result Has the names, the text, the diagnostics and the faulty modules.
 /// @param file The file with its types.
+/// @param ownership Who finishes which value in it.
 /// @param catalogue The built-in functions and types.
 /// @param imported What it imports.
 /// @param part See lower().
 void completeResult(CheckResult& result,
                     TypedFile const& file,
+                    Ownership const& ownership,
                     Catalogue const& catalogue,
                     ModuleExports const& imported,
                     SessionPart const* part);

@@ -233,6 +233,7 @@ class Catalogue::Loader
             std::ranges::copy(source.diagnostics.all(), std::back_inserter(errors));
         if (!errors.empty())
             return std::unexpected { std::move(errors) };
+        _catalogue._ownedKinds = closedKinds();
         return std::move(_catalogue);
     }
 
@@ -490,6 +491,18 @@ class Catalogue::Loader
         if (type == nullptr)
             return std::nullopt;
         return type->declaration == nullptr ? 0 : type->declaration->parameters.size();
+    }
+
+    /// @return A kind for each type that is `closed by` a function.
+    [[nodiscard]] OwnedKinds closedKinds() const
+    {
+        auto kinds = OwnedKinds::ByModule {};
+        for (auto const& type: _catalogue.types())
+            if (!type.closedBy.empty())
+                kinds[std::string { BuiltinModule }].emplace(
+                    type.name,
+                    OwnedKind { .finishedBy = type.closedBy, .verb = "close", .participle = "closed" });
+        return OwnedKinds { std::move(kinds) };
     }
 
     /// Reports a type whose closing function cannot close it.

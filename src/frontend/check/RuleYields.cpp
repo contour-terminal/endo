@@ -7,7 +7,6 @@
 
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
-#include <frontend/syntax/LostNames.hpp>
 
 namespace endo::frontend
 {
@@ -54,7 +53,7 @@ namespace
             for (auto const& arm: node.arms)
             {
                 auto closingArm = Closer { .name = "an arm that closes a value" };
-                look(*arm.body, bindsOpenValue(*arm.pattern) ? &closingArm : closer);
+                look(*arm.body, finishesValue(arm) ? &closingArm : closer);
             }
         }
 
@@ -115,15 +114,10 @@ namespace
             return let != nullptr && let->kind == syntax::LetKind::Use;
         }
 
-        /// @return Whether a pattern gives a name to a value that is closed at the end of its arm.
-        [[nodiscard]] bool bindsOpenValue(syntax::Pattern const& pattern) const
+        [[nodiscard]] bool finishesValue(syntax::Arm const& arm) const
         {
-            auto isFound = false;
-            syntax::forEachName(pattern, [&](syntax::Pattern const& name) {
-                auto const* const type = typeOfNode(_input.file, name.id);
-                isFound = isFound || (type != nullptr && mustBeClosed(_input.catalogue, *type));
-            });
-            return isFound;
+            auto const* const end = _input.ownership->findArm(arm.pattern->id);
+            return end != nullptr && !end->finishes.empty();
         }
 
         RuleInput const& _input;

@@ -66,19 +66,19 @@ bool haveErrors(std::span<Diagnostic const> diagnostics)
     return std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity);
 }
 
-TypedFile checkFile(syntax::File file,
-                    std::string_view source,
-                    typedtree::FileKind kind,
-                    PropertyAccess access,
-                    Catalogue const& catalogue,
-                    ModuleExports const& imported,
-                    Diagnostics& diagnostics)
+CheckedFile checkFile(syntax::File file,
+                      std::string_view source,
+                      typedtree::FileKind kind,
+                      PropertyAccess access,
+                      Catalogue const& catalogue,
+                      ModuleExports const& imported,
+                      Diagnostics& diagnostics)
 {
     auto const name = file.name;
     auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access);
     auto typed = infer(std::move(names), catalogue, imported, diagnostics);
     checkExhaustiveness(typed, catalogue, imported, diagnostics);
-    checkRules(typed, catalogue, imported, diagnostics);
+    auto ownership = checkRules(typed, catalogue, imported, diagnostics);
     if (auto const place = findWrongByte(source))
     {
         // Nothing else is worth reporting, since the file can be of any kind.
@@ -91,10 +91,10 @@ TypedFile checkFile(syntax::File file,
             diagnostics.warning(unused.range,
                                 std::format("'{}' is never used", unused.name),
                                 "remove it, or let its name begin with '_'");
-    return typed;
+    return { .typed = std::move(typed), .ownership = std::move(ownership) };
 }
 
-TypedFile checkModuleFile(ImportedModule& module, Catalogue const& catalogue, ModuleExports const& imported)
+CheckedFile checkModuleFile(ImportedModule& module, Catalogue const& catalogue, ModuleExports const& imported)
 {
     return checkFile(std::move(module.file),
                      module.source,
@@ -117,6 +117,7 @@ std::shared_ptr<ModuleInterface const> sharedInterfaceOf(TypedFile const& file,
 
 void completeResult(CheckResult& result,
                     TypedFile const& file,
+                    Ownership const& ownership,
                     Catalogue const& catalogue,
                     ModuleExports const& imported,
                     SessionPart const* part)
@@ -130,7 +131,7 @@ void completeResult(CheckResult& result,
         return;
 
     auto diagnostics = Diagnostics { result.file };
-    auto tree = lower(file, catalogue, imported, diagnostics, part);
+    auto tree = lower(file, ownership, catalogue, imported, diagnostics, part);
     for (auto const& diagnostic: diagnostics.all())
     {
         if (diagnostic.cause == DiagnosticCause::NotSupported)

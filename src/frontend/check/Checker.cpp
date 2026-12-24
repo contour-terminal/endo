@@ -100,7 +100,7 @@ std::vector<CheckResult> Checker::check(std::string source,
     result.diagnostics = std::move(file.diagnostics);
     result.faultyModules = std::move(file.faultyModules);
     auto const part = SessionPart { .session = std::move(session) };
-    completeResult(result, file.typed, _catalogue, file.imported, &part);
+    completeResult(result, file.typed, file.ownership, _catalogue, file.imported, &part);
     results.insert(results.begin(), std::move(result));
     return results;
 }
@@ -126,16 +126,17 @@ ExaminedFile Checker::examineWith(std::string source,
         modules.push_back(std::move(checked));
     }
     auto imports = importsOf(graph.imports, modules);
-    auto typed = checkFile(std::move(file),
-                           source,
-                           fileKindOf(path),
-                           propertyAccessOf(path),
-                           _catalogue,
-                           imports.exports,
-                           diagnostics);
+    auto [typed, ownership] = checkFile(std::move(file),
+                                        source,
+                                        fileKindOf(path),
+                                        propertyAccessOf(path),
+                                        _catalogue,
+                                        imports.exports,
+                                        diagnostics);
     return { .name = name,
              .source = std::move(source),
              .typed = std::move(typed),
+             .ownership = std::move(ownership),
              .imported = std::move(imports.exports),
              .modules = std::move(graph),
              .diagnostics = listOf(diagnostics),
@@ -185,7 +186,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         return programModule(*known);
     }
 
-    auto typed = checkModuleFile(module, _catalogue, imports.exports);
+    auto [typed, ownership] = checkModuleFile(module, _catalogue, imports.exports);
     ++_checkedModules;
     if (known == variants.end())
     {
@@ -206,7 +207,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
         auto result = resultFor(typed.resolved.file.name, module.name, module.source);
         result.diagnostics = listOf(module.diagnostics);
         result.faultyModules.assign(imports.faulty.begin(), imports.faulty.end());
-        completeResult(result, typed, _catalogue, imports.exports, nullptr);
+        completeResult(result, typed, ownership, _catalogue, imports.exports, nullptr);
         results->push_back(result);
         known->result = std::move(result);
     }

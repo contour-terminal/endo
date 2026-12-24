@@ -471,12 +471,13 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             continue;
         }
         auto const imported = exportsOf(module.imports);
-        auto const typed = checkModuleFile(module, *_catalogue, imported);
+        auto const [typed, ownership] = checkModuleFile(module, *_catalogue, imported);
         auto const needsFaulty = std::ranges::any_of(module.imports | std::views::values,
                                                      [&](std::size_t needed) { return isFaulty[needed]; });
-        auto tree = module.diagnostics.hasErrors() || needsFaulty
-                        ? std::nullopt
-                        : lower(typed, *_catalogue, imported, module.diagnostics, nullptr, module.name);
+        auto tree =
+            module.diagnostics.hasErrors() || needsFaulty
+                ? std::nullopt
+                : lower(typed, ownership, *_catalogue, imported, module.diagnostics, nullptr, module.name);
         auto result = Module {
             .name = module.name,
             .path = module.path,

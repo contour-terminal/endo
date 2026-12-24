@@ -14,6 +14,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/catalogue/OwnedKinds.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -95,6 +96,10 @@ class Catalogue
     /// @return The type, or null if there is none. Types such as `i64` and `list` are not in the catalogue.
     [[nodiscard]] CatalogueType const* findType(std::string_view name) const;
 
+    /// @return The kinds of values that somebody has to finish. They stay where they are as long as the
+    ///         catalogue or one that it was moved to is there.
+    [[nodiscard]] OwnedKinds const& ownedKinds() const noexcept { return _ownedKinds; }
+
     /// @param name A name with its module.
     /// @return The property of the shell, or null if there is none.
     [[nodiscard]] CatalogueProperty const* findProperty(std::string_view name) const;
@@ -121,6 +126,7 @@ class Catalogue
     std::map<std::string, CatalogueFunction, std::less<>> _functions;
     std::map<std::string, CatalogueType, std::less<>> _types;
     std::map<std::string, CatalogueProperty, std::less<>> _properties;
+    OwnedKinds _ownedKinds;
 };
 
 /// @param file The name of a library file that is written in Endo.

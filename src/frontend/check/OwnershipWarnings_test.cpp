@@ -5,8 +5,10 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include <frontend/check/Library.hpp>
+#include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestLowering.hpp>
 
@@ -53,7 +55,7 @@ void checkRows(std::array<Row, N> const& rows)
 
 } // namespace
 
-TEST_CASE("Handles: an arm names a value that may be new, and does not close it")
+TEST_CASE("Ownership: an arm names a value that may be new, and does not close it")
 {
     checkRows(std::to_array<Row>({
         { .body = "match logged g p with\n    | Ok h -> look h\n    | _ -> 0",
@@ -97,7 +99,7 @@ TEST_CASE("Handles: an arm names a value that may be new, and does not close it"
     }));
 }
 
-TEST_CASE("Handles: no name takes a new value")
+TEST_CASE("Ownership: no name takes a new value")
 {
     checkRows(std::to_array<Row>({
         { .body = "match make p with\n    | Ok _ -> 1\n    | Error _ -> 0",
@@ -154,7 +156,7 @@ TEST_CASE("Handles: no name takes a new value")
     }));
 }
 
-TEST_CASE("Handles: an arm that gives a value on can use it before that")
+TEST_CASE("Ownership: an arm that gives a value on can use it before that")
 {
     // While the arm runs, the value belongs to its name: nothing in the arm closes it, and nothing is
     // reported.
@@ -185,7 +187,7 @@ TEST_CASE("Handles: an arm that gives a value on can use it before that")
     CHECK_FALSE(treeOf(source).contains("(cleanup ("));
 }
 
-TEST_CASE("Handles: the copies of a generic function report once")
+TEST_CASE("Ownership: the copies of a generic function report once")
 {
     auto const result = lowered(
         "let make (n: str): result<FileHandle, str> = unreachable\nlet f () =\n    let g x =\n        match "
@@ -197,13 +199,14 @@ TEST_CASE("Handles: the copies of a generic function report once")
     CHECK(std::ranges::count(text, '\n') == 1);
 }
 
-TEST_CASE("Handles: nothing is reported for the library")
+TEST_CASE("Ownership: nothing is reported for the library")
 {
     auto const& library = builtInLibrary();
     for (auto const& [name, file]: library.files)
     {
         auto diagnostics = Diagnostics { name };
-        CHECK(lower(file, library.catalogue, {}, diagnostics).has_value());
+        std::ignore = checkRules(file, library.catalogue, {}, diagnostics);
         CHECK(diagnostics.all().empty());
     }
+    CHECK(lowerLibrary(library).has_value());
 }

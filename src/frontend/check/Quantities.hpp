@@ -5,6 +5,7 @@
 #include <array>
 #include <string_view>
 
+#include <frontend/check/LoweringNames.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -18,7 +19,7 @@ struct QuantityInfo
     syntax::Quantity quantity; ///< What the unit measures.
     std::string_view type;     ///< Its type, a built-in record with one field.
     std::string_view field;    ///< The field, with the bytes or milliseconds.
-    std::string_view function; ///< The built-in function that makes a value from them.
+    CalledFunction function;   ///< The built-in function that makes a value from them.
 };
 
 /// One row for each value of syntax::Quantity.

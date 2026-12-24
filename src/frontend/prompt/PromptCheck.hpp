@@ -11,6 +11,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/prompt/PromptScope.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -41,6 +42,7 @@ struct CheckedPart
     /// The part with its names and types, also after an error in them; for looking at a line. Nothing if it
     /// uses a name whose command did not run.
     std::optional<TypedFile> typed;
+    Ownership ownership;      ///< Who finishes which value in it, if it has types.
     DividedByType divided {}; ///< Whether it has to be read again as several parts; it has no tree then.
     ModuleExports imported;   ///< The sessions whose names the part uses, and the modules that it imports.
 };

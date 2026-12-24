@@ -51,7 +51,7 @@ PatternId Lowerer::addPattern(typedtree::PatternKind kind,
                               syntax::Pattern const& pattern,
                               std::vector<PatternId> children)
 {
-    return addPattern(std::move(kind), typeOf(pattern.id), pattern.range, std::move(children));
+    return addPattern(std::move(kind), typeOf(pattern), pattern.range, std::move(children));
 }
 
 PatternId Lowerer::wildcardAt(TypeId type, SourceRange range)
@@ -89,7 +89,7 @@ std::optional<LocalId> Lowerer::localFor(syntax::Pattern const& name, PatternNam
         return std::nullopt;
     if (auto const known = names.locals.find(text); known != names.locals.end())
         return known->second;
-    auto const local = names.areCopies ? newLocal(typeOf(name.id)) : bindName(name);
+    auto const local = names.areCopies ? newLocal(typeOf(name)) : bindName(name);
     if (names.areCopies)
         names.copies.emplace_back(&name, local);
     names.locals.emplace(text, local);
@@ -100,14 +100,14 @@ PatternId Lowerer::visit(syntax::Pattern const& pattern,
                          syntax::WildcardPattern const& /*node*/,
                          PatternNames& /*names*/)
 {
-    return wildcardAt(typeOf(pattern.id), pattern.range);
+    return wildcardAt(typeOf(pattern), pattern.range);
 }
 
 PatternId Lowerer::visit(syntax::Pattern const& pattern, syntax::NamePattern const& node, PatternNames& names)
 {
     auto const local = localFor(pattern, names);
     return local ? addPattern(typedtree::BindPattern { .local = *local, .name = node.name }, pattern)
-                 : wildcardAt(typeOf(pattern.id), pattern.range);
+                 : wildcardAt(typeOf(pattern), pattern.range);
 }
 
 PatternId Lowerer::visit(syntax::Pattern const& pattern,
@@ -136,7 +136,7 @@ PatternId Lowerer::visit(syntax::Pattern const& pattern,
                           pattern,
                           { content });
     }
-    auto const* const type = typeAs<typedtree::PrimitiveType>(typeOf(pattern.id));
+    auto const* const type = typeAs<typedtree::PrimitiveType>(typeOf(pattern));
     auto const kind = type == nullptr ? Primitive::I64 : type->primitive;
     if (primitiveInfo(kind).numberClass == typedtree::NumberClass::Float)
         return add(typedtree::FloatExpr { floatOf(number->text, kind) });
@@ -158,7 +158,7 @@ PatternId Lowerer::visit(syntax::Pattern const& pattern,
     auto const* const target = targetOf(pattern.id);
     auto const* const known = target == nullptr ? nullptr : std::get_if<CaseRef>(target);
     if (known == nullptr)
-        return wildcardAt(typeOf(pattern.id), pattern.range); // It has an error.
+        return wildcardAt(typeOf(pattern), pattern.range); // It has an error.
 
     auto parts = std::vector<PatternId> {};
     auto const count = _declarations.partCountOf(*known);
@@ -171,7 +171,7 @@ PatternId Lowerer::visit(syntax::Pattern const& pattern,
         // Several parts are written as a tuple, or as one `_`.
         if (auto const* const tuple = std::get_if<syntax::TuplePattern>(&node.argument->node))
             parts = allPatterns(tuple->elements, names);
-        else if (auto const* const type = typeAs<typedtree::TupleType>(typeOf(node.argument->id)))
+        else if (auto const* const type = typeAs<typedtree::TupleType>(typeOf(*node.argument)))
             for (auto const element: std::vector { type->elements })
                 parts.push_back(wildcardAt(element, node.argument->range));
     }
@@ -227,7 +227,7 @@ PatternId Lowerer::visit(syntax::Pattern const& pattern,
                          syntax::ErrorPattern const& /*node*/,
                          PatternNames& /*names*/)
 {
-    return wildcardAt(typeOf(pattern.id), pattern.range);
+    return wildcardAt(typeOf(pattern), pattern.range);
 }
 
 // }}}

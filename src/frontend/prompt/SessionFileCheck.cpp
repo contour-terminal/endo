@@ -503,16 +503,16 @@ namespace
             }
             auto const& imported = round.loaded.imported;
             auto diagnostics = Diagnostics { _name };
-            auto typed = checkFile(remainingFile(),
-                                   _lines.source(),
-                                   typedtree::FileKind::Session,
-                                   _access,
-                                   _catalogue,
-                                   imported,
-                                   diagnostics);
+            auto [typed, ownership] = checkFile(remainingFile(),
+                                                _lines.source(),
+                                                typedtree::FileKind::Session,
+                                                _access,
+                                                _catalogue,
+                                                imported,
+                                                diagnostics);
             auto& checked = round.checked;
             if (!diagnostics.hasErrors() && !takeOutNeedy(typed.resolved))
-                checked.tree = lower(typed, _catalogue, imported, diagnostics, &_part);
+                checked.tree = lower(typed, ownership, _catalogue, imported, diagnostics, &_part);
             else
                 round.hasNewMistake = true;
             if (takeOutFaulty(listOf(diagnostics)))

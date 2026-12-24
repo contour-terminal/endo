@@ -107,8 +107,8 @@ std::vector<ModuleInterface const*> reachableModules(ModuleExports const& import
     return modules;
 }
 
-HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wanted wanted):
-    _file { file }, _wanted { std::move(wanted) }
+HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wanted wanted, Content content):
+    _file { file }, _wanted { std::move(wanted) }, _content { content }
 {
     for (auto const& [name, parts]: file.declared)
         _parts.emplace(TypeRef { .module = {}, .name = name }, &parts);
@@ -118,17 +118,20 @@ HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wante
                 _parts.emplace(TypeRef { .module = module->name, .name = name }, &*type.parts);
 }
 
-bool HeldTypes::holds(TypeId type)
+Type const* HeldTypes::find(TypeId type)
 {
-    if (auto const known = _known.find(type); known != _known.end())
-        return known->second;
-
-    auto const isFound = search(copy(_file.types, type, {}));
-    _known.emplace(type, isFound);
-    return isFound;
+    auto known = _known.find(type);
+    if (known == _known.end())
+        known = _known.emplace(type, search(copy(_file.types, type, {}))).first;
+    return known->second ? &_types[*known->second] : nullptr;
 }
 
-bool HeldTypes::search(TypeId type)
+bool HeldTypes::holdsIn(typedtree::TypeTable const& types, TypeId type)
+{
+    return search(copy(types, type, {})).has_value();
+}
+
+std::optional<TypeId> HeldTypes::search(TypeId type)
 {
     // A generic type can be made of ever larger types of its own kind; at some depth, the answer is no. The
     // types closest to the first one are looked at first, so that those larger ones do not hide them.
@@ -143,13 +146,13 @@ bool HeldTypes::search(TypeId type)
             continue;
         auto const each = _types[next];
         if (_wanted(each))
-            return true;
+            return next;
         std::ranges::copy(contentOf(each), std::back_inserter(todo));
     }
     // If it stopped early, nothing is known about the last ones.
     if (todo.empty())
         _without.merge(seen);
-    return false;
+    return std::nullopt;
 }
 
 std::vector<std::string_view> HeldTypes::otherFieldsHolding(TypeId type,
@@ -199,6 +202,10 @@ std::vector<TypeId> HeldTypes::contentOf(Type const& type)
                                || std::is_same_v<Node, typedtree::ResultType>
                                || std::is_same_v<Node, typedtree::TupleType>)
                 return partsOf(type);
+            else if constexpr (std::is_same_v<Node, typedtree::LazyType>
+                               || std::is_same_v<Node, typedtree::SeqType>
+                               || std::is_same_v<Node, typedtree::RefType>)
+                return _content == Content::AlsoLater ? partsOf(type) : std::vector<TypeId> {};
             else
                 return {};
         },

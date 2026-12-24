@@ -564,13 +564,16 @@ TEST_CASE("Lowering: an arm cannot give out what it closes")
         else
             CHECK(text == std::format("{} 'f' {} -> {}\n", place, what, hint));
     }
-    // The copies of a generic function report it once.
+    // A generic function reports it once. Whoever calls it gets a new value, as from one at the top level.
     auto const text = treeOf(std::format("{}let f () =\n    let g x =\n        match make \"a\" with\n"
                                          "        | Ok f -> if 1 > 2 then Some (f, x) else None\n"
                                          "        | _ -> None\n    ((g 1).isSome, (g \"a\").isSome)",
                                          Functions));
     CAPTURE(text);
-    CHECK(std::ranges::count(text, '\n') == 1);
+    CHECK(text.starts_with("7:39 'f' is closed at the end of this arm"));
+    CHECK(text.contains("\n9:6 nothing closes this value"));
+    CHECK(text.contains("\n9:20 nothing closes this value"));
+    CHECK(std::ranges::count(text, '\n') == 3);
 }
 
 TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
@@ -602,7 +605,7 @@ TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
                  "let n =\n    match (M.own, openIt ()) with\n    | (Some h, Error _) | (None, Ok h) -> 1\n  "
                  "  | _ -> 0")
               .contains("one alternative takes 'h' from 'own'"));
-    // The copies of a generic function report it once.
+    // A generic function reports it once. Whoever calls it gets a new value, as from one at the top level.
     CHECK(treeOf(std::format(
               "{}let g x =\n        match (o, openIt ()) with\n        | (Some h, Error _) | (None, "
               "Ok h) -> x\n        | _ -> x\n    ignore (g \"a\")\n    g 1",

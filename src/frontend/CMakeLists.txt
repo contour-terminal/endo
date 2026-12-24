@@ -20,6 +20,7 @@ add_library(endo-frontend-objects OBJECT
     catalogue/EmbeddedLimits.hpp
     catalogue/EmbeddedLimits.cpp
     catalogue/LibraryFile.hpp
+    catalogue/OwnedKinds.hpp
     catalogue/ShellProperties.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
@@ -83,7 +84,6 @@ add_library(endo-frontend-objects OBJECT
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
-    check/LowererHandles.cpp
     check/LowererOperator.cpp
     check/LowererPattern.cpp
     check/LowererPrompt.cpp
@@ -107,9 +107,15 @@ add_library(endo-frontend-objects OBJECT
     check/NameTable.cpp
     check/NotChecked.hpp
     check/NotChecked.cpp
+    check/LoweringNames.hpp
     check/NotLowered.hpp
     check/NumberText.hpp
     check/NumberText.cpp
+    check/Ownership.hpp
+    check/Ownership.cpp
+    check/OwnershipAnalysis.hpp
+    check/OwnershipArms.cpp
+    check/OwnershipWarnings.cpp
     check/PatternMatrix.hpp
     check/PatternMatrix.cpp
     check/PatternShape.hpp
@@ -317,7 +323,6 @@ if(ENDO_TESTING)
         check/LoweringData_test.cpp
         check/LoweringClauses_test.cpp
         check/LoweringExit_test.cpp
-        check/LoweringHandles_test.cpp
         check/LoweringLibrary_test.cpp
         check/LoweringOrder_test.cpp
         check/LoweringProperty_test.cpp
@@ -325,6 +330,8 @@ if(ENDO_TESTING)
         check/Lowering_test.cpp
         check/Modules_test.cpp
         check/NumberText_test.cpp
+        check/Ownership_test.cpp
+        check/OwnershipWarnings_test.cpp
         check/PromptCalls_test.cpp
         check/Program_test.cpp
         check/RepeatedNames_test.cpp

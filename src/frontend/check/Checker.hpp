@@ -19,6 +19,7 @@
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -32,6 +33,7 @@ struct ExaminedFile
     std::string name;       ///< Its name, as it was given.
     std::string source;     ///< Its text.
     TypedFile typed;        ///< The file with its syntax tree, targets and types.
+    Ownership ownership;    ///< Who finishes which value in it.
     ModuleExports imported; ///< What the modules offer that it imports, by their names in this file.
     /// The modules that it needs, directly or not, with their paths, sources and syntax trees. Their
     /// diagnostics are all that was found in them.
