@@ -482,7 +482,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             .name = module.name,
             .path = module.path,
             .source = module.source,
-            .interface = sharedInterfaceOf(typed, module, imported),
+            .interface = sharedInterfaceOf(typed, ownership, module, imported),
             .needs = needs[static_cast<std::size_t>(index)],
             .canChangeNames =
                 (tree && std::ranges::any_of(tree->usedCommands(), syntax::changesNames))

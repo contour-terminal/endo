@@ -16,6 +16,8 @@ namespace
     // These words have a meaning only in such files, so the table of words does not have them.
     constexpr auto ValWord = std::string_view { "val" };
     constexpr auto MarksWord = std::string_view { "marks" };
+    constexpr auto GivesWord = std::string_view { "gives" };
+    constexpr auto NewWord = std::string_view { "new" };
     constexpr auto ClosedWord = std::string_view { "closed" };
     constexpr auto ByWord = std::string_view { "by" };
 } // namespace
@@ -57,7 +59,7 @@ void Parser::parseNativeItem(NativesFile& file)
         file.types.push_back(parseNativeType());
 }
 
-/// `val private name<'a: limit> : type marks kind, kind`
+/// `val private name<'a: limit> : type marks kind, kind gives new`
 NativeValue Parser::parseNativeValue()
 {
     auto const opening = Opening { .text = ValWord, .range = peek().range };
@@ -78,11 +80,20 @@ NativeValue Parser::parseNativeValue()
             take(); // the `marks` or `,`
             marks.push_back(parseIdentifier("a kind of mark"));
         } while (at(Token::Comma));
+    auto const givesNew = peek().text == GivesWord && !isBoundary(peek());
+    if (givesNew)
+    {
+        take();
+        if (peek().text != NewWord)
+            failExpected("'new'");
+        take();
+    }
     return { .range = spanFrom(opening.range),
              .name = std::move(name),
              .parameters = std::move(parameters),
              .type = std::move(type),
              .marks = std::move(marks),
+             .givesNew = givesNew,
              .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
 }
 

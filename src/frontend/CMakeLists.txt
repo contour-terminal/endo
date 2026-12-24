@@ -21,6 +21,7 @@ add_library(endo-frontend-objects OBJECT
     catalogue/EmbeddedLimits.cpp
     catalogue/LibraryFile.hpp
     catalogue/OwnedKinds.hpp
+    catalogue/ResultSources.hpp
     catalogue/ShellProperties.hpp
     check/BuiltinSchemes.hpp
     check/BuiltinSchemes.cpp
@@ -164,6 +165,8 @@ add_library(endo-frontend-objects OBJECT
     check/Unifier.cpp
     check/ValueParts.hpp
     check/ValueParts.cpp
+    check/ValueSources.hpp
+    check/ValueSources.cpp
     check/UnionCases.hpp
     check/UnionCases.cpp
     prompt/Prompt.hpp

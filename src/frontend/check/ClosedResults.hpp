@@ -63,7 +63,8 @@ struct ValueTests
 {
     NodeTest
         canHold; ///< Whether the value of an expression or pattern can have one in it that must be closed.
-    ExprTest passesOn;  ///< Whether what a call gives can hold what the function is given, as `id x` does.
+    /// The arguments of a call that are in its result exactly once for sure, as in `id x`.
+    std::function<std::vector<syntax::Expr const*>(syntax::Expr const&)> givenOnBy;
     ExprTest isClosing; ///< Whether a function closes what it is given.
 };
 
@@ -93,19 +94,5 @@ struct ValueTests
                                                         syntax::Expr const& expr,
                                                         ClosedNames const& closed,
                                                         ValueTests const& tests);
-
-/// A call that gives a value which must be closed, and that could be the one that the function was given.
-struct ComputedResult
-{
-    SourceRange range;               ///< The call.
-    std::string name;                ///< What a message calls the value that it was given.
-    syntax::Expr const* function {}; ///< What is called; never null.
-};
-
-/// Finds these calls in what a block or arm gives. The parameters are those of closedResultsOf().
-[[nodiscard]] std::vector<ComputedResult> computedResultsOf(TypedFile const& file,
-                                                            syntax::Expr const& expr,
-                                                            ClosedNames const& closed,
-                                                            ValueTests const& tests);
 
 } // namespace endo::frontend

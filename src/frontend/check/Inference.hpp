@@ -22,6 +22,8 @@
 namespace endo::frontend
 {
 
+struct Ownership;
+
 /// How the message about a type begins that nothing in the file decides.
 inline constexpr auto UnknownTypeMessage = std::string_view { "the type of this is not known" };
 
@@ -68,10 +70,13 @@ struct TypedFile
 /// @param file A file with its types.
 /// @param name Its name, see ImportedModule::name.
 /// @param imported The modules that it imports.
+/// @param ownership Who finishes which value in it. Without it, others cannot be sure whose the values are
+///                  that its functions give.
 /// @return What other files can know about it.
 [[nodiscard]] ModuleInterface interfaceOf(TypedFile const& file,
                                           std::string name,
-                                          ModuleExports const& imported);
+                                          ModuleExports const& imported,
+                                          Ownership const* ownership = nullptr);
 
 /// Finds out the types in a file, and reports what does not fit.
 /// @param file The file.

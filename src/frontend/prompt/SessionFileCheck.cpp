@@ -531,7 +531,7 @@ namespace
                     NamePublisher { typed.resolved, _part.session }.published(*checked.brought.opened);
             // Whoever calls this says why the names of faulty statements are not defined.
             checked.brought.failedImports.clear();
-            auto interface = interfaceOf(typed, _part.session, imported);
+            auto interface = interfaceOf(typed, _part.session, imported, &ownership);
             interface.lostNames.clear();
             checked.interface = std::make_shared<ModuleInterface const>(std::move(interface));
             if (checked.tree)

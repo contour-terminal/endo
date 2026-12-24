@@ -106,11 +106,13 @@ CheckedFile checkModuleFile(ImportedModule& module, Catalogue const& catalogue, 
 }
 
 std::shared_ptr<ModuleInterface const> sharedInterfaceOf(TypedFile const& file,
+                                                         Ownership const& ownership,
                                                          ImportedModule const& module,
                                                          ModuleExports const& imported)
 {
-    auto interface = readabilityOf(module.source) == Readable::Yes ? interfaceOf(file, module.name, imported)
-                                                                   : ModuleInterface {};
+    auto interface = readabilityOf(module.source) == Readable::Yes
+                         ? interfaceOf(file, module.name, imported, &ownership)
+                         : ModuleInterface {};
     interface.file = pathForMessage(module.path);
     return std::make_shared<ModuleInterface const>(std::move(interface));
 }

@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <functional>
+#include <map>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <frontend/catalogue/OwnedKinds.hpp>
+#include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
 
 /// Who has to finish a value, such as an open file.
 ///
 /// A value has one owner: a name, or what is around the expression that gives it. A `let use` finishes its
-/// value at the end of its block, and an arm the new values that its pattern names, unless its body gives
-/// them on. What belongs to something else is only lent to an arm. This is found out once on the source, also
-/// for a generic function: a value whose type is a variable belongs to whoever gave it.
+/// value at the end of its block, an arm the new values that its pattern names, unless its body gives them
+/// on, and a `for` the elements of a new list. What belongs to something else is only lent to them. Whoever
+/// is not sure whose a value is never finishes it, but there is a warning. This is found out once on the
+/// source, also for a generic function: a value whose type is a variable belongs to whoever gave it.
 namespace endo::frontend
 {
 
@@ -42,6 +47,13 @@ struct Ownership
 {
     /// By the pattern of the arm; only arms with something to say.
     std::unordered_map<syntax::NodeId, ArmEnd> arms;
+
+    /// What a `for` over new values finishes at the end of each round, by its pattern.
+    std::unordered_map<syntax::NodeId, std::vector<FinishedValue>> loops;
+
+    /// Whose the values are that each function gives, and each property that can be read; by the names in
+    /// ResolvedFile::bindings. For other files, see ModuleValue::sources.
+    std::map<std::string, ResultSources, std::less<>> functions;
 
     /// @param pattern The pattern of an arm.
     /// @return What happens at its end; null if there is nothing to say.

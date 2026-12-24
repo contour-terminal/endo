@@ -274,10 +274,10 @@ TEST_CASE("Lowering: a name in the subject owns a handle only if its type can ho
         { .parameters = "(close: FileHandle -> unit)",
           .body = "match Some (close, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
           .isClosed = true },
-        // What a call of it gives is new.
+        // Nobody knows what a call of it gives.
         { .parameters = "(open: str -> FileHandle)",
           .body = "match Some (open \"a\") with | Some h -> 1 | _ -> 0",
-          .isClosed = true },
+          .isClosed = false },
         // These can hold one, so the name may be its owner.
         { .parameters = "(b: Box<FileHandle>)",
           .body = "match Some b with | Some { inner = Some h } -> 1 | _ -> 0",
@@ -288,10 +288,10 @@ TEST_CASE("Lowering: a name in the subject owns a handle only if its type can ho
         { .parameters = "(r: R<i64>)",
           .body = "match [r] with | [{ x = _; h = Ok h }] -> 1 | _ -> 0",
           .isClosed = false },
-        // Nothing is known about a type parameter.
+        // Of a value that is written there, each part is looked at on its own.
         { .parameters = "(x: 'a)",
           .body = "match Some (x, openIt ()) with | Some (_, Ok h) -> 1 | _ -> 0",
-          .isClosed = false },
+          .isClosed = true },
     });
     for (auto const& [parameters, body, isClosed]: rows)
     {
@@ -378,8 +378,9 @@ TEST_CASE("Lowering: a call can give back the handle that it was given")
         { .subject = "openIn (nameOf g)", .isClosed = true },
         { .subject = "make () |> (Some _)", .isClosed = true },
         { .subject = "(fun x -> Some x) (make ())", .isClosed = true },
-        { .subject = "[for p in [path] -> openIn p][0]", .isClosed = true },
-        { .subject = "Some [for h in [make ()] -> h][0]", .isClosed = true },
+        // The other elements are lost, so nobody is sure.
+        { .subject = "[for p in [path] -> openIn p][0]", .isClosed = false },
+        { .subject = "Some [for h in [make ()] -> h][0]", .isClosed = false },
     });
     for (auto const& [subject, isClosed]: rows)
     {
@@ -389,7 +390,7 @@ TEST_CASE("Lowering: a call can give back the handle that it was given")
             "let openIn (dir: str): option<FileHandle> = unreachable\n"
             "let toOption (r: result<FileHandle, str>): option<FileHandle> = unreachable\n"
             "let nameOf (h: FileHandle): str = unreachable\n"
-            "let again (h: FileHandle): FileHandle = unreachable\n"
+            "let again (h: FileHandle): FileHandle = h\n"
             "let own (p: (FileHandle, i64)) = p.0\n"
             "let f (path: str) (l: lazy<FileHandle>) (g: FileHandle) (all: list<option<FileHandle>>): i64 =\n"
             "    match {} with\n    | Some h -> 1\n    | None -> 0",
@@ -604,7 +605,7 @@ TEST_CASE("Lowering: the alternatives of an arm agree on who closes a value")
                  "module M =\n    let own: option<FileHandle> = None\n"
                  "let n =\n    match (M.own, openIt ()) with\n    | (Some h, Error _) | (None, Ok h) -> 1\n  "
                  "  | _ -> 0")
-              .contains("one alternative takes 'h' from 'own'"));
+              .contains("one alternative takes 'h' from 'M.own'"));
     // A generic function reports it once. Whoever calls it gets a new value, as from one at the top level.
     CHECK(treeOf(std::format(
               "{}let g x =\n        match (o, openIt ()) with\n        | (Some h, Error _) | (None, "

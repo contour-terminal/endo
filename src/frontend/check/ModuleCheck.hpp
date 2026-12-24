@@ -101,6 +101,7 @@ struct CheckedFile
 /// @param imported What it imports.
 /// @return What other files can know about it; without content if its text cannot be read. Never null.
 [[nodiscard]] std::shared_ptr<ModuleInterface const> sharedInterfaceOf(TypedFile const& file,
+                                                                       Ownership const& ownership,
                                                                        ImportedModule const& module,
                                                                        ModuleExports const& imported);
 

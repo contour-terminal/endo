@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/check/TypeConditions.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -49,6 +50,9 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
+    /// Whose the values are that it gives, if it is a function or property that can be read, see
+    /// Ownership::functions. Before that is found out, nobody is sure.
+    ResultSources sources;
     /// Of a function that only runs a command with the words that it gets: see WordScope::commandOf().
     std::string command;
 };

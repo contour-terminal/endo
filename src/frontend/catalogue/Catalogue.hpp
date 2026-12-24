@@ -15,6 +15,7 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/catalogue/OwnedKinds.hpp>
+#include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -34,6 +35,8 @@ struct CatalogueFunction
     EffectScheme effects;
     uint32_t arity {}; ///< The number of parameters; 0 for a value.
     bool isNative {};  ///< Whether the runtime implements it. Otherwise it is written in Endo.
+    /// Whose the values are that it gives. For a function written in Endo, this follows from its body, too.
+    ResultSources sources;
     std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
     /// A private one is only for the calls that the lowering makes. A program cannot name it.
     syntax::Visibility visibility {};
@@ -54,8 +57,17 @@ struct CatalogueProperty
     Scheme type;            ///< Its type.
 };
 
-/// The limits of the type variables of functions, by the names of these.
-using FunctionLimits = std::map<std::string, std::vector<std::vector<TypeLimit>>, std::less<>>;
+/// What the body of a function shows that its head does not state.
+struct BodyFacts
+{
+    std::vector<std::vector<TypeLimit>> variables; ///< The limits of its type variables.
+    ResultSources sources;                         ///< Whose the values are that it gives.
+
+    bool operator==(BodyFacts const&) const = default;
+};
+
+/// These facts, above all the limits of the type variables, by the names of the functions.
+using FunctionLimits = std::map<std::string, BodyFacts, std::less<>>;
 
 /// What Catalogue::load() does with a function written in Endo that has no entry in the limits.
 enum class MissingLimits : uint8_t

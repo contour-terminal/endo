@@ -6,9 +6,11 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <frontend/check/OwnershipAnalysis.hpp>
 #include <frontend/check/ValueParts.hpp>
+#include <frontend/syntax/LostNames.hpp>
 
 /// Warnings about values that nothing finishes.
 namespace endo::frontend
@@ -33,8 +35,14 @@ namespace
 bool OwnershipAnalysis::isTakenCareOf(syntax::Expr const& body, ClosedNames const& fromPattern)
 {
     auto const names = withOtherNames(_file, body, fromPattern, _tests);
-    if (std::ranges::any_of(closedResultsOf(_file, body, names, _tests),
-                            [](ClosedResult const& result) { return result.how != GivenAs::Later; }))
+    auto const isGivenOn =
+        std::ranges::any_of(closedResultsOf(_file, body, names, _tests),
+                            [](ClosedResult const& result) { return result.how != GivenAs::Later; });
+    // If a name holds several values, it is known which part of it that is.
+    auto const locals = fromPattern | std::views::keys | std::ranges::to<std::vector>();
+    auto const hasParts = std::ranges::any_of(fromPattern | std::views::values,
+                                              [](ClosedName const& name) { return name.part.has_value(); });
+    if (isGivenOn && (hasParts || _sources.keptIn(body, locals) != Kept::Unsure))
         return true;
     auto const isNamed = [&](syntax::Expr const* argument) {
         auto const* const local = _values.localOf(argument->id);
@@ -55,46 +63,86 @@ void OwnershipAnalysis::warn(syntax::NodeId node, SourceRange range, std::string
 
 void OwnershipAnalysis::warnOfArm(syntax::Arm const& arm, ArmValues const& found, ArmPlace place)
 {
+    for (auto const& [pattern, subject, names]: found.unsure)
+        if (!isTakenCareOf(*arm.body, names))
+        {
+            auto const* const named = std::get_if<syntax::AsPattern>(&pattern->node);
+            auto const& name = named == nullptr ? *pattern : *named->name;
+            warnOfUnknown(pattern->id,
+                          pattern->range,
+                          std::get<syntax::NamePattern>(name.node).name,
+                          _values.kindIn(pattern->id, subject->id),
+                          false);
+        }
     if (place == ArmPlace::Try)
         return;
-    for (auto const& [pattern, subject, names]: found.kept)
-        if (canBeNew(*subject) && !isTakenCareOf(*arm.body, names))
-            warn(pattern->id,
-                 pattern->range,
-                 std::format("nothing {}s '{}' if it is a new value",
-                             _values.kindIn(pattern->id, subject->id).verb,
-                             names.begin()->second.text),
-                 "bind it with 'let use', or open it in a 'match' of its own");
     for (auto const& [pattern, subject, names]: found.unnamed)
     {
         auto const isWhole = _values.kindOf(pattern->id) != nullptr;
         // A later arm may get only what has nothing to finish, such as an `Error`.
-        if ((!isWhole && place == ArmPlace::Later) || !_values.canHold(pattern->id) || !canBeNew(*subject)
+        if ((!isWhole && place == ArmPlace::Later) || !_values.canHold(pattern->id))
+            continue;
+        auto const origin = _sources.originOf(*subject);
+        auto const isUnsure = origin.kind == Origin::Kind::NotSure;
+        if ((!isUnsure && !(origin.kind == Origin::Kind::New && origin.hasNew))
             || isTakenCareOf(*arm.body, names))
             continue;
-        // If a part of the subject belongs to a name, this can be that part, unless a function made the
-        // whole.
-        auto const* const callee = calleeOf(_file, *subject);
-        auto const isOwned = ownerOf(*subject) != nullptr;
-        if (isOwned && (!isWhole || callee == nullptr || !makesNew(*callee)))
-            continue;
-        auto const verb = _values.kindIn(pattern->id, subject->id).verb;
-        if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern->node))
+        auto const& kind = _values.kindIn(pattern->id, subject->id);
+        auto const* const name = std::get_if<syntax::NamePattern>(&pattern->node);
+        if (isUnsure)
+            warnOfUnknown(pattern->id,
+                          pattern->range,
+                          name == nullptr ? std::string_view {} : std::string_view { name->name },
+                          kind,
+                          false);
+        else if (name != nullptr)
             warn(pattern->id,
                  pattern->range,
-                 std::format("'{}' holds a value that nothing {}s", name->name, verb),
-                 std::format("take it apart here: an arm {}s what it names", verb));
-        else if (isOwned)
-            warn(pattern->id,
-                 pattern->range,
-                 std::format("nothing {}s this value if it is a new one", verb),
-                 "bind it with 'let use'");
+                 std::format("'{}' holds a value that nothing {}s", name->name, kind.verb),
+                 std::format("take it apart here: an arm {}s what it names", kind.verb));
         else
             warn(pattern->id,
                  pattern->range,
-                 std::format("nothing {}s this value", verb),
-                 std::format(
-                     "{}: an arm {}s what it names", isWhole ? "give it a name" : "take it apart", verb));
+                 std::format("nothing {}s this value", kind.verb),
+                 std::format("{}: an arm {}s what it names",
+                             isWhole ? "give it a name" : "take it apart",
+                             kind.verb));
+    }
+}
+
+void OwnershipAnalysis::warnOfUnknown(
+    syntax::NodeId node, SourceRange range, std::string_view name, OwnedKind const& kind, bool isNew)
+{
+    warn(node,
+         range,
+         std::format("nobody is known to {} {}",
+                     kind.verb,
+                     name.empty() ? std::string { "this value" } : std::format("'{}'", name)),
+         isNew ? std::format("{} it, or bind it with 'let use'", kind.verb)
+               : std::format("if it is yours, {} it", kind.verb));
+}
+
+void OwnershipAnalysis::warnOfElements(syntax::Comprehension const& list)
+{
+    for (auto const& generator: list.generators)
+    {
+        if (!_values.canHold(generator.pattern->id))
+            continue;
+        auto const origin = _sources.originOf(*generator.source);
+        if (origin.kind != Origin::Kind::New || !origin.hasNew)
+            continue;
+        auto locals = std::vector<typedtree::LocalId> {};
+        syntax::forEachName(*generator.pattern, [&](syntax::Pattern const& name) {
+            if (auto const* const local = _values.localOf(name.id))
+                locals.push_back(*local);
+        });
+        if (!generator.guard && _sources.keptIn(*list.body, locals) != Kept::Never)
+            continue;
+        auto const verb = _values.kindIn(generator.pattern->id, generator.source->id).verb;
+        warn(generator.pattern->id,
+             generator.pattern->range,
+             std::format("nothing {}s each of these values", verb),
+             std::format("write a 'for' loop, which {}s what it takes", verb));
     }
 }
 
@@ -106,11 +154,16 @@ void OwnershipAnalysis::warnOfUnfinished(syntax::Expr const& expr)
     if ((callee == nullptr && (field == nullptr || _values.targetOf(expr.id) != nullptr))
         || _values.isFunction(expr.id) || _values.canHold(expr.id))
         return;
-    auto const isLost = [&](syntax::Expr const& value) {
-        return _values.canHold(value.id) && canBeNew(value) && ownerOf(value) == nullptr;
-    };
     auto const warnOf = [&](syntax::Expr const& value, std::string_view unless) {
-        auto const verb = _values.kindIn(value.id, value.id).verb;
+        if (!_values.canHold(value.id))
+            return;
+        auto const origin = _sources.originOf(value);
+        auto const& kind = _values.kindIn(value.id, value.id);
+        auto const verb = kind.verb;
+        if (origin.kind == Origin::Kind::NotSure)
+            warnOfUnknown(value.id, value.range, {}, kind, false);
+        if (origin.kind != Origin::Kind::New || !origin.hasNew)
+            return;
         warn(value.id,
              value.range,
              std::format("nothing {}s this value{}", verb, unless),
@@ -120,8 +173,7 @@ void OwnershipAnalysis::warnOfUnfinished(syntax::Expr const& expr)
     };
     if (callee == nullptr)
     {
-        if (isLost(*field->base))
-            warnOf(*field->base, "");
+        warnOf(*field->base, "");
         return;
     }
     auto const arguments = givenIn(_file, expr);
@@ -136,8 +188,7 @@ void OwnershipAnalysis::warnOfUnfinished(syntax::Expr const& expr)
     // The built-in functions do not finish what they are given.
     auto const isSure = target != nullptr && std::holds_alternative<BuiltinRef>(*target) && !takesFunction;
     for (auto const* const argument: arguments)
-        if (isLost(*argument))
-            warnOf(*argument, isSure ? "" : " unless the function does");
+        warnOf(*argument, isSure ? "" : " unless the function does");
 }
 
 } // namespace endo::frontend

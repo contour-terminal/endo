@@ -190,7 +190,7 @@ Checker::ProgramModule Checker::checkModule(ImportedModule& module,
     ++_checkedModules;
     if (known == variants.end())
     {
-        auto interface = sharedInterfaceOf(typed, module, imports.exports);
+        auto interface = sharedInterfaceOf(typed, ownership, module, imports.exports);
         _interfaces.push_back({ .interface = interface, .needs = imports.needs });
         variants.push_back({ .name = module.name,
                              .source = module.source,

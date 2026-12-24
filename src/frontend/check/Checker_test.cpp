@@ -1060,3 +1060,38 @@ TEST_CASE("Checker: a 'match' on a property needs all cases", "[frontend][checke
     CHECK(text.contains("missing: "));
     CHECK(text.contains("Layout.SingleLine"));
 }
+
+TEST_CASE("Checker: whose the values are that a function of another module gives")
+{
+    auto workspace = Workspace { {
+        { .path = "/Lib.endo",
+          .content = "let openIt (p: str): result<FileHandle, str> = File.open p \"r\"\n"
+                     "let kept (h: FileHandle): option<FileHandle> = Some h\n"
+                     "let either (c: bool) (h: FileHandle): result<FileHandle, str> =\n"
+                     "    if c then Ok h else openIt \"a\"\n" },
+    } };
+    auto const examine = [&](std::string_view arm) {
+        workspace.write(
+            "/main.endo",
+            std::format("import Lib\nlet f (g: FileHandle): bool =\n    match {} -> (File.readLine h).isOk\n"
+                        "    | _ -> false\n",
+                        arm));
+        return workspace.examine("/main.endo");
+    };
+    auto const closed = [](ExaminedFile const& file) {
+        return std::ranges::fold_left(
+            file.ownership.arms | std::views::values,
+            std::size_t { 0 },
+            [](std::size_t sum, ArmEnd const& end) { return sum + end.finishes.size(); });
+    };
+    auto const isNew = examine("Lib.openIt \"a\" with\n    | Ok h");
+    CHECK(isNew.diagnostics.empty());
+    CHECK(closed(isNew) == 1);
+    auto const isGiven = examine("Lib.kept g with\n    | Some h");
+    CHECK(isGiven.diagnostics.empty());
+    CHECK(closed(isGiven) == 0);
+    auto const isUnsure = examine("Lib.either true g with\n    | Ok h");
+    REQUIRE(isUnsure.diagnostics.size() == 1);
+    CHECK(isUnsure.diagnostics.front().message == "nobody is known to close 'h'");
+    CHECK(closed(isUnsure) == 0);
+}

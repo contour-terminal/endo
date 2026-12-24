@@ -76,7 +76,7 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
     if (auto const* const callee = calleeOf(_file, expr))
         return throughCall(expr, *callee, before);
     auto const all = [&](Exprs const& parts) {
-        return throughAll(parts, before, Together::All);
+        return throughAll(parts, before, parts);
     };
     // What stands behind it, if it runs at all.
     auto const maybe = [&](Paths paths, syntax::Expr const& next) {
@@ -93,7 +93,7 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
             },
             [&](syntax::Index const& node) {
                 auto const parts = std::array<syntax::Expr const*, 2> { node.base.get(), node.index.get() };
-                return throughName(expr, throughAll(parts, before, Together::Nothing));
+                return throughName(expr, throughAll(parts, before, {}));
             },
             [&](syntax::Paren const& node) { return through(*node.inner, before); },
             [&](syntax::Tuple const& node) { return all(pointersTo(node.elements)); },
@@ -115,12 +115,12 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
                 switch (node.op)
                 {
                     case syntax::BinaryOp::Cons:
-                    case syntax::BinaryOp::Append: return throughAll(parts, before, Together::All);
+                    case syntax::BinaryOp::Append: return throughAll(parts, before, parts);
                     case syntax::BinaryOp::And:
                     case syntax::BinaryOp::Or:
                     case syntax::BinaryOp::Default:
                         return maybe(without(through(*node.left, before)), *node.right);
-                    default: return throughAll(parts, before, Together::Nothing);
+                    default: return throughAll(parts, before, {});
                 }
             },
             [&](syntax::If const& node) {
@@ -147,8 +147,10 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
                 auto const cleaned = [&](Paths paths) {
                     return without(through(*node.cleanup, without(paths)));
                 };
-                auto const with = cleaned(after & With);
-                return static_cast<Paths>(cleaned(after & static_cast<Paths>(~With)) | (with << 1));
+                auto const once = cleaned(after & (OpenWith | FinishedWith));
+                auto const twice = cleaned(after & Twice);
+                return static_cast<Paths>(cleaned(after & Without) | withAnother(once)
+                                          | withAnother(withAnother(twice)));
             },
             [&](syntax::LetIn const& node) {
                 return throughBlock(std::span { &node.definition, 1 }, node.body.get(), before);
@@ -179,7 +181,7 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
                     if constexpr (std::is_same_v<Child, syntax::Expr>)
                         parts.push_back(&child);
                 });
-                auto const after = throughAll(parts, before, Together::Nothing);
+                auto const after = throughAll(parts, before, {});
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::CommandExpr>)
                     fail(after);
                 return after;
@@ -190,19 +192,25 @@ OwnedPaths::Paths OwnedPaths::find(syntax::Expr const& expr, Paths before)
 
 OwnedPaths::Paths OwnedPaths::throughAll(std::span<syntax::Expr const* const> parts,
                                          Paths before,
-                                         Together together)
+                                         std::span<syntax::Expr const* const> given)
 {
     auto paths = before;
     for (auto const* const part: parts)
     {
-        auto const fromWithout = through(*part, paths & static_cast<Paths>(~With));
-        auto const fromWith = through(*part, without(paths & With));
-        if (together == Together::All && (fromWith & With) != 0 && !std::ranges::contains(_again, part))
+        auto const isGiven = std::ranges::contains(given, part);
+        // What a path had in front of this part, it still has behind it.
+        auto const from = [&](Paths had) {
+            auto const after = through(*part, without(paths & had));
+            return isGiven ? after : without(after);
+        };
+        auto const fromWithout = from(Without);
+        auto const fromOnce = from(OpenWith | FinishedWith);
+        auto const fromTwice = from(Twice);
+        if (((fromOnce | fromTwice) & With) != 0 && !std::ranges::contains(_again, part))
             _again.push_back(part);
-        // A path that had the value in front of this part still has it.
-        paths = static_cast<Paths>(fromWithout | (without(fromWith) << 1));
+        paths = static_cast<Paths>(fromWithout | withAnother(fromOnce) | withAnother(withAnother(fromTwice)));
     }
-    return together == Together::Nothing ? without(paths) : paths;
+    return paths;
 }
 
 OwnedPaths::Paths OwnedPaths::throughName(syntax::Expr const& name, Paths before)
@@ -221,34 +229,36 @@ OwnedPaths::Paths OwnedPaths::throughName(syntax::Expr const& name, Paths before
     }
     if ((before & FinishedWithout) != 0)
         _finishedAt.insert(name.id);
-    return static_cast<Paths>(before << 1);
+    return withAnother(before);
 }
 
 OwnedPaths::Paths OwnedPaths::throughCall(syntax::Expr const& call, syntax::Expr const& callee, Paths before)
 {
     auto const given = givenIn(_file, call);
-    auto const isCase = caseOf(_file, callee) != nullptr;
-    auto paths = throughAll(given, before, isCase ? Together::All : Together::OneOf);
-    if (isCase)
-        return paths;
+    if (caseOf(_file, callee) != nullptr)
+        return throughAll(given, before, given);
     if (isExitCall(callee))
     {
-        leave(paths);
+        leave(throughAll(given, before, {}));
         return 0;
     }
     auto const isFinisher = [&](syntax::Expr const* argument) {
         return _tests.isClosing(*argument);
     };
     if (_tests.isClosing(callee))
+    {
+        auto const paths = throughAll(given, before, given);
         return without(static_cast<Paths>((paths & ~With) | finished(paths & With)));
+    }
     // Nobody knows whether and how often a function calls another one.
+    auto paths = throughAll(given, before, _tests.givenOnBy(call));
     if (std::ranges::any_of(given, isFinisher))
-        paths |= finished(paths & With);
+        paths |= finished(without(throughAll(given, before, given) & With));
     if (finishesInside(callee) || std::ranges::any_of(given, [&](syntax::Expr const* argument) {
             return finishesInside(*argument);
         }))
         paths |= finished(paths);
-    return _tests.passesOn(call) ? paths : without(paths);
+    return paths;
 }
 
 OwnedPaths::Paths OwnedPaths::throughArms(std::span<syntax::Arm const> arms, Paths before)
@@ -357,7 +367,7 @@ OwnedPaths::Paths OwnedPaths::throughLoop(void const* loop,
     {
         if (head != nullptr)
             paths |= without(through(*head, paths));
-        paths |= throughAll(body, paths, Together::Nothing);
+        paths |= throughAll(body, paths, {});
         paths |= _broken[loop];
     }
     _loops.pop_back();

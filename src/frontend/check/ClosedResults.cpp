@@ -56,11 +56,10 @@ namespace
         ///         what the function is given if it passes that on.
         [[nodiscard]] std::vector<syntax::Expr const*> in(syntax::Expr const& expr) const
         {
-            if (calleeOf(_file, expr) == nullptr || !_tests.passesOn(expr))
-                return valuesIn(_file, expr, CallResult::New);
-            auto given = givenIn(_file, expr);
-            std::erase_if(given, [&](syntax::Expr const* argument) { return !_tests.canHold(argument->id); });
-            return given;
+            auto const* const callee = calleeOf(_file, expr);
+            return callee == nullptr || caseOf(_file, *callee) != nullptr
+                       ? valuesIn(_file, expr, CallResult::New)
+                       : _tests.givenOnBy(expr);
         }
 
         /// @param names Those of some values.
@@ -250,14 +249,6 @@ namespace
             return std::move(_found);
         }
 
-        /// @return The calls in what the expression gives that could give a closed value.
-        [[nodiscard]] std::vector<ComputedResult> computed(syntax::Expr const& expr) &&
-        {
-            _wantsComputed = true;
-            checkValue(expr);
-            return std::move(_computed);
-        }
-
       private:
         /// Finds each closed value that an expression gives, alone or as a part of something new. What a
         /// function computes from it is no such value, unless the function passes it on.
@@ -290,22 +281,7 @@ namespace
                     left.push_back(list->body.get());
                 else
                     left.append_range(_values.in(next));
-                if (_wantsComputed)
-                    noteComputed(next);
             }
-        }
-
-        /// Remembers a call that gives a value of its own, or maybe one of the closed ones.
-        void noteComputed(syntax::Expr const& call)
-        {
-            auto const* const callee = calleeOf(_file, call);
-            if (callee == nullptr || caseOf(_file, *callee) != nullptr || !_tests.canHold(call.id)
-                || _tests.passesOn(call))
-                return;
-            for (auto const* const argument: givenIn(_file, call))
-                for (auto const& given: Finder { _file, _closed, _tests }.find(*argument))
-                    if (given.how != GivenAs::Later)
-                        _computed.push_back({ .range = call.range, .name = given.name, .function = callee });
         }
 
         /// Remembers the names that a block or `let … in` gives to code which runs later.
@@ -445,8 +421,6 @@ namespace
         /// The code that runs later, by the names that it has in the block.
         std::unordered_map<typedtree::LocalId, syntax::Expr const*> _functions;
         std::vector<ClosedResult> _found;
-        std::vector<ComputedResult> _computed;
-        bool _wantsComputed = false; ///< Whether to look for these, too.
     };
 } // namespace
 
@@ -492,14 +466,6 @@ std::vector<ClosedResult> closedResultsOf(TypedFile const& file,
                                           ValueTests const& tests)
 {
     return closed.empty() ? std::vector<ClosedResult> {} : Finder { file, closed, tests }.find(expr);
-}
-
-std::vector<ComputedResult> computedResultsOf(TypedFile const& file,
-                                              syntax::Expr const& expr,
-                                              ClosedNames const& closed,
-                                              ValueTests const& tests)
-{
-    return closed.empty() ? std::vector<ComputedResult> {} : Finder { file, closed, tests }.computed(expr);
 }
 
 } // namespace endo::frontend

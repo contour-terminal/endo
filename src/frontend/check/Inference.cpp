@@ -14,6 +14,7 @@
 #include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/SessionPart.hpp>
 #include <frontend/check/TypeErrors.hpp>
 #include <frontend/check/TypeOutput.hpp>
@@ -146,13 +147,20 @@ namespace
     };
 } // namespace
 
-ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExports const& imported)
+ModuleInterface interfaceOf(TypedFile const& file,
+                            std::string name,
+                            ModuleExports const& imported,
+                            Ownership const* ownership)
 {
     auto interface = interfaceOf(file.resolved, std::move(name));
     auto const withModule = ModuleNamer { interface.name };
     for (auto& [valueName, value]: interface.values)
         if (auto const type = file.exports.find(valueName); type != file.exports.end())
             value.type = withModule(type->second);
+    if (ownership != nullptr)
+        for (auto& [valueName, value]: interface.values)
+            if (auto const known = ownership->functions.find(valueName); known != ownership->functions.end())
+                value.sources = known->second;
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <array>
 #include <format>
 #include <variant>
 
@@ -6,6 +7,7 @@
 #include <frontend/check/OwnedValues.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/ValueSources.hpp>
 #include <frontend/syntax/LostNames.hpp>
 
 namespace endo::frontend
@@ -21,16 +23,12 @@ namespace
             _file { input.file },
             _reports { reports },
             _values { input },
+            _sources { input.file, _values },
             _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
-                     .passesOn = [this](syntax::Expr const& call) { return _values.passesOn(call); },
+                     .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
                      .isClosing =
                          [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
         {
-        }
-
-        void found(syntax::Pattern const& pattern, syntax::NamePattern const& /*node*/)
-        {
-            _values.define(pattern);
         }
 
         void found(syntax::Expr const& expr, syntax::Block const& node)
@@ -70,7 +68,10 @@ namespace
             if (closed.empty())
                 return;
             auto const names = withOtherNames(_file, block, closed, _tests);
-            for (auto const& [range, name, how, node]: closedResultsOf(_file, block, names, _tests))
+            auto const results = closedResultsOf(_file, block, names, _tests);
+            if (results.empty())
+                warnOfUnknown(block, closed);
+            for (auto const& [range, name, how, node]: results)
             {
                 auto const isLater = how == GivenAs::Later;
                 _reports.error(
@@ -85,9 +86,25 @@ namespace
             }
         }
 
+        /// Warns of values that may be given out in a way that nobody can follow.
+        void warnOfUnknown(syntax::Expr const& block, ClosedNames const& closed)
+        {
+            for (auto const& [local, name]: closed)
+            {
+                auto const kept = _sources.keptIn(block, std::array { local });
+                if (kept != Kept::Never && kept != Kept::Nothing)
+                    _reports.warning(
+                        block.range,
+                        std::format("'{}' is closed at the end of this block, which may give it out",
+                                    name.text),
+                        "write 'let manual', and close it in the caller");
+            }
+        }
+
         TypedFile const& _file;
         Reports& _reports;
         OwnedValues _values;
+        ValueSources _sources;
         ValueTests _tests;
     };
 } // namespace

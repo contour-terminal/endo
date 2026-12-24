@@ -115,11 +115,14 @@ ExprId Lowerer::closing(syntax::Expr const& expr,
 
 std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(syntax::Arm const& arm)
 {
-    auto cleanup = std::vector<typedtree::LocalCleanup> {};
     auto const* const end = _ownership.findArm(arm.pattern->id);
-    if (end == nullptr)
-        return cleanup;
-    for (auto const& finished: end->finishes)
+    return end == nullptr ? std::vector<typedtree::LocalCleanup> {} : cleanupOf(end->finishes);
+}
+
+std::vector<typedtree::LocalCleanup> Lowerer::cleanupOf(std::span<FinishedValue const> values)
+{
+    auto cleanup = std::vector<typedtree::LocalCleanup> {};
+    for (auto const& finished: values)
     {
         auto const local = _body.names.at(finished.names.front());
         if (auto const close = _uses.closingFunctionOf(_body.locals.at(std::to_underlying(local)).type))
@@ -465,7 +468,12 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
 {
     return loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
                     statement.range,
-                    [&] { return lower(*loop.body); });
+                    [&] {
+                        auto const finished = _ownership.loops.find(loop.pattern->id);
+                        return finished == _ownership.loops.end()
+                                   ? lower(*loop.body)
+                                   : closing(*loop.body, cleanupOf(finished->second), Position::Inner);
+                    });
 }
 
 ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)

@@ -45,6 +45,17 @@ class ArmWriter: public RuleWalk
 
     void found(syntax::Expr const& /*expr*/, syntax::TryWith const& node) { add(node.arms); }
 
+    void found(syntax::Stmt const& statement, syntax::For const& node)
+    {
+        auto const loop = _ownership.loops.find(node.pattern->id);
+        if (loop == _ownership.loops.end())
+            return;
+        _text += std::format("{} loop:", statement.range.line);
+        for (auto const& finished: loop->second)
+            _text += std::format(" {}", finished.kind->finishedBy);
+        _text += "\n";
+    }
+
   private:
     void add(std::vector<syntax::Arm> const& arms)
     {
@@ -162,7 +173,7 @@ TEST_CASE("Ownership: a value is followed through branches, loops and other name
         "'h' may be closed here already -> close it in each path that does not give it out"
     };
     constexpr auto Twice =
-        std::string_view { "'h' is given out twice -> a value has one owner: give it out once" };
+        std::string_view { "'h' is given out twice -> only one owner can close it: give it out once" };
 
     struct Row
     {
@@ -208,9 +219,7 @@ TEST_CASE("Ownership: a value is followed through branches, loops and other name
              // Through a function.
              { .body = "Some (same h)", .expected = "" },
              { .body = "h |> same |> Some", .expected = "" },
-             { .body = "Some (wrap h)",
-               .expected = "'h' is closed at the end of this arm, and 'wrap' may give it out",
-               .arms = "7: File.close h\n" },
+             { .body = "Some (wrap h)", .expected = "" },
              { .body = "Some (look h)", .expected = "", .arms = "7: File.close h\n" },
              // What a loop leaves is not the arm.
              { .body = "for _ in [1] do break\n        Some h", .expected = "" },
@@ -265,7 +274,7 @@ TEST_CASE("Ownership: a value is followed through what holds it")
                .arms = "" },
              { .body = "match Option.map (fun p -> if c then make p else Ok hs[0]) (Some p) with\n    | Some "
                        "(Ok h) -> look h\n    | _ -> 0",
-               .expected = "7:16 nothing closes 'h' if it is a new value",
+               .expected = "7:16 nobody is known to close 'h' -> if it is yours, close it",
                .arms = "" },
              // Another name gave it on, so it is new for what is around it.
              { .body =
@@ -299,6 +308,243 @@ TEST_CASE("Ownership: a value is followed through what holds it")
         CHECK(found.text.starts_with(expected));
         CHECK(std::ranges::count(found.text, '\n') == (expected.empty() ? 0 : 1));
         CHECK(found.arms == arms);
+    }
+}
+
+TEST_CASE("Ownership: whoever is not sure never closes a value, but warns")
+{
+    constexpr auto Definitions = std::string_view {
+        "let make (n: str): result<FileHandle, str> = File.open n \"r\"\n"
+        "let same x = x\n"
+        "let first a b = a\n"
+        "let pair a b = (a, b)\n"
+        "let look (h: FileHandle): bool = (File.readLine h).isOk\n"
+        "let manual log = (make \"log\")?\n"
+        "let current (): option<FileHandle> = Some log\n"
+        "let checked (h: FileHandle): result<FileHandle, str> = if look h then Ok h else Error \"bad\"\n"
+        "let kept (h: FileHandle): result<FileHandle, str> = Ok h\n"
+        "let openAll (ps: list<str>): list<FileHandle> =\n"
+        "    match ps with\n"
+        "    | [] -> []\n"
+        "    | p :: _ -> match make p with\n"
+        "                | Ok h -> [h]\n"
+        "                | Error _ -> []\n"
+        "let rec again (n: i64): option<FileHandle> = if n > 0 then again (n - 1) else None\n"
+        "let rec never (n: i64): option<FileHandle> = never n\n"
+    }; // Line 18 is the first one behind them.
+
+    struct Row
+    {
+        std::string_view source;
+        std::string_view text; ///< All that is reported.
+        std::string_view arms; ///< Only those from line 18 on.
+    };
+
+    for (
+        auto const& [source, text, arms]: std::to_array<Row>({
+            // The most common forms.
+            { .source = "let f (p: str): bool =\n    match File.open p \"r\" with\n    | Ok h -> look h\n"
+                        "    | Error _ -> false\n",
+              .text = "",
+              .arms = "20: File.close h\n" },
+            { .source = "let f (p: str): result<bool, str> =\n    let use h = (File.open p \"r\")?\n"
+                        "    Ok (look h)\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (p: str): bool =\n    match make p with\n    | Ok h -> look h\n"
+                        "    | Error _ -> false\n",
+              .text = "",
+              .arms = "20: File.close h\n" },
+            // The result belongs to a name outside.
+            { .source = "let f (): bool =\n    match current () with\n    | Some h -> look h\n"
+                        "    | None -> false\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (g: FileHandle): bool =\n    let get () = Some g\n    match get () with\n"
+                        "    | Some h -> look h\n    | None -> false\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (g: FileHandle): bool =\n    let get = pair g\n    match get 1 with\n"
+                        "    | (h, _) -> look h\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (g: FileHandle): bool =\n    let pick _ = g\n    match map pick [1] with\n"
+                        "    | h :: _ -> look h\n    | [] -> false\n",
+              .text = "",
+              .arms = "" },
+            // Another function gives on what it is given.
+            { .source = "let f (h: FileHandle): bool =\n    match checked h with\n    | Ok k -> look k\n"
+                        "    | Error _ -> false\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (p: str): result<FileHandle, str> =\n    match make p with\n    | Ok h ->\n"
+                        "        match kept h with\n        | Ok k -> Ok k\n        | Error e -> Error e\n"
+                        "    | Error e -> Error e\n",
+              .text = "22:22 'h' is closed at the end of this arm -> write 'File.close h' in each path that "
+                      "does not give it out\n",
+              .arms = "20: File.close h\n" },
+            { .source = "let f (p: str): option<FileHandle> =\n    match make p with\n    | Ok h ->\n"
+                        "        match same h with\n        | k -> Some k\n    | Error _ -> None\n",
+              .text = "",
+              .arms = "20: gives h\n" },
+            // A function that is passed on gives it, nobody knows how often.
+            { .source = "let f (p: str): list<(i64, FileHandle)> =\n    match make p with\n"
+                        "    | Ok h -> [1; 2] |> map (fun n -> (n, h))\n    | Error _ -> []\n",
+              .text = "20:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (p: str): option<FileHandle> =\n    match make p with\n"
+                        "    | Ok h -> Some 1 |> Option.map (fun _ -> h)\n    | Error _ -> None\n",
+              .text = "20:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (p: str): option<(i64, FileHandle)> =\n    match make p with\n"
+                        "    | Ok h -> Some h |> Option.map (fun k -> (1, k))\n    | Error _ -> None\n",
+              .text = "",
+              .arms = "20: gives h\n" },
+            // A name for one of two values.
+            { .source = "let f (c: bool): option<FileHandle> =\n    match (make \"a\", make \"b\") with\n"
+                        "    | (Ok a, Ok b) ->\n        let manual k = if c then a else b\n        Some k\n"
+                        "    | _ -> None\n",
+              .text = "20:11 nobody is known to close 'a' -> close it, or bind it with 'let use'\n"
+                      "20:17 nobody is known to close 'b' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (): option<FileHandle> =\n    match (make \"a\", make \"b\") with\n"
+                        "    | (Ok a, Ok b) ->\n        match [a; b] with\n        | x :: _ -> Some x\n"
+                        "        | [] -> None\n    | _ -> None\n",
+              .text = "20:11 nobody is known to close 'a' -> close it, or bind it with 'let use'\n"
+                      "20:17 nobody is known to close 'b' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            // What comes through an `Error`.
+            { .source = "let f (h: FileHandle) (c: bool): bool =\n"
+                        "    try (if c then Error h else Ok true)? with\n    | Error k -> look k\n",
+              .text = "20:13 nobody is known to close 'k' -> if it is yours, close it\n",
+              .arms = "" },
+            // A later arm that gets a new value.
+            { .source = "let f (p: str): bool =\n    match make p with\n    | Error _ -> false\n"
+                        "    | _ -> true\n",
+              .text = "21:7 nothing closes this value -> take it apart: an arm closes what it names\n",
+              .arms = "" },
+            { .source = "let f (p: str) (c: bool): bool =\n    match make p with\n"
+                        "    | Ok h when c -> look h\n    | _ -> true\n",
+              .text = "21:7 nothing closes this value -> take it apart: an arm closes what it names\n",
+              .arms = "20: File.close h\n" },
+            // Functions that drop or double it.
+            { .source = "let f (p: str): list<FileHandle> =\n    match make p with\n"
+                        "    | Ok h -> [h] |> filter look\n    | Error _ -> []\n",
+              .text = "20:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (p: str): list<FileHandle> =\n    match make p with\n"
+                        "    | Ok h -> replicate 2 h\n    | Error _ -> []\n",
+              .text = "20:10 nobody is known to close 'h' -> close it, or bind it with 'let use'\n",
+              .arms = "" },
+            { .source = "let f (): option<FileHandle> =\n    match (make \"a\", make \"b\") with\n"
+                        "    | (Ok a, Ok b) -> Some (first a b)\n    | _ -> None\n",
+              .text = "",
+              .arms = "20: File.close b gives a\n" },
+            { .source = "let f (p: str): option<(FileHandle, FileHandle)> =\n    match make p with\n"
+                        "    | Ok h -> Some (pair h h)\n    | Error _ -> None\n",
+              .text = "20:28 'h' is given out twice -> only one owner can close it: give it out once\n",
+              .arms = "20: gives h\n" },
+            { .source = "let f (p: str): list<FileHandle> =\n    match make p with\n"
+                        "    | Ok h -> [h] |> reverse\n    | Error _ -> []\n",
+              .text = "",
+              .arms = "20: gives h\n" },
+            { .source =
+                  "let both (): option<(FileHandle, FileHandle)> =\n    match (make \"a\", make \"b\") with\n"
+                  "    | (Ok a, Ok b) -> Some (a, b)\n    | _ -> None\n"
+                  "let f (): option<FileHandle> =\n    match both () with\n"
+                  "    | Some t -> Some t.fst\n    | None -> None\n",
+              .text = "24:12 't' holds a value that nothing closes -> take it apart here: an arm closes what "
+                      "it names\n",
+              .arms = "20: gives a gives b\n" },
+            // Only looked at.
+            { .source = "let f (p: str): option<FileHandle> =\n    match make p with\n    | Ok h ->\n"
+                        "        println ([h; h] |> map File.readLine)\n        Some h\n"
+                        "    | Error _ -> None\n",
+              .text = "",
+              .arms = "20: gives h\n" },
+            { .source = "let f (p: str): option<FileHandle> =\n    match make p with\n    | Ok h ->\n"
+                        "        match (h, same h) with\n        | (a, _) -> Some a\n    | Error _ -> None\n",
+              .text = "",
+              .arms = "20: gives h\n" },
+            // Recursion.
+            { .source = "let f (): bool =\n    match again 3 with\n    | Some h -> look h\n"
+                        "    | None -> false\n",
+              .text = "",
+              .arms = "20: File.close h\n" },
+            { .source = "let f (): bool =\n    match never 3 with\n    | Some h -> look h\n"
+                        "    | None -> false\n",
+              .text = "20:12 nobody is known to close 'h' -> if it is yours, close it\n",
+              .arms = "" },
+            // A function that nobody has looked at.
+            { .source = "let f (get: unit -> FileHandle): bool =\n    match get () with\n    | h -> look h\n",
+              .text = "20:7 nobody is known to close 'h' -> if it is yours, close it\n",
+              .arms = "" },
+            // Loops.
+            { .source = "let f (ps: list<str>): unit =\n    for h in openAll ps do println (look h)\n",
+              .text = "",
+              .arms = "19 loop: File.close\n" },
+            { .source = "let f (hs: list<FileHandle>): unit =\n    for h in hs do println (look h)\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (hs: list<FileHandle>): unit =\n"
+                        "    for h in filter look hs do println (look h)\n",
+              .text = "",
+              .arms = "" },
+            { .source = "let f (ps: list<str>): list<bool> = [for h in openAll ps -> look h]\n",
+              .text = "18:42 nothing closes each of these values -> write a 'for' loop, which closes what it "
+                      "takes\n",
+              .arms = "" },
+            // `let use` closes what it is told to.
+            { .source = "let f (): bool =\n    let use h = log\n    look h\n",
+              .text =
+                  "19:13 'h' belongs to 'log', and is closed here -> write 'let manual' if 'log' is still "
+                  "used afterwards\n",
+              .arms = "" },
+            { .source = "let f (p: str): bool =\n    match make p with\n    | Ok h ->\n"
+                        "        let use k = h\n        look k\n    | Error _ -> false\n",
+              .text = "",
+              .arms = "20: File.close h\n" },
+            { .source = "let f (p: str): result<list<FileHandle>, str> =\n    let use h = (make p)?\n"
+                        "    Ok ([1; 2] |> map (fun _ -> h))\n",
+              .text = "19:5 'h' is closed at the end of this block, which may give it out -> write 'let "
+                      "manual', and close it in the caller\n",
+              .arms = "" },
+            // Ways out of an arm on which it is not given on.
+            { .source = "let f (p: str) (c: bool): unit =\n    for _ in [1; 2] do\n"
+                        "        match\n            (match make p with\n            | Ok h ->\n             "
+                        "   if c then break\n                Some h\n"
+                        "            | Error _ -> None) with\n        | Some k -> println (look k)\n        "
+                        "| None -> ()\n",
+              .text = "24:22 'h' is closed at the end of this arm -> take apart with 'match' what can leave "
+                      "with '?', and write 'File.close h' where it is not given out\n",
+              .arms = "26: File.close k\n22: File.close h\n" },
+            { .source = "let f (p: str) (c: bool): unit =\n    for _ in [1; 2] do\n"
+                        "        match\n            (match make p with\n            | Ok h ->\n             "
+                        "   if c then continue\n                Some h\n"
+                        "            | Error _ -> None) with\n        | Some k -> println (look k)\n        "
+                        "| None -> ()\n",
+              .text = "24:22 'h' is closed at the end of this arm -> take apart with 'match' what can leave "
+                      "with '?', and write 'File.close h' where it is not given out\n",
+              .arms = "26: File.close k\n22: File.close h\n" },
+            { .source = "let f (p: str): result<option<FileHandle>, Error> =\n    match make p with\n    | "
+                        "Ok h ->\n"
+                        "        & echo x\n        Ok (Some h)\n    | Error _ -> Ok None\n",
+              .text = "22:18 'h' is closed at the end of this arm -> take apart with 'match' what can leave "
+                      "with '?', and write 'File.close h' where it is not given out\n",
+              .arms = "20: File.close h\n" },
+            { .source = "let f (p: str): option<FileHandle> =\n    match make p with\n    | Ok h ->\n"
+                        "        let use k = h\n        Some h\n    | Error _ -> None\n",
+              .text =
+                  "22:14 'h' may be closed here already -> close it in each path that does not give it out\n",
+              .arms = "20: gives h\n" },
+        }))
+    {
+        CAPTURE(source);
+        auto const found = ownedIn(std::format("{}{}", Definitions, source));
+        CHECK(found.text == text);
+        auto const behind = found.arms.find("14: gives h\n");
+        REQUIRE(behind != std::string::npos);
+        CHECK(found.arms.substr(behind + std::string_view { "14: gives h\n" }.size()) == arms);
     }
 }
 
