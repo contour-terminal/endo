@@ -404,7 +404,7 @@ namespace
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
                 // `& a &&` and `[` take the next command along, but no definition.
-                // The end of the last line is no empty line.
+                // The end of the last line would count as an empty line, which ends what is open.
                 auto const lines = text.substr(0, text.size() - (text.ends_with('\n') ? 1 : 0));
                 isOpen = isOpen || syntax::isOpenAtEnd(lines);
                 auto const isElement = isOpen && !_isDefinition[index] && !hasEmptyLine(text);
