@@ -12,7 +12,7 @@ formatter of that language is asked for by name, in builds that have it:
 endo format --engine=isoline script.endo            # rewrite the file
 endo format --engine=isoline --check script.endo    # exit 1 if it would change
 endo format --engine=isoline --stdout script.endo   # print the result
-endo format --engine=isoline --recursive src        # every .endo file below a folder
+endo format --engine=isoline --recursive src        # every .endo file below a folder; links out of it are named, not followed
 ```
 
 ## What it keeps
