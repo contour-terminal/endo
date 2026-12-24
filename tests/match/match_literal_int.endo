@@ -3,7 +3,7 @@
 # description: Match with integer literal patterns
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 0 with

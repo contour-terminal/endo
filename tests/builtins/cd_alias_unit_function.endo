@@ -3,7 +3,7 @@
 # description: defining a directory alias as a unit function compiles cleanly (issue #96 alternative)
 # mode: check
 
-uses console, process
+uses console, env, state
 
 let cdr () = & cd /
 

@@ -3,7 +3,7 @@
 # description: Variable pattern binds and uses the matched value
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 5 with

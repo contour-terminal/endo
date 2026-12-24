@@ -18,7 +18,7 @@
 # expect: -n1 -n2 x
 # mode: check
 
-uses console, process, fs.read, fs.write
+uses console, fs.read, fs.write
 
 let error () = println (head (lines (File.readAll "errors" ?| "")) ?| "")
 

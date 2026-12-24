@@ -923,6 +923,8 @@ namespace
                                                                          .types = shown.names,
                                                                          .records = shown.records } }
                                         : std::nullopt;
+            // Such a file does not run, and of what stands for a mistake the effects are not known.
+            auto const isRefused = _rules.onMistake == OnMistake::RunNothing && extent() == FileExtent::Part;
             auto [typed, ownership] =
                 checkFile(remainingFile(),
                           _lines.source(),
@@ -931,7 +933,7 @@ namespace
                           _catalogue,
                           imported,
                           diagnostics,
-                          { .checks = _rules.effects,
+                          { .checks = isRefused ? EffectChecks::Off : _rules.effects,
                             .place = isWhole() ? _rules.place : EffectPlace::SessionPart,
                             .modules = ImportedModules::Right,
                             .extent = extent() },

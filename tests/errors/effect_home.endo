@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: ~ reads the home folder
+# expect-error: this script uses env, since it reads the home folder in line 9
+# mode: check
+
+uses console
+
+& echo ~

@@ -396,7 +396,7 @@ TEST_CASE("engine.CtrlC.source_file")
            std::format(R"(println (exec "{}" ["ready-wait"; "30000"]))", ENDO_TEST_PROGRAM) })
     {
         CAPTURE(body);
-        auto const source = std::format("uses console, process\n"
+        auto const source = std::format("uses console, process, diverge\n"
                                         "try\n"
                                         "    println \"ready\"\n"
                                         "    {}\n"

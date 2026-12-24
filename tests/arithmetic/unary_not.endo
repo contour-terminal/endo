@@ -3,6 +3,6 @@
 # description: Unary not
 # mode: check
 
-uses console
+uses none
 
 let x = !true

@@ -10,6 +10,6 @@
 # expect-expr: _ |> contains "Mo Tu We Th Fr Sa Su"
 # mode: check
 
-uses console, process
+uses console, clock
 
 & cal --no-color 2026

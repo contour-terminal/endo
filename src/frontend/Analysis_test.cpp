@@ -584,7 +584,7 @@ TEST_CASE("Analyzer: only some files change", "[frontend][analysis]")
         return testing::messages({ std::from_range, analysis.diagnostics() });
     };
     constexpr auto Source =
-        std::string_view { "import Base\nimport Tools\nprintln (Base.one + Tools.two)\n" };
+        std::string_view { "uses console\nimport Base\nimport Tools\nprintln (Base.one + Tools.two)\n" };
     auto const changed = [&](std::filesystem::path const& path) {
         analyzer.filesChanged(std::array { path });
     };
@@ -620,12 +620,12 @@ TEST_CASE("Analyzer: only some files change", "[frontend][analysis]")
     write("/p/New.endo", "let x = 1\n");
     CHECK_FALSE(analyse("import New").empty());
     changed("/p/New.endo");
-    CHECK(analyse("import New\nprintln New.x").empty());
+    CHECK(analyse("uses console\nimport New\nprintln New.x").empty());
 
     // One that is gone is missing.
     REQUIRE(fs.remove("/p/New.endo"));
     changed("/p/New.endo");
-    CHECK_FALSE(analyse("import New\nprintln New.x").empty());
+    CHECK_FALSE(analyse("uses console\nimport New\nprintln New.x").empty());
 }
 
 TEST_CASE("Analysis: a prompt has no path", "[frontend][analysis]")

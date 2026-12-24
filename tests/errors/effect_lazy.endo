@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The body of a lazy has no effects
+# expect-error: a 'lazy' has to be pure, but this uses console
+# mode: check
+
+uses console
+
+let x = lazy (println 1)
+ignore x

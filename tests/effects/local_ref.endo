@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A ref that stays inside of a function is nobody else's business
+# expect: 6
+# mode: check
+
+uses console
+
+let sum (xs: list<i64>): i64
+    uses none
+  =
+    let total = ref 0
+    for x in xs do
+        total <- total.value + x
+    total.value
+
+println (sum [1; 2; 3])

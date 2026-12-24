@@ -802,16 +802,23 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
         }
         if (isVariable(*target))
         {
+            if (binding.visibility == syntax::Visibility::Exported)
+                exportVariable(nameOf(left), left.range);
             useVariable(binding.name, left.range, topLevel->binding);
             return {}; // It holds no function.
         }
     }
     if (auto const* const import = target == nullptr ? nullptr : std::get_if<ImportRef>(target))
+    {
         if (isProperty(*import))
         {
             writeImportedProperty(*import, value, left.range);
             return {};
         }
+        if (auto const* const variable = valueOf(*import);
+            variable != nullptr && variable->visibility == syntax::Visibility::Exported)
+            exportVariable(nameOf(left), left.range);
+    }
 
     auto const* const type = typeAt(left.id);
     auto const isRef = type != nullptr && std::holds_alternative<typedtree::RefType>(*type)

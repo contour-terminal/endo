@@ -25,7 +25,9 @@ namespace
 {
 
 /// Writes a test file, reads it as endo-test does, and runs it.
-[[nodiscard]] TestResult resultOf(std::string_view text)
+/// @param effects Whether effects are checked. The programs here are about other things.
+[[nodiscard]] TestResult resultOf(std::string_view text,
+                                  endo::frontend::EffectChecks effects = endo::frontend::EffectChecks::Off)
 {
     auto const folder = core::testing::ScopedTempDir { "endo_test_runner" };
     auto const path = folder / "t.endo";
@@ -33,7 +35,7 @@ namespace
     auto const test = TestFileParser::parse(path, "t.endo");
     REQUIRE(test.has_value());
     CHECK(test->mode == TestMode::Isoline);
-    auto result = runOnIsoline(*test);
+    auto result = runOnIsoline(*test, effects);
     result.testFile = nullptr; // It ends here.
     return result;
 }
@@ -55,6 +57,15 @@ TEST_CASE("IsolineRunner.output_and_exit_code_decide")
     auto const failed = resultOf("# mode: isoline\nlet f (n: i64) = 1 / n\nprintln (f 0)");
     CHECK(failed.outcome == TestOutcome::Fail);
     CHECK(failed.failureMessage.contains("t.endo:2:"));
+}
+
+TEST_CASE("IsolineRunner.effects_are_checked")
+{
+    using enum endo::frontend::EffectChecks;
+    CHECK(resultOf("# mode: check\n# expect: 5\nuses console\nprintln 5", On).outcome == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# expect-error: this script uses console\nprintln 5", On).outcome
+          == TestOutcome::Pass);
+    CHECK(resultOf("# mode: check\n# expect: 5\nprintln 5", On).outcome == TestOutcome::Fail);
 }
 
 TEST_CASE("IsolineRunner.only_the_expected_error_passes")

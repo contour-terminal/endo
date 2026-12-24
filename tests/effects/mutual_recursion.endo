@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two functions that pass on only parts of a tree end
+# expect: 3
+# mode: check
+
+uses console
+
+type Tree =
+    | Leaf
+    | Node of (Tree, Tree)
+
+let rec oddLevels (tree: Tree): i64
+    uses none
+  =
+    match tree with
+    | Leaf -> 0
+    | Node (left, right) -> 1 + evenLevels left + evenLevels right
+and evenLevels (tree: Tree): i64
+    uses none
+  =
+    match tree with
+    | Leaf -> 0
+    | Node (left, right) -> oddLevels left + oddLevels right
+
+println (oddLevels (Node (Node (Node (Leaf, Leaf), Leaf), Node (Node (Leaf, Leaf), Leaf))))

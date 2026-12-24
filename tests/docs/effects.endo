@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What a function does stands in its signature
+# expect: a.txt: Ok 2
+# expect: no.txt: true
+# expect:
+# mode: check
+
+uses console, fs.read, fs.write
+
+/// How many lines a file has.
+let countLines (path: str): result<i64, str>
+    uses fs.read
+  =
+    let text = (File.readAll path)?
+    Ok (length (lines text))
+
+ignore (File.writeAll "a.txt" "one\ntwo\n")
+println $"a.txt: {countLines "a.txt"}"
+println $"no.txt: {(countLines "no.txt").isError}"

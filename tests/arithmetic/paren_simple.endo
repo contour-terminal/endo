@@ -3,6 +3,6 @@
 # description: Paren simple
 # mode: check
 
-uses console
+uses none
 
 let x = (1 + 2)
