@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <commands/CommandWord.hpp>
 #include <commands/Context.hpp>
@@ -91,12 +92,12 @@ struct SystemProgram
     // that it would read as anything but a text, which is what these say.
 
     std::string_view dataBeginnings = "-"; ///< It reads a word that begins with one of these as an option.
-    std::string_view dataSigns = {};       ///< It reads a word that is one of these as a part of its syntax.
+    std::string_view dataSigns;            ///< It reads a word that is one of these as a part of its syntax.
     PlainWords plainWords = PlainWords::Operands;
 
     /// Set if an operand makes the program do something, whatever it looks like: then it gets no word from a
     /// value, but as the value of an option in the command's table. It says what would happen, for a message.
-    std::string_view operandsWould = {};
+    std::string_view operandsWould;
 
     /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
     /// come without the name. Null for all others.
@@ -118,6 +119,9 @@ struct CommandDescription
     /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
     /// entirely inside endo, where the block cannot reach.
     bool spawnsChild = false;
+    /// For such a command: what it runs. It gets the arguments without the name, and gives the last of them,
+    /// from the name of the program on; none if it runs nothing. Null for all others.
+    std::vector<CommandWord> (*programOf)(std::span<CommandWord const> arguments) = nullptr;
     /// Whether the command changes something of the process it runs in, as `cd` does. It has no effect in a
     /// process of its own, so it never gets one.
     bool changesProcess = false;

@@ -78,8 +78,6 @@ namespace
     constexpr auto ReadLine = std::string_view { "read" };
     /// The options of `read` that have a value behind them.
     constexpr auto ReadOptionsWithValue = std::to_array<std::string_view>({ "-p", "-n", "-t", "-d" });
-    /// The built-in commands that run an external program.
-    constexpr auto ProgramRunners = std::to_array<std::string_view>({ "timeout" });
 
     constexpr auto MatchInstead = std::string_view { "put the command in parentheses and use 'match'" };
 
@@ -391,8 +389,7 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
     // One that is only for the prompt has been reported in a file, and cannot see them in a line.
     auto const canSeeVariables = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin == nullptr || isRefused(*builtin)
-               || std::ranges::contains(ProgramRunners, builtin->name);
+        return builtin == nullptr || isRefused(*builtin) || builtin->runsProgram;
     };
     if (!node.env.empty() && std::ranges::none_of(programs, canSeeVariables))
         _errors.report(

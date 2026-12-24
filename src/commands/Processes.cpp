@@ -559,7 +559,7 @@ namespace
         {
             if (_options->verbose)
                 _context->error(
-                    std::format("timeout: sending {} to command '{}'", name, _options->command.front()));
+                    std::format("timeout: sending {} to command '{}'", name, _options->command.front().text));
             if (!_context->processes.sendSignal(_process, signal))
                 return false;
             // A program that tried to read from the terminal in the background is stopped, and gets no other
@@ -610,7 +610,7 @@ namespace
     [[nodiscard]] std::expected<ProcessId, int> startProgram(Context& context,
                                                              timeout::TimeoutOptions const& options)
     {
-        auto const& name = options.command.front();
+        auto const& name = options.command.front().text;
         // A PATH among the variables decides the search, as it decides what the program sees.
         auto const environment = platform::OverlayEnvironment { context.environment, context.variables };
         auto const program = platform::findProgram(environment, context.files, name);
@@ -624,7 +624,7 @@ namespace
 
         auto config = platform::SpawnConfig {};
         config.program = *program;
-        config.arguments.assign(options.command.begin() + 1, options.command.end());
+        config.arguments = textsOf(std::span { options.command }.subspan(1));
         config.stdinFd = context.input;
         config.stdoutFd = context.output;
         config.stderrFd = context.errors;

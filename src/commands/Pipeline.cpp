@@ -166,7 +166,6 @@ namespace
         return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
     }
 
-    /// Turns arguments into words.
     /// What is said if the program of the system must not get a word.
     std::string whyNotPassedOn(std::string_view name, WordNotPassedOn const& refused)
     {
@@ -196,6 +195,7 @@ namespace
         return WordOrigin::Written;
     }
 
+    /// Turns arguments into words.
     std::expected<std::vector<CommandWord>, Refusal> expandArguments(std::span<Argument const> arguments,
                                                                      Services& services)
     {
@@ -259,6 +259,25 @@ namespace
 
     constexpr auto WrongUsage = std::int64_t { 2 };
 
+    /// A program from outside gets each word as it is. But if a command such as `timeout` runs the program of
+    /// the system in place of a built-in command, no value may become an option that is none without it.
+    /// @param command The command that runs a program.
+    /// @param arguments Its arguments.
+    /// @return What is said if that program must not get one of them.
+    std::optional<std::string> whyNotRunBy(CommandDescription const& command,
+                                           std::span<CommandWord const> arguments)
+    {
+        if (command.programOf == nullptr)
+            return std::nullopt;
+        auto const words = command.programOf(arguments);
+        auto const* const replaced = words.empty() ? nullptr : findCommand(words.front().text);
+        if (replaced == nullptr)
+            return std::nullopt;
+        return findWordNotPassedOn(*replaced, std::span { words }.subspan(1))
+            .transform(
+                [&](WordNotPassedOn const& refused) { return whyNotPassedOn(replaced->name, refused); });
+    }
+
     /// Finds what runs a stage, and completes its arguments.
     std::expected<void, CommandError> findRunner(Stage const& stage,
                                                  Placement placement,
@@ -297,6 +316,8 @@ namespace
         }
         if (stage.kind == StageKind::Builtin && found.empty())
         {
+            if (auto refused = whyNotRunBy(*prepared.command, prepared.arguments))
+                return std::unexpected(CommandError { .code = WrongUsage, .message = std::move(*refused) });
             if (prepared.command->changesProcess && placement == Placement::Background)
                 return std::unexpected(
                     CommandError { .code = NotStarted,

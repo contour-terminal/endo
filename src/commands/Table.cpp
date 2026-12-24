@@ -8,6 +8,7 @@
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/Table.hpp>
+#include <commands/TimeoutCommand.hpp>
 
 namespace endo::commands
 {
@@ -332,7 +333,7 @@ namespace
           .options = TeeOptions, .run = &runTee, .acceptsFileArgs = true, .fileArgsRepeatable = true },
         { .name = "timeout",   .briefDescription = "Run a command with a time limit.",
           .usageLine = "timeout [OPTIONS] DURATION COMMAND [ARG...]",
-          .run = &runTimeout, .spawnsChild = true },
+          .run = &runTimeout, .spawnsChild = true, .programOf = &timeout::programOf },
         { .name = "touch",     .briefDescription = "Create files or update timestamps.",
           .usageLine = "touch [OPTIONS] FILE...",
           .options = TouchOptions, .run = &runTouch, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -406,7 +407,12 @@ int runCommand(CommandDescription const& command, Context& context, std::span<Co
 {
     auto const exitCode = command.run(context, arguments);
     if (context.wroteError)
-        noteDataThatLooksLikeAnOption(context, arguments);
+    {
+        // What stands behind the name of another program is no word of this command.
+        auto const ofProgram =
+            command.programOf != nullptr ? command.programOf(arguments.subspan(1)).size() : std::size_t { 0 };
+        noteDataThatLooksLikeAnOption(context, arguments.first(arguments.size() - ofProgram));
+    }
     return context.written == platform::WriteResult::Stopped ? StoppedExitCode : exitCode;
 }
 

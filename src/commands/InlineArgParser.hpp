@@ -104,7 +104,7 @@ struct WordNotPassedOn
                                        ///< empty if the program would read it as syntax.
 };
 
-/// @param command A command with a program of the system.
+/// @param command A command whose place a program of the system takes.
 /// @param words Its words, without the name.
 /// @return The first word that the program must not get, or nothing if it can have all of them.
 [[nodiscard]] std::optional<WordNotPassedOn> findWordNotPassedOn(CommandDescription const& command,

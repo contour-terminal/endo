@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <format>
+#include <utility>
 
 #include <commands/TimeoutCommand.hpp>
 #include <platform/Signals.hpp>
@@ -96,8 +97,8 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<commands::
         auto const& word = args[i];
         auto const& arg = word.text;
 
-        // After --, everything is part of the command
-        if (optionsDone || (!word.isOption() && !word.is("-") && !durationSeen))
+        // After --, everything is part of the command; also a -- behind its name
+        if (optionsDone || !opts.command.empty() || (!word.isOption() && !word.is("-") && !durationSeen))
         {
             if (!durationSeen)
             {
@@ -108,7 +109,7 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<commands::
                 durationSeen = true;
                 continue;
             }
-            opts.command.push_back(arg);
+            opts.command.push_back(word);
             continue;
         }
 
@@ -121,7 +122,7 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<commands::
         // Once duration is seen, remaining args go to command
         if (durationSeen)
         {
-            opts.command.push_back(arg);
+            opts.command.push_back(word);
             continue;
         }
 
@@ -192,6 +193,12 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<commands::
         return std::unexpected(std::string("missing command"));
 
     return opts;
+}
+
+std::vector<commands::CommandWord> programOf(std::span<commands::CommandWord const> args)
+{
+    auto options = parseTimeoutArgs(args);
+    return options ? std::move(options->command) : std::vector<commands::CommandWord> {};
 }
 
 } // namespace endo::timeout

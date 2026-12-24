@@ -50,6 +50,9 @@ TEST_CASE("RuleOptionValues: a value that looks like an option", "[frontend][rul
              { .source = "let f () =\n    let flag = \"-l\"\n    & ls $\"{flag}a\"",
                .reported = "3:10 '-la' is passed to 'ls' as a name, not as an option -> "
                            "write it as a word: ls -la; or pass a list: ...([\"-la\"])\n" },
+             { .source = "& timeout (\"-v\") 5 git",
+               .reported = "1:11 '-v' is passed to 'timeout' as a name, not as an option -> "
+                           "write it as a word: timeout -v; or pass a list: ...([\"-v\"])\n" },
              { .source = "& git log | grep (\"-a \\\"b\")",
                .reported = "1:18 '-a \"b' is passed to 'grep' as a name, not as an option -> "
                            "write it as a word: grep '-a \"b'; or pass a list: ...(['-a \"b'])\n" },
@@ -82,6 +85,9 @@ TEST_CASE("RuleOptionValues: what is no mistake", "[frontend][rules]")
              // Any text will do, or the program gets it as it is.
              "& echo (\"-n\")",
              "& git log (\"--oneline\")",
+             "& timeout 5 git log (\"--oneline\")",
+             "& timeout (5) git (\"--oneline\")",
+             "& timeout -s KILL 5 git (\"--oneline\")",
          })
     {
         CAPTURE(source);

@@ -323,7 +323,7 @@ namespace
 std::optional<WordNotPassedOn> findWordNotPassedOn(CommandDescription const& command,
                                                    std::span<CommandWord const> words)
 {
-    auto const& program = command.systemProgram.value();
+    auto const program = command.systemProgram.value_or(SystemProgram {});
     auto isValue = false; // Whether an option in front takes the next word.
     for (auto const& word: words)
     {

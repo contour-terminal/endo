@@ -79,7 +79,7 @@ namespace
                 if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
                     if (auto const* const command = builtinCommandOf(*program);
                         command != nullptr && !std::ranges::contains(TextCommands, command->name))
-                        checkArguments(*program, command->name);
+                        checkArguments(*program, *command);
         }
 
       private:
@@ -90,16 +90,23 @@ namespace
             std::string text;       ///< Its value as a text.
         };
 
-        void checkArguments(syntax::ProgramStage const& stage, std::string_view command)
+        void checkArguments(syntax::ProgramStage const& stage, BuiltinCommand const& command)
         {
             // Behind an option that could take a value, a word is that value.
             auto isBehindOption = false;
+            // Behind its first operand, such as the time of `timeout`, stands a program with its own words.
+            auto isAtProgram = false;
             auto const check = [&](SourceRange range, std::optional<std::string> const& text) {
-                if (!std::exchange(isBehindOption, false) && text && looksLikeOption(*text))
-                    report(range, command, *text);
+                if (std::exchange(isBehindOption, false))
+                    return;
+                if (text && looksLikeOption(*text))
+                    report(range, command.name, *text);
+                isAtProgram = command.runsProgram;
             };
             for (auto const& argument: stage.arguments)
             {
+                if (isAtProgram)
+                    return;
                 if (argument.kind == syntax::ArgumentKind::Value)
                 {
                     check(argument.range, textOf(*argument.value));
@@ -124,7 +131,9 @@ namespace
                     // What stands behind it is a name for everybody.
                     if (written != nullptr && *written == "--" && word.fragments.size() == 1)
                         return;
-                    isBehindOption = written != nullptr && looksLikeOption(*written);
+                    auto const isOption = written != nullptr && looksLikeOption(*written);
+                    isAtProgram = command.runsProgram && !isOption && !isBehindOption;
+                    isBehindOption = isOption;
                 }
             }
         }

@@ -125,6 +125,8 @@ the file `-rf` if `file` is `"-rf"`, and nothing else.
   exit code 2 before anything has run: write `./-r` for a file, and `...(["-r"])` for an option.
 - In that case `ps` refuses every value, and `date` every one that is not behind an option that Endo's `date` knows, since
   the `date` of the system could set the clock with it. So `& date -r (file)` is refused too.
+- `timeout` runs the program of the system, also for `& timeout 5 rm (file)`. Under the name of a built-in command, that
+  program gets no value that it would take for an option either: this is refused in the same way.
 - A function with `...args` gets a plain list. `ll (name)` with `let ll ...args = & ls -l ...args` can pass an option.
 
 **A program from outside gets each value as it is.** With `& git log (file)`, a `file` such as `--output=/etc/x` is an

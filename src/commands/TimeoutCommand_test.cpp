@@ -176,7 +176,7 @@ TEST_CASE("parseTimeoutArgs.basic", "[timeout]")
     REQUIRE(result.has_value());
     CHECK(result->durationSeconds == 5.0);
     CHECK(result->signal == 15);
-    CHECK(result->command == std::vector<std::string> { "sleep", "10" });
+    CHECK(endo::commands::textsOf(result->command) == std::vector<std::string> { "sleep", "10" });
 }
 
 TEST_CASE("parseTimeoutArgs.signal_long", "[timeout]")
@@ -250,7 +250,7 @@ TEST_CASE("parseTimeoutArgs.double_dash", "[timeout]")
     auto result = parseTimeoutArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->durationSeconds == 5.0);
-    CHECK(result->command == std::vector<std::string> { "cmd", "-v" });
+    CHECK(endo::commands::textsOf(result->command) == std::vector<std::string> { "cmd", "-v" });
 }
 
 TEST_CASE("parseTimeoutArgs.missing_duration", "[timeout]")
@@ -279,7 +279,7 @@ TEST_CASE("parseTimeoutArgs.all_flags", "[timeout]")
     CHECK(result->foreground == true);
     CHECK(result->verbose == true);
     CHECK(result->durationSeconds == 10.0);
-    CHECK(result->command == std::vector<std::string> { "my_cmd", "arg1" });
+    CHECK(endo::commands::textsOf(result->command) == std::vector<std::string> { "my_cmd", "arg1" });
 }
 
 TEST_CASE("parseTimeoutArgs.subcommand_with_dash_args", "[timeout]")
@@ -288,7 +288,8 @@ TEST_CASE("parseTimeoutArgs.subcommand_with_dash_args", "[timeout]")
     auto result = parseTimeoutArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->durationSeconds == 5.0);
-    CHECK(result->command == std::vector<std::string> { "grep", "-rn", "TODO", "src/" });
+    CHECK(endo::commands::textsOf(result->command)
+          == std::vector<std::string> { "grep", "-rn", "TODO", "src/" });
 }
 
 TEST_CASE("parseTimeoutArgs.duration_with_suffix", "[timeout]")
@@ -297,4 +298,31 @@ TEST_CASE("parseTimeoutArgs.duration_with_suffix", "[timeout]")
     auto result = parseTimeoutArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->durationSeconds == 90.0);
+}
+
+TEST_CASE("parseTimeoutArgs.double_dash_of_the_program", "[timeout]")
+{
+    for (auto const& args: {
+             std::vector<std::string> { "5", "rm", "--", "-rf", "--" },
+             std::vector<std::string> { "--", "5", "rm", "--", "-rf", "--" },
+             std::vector<std::string> { "5", "--", "rm", "--", "-rf", "--" },
+         })
+    {
+        CAPTURE(args);
+        auto const result = parseTimeoutArgs(endo::commands::writtenWords(args));
+        REQUIRE(result.has_value());
+        // Each of the program, but not one in front of it.
+        CHECK(result->command.back().text == "--");
+        CHECK(result->command[result->command.size() - 3].text == "--");
+    }
+}
+
+TEST_CASE("programOf.keeps_where_words_come_from", "[timeout]")
+{
+    using namespace endo::commands;
+    auto const value = CommandWord { .text = "-rf", .origin = WordOrigin::Data };
+    auto const rm = CommandWord { .text = "rm" };
+    CHECK(programOf(std::vector { CommandWord { .text = "-v" }, CommandWord { .text = "5" }, rm, value })
+          == std::vector { rm, value });
+    CHECK(programOf(std::vector { CommandWord { .text = "x" }, rm }).empty());
 }
