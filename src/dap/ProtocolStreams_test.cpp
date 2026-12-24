@@ -88,6 +88,41 @@ TEST_CASE("ProtocolStreams.nobody_else_writes_there", "[dap]")
     CHECK(status == 0);
 }
 
+TEST_CASE("ProtocolStreams.a_signal_ends_the_input", "[dap]")
+{
+    for (auto const signal: { SIGTERM, SIGHUP, SIGINT })
+    {
+        auto const input = Ends {};
+        auto const output = Ends {};
+        auto const child = ::fork();
+        if (child == 0)
+        {
+            // Catch2 has handlers of its own.
+            std::signal(signal, SIG_DFL);
+            ::dup2(input.reader(), STDIN_FILENO);
+            ::dup2(output.writer(), STDOUT_FILENO);
+            auto const streams = ProtocolStreams::take();
+            if (!streams)
+                ::_exit(2);
+            (*streams)->output() << "ready" << std::flush;
+            // The other end of the input is still open.
+            auto const isOver = (*streams)->input().get() == std::char_traits<char>::eof();
+            ::_exit(isOver ? 0 : 3);
+        }
+        REQUIRE(child > 0);
+        ::close(output.writer());
+        auto ready = std::array<char, 5> {};
+        REQUIRE(::read(output.reader(), ready.data(), ready.size()) == 5);
+        REQUIRE(::kill(child, signal) == 0);
+        auto status = 0;
+        REQUIRE(::waitpid(child, &status, 0) == child);
+        CHECK(status == 0);
+        ::close(output.reader());
+        ::close(input.reader());
+        ::close(input.writer());
+    }
+}
+
 TEST_CASE("ProtocolStreams.a_client_that_is_gone", "[dap]")
 {
     auto const before = std::signal(SIGPIPE, SIG_IGN);

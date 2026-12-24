@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -36,7 +37,7 @@ println $"answer {{answer}}"
 """
 
 WAITING_PROGRAM = """uses console, process
-& "{python}" -c "import time; print('ready', flush=True); time.sleep({seconds})"
+& "{python}" -c "import os, time; print('ready', os.getpid(), flush=True); time.sleep({seconds})"
 println "too late"
 """
 
@@ -204,13 +205,34 @@ def ends_when_the_editor_goes(endo: str, folder: Path) -> None:
         editor.expect_end()
 
 
-def ends_a_command_when_the_editor_goes(endo: str, folder: Path) -> None:
+def ends_a_command(endo: str, folder: Path, leave) -> None:
+    """@p leave is what the editor does while the command runs."""
     with Editor(endo, folder) as editor:
         editor.start(write(folder, WAITING_PROGRAM, seconds=2 * PATIENCE), [])
         # Only now is it certain that the command runs.
-        editor.wait_for(lambda message: "ready" in message.get("body", {}).get("output", ""))
-        editor.process.stdin.close()
+        ready = editor.wait_for(lambda message: "ready" in message.get("body", {}).get("output", ""))
+        leave(editor)
         editor.expect_end()
+        if os.name == "posix":
+            expect("command still there", is_running(int(ready["body"]["output"].split()[1])), False)
+
+
+def is_running(process: int) -> bool:
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def ends_a_command_when_the_editor_goes(endo: str, folder: Path) -> None:
+    ends_a_command(endo, folder, lambda editor: editor.process.stdin.close())
+
+
+def ends_a_command_when_told_by_a_signal(endo: str, folder: Path) -> None:
+    """As nvim-dap does when Neovim quits. On Windows no process can be told so."""
+    if os.name == "posix":
+        ends_a_command(endo, folder, lambda editor: editor.process.terminate())
 
 
 CHECKS = [
@@ -218,6 +240,7 @@ CHECKS = [
     runs_nothing_more_after_a_stop,
     ends_when_the_editor_goes,
     ends_a_command_when_the_editor_goes,
+    ends_a_command_when_told_by_a_signal,
 ]
 
 

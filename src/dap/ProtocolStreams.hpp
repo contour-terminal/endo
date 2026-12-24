@@ -7,6 +7,7 @@
 #include <expected>
 #include <istream>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <streambuf>
 #include <string>
@@ -19,7 +20,13 @@ class HandleBuffer final: public std::streambuf
 {
   public:
     /// @param handle The handle; closed at the end.
-    explicit HandleBuffer(core::platform::NativeHandle handle) noexcept: _handle { handle } {}
+    /// @param farewell Another one, which stays open: once it has something to read, nothing more is read
+    ///                 from the first one. Not on Windows, where it is ignored.
+    explicit HandleBuffer(core::platform::NativeHandle handle,
+                          std::optional<core::platform::NativeHandle> farewell = std::nullopt) noexcept:
+        _handle { handle }, _farewell { farewell }
+    {
+    }
 
     ~HandleBuffer() override;
     HandleBuffer(HandleBuffer const&) = delete;
@@ -34,6 +41,7 @@ class HandleBuffer final: public std::streambuf
 
   private:
     core::platform::NativeHandle _handle;
+    std::optional<core::platform::NativeHandle> _farewell;
     std::array<char, 4096> _read {}; ///< What was read and not given out yet.
 };
 
@@ -42,6 +50,10 @@ class HandleBuffer final: public std::streambuf
 /// Whoever talks to a client over them cannot have others write there: not the program that is debugged, nor
 /// a command that it starts, nor a message of some library. From take() on, standard output is standard error
 /// for all others, and standard input is empty.
+///
+/// Editors end an adapter with a signal, some without another word. Except on Windows, SIGTERM, SIGHUP and
+/// SIGINT only end the input from take() on, so that whoever reads it can still end the program that is
+/// debugged and its commands. A second signal of the same kind ends the process.
 class ProtocolStreams
 {
   public:
@@ -51,8 +63,11 @@ class ProtocolStreams
 
     /// @param input What the client writes to; closed at the end, as the other one.
     /// @param output What the client reads.
-    ProtocolStreams(core::platform::NativeHandle input, core::platform::NativeHandle output):
-        _inputBuffer { input }, _outputBuffer { output }
+    /// @param farewell See HandleBuffer; for the input.
+    ProtocolStreams(core::platform::NativeHandle input,
+                    core::platform::NativeHandle output,
+                    std::optional<core::platform::NativeHandle> farewell = std::nullopt):
+        _inputBuffer { input, farewell }, _outputBuffer { output }
     {
     }
 

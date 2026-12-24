@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <string_view>
 #include <system_error>
+#include <tuple>
 
 #include <dap/ProtocolStreams.hpp>
 #include <platform/Streams.hpp>
@@ -12,14 +13,69 @@
     #include <windows.h>
 #else
     #include <array>
+    #include <atomic>
     #include <cerrno>
+    #include <csignal>
 
     #include <fcntl.h>
+    #include <poll.h>
     #include <unistd.h>
 #endif
 
 namespace endo::dap
 {
+
+#if !defined(_WIN32)
+namespace
+{
+    /// Where the handler of the signals writes. A handler cannot be given anything, so this is global.
+    constinit std::atomic<int> farewellWriter = -1;
+
+    void sayFarewell(int /*signal*/)
+    {
+        auto const before = errno;
+        std::ignore = ::write(farewellWriter, "", 1);
+        errno = before;
+    }
+
+    /// Has the signals that end a process write to a pipe instead, each one once. The pipe is never closed,
+    /// since a signal can come at any time.
+    /// @return Its reading end; nothing, with errno, if that fails.
+    std::optional<int> catchFarewell()
+    {
+        auto ends = std::array<int, 2> {};
+        if (::pipe(ends.data()) != 0)
+            return std::nullopt;
+        for (auto const end: ends)
+            if (::fcntl(end, F_SETFD, FD_CLOEXEC) != 0)
+                return std::nullopt;
+        farewellWriter = ends[1];
+        struct sigaction action {};
+        action.sa_handler = sayFarewell;
+        action.sa_flags = static_cast<int>(SA_RESETHAND) | SA_RESTART;
+        for (auto const signal: { SIGTERM, SIGHUP, SIGINT })
+        {
+            // Whoever started this process may want it to outlive its terminal.
+            struct sigaction present {};
+            if (::sigaction(signal, nullptr, &present) == 0 && present.sa_handler != SIG_IGN)
+                std::ignore = ::sigaction(signal, &action, nullptr);
+        }
+        return ends[0];
+    }
+
+    /// Waits until there is something to read from one of them.
+    /// @return Whether it is from the first one only.
+    bool isInputNext(int input, int farewell)
+    {
+        auto both = std::array { pollfd { .fd = farewell, .events = POLLIN, .revents = 0 },
+                                 pollfd { .fd = input, .events = POLLIN, .revents = 0 } };
+        while (::poll(both.data(), both.size(), -1) < 0)
+            if (errno != EINTR)
+                return true; // Reading says what is wrong.
+        return both[0].revents == 0;
+    }
+} // namespace
+#endif
 
 HandleBuffer::~HandleBuffer()
 {
@@ -28,6 +84,10 @@ HandleBuffer::~HandleBuffer()
 
 HandleBuffer::int_type HandleBuffer::underflow()
 {
+#if !defined(_WIN32)
+    if (_farewell && !isInputNext(_handle, *_farewell))
+        return traits_type::eof();
+#endif
     auto const count = core::platform::platformRead(_handle, _read.data(), _read.size());
     if (count <= 0)
         return traits_type::eof();
@@ -108,7 +168,11 @@ std::expected<std::unique_ptr<ProtocolStreams>, std::string> ProtocolStreams::ta
         ::close(input);
         return reason;
     }
-    auto streams = std::make_unique<ProtocolStreams>(input, output);
+    auto const farewell = catchFarewell();
+    auto const signals = failure();
+    auto streams = std::make_unique<ProtocolStreams>(input, output, farewell);
+    if (!farewell)
+        return signals;
     auto const nothing = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (nothing < 0)
         return failure();
