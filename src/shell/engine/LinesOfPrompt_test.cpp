@@ -62,13 +62,16 @@ struct Prompt
 {
     TestSurroundings around;
     SmallShell shell;
-    core::platform::NativeFileSystem files {};
+    core::platform::NativeFileSystem files;
     frontend::PromptFrontEnd frontEnd { frontend::Catalogue::builtIn(), files, {} };
     std::unique_ptr<PromptTrees> trees = treesOf(frontEnd);
     Engine engine = Engine::create(surroundings()).value();
     ShownMessages messages;
     PromptLines lines { engine, *trees, around.system.directory, messages };
     PromptLines::Result last; ///< How the last line ended.
+
+    /// Not an aggregate: `Prompt {}` could not initialize `files`, whose constructor is explicit.
+    Prompt() = default;
 
     [[nodiscard]] Surroundings surroundings()
     {

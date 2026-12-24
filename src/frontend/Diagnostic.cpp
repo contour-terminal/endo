@@ -53,22 +53,10 @@ namespace
         return (character < 0x20 && character != U'\t') || (character >= 0x7F && character <= 0x9F);
     }
 
-    /// Replaces control characters, those that change the direction of the text, and bytes that are no
-    /// UTF-8, by a placeholder of one column each,
-    /// so that text from an untrusted file cannot steer the terminal. Characters keep their number.
-    [[nodiscard]] std::string printable(std::string_view text)
+    /// @return Whether the character is one of Unicode that ends a line or a paragraph.
+    [[nodiscard]] constexpr bool isLineSeparator(char32_t character) noexcept
     {
-        auto result = std::string {};
-        result.reserve(text.size());
-        while (!text.empty())
-        {
-            auto const [character, length] = firstCharacterOf(text);
-            auto const isShown = character != ReplacementCharacter && !isControl(character)
-                                 && lookOf(character) != CharacterLook::DirectionChange;
-            result += isShown ? text.substr(0, length) : Placeholder;
-            text.remove_prefix(length);
-        }
-        return result;
+        return character == 0x2028 || character == 0x2029;
     }
 
     /// Builds the line that goes under a source line: it indents as far as the range starts and then
@@ -163,13 +151,29 @@ void Diagnostics::add(Severity severity, SourceRange range, std::string message,
                                         .hint = std::move(hint) });
 }
 
+std::string printable(std::string_view text, Tabs tabs)
+{
+    auto result = std::string {};
+    result.reserve(text.size());
+    while (!text.empty())
+    {
+        auto const [character, length] = firstCharacterOf(text);
+        auto const isShown = character != ReplacementCharacter && !isControl(character)
+                             && !isLineSeparator(character) && (character != U'\t' || tabs == Tabs::Keep)
+                             && lookOf(character) != CharacterLook::DirectionChange;
+        result += isShown ? text.substr(0, length) : Placeholder;
+        text.remove_prefix(length);
+    }
+    return result;
+}
+
 std::string formatDiagnostic(Diagnostic const& diagnostic, std::string_view source)
 {
     auto const& range = diagnostic.range;
     auto text = std::format("{}: {}\n  --> {}{}",
                             nameOf(diagnostic.severity),
                             printable(diagnostic.message),
-                            printable(diagnostic.file),
+                            printable(diagnostic.file, Tabs::Replace),
                             // A typed line has no name.
                             diagnostic.file.empty() || range.line == 0 ? "" : ":");
 

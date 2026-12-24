@@ -11,8 +11,10 @@
 using endo::frontend::Diagnostic;
 using endo::frontend::Diagnostics;
 using endo::frontend::formatDiagnostic;
+using endo::frontend::printable;
 using endo::frontend::Severity;
 using endo::frontend::SourceRange;
+using endo::frontend::Tabs;
 
 namespace
 {
@@ -153,6 +155,47 @@ TEST_CASE("Control characters in the texts of a diagnostic do not reach the term
              "  | x\n"
              "    ^\n"
              "  fix: drop '\uFFFD'\n");
+}
+
+TEST_CASE("printable replaces what a terminal would obey", "[frontend][diagnostics]")
+{
+    CHECK(printable("a\nb") == "a\uFFFDb");
+    CHECK(printable("a\x1b[2J") == "a\uFFFD[2J");
+    CHECK(printable("a\u0085b") == "a\uFFFDb");
+    CHECK(printable("a\u2028b") == "a\uFFFDb");
+    CHECK(printable("a\u2029b") == "a\uFFFDb");
+    CHECK(printable("a\u202Eb") == "a\uFFFDb");
+    CHECK(printable("a\x9b"
+                    "b\xc3")
+          == "a\uFFFDb\uFFFD");
+    CHECK(printable("ordinary text: ä€😀") == "ordinary text: ä€😀");
+}
+
+TEST_CASE("printable keeps tabs unless they are to be replaced", "[frontend][diagnostics]")
+{
+    CHECK(printable("a\tb") == "a\tb");
+    CHECK(printable("a\tb", Tabs::Keep) == "a\tb");
+    CHECK(printable("a\tb", Tabs::Replace) == "a\uFFFDb");
+}
+
+TEST_CASE("A line separator in the source line is one column", "[frontend][diagnostics]")
+{
+    CHECK(excerpt("a\u2028x", onLine(1, 3, 4)) == "  | a\uFFFDx\n      ^\n");
+}
+
+TEST_CASE("A tab is replaced in the name of the file only", "[frontend][diagnostics]")
+{
+    auto const diagnostic = Diagnostic { .severity = Severity::Error,
+                                         .message = "a\tb",
+                                         .file = "t\t.endo",
+                                         .range = onLine(1, 1, 2),
+                                         .hint = "c\td" };
+    CHECK(formatDiagnostic(diagnostic, "x\ty")
+          == "error: a\tb\n"
+             "  --> t\uFFFD.endo:1:1\n"
+             "  | x\ty\n"
+             "    ^\n"
+             "  fix: c\td\n");
 }
 
 TEST_CASE("A diagnostic without a place shows neither position nor source", "[frontend][diagnostics]")
