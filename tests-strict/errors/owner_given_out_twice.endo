@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An open file has one owner, so it is given out once
+# expect-error: 'file' is given out twice
+# mode: check
+
+uses console, fs.read, fs.write
+
+let openBoth (path: str): list<FileHandle> uses fs.read, fs.write =
+    match File.open path "r" with
+    | Ok file -> [file; file]
+    | Error _ -> []
+
+openBoth "log.txt" |> each File.close
+println "closed"

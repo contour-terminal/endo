@@ -116,13 +116,21 @@ let openLog (folder: str): result<FileHandle, str> =
   only sometimes, which is an error. Write `File.close file` in front of the `None`.
 - While the arm still has the file, nothing may leave the body early, such as `?`, `exit` or a command on a line of
   its own. That is an error too. Take apart with `match` what could leave with `?`.
+- On no way through the body may the file be closed already where it is given on, as after
+  `if done then File.close file`. Close it only on the ways that do not give it on.
+- A file has one owner, so it is given on once: `Some (file, file)` is an error.
 - The value of a `let use` is always closed at the end of its block, so giving it out is an error. Write
   `let manual` if the caller is to close it.
 - Code that runs later cannot use a file that is closed by then: giving out a `fun`, `seq` or `lazy` that uses it is
   an error. Read what is needed into a list first, or give the file out too.
 
-`endo check` does not follow a file everywhere. It does not notice if a closed file is given out under another name,
-or by a function that was called with it.
+All this also holds for another name of the file, as `log` in `match file with | log -> …`, and for what a function
+only passes on, as `id file` does.
+
+`endo check` does not follow a file into every function. It does not know whether a function keeps or closes a file
+that it takes as an argument. If such a function gives back a file itself, an arm closes its own file at the end, and
+there is a warning, since the two could be the same. Nor does it notice that a local function gives out a file which it
+uses without taking it as an argument.
 
 For reading or writing a whole file at once, `File.readAll`, `File.writeAll` and `File.appendAll` need none of this.
 See [Files](standard-library.md#files).
