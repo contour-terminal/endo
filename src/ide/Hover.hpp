@@ -19,8 +19,8 @@ struct Hover
     /// checked, since `signature` has them then.
     std::vector<std::string> effects;
     std::string text; ///< The comment at its definition, or what the word does. Markdown.
-    /// What `signature` and `effects` do not say about it, or that something is not known. Only if effects
-    /// were checked.
+    /// What `signature` and `effects` do not say about it, or that something is not known. What is about
+    /// effects, conditions and endings is only there if effects were checked.
     std::vector<std::string> remarks {};
 };
 

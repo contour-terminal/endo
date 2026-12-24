@@ -66,6 +66,9 @@ class Checker
     Checker& operator=(Checker const&) = delete;
     Checker& operator=(Checker&&) = delete;
 
+    /// @return The built-in functions and types that it checks with.
+    [[nodiscard]] Catalogue const& catalogue() const noexcept { return _catalogue; }
+
     /// Checks a file and the modules that it needs.
     ///
     /// The result does not depend on earlier calls: it has all errors, each one once. The errors of a module

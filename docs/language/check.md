@@ -151,6 +151,17 @@ val average : (xs: list<i64>) -> option<i64>
     | `#   get uses state` | also for a `let mut`: its value can change |
     | `#   whether it ends waits for a proof` | it reaches a loop or recursion of which nothing has proven that it ends |
     | `#   rest takes all further arguments` | a parameter `...rest` |
+    | `#   may keep 'h'` | the function may still have this argument when it has returned, or nobody knows; without a name `argument 2` |
+    | `#   gives 'xs' to 'f', which may keep it` | the function itself does not keep it, but nobody knows what its parameter `f` does |
+    | `#   may keep what is assigned to it` | the same for a property |
+    | `#   gives a new value: whoever calls it closes it` | the result is an open file, or has one in it |
+    | `#   who closes the result is not known` | it can be new, or belong to something else |
+
+  The last five are about what has to be closed: they are there only if a type can hold an open file, and for
+  arguments also if it can hold code, which can use one. A type variable of an argument can stand for both. Nothing is
+  said about a result that belongs to a name, or that can hold a file only by such a variable, as in
+  `(xs: list<'a>) -> option<'a>`: its type tells that it comes from an argument. A function inside of a record or list
+  has no such lines, although nobody knows what it keeps.
 
 - `///` lines above a definition are copied. All other comments, also those inside of a type, are left out, and so is
   what is `private`.
