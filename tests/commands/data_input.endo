@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A computed argument is a text or the name of a file, never an option or the standard input
+# expect: a
+# expect: b
+# expect: -n x
+# expect: -e|
+# expect: -v
+# expect: -v
+# expect: 1
+# expect: 2
+# mode: check
+
+# aux-file: -
+a
+# aux-file: t
+-v
+x
+# aux-file: -3
+1
+2
+3
+# main-file:
+uses console, process, fs.read
+
+let dash = "-"
+& echo b | cat (dash)
+println ""
+& echo b | cat -
+
+let e = "-e"
+& echo ("-n") ("x")
+& echo -n (e)
+println "|"
+
+let v = "-v"
+& grep (v) t
+& grep -e (v) t
+
+let file = "-3"
+& head -n (2) (file)

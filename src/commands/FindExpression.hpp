@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
+
 namespace endo::find
 {
 
@@ -224,6 +226,6 @@ struct FindOptions
 /// @param args Command arguments (excluding "find" itself).
 /// @return Options and expression tree, or error message string.
 [[nodiscard]] std::expected<std::pair<FindOptions, std::unique_ptr<Expr>>, std::string> parseFindArgs(
-    std::span<std::string const> args);
+    std::span<commands::CommandWord const> args);
 
 } // namespace endo::find

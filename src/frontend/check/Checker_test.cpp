@@ -1006,12 +1006,16 @@ TEST_CASE("Checker: every program of the corpus")
         for (auto const* const directive: { "# expect-error:", "# expect-parse-error:" })
             for (auto const& message: syntax::testing::valuesOf(program, directive))
                 CHECK(found.contains(message));
-        for (auto const& message: syntax::testing::valuesOf(program, "# expect-warning:"))
+        auto const warnings = syntax::testing::valuesOf(program, "# expect-warning:");
+        for (auto const& message: warnings)
             CHECK(found.contains(message));
         // Many programs are only about how a value is computed.
         if (!hasMistake)
-            CHECK(std::ranges::all_of(result.diagnostics, [](Diagnostic const& diagnostic) {
-                return diagnostic.message.ends_with("' is never used");
+            CHECK(std::ranges::all_of(result.diagnostics, [&](Diagnostic const& diagnostic) {
+                return diagnostic.message.ends_with("' is never used")
+                       || std::ranges::any_of(warnings, [&](std::string const& warning) {
+                              return diagnostic.message.contains(warning);
+                          });
             }));
         CHECK(std::ranges::all_of(results | std::views::drop(1),
                                   [](CheckResult const& module) { return module.diagnostics.empty(); }));

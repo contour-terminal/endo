@@ -12,7 +12,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <commands/Context.hpp>
 
 namespace endo::commands
@@ -22,7 +24,7 @@ namespace endo::commands
 /// @param context What the command works with.
 /// @param arguments The command's name first, then its arguments.
 /// @return The exit code.
-using Command = int (*)(Context& context, std::span<std::string const> arguments);
+using Command = int (*)(Context& context, std::span<CommandWord const> arguments);
 
 /// An option of a command.
 struct InlineOptionDef
@@ -75,13 +77,31 @@ struct SystemProgram
         Known, ///< It can still refuse it, and says why.
     };
 
+    /// What the program makes of a word that is no option by its `-`.
+    enum class PlainWords : std::uint8_t
+    {
+        Operands,
+        Options, ///< As `aux` is for `ps`.
+    };
+
     Operands operands = Operands::Anywhere;
     ShortHelp shortHelp = ShortHelp::Known;
     ValueInWord valueInWord = ValueInWord::Unknown;
 
+    // A program of the system takes each word for what it reads as. So it is not given a word from a value
+    // that it would read as anything but a text, which is what these say.
+
+    std::string_view dataBeginnings = "-"; ///< It reads a word that begins with one of these as an option.
+    std::string_view dataSigns;            ///< It reads a word that is one of these as a part of its syntax.
+    PlainWords plainWords = PlainWords::Operands;
+
+    /// Set if an operand makes the program do something, whatever it looks like: then it gets no word from a
+    /// value, but as the value of an option in the command's table. It says what would happen, for a message.
+    std::string_view operandsWould;
+
     /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
     /// come without the name. Null for all others.
-    bool (*refuses)(std::span<std::string const> words) = nullptr;
+    bool (*refuses)(std::span<CommandWord const> words) = nullptr;
 };
 
 /// All there is to know about a command.
@@ -93,8 +113,11 @@ struct CommandDescription
     std::span<InlineOptionDef const> options;   ///< Flag/option definitions
     InlinePositionalQuery positionalQuery = {}; ///< Dynamic-query completion for positional args
     Command run = nullptr;                      ///< The command itself; null if the shell implements it.
-    bool acceptsFileArgs = false;               ///< Whether positional args are file paths
-    bool fileArgsRepeatable = false;            ///< Whether multiple file args are accepted
+    /// For a command that runs a program: which one. It gets the arguments without the name, and gives the
+    /// last of them, from the name of the program on; none if it runs nothing. Null for all others.
+    std::vector<CommandWord> (*programOf)(std::span<CommandWord const> arguments) = nullptr;
+    bool acceptsFileArgs = false;    ///< Whether positional args are file paths
+    bool fileArgsRepeatable = false; ///< Whether multiple file args are accepted
     /// Whether the command runs a program in a child process (e.g. `timeout`). Such a command
     /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
     /// entirely inside endo, where the block cannot reach.
@@ -122,7 +145,7 @@ struct CommandDescription
 /// @return The exit code; 130 if it was asked to end.
 [[nodiscard]] int runCommand(CommandDescription const& command,
                              Context& context,
-                             std::span<std::string const> arguments);
+                             std::span<CommandWord const> arguments);
 
 /// Generates markdown help text from a command's description.
 /// @param description The command.

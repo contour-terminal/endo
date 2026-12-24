@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/check/NameTable.hpp>
 #include <ide/Completion.hpp>
 #include <ide/Members.hpp>
 #include <ide/Words.hpp>
@@ -167,7 +168,7 @@ namespace
             for (auto const& symbol: _analysis.symbols())
                 if (symbol.kind == SymbolKind::Module && isOwn(symbol))
                     add(symbol.name, CandidateKind::Module, RankOwn);
-            for (auto const& function: _catalogue.functions())
+            for (auto const& function: _catalogue.functions() | std::views::filter(isForPrograms))
                 if (auto const dot = function.name.find('.'); dot != std::string::npos)
                     add(function.name.substr(0, dot), CandidateKind::Module, RankOwn);
         }
@@ -264,7 +265,7 @@ namespace
                 addSymbol(*symbol, symbol->kind == SymbolKind::Local ? RankLocal : RankOwn);
             addCases();
             forEachOpened([&](Member member) { add(std::move(member), RankOpened); });
-            for (auto const& function: _catalogue.functions())
+            for (auto const& function: _catalogue.functions() | std::views::filter(isForPrograms))
                 if (!function.name.contains('.'))
                     add({ .text = function.name,
                           .kind = function.arity > 0 ? CandidateKind::Function : CandidateKind::Value,
@@ -302,7 +303,7 @@ namespace
                 if (auto const rank = rankFor(member.type, RankOpened); rank && member.type)
                     add(std::move(member), *rank);
             });
-            for (auto const& function: _catalogue.functions())
+            for (auto const& function: _catalogue.functions() | std::views::filter(isForPrograms))
                 if (!function.name.contains('.'))
                     if (auto const rank = rankFor(function.type, RankBuiltin))
                         add({ .text = function.name,
@@ -323,9 +324,11 @@ namespace
                     add(symbol.name, CandidateKind::Module, RankModule);
             for (auto const& [name, interface]: _analysis.imported())
                 add(firstPart(name), CandidateKind::Module, RankModule);
-            for (auto const& function: _catalogue.functions())
+            for (auto const& function: _catalogue.functions() | std::views::filter(isForPrograms))
                 if (function.name.contains('.'))
                     add(firstPart(function.name), CandidateKind::Module, RankModule);
+            for (auto const& [property, type]: _catalogue.properties())
+                add(firstPart(property.name), CandidateKind::Module, RankModule);
         }
 
         void addCases()

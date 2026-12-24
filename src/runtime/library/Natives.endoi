@@ -157,6 +157,14 @@ val Command.home : str -> str uses env
 /// The text with a line feed at its end. Unchanged if it is empty or already ends with one.
 val Command.endLine : str -> str
 
+/// The text itself. The lowering puts it around an argument of a built-in command that starts with a computed
+/// value: to the command, such an argument is never an option, a `--`, or a `-` for the standard input.
+val private Command.data : str -> str
+
+/// The list itself. The same as `Command.data` for each of its texts: the words of a `$(command)` or `$NAME` that
+/// stands alone at the prompt. A list that the program writes as `...list` has no such mark.
+val private Command.dataWords : list<str> -> list<str>
+
 /// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
 /// it.
 val Prompt.show : 'a -> unit uses console

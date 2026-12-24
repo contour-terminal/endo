@@ -1031,15 +1031,15 @@ class NotingShell final: public PromptCommands
 {
   public:
     [[nodiscard]] std::expected<std::string, CommandError> run(PromptRequest request,
-                                                               std::span<std::string const> arguments,
+                                                               std::span<CommandWord const> arguments,
                                                                OutputPlace place) override
     {
         // In the order of PromptRequest.
         constexpr auto Names = std::array { "history", "bind", "dirconfig", "source" };
         auto text = std::string { Names.at(std::to_underlying(request)) };
         for (auto const& argument: arguments)
-            text += " " + argument;
-        if (arguments.size() == 1 && arguments.front() == "missing")
+            text += " " + argument.text;
+        if (arguments.size() == 1 && arguments.front().text == "missing")
             return std::unexpected(CommandError { .code = 1, .message = "there is no 'missing'" });
         CHECK(place == OutputPlace::Elsewhere);
         return text + "\n";

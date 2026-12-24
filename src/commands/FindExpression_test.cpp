@@ -39,7 +39,7 @@ FindEntry mockEntry(std::string const& path,
 TEST_CASE("find.parse.empty_args", "[find]")
 {
     std::vector<std::string> args;
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     CHECK(options.searchPaths.size() == 1);
@@ -50,7 +50,7 @@ TEST_CASE("find.parse.empty_args", "[find]")
 TEST_CASE("find.parse.paths_only", "[find]")
 {
     std::vector<std::string> args = { "src", "lib" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     CHECK(options.searchPaths.size() == 2);
@@ -62,7 +62,7 @@ TEST_CASE("find.parse.paths_only", "[find]")
 TEST_CASE("find.parse.name_predicate", "[find]")
 {
     std::vector<std::string> args = { "-name", "*.cpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -77,7 +77,7 @@ TEST_CASE("find.parse.name_predicate", "[find]")
 TEST_CASE("find.parse.iname_predicate", "[find]")
 {
     std::vector<std::string> args = { "-iname", "*.CPP" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -89,7 +89,7 @@ TEST_CASE("find.parse.iname_predicate", "[find]")
 TEST_CASE("find.parse.path_predicate", "[find]")
 {
     std::vector<std::string> args = { "-path", "*/src/*.cpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -102,7 +102,7 @@ TEST_CASE("find.parse.type_predicate", "[find]")
     SECTION("file")
     {
         std::vector<std::string> args = { "-type", "f" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -113,7 +113,7 @@ TEST_CASE("find.parse.type_predicate", "[find]")
     SECTION("directory")
     {
         std::vector<std::string> args = { "-type", "d" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -124,7 +124,7 @@ TEST_CASE("find.parse.type_predicate", "[find]")
     SECTION("symlink")
     {
         std::vector<std::string> args = { "-type", "l" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -135,7 +135,7 @@ TEST_CASE("find.parse.type_predicate", "[find]")
     SECTION("invalid type")
     {
         std::vector<std::string> args = { "-type", "x" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         CHECK_FALSE(result.has_value());
     }
 }
@@ -145,7 +145,7 @@ TEST_CASE("find.parse.size_predicate", "[find]")
     SECTION("greater than 1k")
     {
         std::vector<std::string> args = { "-size", "+1k" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -156,7 +156,7 @@ TEST_CASE("find.parse.size_predicate", "[find]")
     SECTION("less than 100 bytes")
     {
         std::vector<std::string> args = { "-size", "-100c" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -167,7 +167,7 @@ TEST_CASE("find.parse.size_predicate", "[find]")
     SECTION("exact 5M")
     {
         std::vector<std::string> args = { "-size", "5M" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         auto const& [options, expr] = result.value();
         REQUIRE(expr);
@@ -179,7 +179,7 @@ TEST_CASE("find.parse.size_predicate", "[find]")
 TEST_CASE("find.parse.or_expression", "[find]")
 {
     std::vector<std::string> args = { "-name", "*.cpp", "-o", "-name", "*.hpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -191,7 +191,7 @@ TEST_CASE("find.parse.or_expression", "[find]")
 TEST_CASE("find.parse.grouped_expression", "[find]")
 {
     std::vector<std::string> args = { "(", "-name", "*.cpp", "-o", "-name", "*.hpp", ")" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -203,7 +203,7 @@ TEST_CASE("find.parse.grouped_expression", "[find]")
 TEST_CASE("find.parse.not_expression", "[find]")
 {
     std::vector<std::string> args = { "-not", "-name", "*.o" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -214,7 +214,7 @@ TEST_CASE("find.parse.not_expression", "[find]")
 TEST_CASE("find.parse.bang_negation", "[find]")
 {
     std::vector<std::string> args = { "!", "-name", "*.o" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -225,7 +225,7 @@ TEST_CASE("find.parse.bang_negation", "[find]")
 TEST_CASE("find.parse.and_implicit", "[find]")
 {
     std::vector<std::string> args = { "-name", "*.cpp", "-type", "f" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -237,7 +237,7 @@ TEST_CASE("find.parse.and_implicit", "[find]")
 TEST_CASE("find.parse.and_explicit", "[find]")
 {
     std::vector<std::string> args = { "-name", "*.cpp", "-a", "-type", "f" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -248,7 +248,7 @@ TEST_CASE("find.parse.and_explicit", "[find]")
 TEST_CASE("find.parse.maxdepth_mindepth", "[find]")
 {
     std::vector<std::string> args = { "-maxdepth", "2", "-mindepth", "1", "-name", "*.cpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     CHECK(options.maxDepth == 2);
@@ -259,7 +259,7 @@ TEST_CASE("find.parse.maxdepth_mindepth", "[find]")
 TEST_CASE("find.parse.print0", "[find]")
 {
     std::vector<std::string> args = { "-name", "*.cpp", "-print0" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     CHECK(options.print0);
@@ -269,7 +269,7 @@ TEST_CASE("find.parse.print0", "[find]")
 TEST_CASE("find.parse.empty_predicate", "[find]")
 {
     std::vector<std::string> args = { "-empty" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -283,7 +283,7 @@ TEST_CASE("find.parse.complex_expression", "[find]")
 {
     // ( -name '*.cpp' -o -name '*.hpp' ) -type f
     std::vector<std::string> args = { "(", "-name", "*.cpp", "-o", "-name", "*.hpp", ")", "-type", "f" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     REQUIRE(expr);
@@ -296,7 +296,7 @@ TEST_CASE("find.parse.complex_expression", "[find]")
 TEST_CASE("find.parse.path_then_expression", "[find]")
 {
     std::vector<std::string> args = { "src", "-name", "*.cpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     auto const& [options, expr] = result.value();
     CHECK(options.searchPaths.size() == 1);
@@ -310,28 +310,28 @@ TEST_CASE("find.parse.error_missing_argument", "[find]")
     SECTION("-name without pattern")
     {
         std::vector<std::string> args = { "-name" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         CHECK_FALSE(result.has_value());
     }
 
     SECTION("-type without type")
     {
         std::vector<std::string> args = { "-type" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         CHECK_FALSE(result.has_value());
     }
 
     SECTION("-size without value")
     {
         std::vector<std::string> args = { "-size" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         CHECK_FALSE(result.has_value());
     }
 
     SECTION("-maxdepth without value")
     {
         std::vector<std::string> args = { "-maxdepth" };
-        auto result = parseFindArgs(args);
+        auto result = parseFindArgs(endo::commands::writtenWords(args));
         CHECK_FALSE(result.has_value());
     }
 }
@@ -339,14 +339,14 @@ TEST_CASE("find.parse.error_missing_argument", "[find]")
 TEST_CASE("find.parse.error_unknown_predicate", "[find]")
 {
     std::vector<std::string> args = { "-foobar" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     CHECK_FALSE(result.has_value());
 }
 
 TEST_CASE("find.parse.error_unmatched_paren", "[find]")
 {
     std::vector<std::string> args = { "(", "-name", "*.cpp" };
-    auto result = parseFindArgs(args);
+    auto result = parseFindArgs(endo::commands::writtenWords(args));
     CHECK_FALSE(result.has_value());
 }
 
@@ -453,7 +453,7 @@ TEST_CASE("find.eval.empty_directory_is_asked_only_if_needed", "[find]")
         return true;
     } };
     auto const evaluate = [&entry](std::vector<std::string> const& arguments) {
-        auto const parsed = parseFindArgs(arguments);
+        auto const parsed = parseFindArgs(endo::commands::writtenWords(arguments));
         REQUIRE(parsed.has_value());
         return parsed->second->evaluate(entry);
     };

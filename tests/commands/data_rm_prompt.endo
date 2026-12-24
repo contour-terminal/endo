@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: At the prompt, the words of a pattern, a variable and a command are names, not options
+# expect: variable: d keep
+# expect: pattern: d
+# expect: command: d
+# expect: written option: []
+# expect: empty variable: 1
+# expect: job: d keep
+# mode: prompt
+# needs-endo:
+
+let names () = (ls "." ?| []) |> map _.name |> filter (fun name -> name <> "errors") |> sort |> join " "
+let put (path: str) = ignore (File.writeAll path "")
+let fill () = { ignore (& mkdir -p d); put "d/file"; put "keep"; put "-rf" }
+
+let export F = "-rf"
+fill ()
+rm $F
+println $"variable: {names ()}"
+fill ()
+rm * 2> errors
+println $"pattern: {names ()}"
+fill ()
+rm $(ls) 2> errors
+println $"command: {names ()}"
+fill ()
+rm -r $(ls)
+println $"written option: [{names ()}]"
+let export F = ""
+rm $F 2> errors
+println $"empty variable: {$?}"
+fill ()
+let f = "-rf"
+rm (f) &
+wait
+println $"job: {names ()}"

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Whatever way a value takes to a command, it is a name; only '...' passes options along
+# expect-warning: '-rf' is passed to 'rm' as a name
+# expect-warning: keep' is passed to 'rm' as a name
+# expect: a field: false true true
+# expect: a result of a function: false true true
+# expect: a chain: false true true
+# expect: a branch: false true true
+# expect: an element of a list: false true true
+# expect: a parameter behind an option: false true true
+# expect: an empty value in front: false true true
+# expect: a line break in it: true true true
+# expect: an element of the words of a function: false true true
+# expect: the words of a function: true true false
+# mode: check
+
+uses console, process, fs.read, fs.write
+
+type Target = { name: str; more: list<str> }
+
+let put (path: str) = ignore (File.writeAll path "")
+
+let test (way: str) (remove: unit -> result<unit, Error>) =
+    put "-rf"
+    put "keep"
+    ignore (remove ())
+    println $"{way}: {File.exists "-rf"} {File.exists "keep"} {File.exists "d/file"}"
+
+& mkdir d
+put "d/file"
+
+let target = { name = "-rf"; more = ["-rf"; "keep"] }
+let named () = "-rf"
+let empty = ""
+let force (f: str) = & rm -f (f)
+let first ...args = & rm (head args ?| "x")
+let all ...args = & rm ...args
+
+// Each of them would remove 'd' if its value was an option.
+test "a field" (fun () -> & rm (target.name) d 2> errors)
+test "a result of a function" (fun () -> & rm (named ()) d 2> errors)
+test "a chain" (fun () -> & rm ("-RF" |> toLower) d 2> errors)
+test "a branch" (fun () -> & rm (if File.exists "keep" then "-rf" else "x") d 2> errors)
+test "an element of a list" (fun () -> & rm (head target.more ?| "x") d 2> errors)
+test "a parameter behind an option" (fun () -> force "-rf")
+test "an empty value in front" (fun () -> & rm $"{empty}-rf" d 2> errors)
+test "a line break in it" (fun () -> & rm ("-rf\nkeep") d 2> errors)
+test "an element of the words of a function" (fun () -> first "-rf" "d")
+// Its author wrote '...args'.
+test "the words of a function" (fun () -> all "-rf" "d")

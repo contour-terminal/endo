@@ -62,4 +62,8 @@ void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 /// Reports functions that a module exports without their types.
 void checkExportedFunctions(RuleInput const& input, Reports& reports);
 
+/// Warns about a computed argument of a built-in command that is known to look like an option, such as
+/// `& ls ("-l")`. The command takes it for a name.
+void checkOptionValues(RuleInput const& input, Reports& reports);
+
 } // namespace endo::frontend

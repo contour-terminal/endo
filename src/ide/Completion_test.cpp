@@ -128,6 +128,21 @@ TEST_CASE("Completion: behind a dot", "[ide][completion]")
     CHECK(namesAt("let n = nothing.^").empty());
 }
 
+TEST_CASE("Completion: functions that no program can name", "[ide][completion]")
+{
+    // The lowering and the checker of the prompt call them, see Natives.endoi.
+    CHECK(offers("let n = Command.^", "quote"));
+    CHECK_FALSE(offers("let n = Command.^", "data"));
+    CHECK_FALSE(offers("let n = Command.^", "dataWords"));
+    for (auto const* const name: { "get", "set", "setFunction", "words", "expand", "show", "lastExitCode" })
+    {
+        CAPTURE(name);
+        CHECK_FALSE(offers("let n = Prompt.^", name));
+    }
+    // It has the properties of the shell too.
+    CHECK(offers("let n = Pro^", "Prompt"));
+}
+
 TEST_CASE("Completion: the parts of values that it offers are known to the checker", "[ide][completion]")
 {
     for (auto const* const type: { "(i64, str, bool)",

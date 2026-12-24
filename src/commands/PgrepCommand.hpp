@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
+
 namespace endo::pgrep_cmd
 {
 
@@ -43,6 +45,7 @@ struct PgrepOptions
 ///
 /// @param args The arguments to parse (excluding the "pgrep" program name).
 /// @return Parsed options, or an error message.
-[[nodiscard]] std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<PgrepOptions, std::string> parsePgrepArgs(
+    std::span<commands::CommandWord const> args);
 
 } // namespace endo::pgrep_cmd

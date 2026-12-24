@@ -22,7 +22,7 @@ namespace endo::commands
 
 namespace
 {
-    using Arguments = std::span<std::string const>;
+    using Arguments = std::span<CommandWord const>;
 
     constexpr auto WrongUsage = std::int64_t { 2 };
     constexpr auto NotAvailable = std::int64_t { 126 };
@@ -96,10 +96,10 @@ namespace
         auto numbers = std::vector<int> {};
         for (auto const& argument: arguments)
         {
-            auto const number = jobNumber(argument);
+            auto const number = jobNumber(argument.text);
             if (!number)
                 return std::unexpected(
-                    wrongUsage(row, std::format("'{}' is not the number of a job", argument)));
+                    wrongUsage(row, std::format("'{}' is not the number of a job", argument.text)));
             numbers.push_back(*number);
         }
         return numbers;
@@ -169,9 +169,9 @@ namespace
     {
         if (services.promptCommands == nullptr)
             return noPrompt(row);
-        for (auto const& name: arguments)
-            if (auto const taken = services.environment.unset(name); !taken)
-                return failure(row, 1, std::format("cannot unset '{}'", name));
+        for (auto const& word: arguments)
+            if (auto const taken = services.environment.unset(word.text); !taken)
+                return failure(row, 1, std::format("cannot unset '{}'", word.text));
         return std::string {};
     }
 
@@ -185,13 +185,13 @@ namespace
             std::string_view { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" };
         if (services.promptCommands == nullptr && !services.setUserVariable)
             return noPrompt(row);
-        auto const& name = arguments[0];
+        auto const& name = arguments[0].text;
         if (name.empty() || name.find_first_not_of(NameCharacters) != std::string::npos)
             return wrongUsage(row, "a NAME has only letters, digits, '_', '.' and '-', and at least one");
         if (services.promptCommands != nullptr)
-            services.promptCommands->setUserVariable(name, arguments[1]);
+            services.promptCommands->setUserVariable(name, arguments[1].text);
         else
-            services.setUserVariable(name, arguments[1]);
+            services.setUserVariable(name, arguments[1].text);
         return std::string {};
     }
 
@@ -316,7 +316,7 @@ bool isPromptCommand(std::string_view name) noexcept
 }
 
 PipelineResult runPromptCommand(std::string_view name,
-                                std::span<std::string const> arguments,
+                                std::span<CommandWord const> arguments,
                                 Services& services,
                                 OutputPlace place)
 {

@@ -45,7 +45,7 @@ namespace
     constexpr auto ProgramKindNames = std::to_array<std::string_view>({ "run", "run-path", "run-quoted" });
 
     /// What an argument is called for each ArgumentKind, in its order.
-    constexpr auto ArgumentKindNames = std::to_array<std::string_view>({ "word", "value", "splat" });
+    constexpr auto ArgumentKindNames = std::to_array<std::string_view>({ "word", "value", "splat", "split" });
 
     /// The name of a quantity in the printed form, in the order of Quantity.
     constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });

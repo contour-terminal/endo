@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A list passes options along, and a program from outside gets every value unchanged
+# expect: true
+# expect: false
+# expect: x|
+# expect: --oneline
+# expect: from a value
+# expect: a+
+# mode: check
+# only-on: posix
+
+uses console, process, fs.read, fs.write
+
+let longList (words: list<str>) = (& ls ...words) ?| ""
+
+let options = ["-l"]
+ignore (File.writeAll "file" "")
+println (contains "rw" (longList options))
+println (contains "rw" (longList []))
+
+& echo ...(["-n"; "x"])
+println "|"
+
+let option = "--oneline"
+& /bin/echo (option)
+
+let code = "echo 'from a value'"
+& sh -c (code)
+
+// For this option, the grep of the system runs. It gets a value that it cannot take for an option.
+let text = "a+"
+ignore (File.writeAll "texts" "aa\na+\n")
+& grep --line-buffered (text) texts

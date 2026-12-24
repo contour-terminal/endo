@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: find takes no computed argument for a part of its expression
+# expect: -x/-delete
+# expect: exit 1, find: unexpected argument '-delete'
+# expect: exit 1, find: unexpected argument '!'
+# expect: true
+# mode: check
+
+# aux-file: -x/-delete
+content
+# main-file:
+uses console, process, fs.read, fs.write
+
+let folder = "-x"
+let delete = "-delete"
+& find (folder) -name (delete)
+
+let refused (word: str) =
+    match (& find . (word) 2> errors) with
+    | Ok _ -> println "found"
+    | Error e ->
+        let message = (File.readAll "errors" ?| "") |> lines
+        let first = head message ?| ""
+        println $"exit {e.code}, {first}"
+
+refused delete
+refused "!"
+println (File.exists "-x/-delete")

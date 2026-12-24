@@ -98,6 +98,9 @@ TEST_CASE("EffectWalkCommand: a first stage can read the terminal", "[frontend][
         { .source = "ignore (& cat a.txt -)\n", .effects = "console, fs.read" },
         { .source = "ignore (& cat \"-\" a.txt b.txt)\n", .effects = "console, fs.read" },
         { .source = "ignore (& cat {-,a} b.txt c.txt)\n", .effects = "console, fs.read" },
+        // What a pattern finds never is.
+        { .source = "ignore (& cat -*)\n", .effects = "fs.read" },
+        { .source = "ignore (& cat {-*,a})\n", .effects = "fs.read" },
         { .source = "let show (path: str) = ignore (& cat - (path))\nshow \"a\"\n",
           .effects = "console, fs.read" },
         { .source = "let show (path: str) = ignore (& cat $\"-{path}\" a.txt)\nshow \"a\"\n",

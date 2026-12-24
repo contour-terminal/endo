@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A program from outside gets a value that is an option of it
+# expect: 1 true
+# mode: check
+
+uses console, process
+
+let short = "--oneline"
+& git init -q .
+& git -c user.name=n -c user.email=e -c commit.gpgsign=false commit -q --allow-empty -m first
+let log = (& git log (short)) ?| ""
+println $"{length (lines log)} {endsWith " first" log}"

@@ -14,6 +14,7 @@
 #include <thread>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
@@ -251,47 +252,57 @@ namespace
 
 namespace
 {
-    /// Sends a signal to what one operand of `kill` names: a process, or a job such as `%1`.
-    /// @return Whether it was sent. If not, that is reported.
-    [[nodiscard]] bool signalTarget(Context& context, std::string_view target, int signal)
+    /// Whom an operand of `kill` names. Whether there is such a one shows when a signal is sent.
+    struct KillTarget
     {
-        auto const isJob = target.starts_with('%');
-        auto const number = parseNumber(isJob ? target.substr(1) : target);
-        if (!isJob)
+        std::string_view name; ///< As it was written.
+        int number = 0;        ///< Of a process, or of a group of them if it is negative; or of a job.
+        bool isJob = false;    ///< Whether it is a job, such as `%1`.
+    };
+
+    /// @return Whom an operand of `kill` names, or what is wrong with it.
+    [[nodiscard]] std::expected<KillTarget, std::string> readTarget(CommandWord const& operand)
+    {
+        auto const name = std::string_view { operand.text };
+        // A negative number is a group of processes, which only a written word names.
+        if (operand.origin != WordOrigin::Written && name.starts_with('-'))
+            return std::unexpected(std::format("kill: '{}' is no process", name));
+
+        auto const isJob = name.starts_with('%');
+        auto const number = parseNumber(isJob ? name.substr(1) : name);
+        if (isJob && (!number || *number <= 0))
+            return std::unexpected(std::format("kill: {}: invalid job specification", name));
+        if (!number)
+            return std::unexpected(std::format("kill: {}: invalid process id", name));
+        return KillTarget { .name = name, .number = *number, .isJob = isJob };
+    }
+
+    /// Sends a signal to a process or a job.
+    /// @return Nothing, or why it was not sent.
+    [[nodiscard]] std::expected<void, std::string> signalTarget(Context& context,
+                                                                KillTarget const& target,
+                                                                int signal)
+    {
+        if (!target.isJob)
         {
-            if (!number)
-                context.error(std::format("kill: {}: invalid process id", target));
-            else if (!context.processes.sendSignal(static_cast<ProcessId>(*number), signal))
-                context.error(std::format("kill: ({}) - No such process", *number));
-            else
-                return true;
-            return false;
+            if (!context.processes.sendSignal(static_cast<ProcessId>(target.number), signal))
+                return std::unexpected(std::format("kill: ({}) - No such process", target.number));
+            return {};
         }
 
-        if (!number || *number <= 0)
-        {
-            context.error(std::format("kill: {}: invalid job specification", target));
-            return false;
-        }
-        auto const group = context.shell != nullptr ? context.shell->jobGroup(*number) : std::nullopt;
+        auto const group = context.shell != nullptr ? context.shell->jobGroup(target.number) : std::nullopt;
         if (!group)
-        {
-            context.error(std::format("kill: {}: no such job", target));
-            return false;
-        }
+            return std::unexpected(std::format("kill: {}: no such job", target.name));
         if (auto const sent = context.processes.sendSignal(groupOf(*group), signal); !sent)
-        {
-            context.error(std::format("kill: {}: {}", target, toString(sent.error())));
-            return false;
-        }
+            return std::unexpected(std::format("kill: {}: {}", target.name, toString(sent.error())));
         // A stopped job would get these only once it goes on. One that runs does not mind.
         if (signal == SIGTERM || signal == SIGHUP)
             std::ignore = context.processes.sendSignal(groupOf(*group), SIGCONT);
-        return true;
+        return {};
     }
 } // namespace
 
-int runKill(Context& context, std::span<std::string const> arguments)
+int runKill(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = kill_cmd::parseKillArgs(arguments.subspan(1));
     if (!options)
@@ -310,10 +321,32 @@ int runKill(Context& context, std::span<std::string const> arguments)
         return 0;
     }
 
+    // Nobody gets a signal if one of the words is wrong: that word may have been meant as another signal.
     auto exitCode = 0;
-    for (auto const& target: options->targets)
-        if (!signalTarget(context, target, options->signal))
+    auto targets = std::vector<KillTarget> {};
+    for (auto const& operand: options->targets)
+    {
+        if (auto const target = readTarget(operand))
+        {
+            targets.push_back(*target);
+        }
+        else
+        {
+            context.error(target.error());
             exitCode = 1;
+        }
+    }
+    if (exitCode != 0)
+        return exitCode;
+
+    for (auto const& target: targets)
+    {
+        if (auto const sent = signalTarget(context, target, options->signal); !sent)
+        {
+            context.error(sent.error());
+            exitCode = 1;
+        }
+    }
     return exitCode;
 }
 
@@ -323,7 +356,7 @@ int runKill(Context& context, std::span<std::string const> arguments)
 // `-f` matches the same text as without it, since not every system tells more of a command line.
 // ---------------------------------------------------------------------------
 
-int runPkill(Context& context, std::span<std::string const> arguments)
+int runPkill(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pkill_cmd::parsePkillArgs(arguments.subspan(1));
     if (!options)
@@ -375,7 +408,7 @@ int runPkill(Context& context, std::span<std::string const> arguments)
     return exitCode;
 }
 
-int runPgrep(Context& context, std::span<std::string const> arguments)
+int runPgrep(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pgrep_cmd::parsePgrepArgs(arguments.subspan(1));
     if (!options)
@@ -420,7 +453,7 @@ int runPgrep(Context& context, std::span<std::string const> arguments)
     return matches->empty() ? 1 : 0;
 }
 
-int runPidof(Context& context, std::span<std::string const> arguments)
+int runPidof(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pidof_cmd::parsePidofArgs(arguments.subspan(1));
     if (!options)
@@ -526,7 +559,7 @@ namespace
         {
             if (_options->verbose)
                 _context->error(
-                    std::format("timeout: sending {} to command '{}'", name, _options->command.front()));
+                    std::format("timeout: sending {} to command '{}'", name, _options->command.front().text));
             if (!_context->processes.sendSignal(_process, signal))
                 return false;
             // A program that tried to read from the terminal in the background is stopped, and gets no other
@@ -577,7 +610,7 @@ namespace
     [[nodiscard]] std::expected<ProcessId, int> startProgram(Context& context,
                                                              timeout::TimeoutOptions const& options)
     {
-        auto const& name = options.command.front();
+        auto const& name = options.command.front().text;
         // A PATH among the variables decides the search, as it decides what the program sees.
         auto const environment = platform::OverlayEnvironment { context.environment, context.variables };
         auto const program = platform::findProgram(environment, context.files, name);
@@ -591,7 +624,7 @@ namespace
 
         auto config = platform::SpawnConfig {};
         config.program = *program;
-        config.arguments.assign(options.command.begin() + 1, options.command.end());
+        config.arguments = textsOf(std::span { options.command }.subspan(1));
         config.stdinFd = context.input;
         config.stdoutFd = context.output;
         config.stderrFd = context.errors;
@@ -612,7 +645,7 @@ namespace
     }
 } // namespace
 
-int runTimeout(Context& context, std::span<std::string const> arguments)
+int runTimeout(Context& context, std::span<CommandWord const> arguments)
 {
     auto options = timeout::parseTimeoutArgs(arguments.subspan(1));
     if (!options)

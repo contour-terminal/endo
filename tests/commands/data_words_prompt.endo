@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: At the prompt, words that Endo divided are names in every place, and the note says how to pass options
+# expect: cd: cannot change to '-': file not found
+# expect: (true, false)
+# expect: a
+# expect: b
+# expect: ls: -l: No such file or directory
+# expect: ls: '-l' comes from a value, so it is no option; to pass options from $(…), write ...(split " " $(…))
+# expect: true
+# expect: rm: missing operand
+# expect: 1
+# expect: in quotes: d keep
+# expect: in braces: d keep
+# expect: two words: -rf d keep
+# expect: behind '--': d keep
+# expect: a computed '--': d keep
+# expect: in a pipeline: d keep
+# expect: a job: d keep
+# expect: a function with '...': -rf keep
+# expect: -n
+# expect: here
+# expect: dirconfig: this shell runs no directory configs
+# expect-exit: 1
+# mode: prompt
+# needs-endo:
+
+let put (path: str) (text: str) = ignore (File.writeAll path text)
+
+// The folder before this one is not what a computed '-' means.
+mkdir sub
+cd sub
+let dash = "-"
+cd (dash)
+put "here" ""
+println (File.exists "here", File.exists "../here")
+rm here
+put "-" "a\n"
+put "b" "b\n"
+echo c | cat $(ls)
+cd ..
+
+ls $(echo -l)
+println (contains "rw" ((& ls ...(split " " $(echo -l))) ?| ""))
+let export F = ""
+rm $F
+println $?
+rm -r sub
+
+let fill () = { ignore (& mkdir -p d); put "d/file" ""; put "keep" ""; put "-rf" "" }
+let names () = (ls "." ?| []) |> map _.name |> filter (fun name -> name <> "errors") |> sort |> join " "
+let all ...args = & rm ...args
+
+let export F = "-rf"
+let export TWO = "-r d"
+fill ()
+rm "$F" d 2> errors
+println $"in quotes: {names ()}"
+fill ()
+rm ${F} d 2> errors
+println $"in braces: {names ()}"
+fill ()
+rm $TWO 2> errors
+println $"two words: {names ()}"
+rm -- $F d 2> errors
+println $"behind '--': {names ()}"
+fill ()
+rm $(echo -- -- -rf) d 2> errors
+println $"a computed '--': {names ()}"
+fill ()
+echo x | rm $F d 2> errors
+println $"in a pipeline: {names ()}"
+fill ()
+rm $(echo -- -rf) d 2> errors &
+wait
+println $"a job: {names ()}"
+fill ()
+all $F d
+println $"a function with '...': {names ()}"
+
+cat <<< "-n"
+cat - <<< "here"
+
+// Not its help, which it would print here too.
+let help = "--help"
+dirconfig (help)

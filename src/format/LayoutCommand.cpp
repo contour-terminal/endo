@@ -14,7 +14,7 @@ using namespace frontend::syntax;
 
 void Layouter::argument(CommandArgument const& each)
 {
-    if (each.kind == ArgumentKind::Word)
+    if (each.kind == ArgumentKind::Word || each.kind == ArgumentKind::Words)
     {
         verbatim(each.range);
         return;

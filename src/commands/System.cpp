@@ -214,7 +214,7 @@ namespace
 // whoami, hostname, pwd, nproc, uname
 // ---------------------------------------------------------------------------
 
-int runWhoami(Context& context, std::span<std::string const> arguments)
+int runWhoami(Context& context, std::span<CommandWord const> arguments)
 {
     if (!operandsUnlessHelp(arguments))
         return renderHelp(context, WhoamiHelp);
@@ -222,7 +222,7 @@ int runWhoami(Context& context, std::span<std::string const> arguments)
     return name ? writeLine(context, *name) : fail(context, "whoami: cannot determine username");
 }
 
-int runHostname(Context& context, std::span<std::string const> arguments)
+int runHostname(Context& context, std::span<CommandWord const> arguments)
 {
     if (!operandsUnlessHelp(arguments))
         return renderHelp(context, HostnameHelp);
@@ -230,27 +230,27 @@ int runHostname(Context& context, std::span<std::string const> arguments)
     return name ? writeLine(context, *name) : fail(context, "hostname: cannot determine hostname");
 }
 
-int runPwd(Context& context, std::span<std::string const> arguments)
+int runPwd(Context& context, std::span<CommandWord const> arguments)
 {
     if (!operandsUnlessHelp(arguments))
         return renderHelp(context, PwdHelp);
     return writeLine(context, core::platform::normalizePath(context.workingDirectory.currentDirectory()));
 }
 
-int runNproc(Context& context, std::span<std::string const> arguments)
+int runNproc(Context& context, std::span<CommandWord const> arguments)
 {
     constexpr auto IgnoreOption = std::string_view { "--ignore=" };
 
     auto ignored = 0U;
     for (auto const& argument: arguments.subspan(1))
     {
-        if (argument == "-h" || argument == "--help")
+        if (argument.is("-h") || argument.is("--help"))
             return renderHelp(context, NprocHelp);
-        if (argument == "--all")
+        if (argument.is("--all"))
             continue;
-        if (!argument.starts_with(IgnoreOption))
-            return fail(context, std::format("nproc: unrecognized option: '{}'", argument));
-        auto const number = std::string_view { argument }.substr(IgnoreOption.size());
+        if (!argument.isOption() || !argument.text.starts_with(IgnoreOption))
+            return fail(context, std::format("nproc: unrecognized option: '{}'", argument.text));
+        auto const number = std::string_view { argument.text }.substr(IgnoreOption.size());
         if (std::from_chars(number.data(), number.data() + number.size(), ignored).ec != std::errc {})
             return fail(context, std::format("nproc: invalid number: '{}'", number));
     }
@@ -258,7 +258,7 @@ int runNproc(Context& context, std::span<std::string const> arguments)
     return writeLine(context, std::to_string(count > ignored ? count - ignored : 1));
 }
 
-int runUname(Context& context, std::span<std::string const> arguments)
+int runUname(Context& context, std::span<CommandWord const> arguments)
 {
     /// A part of the output, in the order in which they appear.
     struct Part
@@ -277,11 +277,11 @@ int runUname(Context& context, std::span<std::string const> arguments)
     auto wanted = std::string {};
     for (auto const& argument: arguments.subspan(1))
     {
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, UnameHelp);
         if (!isShortOptions(argument))
-            return fail(context, std::format("uname: extra operand '{}'", argument));
-        for (auto const option: std::string_view { argument }.substr(1))
+            return fail(context, std::format("uname: extra operand '{}'", argument.text));
+        for (auto const option: std::string_view { argument.text }.substr(1))
         {
             if (option != 'a' && !std::ranges::contains(std::span { Parts }, option, &Part::option))
                 return fail(context, std::format("uname: invalid option -- '{}'", option));
@@ -348,7 +348,7 @@ namespace
     }
 } // namespace
 
-int runSleep(Context& context, std::span<std::string const> arguments)
+int runSleep(Context& context, std::span<CommandWord const> arguments)
 {
     using Clock = std::chrono::steady_clock;
 
@@ -359,8 +359,9 @@ int runSleep(Context& context, std::span<std::string const> arguments)
         return fail(context, "sleep: missing operand");
 
     auto total = std::chrono::duration<double> { 0 };
-    for (auto const& operand: *operands)
+    for (auto const& word: *operands)
     {
+        auto const& operand = word.text;
         if (operand.empty())
             continue;
         auto const seconds = parseSeconds(operand);
@@ -395,7 +396,7 @@ namespace
     }
 } // namespace
 
-int runDate(Context& context, std::span<std::string const> arguments)
+int runDate(Context& context, std::span<CommandWord const> arguments)
 {
     auto isUtc = false;
     auto isEpoch = false;
@@ -406,40 +407,40 @@ int runDate(Context& context, std::span<std::string const> arguments)
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "-h" || argument == "--help")
+        auto const& argument = takeNext(rest);
+        if (argument.is("-h") || argument.is("--help"))
             return renderHelp(context, DateHelp);
-        if (argument == "-u" || argument == "--utc")
+        if (argument.is("-u") || argument.is("--utc"))
         {
             isUtc = true;
         }
-        else if (argument == "--epoch")
+        else if (argument.is("--epoch"))
         {
             isEpoch = true;
         }
-        else if (argument == "--iso")
+        else if (argument.is("--iso"))
         {
             isIso = true;
         }
-        else if (argument.starts_with('+'))
+        else if (argument.text.starts_with('+'))
         {
-            format = argument.substr(1);
+            format = argument.text.substr(1);
         }
-        else if (argument == "-f" || argument == "--format")
+        else if (argument.is("-f") || argument.is("--format"))
         {
             if (rest.empty())
                 return fail(context, "date: --format requires an argument");
-            format = takeNext(rest);
+            format = takeNext(rest).text;
         }
-        else if (argument == "-d" || argument == "--date")
+        else if (argument.is("-d") || argument.is("--date"))
         {
             if (rest.empty())
                 return fail(context, "date: --date requires an argument");
-            date = takeNext(rest);
+            date = takeNext(rest).text;
         }
         else
         {
-            return fail(context, std::format("date: unrecognized option '{}'", argument));
+            return fail(context, std::format("date: unrecognized option '{}'", argument.text));
         }
     }
 
@@ -674,7 +675,7 @@ namespace
     }
 } // namespace
 
-int runCal(Context& context, std::span<std::string const> arguments)
+int runCal(Context& context, std::span<CommandWord const> arguments)
 {
     auto threeMonths = false;
     auto wholeYear = false;
@@ -683,22 +684,22 @@ int runCal(Context& context, std::span<std::string const> arguments)
     auto operands = std::vector<std::string> {};
     for (auto const& argument: arguments.subspan(1))
     {
-        if (argument == "-h" || argument == "--help")
+        if (argument.is("-h") || argument.is("--help"))
             return renderHelp(context, CalHelp);
-        if (argument == "-3" || argument == "--three")
+        if (argument.is("-3") || argument.is("--three"))
             threeMonths = true;
-        else if (argument == "-y" || argument == "--year")
+        else if (argument.is("-y") || argument.is("--year"))
             wholeYear = true;
-        else if (argument == "-m" || argument == "--monday")
+        else if (argument.is("-m") || argument.is("--monday"))
             startMonday = true;
-        else if (argument == "-s" || argument == "--sunday")
+        else if (argument.is("-s") || argument.is("--sunday"))
             startMonday = false;
-        else if (argument == "-n" || argument == "--no-color")
+        else if (argument.is("-n") || argument.is("--no-color"))
             noColor = true;
-        else if (argument.starts_with('-') && argument != "-")
-            return fail(context, std::format("cal: unrecognized option '{}'", argument));
+        else if (argument.isOption())
+            return fail(context, std::format("cal: unrecognized option '{}'", argument.text));
         else
-            operands.push_back(argument);
+            operands.push_back(argument.text);
     }
     if (operands.size() > 2)
         return fail(context, "cal: too many arguments");
@@ -772,9 +773,9 @@ namespace
     constexpr auto MaxClipboardPayload = std::size_t { 64 } * 1024 * 1024;
 } // namespace
 
-int runClip(Context& context, std::span<std::string const> arguments)
+int runClip(Context& context, std::span<CommandWord const> arguments)
 {
-    auto const& description = *findCommand(arguments.front());
+    auto const& description = *findCommand(arguments.front().text);
     auto const parsed = parseInlineArgs(arguments, description.options);
     if (parsed.helpRequested)
         return renderHelp(context, generateInlineHelp(description));
@@ -788,7 +789,7 @@ int runClip(Context& context, std::span<std::string const> arguments)
     auto payload = std::string {};
     if (!parsed.positionalArgs.empty())
     {
-        payload = core::joinHumanReadable(parsed.positionalArgs, " ");
+        payload = core::joinHumanReadable(textsOf(parsed.positionalArgs), " ");
     }
     else
     {

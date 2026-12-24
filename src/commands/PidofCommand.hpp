@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <platform/ProcessProvider.hpp>
 
 namespace endo::pidof_cmd
@@ -42,7 +43,8 @@ using NameMatchPolicy = platform::ProcessNameMatchPolicy;
 ///
 /// @param args The arguments to parse (excluding the "pidof" program name).
 /// @return Parsed options, or an error message.
-[[nodiscard]] std::expected<PidofOptions, std::string> parsePidofArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<PidofOptions, std::string> parsePidofArgs(
+    std::span<commands::CommandWord const> args);
 
 /// @brief Returns true if @p entry runs the program @p name.
 ///

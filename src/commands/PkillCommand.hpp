@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
+
 namespace endo::pkill_cmd
 {
 
@@ -42,6 +44,7 @@ struct PkillOptions
 ///
 /// @param args The arguments to parse (excluding the "pkill" program name).
 /// @return Parsed options, or an error message.
-[[nodiscard]] std::expected<PkillOptions, std::string> parsePkillArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<PkillOptions, std::string> parsePkillArgs(
+    std::span<commands::CommandWord const> args);
 
 } // namespace endo::pkill_cmd

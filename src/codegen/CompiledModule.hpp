@@ -34,9 +34,11 @@ struct LocalName
 /// What one expression among the arguments of a stage gives.
 enum class ArgumentForm : uint8_t
 {
-    Text,    ///< One argument, a `str`.
-    Texts,   ///< Any number of arguments, a `list<str>`.
-    Pattern, ///< One argument for each file that matches it, a `str`.
+    Text,      ///< One argument, a `str`.
+    Texts,     ///< Any number of arguments, a `list<str>`.
+    Pattern,   ///< One argument for each file that matches it, a `str`.
+    Data,      ///< One argument, a `str` from `Command.data`, so never an option.
+    DataTexts, ///< Any number of them, a `list<str>` from `Command.dataWords`.
 };
 
 /// What the first stage of a `command` reads.

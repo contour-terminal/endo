@@ -109,6 +109,7 @@ namespace
         Name,   ///< No option, such as the name of a file.
         Option, ///< It is written with a `-` in front.
         Input,  ///< A `-` that is written, which stands for the input; or it may be one.
+        Names,  ///< Any number of names, also none: what a `$NAME` or `$(command)` alone gives.
     };
 
     /// A word with its role.
@@ -125,11 +126,12 @@ namespace
     {
         auto const* const text =
             word.fragments.empty() ? nullptr : std::get_if<std::string>(&word.fragments.front());
-        // A pattern gives at least one name, or the command does not run.
-        if (text == nullptr || !text->starts_with('-'))
+        // A pattern gives at least one name, or the command does not run. Such a name never starts with a
+        // `-`.
+        if (text == nullptr || word.use == ArgumentUse::Pattern || !text->starts_with('-'))
             return { .role = WordRole::Name, .option = {} };
         // `-{x}` is a `-` too if the value is empty, and which option it is otherwise is not known.
-        auto const isKnown = word.fragments.size() == 1 && word.use == ArgumentUse::Text && *text != "-";
+        auto const isKnown = word.fragments.size() == 1 && *text != "-";
         return isKnown ? Word { .role = WordRole::Option, .option = *text }
                        : Word { .role = WordRole::Input, .option = {} };
     }
@@ -142,7 +144,8 @@ namespace
         {
             if (argument.kind != syntax::ArgumentKind::Word)
             {
-                words.push_back({ .role = WordRole::Name, .option = {} });
+                auto const role = argument.isList() ? WordRole::Names : WordRole::Name;
+                words.push_back({ .role = role, .option = {} });
                 continue;
             }
             // areWordsCorrect() reports what is wrong with a word. Such a one can be anything.
@@ -200,6 +203,12 @@ namespace
         for (auto const& word: wordsOf(stage.arguments))
         {
             auto const isValue = std::exchange(next, ValueOfOption::No);
+            if (word.role == WordRole::Names)
+            {
+                // There may be none, and then what stands behind them can be the value.
+                next = isValue == ValueOfOption::No ? ValueOfOption::No : ValueOfOption::Maybe;
+                continue;
+            }
             if (isValue == ValueOfOption::Yes)
                 continue;
             if (word.role == WordRole::Input)

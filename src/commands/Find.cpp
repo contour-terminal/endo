@@ -109,19 +109,19 @@ namespace
 namespace
 {
     /// @param words The arguments of `find`, without its name.
-    [[nodiscard]] bool wantsHelp(std::span<std::string const> words)
+    [[nodiscard]] bool wantsHelp(std::span<CommandWord const> words)
     {
-        return std::ranges::any_of(words,
-                                   [](std::string const& word) { return word == "--help" || word == "-h"; });
+        return std::ranges::any_of(
+            words, [](CommandWord const& word) { return word.is("--help") || word.is("-h"); });
     }
 } // namespace
 
-bool refusesFind(std::span<std::string const> words)
+bool refusesFind(std::span<CommandWord const> words)
 {
     return !wantsHelp(words) && !find::parseFindArgs(words);
 }
 
-int runFind(Context& context, std::span<std::string const> arguments)
+int runFind(Context& context, std::span<CommandWord const> arguments)
 {
     if (wantsHelp(arguments.subspan(1)))
         return renderHelp(context, FindHelp);
@@ -144,6 +144,7 @@ int runFind(Context& context, std::span<std::string const> arguments)
     };
 
     auto stop = StopCheck { context.stop };
+    auto exitCode = 0;
     for (auto const& root: options.searchPaths)
     {
         if (minDepth <= 0)
@@ -152,6 +153,7 @@ int runFind(Context& context, std::span<std::string const> arguments)
             {
                 context.error(std::format("find: '{}': No such file or directory",
                                           core::platform::normalizePath(root)));
+                exitCode = 1;
                 continue;
             }
             if (!visit({ .path = root,
@@ -170,7 +172,7 @@ int runFind(Context& context, std::span<std::string const> arguments)
                 return 0;
         }
     }
-    return 0;
+    return exitCode;
 }
 
 } // namespace endo::commands

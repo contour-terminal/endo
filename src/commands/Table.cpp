@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <span>
 #include <string_view>
@@ -7,6 +8,7 @@
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/Table.hpp>
+#include <commands/TimeoutCommand.hpp>
 
 namespace endo::commands
 {
@@ -233,7 +235,7 @@ namespace
           .usageLine = "date [OPTIONS]",
           .options = DateOptions,
           .run = &runDate,
-          .systemProgram = SystemProgram {} },
+          .systemProgram = SystemProgram { .dataBeginnings = "-+", .operandsWould = "set the clock with it" } },
         { .name = "dirname",   .briefDescription = "Strip last component from pathname.",
           .usageLine = "dirname PATH",
           .options = {}, .run = &runDirname, .acceptsFileArgs = true, .fileArgsRepeatable = false },
@@ -243,7 +245,7 @@ namespace
         { .name = "find",      .briefDescription = "Search for files in directory hierarchies.",
           .usageLine = "find [PATH...] [EXPRESSION]",
           .options = {}, .run = &runFind, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .systemProgram = SystemProgram { .refuses = &refusesFind } },
+          .systemProgram = SystemProgram { .dataSigns = "!(),", .refuses = &refusesFind } },
         { .name = "grep",      .briefDescription = "Search for patterns in files.",
           .usageLine = "grep [OPTIONS] PATTERN [FILE...]",
           .options = {}, .run = &runGrep, .acceptsFileArgs = true, .fileArgsRepeatable = true,
@@ -251,7 +253,7 @@ namespace
         { .name = "head",      .briefDescription = "Output the first lines of files.",
           .usageLine = "head [OPTIONS] [FILE...]",
           .options = HeadOptions, .run = &runHead, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .systemProgram = SystemProgram {} },
+          .systemProgram = SystemProgram { .dataBeginnings = "-+" } },
         { .name = "hostname",  .briefDescription = "Print the system hostname.",
           .usageLine = "hostname",
           .run = &runHostname },
@@ -299,7 +301,8 @@ namespace
         { .name = "ps",        .briefDescription = "List all processes.",
           .usageLine = "ps",
           .options = {}, .run = &runPs,
-          .systemProgram = SystemProgram { .operands = SystemProgram::Operands::None } },
+          .systemProgram = SystemProgram { .operands = SystemProgram::Operands::None,
+                                            .plainWords = SystemProgram::PlainWords::Options } },
         { .name = "pwd",      .briefDescription = "Print the current working directory.",
           .usageLine = "pwd",
           .options = {},
@@ -319,17 +322,18 @@ namespace
         { .name = "sort",      .briefDescription = "Sort lines of text.",
           .usageLine = "sort [OPTIONS] [FILE...]",
           .options = SortOptions, .run = &runSort, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .systemProgram = KnowsOnlyLongHelp },
+          .systemProgram = SystemProgram { .shortHelp = SystemProgram::ShortHelp::Unknown,
+                                            .dataBeginnings = "-+" } },
         { .name = "tail",      .briefDescription = "Output the last lines of files.",
           .usageLine = "tail [OPTIONS] [FILE...]",
           .options = TailOptions, .run = &runTail, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .systemProgram = SystemProgram {} },
+          .systemProgram = SystemProgram { .dataBeginnings = "-+" } },
         { .name = "tee",       .briefDescription = "Read stdin, write to stdout and files.",
           .usageLine = "tee [OPTIONS] [FILE...]",
           .options = TeeOptions, .run = &runTee, .acceptsFileArgs = true, .fileArgsRepeatable = true },
         { .name = "timeout",   .briefDescription = "Run a command with a time limit.",
           .usageLine = "timeout [OPTIONS] DURATION COMMAND [ARG...]",
-          .run = &runTimeout, .spawnsChild = true },
+          .run = &runTimeout, .programOf = &timeout::programOf, .spawnsChild = true },
         { .name = "touch",     .briefDescription = "Create files or update timestamps.",
           .usageLine = "touch [OPTIONS] FILE...",
           .options = TouchOptions, .run = &runTouch, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -346,7 +350,8 @@ namespace
         { .name = "uniq",      .briefDescription = "Filter adjacent duplicate lines.",
           .usageLine = "uniq [OPTIONS] [FILE]",
           .options = UniqOptions, .run = &runUniq, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .systemProgram = KnowsOnlyLongHelp },
+          .systemProgram = SystemProgram { .shortHelp = SystemProgram::ShortHelp::Unknown,
+                                            .dataBeginnings = "-+" } },
         { .name = "wc",        .briefDescription = "Count lines, words, and characters.",
           .usageLine = "wc [OPTIONS] [FILE...]",
           .options = WcOptions, .run = &runWc, .acceptsFileArgs = true, .fileArgsRepeatable = true,
@@ -377,9 +382,37 @@ CommandDescription const* findCommand(std::string_view name) noexcept
     return row != std::ranges::end(Commands) && row->name == name ? row : nullptr;
 }
 
-int runCommand(CommandDescription const& command, Context& context, std::span<std::string const> arguments)
+namespace
+{
+    /// Says why a value that looks like an option was none, since whoever wrote the command may have meant
+    /// one.
+    /// @param context Where to say it.
+    /// @param arguments The command's name, then its arguments.
+    void noteDataThatLooksLikeAnOption(Context& context, std::span<CommandWord const> arguments)
+    {
+        auto const word = std::ranges::find_if(arguments.subspan(1), [](CommandWord const& each) {
+            return each.origin != WordOrigin::Written && each.text.size() > 1 && each.text.starts_with('-');
+        });
+        if (word != arguments.end())
+            context.error(
+                std::format("{}: '{}' comes from a value, so it is no option; to pass options{}, write {}",
+                            arguments.front().text,
+                            word->text,
+                            word->origin == WordOrigin::Split ? " from $(…)" : "",
+                            word->howToPassAsOption()));
+    }
+} // namespace
+
+int runCommand(CommandDescription const& command, Context& context, std::span<CommandWord const> arguments)
 {
     auto const exitCode = command.run(context, arguments);
+    if (context.wroteError)
+    {
+        // What stands behind the name of another program is no word of this command.
+        auto const ofProgram =
+            command.programOf != nullptr ? command.programOf(arguments.subspan(1)).size() : std::size_t { 0 };
+        noteDataThatLooksLikeAnOption(context, arguments.first(arguments.size() - ofProgram));
+    }
     return context.written == platform::WriteResult::Stopped ? StoppedExitCode : exitCode;
 }
 

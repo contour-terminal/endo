@@ -52,7 +52,7 @@ constexpr InlineOptionDef MixedOptions[] = {
 TEST_CASE("InlineArgParser.empty_args", "[argparser]")
 {
     auto const args = makeArgs({ "cmd" });
-    auto const result = parseInlineArgs(args, NoOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), NoOptions);
     CHECK_FALSE(result.helpRequested);
     CHECK(result.flags.empty());
     CHECK(result.positionalArgs.empty());
@@ -61,17 +61,17 @@ TEST_CASE("InlineArgParser.empty_args", "[argparser]")
 TEST_CASE("InlineArgParser.positional_only", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "file1.txt", "file2.txt" });
-    auto const result = parseInlineArgs(args, NoOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), NoOptions);
     CHECK_FALSE(result.helpRequested);
     REQUIRE(result.positionalArgs.size() == 2);
-    CHECK(result.positionalArgs[0] == "file1.txt");
-    CHECK(result.positionalArgs[1] == "file2.txt");
+    CHECK(result.positionalArgs[0].text == "file1.txt");
+    CHECK(result.positionalArgs[1].text == "file2.txt");
 }
 
 TEST_CASE("InlineArgParser.skips_arg0", "[argparser]")
 {
     auto const args = makeArgs({ "head", "-n", "5" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     CHECK_FALSE(result.helpRequested);
     // "head" (arg0) should be skipped
     CHECK(result.positionalArgs.empty());
@@ -87,21 +87,21 @@ TEST_CASE("InlineArgParser.skips_arg0", "[argparser]")
 TEST_CASE("InlineArgParser.help_short", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-h" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.helpRequested);
 }
 
 TEST_CASE("InlineArgParser.help_long", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--help" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.helpRequested);
 }
 
 TEST_CASE("InlineArgParser.help_stops_parsing", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r", "--help", "-v" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.helpRequested);
     // -r before --help should be parsed, -v after should not
     CHECK(result.flags.size() == 1);
@@ -110,7 +110,7 @@ TEST_CASE("InlineArgParser.help_stops_parsing", "[argparser]")
 TEST_CASE("InlineArgParser.help_always_recognized_even_without_options", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-h" });
-    auto const result = parseInlineArgs(args, NoOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), NoOptions);
     CHECK(result.helpRequested);
 }
 
@@ -121,7 +121,7 @@ TEST_CASE("InlineArgParser.help_always_recognized_even_without_options", "[argpa
 TEST_CASE("InlineArgParser.single_short_flag", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK_FALSE(result.hasFlag("-v"));
 }
@@ -129,7 +129,7 @@ TEST_CASE("InlineArgParser.single_short_flag", "[argparser]")
 TEST_CASE("InlineArgParser.multiple_separate_short_flags", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r", "-v" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK(result.hasFlag("-v"));
     CHECK_FALSE(result.hasFlag("-f"));
@@ -138,7 +138,7 @@ TEST_CASE("InlineArgParser.multiple_separate_short_flags", "[argparser]")
 TEST_CASE("InlineArgParser.combined_short_flags", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-rfv" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK(result.hasFlag("-f"));
     CHECK(result.hasFlag("-v"));
@@ -148,20 +148,20 @@ TEST_CASE("InlineArgParser.combined_short_flags", "[argparser]")
 TEST_CASE("InlineArgParser.unknown_short_flag_becomes_positional", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-x" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.flags.empty());
     REQUIRE(result.positionalArgs.size() == 1);
-    CHECK(result.positionalArgs[0] == "-x");
+    CHECK(result.positionalArgs[0].text == "-x");
 }
 
 TEST_CASE("InlineArgParser.combined_with_unknown_becomes_positional", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-rx" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     // -r is valid but -x is not — entire -rx becomes positional, no flags recorded
     CHECK(result.flags.empty());
     REQUIRE(result.positionalArgs.size() == 1);
-    CHECK(result.positionalArgs[0] == "-rx");
+    CHECK(result.positionalArgs[0].text == "-rx");
 }
 
 // ============================================================================
@@ -171,7 +171,7 @@ TEST_CASE("InlineArgParser.combined_with_unknown_becomes_positional", "[argparse
 TEST_CASE("InlineArgParser.long_flag", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--recursive" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     // Canonical flag is the short form
     CHECK(result.hasFlag("-r"));
 }
@@ -179,10 +179,10 @@ TEST_CASE("InlineArgParser.long_flag", "[argparser]")
 TEST_CASE("InlineArgParser.unknown_long_flag_becomes_positional", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--unknown" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.flags.empty());
     REQUIRE(result.positionalArgs.size() == 1);
-    CHECK(result.positionalArgs[0] == "--unknown");
+    CHECK(result.positionalArgs[0].text == "--unknown");
 }
 
 // ============================================================================
@@ -192,7 +192,7 @@ TEST_CASE("InlineArgParser.unknown_long_flag_becomes_positional", "[argparser]")
 TEST_CASE("InlineArgParser.short_value_separate_arg", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-n", "10" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     auto const val = result.getFlagValue("-n");
     REQUIRE(val.has_value());
     CHECK(*val == "10");
@@ -202,7 +202,7 @@ TEST_CASE("InlineArgParser.short_value_attached", "[argparser]")
 {
     // -n10 (value attached to flag in combined form)
     auto const args = makeArgs({ "cmd", "-n10" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     auto const val = result.getFlagValue("-n");
     REQUIRE(val.has_value());
     CHECK(*val == "10");
@@ -211,7 +211,7 @@ TEST_CASE("InlineArgParser.short_value_attached", "[argparser]")
 TEST_CASE("InlineArgParser.long_value_equals", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--delimiter=:" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     auto const val = result.getFlagValue("-d");
     REQUIRE(val.has_value());
     CHECK(*val == ":");
@@ -220,7 +220,7 @@ TEST_CASE("InlineArgParser.long_value_equals", "[argparser]")
 TEST_CASE("InlineArgParser.long_value_separate_arg", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--delimiter", ":" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     auto const val = result.getFlagValue("-d");
     REQUIRE(val.has_value());
     CHECK(*val == ":");
@@ -229,7 +229,7 @@ TEST_CASE("InlineArgParser.long_value_separate_arg", "[argparser]")
 TEST_CASE("InlineArgParser.getFlagValue_missing_returns_nullopt", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "file.txt" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     CHECK_FALSE(result.getFlagValue("-n").has_value());
 }
 
@@ -241,7 +241,7 @@ TEST_CASE("InlineArgParser.combined_bool_then_value", "[argparser]")
 {
     // -rk 2 — -r is boolean, -k takes value "2"
     auto const args = makeArgs({ "cmd", "-rk", "2" });
-    auto const result = parseInlineArgs(args, MixedOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), MixedOptions);
     CHECK(result.hasFlag("-r"));
     auto const val = result.getFlagValue("-k");
     REQUIRE(val.has_value());
@@ -252,7 +252,7 @@ TEST_CASE("InlineArgParser.combined_value_takes_rest", "[argparser]")
 {
     // -rnk2 — -r bool, -n bool, -k takes "2" (rest of string)
     auto const args = makeArgs({ "cmd", "-rnk2" });
-    auto const result = parseInlineArgs(args, MixedOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), MixedOptions);
     CHECK(result.hasFlag("-r"));
     CHECK(result.hasFlag("-n"));
     auto const val = result.getFlagValue("-k");
@@ -267,30 +267,30 @@ TEST_CASE("InlineArgParser.combined_value_takes_rest", "[argparser]")
 TEST_CASE("InlineArgParser.end_of_options", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--", "-r", "--verbose" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.flags.empty());
     REQUIRE(result.positionalArgs.size() == 2);
-    CHECK(result.positionalArgs[0] == "-r");
-    CHECK(result.positionalArgs[1] == "--verbose");
+    CHECK(result.positionalArgs[0].text == "-r");
+    CHECK(result.positionalArgs[1].text == "--verbose");
 }
 
 TEST_CASE("InlineArgParser.flags_before_end_of_options", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r", "--", "-v" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK_FALSE(result.hasFlag("-v"));
     REQUIRE(result.positionalArgs.size() == 1);
-    CHECK(result.positionalArgs[0] == "-v");
+    CHECK(result.positionalArgs[0].text == "-v");
 }
 
 TEST_CASE("InlineArgParser.help_after_end_of_options_is_positional", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "--", "--help" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK_FALSE(result.helpRequested);
     REQUIRE(result.positionalArgs.size() == 1);
-    CHECK(result.positionalArgs[0] == "--help");
+    CHECK(result.positionalArgs[0].text == "--help");
 }
 
 // ============================================================================
@@ -300,12 +300,12 @@ TEST_CASE("InlineArgParser.help_after_end_of_options_is_positional", "[argparser
 TEST_CASE("InlineArgParser.flags_and_positionals_interleaved", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r", "file1.txt", "-v", "file2.txt" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK(result.hasFlag("-v"));
     REQUIRE(result.positionalArgs.size() == 2);
-    CHECK(result.positionalArgs[0] == "file1.txt");
-    CHECK(result.positionalArgs[1] == "file2.txt");
+    CHECK(result.positionalArgs[0].text == "file1.txt");
+    CHECK(result.positionalArgs[1].text == "file2.txt");
 }
 
 // ============================================================================
@@ -315,7 +315,7 @@ TEST_CASE("InlineArgParser.flags_and_positionals_interleaved", "[argparser]")
 TEST_CASE("InlineArgParser.hasFlag_false_when_not_present", "[argparser]")
 {
     auto const args = makeArgs({ "cmd", "-r" });
-    auto const result = parseInlineArgs(args, SimpleBoolOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), SimpleBoolOptions);
     CHECK(result.hasFlag("-r"));
     CHECK_FALSE(result.hasFlag("-v"));
     CHECK_FALSE(result.hasFlag("-f"));
@@ -325,7 +325,7 @@ TEST_CASE("InlineArgParser.getFlagValue_returns_last_occurrence", "[argparser]")
 {
     // If -n is given multiple times, getFlagValue returns the first occurrence
     auto const args = makeArgs({ "cmd", "-n", "5", "-n", "10" });
-    auto const result = parseInlineArgs(args, ValueOptions);
+    auto const result = parseInlineArgs(endo::commands::writtenWords(args), ValueOptions);
     auto const val = result.getFlagValue("-n");
     REQUIRE(val.has_value());
     CHECK(*val == "5"); // first occurrence
@@ -424,23 +424,26 @@ TEST_CASE("InlineArgParser.endOfOptionsAt_records_marker_position")
 
     SECTION("absent when no marker was given")
     {
-        auto const parsed = parseInlineArgs(makeArgs({ "cmd", "-a", "file" }), Options);
+        auto const parsed =
+            parseInlineArgs(endo::commands::writtenWords(makeArgs({ "cmd", "-a", "file" })), Options);
         CHECK_FALSE(parsed.endOfOptionsAt.has_value());
-        CHECK(parsed.positionalArgs == std::vector<std::string> { "file" });
+        CHECK(endo::commands::textsOf(parsed.positionalArgs) == std::vector<std::string> { "file" });
     }
 
     SECTION("marks how many operands preceded the marker")
     {
-        auto const parsed = parseInlineArgs(makeArgs({ "cmd", "-x", "--", "-y" }), Options);
+        auto const parsed =
+            parseInlineArgs(endo::commands::writtenWords(makeArgs({ "cmd", "-x", "--", "-y" })), Options);
         // -x is unrecognised and demoted to a positional; -y is protected by the marker.
         REQUIRE(parsed.endOfOptionsAt.has_value());
         CHECK(*parsed.endOfOptionsAt == 1);
-        CHECK(parsed.positionalArgs == std::vector<std::string> { "-x", "-y" });
+        CHECK(endo::commands::textsOf(parsed.positionalArgs) == std::vector<std::string> { "-x", "-y" });
     }
 
     SECTION("zero when the marker comes first")
     {
-        auto const parsed = parseInlineArgs(makeArgs({ "cmd", "--", "-y" }), Options);
+        auto const parsed =
+            parseInlineArgs(endo::commands::writtenWords(makeArgs({ "cmd", "--", "-y" })), Options);
         REQUIRE(parsed.endOfOptionsAt.has_value());
         CHECK(*parsed.endOfOptionsAt == 0);
     }
@@ -494,7 +497,8 @@ TEST_CASE("InlineArgParser.findUnknownWord", "[argparser]")
     for (auto const& [words, unknown]: examples)
     {
         CAPTURE(words);
-        CHECK(findUnknownWord(*findCommand(words.front()), std::span { words }.subspan(1)) == unknown);
+        auto const written = endo::commands::writtenWords(words);
+        CHECK(findUnknownWord(*findCommand(words.front()), std::span { written }.subspan(1)) == unknown);
     }
 
     // These two ask their own parsers.
@@ -518,7 +522,8 @@ TEST_CASE("InlineArgParser.findUnknownWord", "[argparser]")
          })
     {
         CAPTURE(words);
-        CHECK(wantsSystemProgram(*findCommand(words.front()), std::span { words }.subspan(1)) == isRefused);
+        auto const written = endo::commands::writtenWords(words);
+        CHECK(wantsSystemProgram(*findCommand(words.front()), std::span { written }.subspan(1)) == isRefused);
     }
     // Who changes files or ends processes must not depend on an option.
     for (auto const* const name: { "rm", "mv", "cp", "kill", "pkill", "ln", "mkdir", "touch", "tee" })

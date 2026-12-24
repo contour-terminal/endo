@@ -78,8 +78,6 @@ namespace
     constexpr auto ReadLine = std::string_view { "read" };
     /// The options of `read` that have a value behind them.
     constexpr auto ReadOptionsWithValue = std::to_array<std::string_view>({ "-p", "-n", "-t", "-d" });
-    /// The built-in commands that run an external program.
-    constexpr auto ProgramRunners = std::to_array<std::string_view>({ "timeout" });
 
     constexpr auto MatchInstead = std::string_view { "put the command in parentheses and use 'match'" };
 
@@ -161,7 +159,8 @@ void Inferrer::checkCommandArgument(syntax::CommandArgument const& argument)
     switch (argument.kind)
     {
         case syntax::ArgumentKind::Word: checkWord(argument); return;
-        case syntax::ArgumentKind::Splat: checkSplat(*argument.value); return;
+        case syntax::ArgumentKind::Splat:
+        case syntax::ArgumentKind::Words: checkSplat(*argument.value); return;
         case syntax::ArgumentKind::Value: break;
     }
     auto const type = infer(*argument.value);
@@ -220,13 +219,11 @@ void Inferrer::checkRedirect(syntax::Redirect const& redirect)
 /// Checks what stands behind `cd`: at most one argument, and nothing that only other commands have.
 void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
 {
-    constexpr auto IsSplat = [](syntax::CommandArgument const& argument) {
-        return argument.kind == syntax::ArgumentKind::Splat;
-    };
     auto const& arguments = stage.arguments;
-    if (auto const splat = std::ranges::find_if(arguments, IsSplat); splat != arguments.end())
+    if (auto const list = std::ranges::find_if(arguments, &syntax::CommandArgument::isList);
+        list != arguments.end())
         _errors.report(
-            splat->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
+            list->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
     else if (arguments.size() > 1)
         _errors.report(
             arguments[1].range, "'cd' takes only one directory", "if its name has spaces, put it in quotes");
@@ -392,8 +389,7 @@ void Inferrer::checkPipeline(syntax::CommandExpr const& node)
     // One that is only for the prompt has been reported in a file, and cannot see them in a line.
     auto const canSeeVariables = [&](syntax::ProgramStage const* stage) {
         auto const* const builtin = builtinCommandOf(*stage);
-        return builtin == nullptr || isRefused(*builtin)
-               || std::ranges::contains(ProgramRunners, builtin->name);
+        return builtin == nullptr || isRefused(*builtin) || builtin->runsProgram;
     };
     if (!node.env.empty() && std::ranges::none_of(programs, canSeeVariables))
         _errors.report(

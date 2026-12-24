@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: cd, mkdir and ls take a computed argument for a name, and say why it was no option
+# expect-warning: '--help' is passed to 'mkdir' as a name
+# expect-warning: '-l' is passed to 'ls' as a name
+# expect: true
+# expect: true
+# expect: cd: 1
+# expect: ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])
+# expect: the exit code of any missing file: true
+# expect: exit 2, not passed on
+# mode: check
+
+uses console, process, state, fs.read, fs.write
+
+let help = "--help"
+& mkdir (help)
+println (File.exists help)
+
+let dash = "-"
+& mkdir (dash)
+ignore (File.writeAll "-/inside" "")
+& cd (dash)
+println (File.exists "inside")
+& cd ..
+// Not back to where it was, as with a `-` that is written.
+& rm -r ./-
+match (& cd (dash)) with
+| Ok _ -> println "changed"
+| Error e -> println $"cd: {e.code}"
+
+let errors () = (File.readAll "errors" ?| "") |> lines
+
+let flag = "-l"
+match (& ls (flag) 2> errors) with
+| Ok _ -> println "listed"
+| Error _ -> println (last (errors ()) ?| "")
+
+let codeOf (result: result<str, Error>): i64 =
+    match result with
+    | Ok _ -> 0
+    | Error e -> e.code
+
+let missing = codeOf (& ls no-such-file 2> errors)
+println $"the exit code of any missing file: {codeOf (& ls (flag) 2> errors) == missing && missing <> 0}"
+
+// With -P, grep is the program of the system, which could not tell the value from an option.
+let pattern = "-r"
+match (& grep -P (pattern) errors 2> errors) with
+| Ok _ -> println "found"
+| Error e ->
+    println $"exit {e.code}, {if exists (contains "comes from a value") (errors ()) then "not passed on" else "?"}"

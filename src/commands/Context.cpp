@@ -16,6 +16,7 @@ bool Context::write(std::string_view text)
 void Context::error(std::string_view message)
 {
     // In one piece, so that messages of commands that run at the same time do not mix.
+    wroteError = true;
     auto line = std::string { message };
     line += '\n';
     auto const result = platform::writeAll(errors, line, stop);

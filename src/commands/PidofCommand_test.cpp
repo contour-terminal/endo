@@ -40,13 +40,13 @@ constexpr auto WindowsPolicy = NameMatchPolicy { .caseInsensitive = true, .strip
 
 TEST_CASE("parsePidofArgs.missing_program_name", "[pidof]")
 {
-    auto const result = parsePidofArgs(std::vector<std::string> {});
+    auto const result = parsePidofArgs(endo::commands::writtenWords(std::vector<std::string> {}));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePidofArgs.defaults", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "sleep" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "sleep" })));
     REQUIRE(result.has_value());
     REQUIRE(result->programNames.size() == 1);
     CHECK(result->programNames[0] == "sleep");
@@ -59,7 +59,7 @@ TEST_CASE("parsePidofArgs.defaults", "[pidof]")
 
 TEST_CASE("parsePidofArgs.multiple_program_names", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "sleep", "bash", "vim" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "sleep", "bash", "vim" })));
     REQUIRE(result.has_value());
     REQUIRE(result->programNames.size() == 3);
     CHECK(result->programNames[1] == "bash");
@@ -67,7 +67,7 @@ TEST_CASE("parsePidofArgs.multiple_program_names", "[pidof]")
 
 TEST_CASE("parsePidofArgs.single_shot_and_quiet", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "-s", "-q", "sleep" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "-s", "-q", "sleep" })));
     REQUIRE(result.has_value());
     CHECK(result->singleShot);
     CHECK(result->quiet);
@@ -77,7 +77,7 @@ TEST_CASE("parsePidofArgs.separator_variants", "[pidof]")
 {
     for (auto const* const flag: { "-S", "--separator", "-d" })
     {
-        auto const result = parsePidofArgs(makeArgs({ flag, ",", "sleep" }));
+        auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ flag, ",", "sleep" })));
         REQUIRE(result.has_value());
         CHECK(result->separator == ",");
     }
@@ -85,13 +85,14 @@ TEST_CASE("parsePidofArgs.separator_variants", "[pidof]")
 
 TEST_CASE("parsePidofArgs.separator_missing_value", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "sleep", "-S" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "sleep", "-S" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePidofArgs.omit_pids_comma_separated_and_repeated", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "-o", "1,2", "-o", "3", "sleep" }));
+    auto const result =
+        parsePidofArgs(endo::commands::writtenWords(makeArgs({ "-o", "1,2", "-o", "3", "sleep" })));
     REQUIRE(result.has_value());
     REQUIRE(result->omitPids.size() == 3);
     CHECK(result->omitPids[0] == 1);
@@ -101,19 +102,19 @@ TEST_CASE("parsePidofArgs.omit_pids_comma_separated_and_repeated", "[pidof]")
 
 TEST_CASE("parsePidofArgs.omit_pids_non_numeric_rejected", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "-o", "abc", "sleep" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "-o", "abc", "sleep" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePidofArgs.omit_pids_empty_rejected", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "-o", ",,", "sleep" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "-o", ",,", "sleep" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePidofArgs.unknown_option_rejected", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "-Z", "sleep" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "-Z", "sleep" })));
     REQUIRE_FALSE(result.has_value());
 }
 
@@ -121,7 +122,7 @@ TEST_CASE("parsePidofArgs.help", "[pidof]")
 {
     for (auto const* const flag: { "-h", "--help" })
     {
-        auto const result = parsePidofArgs(makeArgs({ flag }));
+        auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ flag })));
         REQUIRE(result.has_value());
         CHECK(result->showHelp);
     }
@@ -129,7 +130,7 @@ TEST_CASE("parsePidofArgs.help", "[pidof]")
 
 TEST_CASE("parsePidofArgs.double_dash_allows_dashed_names", "[pidof]")
 {
-    auto const result = parsePidofArgs(makeArgs({ "--", "-weird-name" }));
+    auto const result = parsePidofArgs(endo::commands::writtenWords(makeArgs({ "--", "-weird-name" })));
     REQUIRE(result.has_value());
     REQUIRE(result->programNames.size() == 1);
     CHECK(result->programNames[0] == "-weird-name");
