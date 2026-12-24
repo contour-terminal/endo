@@ -60,7 +60,7 @@ std::optional<ModuleSignatures> signaturesFor(frontend::Checker& checker, InputF
             file.diagnostics, frontend::Severity::Error, &frontend::Diagnostic::severity))
         return std::nullopt;
     return ModuleSignatures { .path = signatureFileOf(module.path),
-                              .text = frontend::signaturesOf(file.typed, file.source) };
+                              .text = frontend::signaturesOf(file.typed, file.imported, file.source) };
 }
 
 SignatureOutcome writeSignatures(FileSystem const& fs, std::span<ModuleSignatures const> signatures)
@@ -77,16 +77,18 @@ SignatureOutcome writeSignatures(FileSystem const& fs, std::span<ModuleSignature
     return outcome;
 }
 
-bool isOutOfDate(FileSystem const& fs, frontend::Checker& checker, InputFile const& module)
+SignatureState stateOfSignatures(FileSystem const& fs, frontend::Checker& checker, InputFile const& module)
 {
     auto const path = signatureFileOf(module.path);
     if (!fs.isRegularFile(path))
-        return false;
+        return SignatureState::Current;
     auto const old = fs.readFile(path);
     if (!old || !frontend::hasSignatureHeader(*old))
-        return false;
+        return SignatureState::Current;
     auto const now = signaturesFor(checker, module);
-    return now && now->text != *old;
+    if (!now)
+        return SignatureState::NotKnown;
+    return now->text == *old ? SignatureState::Current : SignatureState::OutOfDate;
 }
 
 } // namespace endo::check

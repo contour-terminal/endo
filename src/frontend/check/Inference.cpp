@@ -13,6 +13,7 @@
 #include <frontend/check/DeclaredTypes.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
+#include <frontend/check/OpenFacts.hpp>
 #include <frontend/check/TypeErrors.hpp>
 #include <frontend/check/TypeOutput.hpp>
 #include <frontend/check/Unifier.hpp>
@@ -227,6 +228,12 @@ ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExpor
     auto const filler = EffectFiller { interface };
     filler.fillFound(file);
     filler.fillWritten(file.resolved.file.statements, file);
+    for (auto const& [valueName, facts]: openFactsOf(file, imported).names)
+        if (auto const value = interface.values.find(valueName); value != interface.values.end())
+        {
+            value->second.conditions = facts.conditions;
+            value->second.waitsForProof = facts.waitsForProof;
+        }
     for (auto const& module: imported | std::views::values)
         if (!std::ranges::contains(interface.imports, module))
             interface.imports.push_back(module);

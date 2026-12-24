@@ -26,10 +26,15 @@ inline constexpr auto SignatureHeader =
 /// source and with the `///` lines above it. What the language of these files cannot say yet, such as a
 /// `requires`, stands in comments. What is private is left out. The same file always gives the same text.
 ///
-/// Effects that are not known are written as `process, state`, with a comment that says so.
+/// It never says less than the module does. A condition that it cannot name, a `let mut`, what a property
+/// can, and an ending that waits for a proof have a comment. Effects that are not known are written as
+/// `process, state`, with a comment that says so.
 /// @param file A module without errors, with its effects.
+/// @param imported The modules that it imports.
 /// @param source Its text.
 /// @return The text of the `.endoi`, with line feeds only and one at its end.
-[[nodiscard]] std::string signaturesOf(TypedFile const& file, std::string_view source);
+[[nodiscard]] std::string signaturesOf(TypedFile const& file,
+                                       ModuleExports const& imported,
+                                       std::string_view source);
 
 } // namespace endo::frontend

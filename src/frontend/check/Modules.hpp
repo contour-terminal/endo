@@ -38,6 +38,20 @@ enum class ValueKind : uint8_t
     ReadWrite, ///< A property with both.
 };
 
+/// The answer to a question about a name.
+enum class Answer : uint8_t
+{
+    NotKnown, ///< Nobody has looked.
+    No,
+    Yes,
+};
+
+/// @return Whether an answer has to be taken for a Yes: also if it is not known.
+[[nodiscard]] constexpr bool mayBe(Answer answer) noexcept
+{
+    return answer != Answer::No;
+}
+
 /// The effects of a function, value or property.
 struct ValueEffects
 {
@@ -60,6 +74,12 @@ struct ModuleValue
     /// error.
     std::optional<Scheme> type;
     std::optional<ValueEffects> effects; ///< Its effects. Nothing counts as NotKnownEffects.
+    /// Whether its definition has a condition that its type does not show, in a clause or in a written type;
+    /// or whether it can give out a function that has one.
+    Answer conditions {};
+    /// Whether its code reaches a loop or recursion that ends only if a proof confirms its measure, see
+    /// Ending::WaitsForProof.
+    Answer waitsForProof {};
 };
 
 /// What a type is.

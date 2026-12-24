@@ -1136,6 +1136,9 @@ TEST_CASE("CheckCommand: signatures that are out of date")
     CHECK(run(files, { "/p/main.endo" }).err == "");
 
     auto const old = textOf(files, "/p/Tools.endoi");
+    constexpr auto MayBe =
+        std::string_view { "warning: 'Tools.endoi' may be out of date\n  --> /p/Tools.endo\n"
+                           "  fix: run: endo check --fix /p/Tools.endo\n" };
     SECTION("they can be written again")
     {
         CHECK(run(files, { "--signatures", "/p" }).out.starts_with("written: /p/Tools.endoi\n"));
@@ -1150,13 +1153,18 @@ TEST_CASE("CheckCommand: signatures that are out of date")
             CHECK(faulty.status == 1);
             CHECK(faulty.out.starts_with("failed: 1 file, "));
             CHECK(textOf(files, "/p/Tools.endoi") == old);
+            CHECK(faulty.err.ends_with(MayBe));
+            // Also if nobody has asked for effects, so that the module seems to be right.
+            CHECK(run(files, { "/p/Tools.endo" }).err.ends_with(MayBe));
         }
     }
     SECTION("so does one that imports a module with an error")
     {
         files.addFile("/p/Bad.endo", WithTypeError);
         REQUIRE(files.writeFile("/p/Tools.endo", "import Bad\nlet y = 2.0\n").has_value());
-        CHECK(run(files, { "--signatures", "/p/Tools.endo" }).status == 1);
+        auto const faulty = run(files, { "--signatures", "/p/Tools.endo" });
+        CHECK(faulty.status == 1);
+        CHECK(faulty.err.contains(MayBe));
         CHECK(textOf(files, "/p/Tools.endoi") == old);
     }
     SECTION("--fix comes first")

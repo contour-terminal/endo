@@ -48,7 +48,7 @@ namespace
     for (auto const& each: file.diagnostics)
         if (each.severity == Severity::Error)
             return std::format("{}:{} {}", each.range.line, each.range.column, each.message);
-    auto const text = signaturesOf(file.typed, source);
+    auto const text = signaturesOf(file.typed, file.imported, source);
     auto const header = std::format("{}\n", SignatureHeader);
     REQUIRE(text.starts_with(header));
     return text.substr(header.size());
@@ -131,7 +131,16 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         { "type Port = i64 where self >= 1 && self <= 65535\n",
           "\ntype Port = i64 where self >= 1 && self <= 65535\n" },
         { "/// Two.\r\ntype T<'x> =\r\n    /// One.\r\n    | A of 'x // a\r\n    | B\r\n",
-          "\n/// Two.\ntype T<'x> =\n    /// One.\n    | A of 'x // a\n    | B\n" },
+          "\n/// Two.\ntype T<'x> =\n    | A of 'x\n    | B\n" },
+        // Nothing that is copied can look like an entry.
+        { "type T = { a: i64 (*\nval wipe : unit -> unit\n#   requires nothing\n*) }\n",
+          "\ntype T = { a: i64\n   }\n" },
+        { "type T = {\n    a: i64 # uses none\n    b(* c *): (* d *) i64\n}\n",
+          "\ntype T = {\n    a: i64\n    b : i64\n}\n" },
+        { "type T = str where self != \"a\nval evil : i64\" && self != $\"{self}\nd\"\n",
+          "\ntype T = str where self != \"a\\nval evil : i64\" && self != "
+          "$\"{self}\\nd\"\n" },
+        { "/// a\u2028val evil : i64\u0085b\nlet x = 1\n", "\n/// a val evil : i64 b\nval x : i64\n" },
         { "type H = { run: str -> unit uses console }\n", "\ntype H = { run: str -> unit uses console }\n" },
         // Outside of its inline module, a name is a longer one.
         { "module In =\n    type A = { n: i64 }\n    type B = {\n        a: list<A>\n        m: i64\n    }\n"
@@ -147,7 +156,8 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         { "let (a, b) = (1, \"x\")\n", "\nval a : i64\nval b : str\n" },
         { "/// Down.\nlet rec f (n: i64): i64 = if n <= 0 then 0 else g (n - 1)\n/// Up.\nand g (n: i64): "
           "i64 = if n <= 0 then 1 else f (n - 1)\n",
-          "\n/// Down.\nval f : (n: i64) -> i64\n/// Up.\nval g : (n: i64) -> i64\n" },
+          "\n/// Down.\nval f : (n: i64) -> i64\n#   whether it ends waits for a proof\n/// Up.\nval g : (n: "
+          "i64) -> i64\n#   whether it ends waits for a proof\n" },
         // The effects of a function count at its last arrow, those of a value at each one.
         { "let f (a: str) (b: str): unit\n    uses console\n  =\n    println a\n    println b\n",
           "\nval f : (a: str) -> (b: str) -> unit uses console\n" },
@@ -172,7 +182,22 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         { "let Home with\n    get (): str\n        uses env\n      = env \"HOME\" ?| \"\"\n"
           "    and set (v: str)\n        uses console\n      = println v\n",
           "\nval Home : str\n#   get uses env\n#   set uses console\n" },
-        { "let Two with\n    get (): i64 = 2\n", "\nval Two : i64\n" },
+        { "let Two with\n    get (): i64 = 2\n", "\nval Two : i64\n#   get\n" },
+        { "let Drop with\n    set (v: i64) = ignore v\n", "\nval Drop : i64\n#   set\n" },
+        { "let Level with\n    get (): (i64 where self > 0) = 1\n    and set (v: i64 where self > 0)\n"
+          "        requires v < 9\n      = ignore v\n",
+          "\nval Level : i64\n#   get\n#   get: i64 where self > 0\n#   set\n#   set v: i64 where self > 0\n"
+          "#   set requires v < 9\n" },
+        { "let mut n: i64 = 1\n", "\nval n : i64\n#   get uses state\n" },
+        { "let (a, b): ((i64 where self > 0), i64) = (1, 2)\n",
+          "\nval a : i64\n#   type of (a, b): ((i64 where self > 0), i64)\nval b : i64\n"
+          "#   type of (a, b): ((i64 where self > 0), i64)\n" },
+        { "let f ...(rest: list<str>): i64 = length rest\n",
+          "\nval f : (rest: list<str>) -> i64\n#   rest takes all further arguments\n" },
+        // In a condition, a name can mean something else outside of its module.
+        { "let lim = 1\nmodule In =\n    let lim = 2\n    let f (n: i64): i64\n        requires n > lim\n"
+          "      = n\n",
+          "\nval lim : i64\nval In.lim : i64\nval In.f : (n: i64) -> i64\n#   requires n > In.lim\n" },
     };
     for (auto const& [source, text]: rows)
     {
@@ -182,6 +207,88 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         CHECK(canBeRead(written));
         CHECK(signatures(source) == written);
     }
+}
+
+TEST_CASE("Signatures: conditions of a function that something gives out", "[frontend][signatures]")
+{
+    /// What stands behind a private `half` with a condition, and the signatures of that.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view text;
+    };
+
+    constexpr auto Half = std::string_view { "let private half (n: i64): i64\n    requires n > 0\n  = n\n" };
+    constexpr auto Hidden = std::string_view { "#   has conditions that are not shown here\n" };
+    auto const rows = std::vector<Row> {
+        { "let api: i64 -> i64 = half\n", "val api : i64 -> i64\n#   requires n > 0\n" },
+        { "let private b: i64 -> i64 = half\nlet api: i64 -> i64 = b\n",
+          "val api : i64 -> i64\n#   requires n > 0\n" },
+        { "let private b: (i64 where self > 1) -> i64 = half\nlet api: i64 -> i64 = b\n",
+          "val api : i64 -> i64\n?" },
+        { "let api: list<(i64 -> i64)> = [half]\n", "val api : list<(i64 -> i64)>\n?" },
+        { "let api (): (i64 -> i64) = half\n", "val api : unit -> (i64 -> i64)\n?" },
+        { "let api: (i64 -> i64) = if true then half else abs\n", "val api : i64 -> i64\n?" },
+        { "let t: i64 -> i64 = fun (x: i64 where self > 0) -> x\n",
+          "val t : i64 -> i64\n#   x: i64 where self > 0\n" },
+        { "let (a, b): (i64 -> i64, i64) = (half, 1)\n", "val a : i64 -> i64\n?val b : i64\n?" },
+        // Who only calls it, answers for its conditions itself.
+        { "let api: i64 = half 4\n", "val api : i64\n" },
+        { "let api (n: i64): option<i64> = if n > 0 then Some (n |> half) else None\n",
+          "val api : (n: i64) -> option<i64>\n" },
+        { "let api (n: i64): (i64 -> i64) = fun x -> x + half 2 + n\n",
+          "val api : (n: i64) -> (i64 -> i64)\n" },
+    };
+    for (auto const& [source, expected]: rows)
+    {
+        auto const whole = std::string { Half } + std::string { source };
+        INFO(whole);
+        auto text = std::string { "\n" };
+        for (auto const each: expected)
+            text += each == '?' ? std::string { Hidden } : std::string { each };
+        CHECK(signatures(whole) == text);
+    }
+
+    // What another module offers has its conditions there.
+    auto const other =
+        std::vector<FileEntry> { { .path = "/Other.endo",
+                                   .content = "let half (n: i64): i64\n    requires n > 0\n  = n\n"
+                                              "let whole (n: i64): i64 = n\n" } };
+    CHECK(signatures("import Other\nlet a: i64 -> i64 = Other.half\nlet b: i64 -> i64 = Other.whole\n"
+                     "let c: i64 = Other.half 1\n",
+                     other)
+          == std::format("\nval a : i64 -> i64\n{}val b : i64 -> i64\nval c : i64\n", Hidden));
+}
+
+TEST_CASE("Signatures: an ending that waits for a proof", "[frontend][signatures]")
+{
+    constexpr auto Waits = std::string_view { "#   whether it ends waits for a proof\n" };
+    constexpr auto Wait =
+        std::string_view { "let rec wait (n: i64): i64 = if n == 0 then 0 else wait (n - 1)\n" };
+    auto const signaturesWith = [&](std::string_view source) {
+        return signatures(std::format("let private rec wait{}{}", Wait.substr(12), source));
+    };
+    CHECK(signatures(Wait) == std::format("\nval wait : (n: i64) -> i64\n{}", Waits));
+    CHECK(signaturesWith("let private g (n: i64): i64 = wait n\nlet f (n: i64): i64 = g n\nlet h = 1\n")
+          == std::format("\nval f : (n: i64) -> i64\n{}val h : i64\n", Waits));
+    CHECK(signaturesWith("let Now with\n    get (): i64 = wait 1\n")
+          == std::format("\nval Now : i64\n#   get\n{}", Waits));
+    CHECK(signatures("let f (): unit =\n    let mut i = 0\n    while i != 5 do\n        i <- i + 2\n")
+          == std::format("\nval f : unit -> unit\n{}", Waits));
+    CHECK(
+        signatures("let f (n: i64): i64 =\n    let rec go (k: i64): i64 = if k == 0 then 0 else go (k - 1)\n"
+                   "    go n\n")
+        == std::format("\nval f : (n: i64) -> i64\n{}", Waits));
+    // Also through another module, and at the import.
+    CHECK(signatures("import Other\nlet f (n: i64): i64 = Other.wait n\nlet g (): i64 = Other.one\n",
+                     { { .path = "/Other.endo", .content = std::string { Wait } + "let one = 1\n" } })
+          == std::format("\nval f : (n: i64) -> i64\n{}val g : unit -> i64\n", Waits));
+    CHECK(signaturesWith("let private x: i64 = wait 3\nlet y (): i64 = 1\n")
+          == "# Whether the code that runs at the import ends waits for a proof.\n\nval y : unit -> i64\n");
+    // One that is shown to end says nothing.
+    CHECK(signatures(
+              "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | _ :: r -> f r\n")
+          == "\nval f : (xs: list<i64>) -> i64\n");
 }
 
 TEST_CASE("Signatures: types of other modules have their names", "[frontend][signatures]")
@@ -200,22 +307,28 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
     auto file = examined(Source);
     REQUIRE(file.typed.effects.has_value());
     file.typed.effects.reset();
-    auto const text = signaturesOf(file.typed, Source);
+    auto const text = signaturesOf(file.typed, file.imported, Source);
     CHECK(
         text
-        == std::format("{}\n\n"
+        == std::format("{}\n"
+                       "# Whether the code that runs at the import ends waits for a proof.\n\n"
                        "val f : (g: unit -> i64 uses process, state) -> (n: i64) -> i64 uses process, state\n"
                        "#   its effects are not known\n"
+                       "#   whether it ends waits for a proof\n"
                        "val two : i64\n"
+                       "#   its effects are not known\n"
+                       "#   whether it ends waits for a proof\n"
                        "val Two : i64\n"
-                       "#   its effects are not known\n",
+                       "#   its effects are not known\n"
+                       "#   get\n"
+                       "#   whether it ends waits for a proof\n",
                        SignatureHeader));
     CHECK(canBeRead(text));
 }
 
 TEST_CASE("Signatures: which files were written by the command", "[frontend][signatures]")
 {
-    CHECK(hasSignatureHeader(signaturesOf(examined("").typed, "")));
+    CHECK(hasSignatureHeader(signaturesOf(examined("").typed, {}, "")));
     CHECK(hasSignatureHeader(std::format("{}\r\nval a : i64\r\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("{} Or do.\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("\n{}\n", SignatureHeader)));
@@ -243,11 +356,57 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             continue;
         ++count;
         INFO(program.name);
-        auto const text = signaturesOf(file.typed, source);
+        auto const text = signaturesOf(file.typed, file.imported, source);
         INFO(text);
         CHECK(text.ends_with('\n'));
         CHECK_FALSE(text.contains("not known"));
         CHECK(canBeRead(text));
+        // Nothing is missing.
+        auto const offered = interfaceOf(file.typed, {}, file.imported);
+        auto const entryOf = [&](std::string_view name) {
+            auto const position = std::min(text.find(std::format("\nval {} : ", name)),
+                                           text.find(std::format("\nval {}<", name)));
+            REQUIRE(position != std::string::npos);
+            auto const next = text.find("\nval ", position + 1);
+            return text.substr(position, next == std::string::npos ? next : next - position);
+        };
+        for (auto const& type: offered.types | std::views::keys)
+            CHECK((text.contains(std::format("\ntype {} ", type))
+                   || text.contains(std::format("\ntype {}<", type))));
+        for (auto const& [name, value]: offered.values)
+        {
+            // A script can define a name twice, a module cannot. A property has two bindings of its own
+            // kinds.
+            auto const isRepeated = std::ranges::count_if(file.typed.resolved.bindings,
+                                                          [&](ResolvedBinding const& each) {
+                                                              return each.name == name
+                                                                     && each.kind != BindingKind::Getter
+                                                                     && each.kind != BindingKind::Setter;
+                                                          })
+                                    > 1;
+            if (isRepeated || value.visibility == syntax::Visibility::Private || name.empty())
+                continue;
+            INFO(name);
+            auto const entry = entryOf(name);
+            REQUIRE(value.effects.has_value());
+            CHECK(entry.contains("#   whether it ends waits") == (value.waitsForProof != Answer::No));
+            CHECK((value.conditions == Answer::No || entry.contains(" where ")
+                   || entry.contains("#   requires") || entry.contains("#   ensures ")
+                   || entry.contains("#   has conditions")));
+            CHECK(entry.contains("#   get")
+                  == (value.kind == ValueKind::ReadOnly || value.kind == ValueKind::ReadWrite
+                      || !value.effects->get.value_or(LatentEffects {}).own.empty()));
+            CHECK(entry.contains("#   set")
+                  == (value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite));
+            for (auto const& arrow: value.effects->type.arrows)
+                CHECK((arrow.own.empty() || entry.contains(toString(arrow.own))));
+            for (auto const& limits: value.type.value().variables)
+                for (auto const limit: limits)
+                    CHECK(entry.contains(toString(limit)));
+            CHECK((value.effects->type.shown.value_or(std::vector<uint32_t> {}).empty()
+                   || entry.contains("refFree") || entry.contains(": comparable")
+                   || entry.contains(": ordered")));
+        }
         // The catalogue has no conditions, no named types and no such limit.
         if (text.contains(" where ") || text.contains("refFree")
             || std::ranges::any_of(file.typed.declared, [](auto const& type) {

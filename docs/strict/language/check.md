@@ -137,22 +137,36 @@ val average : (xs: list<i64>) -> option<i64>
 ```
 
 - A function without `uses` has no effects. If a parameter is a function without `uses`, as in `(f: 'a -> 'a)`, it
-  takes any function, and the effects of that one are added.
+  takes any function, and the effects of that one are added. Anywhere else, as in `list<(unit -> unit)>`, a function type
+  without `uses` means functions without effects.
 - A definition whose parameters have names is a function, and its effects count when the last argument is given. For a
   value that holds a function, whose type has no names, they count at each arrow.
 - Behind the name are the limits of type variables. `ordered` and `comparable` mean that values are compared,
   `functionFree` that the type holds no function, and `refFree` that it holds no `ref`, since the function makes a text
   of the value. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
-- A line `#   …` belongs to the entry above it: a clause such as `requires`, the type of a parameter with a condition, or
-  the effects of the `get` and `set` of a property.
-- Comments that start with `///` are copied. What is `private` is left out.
+- A line `#   …` belongs to the entry above it and says what its type cannot:
+
+    | Line | Meaning |
+    |---|---|
+    | `#   requires n > 0` | a clause. For `let api = half`, those of `half` are there |
+    | `#   n: i64 where self > 0` | the type of a parameter with its condition; also `result: …`, `type: …`, `get: …` |
+    | `#   has conditions that are not shown here` | the value can give out a function with a condition, such as one of another module |
+    | `#   get` and `#   set` | a property that can be read, or written; with `uses …` if that has effects |
+    | `#   get uses state` | also for a `let mut`: its value can change |
+    | `#   whether it ends waits for a proof` | it reaches a loop or recursion of which nothing has proven that it ends |
+    | `#   rest takes all further arguments` | a parameter `...rest` |
+
+- `///` lines above a definition are copied. All other comments, also those inside of a type, are left out, and so is
+  what is `private`.
 
 The effects are checked for this, as with `--fix`. Only modules have signatures: a script or session file as `FILE` is
 wrong usage, and in a folder they are passed over. A module with errors, also in a module that it imports, gets no
 file, and an old one stays as it is. A `Tools.endoi` that does not begin with the line above is not replaced.
 
 Later, `endo check` without the option warns `'Tools.endoi' is out of date` if the module was asked for and now offers
-something else. Nothing else reads these files yet.
+something else. If the module, or one that it imports, has an error, there is nothing to compare the file with, and the
+warning is `'Tools.endoi' may be out of date`. That includes a missing `uses`, which a normal check does not report yet.
+Nothing else reads these files yet.
 
 `--signatures` cannot be combined with `--json` or `--tree`. With `--fix`, the files are corrected first.
 
