@@ -1435,8 +1435,8 @@ TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
         { "[cat {}]" },
         { "filter {}" },
         { "for x in a b; do", "  cat {}" },
-        { "if true then gh issue comment repo#12 -F - {}" },
-        { "let f () = git commit -m fix#12 -F - {}" },
+        { "if true then nowhere issue repo#12 -F - {}" },
+        { "let f () = nowhere -m fix#12 -F - {}" },
         { "let x = f((cat {})) )" },
         { "let x = ((& cat {}))" },
     }));
