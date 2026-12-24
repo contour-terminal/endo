@@ -478,7 +478,7 @@ namespace
                                                   std::filesystem::path const& folder)
     {
         auto const lines = PlaceTable { source };
-        auto const imports = std::optional { ImportPlace { modules, folder } };
+        auto const imports = std::optional { ImportPlace { .modules = modules, .folder = folder } };
         auto next = std::optional { source.size() > MostCheckedBytes ? startNear(source, position, scope)
                                                                      : NextPart { .text = source } };
         auto tokens = std::vector<syntax::LineToken> {};
@@ -739,9 +739,10 @@ namespace
                 auto const session = _memory->newSession();
                 // What a part that is left out would import is not known: the part in front of it can be a
                 // `cd` that failed. Behind an `open` that is not known, nothing runs any more.
-                auto const imports = isLeftOut || _unknownOpen
-                                         ? std::nullopt
-                                         : std::optional { ImportPlace { _memory->modules, folder } };
+                auto const imports =
+                    isLeftOut || _unknownOpen
+                        ? std::nullopt
+                        : std::optional { ImportPlace { .modules = _memory->modules, .folder = folder } };
                 auto [read, result] =
                     readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue, imports);
                 _next = std::move(read.next);
@@ -937,6 +938,17 @@ namespace
         std::optional<CheckedSessionFile> _file; ///< Nothing once it was given out.
         std::shared_ptr<GivenPart> _given;       ///< The part, once it was given out.
     };
+
+    /// @return The text of a module that a line imports: that of the module that was kept, or else that of
+    /// the
+    ///         earlier line; empty if neither is there.
+    [[nodiscard]] std::string sourceTextOf(SessionModules::Module const* module,
+                                           std::optional<PromptSource> const& known)
+    {
+        if (module != nullptr)
+            return module->source;
+        return known ? known->text : std::string {};
+    }
 } // namespace
 
 /// What was read, and how far it has run.
@@ -1071,7 +1083,8 @@ PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path c
 {
     auto& memory = _contents->memory;
     auto modules = memory.modules;
-    auto read = readThrough(source, memory.scope, memory.catalogue, ImportPlace { modules, folder });
+    auto read = readThrough(
+        source, memory.scope, memory.catalogue, ImportPlace { .modules = modules, .folder = folder });
     // Whoever has to go on typing sees nothing yet.
     if (read.status != InputStatus::Incomplete)
         memory.modules.noteShown(modules);
@@ -1239,9 +1252,7 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
         auto const* const module = kept.find(interface->name);
         modules.modules.push_back({ .name = interface->name,
                                     .path = module != nullptr ? module->path : std::filesystem::path {},
-                                    .source = module != nullptr ? module->source
-                                              : known           ? known->text
-                                                                : std::string {},
+                                    .source = sourceTextOf(module, known),
                                     .file = {},
                                     .diagnostics = Diagnostics { "" },
                                     .imports = {} });

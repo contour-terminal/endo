@@ -291,11 +291,17 @@ void PromptHighlighter::inspect(syntax::Expr const& expr, TypedFile const& typed
     std::visit(
         [&]<typename Part>(Part const& part) {
             if constexpr (std::is_same_v<Part, syntax::Name> || std::is_same_v<Part, syntax::BuiltinName>)
+            {
                 addName(expr.range, part.name, kindOfName(expr.id, typed));
+            }
             else if constexpr (std::is_same_v<Part, syntax::Field>)
+            {
                 addField(expr.range, part.name, kindOfName(expr.id, typed));
+            }
             else if constexpr (std::is_same_v<Part, syntax::Record> || std::is_same_v<Part, syntax::Update>)
+            {
                 addFields(part.fields);
+            }
             else if constexpr (std::is_same_v<Part, syntax::StringLit>
                                || std::is_same_v<Part, syntax::Interpolation>)
             {
@@ -342,7 +348,9 @@ void PromptHighlighter::inspect(syntax::Pattern const& pattern, TypedFile const&
             addName(pattern.range, name->name, kind);
     }
     else if (auto const* const item = std::get_if<syntax::ConstructorPattern>(&pattern.node))
+    {
         addName(pattern.range, item->name, HighlightKind::Case);
+    }
 }
 
 void PromptHighlighter::inspect(syntax::TypeExpr const& type, TypedFile const& /*typed*/)

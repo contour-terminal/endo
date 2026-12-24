@@ -22,6 +22,14 @@ namespace
 using Texts = std::vector<std::string>;
 
 /// @param input Lines that come one by one.
+/// @return What stands in front of a text with this status in textsOf().
+std::string_view markOf(InputStatus status)
+{
+    if (status == InputStatus::Faulty)
+        return "faulty: ";
+    return status == InputStatus::Incomplete ? "incomplete: " : "";
+}
+
 /// @return The texts that are given out, with `faulty: ` or `incomplete: ` in front of those that do not run.
 Texts textsOf(std::string_view input)
 {
@@ -37,10 +45,7 @@ Texts textsOf(std::string_view input)
                 continue;
             auto line = frontEnd.readLine(text->text, "/");
             auto const status = line.status();
-            texts.push_back((status == InputStatus::Faulty       ? "faulty: "
-                             : status == InputStatus::Incomplete ? "incomplete: "
-                                                                 : "")
-                            + text->text);
+            texts.push_back(std::string { markOf(status) } + text->text);
             // All of it runs and counts.
             while (auto const part = line.next(PartEnd::Succeeded, "/").value_or(std::nullopt))
             {
@@ -65,17 +70,21 @@ Texts textsOf(std::string_view input)
 
 TEST_CASE("PromptFeed: a block is one text", "[frontend][prompt][feed]")
 {
+    auto const* const withElif =
+        "if a > 5 then\n  println \"big\"\nelif a > 2 then\n  println \"middle\"\nelse\n  println "
+        "\"small\"";
+    auto const* const mutual =
+        "let rec even (n: i64): bool =\n  n == 0 || odd (n - 1)\nand odd (n: i64): bool =\n  n != 0 && "
+        "even (n - 1)";
     // Each block stands between two commands, and is given out as it is.
     for (std::string const block: {
              "if a > 5 then\n    println \"big\"\nelse\n    println \"small\"",
-             "if a > 5 then\n  println \"big\"\nelif a > 2 then\n  println \"middle\"\nelse\n  println "
-             "\"small\"",
+             withElif,
              "match a with\n| 1 -> println \"one\"\n| 2 -> println \"two\"\n| _ -> println \"more\"",
              "match a with\n| 1 ->\n  println \"one\"\n| _ ->\n  println \"more\"",
              "try\n  println ((File.readAll \"a\")?)\nwith\n| _ -> println \"b\"",
              "try\n  println \"a\"\nfinally\n  println \"b\"",
-             "let rec even (n: i64): bool =\n  n == 0 || odd (n - 1)\nand odd (n: i64): bool =\n  n != 0 && "
-             "even (n - 1)",
+             mutual,
              "let f (x: i64) =\n  let y = x + 1\n  let z = y + 1\n  z",
              "let g (x: i64) =\n  let y = x + 1\n\n  y",
              "for x in [1; 2] do\n  println x",
@@ -123,24 +132,26 @@ TEST_CASE("PromptFeed: what belongs to a refused line does not run", "[frontend]
 
     // Not here: `\` at the end and here-documents are right on lines without a mistake, once they are read.
     for (auto const& [text, givenOut]: {
-             Refused { "! touch a \\\nTRACE", "! touch a \\" },
-             Refused { "! touch a \\\nb \\\nTRACE", "! touch a \\" },
-             Refused { "! sort <<X\nTRACE\n\n  TRACE\nX", "! sort <<X" },
-             Refused { "! sort <<'X'\nTRACE\nX", "! sort <<'X'" },
-             Refused { "! sort <<-X\nTRACE\n\tX", "! sort <<-X" },
-             Refused { "! cat <<A <<B\nTRACE\nA\nTRACE\nB", "! cat <<A <<B" },
-             Refused { "echo a; ! cat <<A; echo b\nTRACE\nA", "echo a; ! cat <<A; echo b" },
-             Refused { "! cat <<A \\\n  -n\nTRACE\nA", "! cat <<A \\" },
-             Refused { "! echo \"a\nTRACE\n\"", "! echo \"a" },
-             Refused { "! echo 'a\nTRACE\n'", "! echo 'a" },
-             Refused { "let x = ) + [\nTRACE\n]", "let x = ) + [" },
-             Refused { "! a (* b\nTRACE\n*)", "! a (* b" },
-             Refused { "! a &&\nTRACE", "! a &&" },
-             Refused { "! a\n|| TRACE\n&& TRACE", "! a" },
-             Refused { "for x in a b; do\nTRACE\ndone", "for x in a b; do" },
-             Refused { "if [ -f a ]; then\nTRACE\nelse\nTRACE\nfi", "if [ -f a ]; then" },
+             Refused { .text = "! touch a \\\nTRACE", .givenOut = "! touch a \\" },
+             Refused { .text = "! touch a \\\nb \\\nTRACE", .givenOut = "! touch a \\" },
+             Refused { .text = "! sort <<X\nTRACE\n\n  TRACE\nX", .givenOut = "! sort <<X" },
+             Refused { .text = "! sort <<'X'\nTRACE\nX", .givenOut = "! sort <<'X'" },
+             Refused { .text = "! sort <<-X\nTRACE\n\tX", .givenOut = "! sort <<-X" },
+             Refused { .text = "! cat <<A <<B\nTRACE\nA\nTRACE\nB", .givenOut = "! cat <<A <<B" },
+             Refused { .text = "echo a; ! cat <<A; echo b\nTRACE\nA",
+                       .givenOut = "echo a; ! cat <<A; echo b" },
+             Refused { .text = "! cat <<A \\\n  -n\nTRACE\nA", .givenOut = "! cat <<A \\" },
+             Refused { .text = "! echo \"a\nTRACE\n\"", .givenOut = "! echo \"a" },
+             Refused { .text = "! echo 'a\nTRACE\n'", .givenOut = "! echo 'a" },
+             Refused { .text = "let x = ) + [\nTRACE\n]", .givenOut = "let x = ) + [" },
+             Refused { .text = "! a (* b\nTRACE\n*)", .givenOut = "! a (* b" },
+             Refused { .text = "! a &&\nTRACE", .givenOut = "! a &&" },
+             Refused { .text = "! a\n|| TRACE\n&& TRACE", .givenOut = "! a" },
+             Refused { .text = "for x in a b; do\nTRACE\ndone", .givenOut = "for x in a b; do" },
+             Refused { .text = "if [ -f a ]; then\nTRACE\nelse\nTRACE\nfi", .givenOut = "if [ -f a ]; then" },
              // The mistake is found by the checks, and the end is still missing.
-             Refused { "println nosuch; echo \"a\nTRACE\n\"", "println nosuch; echo \"a" },
+             Refused { .text = "println nosuch; echo \"a\nTRACE\n\"",
+                       .givenOut = "println nosuch; echo \"a" },
          })
     {
         CAPTURE(text);
@@ -239,12 +250,12 @@ TEST_CASE("PromptFeed: an empty line ends what is only not closed", "[frontend][
     };
 
     for (auto const& [line, open]: {
-             Case { "! rm (*.txt", "'(' in line 1 has no ')'" },
-             Case { "! find . -name (*.c", "'(' in line 1 has no ')'" },
-             Case { "println nosuch; echo (a", "'(' in line 1 has no ')'" },
-             Case { "let x = ) + [", "'[' in line 1 has no ']'" },
-             Case { "if 1 == 1; then println \"x\"", "'then' in line 1 has no 'fi'" },
-             Case { "for x in [1; 2]; do println x", "'do' in line 1 has no 'done'" },
+             Case { .line = "! rm (*.txt", .open = "'(' in line 1 has no ')'" },
+             Case { .line = "! find . -name (*.c", .open = "'(' in line 1 has no ')'" },
+             Case { .line = "println nosuch; echo (a", .open = "'(' in line 1 has no ')'" },
+             Case { .line = "let x = ) + [", .open = "'[' in line 1 has no ']'" },
+             Case { .line = "if 1 == 1; then println \"x\"", .open = "'then' in line 1 has no 'fi'" },
+             Case { .line = "for x in [1; 2]; do println x", .open = "'do' in line 1 has no 'done'" },
          })
     {
         CAPTURE(line);
@@ -299,13 +310,13 @@ TEST_CASE("PromptFeed: what a missing quote or end takes is said", "[frontend][p
     };
 
     for (auto const& [line, open]: {
-             Case { "! git commit -m it's done (fix", "quote ' in line 3 is not closed" },
-             Case { "git commit -m it's done (fix", "quote ' in line 3 is not closed" },
-             Case { "let y: i64 = \"a\"; echo it's", "quote ' in line 3 is not closed" },
-             Case { "alias ll='ls -l", "quote ' in line 3 is not closed" },
-             Case { "let s = $\"{nosuch\"", "quote \" in line 3 is not closed" },
-             Case { "! echo \"a", "quote \" in line 3 is not closed" },
-             Case { "! sort <<X (", "here-document in line 3 has no line 'X' at its end" },
+             Case { .line = "! git commit -m it's done (fix", .open = "quote ' in line 3 is not closed" },
+             Case { .line = "git commit -m it's done (fix", .open = "quote ' in line 3 is not closed" },
+             Case { .line = "let y: i64 = \"a\"; echo it's", .open = "quote ' in line 3 is not closed" },
+             Case { .line = "alias ll='ls -l", .open = "quote ' in line 3 is not closed" },
+             Case { .line = "let s = $\"{nosuch\"", .open = "quote \" in line 3 is not closed" },
+             Case { .line = "! echo \"a", .open = "quote \" in line 3 is not closed" },
+             Case { .line = "! sort <<X (", .open = "here-document in line 3 has no line 'X' at its end" },
          })
     {
         CAPTURE(line);

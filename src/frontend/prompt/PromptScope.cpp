@@ -444,9 +444,9 @@ WordKind PromptScope::kindInLibrary(NameEntry const& entry) const
     auto const* const item = entry.target ? std::get_if<CaseRef>(&*entry.target) : nullptr;
     // The path of a case starts with its type.
     auto const name = std::string_view { item == nullptr ? entry.path : item->name };
-    if (auto const word = std::ranges::find(LanguageWords, name, &LanguageWord::name);
-        word != LanguageWords.end())
-        return word->kind;
+    for (auto const& word: LanguageWords)
+        if (word.name == name)
+            return word.kind;
     auto const* const builtin = entry.target ? std::get_if<BuiltinRef>(&*entry.target) : nullptr;
     auto const* const function = builtin == nullptr ? nullptr : _catalogue.findFunction(builtin->name);
     if (function == nullptr)

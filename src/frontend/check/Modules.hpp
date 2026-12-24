@@ -136,7 +136,7 @@ struct ModuleInterface
     /// The modules that it imports itself. Its types and functions can mention their types, whether or not
     /// the file at hand imports them too.
     std::vector<std::shared_ptr<ModuleInterface const>> imports;
-    std::string file {}; ///< Its file for messages; empty if nobody has said it, and for a session.
+    std::string file; ///< Its file for messages; empty if nobody has said it, and for a session.
 };
 
 /// The mark in the names of sessions, such as `session:17`. No module has it in its name.

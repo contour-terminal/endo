@@ -18,7 +18,7 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
              "touch a \\\r",
              "touch a \\  ",
              "touch a \\\nb \\",
-             "touch a \\\\\\",
+             R"(touch a \\\)",
              // Here-documents
              "sort <<X",
              "sort <<X\r\na\r",
@@ -46,7 +46,7 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
              "let f () = & echo 'a",
              "! echo $'a\\'",
              "let s = $\"{a\"",
-             "let s = $\"{{{a \"}\" ",
+             R"(let s = $"{{{a "}" )",
              "echo # \" \n! echo \"",
              // Brackets
              "println (1 + ; echo b",
@@ -104,11 +104,11 @@ TEST_CASE("PromptRest: what is complete", "[frontend][prompt][rest]")
              "sort <<< X",
              "echo $((1 << 2))",
              "let x = ) 1 << 2",
-             "! echo \"a ' (\" 'b \" ('",
+             R"(! echo "a ' (" 'b " (')",
              "! echo \"$(echo \")\")\"",
              "! echo $'it\\'s'",
              "let s = ) $\"{{\"",
-             "let s = ) $\"{a \"}\"} \\\" \"",
+             R"(let s = ) $"{a "}"} \" ")",
              // An empty line ends what only lacks its end.
              "! rm (*.txt\n",
              "! rm (*.txt\n  \nb",

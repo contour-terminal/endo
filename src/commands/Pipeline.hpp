@@ -194,7 +194,7 @@ struct Services
 
     /// Gets the name of a program that does not exist, and says what stands behind `'name' was not found`.
     /// Empty if there is never more to say.
-    std::function<std::string(std::string_view name)> explainMissing = {};
+    std::function<std::string(std::string_view name)> explainMissing;
 
     /// Job control, or null where there is none: in scripts, files and `endo -c`. With it, printed pipelines
     /// that contain a program become jobs, see Jobs.

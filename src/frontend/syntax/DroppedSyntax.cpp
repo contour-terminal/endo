@@ -235,7 +235,7 @@ namespace
         auto const isTouched = !value.empty() && isNameByte(value.front());
         auto const variable =
             isTouched ? std::format("{{{}}}", shownCode(name)) : std::string { shownCode(name) };
-        auto const line = std::format("{}=${}{}", shownCode(name), variable, shownCode(value));
+        auto line = std::format("{}=${}{}", shownCode(name), variable, shownCode(value));
         if (value.empty() || !std::ranges::all_of(value, isDigit))
             return line;
         return std::format(
