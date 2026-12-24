@@ -26,10 +26,12 @@
 #include <format>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 
 #include "PromptComponent.hpp"
+#include <platform/Streams.hpp>
 
 namespace endo
 {
@@ -799,7 +801,7 @@ void emitPartialLineIndicator(core::platform::NativeHandle handle, int cursorCol
 
     // SGR 2 (dim) + U+23CE (return symbol) + SGR 0 (reset) + CSI K (clear to EOL) + CR LF
     static constexpr std::string_view Indicator = "\033[2m\u23CE\033[0m\033[K\r\n";
-    core::platform::platformWrite(handle, Indicator.data(), Indicator.size());
+    std::ignore = platform::writeAll(handle, Indicator);
 }
 
 void startFreshLine(core::platform::NativeHandle handle, int columns)
@@ -807,7 +809,7 @@ void startFreshLine(core::platform::NativeHandle handle, int columns)
     // The blanks reach the last column if the line is empty, and the next line if it is not. In the first
     // case the mark is overwritten.
     auto const text = std::format("\033[2m\u23CE\033[0m{:{}}\r\033[K", "", std::max(columns - 1, 0));
-    core::platform::platformWrite(handle, text.data(), text.size());
+    std::ignore = platform::writeAll(handle, text);
 }
 
 } // namespace endo
