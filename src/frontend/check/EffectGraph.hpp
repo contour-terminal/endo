@@ -38,8 +38,8 @@ enum class EffectCount : uint8_t
 {
     Declared = 0b001, ///< Those that callers count: what a definition declares hides what it does. What is
                       ///< not known counts like these.
-    Real = 0b010, ///< Those that the definitions of the file really have.
-    Both = 0b011, ///< Both.
+    Real = 0b010,     ///< Those that the definitions of the file really have.
+    Both = 0b011,     ///< Both.
     /// The real ones and what is not known: a declaration cannot hide the latter.
     RealAndUnknown = 0b110,
 };

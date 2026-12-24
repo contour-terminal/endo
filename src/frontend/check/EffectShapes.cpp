@@ -19,7 +19,7 @@ namespace
     using typedtree::TypeId;
     using typedtree::TypeTable;
 
-    /// A type with more arrows and variables gets one set for all of them.
+    /// A type with more arrows and variables is an error.
     constexpr auto MaxWeight = uint32_t { 1'000 };
 
     /// The same for one with more levels, so that the functions here can recurse.
@@ -101,32 +101,24 @@ namespace
         addRanges(*function->result, ranges);
     }
 
-    [[nodiscard]] EffectSet unionOf(std::span<LatentEffects const> arrows)
-    {
-        auto all = EffectSet {};
-        for (auto const& arrow: arrows)
-            all = all | arrow.own;
-        return all;
-    }
-
     [[nodiscard]] EffectSet intersectionOf(EffectSet left, EffectSet right)
     {
         auto const all = typedtree::withImplied(left);
         return typedtree::shortest(all - (all - typedtree::withImplied(right)));
     }
 
-    /// Counts the entries of a type as it is taken apart. A missing entry is empty.
+    /// Counts the entries of a type as it is taken apart.
     template <typename Entry>
     class Cursor
     {
       public:
         explicit Cursor(std::span<Entry const> entries): _entries { entries } {}
 
-        [[nodiscard]] Entry const& next()
+        /// @return The next entry, or null if it is missing.
+        [[nodiscard]] Entry const* next()
         {
-            static auto const none = Entry {};
             auto const index = _next++;
-            return index < _entries.size() ? _entries[index] : none;
+            return index < _entries.size() ? &_entries[index] : nullptr;
         }
 
       private:
@@ -135,6 +127,44 @@ namespace
     };
 } // namespace
 
+// {{{ What is not known
+
+EffectSet EffectShapes::notKnown()
+{
+    _unknownPlaces.push_back(_place);
+    return NotKnownEffects;
+}
+
+ShapeId EffectShapes::mixed()
+{
+    auto const node = _graph.addNode();
+    _graph.add(node, NotKnownEffects);
+    // Which variables are in it is not known, so it counts as having some.
+    _shapes.push_back({ .kind = ShapeKind::Mixed, .hasVariables = true, .variable = 0, .arrow = node });
+    return ShapeId { static_cast<uint32_t>(_shapes.size() - 1) };
+}
+
+ShapeId EffectShapes::unknownShape()
+{
+    std::ignore = notKnown();
+    return mixed();
+}
+
+ShapeId EffectShapes::tooLarge()
+{
+    if (!_tooLargePlace || _place < *_tooLargePlace)
+        _tooLargePlace = _place;
+    return mixed();
+}
+
+ShapeId EffectShapes::checked(ShapeId shape, std::optional<TypeId> type)
+{
+    if (shape != PlainShape || (type && isPlain(measure(_file.types, *type))))
+        return shape;
+    return type && isTooLarge(measure(_file.types, *type)) ? tooLarge() : unknownShape();
+}
+
+// }}}
 // {{{ Types of the program
 
 EffectShapes::EffectShapes(TypedFile const& file, ModuleExports const& imported, EffectGraph& graph):
@@ -184,9 +214,15 @@ TypeParts const* EffectShapes::partsOf(TypeName const& name) const
     }
     auto const module = _modules.find(name.module);
     if (module == _modules.end())
-        return nullptr; // A type of the catalogue has no function in it.
+        return nullptr;
     auto const type = module->second->types.find(name.name);
     return type == module->second->types.end() || !type->second.parts ? nullptr : &*type->second.parts;
+}
+
+bool EffectShapes::isResolved(typedtree::NamedType const& type) const
+{
+    // A type of the catalogue has no function in it.
+    return type.module == BuiltinModule || partsOf(nameOf(type)) != nullptr;
 }
 
 syntax::TypeDecl const* EffectShapes::ownDeclaration(TypeName const& name) const
@@ -221,7 +257,8 @@ EffectShapes::Measure EffectShapes::measure(TypeTable const& types, TypeId type)
         if (auto const* const named = std::get_if<typedtree::NamedType>(&next))
         {
             auto const* const parts = partsOf(nameOf(*named));
-            result.hasBases = parts != nullptr && std::holds_alternative<ConversionParts>(parts->definition);
+            result.hasBases = parts != nullptr ? std::holds_alternative<ConversionParts>(parts->definition)
+                                               : !isResolved(*named);
         }
         for (auto const part: typedtree::partsOf(next))
         {
@@ -274,30 +311,30 @@ ShapeId EffectShapes::variable(uint32_t number)
     return ShapeId { static_cast<uint32_t>(_shapes.size() - 1) };
 }
 
-ShapeId EffectShapes::mixed(EffectSet declared, EffectSet real)
-{
-    auto const node = _graph.addNode();
-    _graph.add(node, declared, EffectCount::Declared);
-    _graph.add(node, real, EffectCount::Real);
-    // Which variables are in it is not known, so it counts as having some.
-    _shapes.push_back({ .kind = ShapeKind::Mixed, .hasVariables = true, .variable = 0, .arrow = node });
-    return ShapeId { static_cast<uint32_t>(_shapes.size() - 1) };
-}
-
 ShapeId EffectShapes::fresh(std::optional<TypeId> type)
 {
     if (!type)
-        return PlainShape;
+        return unknownShape();
     auto const size = measure(_file.types, *type);
-    if (size.weight == 0)
+    if (isPlain(size))
         return PlainShape;
     if (isTooLarge(size))
-        return mixed({}, {});
+        return tooLarge();
     auto const& known = _file.types[*type];
     if (auto const* const number = std::get_if<typedtree::TypeVariable>(&known))
         return variable(number->index);
     auto parts = typedtree::partsOf(known) | std::views::transform([&](TypeId part) { return fresh(part); })
                  | std::ranges::to<std::vector>();
+    if (auto const* const named = std::get_if<typedtree::NamedType>(&known))
+    {
+        if (!isResolved(*named))
+            return unknownShape();
+        if (auto const own =
+                base(nameOf(*named),
+                     parts,
+                     { .kind = EffectMismatch::Kind::Argument, .allowed = {}, .taker = named->name }))
+            return *own;
+    }
     auto const kind = kindOf(known);
     return make(kind, std::move(parts), kind == ShapeKind::Function ? _graph.addNode() : NoEffects);
 }
@@ -357,8 +394,8 @@ class EffectShapes::InstanceBuilder
     [[nodiscard]] ShapeId run() &&
     {
         auto const size = _shapes.measure(*_type.types, _type.type);
-        if (_type.isMixed || isTooLarge(size))
-            return makeMixed();
+        if (isTooLarge(size))
+            return _shapes.tooLarge();
         auto parameters = std::vector<ShapeId> {};
         auto arrows = std::vector<EffectNode> {};
         // The parameters of the type itself have numbers.
@@ -383,21 +420,10 @@ class EffectShapes::InstanceBuilder
     }
 
   private:
-    [[nodiscard]] ShapeId makeMixed()
+    [[nodiscard]] ArrowEffects unknownArrow()
     {
-        auto declared = EffectSet {};
-        auto real = EffectSet {};
-        for (auto const& entry: _type.arrows)
-        {
-            declared = declared | entry.declared;
-            real = real | entry.real;
-        }
-        auto const shape = _shapes.mixed(declared, real);
-        auto const node = _shapes[shape].arrow;
-        for (auto const variable: _variables)
-            _shapes.link(node, variable, 0);
-        note(node);
-        return shape;
+        auto const all = _shapes.notKnown();
+        return { .declared = all, .real = all, .ofParameters = {}, .written = {} };
     }
 
     void note(EffectNode node)
@@ -408,7 +434,8 @@ class EffectShapes::InstanceBuilder
 
     [[nodiscard]] EffectNode arrow(ArrowPosition position)
     {
-        auto const& entry = _entries.next();
+        auto const* const known = _entries.next();
+        auto const entry = known != nullptr ? *known : unknownArrow();
         auto const isOpen =
             isTaken(position) && _parameter && std::ranges::contains(entry.ofParameters, *_parameter);
         if (isTaken(position) && !isOpen)
@@ -436,19 +463,23 @@ class EffectShapes::InstanceBuilder
             return PlainShape;
         auto const& known = (*_type.types)[type];
         if (auto const* const number = std::get_if<typedtree::TypeVariable>(&known))
-            return number->index < _variables.size() ? _variables[number->index] : PlainShape;
+            return number->index < _variables.size() ? _variables[number->index] : _shapes.unknownShape();
         auto const kind = kindOf(known);
         auto const node = kind == ShapeKind::Function ? arrow(position) : NoEffects;
         auto parts = std::vector<ShapeId> {};
         for (auto const part: typedtree::partsOf(known))
             parts.push_back(build(part, positionOf(position, kind, parts.size())));
         if (auto const* const named = std::get_if<typedtree::NamedType>(&known))
+        {
+            if (!_shapes.isResolved(*named))
+                return _shapes.unknownShape();
             if (auto const base = _shapes.base(nameOf(*named),
                                                parts,
                                                { .kind = EffectMismatch::Kind::Argument,
                                                  .allowed = {},
                                                  .taker = std::string { _taker } }))
                 return *base;
+        }
         return _shapes.make(kind, std::move(parts), node);
     }
 
@@ -498,23 +529,29 @@ class EffectShapes::LimitedBuilder
             return PlainShape;
         auto const& known = _types[type];
         if (auto const* const number = std::get_if<typedtree::TypeVariable>(&known))
-            return number->index < _variables.size() ? _variables[number->index] : PlainShape;
+            return number->index < _variables.size() ? _variables[number->index] : _shapes.unknownShape();
         auto const kind = kindOf(known);
         auto node = NoEffects;
         if (kind == ShapeKind::Function)
         {
             auto limit = _limit;
-            limit.allowed = _effects.next().own;
-            auto const& range = _ranges.next();
-            limit.written = range == SourceRange {} ? std::nullopt : std::optional { range };
+            auto const* const effects = _effects.next();
+            limit.allowed = effects != nullptr ? effects->own : _shapes.notKnown();
+            // Another file has no ranges.
+            auto const* const range = _ranges.next();
+            limit.written = range == nullptr ? std::nullopt : std::optional { *range };
             node = _shapes.limited(std::move(limit));
         }
         auto parts = typedtree::partsOf(known)
                      | std::views::transform([&](TypeId part) { return build(part); })
                      | std::ranges::to<std::vector>();
         if (auto const* const named = std::get_if<typedtree::NamedType>(&known))
+        {
+            if (!_shapes.isResolved(*named))
+                return _shapes.unknownShape();
             if (auto const base = _shapes.base(nameOf(*named), parts, _limit))
                 return *base;
+        }
         return _shapes.make(kind, std::move(parts), node);
     }
 
@@ -534,20 +571,17 @@ ShapeId EffectShapes::limitedShape(Scheme const& function,
 {
     auto const& [whole, part] = std::get<typedtree::FunctionType>(function.types[function.type]);
     // The variables are numbered in the order of their first use, which are the arguments of the whole.
-    auto variables = std::vector<ShapeId>(function.variables.size(), PlainShape);
+    auto found = std::vector<std::optional<ShapeId>>(function.variables.size());
     if (auto const* const named = std::get_if<typedtree::NamedType>(&function.types[whole]))
         for (auto const& [argument, shape]: std::views::zip(named->arguments, arguments))
             if (auto const* const number = std::get_if<typedtree::TypeVariable>(&function.types[argument]);
-                number != nullptr && number->index < variables.size())
-                variables[number->index] = shape;
+                number != nullptr && number->index < found.size())
+                found[number->index] = shape;
     if (isTooLarge(measure(function.types, part)))
-    {
-        auto const all = unionOf(arrows.effects);
-        auto const shape = mixed(all, all);
-        for (auto const variable: variables)
-            link((*this)[shape].arrow, variable, 0);
-        return shape;
-    }
+        return tooLarge();
+    auto variables = std::vector<ShapeId> {};
+    for (auto const& each: found)
+        variables.push_back(each ? *each : unknownShape());
     return LimitedBuilder { *this, function.types, arrows, variables, limit }.build(part);
 }
 
@@ -562,7 +596,7 @@ std::vector<ShapeId> EffectShapes::partShapes(std::span<TypePart const> parts,
         auto const& each = parts[index];
         if (!each.type)
         {
-            shapes.push_back(PlainShape);
+            shapes.push_back(unknownShape());
             continue;
         }
         auto arrows = DeclaredArrows { .effects = each.effects.arrows, .ranges = {} };
@@ -671,13 +705,10 @@ ShapeId EffectShapes::written(syntax::TypeExpr const& written,
     if (type)
     {
         auto const size = measure(_file.types, *type);
-        if (size.weight == 0)
+        if (isPlain(size))
             return PlainShape;
         if (isTooLarge(size))
-        {
-            auto const all = unionOf(effectsOfType(written).arrows);
-            return mixed(all, all);
-        }
+            return tooLarge();
     }
     auto const partIds = type ? typedtree::partsOf(_file.types[*type]) : std::vector<TypeId> {};
     auto const partId = [&](std::size_t index) {
@@ -806,12 +837,20 @@ void EffectShapes::flow(ShapeId from, ShapeId to, SourceRange range)
         left.pop_back();
         auto const& source = (*this)[lower];
         auto const& target = (*this)[upper];
-        if (lower == upper || lower == PlainShape || upper == PlainShape)
+        if (lower == upper)
             continue;
         if (source.kind == ShapeKind::Mixed || target.kind == ShapeKind::Mixed)
         {
             auto const isSourceMixed = source.kind == ShapeKind::Mixed;
             link(isSourceMixed ? source.arrow : target.arrow, isSourceMixed ? upper : lower, placeOfFlow());
+            continue;
+        }
+        if (source.kind != target.kind)
+        {
+            // Both have the same type, so one of the shapes says too little.
+            auto const unknown = unknownShape();
+            left.emplace_back(lower, unknown);
+            left.emplace_back(unknown, upper);
             continue;
         }
         if (source.kind == ShapeKind::Function && target.kind == ShapeKind::Function)
@@ -1016,38 +1055,25 @@ class EffectShapes::Reader
     std::vector<ArrowEffects> _arrows;
 };
 
-EffectType EffectShapes::typeOf(ShapeId shape, TypeId type, syntax::NodeId definition) const
+EffectType EffectShapes::typeOf(ShapeId shape, TypeId type, syntax::NodeId definition)
 {
-    auto result = EffectType { .types = &_file.types, .type = type, .arrows = {}, .isMixed = false };
-    if (!isTooLarge(measure(_file.types, type)))
-    {
-        result.arrows = Reader { *this, _file.types, definition }.run(shape, type);
-        return result;
-    }
-    result.isMixed = true;
-    auto all = ArrowEffects {};
-    forEachArrow(shape, ArrowPosition::Given, [&](EffectNode node, ArrowPosition /*position*/) {
-        auto const& value = _graph.value(node);
-        all.declared = all.declared | value.declared;
-        all.real = all.real | value.real;
-    });
-    result.arrows.push_back(std::move(all));
-    return result;
+    // Each use of one that is too large is an unknown shape anyway.
+    auto const isReadable = !isTooLarge(measure(_file.types, type));
+    return { .types = &_file.types,
+             .type = type,
+             .arrows = isReadable ? Reader { *this, _file.types, definition }.run(shape, type)
+                                  : std::vector<ArrowEffects> {} };
 }
 
 EffectScheme EffectShapes::schemeOf(ShapeId shape,
                                     TypeTable const& types,
                                     TypeId type,
-                                    syntax::NodeId definition) const
+                                    syntax::NodeId definition)
 {
     if (isTooLarge(measure(types, type)))
     {
-        auto all = EffectSet {};
-        forEachArrow(shape, ArrowPosition::Given, [&](EffectNode node, ArrowPosition /*position*/) {
-            all = all | _graph.value(node).declared;
-        });
-        return { .arrows = std::vector<LatentEffects>(countArrows(types, type),
-                                                      { .own = all, .ofParameters = {} }) };
+        std::ignore = tooLarge();
+        return {};
     }
     return { .arrows = Reader { *this, types, definition }.run(shape, type)
                        | std::views::transform([](ArrowEffects const& each) {

@@ -30,9 +30,6 @@ namespace
     using typedtree::Effect;
     using typedtree::EffectSet;
 
-    /// What code of which nothing is known can do.
-    constexpr auto Anything = EffectSet { Effect::Process, Effect::State };
-
     /// What reading or setting a property of the shell does. The lowering makes calls of `Prompt.get`,
     /// `Prompt.set` and `Prompt.setFunction` of it, whose effects these are.
     constexpr auto OfShellProperties = EffectSet { Effect::State };
@@ -322,7 +319,7 @@ void EffectWalk::writeOwnProperty(typedtree::BindingId binding,
     auto const& known = _topLevel[std::to_underlying(binding)];
     if (!known)
     {
-        writeForeignProperty(name, Anything, value.first, property.range);
+        writeForeignProperty(name, _shapes.notKnown(), value.first, property.range);
         return;
     }
     auto const set = useKnown(property.id, *known, name).shape;
@@ -356,18 +353,16 @@ EffectWalk::Value EffectWalk::readImportedProperty(syntax::NodeId node,
 
 EffectWalk::Value EffectWalk::readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range)
 {
-    countEffects(Anything, CauseKind::Property, std::move(name), range);
-    auto const shape = _shapes.fresh(typeOf(node));
-    _shapes.forEachArrow(shape, ArrowPosition::Given, [&](EffectNode arrow, ArrowPosition /*position*/) {
-        _graph.add(arrow, Anything);
-    });
-    return { .shape = shape };
+    countEffects(_shapes.notKnown(), CauseKind::Property, std::move(name), range);
+    // Nothing is lost in a value without functions.
+    auto const isPlain = typeOf(node) && _shapes.fresh(typeOf(node)) == PlainShape;
+    return isPlain ? Value {} : unknownValue();
 }
 
 void EffectWalk::writeImportedProperty(ImportRef const& import, ShapeId value, SourceRange range)
 {
     auto const* const known = valueOf(import);
-    auto const effects = known == nullptr || !known->effects ? Anything : known->effects->set.own;
+    auto const effects = known == nullptr || !known->effects ? _shapes.notKnown() : known->effects->set.own;
     writeForeignProperty(import.name, effects, value, range);
 }
 
@@ -387,33 +382,40 @@ void EffectWalk::writeForeignProperty(std::string const& name,
 // }}}
 // {{{ What ends a block
 
-std::optional<EffectSet> EffectWalk::effectsOfFinishing(syntax::NodeId pattern) const
+std::optional<EffectSet> EffectWalk::effectsOfFinishing(syntax::NodeId pattern)
 {
     auto const* const type = typeAt(pattern);
-    auto const* named = type == nullptr ? nullptr : std::get_if<typedtree::NamedType>(type);
+    if (type == nullptr)
+        return _shapes.notKnown();
+    auto const* named = std::get_if<typedtree::NamedType>(type);
     while (named != nullptr && named->module != BuiltinModule)
     {
         // Such as `type Log = FileHandle where …`.
         auto const* const parts = _shapes.partsOf({ .module = named->module, .name = named->name });
         auto const* const conversion =
             parts == nullptr ? nullptr : std::get_if<ConversionParts>(&parts->definition);
+        if (parts != nullptr && conversion == nullptr)
+            return std::nullopt; // A record or union.
         if (conversion == nullptr || !conversion->base)
-            return std::nullopt;
+            return _shapes.notKnown();
         auto const& base = *conversion->base;
         auto const& function = std::get<typedtree::FunctionType>(base.types[base.type]);
         named = std::get_if<typedtree::NamedType>(&base.types[function.result]);
     }
     auto const* const known = named == nullptr ? nullptr : _catalogue.findType(named->name);
-    auto const* const finish = known == nullptr ? nullptr : _catalogue.findFunction(known->closedBy);
-    return finish == nullptr
-               ? std::nullopt
-               : std::optional { effectsAtArgument(finish->type, finish->effects, finish->arity).own };
+    if (known == nullptr || known->closedBy.empty())
+        return std::nullopt;
+    auto const* const finish = _catalogue.findFunction(known->closedBy);
+    return finish == nullptr ? _shapes.notKnown()
+                             : effectsAtArgument(finish->type, finish->effects, finish->arity).own;
 }
 
 void EffectWalk::finishLater(syntax::Pattern const& pattern)
 {
     auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
-    countEffects(effectsOfFinishing(pattern.id).value_or(Anything),
+    // The types make sure that it has to be finished.
+    auto const effects = effectsOfFinishing(pattern.id);
+    countEffects(effects ? *effects : _shapes.notKnown(),
                  CauseKind::Finishes,
                  name == nullptr ? std::string {} : name->name,
                  pattern.range);

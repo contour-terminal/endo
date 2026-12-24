@@ -39,7 +39,7 @@ enum class ShapeKind : uint8_t
 {
     Plain,    ///< See PlainShape.
     Variable, ///< A type variable of the definition around it.
-    Mixed,    ///< A very large type: one set stands for all its arrows.
+    Mixed,    ///< Nothing is known about it: one set stands for all its arrows, and has NotKnownEffects.
     Function, ///< Its parts are the parameter and the result.
     List,
     Option,
@@ -103,8 +103,7 @@ struct EffectType
 {
     typedtree::TypeTable const* types {}; ///< Has the type.
     typedtree::TypeId type {};            ///< The type.
-    std::vector<ArrowEffects> arrows; ///< Its entries, in the order of EffectScheme. A missing one is empty.
-    bool isMixed = false;             ///< Whether the first entry stands for all.
+    std::vector<ArrowEffects> arrows;     ///< Its entries, in the order of EffectScheme.
 };
 
 /// Whose effects are not known.
@@ -130,12 +129,38 @@ class EffectShapes
     /// @return A part of a shape; what has no parts stands for them itself.
     [[nodiscard]] ShapeId part(ShapeId shape, std::size_t index) const;
 
+    // {{{ What is not known
+
+    /// @param place What is looked at from now on, for notKnown() and tooLarge().
+    /// @return What was looked at before.
+    SourceRange lookAt(SourceRange place) { return std::exchange(_place, place); }
+
+    /// Something is not known. Every place that finds nothing where there should be something has to call
+    /// this or one of the next two, and never may take no effects instead.
+    /// @return NotKnownEffects.
+    [[nodiscard]] typedtree::EffectSet notKnown();
+
+    /// The same for a value or type.
+    /// @return A shape that stands for any type and can do anything.
+    [[nodiscard]] ShapeId unknownShape();
+
+    /// @param type The type of a value; nothing if it is not known.
+    /// @return The shape, or an unknown one if it says less than the type.
+    [[nodiscard]] ShapeId checked(ShapeId shape, std::optional<typedtree::TypeId> type);
+
+    /// @return The places at which something was not known.
+    [[nodiscard]] std::vector<SourceRange> const& unknownPlaces() const noexcept { return _unknownPlaces; }
+
+    /// @return The first place with a type that is too large.
+    [[nodiscard]] std::optional<SourceRange> const& tooLargePlace() const noexcept { return _tooLargePlace; }
+
+    // }}}
     // {{{ New shapes
 
     /// @param arrow The set of a function; NoEffects for all others.
     ShapeId make(ShapeKind kind, std::vector<ShapeId> parts, EffectNode arrow = NoEffects);
 
-    /// @param type A type of the file; nothing after an error.
+    /// @param type A type of the file; nothing if it is not known.
     /// @return A shape whose sets are new.
     [[nodiscard]] ShapeId fresh(std::optional<typedtree::TypeId> type);
 
@@ -245,7 +270,7 @@ class EffectShapes
     }
 
     /// @return What callers have to know about a definition. The graph has to be solved.
-    [[nodiscard]] EffectType typeOf(ShapeId shape, typedtree::TypeId type, syntax::NodeId definition) const;
+    [[nodiscard]] EffectType typeOf(ShapeId shape, typedtree::TypeId type, syntax::NodeId definition);
 
     /// @param types Has the type; must outlive this object.
     /// @param type The type of the definition; its named types can stand for others.
@@ -253,7 +278,7 @@ class EffectShapes
     [[nodiscard]] EffectScheme schemeOf(ShapeId shape,
                                         typedtree::TypeTable const& types,
                                         typedtree::TypeId type,
-                                        syntax::NodeId definition) const;
+                                        syntax::NodeId definition);
 
     /// @return What a set has of the effects of the parameters of a definition.
     [[nodiscard]] std::vector<uint32_t> parametersIn(EffectNode node, syntax::NodeId definition) const;
@@ -266,7 +291,7 @@ class EffectShapes
     {
         uint32_t weight = 0;   ///< The number of arrows and variables in it.
         uint32_t height = 0;   ///< The number of levels.
-        bool hasBases = false; ///< Whether a named type in it may stand for another type.
+        bool hasBases = false; ///< Whether a named type in it may stand for another type, or is not known.
     };
 
     /// The effects written in a declaration.
@@ -289,7 +314,9 @@ class EffectShapes
 
     [[nodiscard]] static bool isTooLarge(Measure const& measure);
     [[nodiscard]] ShapeId variable(uint32_t number);
-    [[nodiscard]] ShapeId mixed(typedtree::EffectSet declared, typedtree::EffectSet real);
+    [[nodiscard]] bool isResolved(typedtree::NamedType const& type) const;
+    [[nodiscard]] ShapeId mixed();
+    [[nodiscard]] ShapeId tooLarge();
     void link(EffectNode node, ShapeId shape, uint32_t place);
     [[nodiscard]] std::optional<typedtree::EffectSet> limitBehind(EffectNode node) const;
     void declareOwn(std::span<syntax::StmtPtr const> statements, std::string const& prefix);
@@ -306,6 +333,9 @@ class EffectShapes
 
     TypedFile const& _file;
     EffectGraph& _graph;
+    SourceRange _place; ///< See lookAt().
+    std::vector<SourceRange> _unknownPlaces;
+    std::optional<SourceRange> _tooLargePlace;
     std::vector<Shape> _shapes;
     std::vector<EffectLimit> _limits;
     std::unordered_map<EffectNode, std::size_t> _limitOf;

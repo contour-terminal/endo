@@ -98,7 +98,8 @@ struct Analysed
 /// @return One line for each mismatch.
 [[nodiscard]] inline std::string mismatchesOf(Analysed const& file)
 {
-    constexpr auto Kinds = std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq" });
+    constexpr auto Kinds =
+        std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq", "TooLarge" });
     auto text = std::string {};
     for (auto const& each: file.effects.mismatches)
         text += std::format("{}:{} {} given {} allowed {}{}{}{}\n",

@@ -76,6 +76,7 @@ EffectsOfFile EffectWalk::run() &&
         _result.bodies.insert_or_assign(body.pattern, effectsOf(body, edgesTo.at(body.node)));
     _result.main = effectsOf({ .pattern = {}, .node = main, .definition = {} }, edgesTo.at(main));
     _result.mismatches = mismatches();
+    _result.notKnown = _shapes.unknownPlaces();
     return std::move(_result);
 }
 
@@ -161,7 +162,11 @@ ShapeId EffectWalk::join(syntax::NodeId node, std::span<std::pair<ShapeId, Sourc
 void EffectWalk::visitAll(std::span<syntax::StmtPtr const> statements, Level level)
 {
     for (auto const& statement: statements)
+    {
+        auto const around = _shapes.lookAt(statement->range);
         std::visit([&](auto const& node) { visit(*statement, node, level); }, statement->node);
+        _shapes.lookAt(around);
+    }
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::ExprStmt const& node, Level /*level*/)
@@ -184,7 +189,10 @@ void EffectWalk::visit(syntax::Stmt const& statement, syntax::While const& node,
 {
     std::ignore = walk(*node.condition);
     std::ignore = walk(*node.body);
-    countEnding(_endings.loops, statement.id, CauseKind::Loop, {});
+    if (_endings.loops.contains(statement.id))
+        countEnding(_endings.loops, statement.id, CauseKind::Loop, {});
+    else // Nothing says that it ends.
+        countEffects({ Effect::Diverge }, CauseKind::Loop, {}, statement.range);
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::For const& node, Level /*level*/)
@@ -245,7 +253,9 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
     };
     if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node))
     {
-        auto own = shape;
+        auto const around = _shapes.lookAt(pattern.range);
+        auto own = shape = _shapes.checked(shape, typeOf(pattern.id));
+        _shapes.lookAt(around);
         if (_alternatives != nullptr)
             own = _alternatives->at(name->name);
         else if (binding == Binding::Copied)
@@ -271,7 +281,7 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
         {
             auto const shapes =
                 named == nullptr ? std::vector<ShapeId> {} : _shapes.field(*named, shape, field.name);
-            bind(*field.pattern, shapes.empty() ? PlainShape : shapes.front(), binding);
+            bind(*field.pattern, shapes.empty() ? _shapes.unknownShape() : shapes.front(), binding);
         }
     }
     else if (auto const* const constructor = std::get_if<syntax::ConstructorPattern>(&pattern.node))
@@ -298,7 +308,8 @@ void EffectWalk::bindContent(syntax::Pattern const& pattern,
         return;
     if (ref->type.module != BuiltinModule)
     {
-        bind(*node.argument, _shapes.content(*ref, shape).value_or(PlainShape));
+        auto const content = _shapes.content(*ref, shape);
+        bind(*node.argument, content ? *content : _shapes.unknownShape());
         return;
     }
     // The content of `Error` is the second part of the type, that of all others the first.
@@ -606,7 +617,7 @@ void EffectWalk::define(syntax::Let const& let, Level level)
 EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
                                             ShapeId shape,
                                             typedtree::TypeId type,
-                                            DefinitionKind kind) const
+                                            DefinitionKind kind)
 {
     auto const binding = std::get<TopLevelRef>(*targetOf(pattern.id)).binding;
     return { .type = _shapes.typeOf(shape, type, pattern.id),
@@ -625,7 +636,8 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
         auto const binding = std::get<TopLevelRef>(*targetOf(pattern->id)).binding;
         auto const type = typeOf(pattern->id);
         if (!type)
-            continue;
+            continue; // Each use of it finds nothing, and so is not known.
+        auto const around = _shapes.lookAt(pattern->range);
         auto const& resolved = _file.resolved.bindings[std::to_underlying(binding)];
         _topLevel[std::to_underlying(binding)] = knownName(
             *pattern,
@@ -640,6 +652,7 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
                              isPrivate ? _file.types : exported->second.types,
                              isPrivate ? *type : exported->second.type,
                              pattern->id));
+        _shapes.lookAt(around);
     }
 }
 
@@ -728,12 +741,16 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         if (limit == nullptr)
             continue;
         auto const& given = _graph.value(edge.from);
-        auto tooMuch = given.declared - typedtree::withImplied(limit->allowed);
+        auto const allowed = typedtree::withImplied(limit->allowed);
+        auto tooMuch = given.declared - allowed;
         auto const ref = _refsInBodies.find(EffectEdgeId { index });
         // Which ref it is says more than the effect.
         if (ref != _refsInBodies.end())
             tooMuch = tooMuch - EffectSet { Effect::State };
-        if (tooMuch.empty() && given.unknowns.empty() && ref == _refsInBodies.end())
+        // Where everything is allowed, nothing has to be known.
+        auto const isUnknownWrong =
+            !given.unknowns.empty() && !typedtree::withImplied(NotKnownEffects).isSubsetOf(allowed);
+        if (tooMuch.empty() && !isUnknownWrong && ref == _refsInBodies.end())
             continue;
         auto const& range = _shapes.placeOf(edge).range;
         auto mismatch = EffectMismatch { .kind = limit->kind,
@@ -764,6 +781,15 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         }
         found.push_back(std::move(mismatch));
     }
+    if (auto const& place = _shapes.tooLargePlace())
+        found.push_back({ .kind = EffectMismatch::Kind::TooLarge,
+                          .range = *place,
+                          .given = {},
+                          .allowed = {},
+                          .taker = {},
+                          .what = {},
+                          .helper = {},
+                          .written = {} });
     auto const keyOf = [](EffectMismatch const& each) {
         return std::tie(each.range, each.kind, each.taker, each.what);
     };

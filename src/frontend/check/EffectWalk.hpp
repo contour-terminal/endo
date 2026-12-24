@@ -199,6 +199,9 @@ class EffectWalk
                      CauseKind kind,
                      std::string name);
 
+    /// @return A value of which nothing is known.
+    [[nodiscard]] Value unknownValue() { return { .shape = _shapes.unknownShape() }; }
+
     /// @return The shape of an expression whose value is one of several.
     [[nodiscard]] ShapeId join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values);
 
@@ -233,7 +236,7 @@ class EffectWalk
     [[nodiscard]] KnownName knownName(syntax::Pattern const& pattern,
                                       ShapeId shape,
                                       typedtree::TypeId type,
-                                      DefinitionKind kind) const;
+                                      DefinitionKind kind);
     /// Reads off the types of finished definitions at the top level.
     void finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
     void define(syntax::Let const& let, Level level);
@@ -373,9 +376,8 @@ class EffectWalk
                               ShapeId value,
                               SourceRange range);
 
-    /// @return What finishing the value of a name does; nothing if nobody has to finish it, or if its type is
-    /// not known.
-    [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfFinishing(syntax::NodeId pattern) const;
+    /// @return What finishing the value of a name does; nothing if nobody has to finish it.
+    [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfFinishing(syntax::NodeId pattern);
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
     /// An arm finishes the values that it names, unless something else still has them. Whether the arm gives

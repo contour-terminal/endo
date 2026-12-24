@@ -127,7 +127,8 @@ LatentEffects effectsAtArgument(Scheme const& type, EffectScheme const& effects,
         arrow += 1 + countArrows(type.types, parts.parameter);
         function = parts.result;
     }
-    return arrow < effects.arrows.size() ? effects.arrows[arrow] : LatentEffects {};
+    return arrow < effects.arrows.size() ? effects.arrows[arrow]
+                                         : LatentEffects { .own = NotKnownEffects, .ofParameters = {} };
 }
 
 } // namespace endo::frontend

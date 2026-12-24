@@ -73,6 +73,9 @@ struct EffectMismatch
         Field,    ///< To a field of a record or a case of a union.
         Lazy,     ///< It is called in a `lazy`.
         Seq,      ///< It is called in a `seq`.
+        /// No function is given: the type at this place is too large, so that nothing is known about the
+        /// functions in it. Only the first place is reported.
+        TooLarge,
     };
 
     Kind kind {};                 ///< Where it is given.
@@ -95,6 +98,9 @@ struct EffectsOfFile
     std::unordered_map<syntax::NodeId, EffectScheme> definitions;
     BodyEffects main;                       ///< The code at the top level.
     std::vector<EffectMismatch> mismatches; ///< In the order of the places.
+    /// Where something was not known, so that it counts as NotKnownEffects. In a file without errors, only
+    /// what a module does not say about its functions.
+    std::vector<SourceRange> notKnown;
 };
 
 /// Finds out the effects in a file.

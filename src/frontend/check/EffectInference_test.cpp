@@ -432,18 +432,76 @@ TEST_CASE("EffectInference: what is shared is state", "[frontend][effects]")
     CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
 }
 
-TEST_CASE("EffectInference: a very large type has one set", "[frontend][effects]")
+TEST_CASE("EffectInference: a very large type is an error", "[frontend][effects]")
 {
-    // Each function takes as many functions as all in front of it together.
+    // Each has twice as many functions as the one in front of it.
     auto source = std::string { "let f0 (x: i64) = println x\nlet p0 = (f0, f0)\n" };
     constexpr auto Steps = 11;
     for (auto const index: std::views::iota(1, Steps))
         source += std::format("let p{} = (p{}, p{})\n", index, index - 1, index - 1);
-    source += std::format("let (a, _) = p{}\n", Steps - 1);
-    auto projection = std::string { "a" };
-    for ([[maybe_unused]] auto const index: std::views::iota(1, Steps))
+    auto const file = analysed(source);
+    // Only the first place, and whatever is done with it can do anything.
+    REQUIRE(file.effects.mismatches.size() == 1);
+    CHECK(file.effects.mismatches.front().range.line == Steps);
+    CHECK(file.effects.mismatches.front().kind == EffectMismatch::Kind::TooLarge);
+    auto projection = std::string {};
+    for ([[maybe_unused]] auto const index: std::views::iota(0, Steps))
         projection += ".fst";
-    CHECK(mainOf(analysed(source + projection + " 1\n")) == "console");
+    CHECK(mainOf(analysed(source + std::format("p{}{} 1\n", Steps - 1, projection))) == "process, state");
+
+    // In a field, whose limits would be lost.
+    auto functions = std::string { "loud" };
+    auto type = std::string { "(str -> str)" };
+    for ([[maybe_unused]] auto const index: std::views::iota(0, 10))
+    {
+        functions = std::format("({}, {})", functions, functions);
+        type = std::format("({}, {})", type, type);
+    }
+    auto const field = analysed(std::format("type R = {{ fs: {} }}\n"
+                                            "let loud (s: str) = s\n",
+                                            type)
+                                + "let run (r: R) = r.fs\n");
+    REQUIRE(field.effects.mismatches.size() == 1);
+    CHECK(field.effects.mismatches.front().kind == EffectMismatch::Kind::TooLarge);
+}
+
+TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effects]")
+{
+    auto const exports = exportsOf({ { .name = "Tools",
+                                       .source = "type H = { run: str -> unit uses net }\n"
+                                                 "type Handler = (str -> unit uses net) where true\n"
+                                                 "type Plain = { size: i64 }\n"
+                                                 "let shout (s: str): unit = println s\n"
+                                                 "let apply (f: str -> unit): unit = f \"a\"\n"
+                                                 "let handlers: list<(str -> unit)> = []\n"
+                                                 "let number = 1\n" } });
+    auto const fileWith = [&](std::string_view code) {
+        return analysed(std::format("import Tools\n{}", code), exports);
+    };
+    for (auto const* const code: { "Tools.shout \"a\"\n",
+                                   "Tools.apply ignore\n",
+                                   "for h in Tools.handlers do h \"a\"\n",
+                                   "let go (h: Tools.H) = h.run \"a\"\ngo { run = ignore }\n",
+                                   "let go (h: Tools.Handler) = h \"a\"\ngo (Tools.Handler ignore)\n",
+                                   "let go f = Tools.apply f\ngo ignore\n" })
+    {
+        INFO(code);
+        auto const file = fileWith(code);
+        CHECK(mainOf(file) == "process, state");
+        CHECK(mismatchesOf(file).empty());
+        CHECK_FALSE(file.effects.notKnown.empty());
+    }
+    // Without a function in the type, nothing can be missing.
+    for (auto const* const code: { "ignore Tools.number\n", "let f (p: Tools.Plain) = p.size\n" })
+    {
+        INFO(code);
+        auto const file = fileWith(code);
+        CHECK(mainOf(file) == "none");
+        CHECK(file.effects.notKnown.empty());
+    }
+    // A `while` of which nothing is said may not end.
+    auto const loop = inferred("while true do ()\n");
+    CHECK(toString(inferEffects(loop.file, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
 }
 
 TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]")
@@ -509,7 +567,12 @@ TEST_CASE("EffectInference: what the code of the library does is what it declare
     for (auto const& [name, file]: builtInLibrary().files)
     {
         INFO(name);
-        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        // Which of its loops end is another question.
+        auto endings = loopsIn(file.resolved.file);
+        for (auto& loop: endings.loops | std::views::values)
+            loop.ending = Ending::Shown;
+        auto const effects = inferEffects(file, endings, builtInLibrary().catalogue, {});
+        CHECK(effects.notKnown.empty());
         CHECK(mismatchesOf({ .source = {}, .effects = effects }).empty());
         for (auto const& binding: file.resolved.bindings)
         {
@@ -538,6 +601,10 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
             continue;
         ++count;
         auto const effects = inferEffects(file.file, {}, Catalogue::builtIn(), {});
+        CHECK(effects.notKnown.empty());
+        CHECK(std::ranges::none_of(effects.mismatches, [](EffectMismatch const& each) {
+            return each.kind == EffectMismatch::Kind::TooLarge;
+        }));
         // What a program mentions, it mostly does. This finds an effect that gets lost on a way of which no
         // other test thinks.
         auto mentioned = endo::typedtree::EffectSet {};
