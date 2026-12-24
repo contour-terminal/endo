@@ -115,7 +115,7 @@ auto WebFetchTool::execute(nlohmann::json const& arguments) -> std::expected<Too
         try
         {
             auto const json = nlohmann::json::parse(response->body);
-            content = json.dump(2);
+            content = dumpJson(json, 2);
         }
         catch (nlohmann::json::exception const&)
         {

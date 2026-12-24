@@ -55,7 +55,7 @@ namespace
                 else if constexpr (std::is_same_v<T, ImageBlock>)
                     return ImageTokenEstimate;
                 else if constexpr (std::is_same_v<T, ToolUseBlock>)
-                    return estimateTokenCount(b.name) + estimateTokenCount(b.arguments.dump());
+                    return estimateTokenCount(b.name) + estimateTokenCount(dumpJson(b.arguments));
                 else if constexpr (std::is_same_v<T, ToolResultBlock>)
                     return estimateTokenCount(b.content);
             },

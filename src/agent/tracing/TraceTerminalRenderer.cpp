@@ -73,7 +73,7 @@ namespace
             }
             else
             {
-                auto const dumped = val.dump();
+                auto const dumped = dumpJson(val);
                 if (dumped.size() > 40)
                     result += std::format("{}:...", key);
                 else

@@ -49,7 +49,7 @@ auto AgentTracer::create(std::filesystem::path path) -> std::expected<AgentTrace
 
 void AgentTracer::writeLine(nlohmann::json const& doc)
 {
-    _stream << doc.dump() << '\n';
+    _stream << dumpJson(doc) << '\n';
     _stream.flush();
 }
 

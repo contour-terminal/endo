@@ -276,7 +276,7 @@ auto ConversationHistoryStore::save(std::span<ChatMessage const> messages) const
                 .message = "Failed to create temporary file: " + tmpPath.string(),
             });
         }
-        ofs << doc.dump(2);
+        ofs << dumpJson(doc, 2);
         if (!ofs.good())
         {
             return std::unexpected(HistoryStoreError {
@@ -352,7 +352,7 @@ auto ConversationHistoryStore::save(std::span<ChatMessage const> messages,
                 .message = "Failed to create temporary file: " + tmpPath.string(),
             });
         }
-        ofs << doc.dump(2);
+        ofs << dumpJson(doc, 2);
         if (!ofs.good())
         {
             return std::unexpected(HistoryStoreError {
