@@ -161,7 +161,8 @@ void Inferrer::checkCommandArgument(syntax::CommandArgument const& argument)
     switch (argument.kind)
     {
         case syntax::ArgumentKind::Word: checkWord(argument); return;
-        case syntax::ArgumentKind::Splat: checkSplat(*argument.value); return;
+        case syntax::ArgumentKind::Splat:
+        case syntax::ArgumentKind::Words: checkSplat(*argument.value); return;
         case syntax::ArgumentKind::Value: break;
     }
     auto const type = infer(*argument.value);
@@ -220,13 +221,11 @@ void Inferrer::checkRedirect(syntax::Redirect const& redirect)
 /// Checks what stands behind `cd`: at most one argument, and nothing that only other commands have.
 void Inferrer::checkChangeDirectory(syntax::ProgramStage const& stage)
 {
-    constexpr auto IsSplat = [](syntax::CommandArgument const& argument) {
-        return argument.kind == syntax::ArgumentKind::Splat;
-    };
     auto const& arguments = stage.arguments;
-    if (auto const splat = std::ranges::find_if(arguments, IsSplat); splat != arguments.end())
+    if (auto const list = std::ranges::find_if(arguments, &syntax::CommandArgument::isList);
+        list != arguments.end())
         _errors.report(
-            splat->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
+            list->range, "'cd' takes one directory, not a list", "write the directory: & cd (dir)");
     else if (arguments.size() > 1)
         _errors.report(
             arguments[1].range, "'cd' takes only one directory", "if its name has spaces, put it in quotes");

@@ -189,9 +189,7 @@ namespace
             || std::ranges::contains(stage.redirects, syntax::RedirectKind::Input, &syntax::Redirect::kind))
             return false;
         // A list passes options along, so each of its elements can also be a `-`, and there may be none.
-        if (!row->words
-            || std::ranges::contains(
-                stage.arguments, syntax::ArgumentKind::Splat, &syntax::CommandArgument::kind))
+        if (!row->words || std::ranges::any_of(stage.arguments, &syntax::CommandArgument::isList))
             return true;
 
         auto names = std::size_t { 0 };

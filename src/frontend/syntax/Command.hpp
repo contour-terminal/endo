@@ -61,7 +61,9 @@ enum class ArgumentKind : uint8_t
 {
     Word,  ///< Words and strings. Globs and braces can make several arguments of it.
     Value, ///< `(expr)`, always exactly one argument.
-    Splat, ///< `...list`, one argument for each element.
+    Splat, ///< `...list`, one argument for each element, as if the program had written it: also an option.
+    Words, ///< `$NAME` or `$(command)` alone, only at the prompt: a list like a Splat, but the parser made
+           ///< it. Its elements are data, never options.
 };
 
 /// An argument of a command, the name of its program, or the target of a redirect.
@@ -70,9 +72,15 @@ struct CommandArgument
     ArgumentKind kind;           ///< What it is.
     SourceRange range;           ///< Where it stands.
     std::vector<WordPart> parts; ///< The parts of a Word; none only after an error.
-    ExprPtr value; ///< The expression of a Value or Splat. That of a Value keeps its parentheses.
+    ExprPtr value; ///< The expression of a Value, Splat or Words. That of a Value keeps its parentheses.
 
     static constexpr auto Children = std::tuple { &CommandArgument::parts, &CommandArgument::value };
+
+    /// @return Whether its value is a list, so that it can be any number of arguments, also none.
+    [[nodiscard]] bool isList() const noexcept
+    {
+        return kind == ArgumentKind::Splat || kind == ArgumentKind::Words;
+    }
 
     /// @return Whether a part of it stands in quotes.
     [[nodiscard]] bool isQuoted() const noexcept

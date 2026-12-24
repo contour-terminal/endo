@@ -81,6 +81,49 @@ TEST_CASE("Lowering: the words of commands")
     });
 }
 
+TEST_CASE("Lowering: a computed argument of a built-in command is data")
+{
+    checkParts({
+        { .source = "let f (x: str) = & rm (x)",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (local 0))))" } },
+        // What is no text becomes one first.
+        { .source = "let f (n: i64) = & rm (n)",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "toText") (typeArgs 0) (local 0)))))" } },
+        { .source = "let f () = & rm (\"-rf\")",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (string "-rf"))))" } },
+        { .source = "let f (x: str) = & rm $\"{x}\" $\"{x}y\"",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (local 0)) (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 0) (string "y")))))" } },
+        { .source = "let f () = & rm ~/a",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string "")) (string "/a")))))" } },
+        // Each word that braces make is one of its own, and the mark is no part of what is computed earlier.
+        { .source = "let g (x: str) = x\nlet f (x: str) = & rm $\"{g x}\"{1,2} -$\"{x}\" (x)",
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "1"))) (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "2"))) (local 2) (callDirect (builtin "Command.data") (typeArgs) (local 0))))" } },
+        { .source = "let g (x: str) = x\nlet f () = & rm (g \"1\") > $\"{g \"2\"}\" (g \"3\")",
+          .parts = { R"((let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (command print (builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (local 1)) (callDirect (builtin "Command.data") (typeArgs) (callDirect (topLevel 0) (typeArgs) (string "3"))) (redirect output (local 2)))))" } },
+    });
+    // Written words, lists, patterns, targets, inputs, and all that a program from outside gets.
+    auto const plain = std::to_array<std::string_view>({
+        "let f () = & rm -r a",
+        "let f () = & rm \"-r\" '' {-,a}",
+        "let f (x: str) = & rm $\"-{x}\" -$\"{x}\"",
+        "let f (xs: list<str>) = & rm ...xs",
+        "let f (x: str) = & rm *$\"{x}\" $\"{x}\"* ~/*",
+        "let f (x: str) = & rm a > (x)",
+        "let f (x: str) = (& cat | (fun _ -> x) | cat)",
+        "let f (x: str) = & git log (x) $\"{x}\" ~/a",
+        "let f (x: str) = & 'rm' (x)",
+        "let f (x: str) = & { A = x } git | rm a",
+    });
+    for (auto const source: plain)
+    {
+        CAPTURE(source);
+        auto const result = lowered(source);
+        CAPTURE(messages(result.diagnostics));
+        REQUIRE(result.tree);
+        CHECK_FALSE(treeOf(source).contains("Command.data"));
+    }
+}
+
 TEST_CASE("Lowering: the variables of a command are texts")
 {
     checkParts({

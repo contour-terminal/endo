@@ -311,6 +311,46 @@ TEST_CASE("PromptCheck: the values of variables are no patterns", "[frontend][pr
     }
 }
 
+TEST_CASE("PromptCheck: values and outputs in a line are data for a built-in command",
+          "[frontend][prompt][tree][words]")
+{
+    // Each word of what stands alone is data. So is one text that starts with something computed.
+    constexpr auto Words = std::string_view { "(callDirect (builtin \"Command.dataWords\")" };
+    constexpr auto Text = std::string_view { "(callDirect (builtin \"Command.data\")" };
+
+    struct Row
+    {
+        std::string_view line;
+        bool hasWords = false;
+        bool hasText = false;
+    };
+
+    for (auto const& [line, hasWords, hasText]: std::to_array<Row>({
+             { .line = "rm $(ls)", .hasWords = true },
+             { .line = "rm $A", .hasWords = true },
+             { .line = "rm $A &", .hasWords = true },
+             { .line = "rm $A (f) $\"{1}\"", .hasWords = true, .hasText = true },
+             { .line = "rm \"$A\"", .hasText = true },
+             { .line = "rm $A/x", .hasText = true },
+             { .line = "rm -$A" },
+             { .line = "rm $A*" },
+             { .line = "rm ...([\"-r\"])" },
+             { .line = "git $A $(ls) \"$A\"" },
+             { .line = "ll $A" },
+         }))
+    {
+        CAPTURE(line);
+        auto runner = PromptRunner {};
+        runner.define("let ll ...args = & ls ...args");
+        runner.define("let f = \"-rf\"");
+        auto const tree = runner.run(line);
+        CAPTURE(tree);
+        CHECK(tree.contains("(main"));
+        CHECK(tree.contains(Words) == hasWords);
+        CHECK(tree.contains(Text) == hasText);
+    }
+}
+
 TEST_CASE("PromptCheck: the input of a command and '>&2'", "[frontend][prompt][check][here]")
 {
     if (endo::frontend::testing::hasNoHereDocuments())
