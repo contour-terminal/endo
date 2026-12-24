@@ -88,4 +88,4 @@ a list first, as in `s |> Seq.take 10 |> map f`, or write the step into a sequen
 sample.
 
 Since a sequence may have no end, running one has the effect `diverge`. It belongs into the [`uses`
-line](modules-and-imports.md#the-uses-line); that is not checked yet.
+line](effects.md).
