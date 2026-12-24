@@ -193,10 +193,13 @@ std::optional<std::expected<void, CommandError>> Processes::execDetached(
     return outcomeOf(program, result);
 }
 
-std::vector<ProcessInfo> Processes::list() const
+std::optional<std::vector<ProcessInfo>> Processes::list(StopQuestion const& stop) const
 {
+    auto entries = _dependencies.provider.listUnlessStopped(stop);
+    if (!entries)
+        return std::nullopt;
     auto result = std::vector<ProcessInfo> {};
-    for (auto& entry: _dependencies.provider.listProcesses())
+    for (auto& entry: *entries)
         result.push_back(ProcessInfo {
             .pid = entry.pid,
             .ppid = entry.ppid,

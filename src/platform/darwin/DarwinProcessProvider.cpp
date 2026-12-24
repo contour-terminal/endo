@@ -7,6 +7,7 @@
     #include <array>
     #include <cerrno>
     #include <ctime>
+    #include <span>
     #include <string>
     #include <utility>
     #include <vector>
@@ -42,74 +43,112 @@ namespace
         return 0.0;
     }
 
-    /// Asks this system, see DarwinProcessProvider::Question.
-    int askSystem(void* table, std::size_t* size)
+    /// @param size The number of bytes that a structure takes.
+    /// @param written What proc_pidinfo() returned.
+    /// @return 0, or the number of the error.
+    [[nodiscard]] int errorOf(int written, std::size_t size) noexcept
     {
-        int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
-        return sysctl(mib, 3, table, size, nullptr, 0) == 0 ? 0 : errno;
+        if (static_cast<std::size_t>(written) == size)
+            return 0;
+        return errno != 0 ? errno : EIO;
     }
 
-    /// All processes as the system describes them; none only if it refuses to tell.
-    std::vector<kinfo_proc> allProcesses(DarwinProcessProvider::Question const& ask)
+    /// Asks this system, see DarwinProcessProvider::SystemCalls.
+    [[nodiscard]] DarwinProcessProvider::SystemCalls thisSystem()
     {
-        // New processes can start between asking for the size and reading, and then not all of them fit. So
-        // there is room for more, and for even more each time that was not enough.
+        return {
+            .list =
+                [](std::span<pid_t> table) {
+                    return proc_listallpids(table.empty() ? nullptr : table.data(),
+                                            static_cast<int>(table.size_bytes()));
+                },
+            .describe =
+                [](pid_t pid, proc_bsdshortinfo& info) {
+                    errno = 0;
+                    // The 1 also asks for a process that has ended and is not waited for.
+                    return errorOf(proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 1, &info, sizeof(info)),
+                                   sizeof(info));
+                },
+            .measure =
+                [](pid_t pid, proc_taskinfo& info) {
+                    errno = 0;
+                    return errorOf(proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)), sizeof(info));
+                },
+        };
+    }
+
+    /// @return The numbers of all processes; none only if the system does not tell.
+    [[nodiscard]] std::vector<pid_t> allProcesses(DarwinProcessProvider::SystemCalls const& calls)
+    {
+        // New processes can start between asking for the number and reading, and then not all of them fit,
+        // of which the system says nothing. So there is room for more, and for even more each time that the
+        // table was filled. What fitted the last time is better than nothing.
+        auto result = std::vector<pid_t> {};
         for (auto const room: { size_t { 64 }, size_t { 1'024 }, size_t { 16'384 }, size_t { 262'144 } })
         {
-            auto size = size_t { 0 };
-            if (ask(nullptr, &size) != 0)
+            auto const expected = calls.list({});
+            if (expected <= 0)
                 return {};
-            auto result = std::vector<kinfo_proc>((size / sizeof(kinfo_proc)) + room);
-            size = result.size() * sizeof(kinfo_proc);
-            auto const error = ask(result.data(), &size);
-            if (error == 0)
-            {
-                result.resize(size / sizeof(kinfo_proc));
-                return result;
-            }
-            if (error != ENOMEM)
+            result.assign(static_cast<size_t>(expected) + room, 0);
+            auto const count = calls.list(result);
+            if (count <= 0)
                 return {};
+            auto const isFull = static_cast<size_t>(count) >= result.size();
+            result.resize(std::min(static_cast<size_t>(count), result.size()));
+            if (!isFull)
+                break;
         }
-        return {};
+        return result;
     }
 } // namespace
 
-DarwinProcessProvider::DarwinProcessProvider(): DarwinProcessProvider { &askSystem }
+DarwinProcessProvider::DarwinProcessProvider(): DarwinProcessProvider { thisSystem() }
 {
 }
 
-DarwinProcessProvider::DarwinProcessProvider(Question question): _question { std::move(question) }
+DarwinProcessProvider::DarwinProcessProvider(SystemCalls calls): _calls { std::move(calls) }
 {
 }
 
 std::vector<ProcessEntry> DarwinProcessProvider::listProcesses() const
 {
-    // Step 1: Get all kinfo_proc entries via sysctl(KERN_PROC_ALL)
-    auto const processes = allProcesses(_question);
+    return listUnlessStopped({}).value_or(std::vector<ProcessEntry> {});
+}
 
+std::optional<std::vector<ProcessEntry>> DarwinProcessProvider::listUnlessStopped(
+    std::function<bool()> const& isStopped) const
+{
+    auto const processes = allProcesses(_calls);
     auto const uptimeSeconds = getSystemUptimeSeconds();
 
     std::vector<ProcessEntry> entries;
     entries.reserve(processes.size());
 
-    for (auto const& kp: processes)
+    for (auto const pid: processes)
     {
-        auto const pid = static_cast<int64_t>(kp.kp_proc.p_pid);
-
         if (pid <= 0)
             continue;
+        if (isStopped && isStopped())
+            return std::nullopt;
 
         ProcessEntry entry {};
         entry.pid = pid;
-        entry.ppid = static_cast<int64_t>(kp.kp_eproc.e_ppid);
-        entry.user = uidToUsername(kp.kp_eproc.e_ucred.cr_uid);
-        entry.command = kp.kp_proc.p_comm;
 
-        // Step 2: Get task info (memory, CPU time) via proc_pidinfo
-        struct proc_taskinfo taskInfo {};
-        auto const taskInfoSize =
-            proc_pidinfo(static_cast<int>(pid), PROC_PIDTASKINFO, 0, &taskInfo, sizeof(taskInfo));
-        if (static_cast<size_t>(taskInfoSize) == sizeof(taskInfo))
+        auto about = proc_bsdshortinfo {};
+        auto const error = _calls.describe(pid, about);
+        // It has ended since the list was made.
+        if (error == ESRCH)
+            continue;
+        if (error == 0)
+        {
+            entry.ppid = about.pbsi_ppid;
+            entry.user = uidToUsername(about.pbsi_uid);
+            auto const name = std::span { about.pbsi_comm };
+            entry.command.assign(name.begin(), std::ranges::find(name, '\0'));
+        }
+
+        auto taskInfo = proc_taskinfo {};
+        if (_calls.measure(pid, taskInfo) == 0)
         {
             entry.memKb = static_cast<int64_t>(taskInfo.pti_resident_size / 1024);
 
