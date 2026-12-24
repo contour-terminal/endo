@@ -245,6 +245,9 @@ class PromptLines
     /// @return The exit code of the shell.
     [[nodiscard]] int runInput(LineSource const& readLine, frontend::PromptFeed& feed, runtime::Host& host);
 
+    /// @return Whether a part of a typed line runs at this moment, and not a file that it has asked for.
+    [[nodiscard]] bool isRunningTyped() const noexcept { return _isRunningTyped; }
+
     /// Leaves all layers and shows what was not closed properly. For the end of the shell.
     void leaveAll();
 
@@ -288,8 +291,9 @@ class PromptLines
     PromptMessages* _messages;                          ///< Never null.
     SourceRequests* _requests;                          ///< Never null.
     PartFollower* _follower;                            ///< Null if there is none.
-    int _depth = 0;            ///< How many files are running that `source` asked for.
-    bool _isFollowing = false; ///< Whether the follower is at work.
+    int _depth = 0;               ///< How many files are running that `source` asked for.
+    bool _isFollowing = false;    ///< Whether the follower is at work.
+    bool _isRunningTyped = false; ///< See isRunningTyped().
 };
 
 /// Does something after each part, such as to leave and enter directory configs once a part has changed the
