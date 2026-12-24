@@ -6,7 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
+#include <cstdint>
 #include <format>
 #include <map>
 #include <memory>
@@ -23,11 +23,13 @@
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 
 using namespace endo::frontend;
 using core::platform::testing::InMemoryFileSystem;
+using endo::typedtree::BindingId;
 using endo::typedtree::Effect;
 using endo::typedtree::EffectSet;
 
@@ -40,6 +42,9 @@ class Mentions
   public:
     explicit Mentions(ExaminedFile const& file): _file { file }
     {
+        for (auto const& [index, binding]: std::views::enumerate(file.typed.resolved.bindings))
+            _names.emplace(binding.node,
+                           TopLevelRef { .binding = BindingId { static_cast<std::uint32_t>(index) } });
         for (auto const& statement: file.typed.resolved.file.statements)
             findFunctions(*statement);
         for (auto const& statement: file.typed.resolved.file.statements)
@@ -63,19 +68,27 @@ class Mentions
                && (!binding.parameters.empty() || std::holds_alternative<syntax::Lambda>(binding.body->node));
     }
 
-    /// @return The name of a definition at the top level; null for a local one.
-    [[nodiscard]] TopLevelRef const* nameOf(syntax::Binding const& binding) const
+    /// @return The definitions of a statement; null for anything else.
+    [[nodiscard]] static syntax::Let const* letOf(auto const& node)
     {
-        auto const target = _file.typed.resolved.targets.find(binding.target->id);
-        return target == _file.typed.resolved.targets.end() ? nullptr
-                                                            : std::get_if<TopLevelRef>(&target->second);
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Stmt>)
+            return std::get_if<syntax::Let>(&node.node);
+        else
+            return nullptr;
+    }
+
+    /// @return Whether a definition stands at the top level, also in a module of the file.
+    [[nodiscard]] bool isTopLevel(syntax::Binding const& binding) const
+    {
+        return _names.contains(binding.target->id);
     }
 
     void findFunctions(auto const& node)
     {
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Binding>)
-            if (auto const* const name = nameOf(node); name != nullptr && isFunction(node))
-                _functions.emplace(*name, node.body.get());
+        if (auto const* const let = letOf(node))
+            for (auto const& binding: let->bindings)
+                if (isTopLevel(binding) && isFunction(binding))
+                    _functions.emplace(_names.at(binding.target->id), binding.body.get());
         syntax::forEachChild(node, [&](auto const& child) { findFunctions(child); });
     }
 
@@ -124,13 +137,15 @@ class Mentions
 
     void visit(auto const& node)
     {
-        using Node = std::remove_cvref_t<decltype(node)>;
-        if constexpr (std::is_same_v<Node, syntax::Clause>)
-            return; // It is not computed.
-        if constexpr (std::is_same_v<Node, syntax::Binding>)
-            if (nameOf(node) != nullptr && isFunction(node))
-                return; // Once somebody mentions it.
-        if constexpr (std::is_same_v<Node, syntax::Expr>)
+        if (auto const* const let = letOf(node))
+        {
+            // A function does nothing until somebody mentions it.
+            for (auto const& binding: let->bindings)
+                if (!isTopLevel(binding) || !isFunction(binding))
+                    syntax::forEachChild(binding, [&](auto const& child) { visit(child); });
+            return;
+        }
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
         {
             if (auto const target = _file.typed.resolved.targets.find(node.id);
                 target != _file.typed.resolved.targets.end())
@@ -144,6 +159,7 @@ class Mentions
     }
 
     ExaminedFile const& _file;
+    std::map<syntax::NodeId, TopLevelRef> _names;          ///< Those at the top level, at their patterns.
     std::map<TopLevelRef, syntax::Expr const*> _functions; ///< The bodies of those at the top level.
     std::set<TopLevelRef> _seen;
     std::vector<syntax::Expr const*> _open; ///< Bodies that are still to be looked at.
@@ -181,7 +197,8 @@ TEST_CASE("Effects: no program of the corpus loses one", "[frontend][effects][co
     {
         INFO(program.name);
         auto const file = checker.examine(program.source, "/" / syntax::testing::pathOf(program));
-        if (!file.typed.effects || !file.faultyModules.empty())
+        // A mistake that is reported is not lost.
+        if (!file.typed.effects || !file.faultyModules.empty() || haveErrors(file.diagnostics))
             continue;
         ++count;
         auto const& main = file.typed.effects->main;
@@ -192,4 +209,24 @@ TEST_CASE("Effects: no program of the corpus loses one", "[frontend][effects][co
     }
     CHECK(count > 1000);
     CHECK(lost == exceptions());
+}
+
+TEST_CASE("Effects: what a program mentions is seen", "[frontend][effects]")
+{
+    auto files = InMemoryFileSystem {};
+    REQUIRE(files.writeFile("/Tools.endo", "let now (): i64 uses clock, random = rand 1 2\n").has_value());
+    auto source = FileModuleSource { files, {} };
+    auto checker = Checker { builtInLibrary().catalogue, source, EffectChecks::On };
+    auto const mentioned = [&](std::string const& text) {
+        return toString(Mentions { checker.examine(text, "/t.endo") }.effects());
+    };
+    CHECK(mentioned("let f () = println 1\n") == "none");
+    CHECK(mentioned("let f () = println 1\nlet g () = f ()\ng ()\n") == "console");
+    CHECK(mentioned("let f = fun () -> println 1\nf ()\n") == "console");
+    CHECK(mentioned("let g () =\n    let f () = println 1\n    f ()\ng ()\n") == "console");
+    CHECK(mentioned("let f () = & git status\n") == "none");
+    CHECK(mentioned("& git status\n") == "process");
+    CHECK(mentioned("& cat a.txt\n") == "fs.read");
+    CHECK(mentioned("import Tools\nignore (Tools.now ())\n") == "clock, random");
+    CHECK(mentioned("import Tools\nlet f () = Tools.now ()\n") == "none");
 }
