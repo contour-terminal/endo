@@ -1699,6 +1699,87 @@ TEST_CASE("Session files: an effect that does not exist, in a type", "[frontend]
     }
 }
 
+TEST_CASE("Session files: beside an effect that does not exist, all code may do anything",
+          "[frontend][prompt][files][effects]")
+{
+    constexpr auto Types = std::to_array<std::string_view>({
+        "type Slot = { act: unit -> unit uses consle }",
+        "type Case = One of (unit -> unit uses consle) | Two",
+        "type Box = { slot: Slot }",
+    });
+
+    /// Definitions, and a later line that calls what they hold.
+    struct Row
+    {
+        std::vector<std::string_view> definitions;
+        std::string_view call;
+    };
+
+    constexpr auto Value = std::string_view { "let s = { act = fun () -> println 2 }" };
+    for (auto const& [definitions, call]: std::vector<Row> {
+             { { Value, "let acts = [s.act]" }, "for a in acts do a ()" },
+             { { Value, "let act = if 1 < 2 then s.act else s.act" }, "act ()" },
+             { { "let c = One (fun () -> println 2)",
+                 "let act = match c with | One f -> f | Two -> (fun () -> ())" },
+               "act ()" },
+             { { Value, "let pick (s: Slot) = [s.act]", "let picked = pick s" }, "for a in picked do a ()" },
+             { { "let pick (b: Box) = b.slot", "let boxed = pick { slot = { act = fun () -> println 2 } }" },
+               "boxed.act ()" },
+             { { Value, "let give x = [x]", "let acts = give s.act" }, "for a in acts do a ()" },
+             { { "let l = lazy 1", Value }, "ignore (force l)" },
+         })
+    {
+        CAPTURE(call);
+        auto file = std::string {};
+        for (auto const type: Types)
+            file += std::format("{}\n", type);
+        auto const typesOnly = file;
+        for (auto const line: definitions)
+            file += std::format("{}\n", line);
+
+        for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+        {
+            auto whole = TestFiles { { .checks = EffectChecks::On } };
+            CHECK(whole.runFile(file, kind).empty());
+            CHECK(whole.effectsOf(std::string { call }).contains("process, state"));
+        }
+
+        // The types are from the file, and the rest is typed.
+        auto typed = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(typed.runFile(typesOnly).empty());
+        for (auto const line: definitions)
+        {
+            CAPTURE(line);
+            CHECK_FALSE(typed.effectsOf(std::string { line }).contains("line:"));
+        }
+        if (!call.contains("force"))
+            CHECK(typed.effectsOf(std::string { call }).contains("process, state"));
+        else // That line has no such name.
+            CHECK(typed.effectsOf(std::string { call }) == "none");
+    }
+
+    // A part without such a name stays exact, also behind one that has it.
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile(std::format("{}\n{}\nlet n = 1\nlet hello () = ()\n", Types.front(), Value)).empty());
+    CHECK(test.effectsOf("n + 1") == "none");
+    CHECK(test.effectsOf("hello ()").contains("process, state"));
+    for (auto const& [line, effects]: std::vector<std::pair<std::string, std::string>> {
+             { "let say () = println 1", "none" },
+             { "say ()", "console" },
+             { "let says = [say]", "none" },
+             { "for f in says do f ()", "console" },
+             { "type Own = { run: unit -> unit uses console }", "none" },
+             { "let o = { run = say }", "none" },
+             { "o.run ()", "console" },
+             { "let m = n + 1", "none" },
+             { "m", "none" },
+         })
+    {
+        CAPTURE(line);
+        CHECK(test.effectsOf(line) == effects);
+    }
+}
+
 TEST_CASE("Session files: a value without code has no effects of its own",
           "[frontend][prompt][files][effects]")
 {
