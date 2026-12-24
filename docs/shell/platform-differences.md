@@ -106,6 +106,8 @@ underlying implementation differs.
 - Uses process groups (`setpgid`, `tcsetpgrp`) to manage foreground/background jobs.
 - Sends `SIGTSTP` to stop a process group and `SIGCONT` to resume it.
 - The terminal driver handles foreground group switching.
+- When a job in the foreground ends or stops, Endo makes its terminal blocking again, in case the job has
+  set `O_NONBLOCK`. A stopped job does not get that back with `fg`.
 
 ### Windows
 

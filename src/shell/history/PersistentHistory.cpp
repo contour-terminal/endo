@@ -13,6 +13,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include "RequiredPaths.hpp"
 
@@ -79,25 +80,36 @@ void PersistentHistory::setFilePath(std::filesystem::path path)
 
 void PersistentHistory::load()
 {
+    if (auto stored = storedEntries())
+    {
+        _richEntries = *std::move(stored);
+        rebuildEntriesCache();
+    }
+}
+
+std::optional<std::vector<HistoryEntry>> PersistentHistory::storedEntries()
+{
     if (!_fs.exists(_filePath))
-        return;
+        return std::nullopt;
 
     try
     {
-        auto const content = _fs.readFile(_filePath);
+        auto content = _fs.readFile(_filePath);
         if (!content)
-            return;
+            return std::nullopt;
+        if (_known && _known->text == *content)
+            return _known->entries;
 
         auto const root = YAML::Load(*content);
         if (!root["entries"])
-            return;
+            return std::nullopt;
 
         auto const entriesNode = root["entries"];
         if (!entriesNode.IsSequence())
-            return;
+            return std::nullopt;
 
-        _richEntries.clear();
-        _richEntries.reserve(entriesNode.size());
+        auto entries = std::vector<HistoryEntry> {};
+        entries.reserve(entriesNode.size());
 
         for (auto const& node: entriesNode)
         {
@@ -131,16 +143,15 @@ void PersistentHistory::load()
             }
 
             entry.persisted = true;
-            _richEntries.push_back(std::move(entry));
+            entries.push_back(std::move(entry));
         }
 
-        rebuildEntriesCache();
+        _known = FileContent { .text = *std::move(content), .entries = entries };
+        return entries;
     }
     catch (YAML::Exception const&)
     {
-        // Corrupt YAML — start with empty history
-        _richEntries.clear();
-        _entries.clear();
+        return std::nullopt;
     }
 }
 
@@ -163,8 +174,7 @@ void PersistentHistory::autoImportIfEmpty()
     {
         if (importFish(fishPath) > 0)
         {
-            _dirty = true;
-            flush();
+            write(_richEntries);
             return;
         }
     }
@@ -180,8 +190,7 @@ void PersistentHistory::autoImportIfEmpty()
     {
         if (importZsh(zshPath) > 0)
         {
-            _dirty = true;
-            flush();
+            write(_richEntries);
             return;
         }
     }
@@ -197,8 +206,7 @@ void PersistentHistory::autoImportIfEmpty()
     {
         if (importBash(bashPath) > 0)
         {
-            _dirty = true;
-            flush();
+            write(_richEntries);
             return;
         }
     }
@@ -235,7 +243,7 @@ void PersistentHistory::add(std::string entry, HistoryAddContext context)
     else
     {
         // New entry — not persisted until markLastResult(0)
-        evictIfNeeded();
+        evictIfNeeded(_richEntries);
 
         _richEntries.push_back(HistoryEntry {
             .command = std::move(entry),
@@ -258,18 +266,31 @@ void PersistentHistory::markLastResult(int exitCode)
 
     auto& entry = _richEntries[*_lastAddedIndex];
 
-    if (exitCode == 0)
+    // A command that is already in the history stays there, also if it fails or is ended with Ctrl-C.
+    if (exitCode != 0 && !entry.persisted)
+        return;
+    entry.persisted = true;
+    store(entry);
+}
+
+void PersistentHistory::store(HistoryEntry& entry)
+{
+    auto stored = storedEntries();
+    if (!stored)
     {
-        entry.persisted = true;
-        _dirty = true;
-        flush();
+        write(_richEntries);
+        return;
     }
-    else if (entry.persisted)
+
+    if (auto const it = std::ranges::find(*stored, entry.command, &HistoryEntry::command);
+        it != stored->end())
     {
-        entry.persisted = false;
-        _dirty = true;
-        flush();
+        entry.executionCount = it->executionCount + 1;
+        stored->erase(it);
     }
+    evictIfNeeded(*stored);
+    stored->push_back(entry);
+    write(*std::move(stored));
 }
 
 std::vector<std::string> const& PersistentHistory::entries() const
@@ -292,8 +313,7 @@ void PersistentHistory::clear()
     _richEntries.clear();
     _entries.clear();
     _lastAddedIndex.reset();
-    _dirty = true;
-    flush();
+    write(_richEntries);
 }
 
 std::vector<std::string_view> PersistentHistory::search(std::string_view prefix, size_t maxResults) const
@@ -423,10 +443,9 @@ std::vector<History::FuzzySearchResult> PersistentHistory::searchFuzzy(
     return results;
 }
 
-void PersistentHistory::flush()
+void PersistentHistory::write(std::vector<HistoryEntry> entries)
 {
-    if (!_dirty)
-        return;
+    std::erase_if(entries, [](auto const& entry) { return !entry.persisted; });
 
     // Create parent directories
     auto const parentDir = _filePath.parent_path();
@@ -440,11 +459,8 @@ void PersistentHistory::flush()
     emitter << YAML::Key << "version" << YAML::Value << 2;
     emitter << YAML::Key << "entries" << YAML::Value << YAML::BeginSeq;
 
-    for (auto const& entry: _richEntries)
+    for (auto const& entry: entries)
     {
-        if (!entry.persisted)
-            continue;
-
         auto const ts =
             std::chrono::duration_cast<std::chrono::seconds>(entry.lastExecuted.time_since_epoch()).count();
 
@@ -469,14 +485,12 @@ void PersistentHistory::flush()
 
     // Atomic write: write to .tmp, then rename
     auto const tmpPath = std::filesystem::path(_filePath.string() + ".tmp");
-    auto const content = std::string(emitter.c_str()) + '\n';
+    auto content = std::string(emitter.c_str()) + '\n';
     if (!_fs.writeFile(tmpPath, content))
         return;
 
-    if (!_fs.rename(tmpPath, _filePath))
-        return;
-
-    _dirty = false;
+    if (_fs.rename(tmpPath, _filePath))
+        _known = FileContent { .text = std::move(content), .entries = std::move(entries) };
 }
 
 void PersistentHistory::rebuildEntriesCache()
@@ -487,19 +501,19 @@ void PersistentHistory::rebuildEntriesCache()
         _entries.push_back(entry.command);
 }
 
-void PersistentHistory::evictIfNeeded()
+void PersistentHistory::evictIfNeeded(std::vector<HistoryEntry>& entries) const
 {
-    if (_richEntries.size() < _maxSize)
+    if (entries.size() < _maxSize)
         return;
 
     // Remove the oldest persisted entry with the lowest execution count
-    auto worstIt = _richEntries.end();
+    auto worstIt = entries.end();
     auto worstScore = std::numeric_limits<int64_t>::max();
 
-    for (auto it = _richEntries.begin(); it != _richEntries.end(); ++it)
+    for (auto it = entries.begin(); it != entries.end(); ++it)
     {
         // Combine recency (index) and frequency for eviction scoring
-        auto const age = static_cast<int64_t>(std::distance(_richEntries.begin(), it));
+        auto const age = static_cast<int64_t>(std::distance(entries.begin(), it));
         auto const score = (static_cast<int64_t>(it->executionCount) * 1000) + age;
         if (score < worstScore)
         {
@@ -508,8 +522,8 @@ void PersistentHistory::evictIfNeeded()
         }
     }
 
-    if (worstIt != _richEntries.end())
-        _richEntries.erase(worstIt);
+    if (worstIt != entries.end())
+        entries.erase(worstIt);
 }
 
 size_t PersistentHistory::importFish(std::filesystem::path const& path)

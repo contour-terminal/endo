@@ -162,7 +162,10 @@ int runPs(Context& context, std::span<CommandWord const> arguments)
     constexpr auto Columns = std::size_t { 6 };
     using Row = std::array<std::string, Columns>;
     auto rows = std::vector<Row> { Row { "PID", "PPID", "USER", "%CPU", "MEM", "COMMAND" } };
-    for (auto const& process: context.processList.listProcesses())
+    auto const processes = context.processList.listUnlessStopped(context.stop);
+    if (!processes)
+        return StoppedExitCode;
+    for (auto const& process: *processes)
     {
         rows.push_back(Row { std::to_string(process.pid),
                              std::to_string(process.ppid),

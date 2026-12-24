@@ -556,7 +556,10 @@ std::vector<NativeFunction> systemFunctions()
                 return { std::move(result) };
             }),
         native(
-            "ps", +[](Call& call) { return call.library().processes.list(); }),
+            "ps",
+            +[](Call& call) -> Stoppable<std::vector<ProcessInfo>> {
+                return { call.library().processes.list(call.stop()) };
+            }),
         native(
             "ls", +[](Call& call, Text path) { return call.library().files.list(path); }),
         native(

@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "PersistentHistory.hpp"
 #include "RequiredPaths.hpp"
@@ -106,25 +109,26 @@ TEST_CASE("PersistentHistory.markLastResult_does_not_persist_new_on_failure", "[
     CHECK(!fixture.fs.exists(fixture.dir / "history.yml"));
 }
 
-TEST_CASE("PersistentHistory.previously_persisted_unpersisted_on_failure", "[history]")
+TEST_CASE("PersistentHistory.known_command_stays_when_it_does_not_succeed", "[history]")
 {
     auto fixture = HistoryFixture {};
     auto& history = fixture.history;
 
-    // First: add and succeed
     history.add("git status");
     history.markLastResult(0);
     CHECK(history.richEntries().back().persisted);
 
-    // Run it again but fail
-    history.add("git status");
-    history.markLastResult(1);
-
-    // Should no longer be persisted after failure
-    CHECK(!history.richEntries().back().persisted);
+    // It fails, and is ended with Ctrl-C.
+    for (auto const exitCode: { 1, 130 })
+    {
+        CAPTURE(exitCode);
+        history.add("git status");
+        history.markLastResult(exitCode);
+        CHECK(history.richEntries().back().persisted);
+    }
 }
 
-TEST_CASE("PersistentHistory.failure_removes_from_disk_on_roundtrip", "[history]")
+TEST_CASE("PersistentHistory.failure_keeps_known_command_on_disk", "[history]")
 {
     auto fixture = HistoryFixture {};
     auto const filePath = fixture.dir / "history.yml";
@@ -141,7 +145,7 @@ TEST_CASE("PersistentHistory.failure_removes_from_disk_on_roundtrip", "[history]
         history.markLastResult(0);
     }
 
-    // Re-run "git status" with failure — should un-persist it
+    // Re-run "git status" with failure, which counts as a run
     {
         auto history = endo::PersistentHistory { fixture.fs };
         history.setFilePath(filePath);
@@ -152,14 +156,14 @@ TEST_CASE("PersistentHistory.failure_removes_from_disk_on_roundtrip", "[history]
         history.markLastResult(1);
     }
 
-    // Reload and verify only "cmake --build" survives
+    // Reload and verify that both are there, the one that failed as the latest
     {
         auto history = endo::PersistentHistory { fixture.fs };
         history.setFilePath(filePath);
         history.load();
 
-        REQUIRE(history.size() == 1);
-        CHECK(history.entries()[0] == "cmake --build");
+        CHECK(history.entries() == std::vector { "cmake --build"s, "git status"s });
+        CHECK(history.richEntries().back().executionCount == 2);
     }
 }
 
@@ -427,6 +431,86 @@ TEST_CASE("PersistentHistory.atomic_flush_uses_tmp", "[history]")
     CHECK(!fixture.fs.exists(filePath.string() + ".tmp"));
     // The actual file should exist
     CHECK(fixture.fs.exists(filePath));
+}
+
+TEST_CASE("PersistentHistory.shells_that_run_at_once_keep_each_others_lines", "[history]")
+{
+    auto fixture = HistoryFixture {};
+    auto const filePath = fixture.dir / "history.yml";
+    auto const succeed = [](endo::PersistentHistory& history, std::string line) {
+        history.add(std::move(line));
+        history.markLastResult(0);
+    };
+    succeed(fixture.history, "ls");
+    succeed(fixture.history, "make");
+
+    auto first = endo::PersistentHistory { fixture.fs };
+    first.setFilePath(filePath);
+    first.load();
+    auto second = endo::PersistentHistory { fixture.fs };
+    second.setFilePath(filePath);
+    second.load();
+
+    auto const stored = [&] {
+        auto history = endo::PersistentHistory { fixture.fs };
+        history.setFilePath(filePath);
+        history.load();
+        return history.entries();
+    };
+
+    succeed(first, "ls");
+    succeed(first, "from the first");
+    succeed(second, "from the second");
+
+    SECTION("a line of one does not undo those of the other")
+    {
+        CHECK(stored() == std::vector { "make"s, "ls"s, "from the first"s, "from the second"s });
+    }
+
+    SECTION("both count the runs of a line")
+    {
+        succeed(second, "ls");
+        auto history = endo::PersistentHistory { fixture.fs };
+        history.setFilePath(filePath);
+        history.load();
+        CHECK(history.richEntries().back().command == "ls");
+        CHECK(history.richEntries().back().executionCount == 3);
+    }
+
+    SECTION("a known line that fails stays, and so do those of the other")
+    {
+        first.add("make");
+        first.markLastResult(1);
+        CHECK(stored() == std::vector { "ls"s, "from the first"s, "from the second"s, "make"s });
+    }
+
+    SECTION("what one has cleared does not come back")
+    {
+        first.clear();
+        succeed(second, "date");
+        CHECK(stored() == std::vector { "date"s });
+    }
+}
+
+TEST_CASE("PersistentHistory.the_file_stays_within_maxSize", "[history]")
+{
+    auto fixture = HistoryFixture {};
+    auto const filePath = fixture.dir / "history.yml";
+    auto first = endo::PersistentHistory { fixture.fs, 2 };
+    first.setFilePath(filePath);
+    auto second = endo::PersistentHistory { fixture.fs, 2 };
+    second.setFilePath(filePath);
+
+    for (auto const* line: { "a", "b" })
+    {
+        first.add(line);
+        first.markLastResult(0);
+    }
+    second.add("c");
+    second.markLastResult(0);
+
+    second.load();
+    CHECK(second.entries() == std::vector { "b"s, "c"s });
 }
 
 // ---------------------------------------------------------------------------

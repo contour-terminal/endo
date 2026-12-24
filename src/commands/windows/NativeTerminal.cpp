@@ -9,7 +9,7 @@
 namespace endo::commands
 {
 
-std::unique_ptr<JobTerminal> nativeJobTerminal(core::platform::NativeHandle /*terminal*/)
+std::unique_ptr<JobTerminal> nativeJobTerminal(StandardHandles const& /*handles*/)
 {
     return nullptr;
 }

@@ -704,7 +704,7 @@ The library includes:
 - [x] Implement option/flag completion stub (`OptionCompleter.cpp` - placeholder for future --help parsing)
 - [x] Implement history-based suggestions (`HistoryCompleter.cpp` - prefix matching with recency scoring)
 - [x] Implement history abstraction (`History` interface, `InMemoryHistory` implementation)
-- [x] Implement persistent shell history (`PersistentHistory` - YAML-based disk persistence with frequency tracking, auto-import from fish/zsh/bash, atomic flush, failed command un-persistence on failure, link error checking — 18 tests)
+- [x] Implement persistent shell history (`PersistentHistory` - YAML-based disk persistence with frequency tracking, auto-import from fish/zsh/bash, atomic flush, new commands saved only after success, known ones kept on failure, link error checking — 18 tests)
 - [x] Fix invalid commands (program-not-found) persisting to history — set `_exitCode` in all command execution error paths (`builtinCallProcess`, `builtinCallProcessShellPiped`, `builtinCmdExec`, `builtinCmdExecPiped`, `builtinCmdExecPipedBackground`)
 - [x] Trim leading/trailing whitespace from history entries at `add()` entry point — `trimInPlace()` helper in `History.hpp`, applied in `InMemoryHistory`, `PersistentHistory`, and `AgentSession` message processing. Whitespace-only entries are cleared and rejected. Trimmed duplicates are properly deduplicated. — 6 new tests
 - [x] Implement completer orchestrator (`Completer.cpp` - coordinates providers, generates suggestions)
