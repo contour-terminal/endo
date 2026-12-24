@@ -338,14 +338,15 @@ namespace
             if (lambda != nullptr)
                 addCondition("result", lambda->type);
             for (auto const& clause: binding.clauses.conditions)
-                if (clause.self)
-                    addRemark(std::format("{}: {}",
-                                          clause.kind == syntax::ClauseKind::Ensures
-                                              ? (binding.parameters.empty() ? "type" : "result")
-                                              : selfOf(binding, *clause.self),
-                                          textOf(clause.range, namesIn(*clause.condition))));
+            {
+                auto const text = textOf(clause.range, namesIn(*clause.condition));
+                if (!clause.self)
+                    addRemark(text);
+                else if (clause.kind != syntax::ClauseKind::Ensures)
+                    addRemark(std::format("{}: {}", selfOf(binding, *clause.self), text));
                 else
-                    addRemark(textOf(clause.range, namesIn(*clause.condition)));
+                    addRemark(std::format("{}: {}", binding.parameters.empty() ? "type" : "result", text));
+            }
         }
 
         /// @return The function of this file that a value consists of, also through others, as `half` in
