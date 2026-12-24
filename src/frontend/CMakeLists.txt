@@ -1,5 +1,5 @@
 # The front end of the strict language: it reads source and produces the typed tree of
-# src/typedtree. It must not depend on CoreVM; src/CMakeLists.txt checks that.
+# src/typedtree.
 
 # Without what endo-write-limits writes, since that tool needs these files itself.
 add_library(endo-frontend-objects OBJECT

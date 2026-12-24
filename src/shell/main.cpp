@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/LogCategories.hpp>
-#include <endo-language/LogConfig.hpp>
+#include <shell/LogCategories.hpp>
+#include <shell/LogConfig.hpp>
 
 #include <core/Environment.hpp>
 #include <core/log/LogStore.hpp>

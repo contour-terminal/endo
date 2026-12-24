@@ -1,6 +1,4 @@
-# The formatters. Nothing here may depend on CoreVM; src/CMakeLists.txt checks that.
-
-# What `.endo-format` says, which both formatters read.
+# What `.endo-format` says.
 add_library(endo-format-config STATIC
     FormatConfig.hpp
     FormatConfig.cpp

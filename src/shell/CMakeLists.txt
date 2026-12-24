@@ -1,6 +1,5 @@
 # Endo Shell Runtime
 # This library contains the shell execution runtime, builtins, job control, etc.
-# It depends on the endo language library for parsing and IR generation.
 
 # Generate the build-derived version header (build/src/shell/EndoVersion.hpp),
 # includable as <shell/EndoVersion.hpp>. The ENDO_VERSION_* record it substitutes
@@ -160,6 +159,9 @@ add_library(endo-shell STATIC
     HelpPrinter.hpp
     HelpPrinter.cpp
     ScriptSource.hpp
+    LogCategories.hpp
+    LogCategories.cpp
+    LogConfig.hpp
     ScriptSource.cpp
     SixelCapability.cpp
 
@@ -179,13 +181,13 @@ find_package(Threads REQUIRED)
 
 # Platform-specific libraries
 if(WIN32)
-    target_link_libraries(endo-shell PUBLIC endo core::tui psapi)
+    target_link_libraries(endo-shell PUBLIC core::tui psapi ws2_32)
 else()
-    target_link_libraries(endo-shell PUBLIC endo core::tui Threads::Threads)
+    target_link_libraries(endo-shell PUBLIC core::tui Threads::Threads)
 endif()
 
 target_link_libraries(endo-shell PRIVATE endo-frontend)
-target_link_libraries(endo-shell PUBLIC endo-shell-common endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
+target_link_libraries(endo-shell PUBLIC core::log core::cli endo-lexer endo-shell-common endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
 if(ENDO_ENABLE_AGENT)
     target_link_libraries(endo-shell PUBLIC endo-agent)
     target_compile_definitions(endo-shell PUBLIC ENDO_ENABLE_AGENT=1)
@@ -237,9 +239,7 @@ if(NOT ENDO_STACKTRACE_NATIVE AND NOT MSVC)
 endif()
 
 # Expose the generated EndoVersion.hpp (build/src/shell/EndoVersion.hpp) as
-# <shell/EndoVersion.hpp> to this target and its dependents (e.g. endo-bin). The
-# binary-tree src dir is already inherited transitively from CoreVM; this makes
-# the dependency explicit rather than relying on that.
+# <shell/EndoVersion.hpp> to this target and its dependents (e.g. endo-bin).
 target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src>)
 
 target_compile_definitions(endo-shell PRIVATE
@@ -247,9 +247,6 @@ target_compile_definitions(endo-shell PRIVATE
     ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
 )
 
-if(ENDO_TRACE_VM)
-  target_compile_definitions(endo-shell PUBLIC ENDO_TRACE_VM)
-endif()
 
 add_executable(endo-bin
     main.cpp
