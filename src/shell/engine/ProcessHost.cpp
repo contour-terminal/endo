@@ -30,6 +30,34 @@ namespace
         wasPressed = true;
     }
 
+#if !defined(_WIN32)
+    /// @return Whether this process ignores a signal. Only asks: to ignore it for a moment, to learn
+    ///         what handled it before, would lose one that comes in that moment.
+    bool isIgnored(int signal) noexcept
+    {
+        struct sigaction present {};
+        return sigaction(signal, nullptr, &present) == 0 && present.sa_handler == SIG_IGN;
+    }
+#endif
+
+    /// Notes Ctrl-C from now on.
+    /// @param ignored What to do if this process ignores it.
+    /// @return What handled it before.
+    auto catchInterrupt(IgnoredInterrupt ignored) -> void (*)(int)
+    {
+#if defined(_WIN32)
+        // Nobody can ask here, so it is noted at first in any case.
+        auto* const before = std::signal(SIGINT, noteInterrupt);
+        if (before == SIG_IGN && ignored == IgnoredInterrupt::StaysIgnored)
+            std::ignore = std::signal(SIGINT, SIG_IGN);
+        return before;
+#else
+        if (ignored == IgnoredInterrupt::StaysIgnored && isIgnored(SIGINT))
+            return SIG_IGN;
+        return std::signal(SIGINT, noteInterrupt);
+#endif
+    }
+
     /// Whether SIGHUP has come.
     constinit std::atomic<bool> isHungUp = false;
 
@@ -64,10 +92,8 @@ void notePress() noexcept
 }
 
 InterruptCatcher::InterruptCatcher(IgnoredInterrupt ignored):
-    _claim { claimInterrupt() }, _before { std::signal(SIGINT, SIG_IGN) }
+    _claim { claimInterrupt() }, _before { catchInterrupt(ignored) }
 {
-    if (_before != SIG_IGN || ignored == IgnoredInterrupt::IsCaught)
-        std::ignore = std::signal(SIGINT, noteInterrupt);
 }
 
 InterruptCatcher::~InterruptCatcher()
@@ -76,8 +102,6 @@ InterruptCatcher::~InterruptCatcher()
         std::ignore = std::signal(SIGINT, _before);
 }
 
-// Neither of these two may ignore the signal for a moment, to learn what handled it before: one that comes in
-// that moment would be lost.
 HangUpCatcher::HangUpCatcher()
 {
 #if !defined(_WIN32)
@@ -99,8 +123,7 @@ bool heedsHangUp() noexcept
 #if defined(_WIN32)
     return false;
 #else
-    struct sigaction present {};
-    return sigaction(SIGHUP, nullptr, &present) == 0 && present.sa_handler != SIG_IGN;
+    return !isIgnored(SIGHUP);
 #endif
 }
 

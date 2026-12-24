@@ -7,6 +7,7 @@
 #include <shell/engine/TestSurroundings.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/PathUtils.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -608,7 +609,7 @@ TEST_CASE("SessionFiles.a_config_that_changes_the_folder")
     auto const back = [&](std::filesystem::path const& folder, std::filesystem::path const& current) {
         return std::format("endo: '{}' changed the folder; you are in '{}' again",
                            (fixture.home / folder / DirectoryConfigName).string(),
-                           endo::commands::fromSystemPath(fixture.home / current));
+                           core::platform::normalizePath(fixture.home / current));
     };
 
     // The user is where they wanted to go, and the config stays, also those further inside.
@@ -617,8 +618,8 @@ TEST_CASE("SessionFiles.a_config_that_changes_the_folder")
     CHECK(fixture.run("cd a/b && print next") == "b\nnext\n");
     CHECK(fixture.messages.take() == Texts { back("a", "a/b") });
     CHECK(system.variables.get("A") == "1");
-    CHECK(system.variables.get("PWD") == endo::commands::fromSystemPath(fixture.home / "a" / "b"));
-    CHECK(system.variables.get("OLDPWD") == endo::commands::fromSystemPath(fixture.home));
+    CHECK(system.variables.get("PWD") == core::platform::normalizePath(fixture.home / "a" / "b"));
+    CHECK(system.variables.get("OLDPWD") == core::platform::normalizePath(fixture.home));
     CHECK(fixture.run("print again") == "again\n");
     CHECK(fixture.run("cd -").empty());
     CHECK(system.variables.get("A") == std::nullopt);
@@ -629,7 +630,7 @@ TEST_CASE("SessionFiles.a_config_that_changes_the_folder")
     CHECK(fixture.run("cd c").empty());
     CHECK(fixture.messages.take().front() == back("c", "c"));
     CHECK(system.directory.currentDirectory() == fixture.home / "c");
-    CHECK(system.variables.get("PWD") == endo::commands::fromSystemPath(fixture.home / "c"));
+    CHECK(system.variables.get("PWD") == core::platform::normalizePath(fixture.home / "c"));
 }
 
 TEST_CASE("SessionFiles.failing_configs")
