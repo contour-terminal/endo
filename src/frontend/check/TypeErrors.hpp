@@ -31,6 +31,10 @@ class TypeErrors
     /// @param hint What to write instead; empty if there is no suggestion.
     void report(SourceRange range, std::string message, std::string hint = {});
 
+    /// Adds to the hint of the last error.
+    /// @param more What to add, without a space in front.
+    void addToHint(std::string_view more);
+
     /// Reports that an expression has the wrong type.
     /// @param expr The expression.
     /// @param expected The type that is needed.

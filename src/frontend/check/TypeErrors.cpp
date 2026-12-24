@@ -166,6 +166,12 @@ void TypeErrors::mismatch(
     }
 }
 
+void TypeErrors::addToHint(std::string_view more)
+{
+    if (!_entries.empty())
+        _entries.back().hint += more;
+}
+
 std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermId actual) const
 {
     if (isFloat(_unifier, expected) && expr != nullptr)

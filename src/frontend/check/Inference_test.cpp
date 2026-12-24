@@ -207,6 +207,9 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = R"(let f s n = s + "" + repeat 2 "a" - n)", .message = "'-' needs numbers, got str" },
     { .source = "let x = true + 1", .message = "1:9 '+' needs numbers, got bool" },
     { .source = "let x = \"a\" + 1", .message = "1:15 expected str, got i64 -> convert it with 'toText'" },
+    { .source = "let n = \"3\"\nlet x = n + 1",
+      .message =
+          "2:13 expected str, got i64 -> convert it with 'toText'; to calculate, write (parseI64 n)?" },
     { .source = "let f (x: 'a) = x + 1", .message = "a number is needed here, but 'a can be any type" },
     { .source = "let f (x: 'a) = checkedAdd x x",
       .message = "a number is needed here, but 'a can be any type" },

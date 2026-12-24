@@ -172,12 +172,20 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
             return;
         }
         auto const errorsBefore = _errors.count();
+        auto const isWithNumber = _unifier.isNumber(left) || _unifier.isNumber(right);
+        auto const& textSide = _unifier.is(left, Primitive::Str) ? *node.left : *node.right;
         give(*node.left, text, left);
         give(*node.right, text, right);
         if (_errors.count() == errorsBefore)
+        {
             give(expr, expected, text);
-        else
-            giveUp(expr, expected);
+            return;
+        }
+        // The output of a command is a text, and it can be meant as a number. A string is meant as a text.
+        auto const* const name = std::get_if<syntax::Name>(&textSide.node);
+        if (_errors.count() == errorsBefore + 1 && isWithNumber && name != nullptr)
+            _errors.addToHint(std::format("; to calculate, write (parseI64 {})?", name->name));
+        giveUp(expr, expected);
         return;
     }
 
