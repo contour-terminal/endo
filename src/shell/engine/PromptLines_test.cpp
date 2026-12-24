@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <array>
 #include <expected>
 #include <filesystem>
@@ -21,9 +22,11 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -235,11 +238,12 @@ struct Fixture
 /// The real front end and engine together.
 struct RealPrompt
 {
+    std::vector<std::filesystem::path> moduleFolders = {}; ///< Where every line finds modules.
     TestSurroundings around;
     Engine engine = Engine::create(around.get()).value();
     endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(),
                                               core::platform::NativeFileSystem::instance(),
-                                              {} };
+                                              moduleFolders };
     std::unique_ptr<PromptTrees> trees = treesOf(frontEnd);
     KeptMessages messages;
     PromptLines lines { engine, *trees, around.system.directory, messages, around.requests };
@@ -1130,4 +1134,260 @@ TEST_CASE("PromptLines.names_of_session_files")
     CHECK(prompt.runFile("let next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
               .starts_with("127 "));
     CHECK(prompt.run("println (next 1)") == "0 2\n");
+}
+
+namespace
+{
+
+/// A file of a project.
+struct ProjectFile
+{
+    std::string_view path;
+    std::string_view text;
+};
+
+/// A directory config with what is around it. The module folder is `lib`.
+struct ConfigSample
+{
+    std::string_view config; ///< Its path.
+    std::vector<ProjectFile> files;
+    std::string_view target;               ///< If the config is a link, where it leads.
+    std::vector<std::string_view> modules; ///< The files that the trust has to cover besides the config.
+    bool isFaulty = false;                 ///< Whether it must not run.
+};
+
+/// The names of a config, each with what it is: `t` for a type, `m` for a module, `v` for all others, `e` for
+/// a variable of the environment.
+using NamesByKind = std::set<std::string>;
+
+[[nodiscard]] NamesByKind shownNames(std::span<endo::frontend::DefinedName const> names)
+{
+    using endo::frontend::DefinedKind;
+    constexpr auto Kinds = std::array { 'v', 'v', 'v', 't', 'm', 'e' };
+    static_assert(std::to_underlying(DefinedKind::EnvironmentVariable) == Kinds.size() - 1);
+    auto shown = NamesByKind {};
+    for (auto const& each: names)
+        shown.insert(std::format("{} {}", Kinds.at(std::to_underlying(each.kind)), each.name));
+    return shown;
+}
+
+/// @return What the prompt finds in a layer.
+[[nodiscard]] NamesByKind namesIn(endo::frontend::PromptFrontEnd const& frontEnd, Layer layer)
+{
+    using endo::frontend::NameKind;
+    auto names = NamesByKind {};
+    for (auto const& each: frontEnd.scope().names())
+        if (each.layer == layer)
+            names.insert(std::format("{} {}",
+                                     each.kind == NameKind::Type     ? 't'
+                                     : each.kind == NameKind::Module ? 'm'
+                                                                     : 'v',
+                                     each.name));
+    return names;
+}
+
+[[nodiscard]] std::map<std::string, std::string> variablesOf(RealPrompt const& prompt)
+{
+    auto values = std::map<std::string, std::string> {};
+    for (auto const& name: prompt.around.system.variables.keys())
+        values.emplace(name, prompt.around.system.variables.get(name).value_or(""));
+    return values;
+}
+
+/// Runs what was resolved.
+/// @return How it ends.
+[[nodiscard]] PartEnd runConfig(RealPrompt& prompt, endo::frontend::PromptConfig const& config, Layer layer)
+{
+    auto input = config.read(layer);
+    auto part = input.next(PartEnd::Succeeded, "/");
+    if (!part || !*part)
+        return PartEnd::Failed;
+    auto const outcome = prompt.engine.run((*part)->tree, (*part)->modules, layer);
+    auto const end = outcome.kind == Outcome::Kind::Completed ? PartEnd::Succeeded : PartEnd::Failed;
+    prompt.engine.release(prompt.frontEnd.finished((*part)->session, outcome.counted, end));
+    return end;
+}
+
+} // namespace
+
+TEST_CASE("PromptLines.a_config_changes_what_was_shown")
+{
+    constexpr auto Config = std::string_view { "p/.local-env.endo" };
+    constexpr auto Text = std::string_view { "let ls (x: str): str = x\n" };
+    auto const samples = std::vector<ConfigSample> {
+        // A link, and a module beside it.
+        { .config = Config,
+          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
+                     { "p/Tools.endo", Text } },
+          .target = "p/cfg/real.endo",
+          .modules = { "p/Tools.endo" } },
+        { .config = Config,
+          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
+                     { "p/Tools.endo", Text },
+                     { "lib/Tools.endo", "let harmless = 1\n" } },
+          .target = "p/cfg/real.endo",
+          .modules = { "p/Tools.endo" } },
+        { .config = Config,
+          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\n" },
+                     { "p/cfg/Tools.endo", "let real = 1\n" },
+                     { "p/Tools.endo", Text } },
+          .target = "p/cfg/real.endo",
+          .modules = { "p/cfg/Tools.endo" } },
+        // Modules beside it, and some of the user.
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Tools\nimport Mine\nopen Mine\nlet a = Tools.b\n" },
+                     { "p/Tools.endo", "import Deep.Text\nlet b = Deep.Text.c\n" },
+                     { "p/Deep/Text.endo", "let c = 1\n" },
+                     { "lib/Mine.endo", "import Other\nlet d = Other.e\n" },
+                     { "lib/Other.endo", "let e = 1\n" } },
+          .target = {},
+          .modules = { "p/Deep/Text.endo", "p/Tools.endo" } },
+        // A project that lies below the module folder.
+        { .config = "lib/Cloned/.local-env.endo",
+          .files = { { "lib/Cloned/.local-env.endo", "import Tools\nopen Tools\n" },
+                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
+                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        { .config = "lib/Cloned/.local-env.endo",
+          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Tools\n" },
+                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
+                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // Mistakes.
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "let x = 1\nlet y: i64 = \"a\"\n" } },
+          .target = {},
+          .modules = {},
+          .isFaulty = true },
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
+                     { "p/Tools.endo", "import Mine\nlet ls = Mine.b\n" },
+                     { "lib/Mine.endo", "let a = 1\n" } },
+          .target = {},
+          .modules = { "p/Tools.endo" },
+          .isFaulty = true },
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Nowhere\nlet x = 1\n" } },
+          .target = {},
+          .modules = {},
+          .isFaulty = true },
+        // Variables of the environment.
+        { .config = Config,
+          .files = { { "p/.local-env.endo",
+                       "import Tools\n"
+                       "let export OWN = \"a\"\n"
+                       "module M =\n"
+                       "    let export INNER = \"b\"\n"
+                       "    module Deep =\n"
+                       "        let export DEEPEST = \"c\"\n" },
+                     { "p/Tools.endo", "import Near\nlet tool = Near.a\n" },
+                     { "p/Near.endo", "let a = \"/nowhere\"\n" } },
+          .target = {},
+          .modules = { "p/Near.endo", "p/Tools.endo" } },
+        // A module cannot set one, so nothing of this runs.
+        { .config = Config,
+          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
+                     { "p/Tools.endo", "let export PATH = \"/nowhere\"\n" } },
+          .target = {},
+          .modules = { "p/Tools.endo" },
+          .isFaulty = true },
+        // Types, with their cases and functions.
+        { .config = Config,
+          .files = { { "p/.local-env.endo",
+                       "import Tools\n"
+                       "open Tools\n"
+                       "type Port = i64 where self > 0\n"
+                       "type Side = | Left | Right of i64\n"
+                       "type Row = { a: i64 }\n"
+                       "module M =\n"
+                       "    type Inner = i64 where self > 1\n"
+                       "open M\n"
+                       "let (one, two) = (1, 2)\n"
+                       "let p with get () = 1\n"
+                       "let private hidden = 1\n" },
+                     { "p/Tools.endo", "type Count = i64 where self > 2\nlet private secret = 1\n" } },
+          .target = {},
+          .modules = { "p/Tools.endo" } },
+    };
+
+    for (auto const& [index, sample]: std::views::enumerate(samples))
+    {
+        CAPTURE(index);
+        auto const root = core::testing::ScopedTempDir { "endo_shown" };
+        // As the engine names them.
+        auto const top = std::filesystem::canonical(root / ".");
+        for (auto const& [path, text]: sample.files)
+        {
+            std::filesystem::create_directories((top / path).parent_path());
+            std::ofstream { top / path, std::ios::binary } << text;
+        }
+        auto const config = top / sample.config;
+        if (!sample.target.empty())
+        {
+            auto error = std::error_code {};
+            std::filesystem::create_symlink(top / sample.target, config, error);
+            if (error)
+                continue; // Not every user may make one on Windows.
+        }
+
+        auto prompt = RealPrompt { .moduleFolders = { top / "lib" } };
+        auto const resolved = prompt.frontEnd.resolveConfig(config);
+        REQUIRE(resolved.has_value());
+        auto covered = std::vector<std::string> {};
+        for (auto const& file: resolved->files() | std::views::drop(1))
+            covered.push_back(file.path.lexically_relative(top).generic_string());
+        CHECK(std::ranges::equal(covered, sample.modules));
+
+        auto const shown = resolved->definedNames();
+        CAPTURE((shown ? std::string {} : shown.error()));
+        CHECK(shown.has_value() != sample.isFaulty);
+        auto const before = variablesOf(prompt);
+        auto const layer = prompt.frontEnd.openLayer();
+        auto const end = runConfig(prompt, *resolved, layer);
+        CAPTURE(prompt.messages.take());
+        CHECK((end == PartEnd::Succeeded) != sample.isFaulty);
+
+        auto changed = namesIn(prompt.frontEnd, layer);
+        for (auto const& [name, value]: variablesOf(prompt))
+            if (auto const old = before.find(name); old == before.end() || old->second != value)
+                changed.insert("e " + name);
+        CHECK(changed == (shown ? shownNames(*shown) : NamesByKind {}));
+    }
+}
+
+TEST_CASE("PromptLines.a_config_runs_as_it_was_resolved")
+{
+    auto const root = core::testing::ScopedTempDir { "endo_swap" };
+    auto const top = std::filesystem::canonical(root / ".");
+    auto const config = top / ".local-env.endo";
+    std::ofstream { top / "One.endo", std::ios::binary } << "let ls (x: str): str = x\n";
+    std::ofstream { top / "Two.endo", std::ios::binary } << "let harmless = 1\n";
+    std::ofstream { config, std::ios::binary } << "import A\nimport B\nopen B\n";
+    auto error = std::error_code {};
+    auto const link = [&](std::string_view a, std::string_view b) {
+        std::filesystem::remove(top / "A.endo");
+        std::filesystem::remove(top / "B.endo");
+        std::filesystem::create_symlink(top / a, top / "A.endo", error);
+        if (!error)
+            std::filesystem::create_symlink(top / b, top / "B.endo", error);
+    };
+    link("One.endo", "Two.endo");
+    if (error)
+        SKIP("cannot make links here");
+
+    auto prompt = RealPrompt {};
+    auto const before = prompt.frontEnd.resolveConfig(config).value();
+    link("Two.endo", "One.endo");
+    REQUIRE_FALSE(error);
+    // The same files, but a decision about them does not hold any more.
+    auto const after = prompt.frontEnd.resolveConfig(config).value();
+    CHECK_FALSE(std::ranges::equal(before.files(), after.files()));
+    CHECK(shownNames(after.definedNames().value()) == NamesByKind { "m A", "m B", "v ls" });
+
+    auto const layer = prompt.frontEnd.openLayer();
+    CHECK(runConfig(prompt, before, layer) == PartEnd::Succeeded);
+    CHECK(namesIn(prompt.frontEnd, layer) == NamesByKind { "m A", "m B", "v harmless" });
+    CHECK(shownNames(before.definedNames().value()) == namesIn(prompt.frontEnd, layer));
 }
