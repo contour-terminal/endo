@@ -135,13 +135,8 @@ std::optional<PromptOnlyText> promptOnlyText(std::string_view name, std::span<st
             std::format("'{}' is only available at the prompt{}", name, info == nullptr ? "" : info->reason),
         .hint = std::string { info == nullptr ? "" : info->hint },
     };
-    // The keys of the user, unless they show or remove bindings, for which files have nothing.
-    if (name == "bind" && (words.empty() || words.front().starts_with('-')))
-        text.hint = "files can only make a binding, with Shell.bind in init.endo";
-    else if (name == "bind" && words.size() == 2)
-        text.hint = std::format(R"(write (Shell.bind "{}" "{}")? in init.endo)",
-                                syntax::shownCode(words[0]),
-                                syntax::shownCode(words[1]));
+    if (name == "bind")
+        text.hint = syntax::bindInFileHint(words | std::ranges::to<std::vector<std::string_view>>());
     return text;
 }
 

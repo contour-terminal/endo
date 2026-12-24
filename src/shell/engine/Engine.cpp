@@ -3,6 +3,7 @@
 
 #include <core/Overloaded.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
+#include <core/tui/KeyBindings.hpp>
 
 #include <algorithm>
 #include <array>
@@ -132,6 +133,10 @@ namespace
     /// Properties of the shell by their names, without functions.
     using Properties = std::map<std::string, std::optional<runtime::PropertyValue>, std::less<>>;
 
+    /// What keys do in the input line, by the names of the keys.
+    using Keys = std::
+        map<std::string, std::optional<std::pair<core::tui::KeyChord, core::tui::EditAction>>, std::less<>>;
+
     /// What a directory config has changed among things that have names, such as variables.
     /// @tparam Things They, in a map by name. An empty value there stands for none.
     template <typename Things>
@@ -238,6 +243,7 @@ namespace
     {
         Variables variables;
         Properties properties;
+        Keys keys;
         runtime::ShellFunctions functions;
         runtime::ShellFunctions completers;
     };
@@ -252,6 +258,7 @@ struct Engine::State
         std::vector<std::string> sessions;
         VariableChanges variables;
         Changes<Properties> properties; ///< Those that are no functions.
+        Changes<Keys> keys;             ///< Only a config itself changes them, as modules cannot.
         FunctionChanges functions;      ///< Those of properties.
         FunctionChanges completers;     ///< Those that complete the arguments of commands.
     };
@@ -274,6 +281,7 @@ struct Engine::State
     runtime::Host* host;                             ///< Never null.
     core::platform::ProcessEnvironment* environment; ///< Never null.
     runtime::ShellProperties* properties;            ///< Null if the shell has none.
+    core::tui::KeyBindings* bindings;                ///< Null if there is no input line.
     runtime::Session session;                        ///< What runs the programs.
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
     std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
@@ -302,6 +310,9 @@ struct Engine::State
     /// @return All properties with their values, but no functions.
     [[nodiscard]] Properties propertyValues() const;
 
+    /// @return All keys that do something.
+    [[nodiscard]] Keys keys() const;
+
     /// Undoes for modules that are needed now what leaving a layer has done: sets their variables again and
     /// the functions that complete arguments. Whatever somebody else has changed since then stays. Afterwards
     /// it is forgotten, so what the user changes later stays as well.
@@ -316,6 +327,10 @@ struct Engine::State
     /// Takes properties back.
     /// @param changes Those of a layer.
     void undoProperties(Changes<Properties> const& changes) const;
+
+    /// Takes key bindings back.
+    /// @param changes Those of a layer.
+    void undoKeys(Changes<Keys> const& changes) const;
 
     /// Takes back the functions that complete arguments, and remembers for the modules those that they had
     /// set.
@@ -425,6 +440,15 @@ Properties Engine::State::propertyValues() const
     return all;
 }
 
+Keys Engine::State::keys() const
+{
+    auto all = Keys {};
+    if (bindings != nullptr)
+        for (auto const& binding: bindings->bindings())
+            all.emplace(binding.first.toString(), binding);
+    return all;
+}
+
 void Engine::State::restoreModules(typedtree::Tree const& tree, std::span<typedtree::Tree const> modules)
 {
     auto needed = tree.usedModules() | std::ranges::to<std::set<std::string>>();
@@ -503,6 +527,18 @@ void Engine::State::undoProperties(Changes<Properties> const& changes) const
             std::ignore = properties->set(name, value->second.value());
 }
 
+void Engine::State::undoKeys(Changes<Keys> const& changes) const
+{
+    if (bindings == nullptr)
+        return;
+    std::ignore = changes.undoneIn(keys(), [this](std::string const&, Changes<Keys>::Change const& change) {
+        if (change.previous)
+            bindings->bind(change.previous->first, change.previous->second);
+        else if (change.own)
+            bindings->unbind(change.own->first);
+    });
+}
+
 Outcome Engine::State::run(typedtree::Tree const& tree,
                            std::span<typedtree::Tree const> modules,
                            frontend::Layer layer)
@@ -528,6 +564,7 @@ Before Engine::State::current() const
 {
     return { .variables = variables(),
              .properties = propertyValues(),
+             .keys = keys(),
              .functions = session.shellFunctions(),
              .completers = session.completers() };
 }
@@ -536,6 +573,7 @@ void Engine::State::noteChanges(LayerContents& contents, Before const& before) c
 {
     contents.variables.note(before.variables, variables());
     contents.properties.note(before.properties, propertyValues());
+    contents.keys.note(before.keys, keys());
     contents.functions.note(before.functions, session.shellFunctions());
     contents.completers.note(before.completers, session.completers());
 }
@@ -561,11 +599,13 @@ std::vector<ClosingFailure> Engine::State::leave(frontend::Layer layer, Presses&
     {
         contents.variables.passTo(later.variables);
         contents.properties.passTo(later.properties);
+        contents.keys.passTo(later.keys);
         contents.functions.passTo(later.functions);
         contents.completers.passTo(later.completers);
     }
     undoVariables(contents.variables);
     undoProperties(contents.properties);
+    undoKeys(contents.keys);
     session.setShellFunctions(contents.functions.undoneIn(session.shellFunctions()));
     undoCompleters(contents.completers);
     return failures;
@@ -587,6 +627,7 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
         return Engine { std::make_unique<State>(State { .host = &surroundings.host,
                                                         .environment = &surroundings.services.environment,
                                                         .properties = surroundings.properties,
+                                                        .bindings = surroundings.bindings,
                                                         .session = std::move(session),
                                                         .layers = {},
                                                         .loadedModules = {},

@@ -101,6 +101,7 @@ When you leave the folder, Endo takes back what the file has changed:
 
 - Variables get the value from before. One that the file has added is gone, and one that it has removed is back.
 - Properties of the shell, such as `Prompt.layout`, get the value from before too.
+- Keys do again what they did before.
 - What the file defines, such as an alias, is gone.
 
 The same happens if the file fails while it runs.
@@ -109,8 +110,8 @@ Some things stay:
 
 - What you have changed yourself since then. If you set `EDITOR` at the prompt after the file has set it, your
   value stays.
+  The same holds for a key that you have bound or unbound.
 - The working directory, with `PWD` and `OLDPWD`.
-- Key bindings.
 
 **Modules run only once.** If the file imports a module, the module's top-level code runs the first time and not
 each time you enter the folder. Endo sets the variables of the module again, but not one that you have changed
@@ -459,13 +460,19 @@ bind --reset            # back to the defaults
 bind --help             # actions and names of keys
 ```
 
-In `init.endo`, use the function. It gives a `result`, so a `?` stands behind it:
+In `init.endo` and in a directory config, use the functions. They give a `result`, so a `?` stands behind them:
 
 <!-- strict: stand-in -->
 <!-- endo-no-check -->
 ```endo
-(Shell.bind "ctrl+y" "yank")?
+uses state
+
+(Shell.bind "ctrl+y" "yank")?   // bind a key to an action
+(Shell.unbind "ctrl+z")?        // remove a binding
+(Shell.resetBindings ())?       // back to the defaults
 ```
+
+What a [directory config](#directory-configurations) has bound or removed is given back when you leave the folder.
 
 ### Key Format
 

@@ -587,6 +587,11 @@ TEST_CASE("Library.values_cross")
                           R"(path = "/w/file" }])" },
             { .build = [](Program& p) { return p.of("Shell.bind", { p.text("ctrl+y"), p.text("yank") }); },
               .expected = R"(Error { code = 126; message = "Shell.bind: there is no shell here" })" },
+            { .build = [](Program& p) { return p.of("Shell.unbind", { p.text("ctrl+y") }); },
+              .expected = R"(Error { code = 126; message = "Shell.unbind: there is no shell here" })" },
+            { .build = [](Program& p) { return p.of("Shell.resetBindings", {}); },
+              .expected =
+                  R"(Error { code = 126; message = "Shell.resetBindings: there is no shell here" })" },
             { .build = [](Program& p) { return p.of("ps", {}); },
               .expected =
                   R"([{ pid = 7; ppid = 1; user = "me"; cpu = 1.5; mem = 2 KB; command = "endo" }])" },

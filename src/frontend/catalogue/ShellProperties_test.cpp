@@ -311,6 +311,7 @@ TEST_CASE("Shell properties: a completer can read them, but not set them", "[fro
 constexpr auto CallsOfShell = std::to_array<std::pair<std::string_view, std::string_view>>({
     { "Shell.bind", R"((Shell.bind "ctrl+t" "transpose")?)" },
     { "Shell.loadEnvironment", R"((Shell.loadEnvironment "vcvarsall.bat" ["x64"])?)" },
+    { "Shell.unbind", R"((Shell.unbind "ctrl+t")?)" },
     { "Shell.setUserVariable", R"((Shell.setUserVariable "NAME" "value")?)" },
 });
 

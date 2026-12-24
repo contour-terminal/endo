@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,10 @@ constexpr auto MaxRepeatedCode = std::size_t { 60 };
 {
     return code.size() <= MaxRepeatedCode ? code : std::string_view { "…" };
 }
+
+/// @param words The arguments of the prompt's `bind`, as they are written.
+/// @return What a file writes instead: the function that does the same, if there is one.
+[[nodiscard]] std::string bindInFileHint(std::span<std::string_view const> words);
 
 /// A string `$'…'`.
 struct DollarString

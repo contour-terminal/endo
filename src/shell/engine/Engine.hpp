@@ -19,6 +19,11 @@
 /// Runs the trees of a prompt on Isoline, in one session. The shell knows nothing of src/codegen and
 /// src/runtime but this.
 
+namespace core::tui
+{
+class KeyBindings;
+}
+
 namespace endo::runtime
 {
 class Host;
@@ -102,6 +107,8 @@ struct Surroundings
     runtime::natives::Library& library; ///< The system, for the library.
     commands::Services services;        ///< The system, for commands. Must know the same variables.
     runtime::ShellProperties* properties = nullptr; ///< The properties of the shell; null if there are none.
+    /// The keys of the input line, which programs change by way of the services; null if there is none.
+    core::tui::KeyBindings* bindings = nullptr;
     /// Shows the values of bare expressions; null if they are printed as text.
     runtime::ValueDisplay* display = nullptr;
 };
@@ -192,10 +199,10 @@ class Engine
     [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
 
     /// Closes what the commands of a layer have left open, the last first. What a config has set, replaced or
-    /// removed gets back what was there before: variables, properties of the shell, and functions for
-    /// completion. But what somebody else has changed since then stays, and so do `$?`, the working directory
-    /// and its variables `PWD` and `OLDPWD`. If a later layer has changed the same, its value stays, and the
-    /// one from before comes back when that is left.
+    /// removed gets back what was there before: variables, properties of the shell, key bindings, and
+    /// functions for completion. But what somebody else has changed since then stays, and so do `$?`, the
+    /// working directory and its variables `PWD` and `OLDPWD`. If a later layer has changed the same, its
+    /// value stays, and the one from before comes back when that is left.
     ///
     /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
     /// not closed any more.

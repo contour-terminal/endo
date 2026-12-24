@@ -584,6 +584,12 @@ val Completion.text : Completion -> str
 /// Binds a key to an action of the input line, such as `"ctrl+t"` to `"transpose"`: key, action.
 val Shell.bind : str -> str -> result<unit, Error> uses state
 
+/// Removes what a key does in the input line, such as `"ctrl+t"`: key.
+val Shell.unbind : str -> result<unit, Error> uses state
+
+/// Gives all keys of the input line the actions back that they have in a new shell.
+val Shell.resetBindings : unit -> result<unit, Error> uses state
+
 /// Runs a script of another shell, `.sh`, `.ps1` or on Windows `.cmd`, and takes over what it does to the
 /// variables of the environment: script, arguments.
 val Shell.loadEnvironment : str -> list<str> -> result<unit, Error> uses process, env, fs.read, state
