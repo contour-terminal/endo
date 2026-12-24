@@ -4,6 +4,6 @@
 # expect: 3
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "one\ntwo\nthree" | wc -l

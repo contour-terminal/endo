@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The body of a seq has no effects
+# expect-error: a 'seq' has to be pure, but this uses random
+# mode: check
+
+uses console
+
+let xs = seq { yield (rand 1 2) }
+ignore xs

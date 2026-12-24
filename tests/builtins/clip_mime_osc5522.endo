@@ -6,6 +6,6 @@
 # expect-clipboard-type: text/html
 # mode: check
 
-uses console, process
+uses console
 
 & clip -t text/html "<b>x</b>"

@@ -6,7 +6,7 @@
 
 # Left as written, since `with` and the accessors stand on the line of the name.
 # endo format off
-uses console
+uses console, state
 
 let mut _value: bigint = 10
 let Value with get () = _value and set (v) = _value <- v

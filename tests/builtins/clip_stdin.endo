@@ -4,6 +4,6 @@
 # expect-clipboard: hi\n
 # mode: check
 
-uses console, process
+uses console
 
 & echo hi | clip

@@ -9,6 +9,6 @@ nothing to see here
 # aux-file: dir/b.txt
 has a needle
 # main-file:
-uses console, process, fs.read
+uses console, fs.read
 
 & grep -rI --color=never needle dir

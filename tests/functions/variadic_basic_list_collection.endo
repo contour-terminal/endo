@@ -3,7 +3,7 @@
 # description: Variadic parameter collects extra args into a list
 # mode: check
 
-uses console
+uses none
 
 let f ...xs = xs
 

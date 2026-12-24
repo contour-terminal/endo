@@ -28,16 +28,11 @@ let closedByHand (path: str) (work: FileHandle -> 'a): option<'a>
         Some made
     | Error _ -> None
 
-let withLines (path: str): option<(FileHandle, seq<result<option<str>, str>>)>
+let withLines (path: str): option<(FileHandle, (unit -> list<result<option<str>, str>> uses fs.read))>
     uses fs.read, fs.write
   =
     match File.open path "r" with
-    | Ok file ->
-        let lines = seq {
-            yield (File.readLine file)
-            yield (File.readLine file)
-        }
-        Some (file, lines)
+    | Ok file -> Some (file, fun () -> [File.readLine file; File.readLine file])
     | Error _ -> None
 
 match withFile path (fun file -> File.readLine file) with
@@ -45,6 +40,6 @@ match withFile path (fun file -> File.readLine file) with
 | Error message -> println message
 println (closedByHand path (fun file -> File.readLine file))
 match withLines path with
-| Some (_file, lines) -> println (Seq.toList lines)
+| Some (_file, lines) -> println (lines ())
 | None -> ()
 ignore (File.delete path)

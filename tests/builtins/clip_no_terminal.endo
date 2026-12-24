@@ -6,6 +6,6 @@
 # expect: clip: no controlling terminal to send the clipboard sequence to
 # mode: check
 
-uses console, process
+uses console
 
 & clip text 2>&1

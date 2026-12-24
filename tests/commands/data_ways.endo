@@ -15,7 +15,7 @@
 # expect: the words of a function: true true false
 # mode: check
 
-uses console, process, fs.read, fs.write
+uses console, fs.read, fs.write
 
 type Target = { name: str; more: list<str> }
 

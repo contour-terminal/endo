@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A loop that nothing shows to end
+# expect-error: this script may never finish, since nothing shows that the loop in line 10 ends
+# mode: check
+
+uses console
+
+let mut n = 1
+while n > 0 do
+    println n
+    n <- n * 2

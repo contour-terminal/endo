@@ -3,7 +3,7 @@
 # description: Guard with negative check
 # mode: check
 
-uses console
+uses none
 
 let r =
     match -5 with

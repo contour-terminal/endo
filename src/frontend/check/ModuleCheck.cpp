@@ -60,6 +60,8 @@ void examineEffects(TypedFile& file,
 {
     if (step.checks == EffectChecks::Off)
         return;
+    if (step.modules == ImportedModules::Unreadable)
+        return;
     // A module with an error in its types tells nothing about its effects. That is reported there.
     // Without an error anywhere, what a module does not tell counts as if it could do anything.
     if (step.modules == ImportedModules::Faulty

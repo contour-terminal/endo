@@ -18,6 +18,12 @@ Endo has a new language, and files for older versions need changes.
 - Programs are compiled to WebAssembly and run by [Isoline](https://github.com/contour-terminal/isoline)
 - `endo check` checks files without running them
 - Commands in files begin with `&`; one that fails ends the script unless it is handled
+- Files say what they do, as in `uses console, fs.read`, and so do functions that other files can use. A script that does
+  more than its `uses` line says does not run; `endo check --fix` writes what is missing
+- A directory config (`.local-env.endo`) without a right `uses` line does not run any more. Run `endo check --fix` on it,
+  look at the change, and allow it again with `dirconfig allow`. In `init.endo` and files that it sources, a missing line
+  is a warning, and they run
+- A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
 
 **Shell**
 

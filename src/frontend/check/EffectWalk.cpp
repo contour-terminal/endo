@@ -633,7 +633,7 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
     if (let.kind == syntax::LetKind::Use)
         finishLater(target);
     if (let.visibility == syntax::Visibility::Exported)
-        exportVariable(target);
+        exportVariable(nameIn(target), target.range);
 }
 
 void EffectWalk::define(syntax::Let const& let, Level level)

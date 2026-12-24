@@ -4,7 +4,7 @@
 # needs-endo:
 
 # aux-file: hello.endo
-uses process
+uses console
 
 & echo hello from script
 # main-file:

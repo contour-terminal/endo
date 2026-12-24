@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A measure that nothing changes
+# expect-error: nothing in this 'decreases' changes from one call to the next
+# mode: check
+
+uses none
+
+let rec f (n: i64) (m: i64): i64
+    decreases m
+  =
+    if n == 0 then 0
+    else f (n - 1) m
+
+ignore (f 1 1)

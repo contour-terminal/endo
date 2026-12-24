@@ -3,7 +3,7 @@
 # description: A double-quoted program path supports $-interpolation, like a quoted argument
 # mode: check
 
-uses console, env, process
+uses none
 
 let dir = "X:/Workspace/!Programme/CLI-Tools"
 

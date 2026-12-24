@@ -6,7 +6,7 @@
 # expect:
 # mode: check
 
-uses console
+uses console, state
 
 let private mut celsius = 20.0
 

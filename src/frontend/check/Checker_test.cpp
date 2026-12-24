@@ -139,7 +139,11 @@ class Counter
         if constexpr (requires { part.uses->effects; })
             uses += part.uses ? 1 : 0;
         if constexpr (std::is_same_v<Part, syntax::Clause>)
+        {
             ++clauses;
+            if constexpr (requires { part.kind == syntax::ClauseKind::Decreases; })
+                measures += part.kind == syntax::ClauseKind::Decreases ? 1 : 0;
+        }
         if constexpr (std::is_same_v<Part, syntax::CommandExpr>)
             ++commands;
         if constexpr (std::is_same_v<Part, syntax::Assert> || std::is_same_v<Part, syntax::Assume>)
@@ -154,6 +158,7 @@ class Counter
 
     std::size_t uses = 0;
     std::size_t clauses = 0;
+    std::size_t measures = 0; ///< Those of the clauses that are a `decreases`.
     std::size_t commands = 0;
     std::size_t claims = 0;
     std::size_t conditions = 0;
@@ -207,7 +212,7 @@ class BrokenSource final: public ModuleSource
 TEST_CASE("Checker: a program and its modules in a fixed order")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import C\nimport A\nprintln (A.next (C.next 1))\n" },
+        { .path = "/a.endo", .content = "uses console\nimport C\nimport A\nprintln (A.next (C.next 1))\n" },
         { .path = "/A.endo", .content = "import B\nlet next (n: i64): i64 = B.next n\n" },
         { .path = "/B.endo", .content = "let next (n: i64): i64 = n + 1\n" },
         { .path = "/C.endo", .content = "import B\nlet next (n: i64): i64 = B.next n\n" },
@@ -247,7 +252,8 @@ TEST_CASE("Checker: the kind of a file comes from its name")
 
 TEST_CASE("Checker: the types of a session file belong to its session")
 {
-    auto const result = resultOf("type Point = { x: i64 }\nlet p = { x = 1 }\nprintln p.x\n", "/init.endo");
+    auto const result =
+        resultOf("uses console\ntype Point = { x: i64 }\nlet p = { x = 1 }\nprintln p.x\n", "/init.endo");
     REQUIRE(result.tree);
     CHECK(typedtree::isSessionName(result.tree->moduleName()));
     CHECK(testing::mistakesOf(*result.tree).empty());
@@ -282,8 +288,8 @@ TEST_CASE("Checker: a module is checked once and reported in every call")
 TEST_CASE("Checker: a tree that was made once is given to every program")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Lib\nprintln Lib.n\n" },
-        { .path = "/b.endo", .content = "import Lib\nprintln Lib.n\n" },
+        { .path = "/a.endo", .content = "uses console\nimport Lib\nprintln Lib.n\n" },
+        { .path = "/b.endo", .content = "uses console\nimport Lib\nprintln Lib.n\n" },
         { .path = "/Lib.endo", .content = "let n = 1\n" },
     } };
     auto const ofA = workspace.check("/a.endo");
@@ -296,7 +302,7 @@ TEST_CASE("Checker: a tree that was made once is given to every program")
 TEST_CASE("Checker: a module with another text is another module")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Lib\nprintln (Lib.n + 1)\n" },
+        { .path = "/a.endo", .content = "uses console\nimport Lib\nprintln (Lib.n + 1)\n" },
         { .path = "/Lib.endo", .content = "let n = 1\n" },
     } };
     CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree\n/Lib.endo tree\n");
@@ -315,19 +321,21 @@ TEST_CASE("Checker: programs with different modules of one name")
     auto const number = std::string { "type Line = { text: i64 }\nlet read (l: Line): i64 = l.text\n" };
     auto workspace = Workspace { {
         { .path = "/p/a.endo",
-          .content = "import Text\nimport Tools.Make\nimport Tools.Text\n"
+          .content = "uses console\nimport Text\nimport Tools.Make\nimport Tools.Text\n"
                      "println (Tools.Text.read (Tools.Make.make \"a\"))\n"
                      "println (Text.read { Text.Line.text = 1 })\n" },
         { .path = "/p/wrong.endo",
-          .content = "import Text\nimport Tools.Make\nprintln (Text.read (Tools.Make.make \"a\"))\n" },
+          .content =
+              "uses console\nimport Text\nimport Tools.Make\nprintln (Text.read (Tools.Make.make \"a\"))\n" },
         { .path = "/p/Text.endo", .content = number },
         { .path = "/p/Tools/Text.endo", .content = text },
         { .path = "/p/Tools/Make.endo",
           .content = "import Text\nlet make (s: str): Text.Line = { text = s }\n" },
         { .path = "/p/Tools/b.endo",
-          .content = "import Make\nimport Text\nprintln (Text.read (Make.make \"a\"))\n" },
+          .content = "uses console\nimport Make\nimport Text\nprintln (Text.read (Make.make \"a\"))\n" },
         { .path = "/q/c.endo",
-          .content = "import Text\nlet l: Text.Line = { text = true }\nprintln (Text.read l)\n" },
+          .content =
+              "uses console\nimport Text\nlet l: Text.Line = { text = true }\nprintln (Text.read l)\n" },
         { .path = "/q/Text.endo",
           .content = "type Line = { text: bool }\nlet read (l: Line): bool = l.text\n" },
     } };
@@ -383,7 +391,7 @@ TEST_CASE("Checker: a file that is no UTF-8")
 {
     auto const bytes = GENERATE(as<std::string> {}, "let x = \xFF", "# \xE4\nlet = )", "\xFF\xFEl");
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Lib\nprintln (Lib.f 1)\n" },
+        { .path = "/a.endo", .content = "uses console\nimport Lib\nprintln (Lib.f 1)\n" },
         { .path = "/Lib.endo", .content = "let f (n: i64): i64 = n\n" + bytes },
     } };
     CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo\n/Lib.endo\n  2: this is not valid UTF-8\n");
@@ -499,21 +507,21 @@ TEST_CASE("Checker: names that nothing uses are a warning")
     auto const sample = GENERATE(values<Unused>({
         { "let x = 42", "x " },
         { "let _x = 42", "" },
-        { "let (x, y) = (1, 2)\nprintln x", "y " },
+        { "uses console\nlet (x, y) = (1, 2)\nprintln x", "y " },
         { "let export X = 42", "" },
         { "let f (x: i64) (y: i64) = x", "" },
         { "let private f (x: i64) = x", "f " },
-        { "let private f (x: i64) = x\nprintln (f 1)", "" },
+        { "uses console\nlet private f (x: i64) = x\nprintln (f 1)", "" },
         { "let f (x: i64): i64 = let y = 5 in x", "y " },
         { "let f (x: i64) =\n    let a = x\n    let b = a\n    x\nlet g (x: i64) =\n    let a = x\n    a",
           "b " },
         { "let f (x: i64) =\n    let a = x\n    let a = a + 1\n    a", "" },
         { "let f (x: i64) =\n    let a = x\n    fun () -> a", "" },
-        { "module M =\n    let private a = 1\n    let b = 2\nprintln M.b", "a " },
+        { "uses console\nmodule M =\n    let private a = 1\n    let b = 2\nprintln M.b", "a " },
         { "let x = 1\nlet private y = 2", "y ", "/Lib.endo" },
         { "let x = 1", "", "/init.endo" },
         // It can be a result of the mistake.
-        { "let total = 1\nprintln totl", "" },
+        { "uses console\nlet total = 1\nprintln totl", "" },
     }));
     CAPTURE(sample.source);
     auto const result = resultOf(std::string { sample.source } + '\n', std::string { sample.path });
@@ -531,14 +539,14 @@ TEST_CASE("Checker: names that nothing uses are a warning")
 TEST_CASE("Checker: a '.endoi' beside a module is a warning at the import")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Lib\nprintln (Lib.f 1)\n" },
+        { .path = "/a.endo", .content = "uses console\nimport Lib\nprintln (Lib.f 1)\n" },
         { .path = "/Lib.endo", .content = "let f (n: i64): i64 = n\n" },
         { .path = "/Lib.endoi", .content = "val g : i64 -> i64\n" },
     } };
     auto const results = workspace.check("/a.endo");
     CHECK(
         summaryOf(results)
-        == "/a.endo tree\n  1: 'Lib.endoi' is not read, and not compared with the module\n/Lib.endo tree\n");
+        == "/a.endo tree\n  2: 'Lib.endoi' is not read, and not compared with the module\n/Lib.endo tree\n");
 
     // One that the command has written belongs there.
     workspace.write("/Lib.endoi", std::format("{}\n\nval f : (n: i64) -> i64\n", SignatureHeader));
@@ -547,8 +555,8 @@ TEST_CASE("Checker: a '.endoi' beside a module is a warning at the import")
 
 TEST_CASE("Checker: a warning does not prevent the tree")
 {
-    auto const result =
-        resultOf("let f (n: i64): i64 =\n    match n with\n    | _ -> 1\n    | 2 -> 3\nprintln (f 1)\n");
+    auto const result = resultOf(
+        "uses console\nlet f (n: i64): i64 =\n    match n with\n    | _ -> 1\n    | 2 -> 3\nprintln (f 1)\n");
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().severity == Severity::Warning);
     CHECK(result.isCorrect());
@@ -557,7 +565,7 @@ TEST_CASE("Checker: a warning does not prevent the tree")
 
 TEST_CASE("Checker: what is not checked is listed with its place")
 {
-    auto const result = resultOf("uses io\n"
+    auto const result = resultOf("uses none\n"
                                  "type Port = i64 where self > 0\n"
                                  "let half (n: i64 where self > 0): i64 uses none\n"
                                  "    requires n > 0\n"
@@ -619,7 +627,7 @@ TEST_CASE("Checker: what waits for a proof once it is known what ends")
 
 TEST_CASE("Checker: a command has a tree and is not listed as not checked")
 {
-    auto const result = resultOf("& git status\nprintln \"a\"\n");
+    auto const result = resultOf("uses process\n& git status\nprintln \"a\"\n");
     CHECK(result.isCorrect());
     CHECK(result.waiting.empty());
     CHECK(result.notSupported.empty());
@@ -702,8 +710,8 @@ TEST_CASE("Checker: a file is examined without lowering")
 TEST_CASE("Checker: to examine a file changes nothing for the results")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Lib\nimport Bad\nprintln Lib.n\n" },
-        { .path = "/b.endo", .content = "import Lib\nprintln Lib.n\n" },
+        { .path = "/a.endo", .content = "uses console\nimport Lib\nimport Bad\nprintln Lib.n\n" },
+        { .path = "/b.endo", .content = "uses console\nimport Lib\nprintln Lib.n\n" },
         { .path = "/Lib.endo", .content = "let n = 1\n" },
         { .path = "/Bad.endo", .content = "let n: i64 = \"a\"\n" },
     } };
@@ -721,7 +729,8 @@ TEST_CASE("Checker: to examine a file changes nothing for the results")
 TEST_CASE("Checker: only the latest text of a file is kept")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import Top\nimport Other\nprintln (Top.n + Other.n)\n" },
+        { .path = "/a.endo",
+          .content = "uses console\nimport Top\nimport Other\nprintln (Top.n + Other.n)\n" },
         { .path = "/Top.endo", .content = "import Mid\nlet n = Mid.n\n" },
         { .path = "/Mid.endo", .content = "import Lib\nlet n = Lib.n\n" },
         { .path = "/Lib.endo", .content = "let n = 0\n" },
@@ -752,7 +761,7 @@ TEST_CASE("Checker: an error is reported whatever was reported before")
     auto const wrongText = std::string { "/A.endo 2 expected str, got i64\n" };
     auto const wrongBool = std::string { "/A.endo 2 expected bool, got i64\n" };
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import A\nprintln (A.g 1)\n" },
+        { .path = "/a.endo", .content = "uses console\nimport A\nprintln (A.g 1)\n" },
         { .path = "/A.endo", .content = "import B\nlet g (n: i64): i64 = B.f n\n" },
     } };
     // B has no error itself, but A has one because of it.
@@ -844,7 +853,7 @@ TEST_CASE("Checker: an error of a module behind links is there once in each call
 TEST_CASE("Checker: files that come and go")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import A\nprintln A.n\n" },
+        { .path = "/a.endo", .content = "uses console\nimport A\nprintln A.n\n" },
         { .path = "/A.endo", .content = "import New\nlet n = New.n\n" },
     } };
     auto const summary = [&] {
@@ -873,7 +882,7 @@ TEST_CASE("Checker: files that come and go")
 TEST_CASE("Checker: nothing stays of a module that was no UTF-8")
 {
     auto workspace = Workspace { {
-        { .path = "/a.endo", .content = "import A\nprintln A.n\n" },
+        { .path = "/a.endo", .content = "uses console\nimport A\nprintln A.n\n" },
         { .path = "/A.endo", .content = "import B\nlet n = B.n\n" },
         { .path = "/B.endo", .content = "let n = \xFF\n" },
     } };
@@ -1031,8 +1040,10 @@ TEST_CASE("Checker: every program of the corpus")
         for (auto const& entry: result.waiting)
             ++listed[entry.word];
         CHECK(!listed.contains("uses"));
-        CHECK(listed["requires"] + listed["ensures"] + listed["invariant"] + listed["decreases"]
-              == counter.clauses);
+        CHECK(listed["requires"] + listed["ensures"] + listed["invariant"]
+              == counter.clauses - counter.measures);
+        // One that is not needed, since only a part of a value is passed on, waits for nothing.
+        CHECK(listed["decreases"] <= counter.measures);
         CHECK(listed["where"] == counter.conditions);
         CHECK(listed["assert"] + listed["assume"] == counter.claims);
         CHECK(!listed.contains("command"));
@@ -1087,11 +1098,11 @@ TEST_CASE("Checker: the path of a file tells what it can do with the shell's pro
           "[frontend][checker][properties]")
 {
     auto const set = std::string { "Prompt.spacing <- 0" };
-    auto files =
-        Workspace { { FileEntry { .path = "/c/init.endo", .content = set },
-                      FileEntry { .path = "/c/completers/a.endo", .content = set },
-                      FileEntry { .path = "/c/completers/b.endo", .content = "let x = Prompt.spacing" },
-                      FileEntry { .path = "/c/script.endo", .content = set } } };
+    auto files = Workspace { { FileEntry { .path = "/c/init.endo", .content = "uses state\n" + set },
+                               FileEntry { .path = "/c/completers/a.endo", .content = set },
+                               FileEntry { .path = "/c/completers/b.endo",
+                                           .content = "uses state\nlet x = Prompt.spacing" },
+                               FileEntry { .path = "/c/script.endo", .content = set } } };
     auto const messagesOf = [&](std::string const& path) {
         auto const results = files.check(path);
         REQUIRE(results.size() == 1);

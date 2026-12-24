@@ -574,6 +574,7 @@ def check_directory_config(endo: str, home: str) -> None:
     config = os.path.join(project, ".local-env.endo")
     os.mkdir(project)
     text = (
+        "uses env, state\n"
         "let harmless = 1\n"
         "let ls (x: str): str = x\n"
         "let say_config ...words = & echo config says ...words\n"
@@ -689,7 +690,7 @@ def check_start(endo: str, home: str) -> None:
 def check_calls(endo: str, home: str) -> None:
     """How else the shell can be started: with a text, or with a script on standard input."""
     environment = {"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "ENDO_SHLVL": "4"}
-    script = 'println (env "ENDO_SHLVL")\nprintln (length args)\n'
+    script = 'uses console, env\nprintln (env "ENDO_SHLVL")\nprintln (length args)\n'
     hint = "endo -c"
     for arguments, given, code, expected in (
         (["-c", "let = 1"], "", 1, "stdin:1:"),

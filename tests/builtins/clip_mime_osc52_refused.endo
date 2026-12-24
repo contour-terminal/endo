@@ -6,6 +6,6 @@
 # expect: clip: terminal only supports OSC 52 (plain text); cannot copy this MIME type
 # mode: check
 
-uses console, process
+uses console
 
 & clip -t image/png x 2>&1

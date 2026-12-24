@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A script that does something without a uses line
+# expect-error: this script uses console, since it calls 'println' in line 7
+# mode: check
+
+println 1

@@ -3,6 +3,6 @@
 # description: Binary comparison gt
 # mode: check
 
-uses console
+uses none
 
 let x = 5 > 3

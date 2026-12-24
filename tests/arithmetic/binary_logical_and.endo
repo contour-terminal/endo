@@ -3,6 +3,6 @@
 # description: Binary logical and
 # mode: check
 
-uses console
+uses none
 
 let x = true && false

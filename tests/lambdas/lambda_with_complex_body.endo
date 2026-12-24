@@ -3,6 +3,6 @@
 # description: Lambda with complex expression body
 # mode: check
 
-uses console
+uses none
 
 let result: bigint = (_ * _ + _) 5
