@@ -327,6 +327,25 @@ def check_init(endo: str, home: str) -> None:
     shell.has_ended()
 
 
+def check_idle_prompt(endo: str, home: str) -> None:
+    """A prompt that nobody uses is not drawn again and again, whatever its layout."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    for layout in (b"SingleLine", b"TwoLine"):
+        shell.send(b"Prompt.layout <- Prompt.Layout." + layout + b"\r")
+        shell.read_until(FINISHED)
+        shell.read_until(PROMPT)
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            shell.read()
+        redraws = shell.output.count(b"\x1b[?2026h")
+        if redraws > 20:
+            raise AssertionError(f"{layout!r}: drawn {redraws} times in an idle second")
+        shell.output = b""
+    shell.hang_up()
+    shell.has_ended()
+
+
 def check_directory_config(endo: str, home: str) -> None:
     """A folder's config runs only once it is allowed, as it was then, and leaving the folder takes it back."""
     project = os.path.join(home, "project")
@@ -532,6 +551,7 @@ def main() -> int:
             check_lines(endo, home)
             check_init(endo, home)
             check_directory_config(endo, home)
+            check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
             check_blocks(endo, home)

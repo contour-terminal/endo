@@ -2019,7 +2019,9 @@ std::optional<std::chrono::steady_clock::time_point> PromptComponent::computeMod
 
 int PromptComponent::moduleRefreshTimeoutMs() const
 {
-    if (!_nextModuleRefresh)
+    // Only drawing the line of the modules moves the time on. Without that line it would stay in the past,
+    // and the prompt would be drawn without end.
+    if (!_nextModuleRefresh || chromeHeight() == 0)
         return -1;
 
     auto const now = std::chrono::steady_clock::now();
