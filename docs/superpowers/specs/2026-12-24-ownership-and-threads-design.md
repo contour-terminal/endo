@@ -236,8 +236,8 @@ with an owned field has to say `own type`. A `ref`, `lazy`, `seq` or `gc` type c
 | `'a: lent` | all levels | only looks: it never copies, keeps, returns or drops an `'a`. For `length`, `each`, `exists`, `fold`, `isSome` |
 | `own 'a` at a parameter | all levels | takes it over and hands it on: constructors, `Option.map`, `Buffer` |
 
-`lent` is inferred like the other limits, and written in exported signatures. So `length connections` and `connections
-|> each (fun c -> ping c)` work. `filter` and `sort` do not: they would need a second owner.
+`lent` is inferred like the other limits, and written in exported signatures. So `length connections` and
+`connections |> each (fun c -> ping c)` work. `filter` and `sort` do not: they would need a second owner.
 
 ## Level 3: `gc`
 
@@ -280,8 +280,8 @@ let (users, orders) = Thread.both (fun () -> loadUsers ()) (fun () -> loadOrders
 
 ### What may cross
 
-The limit `crosses` stands at a type variable or a function parameter: `map<'a: crosses, 'b: crosses> : (f: 'a -> 'b
-crosses) -> list<'a> -> list<'b> uses threads`.
+The limit `crosses` stands at a type variable or a function parameter:
+`map<'a: crosses, 'b: crosses> : (f: 'a -> 'b crosses) -> list<'a> -> list<'b> uses threads`.
 
 | Value | Crosses? |
 |---|---|
@@ -328,8 +328,8 @@ Lean and Koka. Every way to a second thread has to mark; each of these four is a
 
 ### Locks
 
-A lock is used through a function that gets its content, so there is no guard to forget. `read` is like `change : (lock:
-Lock<'a, 'n>) -> (f: mut 'a -> 'b uses shared above 'n) -> 'b uses shared 'n`.
+A lock is used through a function that gets its content, so there is no guard to forget. `read` is like
+`change : (lock: Lock<'a, 'n>) -> (f: mut 'a -> 'b uses shared above 'n) -> 'b uses shared 'n`.
 
 **Levels.** Each lock has a number, 0 if nothing is said. Who holds a lock can only take one with a *higher* number.
 `uses shared 10` says "takes locks, none below 10", and `uses shared` "only atomics". It is D18's limit beside an
