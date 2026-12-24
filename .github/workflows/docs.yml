@@ -11,7 +11,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  # A deployment that has begun is not cut off.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   LLVM_VERSION: "22"
@@ -19,10 +24,16 @@ env:
   EMSDK_COMMIT: "5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd"
 
 jobs:
-  deploy:
+  # The playground: the compiler as WebAssembly, beside its page. A job of its own, since it runs much code of others and
+  # must not be able to write to the repository.
+  playground:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      site: ${{ steps.changes.outputs.site }}
+      playground: ${{ steps.changes.outputs.playground }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
           # For a pull request, this is the merge commit and its parents; the first one is the base.
@@ -42,12 +53,22 @@ jobs:
           echo "site=$site" >> "$GITHUB_OUTPUT"
           echo "playground=$playground" >> "$GITHUB_OUTPUT"
           echo "site: $site, playground: $playground"
-
-      # The playground: the compiler as WebAssembly, beside its page
+      - name: Install CMake
+        if: steps.changes.outputs.playground == 'true'
+        uses: ssrobins/install-cmake@7962805d072a27da50450ea4fd71e7ba8e2c9eae # v1
+      - name: Install Ninja
+        if: steps.changes.outputs.playground == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build
+      - name: ccache
+        if: steps.changes.outputs.playground == 'true'
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2
+        with:
+          key: ccache-playground
+          max-size: 1G
       - name: Cache the tool that assembles the runtime module
         if: steps.changes.outputs.playground == 'true'
         id: tool
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: build/clang-release/src/runtime/endo-assemble-wat
           key: assemble-wat-${{ runner.os }}-${{ hashFiles('src/runtime/module/Assemble.cpp', 'src/runtime/CMakeLists.txt', 'cmake/**') }}
@@ -57,12 +78,6 @@ jobs:
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh ${{ env.LLVM_VERSION }}
-      - name: Install CMake
-        if: steps.changes.outputs.playground == 'true'
-        uses: ssrobins/install-cmake@v1
-      - name: Install Ninja
-        if: steps.changes.outputs.playground == 'true'
-        uses: seanmiddleditch/gha-setup-ninja@master
       - name: Build the tool that assembles the runtime module
         if: steps.changes.outputs.playground == 'true' && steps.tool.outputs.cache-hit != 'true'
         run: |
@@ -73,10 +88,10 @@ jobs:
       - name: Cache Emscripten
         if: steps.changes.outputs.playground == 'true'
         id: emsdk
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: build/emsdk
-          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_COMMIT }}
       - name: Install Emscripten
         if: steps.changes.outputs.playground == 'true' && steps.emsdk.outputs.cache-hit != 'true'
         run: |
@@ -85,43 +100,67 @@ jobs:
           git -C build/emsdk checkout -q FETCH_HEAD
           build/emsdk/emsdk install ${{ env.EMSDK_VERSION }}
           build/emsdk/emsdk activate ${{ env.EMSDK_VERSION }}
-      - name: ccache
-        if: steps.changes.outputs.playground == 'true'
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: ccache-emscripten
-          max-size: 500M
       - name: Build the playground
         if: steps.changes.outputs.playground == 'true'
         run: |
           source build/emsdk/emsdk_env.sh
           cmake --preset emscripten-release -DENDO_HOST_TOOLS_DIR="$PWD/build/clang-release/src/runtime"
           cmake --build --preset emscripten-release --target endo-playground
+      # With the node of Emscripten: that of the runner can be too old for what programs need.
       - name: Test the playground
         if: steps.changes.outputs.playground == 'true'
         run: |
           source build/emsdk/emsdk_env.sh
-          node build/emscripten-release/src/playground/test.mjs tests
-          node build/emscripten-release/src/playground/test.mjs docs/assets/playground/examples
-      - name: Put the playground beside its page
+          cd build/emscripten-release/src/playground
+          "$EMSDK_NODE" --test run_test.mjs
+          "$EMSDK_NODE" test.mjs "$GITHUB_WORKSPACE/tests"
+          "$EMSDK_NODE" test.mjs "$GITHUB_WORKSPACE/docs/assets/playground/examples"
+      - name: Hand the playground to its page
         if: steps.changes.outputs.playground == 'true'
-        run: >
-          cd build/emscripten-release/src/playground &&
-          cp endo-playground.mjs endo-playground.wasm run.mjs values.wasm "$GITHUB_WORKSPACE/docs/assets/playground/"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playground
+          if-no-files-found: error
+          path: |
+            build/emscripten-release/src/playground/endo-playground.mjs
+            build/emscripten-release/src/playground/endo-playground.wasm
+            build/emscripten-release/src/playground/run.mjs
+            build/emscripten-release/src/playground/values.wasm
 
-      # Build and deploy documentation
-      - uses: actions/setup-python@v5
-        if: steps.changes.outputs.site == 'true'
+  # A required check, so it reports for every pull request, also if there is nothing to do or the playground has failed: a
+  # job that is skipped would count as passed.
+  deploy:
+    needs: playground
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check the playground
+        run: test '${{ needs.playground.result }}' = success
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: needs.playground.outputs.site == 'true'
+        with:
+          submodules: recursive
+      - name: Put the playground beside its page
+        if: needs.playground.outputs.site == 'true' && needs.playground.outputs.playground == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: playground
+          path: docs/assets/playground
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: needs.playground.outputs.site == 'true'
         with:
           python-version: '3.12'
       - name: Install Python dependencies
-        if: steps.changes.outputs.site == 'true'
+        if: needs.playground.outputs.site == 'true'
         run: |
           pip install -r requirements-docs.txt
           pip install -e ./docs/pygments_endo
       - name: Build documentation
-        if: steps.changes.outputs.site == 'true'
+        if: needs.playground.outputs.site == 'true'
         run: mkdocs build --clean --verbose
       - name: Deploy documentation
-        if: github.ref == 'refs/heads/master' && steps.changes.outputs.site == 'true'
+        if: github.ref == 'refs/heads/master' && needs.playground.outputs.site == 'true'
         run: mkdocs gh-deploy --force --clean --verbose
