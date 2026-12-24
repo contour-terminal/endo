@@ -166,6 +166,8 @@ add_library(endo-frontend-objects OBJECT
     check/Rules.cpp
     check/Scheme.hpp
     check/Scheme.cpp
+    check/Signatures.hpp
+    check/Signatures.cpp
     check/Target.hpp
     check/TreeDeclarations.hpp
     check/TreeDeclarations.cpp
@@ -348,6 +350,7 @@ if(ENDO_TESTING)
         check/RepeatedNames_test.cpp
         check/Resolver_test.cpp
         check/Rules_test.cpp
+        check/Signatures_test.cpp
         check/Unifier_test.cpp
         prompt/Prompt_test.cpp
         prompt/PromptCorpus_test.cpp

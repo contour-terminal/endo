@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <format>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include <frontend/Fixes.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Checker.hpp>
+#include <frontend/check/EffectPlaces.hpp>
+#include <frontend/check/FileKind.hpp>
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Signatures.hpp>
+#include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/TestCorpus.hpp>
+
+using namespace endo::frontend;
+using core::platform::testing::FileEntry;
+using core::platform::testing::InMemoryFileSystem;
+
+namespace
+{
+
+/// @return A source with its effects.
+[[nodiscard]] ExaminedFile examined(std::string_view source,
+                                    std::vector<FileEntry> const& modules = {},
+                                    std::string_view path = "/Tools.endo")
+{
+    auto files = InMemoryFileSystem {};
+    for (auto const& module: modules)
+        files.addFile(module.path, module.content);
+    auto loader = FileModuleSource { files, {} };
+    return Checker { builtInLibrary().catalogue, loader, EffectChecks::On }.examine(std::string { source },
+                                                                                    path);
+}
+
+/// @return What stands behind the header for a source without errors, or its first error.
+[[nodiscard]] std::string signatures(std::string_view source, std::vector<FileEntry> const& modules = {})
+{
+    auto const file = examined(source, modules);
+    for (auto const& each: file.diagnostics)
+        if (each.severity == Severity::Error)
+            return std::format("{}:{} {}", each.range.line, each.range.column, each.message);
+    auto const text = signaturesOf(file.typed, source);
+    auto const header = std::format("{}\n", SignatureHeader);
+    REQUIRE(text.starts_with(header));
+    return text.substr(header.size());
+}
+
+/// @return Whether the reader of such files takes a text.
+[[nodiscard]] bool canBeRead(std::string const& text)
+{
+    auto diagnostics = Diagnostics { "Tools.endoi" };
+    std::ignore = syntax::parseNatives(text, "Tools.endoi", diagnostics);
+    for (auto const& each: diagnostics.all())
+        UNSCOPED_INFO(formatDiagnostic(each, text));
+    return diagnostics.all().empty();
+}
+
+} // namespace
+
+TEST_CASE("Signatures: what a module offers", "[frontend][signatures]")
+{
+    constexpr auto Source = std::string_view { R"(# About this file.
+
+type Config = { path: str; port: Port }
+
+/// Reads a config.
+let load (path: str): result<Config, str>
+    uses fs.read
+  =
+    match File.readAll path with
+    | Ok text -> Ok { path = text; port = Port 80 }
+    | Error e -> Error e
+
+let largest (xs: list<'k>): option<'k> =
+    match sort xs with
+    | [] -> None
+    | x :: _ -> Some x
+
+let private count (xs: list<i64>): i64 = length xs
+
+let average (xs: list<i64>): option<i64>
+    requires xs != []
+  =
+    Some (count xs)
+
+let twice (f: 'a -> 'a) (x: 'a): 'a = f (f x)
+
+module Inner =
+    /// Not more than that.
+    let limit = 10
+
+type Port = i64 where self >= 1 && self <= 65535
+)" };
+    CHECK(signatures(Source) == R"(
+type Config = { path: str; port: Port }
+type Port = i64 where self >= 1 && self <= 65535
+
+/// Reads a config.
+val load : (path: str) -> result<Config, str> uses fs.read
+val largest<'a: ordered> : (xs: list<'a>) -> option<'a>
+val average : (xs: list<i64>) -> option<i64>
+#   requires xs != []
+val twice : (f: 'a -> 'a) -> (x: 'a) -> 'a
+/// Not more than that.
+val Inner.limit : i64
+)");
+}
+
+TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
+{
+    /// A module and its signatures.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view text;
+    };
+
+    auto const rows = std::vector<Row> {
+        { "", "" },
+        { "let private a (): i64 = 1\nlet b (): i64 = a ()\n", "\nval b : unit -> i64\n" },
+        // Types keep the way they are written.
+        { "type Port = i64 where self >= 1 && self <= 65535\n",
+          "\ntype Port = i64 where self >= 1 && self <= 65535\n" },
+        { "/// Two.\r\ntype T<'x> =\r\n    /// One.\r\n    | A of 'x // a\r\n    | B\r\n",
+          "\n/// Two.\ntype T<'x> =\n    /// One.\n    | A of 'x // a\n    | B\n" },
+        { "type H = { run: str -> unit uses console }\n", "\ntype H = { run: str -> unit uses console }\n" },
+        // Outside of its inline module, a name is a longer one.
+        { "module In =\n    type A = { n: i64 }\n    type B = {\n        a: list<A>\n        m: i64\n    }\n"
+          "    let f (b: B): i64 = b.m\n",
+          "\ntype In.A = { n: i64 }\ntype In.B = {\n    a: list<In.A>\n    m: i64\n}\n"
+          "\nval In.f : (b: In.B) -> i64\n" },
+        // Names of parameters, also of a `fun`; patterns have none.
+        { "let f = fun (x: i64) (y: i64): i64 -> x + y\n", "\nval f : (x: i64) -> (y: i64) -> i64\n" },
+        { "let f ((a, b): (i64, i64)) (c: i64): i64 = a + b + c\n",
+          "\nval f : (i64, i64) -> (c: i64) -> i64\n" },
+        { "let f (x: i64): (i64 -> i64) = fun y -> x + y\n", "\nval f : (x: i64) -> (i64 -> i64)\n" },
+        // Several names in one definition, and several definitions in one `let`.
+        { "let (a, b) = (1, \"x\")\n", "\nval a : i64\nval b : str\n" },
+        { "/// Down.\nlet rec f (n: i64): i64 = if n <= 0 then 0 else g (n - 1)\n/// Up.\nand g (n: i64): "
+          "i64 = if n <= 0 then 1 else f (n - 1)\n",
+          "\n/// Down.\nval f : (n: i64) -> i64\n/// Up.\nval g : (n: i64) -> i64\n" },
+        // The effects of a function count at its last arrow, those of a value at each one.
+        { "let f (a: str) (b: str): unit\n    uses console\n  =\n    println a\n    println b\n",
+          "\nval f : (a: str) -> (b: str) -> unit uses console\n" },
+        { "let hs: list<(str -> unit uses console)> = [println]\n",
+          "\nval hs : list<(str -> unit uses console)>\n" },
+        { "let run (f: unit -> unit uses none): unit = f ()\n",
+          "\nval run : (f: unit -> unit uses none) -> unit\n" },
+        // What cannot be said yet.
+        { "let f (n: i64 where self > 0): i64\n    ensures result > 0\n    decreases n\n  = n\n",
+          "\nval f : (n: i64) -> i64\n#   n: i64 where self > 0\n#   ensures result > 0\n"
+          "#   decreases n\n" },
+        { "let f (n: i64): (i64 where self > 0) = n\n",
+          "\nval f : (n: i64) -> i64\n#   result: i64 where self > 0\n" },
+        { "let n: (i64 where self > 0) = 1\n", "\nval n : i64\n#   type: i64 where self > 0\n" },
+        { "let f (a: i64) (b: i64): i64\n    requires a > 0\n        && b > 0\n  = a\n",
+          "\nval f : (a: i64) -> (b: i64) -> i64\n#   requires a > 0\n#       && b > 0\n" },
+        // Whose text is made cannot hold a ref. Values that can be compared hold none anyway.
+        { "let show (x: 'a) (y: 'b): str = toText y\n",
+          "\nval show<'b: refFree> : (x: 'a) -> (y: 'b) -> str\n" },
+        { "let show (x: 'a) (y: 'a): str = if x == y then toText y else \"\"\n",
+          "\nval show<'a: comparable> : (x: 'a) -> (y: 'a) -> str\n" },
+        { "let Home with\n    get (): str\n        uses env\n      = env \"HOME\" ?| \"\"\n"
+          "    and set (v: str)\n        uses console\n      = println v\n",
+          "\nval Home : str\n#   get uses env\n#   set uses console\n" },
+        { "let Two with\n    get (): i64 = 2\n", "\nval Two : i64\n" },
+    };
+    for (auto const& [source, text]: rows)
+    {
+        INFO(source);
+        auto const written = signatures(source);
+        CHECK(written == text);
+        CHECK(canBeRead(written));
+        CHECK(signatures(source) == written);
+    }
+}
+
+TEST_CASE("Signatures: types of other modules have their names", "[frontend][signatures]")
+{
+    CHECK(signatures("import Prices\nopen Prices\ntype Item = { price: Price }\n"
+                     "let cost (item: Item): Price = item.price\n",
+                     { { .path = "/Prices.endo", .content = "type Price = { cents: i64 }\n" } })
+          == "\ntype Item = { price: Prices.Price }\n\nval cost : (item: Item) -> Prices.Price\n");
+}
+
+TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][signatures]")
+{
+    constexpr auto Source =
+        std::string_view { "let f (g: unit -> i64) (n: i64): i64 = g () + n\nlet two = 2\n"
+                           "let Two with\n    get (): i64 = 2\n" };
+    auto file = examined(Source);
+    REQUIRE(file.typed.effects.has_value());
+    file.typed.effects.reset();
+    auto const text = signaturesOf(file.typed, Source);
+    CHECK(
+        text
+        == std::format("{}\n\n"
+                       "val f : (g: unit -> i64 uses process, state) -> (n: i64) -> i64 uses process, state\n"
+                       "#   its effects are not known\n"
+                       "val two : i64\n"
+                       "val Two : i64\n"
+                       "#   its effects are not known\n",
+                       SignatureHeader));
+    CHECK(canBeRead(text));
+}
+
+TEST_CASE("Signatures: which files were written by the command", "[frontend][signatures]")
+{
+    CHECK(hasSignatureHeader(signaturesOf(examined("").typed, "")));
+    CHECK(hasSignatureHeader(std::format("{}\r\nval a : i64\r\n", SignatureHeader)));
+    CHECK_FALSE(hasSignatureHeader(std::format("{} Or do.\n", SignatureHeader)));
+    CHECK_FALSE(hasSignatureHeader(std::format("\n{}\n", SignatureHeader)));
+    CHECK_FALSE(hasSignatureHeader("val a : i64\n"));
+    CHECK_FALSE(hasSignatureHeader(""));
+}
+
+TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signatures]")
+{
+    constexpr auto MostPasses = 3;
+    auto count = 0;
+    auto compared = 0;
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    {
+        auto source = program.source;
+        auto file = examined(source, {}, "/tools.endo");
+        for ([[maybe_unused]] auto const pass: std::views::iota(0, MostPasses))
+            if (auto corrected = applyFixes(source, file.diagnostics); corrected != source)
+            {
+                source = std::move(corrected);
+                file = examined(source, {}, "/tools.endo");
+            }
+        if (std::ranges::contains(file.diagnostics, Severity::Error, &Diagnostic::severity)
+            || !file.faultyModules.empty())
+            continue;
+        ++count;
+        INFO(program.name);
+        auto const text = signaturesOf(file.typed, source);
+        INFO(text);
+        CHECK(text.ends_with('\n'));
+        CHECK_FALSE(text.contains("not known"));
+        CHECK(canBeRead(text));
+        // The catalogue has no conditions, no named types and no such limit.
+        if (text.contains(" where ") || text.contains("refFree")
+            || std::ranges::any_of(file.typed.declared, [](auto const& type) {
+                   return std::holds_alternative<ConversionParts>(type.second.definition);
+               }))
+            continue;
+        // The types of the catalogue itself are needed too, but not its functions, whose names could be
+        // taken.
+        auto natives = std::string {};
+        for (auto const& library: embeddedLibraryFiles())
+            if (library.name.ends_with(InterfaceExtension))
+                natives += library.content;
+        auto const loaded = Catalogue::load(std::vector<LibraryFile> {
+            { .name = "Natives.endoi", .content = natives }, { .name = "Tools.endoi", .content = text } });
+        if (!loaded)
+        {
+            for (auto const& each: loaded.error())
+                if (!each.message.contains("is defined twice"))
+                    FAIL_CHECK(formatDiagnostic(each, text));
+            continue;
+        }
+        auto const interface = interfaceOf(file.typed, {}, {});
+        auto const places = EffectPlaces { file.typed.resolved.file, endo::typedtree::FileKind::Module };
+        for (auto const& definition: places.definitions())
+        {
+            if (definition.reach != Reach::Exported || definition.binding->parameters.empty())
+                continue;
+            auto const value = interface.values.find(definition.path);
+            if (value == interface.values.end() || value->second.kind != ValueKind::Value)
+                continue;
+            INFO(definition.path);
+            auto const* const read = loaded->findFunction(definition.path);
+            REQUIRE(read != nullptr);
+            CHECK(toString(read->type, read->effects)
+                  == toString(value->second.type.value(), value->second.effects.value().type));
+            CHECK(read->effects == value->second.effects->type);
+            ++compared;
+        }
+    }
+    CHECK(count > 300);
+    CHECK(compared > 300);
+}

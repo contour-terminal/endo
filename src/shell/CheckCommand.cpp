@@ -23,6 +23,7 @@
 #include <utility>
 
 #include "CheckFixes.hpp"
+#include "CheckSignatures.hpp"
 #include <frontend/Diagnostic.hpp>
 #include <frontend/Utf8.hpp>
 #include <frontend/check/Checker.hpp>
@@ -79,6 +80,13 @@ namespace
         Yes,
     };
 
+    /// Whether the signatures of the modules are written.
+    enum class Signatures : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// The arguments.
     struct CheckOptions
     {
@@ -86,6 +94,7 @@ namespace
         std::vector<std::filesystem::path> modulePaths; ///< The folders of `--module-path`.
         std::set<Output> outputs;                       ///< What was asked for, instead of the summary.
         Fix fix {};                                     ///< Whether to correct the files.
+        Signatures signatures {};                       ///< Whether to write signatures.
         Help help {};                                   ///< Whether the help was asked for.
 
         /// @return What to print.
@@ -114,6 +123,12 @@ namespace
           .value = {},
           .help = "Write into the files what corrects their 'uses', then report what is left",
           .apply = [](CheckOptions& options, std::string_view) { options.fix = Fix::Yes; } },
+        { .name = "--signatures",
+          .shortName = {},
+          .value = {},
+          .help =
+              "Write for each module Tools.endo what it offers and which effects that has into Tools.endoi",
+          .apply = [](CheckOptions& options, std::string_view) { options.signatures = Signatures::Yes; } },
         { .name = "--json",
           .shortName = {},
           .value = {},
@@ -171,6 +186,33 @@ namespace
         return options;
     }
 
+    /// What a file is called that is no module.
+    struct OtherKind
+    {
+        typedtree::FileKind kind {}; ///< What it is.
+        std::string_view name;       ///< Its name for the user.
+    };
+
+    constexpr auto OtherKinds = std::to_array<OtherKind>({
+        { .kind = typedtree::FileKind::Script, .name = "script" },
+        { .kind = typedtree::FileKind::Session, .name = "session file" },
+    });
+
+    /// @return Why a file or folder can have no signatures; nothing if it can.
+    [[nodiscard]] std::optional<std::string> whyNoSignatures(FileSystem const& fs,
+                                                             std::filesystem::path const& path)
+    {
+        auto const kinds = std::span { OtherKinds };
+        auto const other = std::ranges::find(kinds, frontend::fileKindOf(path), &OtherKind::kind);
+        if (other == kinds.end() || fs.isDirectory(path))
+            return std::nullopt;
+        auto name = path.filename();
+        if (name.extension() == frontend::EndoExtension)
+            name.replace_extension();
+        return std::format(
+            "'{}' is a {}, and has no signatures", frontend::pathForMessage(name), other->name);
+    }
+
     /// @return The options, or what is wrong with them together.
     [[nodiscard]] std::expected<CheckOptions, std::string> validateOptions(CheckOptions options,
                                                                            FileSystem const& fs)
@@ -179,14 +221,20 @@ namespace
             return options;
         if (options.outputs.size() > 1)
             return std::unexpected("'--json' and '--tree' exclude each other");
-        if (options.fix == Fix::Yes && options.output() != Output::Summary)
-            return std::unexpected(std::format("'--fix' and '{}' exclude each other",
+        auto const isWriting = options.fix == Fix::Yes || options.signatures == Signatures::Yes;
+        if (isWriting && options.output() != Output::Summary)
+            return std::unexpected(std::format("'{}' and '{}' exclude each other",
+                                               options.fix == Fix::Yes ? "--fix" : "--signatures",
                                                options.output() == Output::Json ? "--json" : "--tree"));
         if (options.paths.empty())
             return std::unexpected("no file or folder is given");
         if (options.output() == Output::Tree
             && (options.paths.size() != 1 || fs.isDirectory(options.paths.front())))
             return std::unexpected("'--tree' needs exactly one file");
+        if (options.signatures == Signatures::Yes)
+            for (auto const& path: options.paths)
+                if (auto const reason = whyNoSignatures(fs, path))
+                    return std::unexpected(*reason);
         return options;
     }
 
@@ -196,7 +244,7 @@ namespace
         auto text = std::string {
             "Usage: endo check [OPTIONS] FILE...\n"
             "\n"
-            "Checks programs in the strict language without running them. Only --fix changes files, and\n"
+            "Checks programs in the strict language without running them. Only --fix changes them, and\n"
             "only those that are given: a module that they import is named instead.\n"
             "FILE can be a folder: then every .endo file in it and below is checked, except in hidden\n"
             "folders and in those named build or node_modules.\n"
@@ -219,8 +267,8 @@ namespace
                 "\n"
                 "Exit status: 0 without errors; 1 with errors, also if an imported module cannot be read,\n"
                 "--tree finds no tree or --fix finds no good correction;\n"
-                "2 for wrong usage, for a FILE that cannot be read or, with --fix, written, or if the\n"
-                "output cannot be written.\n"
+                "2 for wrong usage, for a FILE that cannot be read or, with --fix, written, for\n"
+                "signatures that cannot be written, or if the output cannot be written.\n"
                 "\n"
                 "To run a script named check in the current folder, write: endo ./check\n";
         return text;
@@ -250,10 +298,14 @@ namespace
     }
 
     /// Searches a folder. Links to folders are not followed.
+    /// @param signatures With Yes, only modules are looked for.
     /// @return The files with Endo source in it and below, in order, or why there are none.
     [[nodiscard]] std::expected<std::vector<std::filesystem::path>, Diagnostic> filesBelow(
-        FileSystem const& fs, std::filesystem::path const& root)
+        FileSystem const& fs, std::filesystem::path const& root, Signatures signatures)
     {
+        auto const isWanted = [&](std::filesystem::path const& file) {
+            return signatures == Signatures::No || frontend::fileKindOf(file) == typedtree::FileKind::Module;
+        };
         auto files = std::vector<std::filesystem::path> {};
         auto folders = std::vector { root };
         while (!folders.empty())
@@ -271,29 +323,34 @@ namespace
                     if (!entry.isSymlink && isSearched(path))
                         folders.push_back(std::move(path));
                 }
-                else if (path.extension() == frontend::EndoExtension && fs.isRegularFile(path))
+                else if (path.extension() == frontend::EndoExtension && isWanted(path)
+                         && fs.isRegularFile(path))
                 {
                     files.push_back(std::move(path));
                 }
             }
         }
         if (files.empty())
-            return std::unexpected(failure("there is no .endo file in this folder", root));
+            return std::unexpected(failure(signatures == Signatures::Yes
+                                               ? "there is no module in this folder"
+                                               : "there is no .endo file in this folder",
+                                           root));
         std::ranges::sort(files);
         return files;
     }
 
     /// Reads the files.
     /// @param paths The files and folders that were asked for.
+    /// @param signatures With Yes, only the modules in a folder count.
     /// @return The files, or an error for each path that is of no use.
     [[nodiscard]] std::expected<std::vector<InputFile>, std::vector<Diagnostic>> readFiles(
-        FileSystem const& fs, std::span<std::filesystem::path const> paths)
+        FileSystem const& fs, std::span<std::filesystem::path const> paths, Signatures signatures)
     {
         auto inputs = std::vector<InputFile> {};
         auto failures = std::vector<Diagnostic> {};
         for (auto const& path: paths)
         {
-            auto files = fs.isDirectory(path) ? filesBelow(fs, path) : std::vector { path };
+            auto files = fs.isDirectory(path) ? filesBelow(fs, path, signatures) : std::vector { path };
             if (!files)
             {
                 failures.push_back(std::move(files.error()));
@@ -1198,6 +1255,69 @@ namespace
     }
 
     // }}}
+    // {{{ Signatures
+
+    /// Calls a function for each module that was asked for and that has a report without an error, once.
+    template <typename Visit>
+    void forEachCorrectModule(std::span<InputFile const> inputs,
+                              std::span<Report> reports,
+                              Visit const& visit)
+    {
+        for (auto& report: reports)
+        {
+            if (report.origin != Origin::Asked || report.count(Severity::Error) > 0)
+                continue;
+            auto const input = std::ranges::find_if(inputs, [&](InputFile const& each) {
+                return frontend::pathForMessage(each.path) == report.result.file;
+            });
+            if (input != inputs.end() && frontend::fileKindOf(input->path) == typedtree::FileKind::Module)
+                visit(*input, report);
+        }
+    }
+
+    /// Writes the signatures of the modules that were asked for, and tells which files are new or different.
+    /// @return The exit status, as far as this decides it.
+    [[nodiscard]] int writeSignatureFiles(std::ostream& out,
+                                          std::ostream& err,
+                                          FileSystem const& fs,
+                                          frontend::Checker& checker,
+                                          std::span<InputFile const> inputs,
+                                          std::span<Report> reports,
+                                          ErrorStyle style)
+    {
+        auto signatures = std::vector<ModuleSignatures> {};
+        forEachCorrectModule(inputs, reports, [&](InputFile const& module, Report const&) {
+            if (auto known = signaturesFor(checker, module))
+                signatures.push_back(*std::move(known));
+        });
+        auto const outcome = writeSignatures(fs, signatures);
+        for (auto const& [path, message]: outcome.failures)
+            print(err, failure(std::format("this file cannot be written: {}", message), path), {}, style);
+        for (auto const& path: outcome.written)
+            out << std::format("written: {}\n", frontend::pathForMessage(path));
+        return outcome.failures.empty() ? EXIT_SUCCESS : ExitUsage;
+    }
+
+    /// Adds a warning to the report on each module whose signatures were written before it changed.
+    void warnOfOldSignatures(FileSystem const& fs,
+                             frontend::Checker& checker,
+                             std::span<InputFile const> inputs,
+                             std::span<Report> reports)
+    {
+        forEachCorrectModule(inputs, reports, [&](InputFile const& module, Report& report) {
+            if (isOutOfDate(fs, checker, module))
+                report.result.diagnostics.push_back(
+                    { .severity = Severity::Warning,
+                      .message =
+                          std::format("'{}' is out of date",
+                                      frontend::pathForMessage(signatureFileOf(module.path).filename())),
+                      .file = report.result.file,
+                      .range = {},
+                      .hint = std::format("run: endo check --signatures {}", report.result.file) });
+        });
+    }
+
+    // }}}
 
     /// Runs the command, without a look at whether its output could be written.
     /// @return The exit status.
@@ -1222,7 +1342,7 @@ namespace
         }
 
         auto const read = [&] {
-            return readFiles(fs, options->paths)
+            return readFiles(fs, options->paths, options->signatures)
                 .transform_error([&](std::vector<Diagnostic> const& failures) {
                     for (auto const& failure: failures)
                         print(err, failure, {}, settings.errorStyle);
@@ -1237,7 +1357,8 @@ namespace
         searchPaths.append_range(settings.modulePaths);
         auto modules = frontend::FileModuleSource { fs, std::move(searchPaths) };
         auto const isFixing = options->fix == Fix::Yes;
-        auto const effects = isFixing ? EffectChecks::On : settings.effects;
+        auto const isWritingSignatures = options->signatures == Signatures::Yes;
+        auto const effects = isFixing || isWritingSignatures ? EffectChecks::On : settings.effects;
         auto status = EXIT_SUCCESS;
         if (isFixing)
         {
@@ -1247,7 +1368,14 @@ namespace
             if (!inputs)
                 return inputs.error();
         }
-        auto const reports = checkFiles(modules, std::move(*inputs), effects);
+        auto reports = checkFiles(modules, *inputs, effects);
+        // Signatures have effects in any case.
+        auto checker = frontend::Checker { frontend::builtInLibrary().catalogue, modules, EffectChecks::On };
+        if (isWritingSignatures)
+            status = std::max(
+                status, writeSignatureFiles(out, err, fs, checker, *inputs, reports, settings.errorStyle));
+        else
+            warnOfOldSignatures(fs, checker, *inputs, reports);
 
         switch (options->output())
         {

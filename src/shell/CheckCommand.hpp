@@ -35,7 +35,7 @@ struct CheckSettings
     /// Folders in which modules are looked for, behind those of `--module-path`. They need not exist.
     std::vector<std::filesystem::path> modulePaths;
     ErrorStyle errorStyle {}; ///< How errors are printed.
-    /// Whether effects and endings are checked. With `--fix` they always are.
+    /// Whether effects and endings are checked. With `--fix` and `--signatures` they always are.
     frontend::EffectChecks effects = frontend::DefaultEffectChecks;
 };
 
@@ -45,7 +45,8 @@ struct CheckSettings
 [[nodiscard]] CheckSettings checkSettingsFor(core::Environment const& environment, ErrorTarget target);
 
 /// Runs the `endo check` subcommand: checks programs in the strict language. It never runs a
-/// program. Only with `--fix` it writes, and then only to the files that were asked for.
+/// program. With `--fix` it writes to the files that were asked for, and with `--signatures` to the
+/// `.endoi` beside each module among them; otherwise it writes nothing.
 ///
 /// The name hides a script `check` in the current folder; `endo ./check` runs that.
 ///

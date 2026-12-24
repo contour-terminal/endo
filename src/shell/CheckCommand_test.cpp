@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <frontend/check/AliasingFileSystem_testing.hpp>
+#include <frontend/check/Signatures.hpp>
 #include <nlohmann/json.hpp>
 
 using namespace endo::check;
@@ -403,7 +404,11 @@ TEST_CASE("CheckCommand: wrong usage")
         { { "--json" }, "no file or folder is given" },
         { { "/p/a.endo", "--fresh" }, "unknown option '--fresh'" },
         { { "/p/a.endo", "--forbid=assume" }, "unknown option '--forbid=assume'" },
-        { { "/p/a.endo", "--signatures" }, "unknown option '--signatures'" },
+        { { "/p/a.endo", "--signatures" }, "'a' is a script, and has no signatures" },
+        { { "/p/A.endo", "/p/init.endo", "--signatures" },
+          "'init' is a session file, and has no signatures" },
+        { { "/p/A.endo", "--signatures", "--json" }, "'--signatures' and '--json' exclude each other" },
+        { { "/p/A.endo", "--signatures", "--tree" }, "'--signatures' and '--tree' exclude each other" },
         { { "/p/a.endo", "--json=x" }, "unknown option '--json=x'" },
         { { "/p/a.endo", "--module-path" }, "'--module-path' needs a value" },
         { { "/p/a.endo", "--module-path=" }, "'--module-path' needs a value" },
@@ -429,6 +434,7 @@ TEST_CASE("CheckCommand: help")
     CHECK(outcome.out.starts_with("Usage: endo check [OPTIONS] FILE...\n"));
     for (auto const* const option: { "--module-path=DIR",
                                      "--fix",
+                                     "--signatures",
                                      "--json",
                                      "--tree",
                                      "-h, --help",
@@ -1006,6 +1012,114 @@ TEST_CASE("CheckCommand: --fix on real files")
     if (!std::filesystem::exists(root.path() / "Alias.endo")
         && !std::filesystem::exists(root.path() / "link.endo"))
         CHECK(entries() == 4);
+}
+
+TEST_CASE("CheckCommand: --signatures writes a file for each module")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/Tools.endo", std::string { SaidSay });
+    files.addFile("/p/sub/More.endo", "import Tools\nlet two (): i64 = 2\nlet x = Tools.y\n");
+    files.addFile("/p/sub/Tools.endo", "let y = 1\n");
+    files.addFile("/p/deploy.endo", WithTypeError);
+    constexpr auto Header = endo::frontend::SignatureHeader;
+    auto const outcome = run(files, { "--signatures", "/p", "/p/Tools.endo" });
+    CHECK(outcome.err == "");
+    CHECK(outcome.out
+          == "written: /p/Tools.endoi\nwritten: /p/sub/More.endoi\nwritten: /p/sub/Tools.endoi\n"
+             "ok: 3 files, no errors\n");
+    CHECK(outcome.status == 0);
+    CHECK(textOf(files, "/p/Tools.endoi")
+          == std::format("{}\n\nval say : (s: str) -> unit uses console\n", Header));
+    CHECK(textOf(files, "/p/sub/More.endoi")
+          == std::format("{}\n\nval two : unit -> i64\nval x : i64\n", Header));
+    CHECK_FALSE(files.exists("/p/deploy.endoi"));
+
+    // The second time, nothing is new.
+    CHECK(run(files, { "--signatures", "/p" }).out == "ok: 3 files, no errors\n");
+    CHECK(run(files, { "/p/Tools.endo", "/p/sub" }).err == "");
+}
+
+TEST_CASE("CheckCommand: signatures that are out of date")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/Tools.endo", "let y = 1\n");
+    files.addFile("/p/main.endo", "import Tools\nignore Tools.y\n");
+    REQUIRE(run(files, { "--signatures", "/p" }).status == 0);
+    REQUIRE(files.writeFile("/p/Tools.endo", "let y = \"a\"\n").has_value());
+
+    auto const outcome = run(files, { "/p/Tools.endo" });
+    CHECK(outcome.err
+          == "warning: 'Tools.endoi' is out of date\n  --> /p/Tools.endo\n"
+             "  fix: run: endo check --signatures /p/Tools.endo\n");
+    CHECK(outcome.out == complete("ok: 1 file, no errors, 1 warning\n"));
+    CHECK(outcome.status == 0);
+    // Who only imports it is not told.
+    CHECK(run(files, { "/p/main.endo" }).err == "");
+
+    auto const old = textOf(files, "/p/Tools.endoi");
+    SECTION("they can be written again")
+    {
+        CHECK(run(files, { "--signatures", "/p" }).out.starts_with("written: /p/Tools.endoi\n"));
+        CHECK(run(files, { "/p" }).err == "");
+    }
+    SECTION("a module with an error keeps them")
+    {
+        for (auto const* const source: { WithTypeError, "let f (s: str): unit = println s\n" })
+        {
+            REQUIRE(files.writeFile("/p/Tools.endo", source).has_value());
+            auto const faulty = run(files, { "--signatures", "/p/Tools.endo" });
+            CHECK(faulty.status == 1);
+            CHECK(faulty.out.starts_with("failed: 1 file, "));
+            CHECK(textOf(files, "/p/Tools.endoi") == old);
+        }
+    }
+    SECTION("so does one that imports a module with an error")
+    {
+        files.addFile("/p/Bad.endo", WithTypeError);
+        REQUIRE(files.writeFile("/p/Tools.endo", "import Bad\nlet y = 2.0\n").has_value());
+        CHECK(run(files, { "--signatures", "/p/Tools.endo" }).status == 1);
+        CHECK(textOf(files, "/p/Tools.endoi") == old);
+    }
+    SECTION("--fix comes first")
+    {
+        REQUIRE(files.writeFile("/p/Tools.endo", Say).has_value());
+        auto const fixed = run(files, { "--signatures", "--fix", "/p/Tools.endo" });
+        CHECK(fixed.out.starts_with("corrected: /p/Tools.endo\nwritten: /p/Tools.endoi\nok: "));
+        CHECK(textOf(files, "/p/Tools.endoi").ends_with("val say : (s: str) -> unit uses console\n"));
+    }
+}
+
+TEST_CASE("CheckCommand: --signatures and files that cannot be written")
+{
+    constexpr auto Own = std::string_view { "val y : i64\n" };
+    auto files = DisturbedFiles { { .path = "/p/Tools.endo", .content = "let y = 1\n" },
+                                  { .path = "/s/a.endo", .content = "println 1\n" } };
+    SECTION("somebody else has written it")
+    {
+        REQUIRE(files.writeFile("/p/Tools.endoi", Own).has_value());
+        auto const outcome = run(files, { "--signatures", "/p" });
+        CHECK(
+            outcome.err
+            == "error: this file cannot be written: 'endo check --signatures' has not written it; delete it "
+               "first\n  --> /p/Tools.endoi\n");
+        CHECK(outcome.status == 2);
+        CHECK(textOf(files, "/p/Tools.endoi") == Own);
+    }
+    SECTION("nothing can take its place")
+    {
+        files.unwritable = "/p/Tools.endoi";
+        auto const outcome = run(files, { "--signatures", "/p" });
+        CHECK(outcome.err
+              == "error: this file cannot be written: no space left on device\n  --> /p/Tools.endoi\n");
+        CHECK(outcome.status == 2);
+        CHECK(files.listDirectory("/p").value().size() == 1);
+    }
+    SECTION("a folder without modules")
+    {
+        auto const outcome = run(files, { "--signatures", "/s" });
+        CHECK(outcome.err == "error: there is no module in this folder\n  --> /s\n");
+        CHECK(outcome.status == 2);
+    }
 }
 
 TEST_CASE("CheckCommand: colors")

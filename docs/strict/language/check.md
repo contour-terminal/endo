@@ -5,13 +5,15 @@ description: The command endo check, its options, its output and its exit status
 
 # Checking Files
 
-`endo check` checks files in the strict language without running them. It changes no file, except with `--fix`.
+`endo check` checks files in the strict language without running them. It changes no file, except with `--fix`,
+and writes files only with `--signatures`.
 
 ```bash
 endo check build.endo            # one file
 endo check build.endo tools      # a file, and every .endo file in a folder and below
 endo check --json tools          # one JSON object for other programs
 endo check --fix tools           # corrects the `uses` of the files, then checks them
+endo check --signatures tools    # writes what each module offers into a file beside it
 ```
 
 In a folder, hidden folders and those named `build` or `node_modules` are left out. Modules that a file imports are
@@ -27,6 +29,7 @@ checked too.
 |---|---|
 | `--module-path=DIR` | looks for modules in this folder too. Can be given several times |
 | `--fix` | writes what corrects a missing or wrong `uses` into the files, see [below](#correcting-files) |
+| `--signatures` | writes for each module `Tools.endo` a file `Tools.endoi` with what it offers, see [below](#signatures) |
 | `--json` | prints one JSON object with all results instead of text |
 | `--tree` | prints the typed tree of one file, see [below](#the-typed-tree) |
 | `-h`, `--help` | prints a short help |
@@ -56,16 +59,16 @@ not counted because of errors in 1 file: places to prove, kinds not supported ye
 not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
-The last line is always there, except with `--fix`. Any other line that would count nothing is left out. These lines can follow the first
+The last line is always there, except with `--fix` and `--signatures`. Any other line that would count nothing is left out. These lines can follow the first
 one:
 
 | Line | Meaning |
 |---|---|
 | `not verified: 2 places still need a proof` | places where the running program could stop: a number that may not fit, a division by zero, an index, a negative exponent, shifting by too many bits, `unreachable`. `endo check` does not judge whether they can go wrong. The program tests each of them when it runs |
-| `waiting for a proof: 1 clause` | clauses that are only read so far: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below. With `--fix`, also loops and functions that call themselves and have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place, and a `decreases` counts with them |
+| `waiting for a proof: 1 clause` | clauses that are only read so far: `requires`, `ensures`, `where`, `decreases`, `invariant`, `assert`, `assume`. See below. With `--fix` or `--signatures`, also loops and functions that call themselves and have something that seems to get smaller, but nothing has proven that they end. Each of these has a line with its place, and a `decreases` counts with them |
 | `not supported yet: …` | names something that the checker cannot translate yet, such as `tryPort`. The file has no errors because of it, but cannot be translated |
-| `may do anything: 3 files use process` | only with `--fix`: files that start other programs, or declare that they may |
-| `may never finish: 1 file uses diverge` | only with `--fix`: files with something that nothing shows to end, or that declare it |
+| `may do anything: 3 files use process` | only with `--fix` or `--signatures`: files that start other programs, or declare that they may |
+| `may never finish: 1 file uses diverge` | only with `--fix` or `--signatures`: files with something that nothing shows to end, or that declare it |
 | `manual resources: 1` | values bound with `let manual`, which nothing closes by itself |
 | `not counted because of errors in …` | what is not known, since a file has errors |
 | `not checked yet in any file: …` | what `endo check` does not look at in any program, whatever the program declares: whether a `uses` is missing or incomplete, and whether loops and recursive functions end |
@@ -111,13 +114,50 @@ and the script starts with `uses console` afterwards. Then it reports what is le
 
 `--fix` cannot be combined with `--json` or `--tree`.
 
+## Signatures
+
+`endo check --signatures` writes down what a module offers: its types, and the types and effects of its functions, so
+that a program can be judged without reading each function. For a module `Tools.endo` the file is `Tools.endoi`:
+
+```text
+# Written by 'endo check --signatures'. Do not edit.
+
+type Config = { path: str; port: i64 }
+
+/// Reads a config.
+val load : (path: str) -> result<Config, str> uses fs.read
+val largest<'a: ordered> : (xs: list<'a>) -> option<'a>
+val average : (xs: list<i64>) -> option<i64>
+#   requires xs != []
+```
+
+- A function without `uses` has no effects. If a parameter is a function without `uses`, as in `(f: 'a -> 'a)`, it
+  takes any function, and the effects of that one are added.
+- A definition whose parameters have names is a function, and its effects count when the last argument is given. For a
+  value that holds a function, whose type has no names, they count at each arrow.
+- Behind the name are the limits of type variables. `ordered` and `comparable` mean that values are compared,
+  `functionFree` that the type holds no function, and `refFree` that it holds no `ref`, since the function makes a text
+  of the value. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
+- A line `#   …` belongs to the entry above it: a clause such as `requires`, the type of a parameter with a condition, or
+  the effects of the `get` and `set` of a property.
+- Comments that start with `///` are copied. What is `private` is left out.
+
+The effects are checked for this, as with `--fix`. Only modules have signatures: a script or session file as `FILE` is
+wrong usage, and in a folder they are passed over. A module with errors, also in a module that it imports, gets no
+file, and an old one stays as it is. A `Tools.endoi` that does not begin with the line above is not replaced.
+
+Later, `endo check` without the option warns `'Tools.endoi' is out of date` if the module was asked for and now offers
+something else. Nothing else reads these files yet.
+
+`--signatures` cannot be combined with `--json` or `--tree`. With `--fix`, the files are corrected first.
+
 ## Exit Status
 
 | Status | Meaning |
 |---|---|
 | 0 | no errors. Warnings, and all lines with `not …`, do not change that |
 | 1 | errors; also if an imported module cannot be read, if `--tree` finds no tree, or if `--fix` leaves a file as it is because its correction would do harm |
-| 2 | wrong usage, a file that cannot be read or, with `--fix`, written, or output that cannot be written |
+| 2 | wrong usage, a file that cannot be read or, with `--fix`, written, signatures or output that cannot be written |
 
 ## JSON
 

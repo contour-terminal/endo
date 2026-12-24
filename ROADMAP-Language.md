@@ -18,7 +18,7 @@ until the switch. Design: `docs/superpowers/specs/2026-12-22-strict-verified-lan
 - [x] Cases missing in a `match`, and results that are ignored, are errors
 - [x] Translation into the typed tree, with a mark at each place that needs a proof
 - [x] Commands and pipelines in files
-- [~] `endo check`, also with `--fix`: without `--forbid`, `--fresh` and `--signatures`
+- [~] `endo check`, also with `--fix` and `--signatures`: without `--forbid` and `--fresh`
 - [~] Named types with a condition are checked as plain types; `tryPort` is not supported yet
 - [~] Effects: `uses` is checked by `endo check --fix` only
 - [~] Every recursion and loop ends, or says `uses diverge`: checked by `endo check --fix` only

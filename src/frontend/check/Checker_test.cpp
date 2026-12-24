@@ -26,6 +26,7 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/Signatures.hpp>
 #include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -514,6 +515,10 @@ TEST_CASE("Checker: a '.endoi' beside a module is a warning at the import")
     CHECK(
         summaryOf(results)
         == "/a.endo tree\n  1: 'Lib.endoi' is not read, and not compared with the module\n/Lib.endo tree\n");
+
+    // One that the command has written belongs there.
+    workspace.write("/Lib.endoi", std::format("{}\n\nval f : (n: i64) -> i64\n", SignatureHeader));
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree\n/Lib.endo tree\n");
 }
 
 TEST_CASE("Checker: a warning does not prevent the tree")

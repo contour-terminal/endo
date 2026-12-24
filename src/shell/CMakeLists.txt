@@ -211,6 +211,8 @@ add_library(endo-shell STATIC
     CheckCommand.cpp
     CheckFixes.hpp
     CheckFixes.cpp
+    CheckSignatures.hpp
+    CheckSignatures.cpp
 
     # Used by both
     ReplaceFile.hpp

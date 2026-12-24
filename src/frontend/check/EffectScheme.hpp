@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <frontend/check/Scheme.hpp>
@@ -87,5 +88,20 @@ struct EffectScheme
 [[nodiscard]] std::string toString(Scheme const& scheme,
                                    EffectScheme const& effects,
                                    std::span<std::string const> parameterNames = {});
+
+/// Writes what stands behind the `val` for a function or value of a module, as in Natives.endoi:
+/// `largest<'a: ordered> : (xs: list<'a>) -> option<'a>`. A variable that is in EffectScheme::shown has the
+/// limit `refFree`, unless another limit implies that. With two limits it is `'a: (functionFree, refFree)`.
+/// @param name The name.
+/// @param scheme Its type.
+/// @param effects Its effects.
+/// @param parameterNames The names of the parameters of a function, an empty one for `()` or a pattern. Empty
+///                       for a value: if that holds a function, its effects count at each arrow, and not at
+///                       the last one only.
+/// @return The text.
+[[nodiscard]] std::string declarationOf(std::string_view name,
+                                        Scheme const& scheme,
+                                        EffectScheme const& effects,
+                                        std::span<std::string const> parameterNames);
 
 } // namespace endo::frontend
