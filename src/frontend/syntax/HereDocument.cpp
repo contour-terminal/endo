@@ -64,117 +64,70 @@ namespace
     }
 } // namespace
 
-namespace
-{
-    /// What a line of code is inside of, character by character.
-    class CodeReader
-    {
-      public:
-        /// Reads a character that is no line break.
-        /// @return How many characters it takes with what belongs to it.
-        [[nodiscard]] std::size_t read(std::string_view rest, char before) noexcept
-        {
-            constexpr auto CommentStarts = std::string_view { " \t\r\n;|&(" };
-            auto const character = rest.front();
-            if (_isHashComment)
-                return 1;
-            if (_commentDepth > 0)
-            {
-                if (rest.starts_with("*)"))
-                {
-                    --_commentDepth;
-                    return 2;
-                }
-                return 1;
-            }
-            if (character == '\\' && _quote != '\'' && rest.size() > 1 && rest[1] != '\n' && rest[1] != '\r')
-                return 2;
-            if (_quote != '\0')
-            {
-                if (character == _quote)
-                    _quote = '\0';
-                return 1;
-            }
-            if (character == '"' || character == '\'')
-                _quote = character;
-            else if (character == '#' && CommentStarts.contains(before))
-                _isHashComment = true;
-            else if (rest.starts_with("(*") && CommentStarts.contains(before))
-            {
-                ++_commentDepth;
-                return 2;
-            }
-            return 1;
-        }
-
-        /// Reads the end of a line.
-        /// @param line The line that ends here.
-        /// @return Whether the line of code goes on.
-        [[nodiscard]] bool endLine(std::string_view line) noexcept
-        {
-            if (std::exchange(_isHashComment, false))
-                return false;
-            return _quote != '\0' || _commentDepth > 0 || isContinuedBelow(line);
-        }
-
-        [[nodiscard]] bool isOpen() const noexcept { return _quote != '\0' || _commentDepth > 0; }
-
-      private:
-        char _quote = '\0';
-        std::size_t _commentDepth = 0;
-        bool _isHashComment = false;
-    };
-
-    /// @return The number of lines that the `\` at their ends join, without looking into them.
-    [[nodiscard]] std::size_t joinedLinesFrom(std::string_view text)
-    {
-        auto count = std::size_t { 1 };
-        for (auto end = text.find('\n');
-             end != std::string_view::npos && isContinuedBelow(text.substr(0, end));
-             end = text.find('\n'))
-        {
-            text.remove_prefix(end + 1);
-            ++count;
-        }
-        return count;
-    }
-} // namespace
-
-std::size_t codeLinesFrom(std::string_view text)
-{
-    auto reader = CodeReader {};
-    auto count = std::size_t { 1 };
-    auto lineStart = std::size_t { 0 };
-    auto position = std::size_t { 0 };
-    while (position < text.size())
-    {
-        if (text[position] != '\n')
-        {
-            position += reader.read(text.substr(position), position > 0 ? text[position - 1] : '\n');
-            continue;
-        }
-        auto line = text.substr(lineStart, position - lineStart);
-        if (line.ends_with('\r'))
-            line.remove_suffix(1);
-        if (!reader.endLine(line))
-            return count;
-        ++count;
-        lineStart = ++position;
-    }
-    // A string or comment that never ends is a mistake, which must not take all that follows.
-    return reader.isOpen() ? joinedLinesFrom(text) : count;
-}
-
-bool goesOnBelow(std::string_view line)
-{
-    return codeLinesFrom(std::string { line } + "\n ") > 1;
-}
-
 bool takesTextWhenRefused(HereOperator const& operation, WordScope const& scope)
 {
     return operation.delimiter
            && (operation.delimiter->expansion == HereExpansion::Literal
                || scope.meaningOf(operation.delimiter->text).kind == WordKind::Unknown);
+}
+
+namespace
+{
+    /// How a line of the operator is told apart from its text.
+    enum class OperatorLine : uint8_t
+    {
+        Physical, ///< The rule: the text starts in the next line.
+        Joined,   ///< As other shells: behind a `\`, the line goes on.
+    };
+
+    [[nodiscard]] bool isHereTextOpenBy(OperatorLine kind, std::string_view source, WordScope const& scope)
+    {
+        while (!source.empty())
+        {
+            auto joined = std::string {};
+            while (true)
+            {
+                auto const end = source.find('\n');
+                auto physical = source.substr(0, end);
+                source.remove_prefix(end == std::string_view::npos ? source.size() : end + 1);
+                if (physical.ends_with('\r'))
+                    physical.remove_suffix(1);
+                joined += physical;
+                if (kind == OperatorLine::Physical || source.empty() || !isContinuedBelow(joined))
+                    break;
+                joined.pop_back();
+            }
+            auto line = std::string_view { joined };
+            auto delimiters = std::vector<HereDelimiter> {};
+            for (auto at = line.find("<<"); at != std::string_view::npos; at = line.find("<<"))
+            {
+                line.remove_prefix(at);
+                if (line.starts_with("<<<"))
+                {
+                    line.remove_prefix(3);
+                    continue;
+                }
+                auto operation = readHereOperator(line);
+                if (operation.delimiter && !(operation.isSpaced && !takesTextWhenRefused(operation, scope)))
+                    delimiters.push_back(std::move(*operation.delimiter));
+                line.remove_prefix(operation.length);
+            }
+            if (delimiters.empty())
+                continue;
+            auto const length = hereTextsLength(source, delimiters);
+            if (!length)
+                return true;
+            source.remove_prefix(*length);
+        }
+        return false;
+    }
+} // namespace
+
+bool isHereTextOpen(std::string_view source, WordScope const& scope)
+{
+    // The line is refused, so whichever holds back more is right.
+    return isHereTextOpenBy(OperatorLine::Physical, source, scope)
+           || isHereTextOpenBy(OperatorLine::Joined, source, scope);
 }
 
 bool startsRefusedComment(char before) noexcept
@@ -250,18 +203,12 @@ namespace
     /// @return The line of code that starts in the line `first`.
     [[nodiscard]] LogicalLine logicalLineAt(std::span<std::string_view const> lines, std::size_t first)
     {
-        // All lines are views into one source, which goes on behind the first of them.
-        auto const* const begin = lines[first].data();
-        auto const* const end = lines.back().data() + lines.back().size();
-        auto const count = codeLinesFrom(std::string_view { begin, end });
         auto result = LogicalLine { .text = std::string { withoutReturn(lines[first]) }, .next = first + 1 };
-        while (result.next < std::min(first + count, lines.size()))
+        // The text of a here-document starts in the next line, also behind a `\`.
+        while (result.next < lines.size() && isContinuedBelow(result.text)
+               && hereDelimitersIn(result.text).empty())
         {
-            // Without the `\`; inside of a string, the line break is part of it.
-            if (isContinuedBelow(result.text))
-                result.text.pop_back();
-            else
-                result.text += '\n';
+            result.text.pop_back();
             result.text += withoutReturn(lines[result.next]);
             ++result.next;
         }
@@ -391,6 +338,15 @@ ExprPtr Parser::parseHereString()
     return make<Expr>(range, Interpolation { .parts = std::move(parts) });
 }
 
+/// Says that there are no here-documents yet. Its lines are taken out already.
+/// @param place Where the `<<` or its word stands.
+void Parser::refuseHereDocument(SourceRange const& place)
+{
+    fail(place,
+         "here-documents come with the next version",
+         "give the text with '<<<', or pipe it into the command");
+}
+
 /// Refuses the part if it has a `<<` that starts a here-document and was not read as one, since there is no
 /// place for it. Its lines are text all the same: the line is incomplete until the end word comes.
 /// @param firstToken The first of the tokens of the part.
@@ -423,6 +379,8 @@ void Parser::refuseHereOperators(std::size_t firstToken)
              std::format("write a line with only {}", delimiters.back().text));
         return;
     }
+    if constexpr (HereDocuments == HereDocumentSupport::Refused)
+        return refuseHereDocument(place);
     fail(place,
          "'<<' in front of a word starts a here-document, which cannot stand here",
          "write '&' in front of a command, or a blank behind '<<' to compose functions");
@@ -464,6 +422,8 @@ ExprPtr Parser::parseHereDocument(TabHandling tabs)
         return errorExpr();
     }
     readFirst();
+    if constexpr (HereDocuments == HereDocumentSupport::Refused)
+        refuseHereDocument(range);
     // For showing the line, the text is a string: a `#` in it starts no comment.
     if (!raw->text.empty())
         _taken.push_back({ .kind = Token::String, .range = raw->range, .isHereText = true });

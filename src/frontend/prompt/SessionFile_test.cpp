@@ -52,7 +52,7 @@ struct TestFiles: TestFrontEnd
             hints.push_back(diagnostic.hint);
         }
         auto text = std::string {};
-        for (auto const& [range, reason]: input.leftOut())
+        for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: input.leftOut())
             text += std::format("{}{}-{} {}",
                                 text.empty() ? "" : ", ",
                                 range.line,
@@ -218,7 +218,7 @@ std::string checkEveryLine(TestFiles& test, std::string const& source)
     auto const lineCount = static_cast<std::size_t>(std::ranges::count(source, '\n'));
     auto named = std::vector<int>(lineCount + 2, 0);
     auto const input = test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
-    for (auto const& [range, reason]: input.leftOut())
+    for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: input.leftOut())
         for (auto const line: std::views::iota(range.line, range.endLine + 1))
             ++named.at(line);
     auto const result = test.runFile(source);
@@ -358,9 +358,12 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
         auto test = TestFiles {};
         auto const result = checkEveryLine(test, marked);
         CAPTURE(result, test.messages);
-        CHECK((leftOut.empty() || result == leftOut));
-        CHECK(test.runs("free") == marked.contains("free"));
-        CHECK(test.typeOf("ok") == "i64");
+        // A faulty statement with a `<<` ends the file there.
+        auto const hereAt = marked.find("<<");
+        auto const isEnded = hereAt != std::string::npos;
+        CHECK((isEnded || leftOut.empty() || result == leftOut));
+        CHECK(test.runs("free") == (marked.contains("free") && !isEnded));
+        CHECK((test.typeOf("ok") == "i64") == (!isEnded || marked.find("let ok") < hereAt));
         CHECK(test.typeOf("mark").empty());
         // Only what is `free` is a command that runs.
         CHECK_FALSE(test.runs("mark"));
@@ -1172,9 +1175,11 @@ TEST_CASE("Session files: one line says what did not run", "[frontend][prompt][f
 {
     auto test = TestFiles {};
     CHECK(test.runFile("let a = nowhere\nlet ok = 1\n& cat <<EOF\ntext\nEOF\nlet b = a\n")
-          == "1-1 faulty, 3-5 faulty, 6-6 needs");
+          == "1-1 faulty, 3-6 faulty");
     REQUIRE_FALSE(test.messages.empty());
-    CHECK(test.messages.front() == "0: init.endo: 3 statements did not run: lines 1, 3 to 5, 6");
+    CHECK(test.messages.front()
+          == "0: init.endo: 1 statement did not run: line 1; line 3 to the end did not run, since line 3 has "
+             "a '<<' that is not understood");
     CHECK(test.runFile("let a = nowhere\nlet ok = 1\n") == "1-1 faulty");
     CHECK(test.messages.front() == "0: init.endo: 1 statement did not run: line 1");
     CHECK(test.runFile("let ok = 1\n").empty());

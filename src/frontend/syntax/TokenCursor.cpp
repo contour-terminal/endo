@@ -618,8 +618,8 @@ void TokenCursor::jumpInto(SourceRange const& place)
 
 std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& delimiter)
 {
-    // The text starts behind the whole line of the operator, also where that goes on.
-    auto const behind = std::size_t { _previousRange.line } - 1 + codeLinesFrom(sourceBehind(_previousRange));
+    // The text starts in the next line, whatever is open there.
+    auto const behind = std::size_t { _previousRange.line };
     auto first = std::max(behind, _takenLines);
     auto const indentationOf = [&](std::size_t index) {
         auto const line = textOf(index);
@@ -659,8 +659,7 @@ std::optional<RawString> TokenCursor::takeHereDocument(HereDelimiter const& deli
 
 std::string_view TokenCursor::textBelow(SourceRange const& place) const noexcept
 {
-    auto const behind =
-        std::max(std::size_t { place.line } - 1 + codeLinesFrom(sourceBehind(place)), _takenLines);
+    auto const behind = std::max(std::size_t { place.line }, _takenLines);
     return behind < _lines.size() ? std::string_view { _text }.substr(_lines[behind].offset)
                                   : std::string_view {};
 }

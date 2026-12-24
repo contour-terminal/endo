@@ -793,6 +793,7 @@ class Parser
     [[nodiscard]] CommandArgument parseCommandArgument(CommandPart part);
     void checkBlankInDrivePath(CommandArgument const& argument);
     void refuseHereOperators(std::size_t firstToken);
+    void refuseHereDocument(SourceRange const& place);
     void parseSplat(CommandArgument& argument, CommandPart part);
     void parseWordPart(std::vector<WordPart>& parts, CommandPart role);
     void checkWord(SyntaxToken const& token,

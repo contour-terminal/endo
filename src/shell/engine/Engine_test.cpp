@@ -31,6 +31,7 @@
 #include <frontend/prompt/PromptTypes.hpp>
 #include <frontend/prompt/TestPrompt.hpp>
 #include <frontend/syntax/PromptLine.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/ShellProperties.hpp>
@@ -148,6 +149,8 @@ TEST_CASE("Engine.library_modules")
 
 TEST_CASE("Engine.here_document_of_a_typed_line")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto prompt = Prompt {};
     REQUIRE(prompt.around.system.variables.set("NAME", "world"));
     CHECK(prompt.run(treeOfLine("cat <<EOF\nhello $NAME\nEOF")) == "completed 0 ");

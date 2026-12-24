@@ -108,11 +108,14 @@ namespace
     /// @param leftOut What does not run of a file; not empty.
     /// @return One line about it, for the start of the shell.
     [[nodiscard]] Diagnostic summaryOf(std::span<LeftOutStatement const> leftOut,
-                                       std::filesystem::path const& path)
+                                       std::filesystem::path const& path,
+                                       std::optional<uint32_t> endedByLine)
     {
+        // What is left out to the end of the file is told by itself.
+        auto const listed = leftOut.first(leftOut.size() - (endedByLine ? 1 : 0));
         auto lines = std::string {};
         auto lastLine = uint32_t { 0 };
-        for (auto const& [range, reason]: leftOut)
+        for ([[maybe_unused]] auto const& [range, reason, isToTheEnd]: listed)
         {
             // Several statements can stand on one line.
             if (range.endLine == std::exchange(lastLine, range.endLine))
@@ -121,15 +124,25 @@ namespace
             if (range.endLine != range.line)
                 lines += std::format(" to {}", range.endLine);
         }
-        auto const isOne = leftOut.size() == 1;
-        auto const isOneLine = leftOut.front().range.line == lastLine;
+        auto message = std::string {};
+        if (!listed.empty())
+        {
+            auto const isOne = listed.size() == 1;
+            auto const isOneLine = listed.front().range.line == lastLine;
+            message = std::format("{} statement{} did not run: line{} {}",
+                                  listed.size(),
+                                  isOne ? "" : "s",
+                                  isOneLine ? "" : "s",
+                                  lines);
+        }
+        if (endedByLine)
+            message += std::format(
+                "{}line {} to the end did not run, since line {} has a '<<' that is not understood",
+                message.empty() ? "" : "; ",
+                leftOut.back().range.line,
+                *endedByLine);
         return { .severity = Severity::Warning,
-                 .message = std::format("{}: {} statement{} did not run: line{} {}",
-                                        pathForMessage(path.filename()),
-                                        leftOut.size(),
-                                        isOne ? "" : "s",
-                                        isOneLine ? "" : "s",
-                                        lines),
+                 .message = std::format("{}: {}", pathForMessage(path.filename()), message),
                  .file = pathForMessage(path),
                  .range = {},
                  .hint = {} };
@@ -409,8 +422,10 @@ namespace
         [[nodiscard]] SessionFileParts::Summary end()
         {
             auto summary = SessionFileParts::Summary { .leftOut = joined(outParts()), .diagnostics = {} };
+            if (_endedByLine && !summary.leftOut.empty())
+                summary.leftOut.back().isToTheEnd = true;
             if (_onMistake == OnMistake::LeaveOut && !summary.leftOut.empty())
-                summary.diagnostics.push_back(summaryOf(summary.leftOut, _path));
+                summary.diagnostics.push_back(summaryOf(summary.leftOut, _path, _endedByLine));
             forgetSwallowed();
             summary.diagnostics.append_range(std::exchange(_diagnostics, {}));
             summary.diagnostics.append_range(std::exchange(_swallowed, {}));
@@ -670,6 +685,15 @@ namespace
         /// @return Where the text ends that was taken: at the next statement that does not belong to it.
         std::size_t swallow(std::size_t start)
         {
+            // Nobody knows where the text of a `<<` that is not understood ends, so nothing below counts.
+            if (auto const hereLine = lineOfHereOperator(start))
+            {
+                _endedByLine = std::min(*hereLine, _endedByLine.value_or(*hereLine));
+                for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
+                    if (startOfStatement(index) > start)
+                        _verdicts[index] = Verdict::Swallowed;
+                return _lines.source().size();
+            }
             // Whether a bracket or operator has taken a command along. Then it takes all up to an empty line,
             // whatever closes it: how those commands are divided is only a guess.
             auto isOpen = false;
@@ -693,6 +717,24 @@ namespace
                 _verdicts[index] = Verdict::Swallowed;
             }
             return _lines.source().size();
+        }
+
+        /// @return The line of the first `<<` between the start of something with a mistake and the next
+        /// statement,
+        ///         in whatever it stands, also in a string or comment; nothing without one.
+        [[nodiscard]] std::optional<uint32_t> lineOfHereOperator(std::size_t start) const
+        {
+            auto next = _lines.source().size();
+            for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
+                if (auto const each = startOfStatement(index); each > start)
+                {
+                    next = each;
+                    break;
+                }
+            auto const found = std::string_view { _lines.source() }.substr(start, next - start).find("<<");
+            if (found == std::string_view::npos)
+                return std::nullopt;
+            return _lines.positionAt(start + found).line;
         }
 
         /// Takes a statement out.
@@ -1114,9 +1156,11 @@ namespace
         std::vector<std::string> _imports;            ///< The module that each imports, or nothing.
         std::vector<Verdict> _verdicts;               ///< Whether each runs.
         std::vector<SourceRange> _unread;             ///< Mistakes in the syntax outside of statements.
-        std::vector<SourceRange> _skipped;            ///< Lines that are in no statement, and not in _unread.
-        std::vector<Diagnostic> _diagnostics;         ///< The errors.
-        std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
+        /// The line of the `<<` behind which nothing counts.
+        std::optional<uint32_t> _endedByLine;
+        std::vector<SourceRange> _skipped;    ///< Lines that are in no statement, and not in _unread.
+        std::vector<Diagnostic> _diagnostics; ///< The errors.
+        std::vector<Diagnostic> _swallowed;   ///< What faulty statements take along.
         std::vector<std::size_t>
             _cuts;               ///< Behind which statements a part ends, if they run; their numbers + 1.
         std::size_t _begin = 0;  ///< The first statement of the current part.

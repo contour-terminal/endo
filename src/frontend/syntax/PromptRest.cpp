@@ -580,7 +580,8 @@ namespace
         [[nodiscard]] bool endLine()
         {
             ++_position;
-            if (std::exchange(_isJoined, false))
+            // The text of a here-document starts in the next line, also behind a `\`.
+            if (std::exchange(_isJoined, false) && _documents.empty())
                 return true;
             _start = PartStart::Line;
             if (!_documents.empty() && !_textStart)

@@ -14,6 +14,7 @@
 #include <frontend/syntax/Printer.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptRest.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
 
@@ -96,6 +97,8 @@ struct Typed
 
 TEST_CASE("A here-document is the input of its command", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     CHECK(inputOf("cat <<EOF\none\ntwo\nEOF") == "one\ntwo\n");
     CHECK(inputOf("cat <<EOF\nEOF") == "");
     CHECK(inputOf("cat <<'EOF'\na $HOME `b` \\c\nEOF") == "a $HOME `b` \\c\n");
@@ -109,6 +112,9 @@ TEST_CASE("A here-document is the input of its command", "[frontend][prompt][her
 
 TEST_CASE("A here-document replaces what a shell replaces", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+
     struct Case
     {
         std::string_view line; ///< A line of the text.
@@ -147,6 +153,8 @@ TEST_CASE("A here-document replaces what a shell replaces", "[frontend][prompt][
 
 TEST_CASE("A here-document can have lines that look like anything", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     for (auto const* const line: { "| a | b |",
                                    "|---|",
                                    "&& make",
@@ -186,6 +194,8 @@ TEST_CASE("A here-document can have lines that look like anything", "[frontend][
 
 TEST_CASE("The lines of a here-document are no part of the line", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto const input = typedInput("cat <<EOF | grep a && echo b\n| x\n&& y\nEOF\necho c");
     CAPTURE(input.messages);
     REQUIRE(input.messages.empty());
@@ -208,6 +218,8 @@ TEST_CASE("The lines of a here-document are no part of the line", "[frontend][pr
 
 TEST_CASE("A here-document without its end wants more lines", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     for (auto const* const text: { "cat <<EOF", "cat <<EOF\na", "cat <<EOF\na\nEOF " })
     {
         CAPTURE(text);
@@ -230,6 +242,9 @@ TEST_CASE("A here-string is its word with a line break", "[frontend][prompt][her
 
 TEST_CASE("A here-document in a place that has none", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
+
     struct Case
     {
         std::string_view text;
@@ -255,6 +270,8 @@ TEST_CASE("A here-document in a place that has none", "[frontend][prompt][here]"
 
 TEST_CASE("A here-document in a body and behind '&&'", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     // The text stands where it likes, not where the body is indented to.
     for (auto const* const text: { "let f () =\n  & cat <<EOF\nrm -rf x\nEOF\n  println \"a\"",
                                    "let f () =\n  & cat <<-EOF\n\trm -rf x\n\tEOF\n  println \"a\"",
@@ -286,6 +303,8 @@ TEST_CASE("A here-document in a body and behind '&&'", "[frontend][prompt][here]
 
 TEST_CASE("Without its end word, nothing of a here-document is a command", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     for (auto const* const text: { "cat <<EOF\nrm -rf x",
                                    "cat <<EOF\nrm -rf x\n",
                                    "cat <<EOF\n(* rm -rf x",
@@ -309,6 +328,8 @@ TEST_CASE("Without its end word, nothing of a here-document is a command", "[fro
 
 TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     // Without quotes it joins the lines, also in front of a line that looks like the end.
     CHECK(inputOf("cat <<EOF\none \\\ntwo\nEOF") == "one two\n");
     CHECK(inputOf("cat <<EOF\none \\\nEOF\nEOF") == "one EOF\n");
@@ -332,6 +353,8 @@ TEST_CASE("A '\\' at the end of a line of a here-document", "[frontend][prompt][
 
 TEST_CASE("A part that is read on its own passes the texts of the parts in front", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto const secondInput = [](std::string const& text) {
         return inputOfPart(typedSecond(text));
     };
@@ -351,6 +374,8 @@ TEST_CASE("A part that is read on its own passes the texts of the parts in front
 
 TEST_CASE("A here-document does not end the block that its command stands in", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto const goesOn = [](std::string_view text) {
         auto const input = typedInput(text);
         CAPTURE(text, input.messages);
@@ -369,6 +394,8 @@ TEST_CASE("A here-document does not end the block that its command stands in", "
 
 TEST_CASE("A here-document with other line ends", "[frontend][prompt][here]")
 {
+    if (endo::frontend::testing::hasNoHereDocuments())
+        return;
     auto const plain = typedInput("cat <<EOF\none\n\ttwo\nEOF\necho a");
     auto const windows = typedInput("cat <<EOF\r\none\r\n\ttwo\r\nEOF\r\necho a");
     CAPTURE(plain.messages, windows.messages);

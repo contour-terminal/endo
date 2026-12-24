@@ -266,6 +266,13 @@ namespace
         auto diagnostics = Diagnostics { "" };
         auto const line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
         highlighter.addPart(line.tokens, nullptr);
+        // With a `<<` in it, a mistake is not left for later: what stands below can be text, and must not
+        // run.
+        if (diagnostics.hasErrors() && !line.isIncomplete && source.contains("<<"))
+        {
+            std::ranges::copy(diagnostics.all(), std::back_inserter(result.diagnostics));
+            result.status = InputStatus::Faulty;
+        }
         if (line.isIncomplete)
             result.end = LineEnd::Incomplete;
         else if (diagnostics.hasErrors() || line.parts.empty())
@@ -1489,7 +1496,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
     auto const before = read(std::string { source });
     // The text of a here-document never runs, whatever its line is refused for.
     if (before.status == InputStatus::Faulty && source.contains("<<")
-        && syntax::isOpenAtEnd(source, &memory.scope))
+        && (syntax::isHereTextOpen(source, memory.scope) || syntax::isOpenAtEnd(source, &memory.scope)))
         return true;
     if (before.status == InputStatus::Faulty && syntax::isInShellBlock(source, line))
         return true;

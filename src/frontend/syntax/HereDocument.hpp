@@ -19,6 +19,16 @@
 namespace endo::frontend::syntax
 {
 
+/// Whether the prompt has here-documents.
+enum class HereDocumentSupport : uint8_t
+{
+    Offered,
+    Refused, ///< Each is an error, and its lines are text all the same: they never run.
+};
+
+/// The one place that decides it. `<<<` is not touched by it.
+inline constexpr auto HereDocuments = HereDocumentSupport::Refused;
+
 /// Whether the tabs at the start of the lines of a here-document are removed.
 enum class TabHandling : uint8_t
 {
@@ -74,16 +84,6 @@ struct HereOperator
 /// @param text The source from the operator on, which is not `<<<`.
 [[nodiscard]] HereOperator readHereOperator(std::string_view text);
 
-/// Where a line of code ends. All readers of a source ask here, so that they agree: it goes on behind a `\`
-/// and inside of a string or a `(* … *)`, but not behind a `\` at the end of a comment, where the lexer
-/// joins nothing.
-/// @param text The source from a place of the line on that is in no string and no comment.
-/// @return How many lines it takes from there, at least one. An open string or comment does not count.
-[[nodiscard]] std::size_t codeLinesFrom(std::string_view text);
-
-/// @return Whether the line of code goes on below a line, see codeLinesFrom().
-[[nodiscard]] bool goesOnBelow(std::string_view line);
-
 /// In a line that is refused, nobody knows what was meant. So a `<<` with blanks behind it starts a text,
 /// too, unless the word behind it is a name, so that it composes two functions.
 /// @param operation A `<<` with blanks in front of its word.
@@ -94,6 +94,12 @@ struct HereOperator
 /// @return Whether the `#` starts a comment: there only at the start or behind a blank, since `repo#12` is a
 ///         word of a command also where the `&` in front of it was forgotten.
 [[nodiscard]] bool startsRefusedComment(char before) noexcept;
+
+/// Whether, by the raw text alone, the text of a here-document of a refused line has not ended. It starts in
+/// the next line of the source, whatever is open there, and ends at the first line that is its word.
+/// @param source The refused lines.
+/// @param scope The names in scope.
+[[nodiscard]] bool isHereTextOpen(std::string_view source, WordScope const& scope);
 
 /// Where the lines of here-documents end. All readers of a source ask here, so that they agree.
 /// @param below The source behind the line that starts them.
