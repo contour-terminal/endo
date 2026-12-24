@@ -20,8 +20,13 @@ namespace
 
 // Setting fails only for names and values that cannot be in an environment, which none of these is.
 
-void setShellVariables(core::platform::ProcessEnvironment& variables, std::filesystem::path const& directory)
+void setShellVariables(core::platform::ProcessEnvironment& variables,
+                       std::filesystem::path const& directory,
+                       SystemHome home)
 {
+    if (home == SystemHome::InUserProfile && variables.get("HOME").value_or("").empty())
+        if (auto const profile = variables.get("USERPROFILE"); profile && !profile->empty())
+            std::ignore = variables.setAndExport("HOME", *profile);
     // Programs such as sudo refuse a name without a path.
     auto const program = platform::executablePath();
     std::ignore = variables.setAndExport(
