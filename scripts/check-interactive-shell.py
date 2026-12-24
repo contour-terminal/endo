@@ -242,6 +242,43 @@ def check_refused(endo: str, home: str) -> None:
     shell.has_ended()
 
 
+def check_jobs(endo: str, home: str) -> None:
+    """`&`, `jobs`, `fg` and `exit`: a job from the background gets the terminal, and Ctrl-C ends it there."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes) -> tuple[bytes, bytes]:
+        """Types a line. Gives its output and `$?`."""
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        code = shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\")
+        shell.read_until(PROMPT)
+        return shown, code
+
+    expect("$? of a job in the background", run(b"sleep 30 &")[1], b"0")
+    shown, _ = run(b"jobs")
+    if b"Running" not in shown or b"sleep 30" not in shown:
+        raise AssertionError(f"no job in {shown!r}")
+    shell.send(b"fg\r")
+    shell.read_until(b"\x1b]133;C")
+    time.sleep(0.5)
+    shell.send(b"\x1a")
+    shell.read_until(FINISHED + b"148")
+    shell.read_until(PROMPT)
+    expect("a stopped job", b"Stopped" in run(b"jobs")[0], True)
+    shell.send(b"fg\r")
+    shell.read_until(b"\x1b]133;C")
+    time.sleep(0.5)
+    shell.send(b"\x03")
+    shell.read_until(FINISHED + b"130")
+    shell.read_until(PROMPT)
+    expect("no job", b"sleep 30" in run(b"jobs")[0].partition(b"SetUserVar")[2], False)
+    shell.send(b"exit 7\r")
+    expect("exit 7", shell.has_ended(), "exit 7")
+    shell.hang_up()
+
+
 def check_deleted_folder(endo: str, home: str) -> None:
     """Somebody deletes the working directory: the shell goes on."""
     folder = os.path.join(home, "folder")
@@ -375,6 +412,7 @@ def main() -> int:
             check_calls(endo, home)
             check_lines(endo, home)
             check_programs(endo, home)
+            check_jobs(endo, home)
             check_blocks(endo, home)
             check_refused(endo, home)
             check_deleted_folder(endo, home)

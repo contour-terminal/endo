@@ -69,7 +69,7 @@ TEST_CASE("prompt.function_with_rest")
     CHECK(prompt("greet a b").exitCode == 0);
     CHECK(prompt.take() == "hello a b\n");
     CHECK(prompt("greet a | cat").exitCode == 1);
-    CHECK_FALSE(prompt.take().contains("hello a"));
+    CHECK(prompt.take().starts_with("error: 'greet' is a function"));
 }
 
 #if !defined(_WIN32)
