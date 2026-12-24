@@ -95,6 +95,18 @@ class ProgramOutput final: public runtime::Host
         TextDecoder decoder;                  ///< Of what comes out of it.
     };
 
+    /// Holds the lock for something that has to be told. The threads that read pipes stand back for it: a
+    /// command that writes without end would keep them busy, and a mutex promises nobody a turn.
+    class Turn
+    {
+      public:
+        /// @param output Whose lock to take; must outlive this object.
+        explicit Turn(ProgramOutput& output);
+
+      private:
+        std::unique_lock<std::mutex> _lock;
+    };
+
     ProgramOutput(IDebugEvents& events,
                   std::unique_ptr<platform::Pipe> input,
                   std::unique_ptr<platform::Pipe> output,
@@ -110,6 +122,7 @@ class ProgramOutput final: public runtime::Host
     std::unique_ptr<platform::Pipe> _input; ///< Only its reader is open.
     std::array<Channel, 2> _channels;       ///< Output and errors.
     std::mutex _mutex;                      ///< Lets one event out at a time, and guards the channels.
+    std::atomic<uint32_t> _waiting = 0;     ///< How many wait for a Turn.
     bool _hasEnded = false;                 ///< Whether the end was told.
     std::atomic<Ending> _ending = Ending::NotAsked; ///< How the program is to end.
     bool _isPressSeen = false;          ///< Whether the program has seen the press for Ending::WithCleanup.

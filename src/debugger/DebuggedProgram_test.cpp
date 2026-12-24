@@ -612,11 +612,11 @@ TEST_CASE("Debugger.tells_how_a_program_failed")
 TEST_CASE("Debugger.a_failure_in_a_chain_is_at_its_stage")
 {
     auto debugged = Debugged { std::string { "uses console\n"
-                               "let big = 300\n"
-                               "let small =\n"
-                               "    big\n"
-                               "    |> u8\n"
-                               "println small\n" },
+                                             "let big = 300\n"
+                                             "let small =\n"
+                                             "    big\n"
+                                             "    |> u8\n"
+                                             "println small\n" },
                                StopAtStart::Yes };
     CHECK(debugged.walk(ResumeKind::StepOver) == Lines { 2, 4, 5 });
     CHECK(debugged.events().end()
@@ -637,6 +637,29 @@ TEST_CASE("Debugger.a_program_with_mistakes_is_refused")
     }
     CHECK(world.events.ends() == 0);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("Debugger.what_a_command_leaves_behind_does_not_hold_up_the_end")
+{
+    // The shell ends at once, and what it started goes on. It ends by itself: the first soon after nobody
+    // reads its output any more, the second after its time.
+    auto const left = GENERATE(as<std::string> {}, "endless", "wait 3000");
+    INFO(left);
+    auto debugged = Debugged { std::format("uses console, process\n"
+                                           "& sh -c \"'{}' {} &\"\n"
+                                           "println \"after\"\n",
+                                           TestProgram,
+                                           left) };
+    debugged.breakAt({ 3 });
+    auto const begin = std::chrono::steady_clock::now();
+    REQUIRE(debugged.session().start().has_value());
+    REQUIRE(debugged.events().nextStop());
+    CHECK(!debugged.go(ResumeKind::Continue));
+    CHECK(std::chrono::steady_clock::now() - begin < 30s);
+    CHECK(debugged.events().output().contains("after\n"));
+    CHECK(debugged.events().ends() == 1);
+}
+#endif
 
 // ---- Output
 

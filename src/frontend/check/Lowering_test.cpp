@@ -247,6 +247,37 @@ TEST_CASE("Lowering: pipes, composition and placeholders leave no trace")
     });
 }
 
+TEST_CASE("Lowering: what is behind a |> has the range of the call")
+{
+    // A failure is told there, and a debugger stops there: at the stage, not where the chain begins.
+    auto const result = lowered("let big = 300\n"
+                                "let words = \" a b \"\n"
+                                "    |> trim\n"
+                                "    |> split \" \"\n"
+                                "let small =\n"
+                                "    big\n"
+                                "    |> u8\n");
+    REQUIRE(result.tree);
+    auto const& tree = *result.tree;
+    auto const isAt = [&](std::string_view name, SourceRange const& range) {
+        return std::ranges::any_of(
+            std::views::iota(uint32_t { 0 }) | std::views::transform([](uint32_t id) {
+                return typedtree::ExprId { id };
+            }) | std::views::take_while([&](typedtree::ExprId id) { return tree.contains(id); }),
+            [&](typedtree::ExprId id) {
+                auto const& expr = tree.expr(id);
+                return typedtree::nodeInfo(expr.kind).name == name && expr.range == range;
+            });
+    };
+    CHECK(isAt("callDirect", { .line = 3, .column = 8, .endLine = 3, .endColumn = 12 }));
+    CHECK(isAt("callDirect", { .line = 4, .column = 8, .endLine = 4, .endColumn = 17 }));
+    CHECK(isAt("convert", { .line = 7, .column = 8, .endLine = 7, .endColumn = 10 }));
+    // The check for a number that does not fit.
+    REQUIRE(tree.marks().size() == 1);
+    CHECK(tree.marks().front().range
+          == SourceRange { .line = 7, .column = 8, .endLine = 7, .endColumn = 10 });
+}
+
 TEST_CASE("Lowering: functions inside functions")
 {
     checkSamples({
