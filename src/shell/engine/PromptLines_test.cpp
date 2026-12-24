@@ -97,10 +97,13 @@ class FakeTrees final: public PromptTrees
     std::map<std::string, FakeLine, std::less<>> lines;
     std::vector<std::string> finishedParts;     ///< What finished() was told.
     std::vector<std::filesystem::path> folders; ///< Where imports would have been looked for.
+    std::function<void()> whileReading;         ///< Is called by readLine().
 
     [[nodiscard]] std::unique_ptr<InputTrees> readLine(std::string source,
                                                        std::filesystem::path const& /*folder*/) override
     {
+        if (whileReading)
+            whileReading();
         return std::make_unique<Input>(*this, lines.at(source));
     }
 
@@ -686,6 +689,24 @@ TEST_CASE("PromptLines.the_end")
               .shellExit
           == 1);
     CHECK(around.output.take().empty());
+}
+
+TEST_CASE("PromptLines.ctrl_c_while_a_line_is_read")
+{
+    auto fixture = Fixture {};
+    auto isPressed = true;
+    fixture.around.host.isPressed = [&] {
+        return std::exchange(isPressed, false);
+    };
+    // One from before does not count, one from then on does.
+    CHECK(fixture.run({ { printing("before", "before") } }).exitCode == 0);
+    CHECK(fixture.around.output.take() == "before\n");
+    fixture.trees.whileReading = [&] {
+        isPressed = true;
+    };
+    CHECK(
+        fixture.run({ { sessionTree({ .name = "endless", .statements = std::string { EndlessLoop } }) } }).end
+        == PartEnd::Stopped);
 }
 
 TEST_CASE("PromptLines.what_does_not_run")

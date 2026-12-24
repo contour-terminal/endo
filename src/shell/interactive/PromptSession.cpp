@@ -446,6 +446,11 @@ std::vector<std::string> PromptSession::takeNews()
     });
 }
 
+void PromptSession::expectLine()
+{
+    _state->lines->expectLine();
+}
+
 LineResult PromptSession::run(std::string const& line)
 {
     auto const isKept = _state->guarded(false, [&] {

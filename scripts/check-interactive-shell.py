@@ -178,6 +178,9 @@ def check_programs(endo: str, home: str) -> None:
     expect("a value of an earlier line", (b"\\6\r\n" in shown, code), (True, b"0"))
     expect("$? after Ctrl-C", run(waiting, b"\x03")[1], b"130")
 
+    # Also right behind Enter, while the line is still read.
+    expect("$? after an early Ctrl-C", run(b"sleep 60", b"\x03", b"\x1b\\")[1], b"130")
+
     # The key can come before the program has the terminal. It must stop neither the shell nor its next lines.
     code = run(b"sleep 1", b"\x1a", b"\x1b\\")[1]
     if code not in (b"0", b"148"):

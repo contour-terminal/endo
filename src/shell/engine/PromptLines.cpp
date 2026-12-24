@@ -138,8 +138,23 @@ std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd)
     return std::make_unique<FrontEndTrees>(frontEnd);
 }
 
+void PromptLines::forgetEarlierPress()
+{
+    if (_depth == 0 && !_isFollowing)
+        _engine->forgetInterrupt();
+}
+
+void PromptLines::expectLine()
+{
+    forgetEarlierPress();
+    _isLineExpected = true;
+}
+
 PromptLines::Result PromptLines::runLine(std::string const& source)
 {
+    // Before it is read, which takes a moment: from now on, Ctrl-C is meant for this line.
+    if (!std::exchange(_isLineExpected, false))
+        forgetEarlierPress();
     auto const input = _trees->readLine(source, folder());
     return run(*input, { .file = {}, .text = source }, Ending::CanFollow);
 }
@@ -149,8 +164,10 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
-    return runRead(*readFile(source, path, kind, layer),
-                   { .file = frontend::pathForMessage(path), .text = source });
+    forgetEarlierPress();
+    return run(*readFile(source, path, kind, layer),
+               { .file = frontend::pathForMessage(path), .text = source },
+               Ending::IsMissing);
 }
 
 std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
@@ -163,6 +180,7 @@ std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
 
 PromptLines::Result PromptLines::runRead(InputTrees& input, frontend::PromptSource const& source)
 {
+    forgetEarlierPress();
     return run(input, source, Ending::IsMissing);
 }
 
@@ -187,13 +205,9 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         return { .status = status, .exitCode = EXIT_FAILURE, .end = PartEnd::Failed };
     }
 
-    // One from before was not meant for this line. One between two parts is meant for the second.
+    // Such as from the function that makes the prompt. Nobody has typed that.
     if (_depth == 0 && !_isFollowing)
-    {
-        _engine->forgetInterrupt();
-        // Such as from the function that makes the prompt. Nobody has typed that.
         std::ignore = _requests->take();
-    }
     auto result = Result { .status = status };
     while (true)
     {
