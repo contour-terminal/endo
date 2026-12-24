@@ -92,9 +92,13 @@ int main(int argc, char const* argv[])
     }
     if (action == "interrupts")
     {
-        // Says that it is ready by making a file, and ends with the second Ctrl-C.
+        // Says that it is ready by making a file, and that it has seen a Ctrl-C by another one, `FILE.first`:
+        // two that come while it cannot run would be one. It ends with the second.
         std::signal(SIGINT, [](int) { ++interrupts; });
         std::ofstream { value } << "ready\n";
+        while (interrupts < 1)
+            std::this_thread::sleep_for(std::chrono::milliseconds { 5 });
+        std::ofstream { value + ".first" } << "one\n";
         while (interrupts < 2)
             std::this_thread::sleep_for(std::chrono::milliseconds { 5 });
         std::cout << "two\n";
