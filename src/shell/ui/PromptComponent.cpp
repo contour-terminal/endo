@@ -1239,9 +1239,11 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             && core::tui::withoutLockKeys(key->modifiers) == core::tui::Modifier::None)
         {
             auto const now = std::chrono::steady_clock::now();
-            bool const isDoubleTab = (now - _lastTabTime) < DoubleTabThreshold;
+            bool const isDoubleTab =
+                (now - _lastTabTime) < DoubleTabThreshold && _inputField.text() == _textAfterTab;
             _lastTabTime = now;
             triggerCompletion(isDoubleTab);
+            _textAfterTab = _inputField.text();
             return Action::Changed;
         }
 

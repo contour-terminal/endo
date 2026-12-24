@@ -15,8 +15,10 @@
 #include <vector>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/catalogue/ForeignCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
 
@@ -66,15 +68,49 @@ namespace
 
     constexpr auto ForeignPrograms = std::array {
         ForeignProgram { .name = "!",
-                         .message = "'!' in front of a command is only available at the prompt",
+                         .message = "'!' does not negate a command",
                          .hint = "compare the result of (& command) instead" },
         ForeignProgram { .name = "[",
                          .message = "'[' is not available in files",
-                         .hint = "write a condition, such as: if exists path then" },
+                         .hint = "write a condition, such as: if File.exists path then" },
         ForeignProgram { .name = "[[",
                          .message = "'[[' is not available in files",
-                         .hint = "write a condition, such as: if exists path then" },
+                         .hint = "write a condition, such as: if File.exists path then" },
     };
+
+    /// What a warning says if a program behind a `|` has the name of a function of the user. In the texts,
+    /// `{}` stands for the name.
+    struct FunctionAsProgram
+    {
+        WordKind kind;            ///< What the name is.
+        std::string_view message; ///< What happens.
+        std::string_view hint;    ///< What to write.
+        std::string_view called;  ///< The hint if arguments follow.
+    };
+
+    constexpr auto MeansProgram =
+        std::string_view { "if you mean the program, write '&' in front of the command" };
+    constexpr auto ReadsNothing =
+        std::string_view { "it reads no input; if you mean the program, write '&' in front of the command" };
+    constexpr auto RunsProgram = std::string_view { "'{}' is a function, but this runs the program '{}'" };
+
+    constexpr auto FunctionsAsPrograms = std::to_array<FunctionAsProgram>({
+        { .kind = WordKind::Function,
+          .message = RunsProgram,
+          .hint = "write | ({})",
+          .called = "write | ({} …)" },
+        { .kind = WordKind::UnitFunction,
+          .message = RunsProgram,
+          .hint = ReadsNothing,
+          .called = ReadsNothing },
+        { .kind = WordKind::VariadicFunction,
+          .message = "a function with '...rest' is not used behind a '|'; this runs the program '{}'",
+          .hint = MeansProgram,
+          .called = MeansProgram },
+    });
+
+    /// The built-in commands whose arguments are exactly one word each.
+    constexpr auto OneWordCommands = std::to_array<std::string_view>({ ".", "cd", "source" });
 
     /// The words that end a branch, but would be read as arguments.
     constexpr auto BranchWords = std::array { Word::Else, Word::Elif };
@@ -140,12 +176,25 @@ namespace
     {
         if (program.isQuoted())
             return ProgramKind::Quoted;
+        auto const isExpansion = [](WordPart const& part) {
+            return part.kind == WordPartKind::Expansion;
+        };
         auto const isPath = [](WordPart const& part) {
             return part.kind == WordPartKind::Home || part.text.find_first_of(R"(/\)") != std::string::npos;
         };
-        return std::ranges::any_of(program.parts, isPath) ? ProgramKind::Path : ProgramKind::Name;
+        if (std::ranges::any_of(program.parts, isPath))
+            return ProgramKind::Path;
+        // What it is shows only when it runs, and only an external program can be found then.
+        return std::ranges::any_of(program.parts, isExpansion) ? ProgramKind::Quoted : ProgramKind::Name;
     }
 } // namespace
+
+/// @return Whether a word of a command or a value starts with a token.
+bool Parser::startsWord(SyntaxToken const& token) const noexcept
+{
+    return std::ranges::contains(ArgumentStarts, token.kind)
+           || (_dialect == Dialect::Prompt && std::ranges::contains(ExpansionStarts, token.kind));
+}
 
 /// Reads a command that is an operand. The current token is the `&`.
 ExprPtr Parser::parseCommand()
@@ -188,7 +237,7 @@ CommandExpr Parser::readCommand()
 
 /// Reads the stages of a command, from the current token on.
 /// @param command What has been read of it: its variables.
-/// @param opener What stands in front of the first stage, for messages.
+/// @param opener What stands in front of the first stage, for messages; empty at the start of a line.
 CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
 {
     command.stages.emplace_back(parseProgramStage(opener));
@@ -199,10 +248,35 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
         if (at(Token::RndOpen) && !isBoundary(peek()))
             command.stages.emplace_back(parseFunctionStage());
         else
-            command.stages.emplace_back(parseProgramStage("|"));
+        {
+            auto stage = parseProgramStage("|");
+            // Whoever writes `&` means programs.
+            if (opener.empty() || opener == "$(")
+                warnOfFunction(stage);
+            command.stages.emplace_back(std::move(stage));
+        }
     }
     endCommand(command);
     return command;
+}
+
+/// Warns if a program behind a `|` has the name of a function of the user, or of one whose definition had a
+/// mistake. For names of the library there is no warning, since many programs have the same.
+void Parser::warnOfFunction(ProgramStage const& stage)
+{
+    if (_failed || _scope == nullptr || stage.kind != ProgramKind::Name || stage.program.parts.size() != 1)
+        return;
+    auto const& name = stage.program.parts.front().text;
+    if (auto const why = _scope->whyUndefined(name); !why.empty())
+        _diagnostics.warning(stage.program.range,
+                             std::format("{}; this runs the program '{}'", undefinedMessage(name, why), name),
+                             std::string { MeansProgram });
+    auto const meaning = _scope->meaningOf(name);
+    auto const* const row = findRow(FunctionsAsPrograms, meaning.kind, &FunctionAsProgram::kind);
+    if (row != nullptr && meaning.origin == WordOrigin::User)
+        _diagnostics.warning(stage.program.range,
+                             filled(row->message, name),
+                             filled(stage.arguments.empty() ? row->hint : row->called, name));
 }
 
 /// Reads the source behind the last token as words of a command again, after a part that is an expression.
@@ -220,6 +294,7 @@ void Parser::endCommand(CommandExpr const& command)
 {
     if (_failed)
         return;
+    checkSubstitutionEnd();
     auto const& token = peek();
     auto const isCloser = std::ranges::contains(Closers, token.kind);
     // In a shell, the bracket would be a part of the word. On a line of its own it can only be another one.
@@ -234,6 +309,12 @@ void Parser::endCommand(CommandExpr const& command)
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
     else if (!endsPartOfLine())
         checkCommandToken(command);
+    leaveCommand();
+}
+
+/// Reads the source behind the last word of a command as an expression.
+void Parser::leaveCommand()
+{
     if (_failed)
         return;
     _cursor.reread(ReadMode::Expression);
@@ -295,7 +376,7 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
         .arguments = {},
         .redirects = {}
     };
-    auto const isMissing = isBoundary(peek()) || !std::ranges::contains(ArgumentStarts, peek().kind);
+    auto const isMissing = isBoundary(peek()) || !startsWord(peek());
     if (at(Token::Ampersand) && !isBoundary(peek()))
         fail(peek().range, "only the first stage of a pipeline has a '&'", "remove this one");
     else if (isMissing && !isBoundary(peek()) && failForeignPart(CommandPart::Program, start))
@@ -303,7 +384,8 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     else if (isMissing && opener == "|")
         failExpected("a command after '|'");
     else if (isMissing)
-        failIncurably(std::format("a command after '{}'", opener));
+        failIncurably(opener.empty() ? std::string { "a command" }
+                                     : std::format("a command after '{}'", opener));
     checkProgramName();
     if (_failed)
         return stage;
@@ -316,17 +398,28 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     checkProgramParts(stage.program);
     noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
+    parseWords(stage);
+    if (auto const* const builtin = builtinOf(stage);
+        builtin != nullptr && std::ranges::contains(OneWordCommands, builtin->name))
+        for (auto& argument: stage.arguments)
+            makeOneWord(argument, builtin->name);
+    stage.range = spanFrom(start);
+    return stage;
+}
+
+/// Reads the arguments and redirects of a program.
+/// @param stage Receives them.
+void Parser::parseWords(ProgramStage& stage)
+{
     while (!_failed && !isBoundary(peek()))
     {
         if (startsRedirect())
             stage.redirects.push_back(parseRedirect());
-        else if (std::ranges::contains(ArgumentStarts, peek().kind))
+        else if (startsWord(peek()))
             stage.arguments.push_back(parseCommandArgument(CommandPart::Argument));
         else
             break;
     }
-    stage.range = spanFrom(start);
-    return stage;
 }
 
 /// Fails if the current token is the name of a program that means something else in other shells.
@@ -337,12 +430,49 @@ void Parser::checkProgramName()
         return;
     auto const text = std::string_view { token.text };
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
-    if (auto const* const foreign = findRow(ForeignPrograms, text, &ForeignProgram::name))
-        fail(token.range, std::string { foreign->message }, std::string { foreign->hint });
+    if (failForeignCommand() || (_layout.closer == ')' && failShellCommand(token)))
+        return;
+    // `& !ok` is as wrong as `& ! ok`.
+    auto const program = _dialect == Dialect::Prompt && text.starts_with('!') ? text.substr(0, 1) : text;
+    if (auto const* const foreign = findRow(ForeignPrograms, program, &ForeignProgram::name))
+        fail(token.range, forDialect(std::string { foreign->message }), std::string { foreign->hint });
     else if (variable.size() != text.size() && isVariableName(variable))
         fail(token.range,
              "a variable for a command stands in braces",
              assignmentHint(variable, _cursor.restOfLine(token.range).substr(variable.size() + 1)));
+}
+
+/// Fails if the current token is a built-in command of another shell, at the prompt. A name of the user
+/// comes first; in a file, the program of this name runs.
+/// @return Whether it did.
+bool Parser::failForeignCommand()
+{
+    if (_dialect != Dialect::Prompt)
+        return false;
+    auto const& token = peek();
+    auto const* const foreign = findForeignCommand(token.text);
+    if (foreign == nullptr || _scope->meaningOf(token.text).origin == WordOrigin::User)
+        return false;
+    auto rest = _cursor.restOfLine(token.range).substr(token.text.size());
+    // The first argument that is no option is what the hint talks about.
+    auto argument = std::string_view {};
+    while (argument.empty() && !(rest = withoutBlanks(rest)).empty() && !endsPart(rest))
+    {
+        auto const word = wordOf(rest);
+        if (word.empty())
+            break;
+        if (!word.starts_with('-'))
+            argument = word;
+        rest.remove_prefix(word.size());
+    }
+    // `exec` alone replaces nothing.
+    if (foreign->name == "exec" && argument.empty())
+        return false;
+    auto const fallback = foreign->name == "help" ? std::string_view { "cmd" } : std::string_view { "x" };
+    fail(token.range,
+         std::format("'{}' is a command of other shells, which Endo does not have", foreign->name),
+         filled(foreign->hint, argument.empty() ? fallback : shownCode(argument)));
+    return true;
 }
 
 /// Fails if the name of a program can stand for several files, or for a home directory.
@@ -395,8 +525,7 @@ FunctionStage Parser::parseFunctionStage()
 {
     auto const start = peek().range;
     auto function = parseCommandValue();
-    auto const isEnd = isBoundary(peek()) || at(Token::Pipe)
-                       || !(std::ranges::contains(ArgumentStarts, peek().kind) || startsRedirect());
+    auto const isEnd = isBoundary(peek()) || at(Token::Pipe) || !(startsWord(peek()) || startsRedirect());
     if (!isEnd)
         fail(peek().range,
              "a function in a pipeline has no arguments and redirects of its own",
@@ -425,11 +554,14 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     auto argument =
         CommandArgument { .kind = ArgumentKind::Word, .range = start, .parts = {}, .value = nullptr };
     auto const isTouched = [this] {
-        return !peek().hasSpaceBefore && std::ranges::contains(ArgumentStarts, peek().kind);
+        return !peek().hasSpaceBefore && startsWord(peek());
     };
     if (at(Token::Identifier) && peek().text.starts_with("..."))
     {
         parseSplat(argument, part);
+        while (_dialect == Dialect::Prompt && argument.kind == ArgumentKind::Word && isTouched()
+               && !at(Token::RndOpen))
+            parseWordPart(argument.parts, part);
     }
     else if (at(Token::RndOpen))
     {
@@ -438,9 +570,13 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
     }
     else
     {
+        auto const kind = peek().kind;
+        auto const name = startsExpansion() ? peek().text : std::string {};
         do
             parseWordPart(argument.parts, part);
         while (isTouched() && !at(Token::RndOpen));
+        if (part == CommandPart::Argument && argument.parts.size() == 1 && !isTouched())
+            divideExpansion(argument, kind, name);
     }
     if (isTouched())
         fail(peek().range,
@@ -457,6 +593,8 @@ CommandArgument Parser::parseCommandArgument(CommandPart part)
         argument.parts[0].text.insert(0, 1, '~');
     }
     argument.range = spanFrom(start);
+    guardPath(argument);
+    checkAddress(argument.range);
     checkComma(argument);
     return argument;
 }
@@ -503,6 +641,11 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
         take();
         return;
     }
+    if (startsExpansion())
+    {
+        parts.push_back(parseExpansion());
+        return;
+    }
     auto part =
         WordPart { .kind = WordPartKind::Quoted, .range = peek().range, .text = {}, .value = nullptr };
     if (at(Token::String))
@@ -511,7 +654,7 @@ void Parser::parseWordPart(std::vector<WordPart>& parts, CommandPart role)
     }
     else if (at(Token::DblQuoteStart) && _dialect == Dialect::Prompt)
     {
-        part.value = parseShellQuoted();
+        part.value = parseExpanded(ExpansionPlace::DoubleQuotes);
         if (std::holds_alternative<Interpolation>(part.value->node))
             part.kind = WordPartKind::Interpolated;
     }
@@ -581,8 +724,9 @@ void Parser::checkProcessSubstitution()
     if (std::ranges::contains(RedirectOperators, peek().kind) && _cursor.next().kind == Token::RndOpen
         && !_cursor.next().hasSpaceBefore)
         fail(peek().range,
-             std::format("'{}(…)' is only available at the prompt", shownText(peek())),
-             "put a space before the '(' if its value is the name of a file");
+             std::format("'{}(…)' is not available yet", shownText(peek())),
+             "write the text to a file and name it; put a space before the '(' if its value is the name of "
+             "a file");
 }
 
 /// Reads a redirect.
@@ -602,9 +746,7 @@ Redirect Parser::parseRedirect()
     });
     checkProcessSubstitution();
     if (info == nullptr)
-        fail(start,
-             std::format("'{}' is only available at the prompt", written),
-             "files have '<', '>', '>>', '2>', '2>>', '&>', '&>>' and '2>&1'");
+        failRedirect(start, written, source, symbol.kind);
     take();
     checkProcessSubstitution();
     auto redirect = Redirect { .kind = info != nullptr ? info->redirect : RedirectKind::Output,
@@ -614,8 +756,8 @@ Redirect Parser::parseRedirect()
     {
         if (!at(Token::Identifier) || peek().hasSpaceBefore || peek().text != "1")
             fail(start,
-                 std::format("'{}' without a '1' behind it is only available at the prompt", written),
-                 "write 2>&1");
+                 std::format("'{}' is not available: there are no other channels", written),
+                 "write 2>&1, or 2>/dev/null to drop the errors");
         take();
     }
     else if (at(Token::EndOfInput) || peek().range.line != symbol.range.line)
@@ -627,8 +769,8 @@ Redirect Parser::parseRedirect()
     }
     else
     {
-        auto const isTarget = std::ranges::contains(ArgumentStarts, peek().kind)
-                              && !(at(Token::Identifier) && peek().text.starts_with("..."));
+        auto const isTarget =
+            startsWord(peek()) && !(at(Token::Identifier) && peek().text.starts_with("..."));
         if (!isTarget)
             static_cast<void>(failForeignPart(CommandPart::Target, peek().range));
         if (!isTarget)
@@ -638,6 +780,28 @@ Redirect Parser::parseRedirect()
     }
     redirect.range = spanFrom(start);
     return redirect;
+}
+
+/// Fails because of a redirect that files do not have. `>&2` is the one that the prompt has; other channels
+/// do not exist.
+/// @param start Where the redirect starts.
+/// @param written How it is written.
+/// @param source What touches the operator on the left.
+/// @param symbol The operator.
+void Parser::failRedirect(SourceRange const& start,
+                          std::string const& written,
+                          std::string_view source,
+                          Token symbol)
+{
+    auto const& behind = _cursor.next();
+    if (symbol == Token::GreaterAmp && (source.empty() || source == "1") && behind.text == "2")
+        fail(start,
+             std::format("'{}' is only available at the prompt", written),
+             "files have '<', '>', '>>', '2>', '2>>', '&>', '&>>' and '2>&1'");
+    else
+        fail(start,
+             std::format("'{}' is not available: there are no other channels", written),
+             "write 2>/dev/null to drop the errors; files have '<', '>', '>>', '2>', '&>' and '2>&1'");
 }
 
 /// Fails if a word in the command that a name gets as its value was probably meant to end it.

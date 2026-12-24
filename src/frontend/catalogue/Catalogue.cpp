@@ -234,6 +234,7 @@ class Catalogue::Loader
             std::ranges::copy(source.diagnostics.all(), std::back_inserter(errors));
         if (!errors.empty())
             return std::unexpected { std::move(errors) };
+        _catalogue._ownedKinds = closedKinds();
         return std::move(_catalogue);
     }
 
@@ -493,6 +494,18 @@ class Catalogue::Loader
         return type->declaration == nullptr ? 0 : type->declaration->parameters.size();
     }
 
+    /// @return A kind for each type that is `closed by` a function.
+    [[nodiscard]] OwnedKinds closedKinds() const
+    {
+        auto kinds = OwnedKinds::ByModule {};
+        for (auto const& type: _catalogue.types())
+            if (!type.closedBy.empty())
+                kinds[std::string { BuiltinModule }].emplace(
+                    type.name,
+                    OwnedKind { .finishedBy = type.closedBy, .verb = "close", .participle = "closed" });
+        return OwnedKinds { std::move(kinds) };
+    }
+
     /// Reports a type whose closing function cannot close it.
     void checkClosing(Source& source, syntax::ClosedType const& type) const
     {
@@ -551,13 +564,22 @@ class Catalogue::Loader
         auto const* const function = std::get_if<syntax::FunctionType>(&value.type->node);
         if (function == nullptr && !value.marks.empty())
             source.diagnostics.error(value.marks.front().range, "only a function has marks");
+        auto const arity =
+            function == nullptr ? uint32_t { 0 } : static_cast<uint32_t>(function->parameters.size());
+        auto sources = ResultSources {};
+        if (value.givesNew)
+            sources = { .hasNew = true,
+                        .isUnsure = false,
+                        .owner = {},
+                        .parameters = std::vector<Kept>(arity, Kept::Never) };
         addFunction(source,
                     value.name.range,
                     { .name = value.name.name,
                       .type = std::move(signature).scheme(type, std::move(limits)),
                       .effects = function == nullptr ? effectsOfType(*value.type) : effectsOf(*function),
-                      .arity = function == nullptr ? 0 : static_cast<uint32_t>(function->parameters.size()),
+                      .arity = arity,
                       .isNative = true,
+                      .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
     }
@@ -695,8 +717,12 @@ class Catalogue::Loader
             takeName(source, binding.target->range, fullName);
             return;
         }
-        if (auto const limits = _limits.find(fullName); limits != _limits.end())
-            scheme.variables = limits->second;
+        auto sources = ResultSources {};
+        if (auto const facts = _limits.find(fullName); facts != _limits.end())
+        {
+            scheme.variables = facts->second.variables;
+            sources = facts->second.sources;
+        }
         else if (_missing == MissingLimits::Refused)
             source.diagnostics.error(binding.target->range,
                                      std::format("the limits of '{}' are not known", fullName));
@@ -707,6 +733,7 @@ class Catalogue::Loader
                       .effects = effectsOf(binding),
                       .arity = static_cast<uint32_t>(binding.parameters.size()),
                       .isNative = false,
+                      .sources = std::move(sources),
                       .marks = {} });
     }
 

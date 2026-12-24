@@ -22,12 +22,20 @@ enum class LineMemory : uint8_t
     Kept,
 };
 
+/// Whether a line was fit to run.
+enum class LineFitness : uint8_t
+{
+    Fit,
+    Refused, ///< It has a mistake or is incomplete, so nothing of it ran.
+};
+
 /// What became of a line.
 struct LineResult
 {
     shellintegration::CommandOutcome outcome;    ///< `$?`, and how the last program ended.
     std::optional<int> shellExit = std::nullopt; ///< Set if the shell has to end, with this exit code.
     LineMemory memory = LineMemory::Forgotten;   ///< Whether the user can get it back.
+    LineFitness fitness = LineFitness::Fit;      ///< Whether it ran at all.
 };
 
 /// Whether there is still somebody to talk to.
@@ -67,7 +75,8 @@ class ShellSession
     [[nodiscard]] virtual LineResult run(std::string const& line) = 0;
 
     /// @param scheme Whether the terminal is dark or light now.
-    virtual void setColorScheme(core::tui::ColorScheme scheme) = 0;
+    /// @return How the prompt looks from now on.
+    virtual PromptConfig setColorScheme(core::tui::ColorScheme scheme) = 0;
 
     /// @return Whether the terminal went away while something ran here. Then nothing else should run.
     [[nodiscard]] virtual TerminalState terminal() const = 0;

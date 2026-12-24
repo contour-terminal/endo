@@ -68,13 +68,14 @@ struct ListCommand
 {
     std::string_view name; ///< The name.
     std::string_view call; ///< The function, called without a choice of the user.
+    std::string_view list; ///< The same as an expression that gives the list.
     bool takesFolder {};   ///< Whether the function has the first argument of the command, too.
     bool canFail {};       ///< Whether it gives a `result`.
 };
 
 inline constexpr auto ListCommands = std::to_array<ListCommand>({
-    { .name = "ls", .call = "(ls \".\")?", .takesFolder = true, .canFail = true },
-    { .name = "ps", .call = "ps ()", .takesFolder = false, .canFail = false },
+    { .name = "ls", .call = "ls \".\"", .list = "(ls \".\")?", .takesFolder = true, .canFail = true },
+    { .name = "ps", .call = "ps ()", .list = "ps ()", .takesFolder = false, .canFail = false },
 });
 
 /// @return How to write each reading of `a/b`: the division and the path.
@@ -92,6 +93,9 @@ inline constexpr auto ListCommands = std::to_array<ListCommand>({
 /// @return How to write each reading of a value in front of what looks like arguments.
 [[nodiscard]] std::string programHint(Start const& start);
 
+/// @return How to write the module of `import lower` or `import "Text.endo"`, and the program `import`.
+[[nodiscard]] std::string importHint(Start const& start);
+
 /// @return How to write each reading of `gcc-13 a.c` with a value `gcc`.
 [[nodiscard]] std::string calculationHint(Start const& start);
 
@@ -106,6 +110,19 @@ inline constexpr auto ListCommands = std::to_array<ListCommand>({
 
 /// @return How to write each reading of `ls -a |> …`.
 [[nodiscard]] std::string listHint(Start const& start);
+
+/// @return How to write a text to the file in `println "a" > log.txt`, and how to run a program.
+[[nodiscard]] std::string fileHint(Start const& start);
+
+/// What `>` or `>>` and the name of a file look like behind a call.
+struct FileTarget
+{
+    std::string_view arrow; ///< `>` or `>>`; empty if there is none.
+    std::string_view file;  ///< The word behind it.
+};
+
+/// @return The file that a part seems to be written to.
+[[nodiscard]] FileTarget fileTargetOf(Start const& start);
 
 /// @return How to write each reading of `sort xs` with a list.
 [[nodiscard]] std::string functionHint(Start const& start);

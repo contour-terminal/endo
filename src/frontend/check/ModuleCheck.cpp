@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <ranges>
+#include <utility>
+
+#include <frontend/Utf8.hpp>
+#include <frontend/check/EffectInference.hpp>
+#include <frontend/check/EffectRules.hpp>
+#include <frontend/check/Endings.hpp>
+#include <frontend/check/Exhaustiveness.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/ModuleCheck.hpp>
+#include <frontend/check/NotChecked.hpp>
+#include <frontend/check/Reports.hpp>
+#include <frontend/check/Resolver.hpp>
+#include <frontend/check/Rules.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    /// @param source The text of a file.
+    /// @return The place of the first byte that is no UTF-8; nothing if there is none.
+    [[nodiscard]] std::optional<SourceRange> findWrongByte(std::string_view source)
+    {
+        auto rest = source;
+        if (rest.starts_with(ByteOrderMark))
+            rest.remove_prefix(ByteOrderMark.size());
+        auto line = uint32_t { 1 };
+        auto column = uint32_t { 1 };
+        while (!rest.empty())
+        {
+            auto const character = firstCharacterOf(rest);
+            if (character.value == ReplacementCharacter && character.length == 1)
+                return SourceRange {
+                    .line = line, .column = column, .endLine = line, .endColumn = column + 1
+                };
+            rest.remove_prefix(character.length);
+            ++column;
+            if (character.value == U'\n')
+            {
+                ++line;
+                column = 1;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Finds out the effects of a file and compares them with what it declares.
+    /// @param file The file, which has no errors. Gets its effects, unless a module with errors has none.
+    void examineEffects(TypedFile& file,
+                        Catalogue const& catalogue,
+                        ModuleExports const& imported,
+                        EffectSettings const& settings,
+                        Diagnostics& diagnostics)
+    {
+        // A module with an error in its types tells nothing about its effects. That is reported there.
+        // Without an error anywhere, what a module does not tell counts as if it could do anything.
+        if (settings.modules == ImportedModules::Faulty
+            && !std::ranges::all_of(imported | std::views::values,
+                                    [](auto const& module) { return knowsEffects(*module); }))
+            return;
+        auto reports = Reports {};
+        file.endings = findEndings(file, catalogue, imported, reports);
+        file.effects = inferEffects(file, file.endings, catalogue, imported);
+        checkEffects({ .file = file, .catalogue = catalogue, .imported = imported },
+                     *file.effects,
+                     file.endings,
+                     settings.place,
+                     settings.modules,
+                     reports);
+        std::move(reports).moveTo(diagnostics);
+    }
+} // namespace
+
+bool CheckResult::isCorrect() const
+{
+    return faultyModules.empty() && !haveErrors(diagnostics);
+}
+
+Readable readabilityOf(std::string_view source)
+{
+    return findWrongByte(source) ? Readable::No : Readable::Yes;
+}
+
+std::vector<Diagnostic> listOf(Diagnostics const& diagnostics)
+{
+    return diagnostics.all() | std::ranges::to<std::vector>();
+}
+
+bool haveErrors(std::span<Diagnostic const> diagnostics)
+{
+    return std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity);
+}
+
+CheckedFile checkFile(syntax::File file,
+                      std::string_view source,
+                      typedtree::FileKind kind,
+                      PropertyAccess access,
+                      Catalogue const& catalogue,
+                      ModuleExports const& imported,
+                      Diagnostics& diagnostics,
+                      EffectSettings const& effects)
+{
+    auto const name = file.name;
+    auto names = resolve(std::move(file), kind, catalogue, imported, diagnostics, access);
+    auto typed = infer(std::move(names), catalogue, imported, diagnostics);
+    checkExhaustiveness(typed, catalogue, imported, diagnostics);
+    auto ownership = checkRules(typed, catalogue, imported, diagnostics);
+    if (auto const wrongByte = findWrongByte(source))
+    {
+        // Nothing else is worth reporting, since the file can be of any kind.
+        diagnostics = Diagnostics { name };
+        diagnostics.error(*wrongByte, "this is not valid UTF-8", "save the file as UTF-8");
+    }
+    // What has the wrong type can seem to have any effects, or none.
+    if (effects.checks == EffectChecks::On && !diagnostics.hasErrors())
+        examineEffects(typed, catalogue, imported, effects, diagnostics);
+    // A mistake can be the reason why nothing uses a name.
+    if (!diagnostics.hasErrors())
+        for (auto const& unused: typed.resolved.unused)
+            diagnostics.warning(unused.range,
+                                std::format("'{}' is never used", unused.name),
+                                "remove it, or let its name begin with '_'");
+    return { .typed = std::move(typed), .ownership = std::move(ownership) };
+}
+
+CheckedFile checkModuleFile(ImportedModule& module,
+                            Catalogue const& catalogue,
+                            ModuleExports const& imported,
+                            EffectSettings const& effects)
+{
+    return checkFile(std::move(module.file),
+                     module.source,
+                     typedtree::FileKind::Module,
+                     PropertyAccess::None,
+                     catalogue,
+                     imported,
+                     module.diagnostics,
+                     effects);
+}
+
+std::shared_ptr<ModuleInterface const> sharedInterfaceOf(TypedFile const& file,
+                                                         Ownership const& ownership,
+                                                         ImportedModule const& module,
+                                                         ModuleExports const& imported)
+{
+    auto interface = readabilityOf(module.source) == Readable::Yes
+                         ? interfaceOf(file, module.name, imported, &ownership)
+                         : ModuleInterface {};
+    interface.file = pathForMessage(module.path);
+    return std::make_shared<ModuleInterface const>(std::move(interface));
+}
+
+void completeResult(CheckResult& result,
+                    TypedFile const& file,
+                    Ownership const& ownership,
+                    Catalogue const& catalogue,
+                    ModuleExports const& imported,
+                    SessionPart const* part)
+{
+    // What such a file seems to contain is not worth listing either, see checkFile().
+    if (findWrongByte(result.source))
+        return;
+    auto const& source = file.resolved.file;
+    if (file.effects)
+    {
+        auto const& main = file.effects->main;
+        result.effects = main.effects.own | main.complete;
+        result.waiting = findWaiting(source, file.resolved.kind, file.endings);
+    }
+    else
+        result.waiting = findClauses(source);
+    result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, file.effects);
+    result.manualResources = findManualResources(source);
+    if (!result.isCorrect())
+        return;
+
+    auto diagnostics = Diagnostics { result.file };
+    auto tree = lower(file, ownership, catalogue, imported, diagnostics, part);
+    for (auto const& diagnostic: diagnostics.all())
+    {
+        if (diagnostic.cause == DiagnosticCause::NotSupported)
+            result.notSupported.push_back({ .what = diagnostic.message, .range = diagnostic.range });
+        else
+            result.diagnostics.push_back(diagnostic);
+    }
+    std::ranges::stable_sort(result.notSupported, {}, &NotSupported::range);
+    if (tree && !haveErrors(result.diagnostics))
+        result.tree = std::make_shared<typedtree::Tree const>(*std::move(tree));
+}
+
+} // namespace endo::frontend

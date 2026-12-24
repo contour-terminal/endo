@@ -40,11 +40,15 @@ namespace endo::commands
 
 /// `find`: searches directories for files.
 [[nodiscard]] int runFind(Context& context, std::span<std::string const> arguments);
+/// Whether `find` refuses these words, which come without its name.
+[[nodiscard]] bool refusesFind(std::span<std::string const> words);
 
 // Grep.cpp
 
 /// `grep`: searches files for text.
 [[nodiscard]] int runGrep(Context& context, std::span<std::string const> arguments);
+/// Whether `grep` refuses these words, which come without its name.
+[[nodiscard]] bool refusesGrep(std::span<std::string const> words);
 
 // Processes.cpp
 

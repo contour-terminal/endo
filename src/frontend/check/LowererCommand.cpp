@@ -29,6 +29,7 @@ struct Lowerer::Pipeline
     std::span<syntax::Stage const> stages;             ///< All of its stages.
     std::vector<typedtree::CommandVariable> variables; ///< Its variables; all its programs see them.
     typedtree::CommandMode mode {};                    ///< Where the output of the last stage goes.
+    typedtree::CommandPlacement placement {};          ///< Whether the program waits for it.
     TypeId type {};                                    ///< The type of the whole.
     SourceRange range;                                 ///< The place of the whole.
     bool areVariablesUsed = false;                     ///< Whether a node has the values of the variables.
@@ -139,6 +140,9 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node,
         .variables = {},
         .mode =
             place == CommandPlace::Value ? typedtree::CommandMode::Capture : typedtree::CommandMode::Print,
+        .placement = node.placement == syntax::JobPlacement::Background
+                         ? typedtree::CommandPlacement::Background
+                         : typedtree::CommandPlacement::Foreground,
         .type = isStatement ? resultWithError(_unit) : typeOf(expr),
         .range = expr.range,
     };
@@ -404,9 +408,11 @@ ExprId Lowerer::command(Pipeline& pipeline,
     arrange(plan, before);
 
     // The node itself.
-    auto node = typedtree::CommandExpr {
-        .mode = mode, .variables = pipeline.variables, .input = input, .stages = {}
-    };
+    auto node = typedtree::CommandExpr { .mode = mode,
+                                         .placement = pipeline.placement,
+                                         .variables = pipeline.variables,
+                                         .input = input,
+                                         .stages = {} };
     auto const valueOfOperand = [&](std::size_t operand) {
         return operands[operand].parts.front().value;
     };
@@ -447,6 +453,58 @@ ExprId Lowerer::command(Pipeline& pipeline,
     auto const isFirst = stages.data() == pipeline.stages.data();
     auto const range = spanning(isFirst ? pipeline.range : rangeOf(stages.front()), rangeOf(stages.back()));
     return behind(std::move(before), add(std::move(node), type, range));
+}
+
+// }}}
+// {{{ Words without a command
+
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::WordList const& node, Position position)
+{
+    // They are computed as the arguments of a command.
+    auto plan = CommandPlan {};
+    auto& stage = plan.stages.emplace_back(nullptr);
+    for (auto const& word: node.words)
+    {
+        stage.arguments.push_back(plan.operands.size());
+        plan.operands.push_back(operandOf(word));
+    }
+    auto before = std::vector<ExprId> {};
+    arrange(plan, before);
+
+    auto const text = primitive(Primitive::Str);
+    auto const type = typeOf(expr);
+    auto lists = std::vector<ExprId> {};
+    auto single = std::vector<ExprId> {};
+    auto const endList = [&] {
+        if (!single.empty())
+            lists.push_back(add(typedtree::ListExpr {}, type, expr.range, std::exchange(single, {})));
+    };
+    for (auto const& [word, operand]: std::views::zip(node.words, plan.operands))
+        for (auto const& part: operand.parts)
+        {
+            auto const isList = word.kind == syntax::ArgumentKind::Splat;
+            if (!isList && !part.pattern)
+            {
+                single.push_back(part.value);
+                continue;
+            }
+            endList();
+            // Without a match, the whole part of the line fails, as a command does.
+            lists.push_back(isList ? part.value
+                                   : valueOrExit(callBuiltin("Prompt.expand",
+                                                             {},
+                                                             { part.value },
+                                                             resultWithError(type),
+                                                             word.range,
+                                                             Position::Inner),
+                                                 word.range));
+        }
+    endList();
+    if (lists.size() == 1)
+        return behind(std::move(before), lists.front());
+    auto const listOfLists = _tree.types().intern(typedtree::ListType { type });
+    auto const all = add(typedtree::ListExpr {}, listOfLists, expr.range, std::move(lists));
+    return behind(std::move(before), callBuiltin("flatten", { text }, { all }, type, expr.range, position));
 }
 
 // }}}

@@ -5,7 +5,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -21,6 +23,11 @@
 
 namespace endo::frontend
 {
+
+struct Ownership;
+
+/// How the message about a type begins that nothing in the file decides.
+inline constexpr auto UnknownTypeMessage = std::string_view { "the type of this is not known" };
 
 /// The type variables of a generic function or value.
 struct Generics
@@ -69,20 +76,27 @@ struct TypedFile
 /// @param file A file with its types.
 /// @param name Its name, see ImportedModule::name.
 /// @param imported The modules that it imports.
+/// @param ownership Who finishes which value in it. Without it, others cannot be sure whose the values are
+///                  that its functions give.
 /// @return What other files can know about it.
 [[nodiscard]] ModuleInterface interfaceOf(TypedFile const& file,
                                           std::string name,
-                                          ModuleExports const& imported);
+                                          ModuleExports const& imported,
+                                          Ownership const* ownership = nullptr);
 
 /// Finds out the types in a file, and reports what does not fit.
 /// @param file The file.
 /// @param catalogue The built-in functions and types.
 /// @param imported The modules that the file imports.
 /// @param diagnostics Receives the errors, in the order of their places.
+/// @param shown Of the types of earlier commands, those in scope: only they are found by the names of their
+///              fields. Null for a file, which sees none of them. If they are there and the file has no name,
+///              it is a part of a typed line, and a bare value can have an open type, as `None` and `[]` do.
 /// @return The file with its types.
 [[nodiscard]] TypedFile infer(ResolvedFile file,
                               Catalogue const& catalogue,
                               ModuleExports const& imported,
-                              Diagnostics& diagnostics);
+                              Diagnostics& diagnostics,
+                              std::set<TypeName> const* shown = nullptr);
 
 } // namespace endo::frontend

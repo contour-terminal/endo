@@ -15,6 +15,7 @@
 #include <frontend/check/LocalNames.hpp>
 #include <frontend/check/NameErrors.hpp>
 #include <frontend/check/NameLookup.hpp>
+#include <frontend/check/Resolver.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
 namespace endo::frontend
@@ -131,6 +132,10 @@ class NameReporter
     /// @return Whether it is more likely that of a program than a mistake.
     [[nodiscard]] bool isLikelyProgram(std::string_view name);
 
+    /// @return The names that are unknown because of an error that has been reported, in the order of the
+    ///         search.
+    [[nodiscard]] std::span<LostName const> lostNames() const noexcept { return _lost; }
+
   private:
     /// So many names are compared with all others; more would take too long.
     static constexpr auto MaxSearches = std::size_t { 50 };
@@ -162,6 +167,7 @@ class NameReporter
     PropertyAccess _access;
     NameErrors& _errors;
     std::map<std::pair<std::string, NameKind>, std::string> _closest; ///< The answers of closestTo().
+    std::vector<LostName> _lost;                                      ///< See lostNames().
     std::size_t _searches = 0;                                        ///< The number of takeSearch().
 };
 

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -14,6 +17,8 @@
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/check/OpenFacts.hpp>
+#include <frontend/check/Ownership.hpp>
+#include <frontend/check/SessionPart.hpp>
 #include <frontend/check/TypeErrors.hpp>
 #include <frontend/check/TypeOutput.hpp>
 #include <frontend/check/Unifier.hpp>
@@ -22,19 +27,57 @@
 namespace endo::frontend
 {
 
+namespace
+{
+    /// `None` or `[]` alone at the prompt is only shown, so it does not matter which type its missing part
+    /// has. A function is no value that can be shown, and says that it needs an argument.
+    /// @param file The part that was typed.
+    void closeBareValue(syntax::File const& file,
+                        InferredTypes const& types,
+                        Unifier& unifier,
+                        TypeErrors& errors)
+    {
+        auto const* const line = file.statements.size() == 1
+                                     ? std::get_if<syntax::ExprStmt>(&file.statements.front()->node)
+                                     : nullptr;
+        auto const type = line == nullptr ? std::nullopt : types.typeOf[std::to_underlying(line->expr->id)];
+        if (!type)
+            return;
+        auto const isOpen = [&](TermId part) {
+            return unifier.kind(part) == TermKind::Variable;
+        };
+        auto const parts = unifier.partsFirst(*type);
+        if (unifier.kind(unifier.resolve(*type)) == TermKind::Function && std::ranges::any_of(parts, isOpen))
+        {
+            auto write = TermWriter { unifier };
+            errors.report(line->expr->range, missingArgumentMessage(*line->expr, write(*type)));
+            unifier.giveUp(*type);
+            return;
+        }
+        for (auto const part: parts)
+            if (isOpen(part))
+                // If that does not fit, the type stays unknown, which is reported.
+                std::ignore = unifier.unify(part, unifier.primitive(typedtree::Primitive::Unit));
+    }
+} // namespace
+
 TypedFile infer(ResolvedFile file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
-                Diagnostics& diagnostics)
+                Diagnostics& diagnostics,
+                std::set<TypeName> const* shown)
 {
     auto result = TypedFile { .resolved = std::move(file) };
-    auto declared = DeclaredTypes {};
+    auto declared = DeclaredTypes { shown };
     auto unifier = Unifier { [&](TypeName const& type, TypeLimit limit) {
-        return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
-                                            : declared.meets(type, limit);
-    } };
+                                return type.module == BuiltinModule ? builtinTypeMeets(catalogue, type, limit)
+                                                                    : declared.meets(type, limit);
+                            },
+                             [&](TypeName const& type) { return declared.textOf(type); } };
     auto errors = TypeErrors { unifier, result.resolved.misread };
     auto types = Inferrer { result.resolved, catalogue, imported, declared, unifier, errors }.run();
+    if (shown != nullptr && result.resolved.file.name.empty())
+        closeBareValue(result.resolved.file, types, unifier, errors);
     writeTypes(result, types, declared, unifier, errors);
     result.commands = std::move(types.commands);
     std::move(errors).moveTo(diagnostics);
@@ -112,13 +155,26 @@ namespace
     class EffectFiller
     {
       public:
-        /// @param interface Has the types already; must outlive this object.
-        explicit EffectFiller(ModuleInterface& interface): _interface { interface } {}
+        /// @param file The file; must outlive this object, like the interface.
+        /// @param interface What others know about it. Has the types already.
+        EffectFiller(TypedFile const& file, ModuleInterface& interface):
+            _file { file }, _interface { interface }
+        {
+            for (auto const& [binding, name]:
+                 std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+                if (name)
+                    _values.emplace(binding.node, &interface.values.at(*name));
+        }
 
+        void run() const
+        {
+            fillFound();
+            fillWritten(_file.resolved.file.statements, {});
+        }
+
+      private:
         /// The effects in declared types, and those of using a name. They stand in the source.
-        void fillWritten(std::span<syntax::StmtPtr const> statements,
-                         TypedFile const& file,
-                         std::string const& prefix = {}) const
+        void fillWritten(std::span<syntax::StmtPtr const> statements, std::string const& prefix) const
         {
             for (auto const& statement: statements)
             {
@@ -126,48 +182,53 @@ namespace
                     fill(*type, prefix);
                 else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
                 {
-                    if (file.effects)
-                        fill(*property, prefix);
+                    if (_file.effects)
+                        fill(*property);
                 }
                 else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
-                    fill(*let, prefix);
+                    fill(*let);
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
-                        fillWritten(block->statements, file, prefix + module->name.name + ".");
+                        fillWritten(block->statements, prefix + module->name.name + ".");
                 }
             }
         }
 
         /// The effects of functions and values, which the inference has found or read from their heads.
-        void fillFound(TypedFile const& file) const
+        void fillFound() const
         {
-            if (!file.effects)
+            if (!_file.effects)
                 return;
-            for (auto const& binding: file.resolved.bindings)
-                if (auto const known = file.effects->definitions.find(binding.node);
-                    known != file.effects->definitions.end())
-                    _interface.values.at(binding.name).effects =
-                        ValueEffects { .type = known->second, .get = {}, .set = {} };
+            for (auto const& binding: _file.resolved.bindings)
+                if (auto const known = _file.effects->definitions.find(binding.node);
+                    known != _file.effects->definitions.end())
+                    if (auto* const value = valueOf(binding.node))
+                        value->effects = ValueEffects { .type = known->second, .get = {}, .set = {} };
         }
 
-      private:
+        /// @param node That of a definition, see ResolvedBinding::node.
+        /// @return What others know about it; null if they know nothing, as of a private name of a session.
+        [[nodiscard]] ModuleValue* valueOf(syntax::NodeId node) const
+        {
+            auto const known = _values.find(node);
+            return known == _values.end() ? nullptr : known->second;
+        }
+
         /// Another file sees each change of a `let mut`. Reading any other name does nothing.
-        void fill(syntax::Let const& let, std::string const& prefix) const
+        void fill(syntax::Let const& let) const
         {
             auto const reading = let.kind == syntax::LetKind::Mutable
                                      ? typedtree::EffectSet { typedtree::Effect::State }
                                      : typedtree::EffectSet {};
             for (auto const& binding: let.bindings)
                 syntax::forEachName(*binding.target, [&](syntax::Pattern const& each) {
-                    auto const& name = std::get<syntax::NamePattern>(each.node).name;
-                    auto const value = _interface.values.find(prefix + name);
-                    if (value != _interface.values.end() && value->second.effects)
-                        value->second.effects->get = LatentEffects { .own = reading, .ofParameters = {} };
+                    if (auto* const value = valueOf(each.id); value != nullptr && value->effects)
+                        value->effects->get = LatentEffects { .own = reading, .ofParameters = {} };
                 });
         }
 
-        void fill(syntax::PropertyDecl const& property, std::string const& prefix) const
+        void fill(syntax::PropertyDecl const& property) const
         {
             auto effects = ValueEffects {};
             for (auto const& [kind, function]: property.accessors)
@@ -181,7 +242,8 @@ namespace
                                                                  : typedtree::EffectSet {},
                                     .ofParameters = {} };
             }
-            _interface.values.at(prefix + property.name.name).effects = std::move(effects);
+            if (auto* const value = valueOf(property.accessors.front().function.target->id))
+                value->effects = std::move(effects);
         }
 
         static void fill(std::vector<TypePart>& parts, std::vector<syntax::FieldDecl> const& fields)
@@ -211,30 +273,41 @@ namespace
                 conversion->effects = effectsOfType(*alias->type);
         }
 
+        TypedFile const& _file;
         ModuleInterface& _interface;
+        std::unordered_map<syntax::NodeId, ModuleValue*> _values; ///< By ResolvedBinding::node.
     };
 } // namespace
 
-ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExports const& imported)
+ModuleInterface interfaceOf(TypedFile const& file,
+                            std::string name,
+                            ModuleExports const& imported,
+                            Ownership const* ownership)
 {
     auto interface = interfaceOf(file.resolved, std::move(name));
     auto const withModule = ModuleNamer { interface.name };
     for (auto& [valueName, value]: interface.values)
         if (auto const type = file.exports.find(valueName); type != file.exports.end())
             value.type = withModule(type->second);
+    if (ownership != nullptr)
+        for (auto& [valueName, value]: interface.values)
+            if (auto const known = ownership->functions.find(valueName); known != ownership->functions.end())
+                value.sources = known->second;
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);
-    auto const filler = EffectFiller { interface };
-    filler.fillFound(file);
-    filler.fillWritten(file.resolved.file.statements, file);
-    for (auto const& [valueName, facts]: openFactsOf(file, imported).names)
-        if (auto const value = interface.values.find(valueName); value != interface.values.end())
+    EffectFiller { file, interface }.run();
+    auto const known = openFactsOf(file, imported);
+    for (auto const& [binding, valueName]:
+         std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+        if (valueName)
         {
-            value->second.conditions = facts.conditions;
-            value->second.waitsForProof = facts.waitsForProof;
-            value->second.undeclared = facts.undeclared;
-            value->second.furtherEffects = facts.furtherEffects;
+            auto const& facts = known.definitions.at(binding.node);
+            auto& value = interface.values.at(*valueName);
+            value.conditions = facts.conditions;
+            value.waitsForProof = facts.waitsForProof;
+            value.undeclared = facts.undeclared;
+            value.furtherEffects = facts.furtherEffects;
         }
     for (auto const& module: imported | std::views::values)
         if (!std::ranges::contains(interface.imports, module))

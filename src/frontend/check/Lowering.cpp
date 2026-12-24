@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <format>
 #include <ranges>
+#include <string>
 #include <utility>
 
-#include <frontend/check/CommandWords.hpp>
 #include <frontend/check/Lowerer.hpp>
 #include <frontend/check/Lowering.hpp>
+#include <frontend/check/RuleParts.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
 
@@ -13,13 +14,14 @@ namespace endo::frontend
 {
 
 std::optional<typedtree::Tree> lower(TypedFile const& file,
+                                     Ownership const& ownership,
                                      Catalogue const& catalogue,
                                      ModuleExports const& imported,
-                                     Diagnostics& diagnostics)
+                                     Diagnostics& diagnostics,
+                                     SessionPart const* part,
+                                     std::string moduleName)
 {
-    if (!areWordsCorrect(file.resolved.file, diagnostics))
-        return std::nullopt;
-    return Lowerer { file, catalogue, imported, diagnostics }.run();
+    return Lowerer { file, ownership, catalogue, imported, diagnostics, part, std::move(moduleName) }.run();
 }
 
 std::optional<typedtree::Tree> finishTree(typedtree::Tree tree, Diagnostics& diagnostics)
@@ -41,10 +43,19 @@ std::expected<std::vector<typedtree::Tree>, std::vector<Diagnostic>> lowerLibrar
     CheckedLibrary const& library)
 {
     auto trees = std::vector<typedtree::Tree> {};
+    auto const imported = ModuleExports {};
     for (auto const& [name, file]: library.files)
     {
         auto diagnostics = Diagnostics { name };
-        auto tree = lower(file, library.catalogue, {}, diagnostics);
+        auto reports = Reports {};
+        auto const ownership = findOwnership({ .file = file,
+                                               .catalogue = library.catalogue,
+                                               .imported = imported,
+                                               .part = nullptr,
+                                               .ownership = nullptr },
+                                             reports);
+        std::move(reports).moveTo(diagnostics);
+        auto tree = lower(file, ownership, library.catalogue, imported, diagnostics);
         if (!tree)
             return std::unexpected { diagnostics.all() | std::ranges::to<std::vector>() };
         trees.push_back(*std::move(tree));

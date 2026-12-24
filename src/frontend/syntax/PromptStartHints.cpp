@@ -74,6 +74,24 @@ std::string programHint(Start const& start)
     return std::format("write & {} to run the program", shownCode(partOf(start.text)));
 }
 
+std::string importHint(Start const& start)
+{
+    constexpr auto Extension = std::string_view { ".endo" };
+    auto name = wordOf(behindWord(start));
+    if (name.starts_with('"'))
+        name = name.substr(1, name.find('"', 1) - 1);
+    if (name.ends_with(Extension))
+        name.remove_suffix(Extension.size());
+    auto module = std::string { simpleName(name) == name && !name.empty() ? name : "Text" };
+    if (module.front() >= 'a' && module.front() <= 'z')
+        module.front() = static_cast<char>(module.front() - 'a' + 'A');
+    return std::format(
+        "write import {0} for a file {0}.endo, whose name starts with a capital letter, or & {1} "
+        "to run the program",
+        module,
+        shownCode(partOf(start.text)));
+}
+
 std::string calculationHint(Start const& start)
 {
     return std::format(
@@ -104,8 +122,34 @@ std::string execHint(Start const& start)
 std::string listHint(Start const& start)
 {
     return std::format("write {} |> … for the list, or (& {})? |> … for the text of the command",
-                       findRow(ListCommands, start.word, &ListCommand::name)->call,
+                       findRow(ListCommands, start.word, &ListCommand::name)->list,
                        shownCode(stageOf(start.text)));
+}
+
+FileTarget fileTargetOf(Start const& start)
+{
+    auto const part = partOf(start.text);
+    auto const place = findOutside(part, [](auto rest) { return rest.starts_with(" >"); });
+    if (place == part.size())
+        return {};
+    auto const arrow = part.substr(place + 1, part.substr(place + 1).starts_with(">>") ? 2 : 1);
+    auto const next = withoutBlanks(part.substr(place + 1 + arrow.size()));
+    auto const file = wordOf(next);
+    // A name alone can be a mistake in the name of a value.
+    auto const isPath = file.starts_with('/') || file.starts_with('~') || file.starts_with('.');
+    auto const isUnknown = !simpleName(file).empty() && longestName(next, start.scope).first.empty();
+    if (!isPath && !(isUnknown && file.find_first_of("./") != std::string_view::npos))
+        return {};
+    return { .arrow = arrow, .file = file };
+}
+
+std::string fileHint(Start const& start)
+{
+    auto const [arrow, file] = fileTargetOf(start);
+    return std::format("write {} {} (…) for a text that goes into the file, or {}",
+                       arrow == ">>" ? "File.appendAll" : "File.writeAll",
+                       quotedText(file),
+                       programHint(start));
 }
 
 std::string functionHint(Start const& start)

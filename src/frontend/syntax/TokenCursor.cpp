@@ -77,9 +77,6 @@ namespace
     };
     static_assert(std::ranges::is_sorted(Words, {}, &WordInfo::text));
 
-    /// Where a tab leads to when indentation is compared.
-    constexpr auto TabWidth = uint32_t { 4 };
-
     /// How much of a token a message shows, in bytes.
     constexpr auto MaxShownText = std::size_t { 40 };
 
@@ -87,16 +84,6 @@ namespace
 
     /// The characters that indentation consists of.
     constexpr auto IndentBlanks = std::string_view { " \t" };
-
-    /// @param line The text of a line.
-    /// @return How far its first other character is indented.
-    [[nodiscard]] uint32_t widthOfIndentation(std::string_view line) noexcept
-    {
-        auto width = uint32_t { 0 };
-        for (auto const character: line.substr(0, line.find_first_not_of(IndentBlanks)))
-            width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
-        return width;
-    }
 
     /// Reads a text from a given line on, without copying it.
     class TextSource final: public Source
@@ -258,7 +245,8 @@ namespace
 
     /// The tokens that can be the end of a part of a word in a command.
     constexpr auto WordParts = std::array {
-        Token::Identifier, Token::String, Token::DblQuoteEnd, Token::FStringEnd, Token::RndClose
+        Token::Identifier, Token::String,     Token::DblQuoteEnd,     Token::FStringEnd,
+        Token::RndClose,   Token::DollarName, Token::DollarBraceName, Token::DollarQuestion,
     };
 
     /// The tokens in a string whose source matters: the lexer removes the backslashes, so its text does not
@@ -280,6 +268,14 @@ namespace
         return character < FirstBehindAscii
                    ? character > U' ' && !std::u32string_view { U"|<>()'\"`;&$" }.contains(character)
                    : isNameCharacter(character);
+    }
+
+    /// @param text The text from a character of a command on.
+    /// @return Whether that is a `$` that stands for itself, as in `a$` and `$.x`.
+    [[nodiscard]] bool isPlainDollar(std::string_view text) noexcept
+    {
+        return text.starts_with('$') && replacedAtStart(text).empty() && !text.starts_with("$'")
+               && !text.starts_with("$\"");
     }
 
     /// @param comment A comment up to the end of the line.
@@ -555,7 +551,7 @@ void TokenCursor::reread(ReadMode mode)
     _current = read();
 }
 
-std::optional<RawString> TokenCursor::takeQuoted()
+std::optional<RawString> TokenCursor::takeQuoted(ReadMode behind)
 {
     auto const last = std::exchange(_last, predecessorOf(_current));
     auto const start = endOfLast();
@@ -574,15 +570,39 @@ std::optional<RawString> TokenCursor::takeQuoted()
     _previousRange = quote.range;
     _previousText = "\"";
     _previous = quote;
-    reread(ReadMode::Command);
+    reread(behind);
     return RawString {
         .text = std::string { text },
         .range = { .line = start.line, .column = start.column, .endLine = end.line, .endColumn = end.column }
     };
 }
 
+TokenCursor::Mark TokenCursor::mark() const
+{
+    return { _previousRange, _previousText, _previous, _mode };
+}
+
+void TokenCursor::returnTo(Mark const& mark)
+{
+    _previousRange = mark._previousRange;
+    _previousText = mark._previousText;
+    _previous = mark._previous;
+    reread(mark._mode);
+}
+
+void TokenCursor::jumpInto(SourceRange const& place)
+{
+    _previous.kind = Token::StringFragment;
+    _previous.range = {
+        .line = place.line, .column = place.column, .endLine = place.line, .endColumn = place.column
+    };
+    _previousRange = _previous.range;
+    reread(ReadMode::Command);
+}
+
 void TokenCursor::startPart()
 {
+    _partSeparator = _previous.range;
     auto const last = std::exchange(_last, _previous);
     auto const start = skipBlanksAndComments(endOfLast(), ReadMode::Expression);
     _last = last;
@@ -735,7 +755,8 @@ std::optional<TokenCursor::Position> TokenCursor::behindComment(Position const& 
 ///         or behind a separator.
 bool TokenCursor::canStartPart(Position const& position) const noexcept
 {
-    return position.line > _last.range.endLine || std::ranges::contains(PartSeparators, _last.kind);
+    return position.line > _last.range.endLine || _last.range == _partSeparator
+           || std::ranges::contains(PartSeparators, _last.kind);
 }
 
 /// Tells whether a comment starts at a place behind the last token that is not in the middle of a word.
@@ -836,7 +857,9 @@ std::optional<SyntaxToken> TokenCursor::readWord()
         braces += static_cast<int>(character.value == U'{') - static_cast<int>(character.value == U'}');
         auto const isCloser = character.value == U']' && !isFirstInSet(rest, length);
         brackets += static_cast<int>(character.value == U'[') - static_cast<int>(isCloser);
-        if (!isWordCharacter(character.value) || braces < 0 || brackets < 0)
+        auto const isInWord = isWordCharacter(character.value)
+                              || (_dialect == Dialect::Prompt && isPlainDollar(rest.substr(length)));
+        if (!isInWord || braces < 0 || brackets < 0)
             break;
         length += character.length;
         ++column;
@@ -865,7 +888,8 @@ std::optional<SyntaxToken> TokenCursor::readWord()
         .text = _text.substr(start.offset, length),
         .range = { .line = start.line, .column = start.column, .endLine = start.line, .endColumn = column },
         .holeBraces = _last.holeBraces,
-        .hasSpaceBefore = start.offset != end.offset
+        .hasSpaceBefore = start.offset != end.offset,
+        .isBareWord = true
     };
     if (auto const* const info = findWord(word.text))
         word.word = info->word;
@@ -920,11 +944,17 @@ std::optional<SourceRange> TokenCursor::nextDirectionChange() noexcept
 std::string_view TokenCursor::restOfLine(SourceRange const& range) const noexcept
 {
     auto line = textOf(range.line - 1);
-    for ([[maybe_unused]] auto const column: std::views::iota(uint32_t { 1 }, range.column))
+    auto column = uint32_t { 1 };
+    // Tokens are asked for one after the other, so the last known place is near.
+    if (_known.line == range.line && _known.column <= range.column)
     {
-        if (line.empty())
-            break;
+        line.remove_prefix(std::min(_known.offset - _lines[range.line - 1].offset, line.size()));
+        column = _known.column;
+    }
+    while (column < range.column && !line.empty())
+    {
         line.remove_prefix(firstCharacterOf(line).length);
+        ++column;
     }
     return line;
 }
@@ -957,6 +987,8 @@ std::string TokenCursor::normalized(std::string source)
         source.erase(0, ByteOrderMark.size());
 
     // Without this, a string over several lines would have other contents with CRLF than with LF.
+    if (!source.contains("\r\n"))
+        return source;
     auto const isBreak = [](char first, char second) {
         return first == '\r' && second == '\n';
     };
@@ -974,7 +1006,11 @@ std::vector<TokenCursor::Line> TokenCursor::linesOf(std::string_view text)
     auto offset = std::size_t { 0 };
     while (offset < text.size())
     {
-        auto const [character, length] = firstCharacterOf(text.substr(offset));
+        // A line of the prompt is read for each of its parts, so the usual characters have to be fast.
+        auto const isAscii = static_cast<unsigned char>(text[offset]) < 0x80;
+        auto const [character, length] =
+            isAscii ? DecodedCharacter { .value = static_cast<char32_t>(text[offset]), .length = 1 }
+                    : firstCharacterOf(text.substr(offset));
         offset += length;
         if (character == U'\n')
         {
@@ -983,7 +1019,7 @@ std::vector<TokenCursor::Line> TokenCursor::linesOf(std::string_view text)
         }
         auto& line = lines.back();
         ++line.length;
-        if (line.directionChange == 0 && lookOf(character) == CharacterLook::DirectionChange)
+        if (!isAscii && line.directionChange == 0 && lookOf(character) == CharacterLook::DirectionChange)
             line.directionChange = line.length;
     }
     return lines;

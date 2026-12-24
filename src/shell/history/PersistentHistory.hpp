@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/Environment.hpp>
 #include <core/platform/FileSystem.hpp>
 
 #include <chrono>
@@ -41,6 +42,14 @@ class PersistentHistory final: public History
     /// @param maxSize Maximum number of entries to store (default: 5000).
     explicit PersistentHistory(core::platform::FileSystem const& fs, size_t maxSize = 5000);
 
+    /// The same for a shell whose variables are not those of the process, as in a test.
+    /// @param fs The filesystem.
+    /// @param environment Says where the file is, and where other shells keep theirs. Only asked here.
+    /// @param maxSize Maximum number of entries to store.
+    PersistentHistory(core::platform::FileSystem const& fs,
+                      core::Environment const& environment,
+                      size_t maxSize = 5000);
+
     void add(std::string entry, HistoryAddContext context = {}) override;
     [[nodiscard]] std::vector<std::string> const& entries() const override;
     [[nodiscard]] size_t size() const override;
@@ -71,7 +80,8 @@ class PersistentHistory final: public History
     [[nodiscard]] std::vector<HistoryEntry> const& richEntries() const noexcept { return _richEntries; }
 
     /// @brief Returns the default history file path for the current platform.
-    [[nodiscard]] static std::filesystem::path defaultHistoryPath();
+    [[nodiscard]] static std::filesystem::path defaultHistoryPath(
+        core::Environment const& environment = core::LiveEnvironment {});
 
     /// @brief Imports history from fish shell.
     /// @param path Path to the fish history file.
@@ -98,13 +108,15 @@ class PersistentHistory final: public History
     /// @brief Evicts the oldest/least-used entries when at capacity.
     void evictIfNeeded();
 
-    core::platform::FileSystem const& _fs;  ///< Filesystem interface for I/O.
-    std::vector<HistoryEntry> _richEntries; ///< Full entry data with metadata.
-    std::vector<std::string> _entries;      ///< String cache for entries() return.
-    std::filesystem::path _filePath;        ///< Path to the history file.
-    size_t _maxSize;                        ///< Maximum number of entries.
-    bool _dirty = false;                    ///< Whether unsaved changes exist.
-    std::optional<size_t> _lastAddedIndex;  ///< Index of the last added entry.
+    core::platform::FileSystem const& _fs;           ///< Filesystem interface for I/O.
+    std::vector<HistoryEntry> _richEntries;          ///< Full entry data with metadata.
+    std::vector<std::string> _entries;               ///< String cache for entries() return.
+    std::filesystem::path _filePath;                 ///< Path to the history file.
+    std::optional<std::filesystem::path> _home;      ///< Where other shells keep their history.
+    std::optional<std::filesystem::path> _otherFile; ///< `HISTFILE`: that of zsh or bash.
+    size_t _maxSize;                                 ///< Maximum number of entries.
+    bool _dirty = false;                             ///< Whether unsaved changes exist.
+    std::optional<size_t> _lastAddedIndex;           ///< Index of the last added entry.
 };
 
 } // namespace endo

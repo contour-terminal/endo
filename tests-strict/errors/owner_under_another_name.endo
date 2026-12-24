@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A block closes the file of a 'let use' under every name
+# expect-error: 'file' is closed at the end of this block
+# mode: check
+
+uses console, fs.read, fs.write
+
+let openLog (path: str): result<FileHandle, str> uses fs.read, fs.write =
+    let use file = (File.open path "r")?
+    match file with
+    | log -> Ok log
+
+match openLog "log.txt" with
+| Ok log -> println (File.readLine log)
+| Error message -> println message

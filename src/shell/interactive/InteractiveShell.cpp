@@ -23,7 +23,10 @@ namespace
       public:
         explicit Listener(ShellSession& session) noexcept: _session { &session } {}
 
-        void colorSchemeChanged(core::tui::ColorScheme scheme) override { _session->setColorScheme(scheme); }
+        [[nodiscard]] PromptConfig colorSchemeChanged(core::tui::ColorScheme scheme) override
+        {
+            return _session->setColorScheme(scheme);
+        }
 
         [[nodiscard]] std::vector<std::string> takeNews() override { return _session->takeNews(); }
 
@@ -98,7 +101,11 @@ std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook
     if (result.memory == LineMemory::Kept)
         _parts.input.remember(line);
     if (_parts.session.terminal() == TerminalState::Present && !result.shellExit)
+    {
         _parts.input.takeTerminal();
+        if (result.fitness == LineFitness::Refused)
+            _parts.input.dropTypedAhead();
+    }
     return result.shellExit;
 }
 

@@ -82,6 +82,15 @@ struct CommandArgument
     }
 };
 
+/// The words behind a function with `...rest` that is called like a command, as a value of type `list<str>`.
+/// They mean what they mean as arguments of a command. Only the parser of the prompt makes it.
+struct WordList
+{
+    std::vector<CommandArgument> words; ///< The words, at least one.
+
+    static constexpr auto Children = std::tuple { &WordList::words };
+};
+
 /// The ways to redirect input and output.
 enum class RedirectKind : uint8_t
 {
@@ -110,7 +119,7 @@ enum class ProgramKind : uint8_t
 {
     Name,   ///< A bare name: a built-in command, or else an external program.
     Path,   ///< With a slash, backslash or `~`: an external program.
-    Quoted, ///< At least partly in quotes: an external program.
+    Quoted, ///< At least partly in quotes, or text that is known only when it runs: an external program.
 };
 
 /// A program and its arguments.
@@ -148,9 +157,17 @@ struct EnvBinding
     static constexpr auto Children = std::tuple { &EnvBinding::value };
 };
 
+/// Whether the shell waits for a command.
+enum class JobPlacement : uint8_t
+{
+    Foreground,
+    Background, ///< With a `&` at its end, only at the prompt. It has no FunctionStage.
+};
+
 /// `& { NAME = value } program arguments | …`. If a Paren stands around it, the output is captured.
 struct CommandExpr
 {
+    JobPlacement placement {};   ///< Whether the shell waits for it.
     std::vector<EnvBinding> env; ///< Variables for the external programs in it.
     std::vector<Stage> stages;   ///< At least one; the first is a ProgramStage.
 

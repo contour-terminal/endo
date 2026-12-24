@@ -450,3 +450,16 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
     CHECK(count > 300);
     CHECK(compared > 300);
 }
+
+TEST_CASE("Signatures: the last definition of each name of a session", "[frontend][signatures]")
+{
+    constexpr auto Source = std::string_view { "let private hidden () = println 1\n"
+                                               "let f (n: i64) = hidden ()\n"
+                                               "let f (s: str) = s\n"
+                                               "let old = 1\n"
+                                               "let private old = 2\n" };
+    auto const file = examined(Source, {}, "/init.endo");
+    REQUIRE(file.typed.resolved.kind == endo::typedtree::FileKind::Session);
+    CHECK(signaturesOf(file.typed, file.imported, Source)
+          == std::format("{}\n\nval f : (s: str) -> str\n", SignatureHeader));
+}

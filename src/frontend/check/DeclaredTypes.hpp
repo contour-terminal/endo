@@ -93,6 +93,19 @@ enum class FieldMatch : uint8_t
 class DeclaredTypes
 {
   public:
+    /// @param shown The types of earlier commands that are in scope; must outlive this object. Null if none
+    /// is
+    ///              hidden.
+    explicit DeclaredTypes(std::set<TypeName> const* shown = nullptr): _shown { shown } {}
+
+    /// Notes the file of a module, for textOf().
+    void addFile(std::string const& module, std::string file) { _files.emplace(module, std::move(file)); }
+
+    /// @return The name of a type for a message. If another type is written the same, that of a module has
+    /// its
+    ///         file behind it, and an older one of an earlier command is called `P (defined earlier)`.
+    [[nodiscard]] std::string textOf(TypeName const& name) const;
+
     /// Adds the name of a type, so that others can mention it. A second call replaces the parameters.
     /// @param parameters Its type parameters.
     void addName(TypeName const& name, TypeParameters parameters);
@@ -131,7 +144,8 @@ class DeclaredTypes
     [[nodiscard]] DeclaredRecord const* findRecord(TypeName const& name) const;
 
     /// @param fields The names of fields, at least one.
-    /// @return The records of an origin that have them, in the order in which they were added.
+    /// @return The records of an origin that have them, in the order in which they were added. Those of
+    ///         earlier commands that are not in scope any more are left out.
     [[nodiscard]] std::vector<DeclaredRecord const*> findRecords(std::span<std::string_view const> fields,
                                                                  FieldMatch match,
                                                                  TypeOrigin origin) const;
@@ -149,8 +163,11 @@ class DeclaredTypes
   private:
     void findLimit(Unifier& unifier, TypeLimit limit);
     void findOrdered(Unifier& unifier);
+    [[nodiscard]] bool isHidden(TypeName const& name) const;
 
+    std::set<TypeName> const* _shown;
     std::map<TypeName, TypeParameters> _parameters;
+    std::map<std::string, std::string> _files; ///< By the name of the module.
     std::map<TypeName, DeclaredUnion> _unions;
     std::map<TypeName, DeclaredAlias> _aliases;
     /// What each type holds, each as the type of a function that takes a value of the type and returns it.

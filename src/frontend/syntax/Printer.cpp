@@ -283,7 +283,7 @@ namespace
 
         void write(CommandExpr const& command)
         {
-            write("(command");
+            write(command.placement == JobPlacement::Background ? "(command background" : "(command");
             if (!command.env.empty())
             {
                 write(" ");
@@ -292,6 +292,8 @@ namespace
             sequenceBehind(command.stages);
             write(")");
         }
+
+        void write(WordList const& list) { this->list("words", list.words); }
 
         void write(Stage const& stage)
         {

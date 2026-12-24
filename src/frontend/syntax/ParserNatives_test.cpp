@@ -39,6 +39,7 @@ TEST_CASE("Natives: every kind of line", "[frontend][parser]")
 val shiftLeft<'n: integer> : 'n -> i64 -> 'n marks shiftAmount, overflow
 val env : str -> option<str> uses env, fs.read
 val File.close : FileHandle -> unit
+val File.open : str -> FileHandle uses fs.read gives new
 
 type FileHandle closed by File.close
 type Error = { code: i64; message: str }
@@ -50,7 +51,7 @@ val private M.f : i64
                                    diagnostics);
     CHECK_THAT(diagnostics.all(), Catch::Matchers::IsEmpty());
 
-    REQUIRE(file.values.size() == 4);
+    REQUIRE(file.values.size() == 5);
     CHECK(file.values[0].name.name == "shiftLeft");
     REQUIRE(file.values[0].parameters.size() == 1);
     CHECK(file.values[0].parameters[0].name == "n");
@@ -65,8 +66,10 @@ val private M.f : i64
     CHECK(function->uses->effects.size() == 2);
     CHECK(file.values[2].name.name == "File.close");
     CHECK(file.values[2].visibility == Visibility::Plain);
-    CHECK(file.values[3].name.name == "M.f");
-    CHECK(file.values[3].visibility == Visibility::Private);
+    CHECK_FALSE(file.values[2].givesNew);
+    CHECK(file.values[3].givesNew);
+    CHECK(file.values[4].name.name == "M.f");
+    CHECK(file.values[4].visibility == Visibility::Private);
 
     REQUIRE(file.closedTypes.size() == 1);
     CHECK(file.closedTypes[0].name.name == "FileHandle");
@@ -83,6 +86,7 @@ TEST_CASE("Natives: mistakes are reported once, with their place", "[frontend][p
         { .source = "val f :", .line = 1, .column = 8, .message = "expected a type" },
         { .source = "val : i64", .line = 1, .column = 5, .message = "expected the name of the function" },
         { .source = "val f : i64 marks", .line = 1, .column = 18, .message = "expected a kind of mark" },
+        { .source = "val f : i64 gives it", .line = 1, .column = 19, .message = "expected 'new'" },
         { .source = "val f : i64 i64",
           .line = 1,
           .column = 13,

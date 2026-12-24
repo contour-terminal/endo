@@ -47,7 +47,7 @@ struct CompilerBuiltinEntry
 /// 1. Add an entry here with the correct flags.
 /// 2. Implement codegen in the appropriate visitor(s).
 /// 3. Parser dispatch and isUnitProducing checks will automatically pick it up.
-inline constexpr std::array compilerBuiltins = {
+inline constexpr std::array CompilerBuiltins = {
     CompilerBuiltinEntry { .name = "print",              .stmtStrategy = StmtParseStrategy::FSharpSimple, .unitProducing = true },
     CompilerBuiltinEntry { .name = "println",            .stmtStrategy = StmtParseStrategy::FSharpSimple, .unitProducing = true },
     CompilerBuiltinEntry { .name = "each",               .stmtStrategy = StmtParseStrategy::FSharpSimple },
@@ -65,18 +65,18 @@ inline constexpr std::array compilerBuiltins = {
 // Compile-time uniqueness check
 static_assert(
     []() constexpr {
-        for (size_t i = 0; i < compilerBuiltins.size(); ++i)
-            for (size_t j = i + 1; j < compilerBuiltins.size(); ++j)
-                if (compilerBuiltins[i].name == compilerBuiltins[j].name)
+        for (size_t i = 0; i < CompilerBuiltins.size(); ++i)
+            for (size_t j = i + 1; j < CompilerBuiltins.size(); ++j)
+                if (CompilerBuiltins[i].name == CompilerBuiltins[j].name)
                     return false;
         return true;
     }(),
-    "Duplicate entry in compilerBuiltins");
+    "Duplicate entry in CompilerBuiltins");
 
 /// Looks up a compiler builtin entry by name.
 constexpr auto lookupCompilerBuiltin(std::string_view name) -> CompilerBuiltinEntry const*
 {
-    for (auto const& entry: compilerBuiltins)
+    for (auto const& entry: CompilerBuiltins)
         if (entry.name == name)
             return &entry;
     return nullptr;
@@ -174,7 +174,7 @@ namespace detail
     inline constexpr auto Str = CoreVM::LiteralType::String;
 } // namespace detail
 
-inline constexpr std::array builtinCallEntries = {
+inline constexpr std::array BuiltinCallEntries = {
     // String operations
     BuiltinCallEntry { .name = "string_length",   .callbackSignature = "string_grapheme_length(S)I", .pipelineSupport = true },
     BuiltinCallEntry { .name = "grapheme_length",  .callbackSignature = "string_grapheme_length(S)I", .pipelineSupport = true },
@@ -252,7 +252,7 @@ inline constexpr std::array builtinCallEntries = {
 /// Returns nullptr if not found.
 constexpr auto findBuiltinCallEntry(std::string_view name, int arity) -> BuiltinCallEntry const*
 {
-    for (auto const& entry: builtinCallEntries)
+    for (auto const& entry: BuiltinCallEntries)
         if (entry.name == name && entry.arity() == arity)
             return &entry;
     return nullptr;
@@ -262,7 +262,7 @@ constexpr auto findBuiltinCallEntry(std::string_view name, int arity) -> Builtin
 /// Returns nullptr if not found or not pipeline-capable.
 constexpr auto findPipelineBuiltinEntry(std::string_view name) -> BuiltinCallEntry const*
 {
-    for (auto const& entry: builtinCallEntries)
+    for (auto const& entry: BuiltinCallEntries)
         if (entry.name == name && entry.pipelineSupport)
             return &entry;
     return nullptr;

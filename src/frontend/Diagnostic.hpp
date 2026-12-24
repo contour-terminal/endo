@@ -99,12 +99,20 @@ class Diagnostics
     std::vector<Diagnostic> _diagnostics;
 };
 
-/// Replaces what a terminal would obey instead of showing it, so that text from an untrusted file cannot
-/// steer it: control characters, those that change the direction of the text, and bytes that are no UTF-8.
-/// Tabs stay.
-/// @param text The text, without line breaks.
-/// @return It with as many characters as before.
-[[nodiscard]] std::string printable(std::string_view text);
+/// What printable() does with a tab.
+enum class Tabs : uint8_t
+{
+    Keep,    ///< It stays, as in a source line.
+    Replace, ///< It is replaced like a control character, as for a path or a name.
+};
+
+/// Replaces control characters, line separators, characters that change the direction of the text, and
+/// bytes that are no UTF-8, by a placeholder of one column each, so that text from an untrusted source
+/// cannot steer the terminal. Characters keep their number.
+/// @param text The text.
+/// @param tabs Whether tabs stay.
+/// @return The text that can be shown.
+[[nodiscard]] std::string printable(std::string_view text, Tabs tabs = Tabs::Keep);
 
 /// The same for a text of several lines: line feeds stay too.
 /// @param text The text.
@@ -134,7 +142,8 @@ struct Excerpt
 /// range that reaches behind the source is shown at the nearest place that exists. A range with line 0
 /// has no place: only the name of the file is shown.
 ///
-/// Control characters are replaced, so text from an untrusted file cannot steer the terminal.
+/// The texts go through printable(), so text from an untrusted file cannot steer the terminal. In the name
+/// of the file, tabs are replaced too.
 /// @param diagnostic The diagnostic.
 /// @param source The whole text of the file the diagnostic is about.
 /// @return The text.

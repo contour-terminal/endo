@@ -21,6 +21,7 @@ enum class TestMode : std::uint8_t
     Shell,      ///< Execute through a real Shell instance (for script/module e2e tests)
     Wasm,       ///< Compile to WebAssembly and execute under wasmtime
     Isoline,    ///< Check and run a program in the strict language on Isoline
+    Prompt,     ///< Type the lines into a session of the prompt on Isoline
 };
 
 /// Parsed metadata and source from an .endo test file.
@@ -39,14 +40,14 @@ struct TestFile
     /// The only systems that the test is for: `posix` or `windows`. All if not set. Only for the isoline
     /// mode.
     std::optional<std::string> onlyOn;
-    /// Whether the test starts `endo`, which has to be the one of this build. Only for the isoline mode.
-    bool needsEndo = false;
     std::string source; ///< Source code (everything after metadata)
     /// The whole file with its directives, and an empty line for each line of an auxiliary file and its
     /// markers.
     std::string wholeSource;
     std::vector<std::string> sessionPrompts; ///< For session tests: source split at separator
     bool isSessionTest = false;              ///< True if session-separator was specified
+    /// Whether the test starts `endo`, which has to be the one of this build. Only for the isoline mode.
+    bool needsEndo = false;
     std::vector<std::pair<std::string, std::string>> mockEnv;        ///< Mock environment variables
     std::vector<std::pair<std::string, std::string>> mockWhichPaths; ///< Mock which paths
     /// The fixed files and processes that the test sees, in the isoline mode: `structured`, see MockSystem.

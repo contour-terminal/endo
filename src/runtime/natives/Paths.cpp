@@ -119,8 +119,16 @@ std::string pathJoin(PathStyle style, std::string_view first, std::string_view s
     auto result = std::string { pieces.root.empty() ? first : device };
     // `C:` is the current directory on this drive, and `C:\` would be its root.
     auto const isOnlyDrive = first == device && !isServer(device);
-    if (pieces.root.empty() && !isOnlyDrive && !separatorsOf(style).contains(result.back()))
-        result += pathSeparator(style);
+    // On Windows, a `\` in front of `*` or `?` makes it ordinary in a pattern. No name begins with them.
+    auto const isPattern =
+        style == PathStyle::Windows && (second.starts_with('*') || second.starts_with('?'));
+    if (pieces.root.empty() && !isOnlyDrive)
+    {
+        if (!separatorsOf(style).contains(result.back()))
+            result += isPattern ? std::string_view { "/" } : pathSeparator(style);
+        else if (isPattern)
+            result.back() = '/';
+    }
     result += second;
     return result;
 }

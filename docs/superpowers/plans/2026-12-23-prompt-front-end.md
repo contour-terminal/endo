@@ -51,7 +51,7 @@ New tests carry the tag that the task names. Every new `.cpp` goes into `src/fro
 - `&&` and `||` have the same rank and go from left to right, as in shells. A part that is skipped leaves the state for the next `&&` or `||` as it was.
 - A line break divides like `;`: the next part runs also after a failure, as in a shell. A line that begins with `|`, `|>`, `&&` or `||` continues the part above it. A line that begins further right continues only a construct of row 4 or 5 in D2, such as `let f x =` or `if x then`, and so do `else`, `elif` and `with`. An indented line below a command or a value is a part of its own: `echo one` and an indented `echo two` are two commands, as in a shell.
 - `cmd & cmd2` starts the first in the background and goes on **(call: as in every shell)**. `a && b &` is an error (agreed).
-- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. **(call: both habits work, and the text decides, not the types)**
+- **`&&` between truth values.** If the text behind `&&` or `||` starts a command by D2, or the part in front is a command, it divides the line. `ls` and `ps` of row 12a in D2 count as commands there. Otherwise it is the operator on truth values. So `x > 3 && echo big` works, and `a && b` with two truth values is one value. A function of the user that is called without `()`, or one with `...rest`, counts as a command there, so `x > 3 && check` calls `check`. But it does not divide the value of a `let` or of `<-`: `let ok = x > 3 && check` is one value, and so a type error that shows `check ()`, since `ok` would be only `x > 3` otherwise. **(call: both habits work, and the text decides, not the types)**
 - What a part in front of `&&` or `||` must be: a command, a statement, or an expression of type `unit`, `bool` or `result`. A `bool` decides and is not shown; `false` counts as failed with code 1. Any other type is an error: `a value of type X cannot decide whether the next command runs`. For `x > 3 && println "big"`, where the operator gets a `unit`, the hint is `if x > 3 then println "big"`. **(call: a value whose truth would have to be guessed is a trap)**
 - With `endo -c` everything is the same: `endo -c '42'` shows 42, as today. `args` has the arguments behind the text. The exit code is that of the last part that ran, or of `exit`.
 - The words `true` and `false` alone as a part are the commands of every shell: they show nothing and end with 0 and 1. **(call)**
@@ -76,13 +76,13 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 9 | a string | an error if it stands alone and has a `/` or is only one variable, as `"/opt/my app/run"` or `"$SHELL"`: it shows `& "…"` for the program and `println "…"` for the text. The same if `*`, `..` or `-` alone or `> out.txt` follows. Otherwise a value if it stands alone or if `.`, `?`, `;`, `&&`, `\|\|`, `\|>` or an operator with blanks on both sides follows. Otherwise the path of a program: `"/opt/my app/run" --all`. So is a string with a `/`, or of one variable, in front of a redirect: `"/opt/my app/run" > a.log`. A word with `$` is a value only if `\|>`, `==`, `!=` or `?\|` follows: `$HOME \|> println`; `$EDITOR a.txt` is a command |
 | 10 | a word with `/`, or one that starts with `~` or `.` | a program. If it is `a/b` with values of the user, or one and a number, as `x/2` and `2/x`: an error that shows `a / b` and `./a/b` **(call)** |
 | 11 | a name of the user that is in scope | see below |
-| 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there **(call: as today)** |
-| 12a | `ls` alone or with one folder, or `ps` alone, without a redirect, `\|` or `&` behind it | the value of the function: `ls` is `ls "."`, `ls src` is `ls "src"`, `ps` is `ps ()`. It is shown as a table, with hidden files, and an `Error` is a failed part. In front of `&&` and `\|\|` it counts as a command: it is shown, and its failure decides |
+| 12 | `ls` or `ps`, if a `\|>` follows in the part before any `\|` | the list of the function: `ls \|> …` is `(ls ".")? \|> …`, `ls src \|> …` is `(ls "src")? \|> …`, `ps \|> …` is `ps () \|> …`. An option such as `-a` is an error there, and so are several operands, a pattern and a redirect, as in `ls a b \|> f`: it shows `(& ls a b)? \|> …` **(call: as today)** |
+| 12a | `ls` alone or with one folder, or `ps` alone, without a redirect, `\|` or `&` behind it | the value of the function: `ls` is `ls "."`, `ls src` is `ls "src"`, `ps` is `ps ()`. It is shown as a table, with hidden files, and an `Error` is a failed part. In front of `&&` and `\|\|` it counts as a command: it is shown, and its failure decides. An operand that is quoted or a value is a name and not a pattern: `ls "photos [2024]"` is `ls (Command.quote "photos [2024]")`. The same in row 12 |
 | 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
 | 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, also behind quotes as in `"my dir"/*.txt`, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
 | 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program, and with a `/` or only one variable in the string, as `env "/bin/zsh"`, it is an error that shows both. `exec` is the function only if a list follows the string; otherwise it is the error of row 16 that names `cmd; exit` **(call: today's documents use it everywhere)** |
-| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` **(call: `sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter)**. If there is a function of this name, and the first argument is a list such as `[1; 2]` or the name of a list of the user, an error shows `(sort xs)`. `sort [ab].txt` has a pattern |
-| 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …` |
+| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` **(call: `sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter)**. If there is a function of this name, and any argument is a list such as `[1; 2]`, the name of a list of the user, or a function or such a list in parentheses, an error shows both, as `(sort xs)` and `& sort xs`: `join "," xs`, `head 3 xs`, `find (_ > 1) xs`. `sort [ab].txt` has a pattern |
+| 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …`. If `>` or `>>` and what looks like a file follow, as in `println "a" > log.txt`, it is an error that shows `File.writeAll "log.txt" (…)` and `& println "a" > log.txt`. The same for a function of the user. A name without `.` or `/`, as in `> log`, stays an unknown name |
 | 16 | a name from the second table in D5 | an error with the replacement |
 | 17 | anything else | a command |
 
@@ -103,7 +103,10 @@ The first row that fits counts. "Name" is the longest start of the first word th
 - `x = 3` is an error that names `let x = 3` and `x <- 3`. `x=3` alone names `let x = 3` and `export x=3`. **(call: in a shell it sets a variable of the shell, which Endo has not)**
 - A bare word is read like this only at the start of a part. In the body of a function, a branch or a loop, a command needs its `&`, also at the prompt. The message says so. **(call: names of parameters would make the meaning of a word hard to see)**
 - In parentheses the rules of files hold.
-- `let x = git status` is an error that shows `let x = (& git status)?`.
+- `let x = git status` is an error that shows `let x = (& git status)?`. The same for `let a = ls | wc -l`.
+- `let files = ls` is an error that shows `(ls ".")?`, and `let files = ls "src"` one that shows `(ls "src")?` for the list and `(ls "src")` for the result.
+- A `let` whose value or body ends with `ls` or `ps` alone is an error too, also over several lines and as `let f () = ls`: it would be the function itself. Whoever means that writes `fun folder -> ls folder`. For a function of the user, as in `let a = build`, the name is a value as in files.
+- `//b` right behind an expression is an error, also at the end of a statement in a body: in a shell it would be an argument, and as a comment it would disappear. `// b` is a comment.
 
 ### D3. Words of commands at the prompt
 
@@ -165,7 +168,7 @@ Two tables. The first, `DroppedSyntax`, is about how something is written: how i
 | `if …; then`, `for x in a b; do`, `while …; do`, `case`, `function f`, `f() {`, `{ cmd; }`, `(cmd; cmd)` | the construct of Endo |
 | `<(…)`, `>(…)` | a file; "not available yet" |
 | `2>&-`, `>&3` and the like | `2>/dev/null`; other channels do not exist |
-| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin` |
+| `X+=y` | `export X=$X…`, as in `export PATH=$PATH:/opt/bin`; in front of a letter or digit `${X}` |
 | `xs=(a b c)` | `let xs = ["a"; "b"; "c"]` |
 | `cmd \|& cmd2` | `cmd 2>&1 \| cmd2` |
 | `> file` without a command | `true > file` |
@@ -183,7 +186,7 @@ The second, `ForeignCommands`, has the names of built-in commands of bash and zs
 | `eval` | the command itself; `source-env` for a script that prints variables |
 | `exec` with a word | `cmd; exit` |
 | `command`, `builtin`, `noglob`, `nocorrect` | `& cmd`; for `command -v x`: `which x` |
-| `type`, `whence`, `where`, `hash`, `rehash`, `unhash` | `which x`; new programs are found without help |
+| `type`, `whence`, `hash`, `rehash`, `unhash` | `which x`; new programs are found without help |
 | `pushd`, `popd`, `dirs`, `pushln` | `cd`; there is no stack of directories |
 | `umask`, `ulimit`, `limit`, `unlimit` | `sh -c "umask 077; cmd"` for one command; "not available yet" for the shell |
 | `trap`, `times` | `try … finally`, `time cmd` |
@@ -207,7 +210,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 ### D6. Names across lines
 
 - Each definition belongs to a *layer*: the prompt with `init.endo` and sourced files, or one directory config.
-- A name means its newest definition whose layer is there and which counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
+- A name means its newest definition whose layer is there and which counts. A type and a value can have the same name; among values, cases and types that can be called, and between a module and an older value, the newest counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
 - `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read.
 - A typed `import Text` looks in the user's module folders first, then in the working directory. A module from the working directory is announced with its path the first time. In a session file, the folder of the file comes first, as in every file.
 - A new definition does not change older functions. A type that is defined again is a new type. If a message has both, the older one is called `Point (defined earlier)`.
@@ -215,7 +218,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 - Everything named at the top level outlives its part, also what is private, since kept functions may use it. Private bindings are not exported.
 - `let use` at the top level outlives its part. It is closed when the shell ends, or when its layer goes. Defining the name again does not close it. **(call: a function may still use it)**
 - A mutable value can be assigned to from later lines, and every function sees the new value.
-- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no session or module tree has it in its `uses`; no other function or lambda of its own tree refers to it by its binding number (its own `initTopLevel` does not count); it is no `let use`. Types are never released. After that no tree imports the name. The rule is careful: a value that a later line only showed stays in memory, since that line has it in its `uses`.
+- **What is released.** A definition is given to the engine for release, once, if all of this holds: it counted; no name in any layer means it any more, also after closing layers; no function, lambda, `lazy`, `seq` or closing function of another session tree uses it, and no `main` uses it as a function value or in a partial application; none of these in its own tree does either (a function that calls itself and its own `initTopLevel` do not count); it is no `let use`. Types are never released. After that no tree imports the name. A value that a later line only showed can go, since that `main` has run.
 - Session files see neither the prompt nor each other, as the spec says. What a completer defines never reaches the prompt.
 
 ### D7. What counts after a run
@@ -223,7 +226,7 @@ Messages in files that promise something of the first table "at the prompt" lose
 - The engine gives the numbers of the bindings that count. Types count always, `import` and `open` if the tree ran.
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`.
-- **Mistakes in session files.** In `init.endo` and a directory config, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a sourced file or a completer with a mistake does not run at all **(call: whoever typed `source` is there to correct it)**.
+- **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all **(call: whoever typed `source` is there to correct it)**.
 
 ### D8. Strict and lenient
 
@@ -693,7 +696,7 @@ struct ParsedLine
   - `sourceFrom("a; b", …)` of the second part is `"   b"`, and its range is the same after parsing again.
   - A command without `&` in a file is still the error it was.
 - [ ] **Step 2: Run `[line]`.** Expected: does not compile.
-- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `StructuredList`, `VariadicCall`, `Variables`, `Export`, `Exit`, `Truth` or `Ambiguous`, which shows its error. They never do in the body of a function with parameters, a branch, a loop or brackets, since the scope of a line does not know the names there. After an error, the last part is the faulty one. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
+- [ ] **Step 3: Implement.** `Parser` gets a constructor with `Dialect` and `WordScope const*`. In the dialect of the prompt, `parsePart()` calls `classifyStart()` on `restOfLine()`. `&&` and `||` at the top level of a part end it if `classifyStart()` of the text behind them says `Command`, `StructuredList`, `Variables`, `Export`, `Exit`, `Truth` or `Ambiguous`, which shows its error. `UnitCall` and `VariadicCall` do so only outside of the value of a `let` or `<-`. They never do in the body of a function with parameters, a branch, a loop or brackets, since the scope of a line does not know the names there. After an error, the last part is the faulty one. `isIncomplete` is set if the first error is at `Token::EndOfInput`, or is an unclosed string or comment.
 - [ ] **Step 4: Run `[line]`, then all of `test-endo-frontend`.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(frontend): read a line of the prompt as a list of parts`.
 
@@ -757,6 +760,7 @@ struct ExpansionRule
 bool isMutable = false; ///< Whether later commands can assign to it. Only values of a session.
 
 // PromptScope
+explicit PromptScope(Catalogue const& catalogue);
 /// What a tree holds on to, see D6, "What is released".
 struct SessionUses
 {
@@ -769,7 +773,7 @@ struct SessionUses
 /// Adds what a session defines.
 /// @param counted The names that count, as exportNamesOf() and ModuleInterface::values have them.
 /// @return What can be released now.
-[[nodiscard]] std::vector<ReleasedDefinition> define(std::shared_ptr<ModuleInterface const> session,
+[[nodiscard]] std::vector<ReleasedDefinition> define(std::shared_ptr<ModuleInterface const> const& session,
                                                      std::span<std::string const> counted,
                                                      SessionUses uses, Layer layer);
 [[nodiscard]] std::vector<ReleasedDefinition> close(Layer layer);
@@ -880,7 +884,7 @@ struct CheckedPart
 **Interfaces:** Consumes Task 3b. Produces the rows `$NAME` to `$(command)` of D3, and the rows of `ExpansionRule` for `$`. The rewriting: `$NAME` is `(env "NAME" ?| "")`, `$(cmd)` is `(& cmd)?`, `$?` is `Prompt.lastExitCode`, `$NAME` as a whole word is a splat of no or one element, `$(cmd)` as a whole word is `...(Prompt.words (& cmd)?)`; all built-in names are `BuiltinName`.
 
 - [ ] **Step 1: Write the failing tests** `[prompt][words]`:
-  - `echo $HOME/bin`, `echo "$HOME/bin"`, `echo ${A}b`, `echo $LINES:$COLUMNS`: one argument each, with the parts in order.
+  - `echo $HOME/bin`, `echo "$HOME/bin"`, `echo ${A}b`, `echo $USER:$HOME`: one argument each, with the parts in order.
   - `ls $OPTS` has an argument of type `list<str>`; `ls "$OPTS"` one of type `str`.
   - `kill $(pidof x)` uses `Prompt.words`; `echo "a $(date) b"` does not.
   - `$(git rev-parse HEAD)` alone runs and shows the text; `$(a && b)` is an error.
@@ -974,7 +978,7 @@ In `DoubleQuotes`, `\` counts in front of `$`, `` ` ``, `"`, `\` and a line end;
   - `jobs | cat` works; `fg | cat` and `source a.endo | cat` are errors.
   - `source venv/bin/activate` is an error whose hint contains `source-env`; `source $F` is accepted.
   - `agent_model <- "x"` is one warning with status `Ready`; its tree has an empty `main`.
-  - `& jobs` in a file is still an error. In a session file, `& bind`, `& source-env` and `& set-user-var` are errors that name `Shell.bind`, `Shell.loadEnvironment` and `Shell.setUserVariable`.
+  - `& jobs` in a file is still an error. In a session file, `& bind` and `& source-env` are errors that name `Shell.bind` and `Shell.loadEnvironment`. `& set-user-var` is allowed in every file (R96), as is `Shell.setUserVariable`.
 - [ ] **Step 2: Run `[commands]`.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run `[commands]`, then the whole target.** Expected: PASS.

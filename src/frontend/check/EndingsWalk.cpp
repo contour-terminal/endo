@@ -612,7 +612,8 @@ namespace
             if (known->value.size.relation != SizeRelation::Unknown)
                 measure.parameters.push_back(known->value.size.parameter);
             auto const type = known->definition ? typeOf(*known->definition) : std::nullopt;
-            measure.namesChange |= type && _refs.holds(*type);
+            // In a type that is too large to look through, there can be a ref too.
+            measure.namesChange |= type && _refs.canHold(*type);
         }
 
         /// @return Whether the clauses of a loop name something that its pattern defines.

@@ -20,7 +20,7 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
     for (auto const& parameter: parameters)
     {
         auto const& target = *parameter.pattern;
-        auto const type = typeOf(target.id);
+        auto const type = typeOf(target);
         auto const* const name = std::get_if<syntax::NamePattern>(&target.node);
         auto const local = name == nullptr ? newLocal(type) : bindName(target);
         result.params.push_back(

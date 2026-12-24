@@ -4,7 +4,8 @@
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
-#include <span>
+#include <string>
+#include <vector>
 
 #include <program/System.hpp>
 
@@ -27,6 +28,6 @@ namespace endo::engine
                                                            SixelCapabilityProvider& sixel,
                                                            core::platform::ProcessEnvironment& variables,
                                                            core::platform::WorkingDirectory& directory,
-                                                           std::span<char const* const> arguments);
+                                                           std::vector<std::string> arguments);
 
 } // namespace endo::engine

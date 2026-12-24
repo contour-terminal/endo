@@ -39,6 +39,15 @@ std::string_view withoutBlanks(std::string_view text) noexcept
     return text;
 }
 
+uint32_t widthOfIndentation(std::string_view line) noexcept
+{
+    constexpr auto TabWidth = uint32_t { 4 };
+    auto width = uint32_t { 0 };
+    for (auto const character: line.substr(0, line.find_first_not_of(" \t")))
+        width = character == '\t' ? ((width / TabWidth) + 1) * TabWidth : width + 1;
+    return width;
+}
+
 std::string_view withoutBlanksBehind(std::string_view text) noexcept
 {
     return text.substr(0, text.find_last_not_of(Blanks) + 1);
@@ -72,6 +81,37 @@ std::string_view dottedName(std::string_view text) noexcept
 std::string_view wordOf(std::string_view text) noexcept
 {
     return text.substr(0, text.find_first_of(WordEnds));
+}
+
+std::string_view replacedAtStart(std::string_view text) noexcept
+{
+    if (text.starts_with('`'))
+        return text.substr(0, 1);
+    if (!text.starts_with('$') || text.size() == 1)
+        return {};
+    if (auto const name = simpleName(text.substr(1)); !name.empty())
+        return text.substr(0, name.size() + 1);
+    auto const isSpecial = std::string_view { "{(?@*#!$-0123456789" }.contains(text[1]);
+    return text.substr(0, isSpecial ? 2 : 0);
+}
+
+std::string_view variableName(std::string_view text) noexcept
+{
+    if (text.empty() || isDigit(text.front()))
+        return {};
+    return text.substr(0, countStart(text, [](char character) {
+                           return isLetter(character) || isDigit(character) || character == '_';
+                       }));
+}
+
+std::optional<std::size_t> substitutionLength(std::string_view text)
+{
+    constexpr auto Start = std::string_view { "$(" };
+    if (!text.starts_with(Start))
+        return std::nullopt;
+    auto const inside = text.substr(Start.size());
+    auto const length = findOutside(inside, [](std::string_view rest) { return rest.starts_with(')'); });
+    return length < inside.size() ? std::optional { Start.size() + length + 1 } : std::nullopt;
 }
 
 std::string_view operatorOf(std::string_view text) noexcept

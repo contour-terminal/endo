@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
 #include <frontend/check/DeclaredTypes.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/Target.hpp>
 #include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend
@@ -82,6 +86,33 @@ DeclaredRecord const* DeclaredTypes::findRecord(TypeName const& name) const
     return known == _records.end() ? nullptr : &known->second;
 }
 
+/// @return Whether it is a type of an earlier command, or of a module that one has imported, that is not in
+/// scope any more. A value can still have it.
+bool DeclaredTypes::isHidden(TypeName const& name) const
+{
+    return _shown != nullptr && !name.module.empty() && name.module != BuiltinModule
+           && !_shown->contains(name);
+}
+
+std::string DeclaredTypes::textOf(TypeName const& name) const
+{
+    if (_shown == nullptr)
+        return toString(name);
+    // What tells two modules of one name apart is nothing that anybody can write.
+    auto const written = [](TypeName const& type) {
+        auto text = toString(type);
+        return text.substr(std::min(text.find_first_not_of("./"), text.size()));
+    };
+    auto text = written(name);
+    auto const isShared = std::ranges::any_of(_parameters | std::views::keys, [&](TypeName const& other) {
+        return other != name && written(other) == text;
+    });
+    if (auto const file = _files.find(name.module); isShared && file != _files.end() && !file->second.empty())
+        return std::format("{} of '{}'", text, file->second);
+    return isHidden(name) && std::ranges::contains(*_shown, text, written) ? text + " (defined earlier)"
+                                                                           : text;
+}
+
 std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::string_view const> fields,
                                                               FieldMatch match,
                                                               TypeOrigin origin) const
@@ -100,7 +131,7 @@ std::vector<DeclaredRecord const*> DeclaredTypes::findRecords(std::span<std::str
     if (fewest == nullptr)
         return found;
     std::ranges::copy_if(*fewest, std::back_inserter(found), [&](DeclaredRecord const* record) {
-        return record->origin == origin
+        return record->origin == origin && !isHidden(record->name)
                && (match == FieldMatch::Some || record->fields.size() == fields.size())
                && std::ranges::all_of(fields,
                                       [&](auto const field) { return record->find(field) != nullptr; });

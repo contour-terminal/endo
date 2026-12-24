@@ -14,6 +14,7 @@
 
 #include <frontend/check/NameTable.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
@@ -141,6 +142,15 @@ void NameTable::replaceValue(std::string_view name, NameEntry entry)
     add(name, std::move(entry));
 }
 
+void NameTable::assign(std::string_view name, std::vector<NameEntry> entries)
+{
+    if (auto const found = _entries.find(name); found != _entries.end())
+        _entries.erase(found);
+    std::erase_if(_containers, [&](auto const& container) { return container.first == name; });
+    for (auto& entry: entries)
+        add(name, std::move(entry));
+}
+
 /// @return The module with a name, or null.
 NameTable* NameTable::findModule(std::string_view name, bool isByPath) const
 {
@@ -230,6 +240,16 @@ void NameTable::addType(std::string_view name,
           .caseScope = caseScope });
 }
 
+std::shared_ptr<NameTable> NameTable::copy() const
+{
+    auto table = std::make_shared<NameTable>(*this);
+    for (auto& entries: table->_entries | std::views::values)
+        for (auto& entry: entries)
+            if (entry.kind == NameKind::Module)
+                entry.inside = entry.inside->copy();
+    return table;
+}
+
 void NameTable::addAll(NameTable const& other)
 {
     for (auto const& [name, entries]: other._entries)
@@ -290,6 +310,9 @@ NameTable namesOf(Catalogue const& catalogue)
     {
         if (function.visibility == syntax::Visibility::Private)
             continue;
+        // No program can write these names.
+        if (typedtree::isPromptBuiltin(function.name))
+            continue;
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }
@@ -325,7 +348,7 @@ std::shared_ptr<NameTable> namesOf(ModuleInterface const& interface, std::string
     auto names = std::make_shared<NameTable>(std::move(path), std::format("{}:", interface.name));
     for (auto const& [name, value]: interface.values)
     {
-        auto const place = placeOf(*names, name);
+        auto const place = placeOf(*names, writtenName(name));
         auto const target = Target { ImportRef { .module = interface.name, .name = name } };
         auto const isRead = value.kind != ValueKind::WriteOnly;
         auto const isWritten = value.kind == ValueKind::WriteOnly || value.kind == ValueKind::ReadWrite;

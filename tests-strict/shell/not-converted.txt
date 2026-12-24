@@ -1,17 +1,3 @@
-command_substitution_in_expr: prompt input, waits for the prompt's front end
-command_substitution_in_if: prompt input, waits for the prompt's front end
-command_substitution_in_pipeline: prompt input, waits for the prompt's front end
-command_substitution_let_binding: prompt input, waits for the prompt's front end
-command_substitution_string_concat: prompt input, waits for the prompt's front end
-compound_param_literal_dollar: prompt input, waits for the prompt's front end
-compound_param_space_separated_unchanged: prompt input, waits for the prompt's front end
-compound_param_var_colon_var: prompt input, waits for the prompt's front end
-compound_param_var_slash_literal: prompt input, waits for the prompt's front end
-env_block_and_or: prompt input, waits for the prompt's front end
-env_block_directive_substitution: prompt input, waits for the prompt's front end
-env_block_external_builtin_names: prompt input, waits for the prompt's front end
-env_block_lexical: prompt input, waits for the prompt's front end
-env_block_mixed_ok: prompt input, waits for the prompt's front end
-env_block_script_stage: prompt input, waits for the prompt's front end
-process_subst_write_redirect_builtin: prompt input, waits for the prompt's front end
-process_subst_write_redirect_external: prompt input, waits for the prompt's front end
+process_subst_write_redirect_builtin: `>(…)` is not available yet (D5 of docs/internals/prompt.md)
+process_subst_write_redirect_external: `>(…)` is not available yet (D5 of docs/internals/prompt.md)
+env_block_directive_substitution: `set X Y` is gone, and a block in front of a built-in command is an error

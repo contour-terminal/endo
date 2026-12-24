@@ -33,8 +33,10 @@ class TestWordScope final: public WordScope
     [[nodiscard]] WordMeaning meaningOf(std::string_view name) const override
     {
         if (auto const own = _names.find(name); own != _names.end())
-            return { .kind = own->second, .origin = WordOrigin::User };
-        return { .kind = libraryKindOf(name), .origin = WordOrigin::Library };
+            return own->second;
+        auto const kind = libraryKindOf(name);
+        return kind == WordKind::Unknown ? WordMeaning {}
+                                         : WordMeaning { .kind = kind, .origin = WordOrigin::Library };
     }
 
   private:
@@ -45,10 +47,12 @@ class TestWordScope final: public WordScope
         {
             std::string_view text;
             WordKind (*kindOf)(std::string_view definition);
+            WordExport exported = WordExport::No;
         };
 
         constexpr auto Openings = std::to_array<Opening>({
             { .text = "let mut ", .kindOf = kindOf },
+            { .text = "let export ", .kindOf = kindOf, .exported = WordExport::Yes },
             { .text = "let ", .kindOf = kindOf },
             { .text = "type ", .kindOf = typeKindOf },
             { .text = "import ", .kindOf = [](std::string_view) { return WordKind::Module; } },
@@ -59,7 +63,9 @@ class TestWordScope final: public WordScope
             return;
         definition.remove_prefix(opening->text.size());
         auto const name = definition.substr(0, definition.find(' '));
-        _names[std::string { name }] = opening->kindOf(definition.substr(name.size()));
+        _names[std::string { name }] = { .kind = opening->kindOf(definition.substr(name.size())),
+                                         .origin = WordOrigin::User,
+                                         .exported = opening->exported };
     }
 
     /// @param definition The definition of a type behind its name.
@@ -127,7 +133,7 @@ class TestWordScope final: public WordScope
                    : WordKind::Function;
     }
 
-    std::map<std::string, WordKind, std::less<>> _names;
+    std::map<std::string, WordMeaning, std::less<>> _names;
 };
 
 } // namespace endo::frontend::syntax::testing

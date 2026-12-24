@@ -127,7 +127,8 @@ struct EffectMismatch
     {
         Effects,   ///< It has too many.
         Parameter, ///< The effects of a parameter are not known.
-        Ref,       ///< It uses a local ref.
+        Ref,       ///< It uses a local ref, or holds a ref.
+        TooLarge,  ///< Its type is too large to look through, so it may hold a ref.
     };
 
     Kind kind {};                 ///< Where it is given.

@@ -915,7 +915,13 @@ namespace
             if (mismatch.kind == Kind::TooLarge)
                 return "the type of this is too large, so nothing is known about the functions in it";
             if (mismatch.kind == Kind::Text)
-                return std::format("'{}' makes a text of this, so it cannot hold a ref", mismatch.taker);
+                return mismatch.reason == Reason::TooLarge
+                           ? std::format(
+                                 "'{}' makes a text of this, but its type is too large to look through, so "
+                                 "it may hold a ref",
+                                 mismatch.taker)
+                           : std::format("'{}' makes a text of this, so it cannot hold a ref",
+                                         mismatch.taker);
             auto const tooMuch = tooMuchIn(mismatch);
             if (mismatch.kind == Kind::Lazy || mismatch.kind == Kind::Seq)
             {

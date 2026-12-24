@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <shell/engine/PromptLineReader.hpp>
 #include <shell/engine/StrictLineLanguage.hpp>
+
+#include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/prompt/Prompt.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
 #include <ide/TestAnalysis.hpp>
@@ -89,12 +97,12 @@ class TestReader final: public LineReader
 class TestWords final: public CommandWords
 {
   public:
-    [[nodiscard]] std::vector<CompletionItem> complete(ide::CompletionSpot const& /*spot*/,
+    [[nodiscard]] std::vector<CompletionItem> complete(ide::CompletionSpot const& spot,
                                                        std::string_view /*text*/,
                                                        std::size_t /*cursor*/,
                                                        Purpose /*purpose*/) override
     {
-        ++asked;
+        places.push_back(spot.place);
         return offered;
     }
 
@@ -102,9 +110,9 @@ class TestWords final: public CommandWords
 
     [[nodiscard]] std::vector<std::string> takeErrors() override { return {}; }
 
-    std::vector<CompletionItem> offered; ///< What complete() returns.
-    int asked = 0;                       ///< How many times it was called.
-    std::optional<std::string> line;     ///< What earlierLine() returns.
+    std::vector<CompletionItem> offered;      ///< What complete() returns.
+    std::vector<ide::CompletionPlace> places; ///< Those that it was called for.
+    std::optional<std::string> line;          ///< What earlierLine() returns.
 };
 
 struct Prompt
@@ -304,6 +312,56 @@ TEST_CASE("StrictLineLanguage: the first word can become anything", "[strict-lin
     CHECK_FALSE(prompt.offers("xs.le^", "xsltproc"));
 }
 
+TEST_CASE("StrictLineLanguage: variables of the environment", "[strict-line]")
+{
+    auto prompt = Prompt {};
+    prompt.words.offered = { { .text = "HOME", .score = 50 } };
+
+    struct Row
+    {
+        std::string_view line;   ///< With `^` at the cursor.
+        std::string_view edited; ///< The same behind the completion.
+    };
+
+    for (auto const& row: std::to_array<Row>({
+             { .line = "echo $HO^", .edited = "echo $HOME^" },
+             { .line = "echo $^", .edited = "echo $HOME^" },
+             { .line = "echo a/$HO^/b", .edited = "echo a/$HOME^/b" },
+             { .line = "echo $H^O", .edited = "echo $HOME^" },
+             { .line = "echo ${HO^", .edited = "echo ${HOME}^" },
+             { .line = "echo ${HO^}", .edited = "echo ${HOME^}" },
+             { .line = "echo \"a $HO^", .edited = "echo \"a $HOME^" },
+             { .line = "echo \"a $HO^ b\"", .edited = "echo \"a $HOME^ b\"" },
+             { .line = "echo \"a ${HO^", .edited = "echo \"a ${HOME}^" },
+             { .line = "echo \"${HO^\"", .edited = "echo \"${HOME}^\"" },
+             { .line = "ls $HO^", .edited = "ls $HOME^" },
+             { .line = "cat < $HO^", .edited = "cat < $HOME^" },
+             { .line = "$HO^", .edited = "$HOME^" },
+             { .line = "let a = $HO^", .edited = "let a = $HOME^" },
+             { .line = "export HO^", .edited = "export HOME^" },
+             { .line = "export HO^=x", .edited = "export HOME^=x" },
+             { .line = "export A=1 HO^", .edited = "export A=1 HOME^" },
+             { .line = "export A=$HO^", .edited = "export A=$HOME^" },
+             { .line = "echo a && export HO^", .edited = "echo a && export HOME^" },
+             { .line = "unset HO^", .edited = "unset HOME^" },
+         }))
+    {
+        CAPTURE(row.line);
+        CHECK(prompt.offers(row.line, "HOME"));
+        CHECK(prompt.edited(row.line, "HOME") == row.edited);
+    }
+    CHECK(prompt.suggested("echo $HO^") == "ME");
+    CHECK(prompt.language.wordBefore("echo $HO", 8) == "HO");
+    // In these places it is a character, or a new name.
+    for (auto const* const line: { "echo '$HO^'", "echo '$HO^", "echo \\$HO^", "# $HO^", "let export HO^" })
+    {
+        CAPTURE(line);
+        prompt.words.places.clear();
+        std::ignore = prompt.offers(line, "HOME");
+        CHECK_FALSE(std::ranges::contains(prompt.words.places, ide::CompletionPlace::Variable));
+    }
+}
+
 TEST_CASE("StrictLineLanguage: the folder of ls", "[strict-line]")
 {
     // `ls src` is read as a call of the function with a string.
@@ -492,9 +550,9 @@ TEST_CASE("StrictLineLanguage: the grey suggestion", "[strict-line]")
     CHECK(prompt.suggested("cat 'my^") == " file");
 
     // Without a word, nothing is looked for, and a line is read once.
-    auto const asked = prompt.words.asked;
+    auto const asked = prompt.words.places.size();
     CHECK(prompt.suggested("cat ^") == std::nullopt);
-    CHECK(prompt.words.asked == asked);
+    CHECK(prompt.words.places.size() == asked);
     auto const examined = prompt.reader.examined;
     std::ignore = prompt.suggested("cat m^");
     CHECK(prompt.reader.examined == examined + 1);
@@ -520,4 +578,39 @@ TEST_CASE("StrictLineLanguage: what the mouse is on", "[strict-line]")
     REQUIRE(text);
     CHECK(text->contains("abc: i64"));
     CHECK_FALSE(prompt.language.describe("# abc", { .line = 0, .character = 3 }));
+}
+
+TEST_CASE("StrictLineLanguage: names, fields and modules with the real front end", "[strict-line]")
+{
+    auto const& catalogue = frontend::Catalogue::builtIn();
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    auto const directory = core::platform::testing::TestWorkingDirectory { "/" };
+    auto frontEnd = frontend::PromptFrontEnd { catalogue, files, {} };
+    auto reader = PromptLineReader { frontEnd, catalogue, files, {}, directory };
+    auto words = TestWords {};
+    auto language = StrictLineLanguage { reader, catalogue, words };
+
+    for (auto const* const earlier: { "type Person = { alpha: i64 }", "let person = { alpha = 1 }" })
+    {
+        CAPTURE(earlier);
+        auto input = frontEnd.readLine(earlier, "/");
+        auto const part = input.next(frontend::PartEnd::Succeeded, "/");
+        REQUIRE((part && *part));
+        auto counted = std::vector<typedtree::BindingId> {};
+        for (auto const index:
+             std::views::iota(uint32_t { 0 }, static_cast<uint32_t>((*part)->tree.bindings().size())))
+            counted.push_back(typedtree::BindingId { index });
+        std::ignore = frontEnd.finished((*part)->session, std::move(counted), frontend::PartEnd::Succeeded);
+    }
+
+    for (auto const& [line, name]: { std::pair { "pers", "person" },
+                                     std::pair { "println pers", "person" },
+                                     std::pair { "let z = person.al", "alpha" },
+                                     std::pair { "person.al", "alpha" },
+                                     std::pair { "let z = File.exi", "exists" } })
+    {
+        CAPTURE(line);
+        auto const text = std::string_view { line };
+        CHECK(std::ranges::contains(language.complete(text, text.size()), name, &CompletionItem::text));
+    }
 }

@@ -541,6 +541,11 @@ TEST_CASE("EffectRules: a text of a ref", "[frontend][effects]")
     CHECK(reportsWith("ignore (Tools.Inner.both r 1)").empty());
     CHECK(reportsWith("ignore (Tools.same r)").empty());
     CHECK(reportsWith("ignore (Tools.show r.value)").empty());
+    // Nobody knows whether there is a ref in a type that is too large to look through.
+    CHECK(reportsWith("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\n"
+                      "ignore (later { next = None; value = 1 })")
+          == "6:15 'later' makes a text of this, but its type is too large to look through, so it may hold a "
+             "ref\n");
 }
 
 TEST_CASE("EffectRules: a typed line declares nothing", "[frontend][effects]")
@@ -1071,4 +1076,53 @@ TEST_CASE("EffectRules: 'process' does not hide a loop of one's own", "[frontend
                 "" },
               { "let f (xs: seq<i64>): unit\n    uses process\n  = for x in xs do ()\n", "", "" },
           });
+}
+
+TEST_CASE("EffectRules: what is known about a name of a module", "[frontend][effects]")
+{
+    // The effects come from one analysis, and whose the values are from another one.
+    auto files = InMemoryFileSystem {};
+    files.addFile("/Tools.endo",
+                  "let openIt (p: str): result<FileHandle, str>\n    uses fs.read, fs.write\n"
+                  "  = File.open p \"r\"\n");
+    auto loader = FileModuleSource { files, {} };
+    auto const interfaceWith = [&](EffectChecks effects) {
+        auto const file =
+            Checker { builtInLibrary().catalogue, loader, effects }.examine("import Tools\n", Script);
+        return file.imported.at("Tools");
+    };
+    for (auto const effects: { EffectChecks::Off, EffectChecks::On })
+    {
+        auto const isChecked = effects == EffectChecks::On;
+        auto const interface = interfaceWith(effects);
+        auto const& value = interface->values.at("openIt");
+        CHECK(value.type.has_value());
+        CHECK(value.sources.hasNew);
+        CHECK_FALSE(value.sources.isUnsure);
+        CHECK(value.effects.has_value() == isChecked);
+        CHECK(value.conditions == Answer::No);
+        CHECK(value.waitsForProof == (isChecked ? Answer::No : Answer::NotKnown));
+        CHECK(value.furtherEffects == (isChecked ? Answer::No : Answer::NotKnown));
+    }
+}
+
+TEST_CASE("EffectRules: a session offers each definition of a name", "[frontend][effects]")
+{
+    auto files = InMemoryFileSystem {};
+    auto loader = FileModuleSource { files, {} };
+    auto const file = Checker { builtInLibrary().catalogue, loader, EffectChecks::On }.examine(
+        "let private hidden () = println 1\nlet f (n: i64) = hidden ()\nlet f (s: str) = s\n"
+        "let private f () = println 2\nlet mut n = 1\nlet g () = f ()\n",
+        "/init.endo");
+    REQUIRE(file.typed.resolved.kind == endo::typedtree::FileKind::Session);
+    REQUIRE(file.typed.effects.has_value());
+    auto const interface = interfaceOf(file.typed, "session:1", file.imported, &file.ownership);
+    auto const effectsOf = [&](std::string const& name) {
+        return interface.values.at(name).effects.value().type.arrows.at(0).own;
+    };
+    CHECK_FALSE(interface.values.contains("hidden"));
+    CHECK(effectsOf("f") == EffectSet { Effect::Console });
+    CHECK(effectsOf("f:2") == EffectSet {});
+    CHECK_FALSE(interface.values.contains("f:3"));
+    CHECK(interface.values.at("n").effects.value().get.value().own == EffectSet { Effect::State });
 }

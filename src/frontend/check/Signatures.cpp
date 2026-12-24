@@ -20,6 +20,7 @@
 #include <frontend/SourcePosition.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/OpenFacts.hpp>
+#include <frontend/check/Resolver.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <frontend/check/Target.hpp>
 #include <frontend/check/TypeConditions.hpp>
@@ -48,8 +49,13 @@ namespace
             _interface { interfaceOf(file, {}, imported) },
             _facts { openFactsOf(file, imported) }
         {
-            for (auto const& binding: file.resolved.bindings)
+            for (auto const& [binding, valueName]:
+                 std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+            {
                 _last.insert_or_assign(binding.name, binding.node);
+                if (valueName)
+                    _valueNames.insert_or_assign(binding.name, *valueName);
+            }
             collect(file.resolved.file.statements);
         }
 
@@ -194,10 +200,17 @@ namespace
             addEnding(path);
         }
 
+        /// @param path A name that is not private.
+        /// @return What others know about its last definition.
+        [[nodiscard]] ModuleValue const& valueAt(std::string const& path) const
+        {
+            return _interface.values.at(_valueNames.at(path));
+        }
+
         /// Adds what reading a name does that is no property: what a `let mut` holds can change.
         void addReading(std::string const& path)
         {
-            auto const& effects = _interface.values.at(path).effects;
+            auto const& effects = valueAt(path).effects;
             auto const own = effects && effects->get ? effects->get->own : typedtree::EffectSet {};
             if (!own.empty())
                 addRemark(std::format("get uses {}", typedtree::toString(own)));
@@ -213,7 +226,7 @@ namespace
         /// @param parameters The names of the parameters of a function; empty for a value.
         void addDefinition(std::string const& path, std::span<std::string const> parameters)
         {
-            auto const& value = _interface.values.at(path);
+            auto const& value = valueAt(path);
             if (!value.type)
             {
                 addRemark(std::format("{}: its type is not known", path));
@@ -496,6 +509,8 @@ namespace
         OpenFactsOfFile _facts;
         /// Each `let` outside of functions, by the node of its pattern.
         std::unordered_map<syntax::NodeId, syntax::Binding const*> _definitions;
+        /// The names of the definitions in the interface, see interfaceNamesOf(). Of each name, the last one.
+        std::unordered_map<std::string, std::string> _valueNames;
         std::unordered_map<std::string, syntax::NodeId> _last; ///< The last definition of each name.
         std::string _types;                                    ///< The entries of the types.
         std::string _values;                                   ///< And those of all else.

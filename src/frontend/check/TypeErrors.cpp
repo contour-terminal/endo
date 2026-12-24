@@ -180,7 +180,12 @@ std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermI
     auto const isFunction = _unifier.kind(actual) == TermKind::Function;
     if (isFunction && _unifier.kind(expected) != TermKind::Function
         && _unifier.kind(expected) != TermKind::Variable)
+    {
+        auto const* const name = expr == nullptr ? nullptr : std::get_if<syntax::Name>(&expr->node);
+        if (name != nullptr && _unifier.is(_unifier.part(actual, 0), Primitive::Unit))
+            return std::format("write '{} ()' to call it", name->name);
         return "write the arguments that are missing behind the function";
+    }
     return {};
 }
 

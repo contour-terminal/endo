@@ -51,15 +51,12 @@ EffectWalk::EffectWalk(TypedFile const& file,
     _catalogue { catalogue },
     _shapes { file, imported, _graph },
     _topLevel(file.resolved.bindings.size()),
-    _refHolders { file,
-                  imported,
-                  [this](typedtree::Type const& type) {
-                      auto const* const named = std::get_if<typedtree::NamedType>(&type);
-                      // One that is not known can hold anything.
-                      return std::holds_alternative<typedtree::RefType>(type)
-                             || (named != nullptr && !_shapes.isResolved(*named));
-                  },
-                  HeldTypes::InDoubt::Yes }
+    _refHolders { file, imported, [this](typedtree::Type const& type) {
+                     auto const* const named = std::get_if<typedtree::NamedType>(&type);
+                     // One that is not known can hold anything.
+                     return std::holds_alternative<typedtree::RefType>(type)
+                            || (named != nullptr && !_shapes.isResolved(*named));
+                 } }
 {
     for (auto const& module: imported | std::views::values)
         _modules.emplace(module->name, module.get());
@@ -224,6 +221,8 @@ void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::For const& nod
 {
     bind(*node.pattern, elementsOf(*node.source));
     std::ignore = walk(*node.body);
+    // Each round can finish the elements of a new list, see Ownership::loops.
+    finishNewValues(*node.pattern, *node.source);
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::Yield const& node, Level /*level*/)

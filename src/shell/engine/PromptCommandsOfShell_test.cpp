@@ -105,7 +105,8 @@ struct Parts
     /// Keeps a line that was typed in a directory.
     bool keep(std::string const& line, std::filesystem::path const& where = "/home/a/project")
     {
-        return keepLine(history, line, core::platform::testing::TestWorkingDirectory { where }, environment);
+        return keepLine(
+            history, line, core::platform::testing::TestWorkingDirectory { where.string() }, environment);
     }
 };
 

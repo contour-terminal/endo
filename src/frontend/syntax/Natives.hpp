@@ -19,6 +19,7 @@ struct NativeValue
     std::vector<TypeParameter> parameters; ///< The type variables that are limited, with the limit as type.
     TypePtr type;                          ///< The type; a FunctionType for a function.
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
+    bool givesNew = false;                 ///< With `gives new`: what must be closed in its result is new.
     Visibility visibility {};              ///< With `private`, programs cannot use it.
 };
 

@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <format>
 #include <memory>
+#include <ranges>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
+#include <frontend/check/Resolver.hpp>
 #include <frontend/check/TestEffects.hpp>
+#include <frontend/syntax/Parser.hpp>
 
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
@@ -247,6 +254,13 @@ TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][
                             "    | None -> ()\n"),
                    "f")
           == "none");
+    // A loop finishes the elements of a new list.
+    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
+                            "    let get () = [h]\n"
+                            "    for x in get () do ()\n"),
+                   "f")
+          == "fs.write");
+    CHECK(arrowsOf(analysed("let f (hs: list<FileHandle>) =\n    for x in hs do ()\n"), "f") == "none");
     // The parts of a tuple are looked at one by one.
     CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
                             "    let get () = Some h\n"
@@ -285,4 +299,34 @@ TEST_CASE("EffectWalkCommand: what finishes a value may not be known", "[fronten
     auto const empty = Catalogue::load({});
     REQUIRE(empty.has_value());
     CHECK(effectsWith(*empty) == "process, state");
+}
+
+TEST_CASE("EffectWalkCommand: the words that a line gives to a function", "[frontend][effects]")
+{
+    auto const effectsWith = [](std::string_view word) {
+        auto diagnostics = Diagnostics { "t.endo" };
+        auto file = syntax::parse(std::format("let count (words: list<str>) = length words\n"
+                                              "let n = count []\n& echo {}\n",
+                                              word),
+                                  "t.endo",
+                                  diagnostics);
+        // Only the reader of typed lines makes such a list: from the words behind the function.
+        auto& command =
+            std::get<syntax::CommandExpr>(std::get<syntax::ExprStmt>(file.statements.at(2)->node).expr->node);
+        auto& words = std::get<syntax::ProgramStage>(command.stages.front()).arguments;
+        auto& call = *std::get<syntax::Let>(file.statements.at(1)->node).bindings.front().body;
+        std::get<syntax::Call>(call.node).arguments.front()->node =
+            syntax::WordList { .words = std::move(words) };
+        file.statements.pop_back();
+        auto names = resolve(
+            std::move(file), endo::typedtree::FileKind::Script, Catalogue::builtIn(), {}, diagnostics);
+        auto const typed = infer(std::move(names), Catalogue::builtIn(), {}, diagnostics);
+        INFO(messages(diagnostics.all() | std::ranges::to<std::vector>()));
+        REQUIRE_FALSE(diagnostics.hasErrors());
+        return toString(inferEffects(typed, {}, Catalogue::builtIn(), {}).main.effects.own);
+    };
+    CHECK(effectsWith("a") == "none");
+    CHECK(effectsWith("*.txt") == "fs.read");
+    CHECK(effectsWith("~/a") == "env");
+    CHECK(effectsWith("(toText (rand 1 2))") == "random");
 }

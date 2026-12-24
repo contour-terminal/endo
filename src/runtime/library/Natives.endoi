@@ -3,6 +3,7 @@
 # The built-in types, and the built-in functions that the runtime implements. There are these lines:
 #
 #   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
+#   val name : type gives new                  a function whose result holds new values that must be closed
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   type Name = …                              any type declaration of the language
@@ -10,6 +11,9 @@
 # Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
 # `integer` is any integer type of a fixed size, `number` is any number type. The marks of a function are
 # what has to be proven for each call; what is not proven is checked when the call runs.
+#
+# Of what a function gives and what must be closed, such as an open file, `gives new` says that nothing else has it.
+# Without it, nobody knows whose it is: Endo never closes it by itself, but warns.
 #
 # The `uses` of a function is the only source of its effects, for the checker and for the engine. Without it, the
 # function has none, so whoever adds one looks at what its implementation does. A message to standard error about
@@ -146,6 +150,21 @@ val Command.home : str -> str uses env
 
 /// The text with a line feed at its end. Unchanged if it is empty or already ends with one.
 val Command.endLine : str -> str
+
+/// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
+/// it.
+val Prompt.show : 'a -> unit uses console
+
+/// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
+val Prompt.lastExitCode : i64
+
+/// The words of a text, divided at blanks, tabs and line breaks; no word is empty. Only the prompt has it, for
+/// `$(command)` alone.
+val Prompt.words : str -> list<str>
+
+/// The paths that a pattern for file names matches, or an `Error` if there are none. Only the prompt has it, for the
+/// words of functions with `...rest`.
+val Prompt.expand : str -> result<list<str>, Error> uses fs.read
 
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
@@ -399,7 +418,7 @@ val charRange : str -> str -> list<str>
 /// - `rw`: to read and write a file that exists, from its start
 ///
 /// A directory cannot be opened.
-val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write
+val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write gives new
 
 /// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write
@@ -458,6 +477,8 @@ val Path.temporary_directory : unit -> str uses env
 /// empty, so empty if both are. If only the second is empty, the first, with a separator at its end.
 /// On Windows, no separator is added behind a drive alone: `C:` with `b` is `C:b`, and with an empty path it
 /// stays `C:`, since `C:\` is another directory. A second path such as `\b` keeps the share of the first.
+/// In front of a second path that begins with `*` or `?`, the separator on Windows is `/`, so that the
+/// result is a pattern: a `\` there would make the character ordinary.
 val Path.join : str -> str -> str
 
 /// A path without its last part: `a/b` for `a/b/c`. Separators at the end do not count, so `a/b/` gives `a`,

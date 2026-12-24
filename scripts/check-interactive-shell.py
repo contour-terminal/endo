@@ -14,9 +14,11 @@ import os
 import select
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 try:
     import fcntl
@@ -34,21 +36,50 @@ NORMAL_MODE = termios.ICANON | termios.ECHO | termios.ISIG
 class Shell:
     """A shell on a terminal of its own, with an empty home directory."""
 
-    def __init__(self, endo: str, home: str, ignored: tuple[int, ...] = ()) -> None:
+    def __init__(
+        self, endo: str, home: str, ignored: tuple[int, ...] = (), folder: str = "", hold: bool = False
+    ) -> None:
+        """With @p hold it runs below a process that says on the terminal when it is stopped, as a shell in a
+        shell does. The system stops no process that nobody could continue."""
         self.output = b""
+        self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
             for each in ignored:
                 signal.signal(each, signal.SIG_IGN)
             # Nothing is drawn on a terminal without a size.
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
-            os.chdir(home)
+            os.chdir(folder or home)
+            if hold:
+                self.hold()
             environment = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "C.UTF-8"}
             os.execve(endo, [endo, "--engine=isoline"], environment)
 
-    def read(self) -> None:
+    def hold(self) -> None:
+        """Goes on as the child in a process group of its own; the parent watches and ends as that does."""
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        child = os.fork()
+        if child == 0:
+            os.setpgid(0, 0)
+            os.tcsetpgrp(0, os.getpid())
+            signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+            return
+        with open(self.number, "w", encoding="ascii") as file:
+            file.write(f"{child}\n")
+        while True:
+            _, status = os.waitpid(child, os.WUNTRACED)
+            if not os.WIFSTOPPED(status):
+                os._exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 255)
+            os.write(1, b"[stopped]")
+
+    def held(self) -> int:
+        """The process of the shell itself."""
+        with open(self.number, encoding="ascii") as file:
+            return int(file.read())
+
+    def read(self, wait: float = 0.1) -> None:
         """Takes what was written, and answers what the shell asks its terminal."""
-        if not select.select([self.terminal], [], [], 0.1)[0]:
+        if not select.select([self.terminal], [], [], wait)[0]:
             return
         try:
             chunk = os.read(self.terminal, 65536)
@@ -123,6 +154,256 @@ def check_lines(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_programs(endo: str, home: str) -> None:
+    """Lines run; Ctrl-C ends a program and Ctrl-Z stops it; a hang-up ends what is stopped."""
+    started = b"\x1b]133;C"  # The start of a command.
+    # Without `exec`: macOS lets a process go on that is stopped in the middle of it.
+    waiting = b"sh -c 'echo $$ > number; echo ready; while :; do sleep 1; done'"
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes, key: bytes = b"", mark: bytes = b"\\ready\r\n") -> tuple[bytes, bytes, bytes]:
+        """Types a line, and a key after @p mark. Gives the output, `$?` and what stands above the prompt."""
+        shell.send(line + b"\r")
+        shell.read_until(started)
+        if key:
+            shell.read_until(mark)
+            shell.send(key)
+        shown = shell.read_until(FINISHED)
+        code = shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\")
+        return shown, code, shell.read_until(PROMPT)
+
+    run(b"let x = 5")
+    shown, code, _ = run(b"x + 1")
+    expect("a value of an earlier line", (b"\\6\r\n" in shown, code), (True, b"0"))
+    expect("$? after Ctrl-C", run(waiting, b"\x03")[1], b"130")
+
+    # The key can come before the program has the terminal. It must stop neither the shell nor its next lines.
+    code = run(b"sleep 1", b"\x1a", b"\x1b\\")[1]
+    if code not in (b"0", b"148"):
+        raise AssertionError(f"$? after an early Ctrl-Z: {code!r}")
+
+    _, code, news = run(waiting, b"\x1a")
+    expect("$? after Ctrl-Z", (code, b"Stopped" in news), (b"148", True))
+    with open(shell.number, encoding="ascii") as file:
+        stopped = int(file.read())
+    shell.hang_up()
+    expect("the shell after a hang-up", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    end = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < end:
+        try:
+            os.kill(stopped, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    os.kill(stopped, signal.SIGKILL)
+    raise AssertionError("the stopped program is still there after a hang-up")
+
+
+def check_blocks(endo: str, home: str) -> None:
+    """A block over several lines is one command, typed or pasted: only one of its branches runs."""
+    lines = [b"if 7 > 5 then", b'    println "big"', b"else", b'    println "small"']
+    block = b"\r".join(lines)
+    ways = {
+        "typed": [line + b"\r" for line in lines],
+        "pasted": [b"\x1b[200~" + block + b"\x1b[201~", b"\r"],
+        "pasted into a terminal that does not say so": [block + b"\r"],
+    }
+    for way, keys in ways.items():
+        shell = Shell(endo, home)
+        shell.read_until(PROMPT)
+        for key in keys:
+            shell.send(key)
+            time.sleep(0.1)
+        shell.send(b"\r")  # An empty line ends the block.
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        expect(f"a block that is {way}", (b"\\big\r\n" in shown, b"small\r\n" in shown), (True, False))
+        shell.read_until(PROMPT)
+        shell.hang_up()
+        shell.has_ended()
+
+
+def check_refused(endo: str, home: str) -> None:
+    """What arrived together with a line that is refused does not run: it can be the rest of it."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    for start, end in ((b"", b""), (b"\x1b[200~", b"\x1b[201~")):
+        shell.send(start + b"let = 1\rtouch wrong\rtouch also-wrong" + end + b"\r")
+        shell.read_until(FINISHED)
+        shell.read_until(PROMPT)
+    # Typed after the message, so it runs.
+    time.sleep(0.5)
+    shell.send(b"touch right\r")
+    shell.read_until(FINISHED)
+    shell.read_until(PROMPT)
+    expect("files", sorted(set(os.listdir(home)) & {"wrong", "also-wrong", "right"}), ["right"])
+    shell.hang_up()
+    shell.has_ended()
+
+
+def check_jobs(endo: str, home: str) -> None:
+    """`&`, `jobs`, `fg` and `exit`: a job from the background gets the terminal, and Ctrl-C ends it there."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+
+    def run(line: bytes) -> tuple[bytes, bytes]:
+        """Types a line. Gives its output and `$?`."""
+        shell.send(line + b"\r")
+        shell.read_until(b"\x1b]133;C")
+        shown = shell.read_until(FINISHED)
+        code = shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\")
+        shell.read_until(PROMPT)
+        return shown, code
+
+    def bring_back() -> None:
+        """Types `fg`, and waits until the job has the terminal: an earlier key would not be for the job."""
+        shell.send(b"fg\r")
+        shell.read_until(b"\x1b]133;C")
+        end = time.monotonic() + WAIT_SECONDS
+        while os.tcgetpgrp(shell.terminal) == shell.pid:
+            if time.monotonic() > end:
+                raise AssertionError("fg does not give the terminal to the job")
+            time.sleep(0.01)
+
+    expect("$? of a job in the background", run(b"sleep 30 &")[1], b"0")
+    shown, _ = run(b"jobs")
+    if b"Running" not in shown or b"sleep 30" not in shown:
+        raise AssertionError(f"no job in {shown!r}")
+    bring_back()
+    shell.send(b"\x1a")
+    shell.read_until(FINISHED + b"148")
+    shell.read_until(PROMPT)
+    expect("a stopped job", b"Stopped" in run(b"jobs")[0], True)
+    bring_back()
+    shell.send(b"\x03")
+    shell.read_until(FINISHED + b"130")
+    shell.read_until(PROMPT)
+    expect("no job", b"sleep 30" in run(b"jobs")[0].partition(b"SetUserVar")[2], False)
+    shell.send(b"exit 7\r")
+    expect("exit 7", shell.has_ended(), "exit 7")
+    shell.hang_up()
+
+
+def check_deleted_folder(endo: str, home: str) -> None:
+    """Somebody deletes the working directory: the shell goes on."""
+    folder = os.path.join(home, "folder")
+    os.mkdir(folder)
+    shell = Shell(endo, home, folder=folder)
+    shell.read_until(PROMPT)
+    os.rmdir(folder)
+    shell.send(b"let = 1\r")
+    shell.read_until(FINISHED)
+    shell.read_until(PROMPT)
+    shell.send(b"\x04")
+    time.sleep(0.1)
+    shell.send(b"\x04")
+    expect("Ctrl-D in a deleted folder", shell.has_ended(), "exit 0")
+    shell.hang_up()
+
+
+def check_stop(endo: str, home: str) -> None:
+    """Ctrl-Z in another shell stops this one at the prompt, and it goes on there."""
+    shell = Shell(endo, home, hold=True)
+    shell.read_until(PROMPT)
+    os.kill(shell.held(), signal.SIGTSTP)
+    shell.read_until(b"[stopped]")
+    os.kill(shell.held(), signal.SIGCONT)
+    shell.read_until(PROMPT)
+    shell.send(b"\x04")
+    time.sleep(0.1)
+    shell.send(b"\x04")
+    expect("Ctrl-D after a stop", shell.has_ended(), "exit 0")
+    shell.hang_up()
+
+
+def check_start(endo: str, home: str) -> None:
+    """A faulty init.endo is told and keeps nobody from the prompt; a SIGHUP ends a shell that waits there."""
+    folder = os.path.join(home, ".config", "endo")
+    os.makedirs(folder)
+    path = os.path.join(folder, "init.endo")
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("let = 1\n")
+    shell = Shell(endo, home)
+    shown = shell.read_until(PROMPT)
+    os.remove(path)
+    if b"init.endo:1:" not in shown:
+        raise AssertionError(f"no mistake of init.endo in {shown!r}")
+    os.kill(shell.pid, signal.SIGHUP)
+    expect("SIGHUP at the prompt", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    shell.hang_up()
+
+
+def check_calls(endo: str, home: str) -> None:
+    """How else the shell can be started: with a text, or with a script on standard input."""
+    environment = {"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "ENDO_SHLVL": "4"}
+    script = 'println (env "ENDO_SHLVL")\nprintln (length args)\n'
+    hint = "endo -c"
+    for arguments, given, code, expected in (
+        (["-c", "let = 1"], "", 1, "stdin:1:"),
+        (["-lc", "let = 1"], "", 1, "stdin:1:"),
+        (["-l", "--login", "-i", "-c", "let = 1"], "", 1, "stdin:1:"),
+        ([], "", 0, ""),
+        ([], "ls -la\n", 1, hint),
+        ([], script, 0, 'Some "5"\n0\n'),
+        (["--check", "never.endo"], "", 1, "--check"),
+        (["-x"], "", 1, "Unknown option"),
+    ):
+        result = subprocess.run(
+            [endo, "--engine=isoline", *arguments],
+            input=given,
+            capture_output=True,
+            text=True,
+            env=environment,
+            cwd=home,
+            timeout=WAIT_SECONDS,
+            check=False,
+        )
+        shown = result.stdout + result.stderr
+        if result.returncode != code or expected not in shown or (hint in shown) != (expected == hint):
+            raise AssertionError(f"{arguments} with {given!r}: {result.returncode}, {shown!r}")
+
+
+def check_line_help(endo: str, home: str) -> None:
+    """While a line is typed it has colors, and Tab completes it. The terminal is told the line as entered."""
+    entered = b";cmdline_url="
+    folder = os.path.join(home, "help")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "number_one.txt"), "w", encoding="ascii") as file:
+        file.write("one\n")
+    shell = Shell(endo, folder)
+    shell.read_until(PROMPT)
+
+    def color_of(line: bytes, text: bytes) -> bytes:
+        """Types a line and takes it away again. Gives how its last characters are drawn."""
+        shell.send(line)
+        shown = shell.read_until(text)
+        shell.send(b"\x15")
+        return shown[: -len(text)].rpartition(b"\x1b[m")[2]
+
+    colors = {color_of(b"1", b"1"), color_of(b'"', b'"'), color_of(b"#", b"#")}
+    expect("colors of a number, a text and a comment", len(colors), 3)
+
+    for typed, line in (
+        (b"let point = (1, 2)", b"let point = (1, 2)"),
+        (b"point.fs\t", b"point.fst"),
+        (b"cal --ye\t", b"cal --year"),
+        (b"cat number\t", b"cat number_one.txt"),
+        (b'let export MY_LONG_NAME = "x"', b'let export MY_LONG_NAME = "x"'),
+        (b"echo $MY_LO\t", b"echo $MY_LONG_NAME"),
+        # Nothing fits: the line stays as it is.
+        (b"cat nothing\t", b"cat nothing"),
+    ):
+        shell.send(typed + b"\r")
+        shell.read_until(entered)
+        shown = urllib.parse.unquote_to_bytes(shell.read_until(b"\x1b\\").removesuffix(b"\x1b\\"))
+        expect(f"the line after {typed!r}", shown.rstrip(), line)
+        shell.read_until(PROMPT)
+    os.kill(shell.pid, signal.SIGHUP)
+    expect("SIGHUP behind the lines", shell.has_ended(), f"signal {int(signal.SIGHUP)}")
+    shell.hang_up()
+
+
 def check_hang_up(endo: str, home: str, ignored: tuple[int, ...], ending: str) -> None:
     shell = Shell(endo, home, ignored)
     shell.read_until(PROMPT)
@@ -136,7 +417,16 @@ def main() -> int:
     endo = os.path.abspath(parser.parse_args().endo_path)
     with tempfile.TemporaryDirectory() as home:
         try:
+            check_calls(endo, home)
             check_lines(endo, home)
+            check_programs(endo, home)
+            check_jobs(endo, home)
+            check_blocks(endo, home)
+            check_refused(endo, home)
+            check_deleted_folder(endo, home)
+            check_stop(endo, home)
+            check_start(endo, home)
+            check_line_help(endo, home)
             check_hang_up(endo, home, (), f"signal {int(signal.SIGHUP)}")
             check_hang_up(endo, home, (signal.SIGHUP,), "exit 0")
         except AssertionError as failure:

@@ -7,6 +7,8 @@
 #include <string_view>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Validator.hpp>
@@ -19,10 +21,6 @@ using typedtree::Primitive;
 
 namespace
 {
-    /// The name of the tree of a whole session file. Only its check needs one: at a prompt, whoever runs the
-    /// file names its trees.
-    constexpr auto CheckedSession = std::string_view { "session:file" };
-
     /// @return The types of a file as they are in its tree: those that a module or session declares have its
     ///         name.
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
@@ -42,19 +40,55 @@ namespace
         }
         return result;
     }
+
+    /// Finds out whether the parser has left something out.
+    class SyntaxErrors: public RuleWalk
+    {
+      public:
+        [[nodiscard]] static bool areIn(syntax::File const& file)
+        {
+            auto errors = SyntaxErrors {};
+            errors.visitAll(file);
+            return errors._areFound;
+        }
+
+        void found(syntax::Expr const& /*expr*/, syntax::ErrorExpr const& /*node*/) { _areFound = true; }
+
+        void found(syntax::Stmt const& /*statement*/, syntax::ErrorStmt const& /*node*/) { _areFound = true; }
+
+        void found(syntax::Pattern const& /*pattern*/, syntax::ErrorPattern const& /*node*/)
+        {
+            _areFound = true;
+        }
+
+        void found(syntax::TypeExpr const& /*type*/, syntax::ErrorType const& /*node*/) { _areFound = true; }
+
+      private:
+        bool _areFound = false;
+    };
+
+    /// @return The name of the tree, which only a session has.
+    [[nodiscard]] std::string sessionNameOf(TypedFile const& file, SessionPart const* part)
+    {
+        if (file.resolved.kind != typedtree::FileKind::Session)
+            return {};
+        return part == nullptr ? std::string { CheckedSession } : part->session;
+    }
 } // namespace
 
 Lowerer::Lowerer(TypedFile const& file,
+                 Ownership const& ownership,
                  Catalogue const& catalogue,
                  ModuleExports const& imported,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 SessionPart const* part,
+                 std::string moduleName):
     _file { file },
+    _ownership { ownership },
+    _part { part },
     _diagnostics { diagnostics },
     _imported { imported },
-    _tree { file.resolved.file.name,
-            file.resolved.kind,
-            file.resolved.kind == typedtree::FileKind::Session ? std::string { CheckedSession }
-                                                               : std::string {} },
+    _tree { file.resolved.file.name, file.resolved.kind, sessionNameOf(file, part), std::move(moduleName) },
     _declarations { file, imported, _tree },
     _uses { catalogue, _declarations, _tree }
 {
@@ -69,7 +103,7 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
-    if (!_reported.empty() || !_wrongArms.empty())
+    if (!_reported.empty() || _isBroken)
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),
                     .notChecked = notCheckedIn(_body.frames.front()),
@@ -102,10 +136,13 @@ TypeId Lowerer::primitive(Primitive type)
     return _tree.types().intern(typedtree::PrimitiveType { type });
 }
 
-TypeId Lowerer::typeOf(syntax::NodeId node)
+TypeId Lowerer::typeOf(syntax::NodeId node, SourceRange range)
 {
     auto const known = _file.typeOf.find(node);
-    return known == _file.typeOf.end() ? _unit : replaced(known->second);
+    if (known != _file.typeOf.end())
+        return replaced(known->second);
+    internalError(range, "this has no type");
+    return _unit;
 }
 
 std::vector<TypeId> Lowerer::typeArgumentsOf(syntax::NodeId node)
@@ -179,7 +216,7 @@ LocalId Lowerer::newLocal(TypeId type, bool isMutable)
 
 LocalId Lowerer::bindName(syntax::Pattern const& name, bool isMutable)
 {
-    auto const local = newLocal(typeOf(name.id), isMutable);
+    auto const local = newLocal(typeOf(name), isMutable);
     if (auto const* const target = targetOf(name.id))
         if (auto const* const source = std::get_if<LocalRef>(target))
             _body.names.insert_or_assign(source->local, local);
@@ -203,6 +240,14 @@ void Lowerer::notSupported(SourceRange range, std::string_view what)
 {
     if (_reported.insert(what).second)
         _diagnostics.notSupported(range, std::format("{}{}", NotLoweredPrefix, what));
+}
+
+void Lowerer::internalError(SourceRange range, std::string_view what)
+{
+    // The editor also looks at a line that is not finished; the parser has reported what is missing.
+    if (!std::exchange(_isBroken, true) && !SyntaxErrors::areIn(_file.resolved.file))
+        _diagnostics.error(
+            range, std::format("internal error: {}", what), "this is a mistake in endo, please report it");
 }
 
 ExprId Lowerer::lost(SourceRange range, std::string_view what)

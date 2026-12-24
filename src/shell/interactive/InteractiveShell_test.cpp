@@ -14,6 +14,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -109,6 +110,8 @@ class PreparedInput final: public InputLine
 
     void takeTerminal() override { _events->emplace_back("take"); }
 
+    void dropTypedAhead() override { _events->emplace_back("drop"); }
+
     void giveTerminal() override { _events->emplace_back("give"); }
 
     void withInterrupt(std::function<void()> const& run) override
@@ -132,7 +135,7 @@ class PreparedInput final: public InputLine
     [[nodiscard]] Input read(InputListener& listener) override
     {
         if (newScheme)
-            listener.colorSchemeChanged(*newScheme);
+            CHECK(listener.colorSchemeChanged(*newScheme).name == "light");
         for (auto const& news: listener.takeNews())
             _events->push_back("above the prompt: " + news);
         auto const index = looks.size() - 1;
@@ -191,7 +194,13 @@ class PreparedSession final: public ShellSession
         return result;
     }
 
-    void setColorScheme(core::tui::ColorScheme scheme) override { newScheme = scheme; }
+    PromptConfig setColorScheme(core::tui::ColorScheme scheme) override
+    {
+        newScheme = scheme;
+        auto config = PromptConfig {};
+        config.name = "light";
+        return config;
+    }
 
     std::optional<core::tui::ColorScheme> newScheme; ///< What it was told.
 
@@ -265,6 +274,22 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
+}
+
+TEST_CASE("InteractiveShell.refused_line")
+{
+    // What has arrived already can be the rest of it. Behind a line that ran, it is the next one.
+    auto fixture = Fixture {};
+    fixture.input.inputs = { EnteredLine { "cat <<" }, EnteredLine { "ls" } };
+    fixture.session.results = {
+        { "cat <<", { .outcome = { .status = 1, .signal = std::nullopt }, .fitness = LineFitness::Refused } },
+    };
+    CHECK(fixture.shell.run() == 0);
+    CHECK(std::ranges::count(fixture.events, "drop") == 1);
+    auto const drop = std::ranges::find(fixture.events, "drop");
+    REQUIRE(drop != fixture.events.begin());
+    CHECK(*std::prev(drop) == "take");
+    CHECK(std::ranges::find(fixture.events, "run ls") > drop);
 }
 
 TEST_CASE("InteractiveShell.exit")

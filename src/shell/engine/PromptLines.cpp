@@ -5,6 +5,7 @@
 #include <format>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 #include <commands/SystemText.hpp>
 #include <frontend/check/Modules.hpp>
@@ -36,11 +37,6 @@ namespace
             return _input.leftOut();
         }
 
-        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override
-        {
-            return _input.neededFiles();
-        }
-
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& folder) override
         {
@@ -49,6 +45,29 @@ namespace
 
       private:
         frontend::PromptInput _input;
+    };
+
+    /// See treesOf().
+    class FrontEndConfig final: public ResolvedConfig
+    {
+      public:
+        explicit FrontEndConfig(frontend::PromptConfig config): _config { std::move(config) } {}
+
+        [[nodiscard]] std::span<frontend::NeededFile const> files() const override { return _config.files(); }
+
+        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames()
+            const override
+        {
+            return _config.definedNames();
+        }
+
+        [[nodiscard]] std::unique_ptr<InputTrees> read(frontend::Layer layer) const override
+        {
+            return std::make_unique<FrontEndInput>(_config.read(layer));
+        }
+
+      private:
+        frontend::PromptConfig _config;
     };
 
     /// See treesOf().
@@ -91,16 +110,13 @@ namespace
             return _frontEnd->closeLayer(layer);
         }
 
-        [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
-            std::filesystem::path const& path) const override
+        [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, std::string> resolveConfig(
+            std::filesystem::path const& path) override
         {
-            return _frontEnd->configFiles(path);
-        }
-
-        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-            std::span<frontend::NeededFile const> files) const override
-        {
-            return _frontEnd->definedNames(files);
+            return _frontEnd->resolveConfig(path).transform(
+                [](frontend::PromptConfig config) -> std::unique_ptr<ResolvedConfig> {
+                    return std::make_unique<FrontEndConfig>(std::move(config));
+                });
         }
 
       private:
@@ -170,7 +186,7 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
     show(input.diagnostics(), source);
     if (status == InputStatus::Empty)
         return { .status = status };
-    if (status != InputStatus::Ready)
+    if (!canRun(status))
     {
         _engine->setLastExitCode(EXIT_FAILURE);
         return { .status = status, .exitCode = EXIT_FAILURE, .end = PartEnd::Failed };
@@ -271,7 +287,8 @@ void PromptLines::show(std::string const& message, std::optional<FailurePlace> c
         _messages->show(message);
         return;
     }
-    auto const source = _trees->sourceOf(place->session);
+    // A place in a module that a line imports has no session.
+    auto const source = _trees->sourceOf(place->session.empty() ? place->file : place->session);
     _messages->show({ .severity = frontend::Severity::Error,
                       .message = message,
                       .file = place->file,
@@ -291,16 +308,32 @@ void PromptLines::leaveAll()
     show(_engine->leaveAll());
 }
 
-int PromptLines::runInput(LineReader const& readLine, runtime::Host& host)
+int PromptLines::runInput(LineSource const& readLine, frontend::PromptFeed& feed, runtime::Host& host)
 {
     auto exitCode = EXIT_SUCCESS;
     auto shellExit = std::optional<int> {};
-    // The lines that belong together, without the last line break.
-    auto text = std::string {};
-    auto isIncomplete = false;
+    auto const runWhatIsWhole = [&] {
+        while (auto const item = shellExit ? std::nullopt : feed.next())
+        {
+            if (auto const* const notice = std::get_if<frontend::FeedNotice>(&*item))
+            {
+                _messages->show(notice->message);
+                continue;
+            }
+            auto const& text = std::get<frontend::FeedText>(*item).text;
+            auto const result = runLine(text);
+            if (result.status == InputStatus::Incomplete)
+                refuseIncomplete(text);
+            // Also for what follows outside of the shell, such as somebody who reads along.
+            std::ignore = host.flush();
+            if (result.status != InputStatus::Empty)
+                exitCode = result.status == InputStatus::Incomplete ? EXIT_FAILURE : result.exitCode;
+            shellExit = result.shellExit;
+        }
+    };
     while (!shellExit)
     {
-        auto const line = readLine();
+        auto line = readLine();
         if (!line)
         {
             _messages->show("endo: the input cannot be read");
@@ -309,29 +342,14 @@ int PromptLines::runInput(LineReader const& readLine, runtime::Host& host)
         }
         if (line->empty())
             break;
-        if (isIncomplete)
-            text += '\n';
-        text += *line;
         for (auto const end: { '\n', '\r' })
-            if (text.ends_with(end))
-                text.pop_back();
-
-        auto const result = runLine(text);
-        // Also for what follows outside of the shell, such as somebody who reads along.
-        std::ignore = host.flush();
-        isIncomplete = result.status == InputStatus::Incomplete;
-        if (isIncomplete)
-            continue;
-        text.clear();
-        if (result.status != InputStatus::Empty)
-            exitCode = result.exitCode;
-        shellExit = result.shellExit;
+            if (line->ends_with(end))
+                line->pop_back();
+        feed.add(*std::move(line));
+        runWhatIsWhole();
     }
-    if (isIncomplete && !shellExit)
-    {
-        refuseIncomplete(text);
-        exitCode = EXIT_FAILURE;
-    }
+    feed.end();
+    runWhatIsWhole();
     leaveAll();
     std::ignore = host.flush();
     return shellExit.value_or(exitCode);

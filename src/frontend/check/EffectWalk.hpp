@@ -379,6 +379,7 @@ class EffectWalk
     // {{{ Commands and properties (EffectWalkCommand.cpp)
 
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::CommandExpr const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::WordList const& node);
     void walkArgument(syntax::CommandArgument const& argument);
 
     /// @return What the program itself does.
@@ -441,8 +442,10 @@ class EffectWalk
     /// `r.value`, or `r <- …`.
     void useRef(syntax::Expr const& ref);
 
-    /// @return Whether a value of a type holds a ref, whose content its text shows.
-    [[nodiscard]] bool holdsRef(typedtree::TypeId type) { return _refHolders.holds(type); }
+    /// @return Whether a value of a type can hold a ref, whose content its text shows. One that is too large
+    /// to
+    ///         look through can.
+    [[nodiscard]] bool holdsRef(typedtree::TypeId type) { return _refHolders.canHold(type); }
 
     void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
     /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have

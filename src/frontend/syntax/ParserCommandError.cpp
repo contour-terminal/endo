@@ -14,6 +14,7 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/DroppedSyntax.hpp>
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/ShellText.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -380,13 +381,15 @@ void Parser::checkCommandToken(CommandExpr const& command)
     {
         auto const message = foreign->message == NoMeaning
                                  ? std::format("{} has no meaning in a command", describe(token))
-                                 : std::string { foreign->message };
+                                 : forDialect(std::string { foreign->message });
         auto hint = std::string { foreign->hint };
         if (at(Token::Semicolon) && runsOther(command))
             hint = "write \";\" to pass it to the program";
         else if (at(Token::Ampersand) && token.hasSpaceBefore
                  && endsCommand(_cursor.restOfLine(token.range).substr(1), _layout.closer))
-            hint = "leave the '&' out; files have no jobs in the background";
+            hint = _dialect == Dialect::Prompt ? "leave the '&' out; only a command that is not inside of "
+                                                 "something runs in the background"
+                                               : "leave the '&' out; files have no jobs in the background";
         fail(token.range, message, std::move(hint));
         return;
     }
@@ -414,6 +417,8 @@ bool Parser::failForeignPart(CommandPart part, SourceRange const& start)
     auto const offset = argument.size() - (start.line == token.range.line ? source.size() : 0);
     if (at(Token::DollarName) || at(Token::DollarBraceName))
         return failInvalidToken(variableHint(token, argument, offset, part, wordContext(part)));
+    if (at(Token::Backtick) && _dialect == Dialect::Prompt)
+        return failInvalidToken(backtickHint(source));
     if (at(Token::DollarRndOpen) || at(Token::Backtick))
         return failInvalidToken(substitutionHint(source, offset, part, wordContext(part)));
     if (auto const string = readDollarString(source))

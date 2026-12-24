@@ -81,6 +81,8 @@ EffectWalk::GivenType EffectWalk::givenType(syntax::NodeId node,
     auto const* const known = isKnown ? typeAt(argument->second->id) : nullptr;
     auto const isRef = known != nullptr && std::holds_alternative<typedtree::RefType>(*known);
     given.mismatch = EffectMismatch { .kind = EffectMismatch::Kind::Text,
+                                      .reason = _refHolders.holds(type) ? EffectMismatch::Reason::Ref
+                                                                        : EffectMismatch::Reason::TooLarge,
                                       .range = isKnown ? argument->second->range : range,
                                       .given = {},
                                       .allowed = {},

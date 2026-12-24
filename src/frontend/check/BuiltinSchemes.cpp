@@ -124,7 +124,8 @@ std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name)
 
 bool makesText(std::string_view name)
 {
-    constexpr auto Functions = std::to_array<std::string_view>({ "print", "println", "toText" });
+    constexpr auto Functions =
+        std::to_array<std::string_view>({ "Prompt.show", "print", "println", "toText" });
     return std::ranges::contains(Functions, name);
 }
 

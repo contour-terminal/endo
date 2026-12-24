@@ -193,14 +193,34 @@ namespace
         void (*apply)(Options&) = nullptr; ///< Sets it.
     };
 
-    /// Reads the arguments of a command that has only options without a value.
+    /// Reads the arguments of a command that has only options without a value. Shows the help if that is
+    /// wanted, and refuses an unknown option: as an operand, it would name a file.
     /// @param rows All options but help.
     /// @param options Where to set them.
-    /// @return The operands, or nothing if help is wanted. An unknown option is an operand.
+    /// @param help The help of the command.
+    /// @return The operands; or the exit code if the command has nothing left to do.
     template <typename Options>
-    [[nodiscard]] std::optional<std::vector<std::string>> parseSwitches(
-        std::span<std::string const> arguments, std::span<Switch<Options> const> rows, Options& options)
+    [[nodiscard]] std::expected<std::vector<std::string>, int> parseSwitches(
+        Context& context,
+        std::span<std::string const> arguments,
+        std::span<Switch<Options> const> rows,
+        Options& options,
+        std::string_view help)
     {
+        auto const setLetter = [&](char letter) {
+            auto const row = std::ranges::find_if(
+                rows, [letter](auto const& each) { return each.letters.contains(letter); });
+            if (row != rows.end())
+                row->apply(options);
+            return row != rows.end();
+        };
+        auto const setLong = [&](std::string_view name) {
+            auto const row = std::ranges::find(rows, name, &Switch<Options>::longName);
+            if (row != rows.end())
+                row->apply(options);
+            return row != rows.end();
+        };
+
         auto operands = std::vector<std::string> {};
         auto rest = arguments.subspan(1);
         while (!rest.empty())
@@ -212,29 +232,18 @@ namespace
                 break;
             }
             if (argument == "--help" || argument == "-h")
-                return std::nullopt;
-
-            // Options before an unknown one count, although the argument is an operand then.
-            auto isKnown = false;
-            if (isShortOptions(argument))
+                return std::unexpected(renderHelp(context, help));
+            if (!isOption(argument))
             {
-                isKnown = std::ranges::all_of(argument.substr(1), [&](char letter) {
-                    auto const row = std::ranges::find_if(
-                        rows, [letter](auto const& each) { return each.letters.contains(letter); });
-                    if (row != rows.end())
-                        row->apply(options);
-                    return row != rows.end();
-                });
-            }
-            else if (argument.starts_with("--"))
-            {
-                auto const row = std::ranges::find(rows, argument, &Switch<Options>::longName);
-                isKnown = row != rows.end();
-                if (isKnown)
-                    row->apply(options);
-            }
-            if (!isKnown)
                 operands.emplace_back(argument);
+                continue;
+            }
+            if (!(isShortOptions(argument) ? std::ranges::all_of(argument.substr(1), setLetter)
+                                           : setLong(argument)))
+            {
+                context.error(unknownWordMessage(arguments.front(), argument));
+                return std::unexpected(1);
+            }
         }
         return operands;
     }
@@ -493,9 +502,9 @@ namespace
 int runRm(Context& context, std::span<std::string const> arguments)
 {
     auto options = RmOptions {};
-    auto const paths = parseSwitches<RmOptions>(arguments, RmSwitches, options);
+    auto const paths = parseSwitches<RmOptions>(context, arguments, RmSwitches, options, RmHelp);
     if (!paths)
-        return renderHelp(context, RmHelp);
+        return paths.error();
     if (paths->empty() && !options.force)
     {
         context.error("rm: missing operand");
@@ -535,9 +544,9 @@ namespace
 int runMkdir(Context& context, std::span<std::string const> arguments)
 {
     auto options = MkdirOptions {};
-    auto const paths = parseSwitches<MkdirOptions>(arguments, MkdirSwitches, options);
+    auto const paths = parseSwitches<MkdirOptions>(context, arguments, MkdirSwitches, options, MkdirHelp);
     if (!paths)
-        return renderHelp(context, MkdirHelp);
+        return paths.error();
     if (paths->empty())
     {
         context.error("mkdir: missing operand");
@@ -714,9 +723,9 @@ namespace
 int runCp(Context& context, std::span<std::string const> arguments)
 {
     auto options = CpOptions {};
-    auto const paths = parseSwitches<CpOptions>(arguments, CpSwitches, options);
+    auto const paths = parseSwitches<CpOptions>(context, arguments, CpSwitches, options, CpHelp);
     if (!paths)
-        return renderHelp(context, CpHelp);
+        return paths.error();
     if (paths->empty())
     {
         context.error("cp: missing file operand");
@@ -902,9 +911,9 @@ int runMv(Context& context, std::span<std::string const> arguments)
     using Existing = MvOptions::Existing;
 
     auto options = MvOptions {};
-    auto const paths = parseSwitches<MvOptions>(arguments, MvSwitches, options);
+    auto const paths = parseSwitches<MvOptions>(context, arguments, MvSwitches, options, MvHelp);
     if (!paths)
-        return renderHelp(context, MvHelp);
+        return paths.error();
     if (paths->empty())
     {
         context.error("mv: missing file operand");
@@ -1014,9 +1023,18 @@ int runTouch(Context& context, std::span<std::string const> arguments)
         if (argument == "-h" || argument == "--help")
             return renderHelp(context, TouchHelp);
         if (argument == "-c" || argument == "--no-create")
+        {
             createsFiles = false;
+        }
+        else if (isOption(argument))
+        {
+            context.error(unknownWordMessage("touch", argument));
+            return 1;
+        }
         else
+        {
             files.emplace_back(argument);
+        }
     }
     if (files.empty())
     {
@@ -1092,11 +1110,13 @@ namespace
                 options.directory = argument.substr(DirectoryOption.size());
                 continue;
             }
-            if (!isShortOptions(argument))
+            if (!isOption(argument))
             {
                 options.operands.emplace_back(argument);
                 continue;
             }
+            if (!isShortOptions(argument))
+                return std::unexpected(unknownWordMessage("ln", argument));
             for (auto const letter: argument.substr(1))
             {
                 switch (letter)
@@ -1107,10 +1127,10 @@ namespace
                     case 'v': options.verbose = true; break;
                     case 't':
                         if (rest.empty())
-                            return std::unexpected("option requires an argument -- 't'");
+                            return std::unexpected("ln: option requires an argument -- 't'");
                         options.directory = takeNext(rest);
                         break;
-                    default: return std::unexpected(std::format("invalid option -- '{}'", letter));
+                    default: return std::unexpected(unknownWordMessage("ln", argument));
                 }
             }
         }
@@ -1232,7 +1252,7 @@ int runLn(Context& context, std::span<std::string const> arguments)
     auto const options = parseLnArguments(arguments);
     if (!options)
     {
-        context.error(std::format("ln: {}", options.error()));
+        context.error(options.error());
         return 1;
     }
     if (options->help)
@@ -1289,7 +1309,7 @@ int runMktemp(Context& context, std::span<std::string const> arguments)
         }
         else
         {
-            context.error(std::format("mktemp: unrecognized option '{}'", argument));
+            context.error(unknownWordMessage("mktemp", argument));
             return 1;
         }
     }

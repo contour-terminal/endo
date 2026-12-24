@@ -4,17 +4,24 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <format>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/SourcePosition.hpp>
 #include <frontend/prompt/TestPromptLines.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/TestParser.hpp>
 #include <frontend/syntax/TestWordScope.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 
 using Catch::Matchers::ContainsSubstring;
 using namespace endo::frontend;
@@ -26,7 +33,8 @@ namespace
 {
 
 constexpr auto Definitions =
-    std::string_view { "let x = 6 ; let y = 2 ; let test = 5 ; let xs = [3; 1] ; let greet name = name" };
+    std::string_view { "let x = 6 ; let y = 2 ; let test = 5 ; let xs = [3; 1] ; let greet name = name ; "
+                       "let now2 () = 1 ; let ll ...args = 1" };
 
 /// A line that has been read, with what was reported.
 struct Read
@@ -192,6 +200,26 @@ TEST_CASE("PromptLine: whether '&&' divides", "[frontend][prompt][line]")
     CHECK_THAT(readText("x > 3 && test -f a").messages, ContainsSubstring("& test -f a"));
 }
 
+TEST_CASE("PromptLine: a function does not divide the value of a name", "[frontend][prompt][line]")
+{
+    // Otherwise 'ok' would be 'x > 3', and nobody would see that 'now2' does not belong to it.
+    for (auto const* const text: { "let ok = x > 3 && now2",
+                                   "let ok = b || now2",
+                                   "let ok = make && now2",
+                                   "let ok = b && ll",
+                                   "let ok = b && ll 1 2",
+                                   "let ok =\n    b && now2",
+                                   "ok <- x > 3 && now2" })
+    {
+        CAPTURE(text);
+        CHECK(shape(text) == "; statement " + outcome(text) + "\n");
+    }
+    CHECK(readText("make && let ok = b && now2").line.parts.size() == 2);
+    CHECK(readText("make && ok <- b && now2").line.parts.size() == 2);
+    CHECK(readText("x > 3 && now2").line.parts.size() == 2);
+    CHECK(readText("let ok = b && echo a").line.parts.size() == 2);
+}
+
 TEST_CASE("PromptLine: truth words and fallbacks in front of '&&'", "[frontend][prompt][line]")
 {
     auto const hi = outcome("& echo hi");
@@ -283,6 +311,152 @@ TEST_CASE("PromptLine: a part that is read again is the same", "[frontend][promp
                                    "make; x > 3 && y > 1",
                                    "x > 3 // a\n//bin/ls a; // b && x > 3 && y > 1" })
         checkPartsAgain(text, TestWordScope { Definitions });
+}
+
+namespace
+{
+
+/// The names of a scope, and how often it was asked for one.
+class CountingScope final: public WordScope
+{
+  public:
+    [[nodiscard]] WordMeaning meaningOf(std::string_view name) const override
+    {
+        ++asked;
+        return _names.meaningOf(name);
+    }
+
+    mutable int asked = 0;
+
+  private:
+    TestWordScope _names { "" };
+};
+
+/// @return The source with blanks for each character in front of a place. The parser reads the result as that
+/// of
+///         sourceFrom(), which leaves the lines above empty.
+std::string blankedSource(std::string_view source, SourceRange const& place)
+{
+    auto const text = textFrom(source, place);
+    auto result = std::string { source.substr(0, source.size() - text.size()) };
+    std::ranges::replace_if(result, [](char each) { return each != '\n' && each != '\r'; }, ' ');
+    return result.append(text);
+}
+
+/// @return All that is known of a part and what was found in it.
+std::string describe(LinePart const& part)
+{
+    auto const& range = part.range;
+    return std::format("{} {}:{}-{}:{} joiner {} role {} deciding {} names {} block {}",
+                       print(part.file),
+                       range.line,
+                       range.column,
+                       range.endLine,
+                       range.endColumn,
+                       std::to_underlying(part.joiner),
+                       std::to_underlying(part.role),
+                       std::to_underlying(part.deciding),
+                       std::to_underlying(part.nameChange),
+                       part.blockColumn.value_or(0));
+}
+
+/// @param behind Where the next part starts; what is found there does not belong to the part.
+std::string describe(Diagnostics const& diagnostics, std::optional<SourcePosition> behind)
+{
+    auto text = std::string {};
+    for (auto const& each: diagnostics.all())
+        if (!behind || (each.severity != Severity::Error && startOf(each.range) < *behind))
+            text += std::format("{}:{} {}\n", each.range.line, each.range.column, each.message);
+    return text;
+}
+
+std::string describe(std::vector<LineToken> const& tokens, std::optional<SourcePosition> behind)
+{
+    auto text = std::string {};
+    for (auto const& each: tokens)
+        if (!behind || startOf(each.range) < *behind)
+            text += std::format("{}@{}:{}-{}:{} ",
+                                std::to_underlying(each.kind),
+                                each.range.line,
+                                each.range.column,
+                                each.range.endLine,
+                                each.range.endColumn);
+    return text;
+}
+
+/// Divides a text by reading it to its end for each part, and by stopping at the next one, and compares.
+/// @return The number of parts.
+int checkCuts(std::string const& text, WordScope const& scope)
+{
+    CAPTURE(text);
+    auto whole = text;
+    auto rest = text;
+    auto joiner = Joiner::Always;
+    auto count = 0;
+    while (true)
+    {
+        auto wholeDiagnostics = Diagnostics { "" };
+        auto const line = parseLine(whole, scope, wholeDiagnostics, joiner);
+        auto firstDiagnostics = Diagnostics { "" };
+        auto const [first, next] = parseFirstPart(rest, scope, firstDiagnostics, joiner);
+        CHECK(next.has_value() == (line.parts.size() > 1));
+        CHECK(first.parts.empty() == line.parts.empty());
+        if (next.has_value() != (line.parts.size() > 1) || first.parts.empty() || line.parts.empty())
+            return count;
+        ++count;
+        auto const behind = next ? std::optional { startOf(line.parts[1].range) } : std::nullopt;
+        CHECK(describe(first.parts.front()) == describe(line.parts.front()));
+        CHECK(describe(firstDiagnostics, behind) == describe(wholeDiagnostics, behind));
+        CHECK(describe(first.tokens, behind) == describe(line.tokens, behind));
+        if (!next)
+        {
+            CHECK(first.isIncomplete == line.isIncomplete);
+            return count;
+        }
+        CHECK(startOf(next->place) == *behind);
+        CHECK(next->joiner == line.parts[1].joiner);
+        joiner = next->joiner;
+        whole = blankedSource(text, line.parts[1].range);
+        rest = sourceFrom(text, next->place);
+    }
+}
+
+} // namespace
+
+TEST_CASE("PromptLine: the first part ends where that of the whole line does",
+          "[frontend][prompt][line][corpus]")
+{
+    auto const lines = endo::frontend::testing::readPromptLines(ENDO_PROMPT_LINES);
+    auto count = 0;
+    for (auto const& line: lines)
+    {
+        auto const scope = TestWordScope { line.scope };
+        for (auto const length: std::views::iota(std::size_t { 0 }, line.text.size()))
+            count += checkCuts(line.text.substr(0, length), scope);
+        // What follows must not slip into the part.
+        for (auto const* const behind:
+             { "", "\necho b", "; echo \"b", " && x > 3 # c\n# d\n  e", "\r\n\tb (* c" })
+            count += checkCuts(line.text + behind, scope);
+    }
+    // Neighbours, as in a pasted text.
+    for (auto const& [line, behind]: lines | std::views::adjacent<2>)
+        count += checkCuts(line.text + "\n" + behind.text + "\n" + line.text, TestWordScope { line.scope });
+    CHECK(count > 10'000);
+}
+
+TEST_CASE("PromptLine: the first part does not cost more if more follows", "[frontend][prompt][line]")
+{
+    auto const askedFor = [](std::string text) {
+        auto const scope = CountingScope {};
+        auto diagnostics = Diagnostics { "" };
+        auto const first = parseFirstPart(std::move(text), scope, diagnostics);
+        CHECK(first.line.parts.size() == 1);
+        return scope.asked;
+    };
+    auto many = std::string { "echo a" };
+    for ([[maybe_unused]] auto const index: std::views::iota(0, 1000))
+        many += "\necho a | wc";
+    CHECK(askedFor(many) == askedFor("echo a\necho a"));
 }
 
 TEST_CASE("PromptLine: names that a definition brings", "[frontend][prompt][line]")
@@ -413,22 +587,13 @@ TEST_CASE("PromptLine: a command as the value of a name", "[frontend][prompt][li
     }
 }
 
-TEST_CASE("PromptLine: what is not there yet is an error", "[frontend][prompt][line]")
-{
-    for (auto const* const text: { "export A=1", "exit 3", "A=1 make", "sleep 5 &", "echo a; exit" })
-    {
-        CAPTURE(text);
-        CHECK_THAT(readText(text).messages, ContainsSubstring("not supported yet"));
-    }
-}
-
 TEST_CASE("PromptLine: the source from a place on", "[frontend][prompt][line]")
 {
     auto const read = readText("echo a; echo b");
     REQUIRE(read.line.parts.size() == 2);
     CHECK(sourceFrom("echo a; echo b", read.line.parts[1].range) == "        echo b");
     CHECK(sourceFrom("ä\tb\r\n\tc; d", { .line = 2, .column = 5, .endLine = 2, .endColumn = 6 })
-          == "   \r\n    d");
+          == "\n    d");
     CHECK(sourceFrom("a; b", { .line = 1, .column = 4, .endLine = 1, .endColumn = 5 }) == "   b");
 }
 
@@ -445,6 +610,7 @@ TEST_CASE("PromptLine: a file still needs its '&'", "[frontend][prompt][line]")
     constexpr auto Later = std::to_array<std::string_view>({
         "is not supported yet",
         "is only available at the prompt",
+        "is not possible here",
         "is not available in files",
         "is not replaced in this string",
         "does not change what follows it",
@@ -495,4 +661,22 @@ TEST_CASE("PromptLine: a line that is not typed to its end", "[frontend][prompt]
             CHECK((!read.isIncomplete || diagnostics.hasErrors()));
             CHECK((!diagnostics.hasErrors() || !read.parts.empty() || read.isIncomplete));
         }
+}
+
+TEST_CASE("Prompt line: looking ahead keeps no comment", "[frontend][prompt][comments]")
+{
+    // As the parser does at the start of each part, and in front of `&&`.
+    auto cursor = syntax::TokenCursor { "let a = 1 # one\n(* two *) let b = 2 (* three *)\nb // four\n",
+                                        syntax::Dialect::Prompt };
+    cursor.startPart();
+    while (cursor.current().kind != endo::Token::EndOfInput)
+    {
+        std::ignore = cursor.hasPathBehind();
+        cursor.advance();
+        if (cursor.current().isFirstOnLine)
+            cursor.startPart();
+    }
+    auto const texts = cursor.comments() | std::views::transform(&syntax::Comment::text);
+    CHECK(std::vector<std::string> { std::from_range, texts }
+          == std::vector<std::string> { "# one", "(* two *)", "(* three *)", "// four" });
 }

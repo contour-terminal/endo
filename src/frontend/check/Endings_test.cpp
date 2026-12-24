@@ -471,6 +471,11 @@ TEST_CASE("Endings: a measure has to name something that changes")
     auto const round = std::format("nothing in this 'decreases' changes from one round to the next{}", Hint);
     CHECK_THAT(endingsIn("let rec f (n: i64): i64\n    decreases 0\n  = if n == 0 then 0 else f (n - 1)"),
                Equals("f WaitsForProof\n2:5 " + call));
+    // In a type that is too large to look through, there can be a ref.
+    CHECK_THAT(endingsIn("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\n"
+                         "let rec f (t: T<i64>) (n: i64): i64\n    decreases t\n"
+                         "  = if n == 0 then 0 else f t (n - 1)"),
+               Catch::Matchers::Equals("f WaitsForProof"));
     CHECK_THAT(endingsIn("let rec f (xs: list<i64>) (n: i64): i64\n    decreases xs\n"
                          "  = if n == 0 then 0 else f xs (n - 1)"),
                Equals("f WaitsForProof\n2:5 " + call));

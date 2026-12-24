@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,6 +17,8 @@
 
 namespace endo::frontend
 {
+
+class NameTable;
 
 /// What a name at the top level of a file, or of an inline module in it, stands for.
 enum class BindingKind : uint8_t
@@ -39,6 +43,7 @@ struct ResolvedBinding
     uint32_t arity = 0; ///< The number of parameters, those of a `fun` included; 0 for a value.
     /// The number of parameters in front of `...rest`; nothing if there is no such parameter.
     std::optional<uint32_t> fixedArguments;
+    bool isMutable = false; ///< Whether it is made with `let mut`.
 };
 
 /// A name that is defined and that nothing uses.
@@ -46,6 +51,13 @@ struct UnusedName
 {
     std::string name;
     SourceRange range; ///< Where it is defined.
+};
+
+/// A place with a name of which nothing is known because of an error elsewhere.
+struct LostName
+{
+    SourceRange range; ///< The place.
+    std::string name;  ///< The name, up to the part that is not known.
 };
 
 /// A file with what its names refer to.
@@ -66,6 +78,9 @@ struct ResolvedFile
     /// The statements that are read as something else than what was meant, in the order of their places: they
     /// have a clause behind the body. This has been reported, and their types would only cause more errors.
     std::vector<SourceRange> misread;
+    std::vector<LostName> lost; ///< Names that are unknown because of an error that has been reported.
+    /// What a session opens at its top level, since it stays open for later commands; null for other files.
+    std::shared_ptr<NameTable const> opened;
     std::vector<ResolvedBinding> bindings; ///< Its functions and values, in the order of their definitions.
     uint32_t mainLocalCount =
         0; ///< The number of locals outside of functions, see ResolvedBinding::localCount.
@@ -83,15 +98,24 @@ struct ResolvedFile
 /// @param diagnostics Receives the errors, in the order of their places.
 /// @param access What a session file can do with the properties of the shell. The kind does not tell, since a
 ///               completer is a session file too. All other files have none of them.
+/// @param earlier Names of earlier commands: behind the file's own, before the built-in ones. Null for a
+/// file,
+///                which sees none of them.
 /// @return The file with the targets of its names.
 [[nodiscard]] ResolvedFile resolve(syntax::File file,
                                    typedtree::FileKind kind,
                                    Catalogue const& catalogue,
                                    ModuleExports const& imported,
                                    Diagnostics& diagnostics,
-                                   PropertyAccess access = PropertyAccess::Full);
+                                   PropertyAccess access = PropertyAccess::Full,
+                                   NameTable const* earlier = nullptr);
 
-/// @param file A module.
+/// @param file A file.
+/// @return What its bindings are in a ModuleInterface, by their numbers. In a session, a second `x` is `x:2`,
+///         and private bindings are nothing. The halves of a property have one name.
+[[nodiscard]] std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file);
+
+/// @param file A module or session.
 /// @param name Its name in the whole program, see ImportedModule::name.
 /// @return What other files can know about it.
 [[nodiscard]] ModuleInterface interfaceOf(ResolvedFile const& file, std::string name);

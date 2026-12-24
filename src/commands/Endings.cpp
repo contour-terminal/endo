@@ -11,9 +11,6 @@ namespace endo::commands
 
 namespace
 {
-    /// Added to the number of a signal that ended a program.
-    constexpr auto SignalBase = 128;
-
     /// The same on every system that has it.
     constexpr auto PipeSignal = 13;
 

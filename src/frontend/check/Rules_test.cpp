@@ -210,11 +210,11 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "4:9 'yield' cannot stand in a block with 'let use' -> ",
       .right = "let rec f () =\n    let use fd = open1 ()\n    seq {\n        yield 1\n    }\n"
                "and open1 (): FileHandle = unreachable" },
-    { .wrong = "let s (r: result<FileHandle, str>) =\n    seq {\n        match r with\n"
+    { .wrong = "let s (p: str) =\n    seq {\n        match File.open p \"r\" with\n"
                "        | Ok fd -> yield 1\n        | Error _ -> yield 2\n    }",
       .message = "4:20 'yield' cannot stand in an arm that closes a value",
       .right = "let s (r: result<FileHandle, str>) =\n    seq {\n        match r with\n"
-               "        | Ok _ -> yield 1\n        | Error _ -> yield 2\n    }" },
+               "        | Ok fd -> yield 1\n        | Error _ -> yield 2\n    }" }, // The caller has it.
     // break and continue
     { .wrong = "for x in [1] do\n    try println x finally break",
       .message = "2:27 'break' cannot leave a 'finally' -> ",

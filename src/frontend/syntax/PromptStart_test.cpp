@@ -82,7 +82,7 @@ struct AmbiguousCase
 
 TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
 {
-    auto const cases = std::vector<KindCase> {
+    auto cases = std::vector<KindCase> {
         { .kind = StartKind::Nothing, .texts = { "", "  ", "# a", "  # a" } },
         { .kind = StartKind::Construct,
           .texts = { "let a = 1",
@@ -106,7 +106,6 @@ TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
                      "seq 1 5",
                      "open Documents",
                      "module load gcc",
-                     "import a.png",
                      "type git",
                      "./a.sh",
                      "~/bin/a",
@@ -121,6 +120,8 @@ TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
                      "$EDITOR a.txt",
                      "$EDITOR",
                      "$(which python3) -V",
+                     "$(a)b",
+                     "$(a) > b",
                      "$PAGER - < a",
                      "& ls",
                      "& test -f a" } },
@@ -183,6 +184,11 @@ TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
                      R"("abc)",
                      "$HOME |> println",
                      "$? == 0",
+                     "$?",
+                     "$? + 1",
+                     "$(git rev-parse HEAD)",
+                     "$(echo \")\") # a",
+                     "$(a); b",
                      "$(ls -a) |> println" } },
         { .kind = StartKind::Value,
           .texts = { "x",      "x + 1",        "x+1",        "x-1",      "x-y",   "x*2+y", "x==3",
@@ -242,6 +248,9 @@ TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
                      R"("/opt/run" - < a)",
                      R"("my prog" > out.txt)",
                      R"(env "/bin/zsh")",
+                     "import a.png",
+                     "import lower",
+                     R"(import "Text.endo")",
                      R"(env "$SHELL" -l)",
                      R"(exec "$SHELL")",
                      R"(exec "$SHELL" -l)",
@@ -299,12 +308,45 @@ TEST_CASE("PromptStart: what a part starts with", "[frontend][prompt][start]")
                      "x = 3",
                      "sort xs",
                      "head [1; 2]",
+                     "join \",\" xs",
+                     "head 3 xs",
+                     "find (_ > 1) xs",
+                     "find (_ > 1)",
+                     "find ( _.a ) x",
+                     "find (greet) .",
+                     "fold (fun a b -> a + b) 0 xs",
+                     "head 3 [1; 2]",
+                     "sort (xs)",
+                     "sort a xs > out",
+                     "println \"a\" > log.txt",
+                     "println \"a\" >> log.txt",
+                     "now2 > log.txt",
+                     "greet x > /tmp/a",
+                     "fetch \"http://a\" > out.html",
+                     "greet x > ~/a # b",
                      "x -1",
                      "x foo",
                      "x &",
                      "ls -a |> length",
                      "ps aux |> length" } },
     };
+    cases.push_back({ .kind = StartKind::Command,
+                      .texts = { "sort ...xs",
+                                 "sort a > xs",
+                                 "sort <xs",
+                                 "sort \"xs\"",
+                                 "sort a [ab].txt",
+                                 "sort a # xs",
+                                 "sort a | join xs",
+                                 "head (greet x)",
+                                 "head (3)" } });
+    cases.push_back({ .kind = StartKind::Value,
+                      .texts = { "greet x > z",
+                                 "greet x > 3.5",
+                                 "greet x > y/2",
+                                 "greet x > 10/2",
+                                 "greet x >= y",
+                                 "greet \"a > b.txt\"" } });
     auto const scope = TestWordScope { Definitions };
     for (auto const& [kind, texts]: cases)
         for (auto const text: texts)
@@ -324,6 +366,24 @@ TEST_CASE("PromptStart: a name without a definition is a program", "[frontend][p
     {
         CAPTURE(text);
         CHECK(infoOf(classifyStart(text, scope).kind).name == "Command");
+    }
+}
+
+TEST_CASE("PromptStart: a word that goes on with a construct is no program", "[frontend][prompt][start]")
+{
+    auto const scope = TestWordScope { "" };
+    for (std::string const word: { "and", "do", "done", "elif", "else", "fi", "finally", "then", "with" })
+    {
+        CAPTURE(word);
+        for (auto const* const behind: { "", " echo a", " println \"a\"" })
+        {
+            auto const start = classifyStart(word + behind, scope);
+            CHECK(infoOf(start.kind).name == "Ambiguous");
+            CHECK(start.message.starts_with("'" + word + "' "));
+            CHECK_FALSE(start.hint.empty());
+        }
+        CHECK(infoOf(classifyStart(word + "-tool a", scope).kind).name == "Command");
+        CHECK(infoOf(classifyStart("& " + word, scope).kind).name == "Command");
     }
 }
 
@@ -350,6 +410,11 @@ TEST_CASE("PromptStart: the hint shows how to write each reading", "[frontend][p
         { .text = "sort xs", .inHint = { "(sort xs)", "& sort xs" } },
         { .text = "sort xs |> println", .inHint = { "(sort xs)" } },
         { .text = "head [1; 2]", .inHint = { "(head [1; 2])" } },
+        { .text = "join \",\" xs", .inHint = { "(join \",\" xs)", "& join \",\" xs" } },
+        { .text = "println \"a\" > log.txt",
+          .inHint = { "File.writeAll \"log.txt\" (…)", "& println \"a\" > log.txt" } },
+        { .text = "now2 >> a/b.txt; ls",
+          .inHint = { "File.appendAll \"a/b.txt\" (…)", "& now2 >> a/b.txt to" } },
         { .text = "ls -a |> length", .inHint = { R"((ls ".")?)", "(& ls -a)?" } },
         { .text = "ps aux |> length", .inHint = { "ps ()", "(& ps aux)?" } },
     };

@@ -100,15 +100,17 @@ namespace
         /// @param names The names of the file, see addFileNames().
         /// @param errors Receives the errors that can occur several times.
         /// @param diagnostics Receives the others.
+        /// @param earlier The names of earlier commands, or null.
         Resolver(ResolvedFile& result,
                  Catalogue const& catalogue,
                  PropertyAccess access,
                  NameTable const& builtins,
                  NameTable& names,
                  NameErrors& errors,
-                 Diagnostics& diagnostics):
+                 Diagnostics& diagnostics,
+                 NameTable const* earlier):
             _result { result },
-            _lookup { builtins, names, _laterLocals },
+            _lookup { builtins, names, _laterLocals, earlier },
             _errors { errors },
             _diagnostics { diagnostics },
             _reporter { _lookup, _locals, catalogue, access, errors }
@@ -127,6 +129,9 @@ namespace
             _locals.leave();
             _result.mainLocalCount = _localCount;
             findUnused();
+            _result.lost.assign_range(_reporter.lostNames());
+            if (_result.kind == typedtree::FileKind::Session)
+                _result.opened = std::make_shared<NameTable const>(_lookup.openedNames());
         }
 
       private:
@@ -411,6 +416,7 @@ namespace
                     name, isFunction ? BindingKind::Function : BindingKind::Value, let.visibility, node);
                 _result.bindings.back().arity = isFunction ? arityOf(binding) : 0;
                 _result.bindings.back().fixedArguments = fixedArgumentsOf(binding);
+                _result.bindings.back().isMutable = let.kind == syntax::LetKind::Mutable;
                 _lookup.current().replaceValue(name,
                                                { .kind = NameKind::Value,
                                                  .target = target,
@@ -1261,7 +1267,8 @@ ResolvedFile resolve(syntax::File file,
                      Catalogue const& catalogue,
                      ModuleExports const& imported,
                      Diagnostics& diagnostics,
-                     PropertyAccess access)
+                     PropertyAccess access,
+                     NameTable const* earlier)
 {
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
@@ -1278,7 +1285,7 @@ ResolvedFile resolve(syntax::File file,
     addFileNames(result.file.statements, imported, names, others);
     auto errors = NameErrors {};
     auto const ownAccess = kind == typedtree::FileKind::Session ? access : PropertyAccess::None;
-    Resolver { result, catalogue, ownAccess, builtins, names, errors, others }.run();
+    Resolver { result, catalogue, ownAccess, builtins, names, errors, others, earlier }.run();
     errors.report(others, diagnostics);
     return result;
 }
@@ -1293,26 +1300,94 @@ namespace
             { ValueKind::Value, ValueKind::Value, ValueKind::ReadOnly, ValueKind::WriteOnly });
         return std::span { Kinds }[static_cast<std::size_t>(kind)];
     }
+
+    /// @param binding A definition.
+    /// @return What the function runs, without its words; empty if it is no such function.
+    [[nodiscard]] std::string commandOf(syntax::Binding const& binding)
+    {
+        auto const* const command = std::get_if<syntax::CommandExpr>(&binding.body->node);
+        if (binding.parameters.size() != 1
+            || binding.parameters.front().kind != syntax::ParameterKind::Variadic || command == nullptr
+            || !command->env.empty() || command->stages.size() != 1)
+            return {};
+        auto const* const stage = std::get_if<syntax::ProgramStage>(&command->stages.front());
+        auto const* const rest = std::get_if<syntax::NamePattern>(&binding.parameters.front().pattern->node);
+        if (stage == nullptr || rest == nullptr || !stage->redirects.empty() || stage->arguments.empty())
+            return {};
+        auto const& last = stage->arguments.back();
+        auto const* const words =
+            last.kind == syntax::ArgumentKind::Splat ? std::get_if<syntax::Name>(&last.value->node) : nullptr;
+        if (words == nullptr || words->name != rest->name)
+            return {};
+
+        auto text = std::string { "&" };
+        auto const add = [&](syntax::CommandArgument const& word) {
+            auto const isPlain =
+                word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Text;
+            if (isPlain)
+                text += " " + word.parts.front().text;
+            return isPlain;
+        };
+        auto const fixed = std::span { stage->arguments }.first(stage->arguments.size() - 1);
+        return add(stage->program) && std::ranges::all_of(fixed, add) ? text : std::string {};
+    }
 } // namespace
+
+std::vector<std::optional<std::string>> interfaceNamesOf(ResolvedFile const& file)
+{
+    auto names = std::vector<std::optional<std::string>> {};
+    // The halves of a property are counted for themselves, as they have different names in the tree.
+    auto counts = std::map<std::pair<std::string_view, bool>, uint32_t> {};
+    for (auto const& binding: file.bindings)
+    {
+        if (file.kind != typedtree::FileKind::Session)
+        {
+            names.emplace_back(binding.name);
+            continue;
+        }
+        if (binding.visibility == syntax::Visibility::Private || binding.name.empty())
+        {
+            names.emplace_back();
+            continue;
+        }
+        auto const count = ++counts[{ binding.name, binding.kind == BindingKind::Setter }];
+        names.emplace_back(count == 1 ? binding.name
+                                      : std::format("{}{}{}", binding.name, SessionMark, count));
+    }
+    return names;
+}
 
 ModuleInterface interfaceOf(ResolvedFile const& file, std::string name)
 {
     auto interface = ModuleInterface {
         .name = std::move(name), .values = {}, .types = {}, .lostNames = {}, .imports = {}
     };
-    for (auto const& binding: file.bindings)
+    auto commands = std::unordered_map<syntax::NodeId, std::string> {};
+    for (auto const& statement: file.file.statements)
+        if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+            for (auto const& binding: let->bindings)
+                commands.emplace(binding.target->id, commandOf(binding));
+    auto const commandAt = [&](syntax::NodeId node) {
+        auto const found = commands.find(node);
+        return found == commands.end() ? std::string {} : found->second;
+    };
+    for (auto const& [binding, valueName]: std::views::zip(file.bindings, interfaceNamesOf(file)))
     {
-        // A module defines each name once, so a second binding is the other half of a property.
-        // After an error, it can be another definition, and then the last one counts.
+        if (!valueName)
+            continue;
+        // Each name is there once, so a second binding is the other half of a property.
+        // After an error in a module, it can be another definition, and then the last one counts.
         auto const isHalf = binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter;
-        auto const isNew = !isHalf || !interface.values.contains(binding.name);
+        auto const isNew = !isHalf || !interface.values.contains(*valueName);
         interface.values.insert_or_assign(
-            binding.name,
+            *valueName,
             ModuleValue { .visibility = binding.visibility,
                           .kind = isNew ? kindOf(binding.kind) : ValueKind::ReadWrite,
                           .arity = binding.arity,
                           .fixedArguments = binding.fixedArguments,
-                          .type = {} });
+                          .isMutable = binding.isMutable && file.kind == typedtree::FileKind::Session,
+                          .type = {},
+                          .command = commandAt(binding.node) });
     }
     addTypesTo(file.file.statements, interface);
     return interface;

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <tuple>
 #include <utility>
@@ -28,6 +29,22 @@ namespace
         std::ignore = std::signal(signal, noteInterrupt);
         wasPressed = true;
     }
+
+    /// Whether SIGHUP has come.
+    constinit std::atomic<bool> isHungUp = false;
+
+    /// When ClosingPatience ends, on the steady clock.
+    constinit std::atomic<std::chrono::steady_clock::rep> closingDeadline = 0;
+
+#if !defined(_WIN32)
+    /// The handler of SIGHUP. Nothing that it calls takes a lock.
+    void noteHangUp(int /*signal*/)
+    {
+        renewClosingPatience();
+        isHungUp = true;
+        wasPressed = true;
+    }
+#endif
 
     std::optional<core::platform::SignalClaim> claimInterrupt()
     {
@@ -57,6 +74,40 @@ InterruptCatcher::~InterruptCatcher()
 {
     if (_before != SIG_ERR)
         std::ignore = std::signal(SIGINT, _before);
+}
+
+HangUpCatcher::HangUpCatcher()
+{
+#if !defined(_WIN32)
+    if (std::signal(SIGHUP, SIG_IGN) != SIG_IGN)
+        std::ignore = std::signal(SIGHUP, noteHangUp);
+#endif
+}
+
+HangUpCatcher::~HangUpCatcher()
+{
+#if !defined(_WIN32)
+    if (std::signal(SIGHUP, SIG_IGN) != SIG_IGN)
+        std::ignore = std::signal(SIGHUP, SIG_DFL);
+#endif
+}
+
+bool hasHungUp() noexcept
+{
+    return isHungUp;
+}
+
+void renewClosingPatience() noexcept
+{
+    closingDeadline = (std::chrono::steady_clock::now() + ClosingPatience).time_since_epoch().count();
+}
+
+void endByHangUp() noexcept
+{
+#if !defined(_WIN32)
+    std::ignore = std::signal(SIGHUP, SIG_DFL);
+    std::ignore = std::raise(SIGHUP);
+#endif
 }
 
 ProcessHost::ProcessHost(commands::StandardHandles const& streams):
@@ -107,6 +158,8 @@ runtime::CtrlC ProcessHost::takeInterrupt() noexcept
         core::platform::SignalHandler::clearPendingSigint();
         isPressed = true;
     }
+    if (isHungUp && std::chrono::steady_clock::now().time_since_epoch().count() >= closingDeadline)
+        isPressed = true;
     return isPressed ? runtime::CtrlC::Pressed : runtime::CtrlC::NotPressed;
 }
 

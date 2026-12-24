@@ -229,7 +229,7 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
         if (isBehindArm && std::holds_alternative<OrPattern>(pattern->node)
             && pattern->range.endLine != arm.range.line)
             fail(arm.range,
-                 "a '|' between commands is only available at the prompt",
+                 forDialect("a '|' between commands is only available at the prompt"),
                  "if an arm starts here, write it on a line of its own");
         auto guard = ExprPtr {};
         if (atWord(Word::When))
@@ -241,7 +241,8 @@ std::vector<Arm> Parser::parseArms(Opening const& opening)
         if (at(Token::Equal))
             hint = "write '->', not '=' or '=>'";
         else if (isBehindArm)
-            hint = "a '|' between commands is only available at the prompt";
+            hint = _dialect == Dialect::Prompt ? "to join commands with '|', write '&' in front of the first"
+                                               : "a '|' between commands is only available at the prompt";
         expect(Token::Arrow, guard ? "after the condition of" : "after the pattern of", arm, hint);
         auto body = parseBody("->", arm, BodyRole::Arm);
         arms.push_back({ .range = spanFrom(arm.range),

@@ -18,9 +18,11 @@
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/ClauseFinder.hpp>
-#include <frontend/check/ClosedResults.hpp>
 #include <frontend/check/Inference.hpp>
+#include <frontend/check/LoweringNames.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/Ownership.hpp>
+#include <frontend/check/SessionPart.hpp>
 #include <frontend/check/TreeDeclarations.hpp>
 #include <frontend/check/TreeUses.hpp>
 #include <frontend/syntax/Syntax.hpp>
@@ -43,13 +45,19 @@ class Lowerer
 {
   public:
     /// @param file The file; must outlive this object.
+    /// @param ownership See lower(); must outlive this object.
     /// @param catalogue The built-in functions; must outlive this object.
     /// @param imported The modules that the file imports; must outlive this object.
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
+    /// @param part See lower(); must outlive this object.
+    /// @param moduleName See lower().
     Lowerer(TypedFile const& file,
+            Ownership const& ownership,
             Catalogue const& catalogue,
             ModuleExports const& imported,
-            Diagnostics& diagnostics);
+            Diagnostics& diagnostics,
+            SessionPart const* part,
+            std::string moduleName);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;
@@ -141,8 +149,6 @@ class Lowerer
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
         Replacement replacement;   ///< That of the current copy.
-        /// The locals of the source whose value an arm gives on without closing it. It is still new.
-        std::set<LocalId> givenOn;
     };
 
     // }}}
@@ -153,9 +159,11 @@ class Lowerer
     [[nodiscard]] ExprId unitAt(SourceRange range);
     [[nodiscard]] TypeId primitive(typedtree::Primitive type);
     /// @return The type of an expression or pattern, in the current copy.
-    [[nodiscard]] TypeId typeOf(syntax::NodeId node);
+    [[nodiscard]] TypeId typeOf(syntax::NodeId node, SourceRange range);
 
-    [[nodiscard]] TypeId typeOf(syntax::Expr const& expr) { return typeOf(expr.id); }
+    [[nodiscard]] TypeId typeOf(syntax::Expr const& expr) { return typeOf(expr.id, expr.range); }
+
+    [[nodiscard]] TypeId typeOf(syntax::Pattern const& pattern) { return typeOf(pattern.id, pattern.range); }
 
     [[nodiscard]] std::vector<TypeId> typeArgumentsOf(syntax::NodeId node);
     /// @return A type with the type variables of the current copy replaced.
@@ -184,6 +192,8 @@ class Lowerer
     [[nodiscard]] ExprId localAt(LocalId local, SourceRange range);
 
     void notSupported(SourceRange range, std::string_view what);
+    /// Reports a mistake in endo itself, once. There will be no tree.
+    void internalError(SourceRange range, std::string_view what);
     /// Reports something and @return an expression that stands for it. There will be no tree.
     [[nodiscard]] ExprId lost(SourceRange range, std::string_view what);
 
@@ -231,11 +241,26 @@ class Lowerer
     }
 
     /// Writes the value of a name at the top level into its environment variable.
-    /// @param target A name for which TopLevelInfo::exportedAs is set.
-    /// @param type Its type.
-    /// @param range The place of the whole statement, which the name and the value get too.
+    /// @param name The variable, see TopLevelInfo::exportedAs.
+    /// @param value The value.
+    /// @param range The place of the whole statement, which the name gets too.
+    [[nodiscard]] ExprId setVariable(std::string name, ExprId value, SourceRange range, Position position);
+    /// The same for a name for which TopLevelInfo::exportedAs is set.
     [[nodiscard]] ExprId setVariable(TopLevelRef target, TypeId type, SourceRange range, Position position);
     [[nodiscard]] std::vector<typedtree::Generic> genericsOf(syntax::NodeId name) const;
+
+    // }}}
+    // {{{ LowererPrompt.cpp: the value of a part of a typed line
+
+    /// Lowers an expression as the only statement of a part: what it gives is shown or decides, by its type.
+    void lowerBareValue(syntax::Expr const& expr);
+    /// @return Leaves the part as a failure with code 1 and without a message.
+    [[nodiscard]] ExprId failure(SourceRange range);
+    [[nodiscard]] ExprId shown(ExprId value, SourceRange range);
+    /// @param value A result.
+    [[nodiscard]] ExprId shownOrFailed(ExprId value, SourceRange range);
+    /// @param value A truth value.
+    [[nodiscard]] ExprId decidingOrShown(ExprId value, SourceRange range);
 
     // }}}
     // {{{ LowererBlock.cpp: statements and definitions inside functions
@@ -251,106 +276,12 @@ class Lowerer
     [[nodiscard]] ExprId closing(syntax::Expr const& expr,
                                  std::vector<typedtree::LocalCleanup> cleanup,
                                  Position position);
-    /// What has arms.
-    enum class ArmsOf : uint8_t
-    {
-        Match,
-        Try,
-    };
-
-    /// Which arm it is, as far as it matters for what is not closed.
-    enum class ArmPlace : uint8_t
-    {
-        First, ///< The first one of a `match`. It can get any value.
-        Later, ///< Another one. The arms in front of it may have taken all that must be closed.
-        Try,   ///< One of a `try`. It gets only what went wrong.
-    };
-
-    /// What happens to the new values of an arm behind its body.
-    struct ArmEnd
-    {
-        std::vector<typedtree::LocalCleanup> cleanup; ///< How to close them, each once.
-        std::set<LocalId> givenOn;                    ///< See Body::givenOn; for when the body is lowered.
-    };
-
-    /// Finds out what an arm closes, and reports what is wrong with that. A value that it only gives on is
-    /// not closed; if that is possible, but not sure, it is an error.
-    /// @param subject What the pattern takes apart.
-    [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
-
-    /// What is known about the values in a pattern that must be closed.
-    struct Closables
-    {
-        std::vector<typedtree::LocalCleanup> cleanup; ///< One name for each new value.
-        /// For each name what its value belongs to; null if it is new. See ownerOf().
-        std::map<LocalId, syntax::Expr const*> owners;
-
-        /// A name whose value is new in one alternative and belongs to something in another.
-        struct Mixed
-        {
-            syntax::Pattern const* name = nullptr;
-            syntax::Expr const* owner = nullptr;
-        };
-
-        std::optional<Mixed> mixed; ///< The first such name.
-
-        /// A new value that must be closed, as one alternative takes it.
-        struct Value
-        {
-            std::vector<LocalId> locals; ///< Its names in the tree.
-            /// The locals of the source that have it, also inside of something else, as r in `(Ok h) as r`.
-            ClosedNames names;
-        };
-
-        std::vector<Value> values;
-
-        /// A part of the pattern that takes a value which nothing closes, if there is one.
-        struct Open
-        {
-            syntax::Pattern const* pattern = nullptr;
-            syntax::Expr const* subject = nullptr; ///< What it takes apart.
-            ClosedNames names;                     ///< See Value::names.
-        };
-
-        std::vector<Open> kept;    ///< The names of values that belong to something else, as far as is known.
-        std::vector<Open> unnamed; ///< Each `_`, and each name for something that only holds such values.
-        std::vector<LocalId> around; ///< The names of what is around the current part of the pattern.
-    };
-
-    /// @return A value of a pattern, as its arm can use it.
-    [[nodiscard]] ArmValue armValueOf(Closables const& found, Closables::Value const& value);
-    /// Reports what an arm gives out although it closes it.
-    /// @param closed What the arm closes.
-    /// @param canLeave Whether a path that gives the value on can be left early.
-    /// @param close The function that closes it.
-    void reportClosed(syntax::Expr const& body,
-                      ClosedNames const& closed,
-                      bool canLeave,
-                      typedtree::Target const& close);
-    /// Adds the values in a pattern that must be closed.
-    void addClosables(syntax::Pattern const& pattern, syntax::Expr const& subject, Closables& found);
-
-    /// What a type variable says about a value.
-    enum class Variables : uint8_t
-    {
-        CanBeAnything,
-        ComeFromOutside, ///< The value was given to the function whose type it is.
-    };
-
-    /// @param type A type whose declarations are in the tree.
-    /// @return Whether a value of it can have one in it that must be closed, and that a pattern can take out.
-    /// That
-    ///         does not hold for a function.
-    [[nodiscard]] bool canHoldClosable(TypeId type, Variables variables = Variables::CanBeAnything);
-    /// @return The name, or the field or element of one, that the value of an expression or a part of it
-    ///         belongs to, and that outlives the arms of a `match` on it; null if the value is new.
-    [[nodiscard]] syntax::Expr const* ownerOf(syntax::Expr const& expr);
-    /// @param kept An expression for which isKept() is true.
-    /// @return The name in it that has the value; `_` is one too.
-    [[nodiscard]] syntax::Expr const& rootOf(syntax::Expr const& kept) const;
-    /// @param kept What ownerOf() found.
-    /// @return The name in it that has the value.
-    [[nodiscard]] std::string_view rootName(syntax::Expr const& kept) const;
+    /// @return How an arm finishes its new values, in the order in which the tree binds them.
+    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm);
+    /// Lowers the body of a loop, which finishes the elements of a new list.
+    [[nodiscard]] ExprId roundOf(syntax::For const& loop);
+    /// @param values What an arm or a round of a loop finishes. Its names are bound already.
+    [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(std::span<FinishedValue const> values);
 
     /// A block that is being lowered.
     struct OpenBlock
@@ -437,27 +368,6 @@ class Lowerer
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::TypeDecl const& type);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ModuleDecl const& node);
     std::nullopt_t statement(syntax::Stmt const& statement, syntax::ErrorStmt const& node);
-
-    // }}}
-    // {{{ LowererHandles.cpp: warnings about values that nothing closes
-
-    /// @return Whether a function can give a value that must be closed and that was not given to it.
-    [[nodiscard]] bool makesClosable(syntax::Expr const& function);
-    /// @return Whether the value of an expression can have one in it that must be closed and that is new.
-    [[nodiscard]] bool canBeNew(syntax::Expr const& expr);
-    /// @return Whether a function closes what it is given.
-    [[nodiscard]] bool isClosing(syntax::Expr const& function) const;
-    /// @return Whether an arm closes a value itself, or gives it out.
-    [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& names);
-    /// @return The words for what to do with a value that nothing closes.
-    [[nodiscard]] std::string hintFor(syntax::Expr const& value);
-    [[nodiscard]] bool isClosable(TypeId type) const;
-    /// Warns of what an arm takes and nothing closes.
-    void warnOfArm(syntax::Arm const& arm, Closables const& found, ArmPlace place);
-    /// Warns of a new value that is only given to a function, or read from. All in it has to be lowered.
-    void warnOfUnclosed(syntax::Expr const& expr);
-    /// Warns once for each place of the source.
-    void warn(syntax::NodeId node, SourceRange range, std::string message, std::string hint);
 
     // }}}
     // {{{ LowererSequence.cpp: what runs later, and comprehensions
@@ -642,11 +552,7 @@ class Lowerer
     /// @return The number of a part of a tuple, as in `.0` or `.fst`.
     [[nodiscard]] static std::size_t tupleIndex(std::string_view name);
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
-    /// @param subject What the arms take apart; for a `try`, its body.
-    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms,
-                                                     syntax::Expr const& subject,
-                                                     ArmsOf whole,
-                                                     Position position);
+    [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
 
     /// The names and values of fields, as they are written.
     struct Fields
@@ -715,6 +621,7 @@ class Lowerer
     struct StagePlan;
     struct CommandPlan;
     ExprId visit(syntax::Expr const& expr, syntax::CommandExpr const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::WordList const& node, Position position);
     /// Lowers the stages from one on. A function among them divides them into several nodes `command`.
     /// @param input What the first of them reads, if a function computes it.
     [[nodiscard]] ExprId stagesFrom(Pipeline& pipeline,
@@ -754,6 +661,13 @@ class Lowerer
     ExprId comparison(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId logic(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId assign(syntax::Expr const& expr, syntax::Binary const& node, Position position);
+    /// @return Whether later commands can assign to a value of an earlier one.
+    [[nodiscard]] bool isMutable(ImportRef const& target) const;
+    /// Assigns to a variable of an earlier command.
+    [[nodiscard]] ExprId assignToEarlier(syntax::Expr const& expr,
+                                         syntax::Binary const& node,
+                                         ImportRef const& target,
+                                         Position position);
     ExprId pipe(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId compose(syntax::Expr const& expr, syntax::Binary const& node, Position position);
     ExprId cons(syntax::Expr const& expr, syntax::Binary const& node, Position position);
@@ -848,7 +762,7 @@ class Lowerer
                                 std::vector<ExprId>& before);
     /// @return A text as it is, and any other value as a text.
     [[nodiscard]] ExprId toText(ExprId value, SourceRange range, Position position);
-    [[nodiscard]] ExprId callBuiltin(std::string_view name,
+    [[nodiscard]] ExprId callBuiltin(CalledFunction function,
                                      std::vector<TypeId> typeArguments,
                                      std::vector<ExprId> arguments,
                                      TypeId type,
@@ -869,6 +783,8 @@ class Lowerer
     // }}}
 
     TypedFile const& _file;
+    Ownership const& _ownership;
+    SessionPart const* _part; ///< Null for a file.
     Diagnostics& _diagnostics;
     ModuleExports const& _imported;
     typedtree::Tree _tree;
@@ -876,7 +792,6 @@ class Lowerer
     TreeUses _uses;
     std::map<std::string, TypeConditions>
         _conditions; ///< Those of the types of the file, by the name in the tree.
-    std::map<std::pair<TypeId, Variables>, bool> _canHoldClosable; ///< The answers of canHoldClosable().
     TypeId _unit;
     std::vector<TopLevelInfo> _topLevel;             ///< By the number of the binding.
     Body _body;                                      ///< What the current function has.
@@ -884,10 +799,8 @@ class Lowerer
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
     std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    std::set<LocalId> _newElements;      ///< See ownerOf(): the names of elements that nothing else has.
-    std::set<syntax::NodeId> _warned;    ///< What has a warning, since a copy has the same places.
-    std::set<syntax::NodeId> _wrongArms; ///< The patterns and bodies of arms that were reported.
-    std::size_t _exprCount = 0;          ///< The number of expressions in the tree.
+    bool _isBroken = false;                          ///< Whether an internal error was reported.
+    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

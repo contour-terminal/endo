@@ -16,6 +16,7 @@
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/check/Target.hpp>
+#include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
@@ -296,7 +297,9 @@ std::string_view toString(TypeLimit limit) noexcept
 
 std::string toString(TypeName const& name)
 {
-    auto const isOther = !name.module.empty() && name.module != BuiltinModule;
+    // How the commands of a prompt are numbered is nothing that anybody has seen.
+    auto const isOther =
+        !name.module.empty() && name.module != BuiltinModule && !typedtree::isSessionName(name.module);
     return isOther ? std::format("{}.{}", name.module, name.name) : name.name;
 }
 

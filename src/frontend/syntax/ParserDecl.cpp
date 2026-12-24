@@ -321,7 +321,7 @@ Parser::Item Parser::parseAssume()
     expectWord(Word::Because, "because", "after the condition of", opening, Hint);
     if (!at(Token::String) && !at(Token::DblQuoteStart))
         failExpected("a reason in quotes after 'because'", Hint);
-    auto reason = parsePrimary();
+    auto reason = parsePlainString();
     return itemOf(make<Stmt>(spanFrom(opening.range),
                              Assume { .condition = std::move(condition), .reason = std::move(reason) }));
 }
@@ -372,7 +372,7 @@ Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
         declaration.parameters = parseTypeParameters();
     expect(Token::Equal, "after the name in", opening);
 
-    if (at(Token::Pipe) && continuesConstruct(peek()))
+    if (startsUnion())
         declaration.definition = parseUnionDecl();
     else if (at(Token::BraceOpen) && !isBoundary(peek()))
         declaration.definition = parseRecordDecl();
@@ -450,14 +450,27 @@ RecordDecl Parser::parseRecordDecl()
     return record;
 }
 
-/// `| Circle of radius: f64 | Empty`
+/// @return Whether the cases of a union follow. The `|` in front of the first one can be left out: an alias
+///         has neither an `of` nor a `|` behind its type.
+bool Parser::startsUnion()
+{
+    if (!continuesConstruct(peek()))
+        return false;
+    auto const& next = _cursor.next();
+    return at(Token::Pipe)
+           || (peek().isName() && isCapitalized(peek().text)
+               && (next.word == Word::Of || next.kind == Token::Pipe));
+}
+
+/// `| Circle of radius: f64 | Empty`, also without the first `|`
 UnionDecl Parser::parseUnionDecl()
 {
     auto declaration = UnionDecl {};
-    while (at(Token::Pipe) && continuesConstruct(peek()))
+    while (declaration.cases.empty() || (at(Token::Pipe) && continuesConstruct(peek())))
     {
         auto const start = peek().range;
-        take();
+        if (at(Token::Pipe))
+            take();
         auto name = parseIdentifier("the name of a case");
         if (!isCapitalized(name.name))
             fail(name.range,

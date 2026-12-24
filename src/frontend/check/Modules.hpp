@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <frontend/check/TypeConditions.hpp>
@@ -70,6 +71,7 @@ struct ModuleValue
     uint32_t arity = 0;               ///< The number of its parameters; 0 for a value, 1 for a property.
     /// The number of parameters in front of `...rest`; nothing if the function has no such parameter.
     std::optional<uint32_t> fixedArguments;
+    bool isMutable = false; ///< Whether later commands can assign to it. Only values of a session.
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
@@ -87,6 +89,11 @@ struct ModuleValue
     /// something that does more than it declares, also in another module. NotKnown if a function is given
     /// where its effects are not allowed, or if it is not known for what it reaches.
     Answer furtherEffects {};
+    /// Whose the values are that it gives, if it is a function or property that can be read, see
+    /// Ownership::functions. Before that is found out, nobody is sure.
+    ResultSources sources;
+    /// Of a function that only runs a command with the words that it gets: see WordScope::commandOf().
+    std::string command;
 };
 
 /// What a type is.
@@ -174,7 +181,25 @@ struct ModuleInterface
     /// The modules that it imports itself. Its types and functions can mention their types, whether or not
     /// the file at hand imports them too.
     std::vector<std::shared_ptr<ModuleInterface const>> imports;
+    std::string file; ///< Its file for messages; empty if nobody has said it, and for a session.
 };
+
+/// The mark in the names of sessions, such as `session:17`. No module has it in its name.
+inline constexpr auto SessionMark = ':';
+
+/// @param module The name of a module or session in the whole program.
+/// @return Whether it is an earlier command.
+[[nodiscard]] constexpr bool isSession(std::string_view module) noexcept
+{
+    return module.contains(SessionMark);
+}
+
+/// @param exported A name as others import it. The second `x` of a session is `x:2`.
+/// @return The name as it is written.
+[[nodiscard]] constexpr std::string_view writtenName(std::string_view exported) noexcept
+{
+    return exported.substr(0, exported.find(SessionMark));
+}
 
 /// The modules that a file imports, by their names in that file. A module that is imported under two names is
 /// there twice, with the same interface. A failed import is not there; it has been reported.

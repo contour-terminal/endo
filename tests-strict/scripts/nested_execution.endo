@@ -1,0 +1,31 @@
+# description: Nested script execution preserves each script's arguments
+# expect: outer:top_arg
+# expect: inner:nested_arg
+# expect: outer_after:top_arg
+# mode: check
+# needs-endo:
+
+# aux-file: inner.endo
+uses console
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+println $"inner:{first}"
+# aux-file: outer.endo
+uses console, process
+
+let first =
+    match args with
+    | a :: _ -> a
+    | [] -> ""
+
+println $"outer:{first}"
+& ./inner.endo nested_arg
+println $"outer_after:{first}"
+# main-file:
+uses process
+
+& ./outer.endo top_arg

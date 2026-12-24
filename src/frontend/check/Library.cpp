@@ -14,7 +14,10 @@
 #include <frontend/check/EffectRules.hpp>
 #include <frontend/check/Endings.hpp>
 #include <frontend/check/Library.hpp>
+#include <frontend/check/OwnedValues.hpp>
 #include <frontend/check/Resolver.hpp>
+#include <frontend/check/RuleParts.hpp>
+#include <frontend/check/ValueSources.hpp>
 #include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
@@ -55,8 +58,18 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
         auto typed = infer(std::move(resolved), *catalogue, {}, diagnostics);
         if (!diagnostics.all().empty())
             return std::unexpected { all(diagnostics) };
+        auto values = OwnedValues {
+            { .file = typed, .catalogue = *catalogue, .imported = {}, .part = nullptr, .ownership = nullptr }
+        };
+        auto const sources = ValueSources { typed, values }.functions();
         for (auto const& [name, type]: typed.exports)
-            limits.emplace(libraryNameOf(file.name, name), type.variables);
+        {
+            auto const known = sources.find(name);
+            limits.emplace(
+                libraryNameOf(file.name, name),
+                BodyFacts { .variables = type.variables,
+                            .sources = known == sources.end() ? ResultSources {} : known->second });
+        }
         checked.push_back({ .name = file.name, .file = std::move(typed) });
     }
     return Catalogue::load(files, limits, properties).transform([&](Catalogue catalogue) {
