@@ -32,6 +32,8 @@ namespace
     /// How many names are shown that hide nothing.
     constexpr auto MostNames = std::size_t { 40 };
 
+    constexpr auto CompleterExtension = std::string_view { ".endo" };
+
     /// @return A name or path for people, on one line. Whoever made it can be a stranger, so as in
     ///         frontend::printable() nothing in it steers the terminal, and there is a placeholder also for a
     ///         tab, for what separates lines, and for characters that show nothing: names that differ look
@@ -212,34 +214,66 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
     return result.shellExit;
 }
 
-void SessionFiles::needCompleters(PromptLines& lines)
+void SessionFiles::needCompleters(PromptLines& lines, std::string_view command)
 {
-    if (_haveCompletersRun)
-        return;
     keepingExitCode([&] {
-        for (auto const& folder: _places.completerFolders)
-        {
-            auto entries = _parts.files.listDirectory(folder);
-            if (!entries)
-                continue;
-            std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
-            for (auto const& entry: *entries)
-            {
-                // A module is only for the completers that import it.
-                if (!entry.isRegularFile || entry.path.extension() != ".endo"
-                    || frontend::fileKindOf(entry.path) == typedtree::FileKind::Module
-                    || _completers.contains(entry.path.filename()))
-                    continue;
-                auto const result = runTrusted(lines, entry.path, SessionFile::Completer);
-                // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the
-                // completer.
-                if (result && result->end == PartEnd::Stopped && !result->shellExit)
-                    return;
-                _completers.insert(entry.path.filename());
-            }
-        }
-        _haveCompletersRun = true;
+        // No file is named like a path.
+        auto const isName = !command.empty() && command.find_first_of("/\\") == std::string_view::npos;
+        auto const file = isName ? commands::toSystemPath(std::string { command }.append(CompleterExtension))
+                                 : std::optional<std::filesystem::path> {};
+        if (file && runCompleterOf(lines, _places.completerFolders, *file))
+            return;
+        if (_parts.engine.completes(command))
+            return;
+        if (!_haveOwnCompletersRun)
+            runOwnCompleters(lines);
+        if (file && _haveOwnCompletersRun && !_parts.engine.completes(command))
+            runCompleterOf(lines, _places.shippedCompleterFolders, *file);
     });
+}
+
+bool SessionFiles::runCompleterOf(PromptLines& lines,
+                                  std::span<std::filesystem::path const> folders,
+                                  std::filesystem::path const& name)
+{
+    // A module is only for the completers that import it.
+    auto const found = std::ranges::find_if(folders, [&](std::filesystem::path const& folder) {
+        return _parts.files.isRegularFile(folder / name)
+               && frontend::fileKindOf(folder / name) != typedtree::FileKind::Module;
+    });
+    if (found == folders.end())
+        return false;
+    runCompleter(lines, *found / name);
+    return true;
+}
+
+void SessionFiles::runOwnCompleters(PromptLines& lines)
+{
+    for (auto const& folder: _places.completerFolders)
+    {
+        auto entries = _parts.files.listDirectory(folder);
+        if (!entries)
+            continue;
+        std::ranges::sort(*entries, {}, &core::platform::FileSystem::DirectoryEntry::path);
+        for (auto const& entry: *entries)
+            if (entry.isRegularFile && entry.path.extension() == CompleterExtension
+                && frontend::fileKindOf(entry.path) != typedtree::FileKind::Module
+                && runCompleter(lines, entry.path) == PartEnd::Stopped)
+                return;
+    }
+    _haveOwnCompletersRun = true;
+}
+
+PartEnd SessionFiles::runCompleter(PromptLines& lines, std::filesystem::path const& path)
+{
+    if (_completers.contains(path.filename()))
+        return PartEnd::Succeeded;
+    auto const result = runTrusted(lines, path, SessionFile::Completer);
+    // Ctrl-C is meant for the completion as a whole. `exit` in a completer ends only the completer.
+    if (result && result->end == PartEnd::Stopped && !result->shellExit)
+        return PartEnd::Stopped;
+    _completers.insert(path.filename());
+    return PartEnd::Succeeded;
 }
 
 std::optional<PromptLines::Result> SessionFiles::runTrusted(PromptLines& lines,

@@ -12,12 +12,12 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -44,6 +44,8 @@ class KeptMessages final: public PromptMessages
 
     void show(std::string_view text) override { all += std::string { text } + '\n'; }
 
+    [[nodiscard]] std::string take() { return std::exchange(all, {}); }
+
     std::string all;
 };
 
@@ -58,10 +60,7 @@ struct Question
 
 } // namespace
 
-// Fails as long as the front end cannot read session files, and without the change that translates commands
-// in files, which cmake, ctest and flatpak need. After both, this test counts as failed until the tag is
-// taken away.
-TEST_CASE("ShippedCompleters", "[!shouldfail]")
+TEST_CASE("ShippedCompleters")
 {
     auto const questions = std::vector<Question> {
         { .command = "claude", .arguments = { "mcp" }, .prefix = "", .answer = "serve" },
@@ -89,8 +88,9 @@ TEST_CASE("ShippedCompleters", "[!shouldfail]")
     auto around = TestSurroundings {};
     auto files = core::platform::NativeFileSystem {};
     auto const home = around.directory / "home";
-    std::filesystem::create_directories(home / ".ssh");
-    std::ofstream { home / ".ssh" / "config" } << "Host server1\n  User me\nHost *.example.com\n";
+    // The library has files of its own.
+    around.system.files.addFile(home.generic_string() + "/.ssh/config",
+                                "Host server1\n  User me\nHost *.example.com\n");
     REQUIRE(around.system.variables.set("HOME", home.generic_string()));
 
     auto engine = Engine::create(around.get()).value();
@@ -98,27 +98,29 @@ TEST_CASE("ShippedCompleters", "[!shouldfail]")
     auto const trees = treesOf(frontEnd);
     auto trust = TrustFolder { files, around.directory / "trust" };
     auto messages = KeptMessages {};
-    auto session = SessionFiles {
-        { .engine = engine,
-          .trees = *trees,
-          .trust = trust,
-          .files = files,
-          .directory = around.system.directory,
-          .requests = around.requests,
-          .messages = messages,
-          .isTaken = [](std::string_view) { return false; },
-          .ask = [](std::string_view) { return std::optional<std::string> {}; } },
-        { .initFile = around.directory / "init.endo", .completerFolders = { folder }, .home = home }
-    };
+    auto session = SessionFiles { { .engine = engine,
+                                    .trees = *trees,
+                                    .trust = trust,
+                                    .files = files,
+                                    .directory = around.system.directory,
+                                    .requests = around.requests,
+                                    .messages = messages,
+                                    .isTaken = [](std::string_view) { return false; },
+                                    .ask = [](std::string_view) { return std::optional<std::string> {}; } },
+                                  { .initFile = around.directory / "init.endo",
+                                    .completerFolders = {},
+                                    .shippedCompleterFolders = { folder },
+                                    .home = home } };
     auto lines = PromptLines { engine, *trees, around.system.directory, messages, around.requests, &session };
 
-    session.needCompleters(lines);
-    CHECK(messages.all.empty());
-    CHECK(around.output.take().empty());
-    CHECK(around.errors.take().empty());
     for (auto const& [command, arguments, prefix, answer]: questions)
     {
         CAPTURE(command);
+        // Each is for the command of its name.
+        session.needCompleters(lines, command);
+        CHECK(messages.take().empty());
+        CHECK(around.output.take().empty());
+        CHECK(around.errors.take().empty());
         auto const found = engine.complete(command, arguments, prefix, std::chrono::seconds { 30 });
         CHECK(found.has_value());
         CHECK(std::ranges::contains(found.value_or(std::vector<Completion> {}), answer, &Completion::text));

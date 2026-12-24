@@ -122,7 +122,10 @@ namespace
             .variables = variables,
             .workingDirectory = *directory,
             .integration = integration,
-            .places = { .initFile = std::nullopt, .completerFolders = {}, .home = std::nullopt },
+            .places = { .initFile = std::nullopt,
+                        .completerFolders = {},
+                        .shippedCompleterFolders = {},
+                        .home = std::nullopt },
             .trustFolder = folder / "trusted-configs",
             .moduleFolders = { work },
         });
