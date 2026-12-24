@@ -41,31 +41,10 @@ namespace
         return name.substr(name.rfind('.') + 1);
     }
 
-    /// @return The number of columns that a text takes.
-    [[nodiscard]] uint32_t columnsOf(std::string_view text) noexcept
-    {
-        auto count = uint32_t { 0 };
-        while (!text.empty())
-        {
-            text.remove_prefix(firstCharacterOf(text).length);
-            ++count;
-        }
-        return count;
-    }
-
     [[nodiscard]] SourceRange rangeBetween(SourcePosition start, SourcePosition end) noexcept
     {
         end = std::max(start, end);
         return { .line = start.line, .column = start.column, .endLine = end.line, .endColumn = end.column };
-    }
-
-    /// @return Where a name stands that a part of the tree starts with.
-    [[nodiscard]] SourceRange nameAtStart(SourceRange const& range, std::string_view name) noexcept
-    {
-        return { .line = range.line,
-                 .column = range.column,
-                 .endLine = range.line,
-                 .endColumn = range.column + columnsOf(name) };
     }
 
     /// @return Where a name stands that a part of the tree ends with.

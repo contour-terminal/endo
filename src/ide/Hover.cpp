@@ -14,6 +14,7 @@
 #include <frontend/syntax/TokenCursor.hpp>
 #include <ide/Documentation.hpp>
 #include <ide/Hover.hpp>
+#include <ide/SymbolType.hpp>
 #include <ide/Words.hpp>
 
 namespace endo::ide
@@ -51,14 +52,6 @@ namespace
             break;
         }
         return text;
-    }
-
-    /// @return The type of a field, from that of a function that reads it.
-    [[nodiscard]] Scheme resultOf(Scheme scheme)
-    {
-        if (auto const* const function = std::get_if<typedtree::FunctionType>(&scheme.types[scheme.type]))
-            scheme.type = function->result;
-        return scheme;
     }
 
     /// The signature of something, and what the hover says about its effects beside it.
@@ -205,9 +198,7 @@ namespace
                          documentation.declaration.empty() ? front + symbol.name : documentation.declaration,
                      .effects = documentation.effects,
                      .remarks = {} };
-        auto type = analysis.typeOf(symbol);
-        if (type && symbol.kind == SymbolKind::Field)
-            type = resultOf(*std::move(type));
+        auto type = shownTypeOf(analysis, symbol);
         // The cases of the language are known only where they are used.
         if (!type && name.node)
             type = analysis.typeOf(*name.node);

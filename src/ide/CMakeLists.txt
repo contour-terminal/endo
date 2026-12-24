@@ -1,5 +1,5 @@
-# What an editor or the prompt shows about a source of the strict language: completion, hover and
-# definitions. It knows no protocol and no terminal.
+# What an editor or the prompt shows about a source of the strict language: completion, hover, places
+# of names, the outline and the like. It knows no protocol and no terminal.
 
 add_library(endo-ide STATIC
     Completion.hpp
@@ -18,6 +18,9 @@ add_library(endo-ide STATIC
     Hover.cpp
     Members.hpp
     Members.cpp
+    SymbolType.hpp
+    SymbolType.cpp
+    TreeWalk.hpp
     WordText.hpp
     WordText.cpp
     Words.hpp
