@@ -174,7 +174,8 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "& cat <<'END'\n& echo mark\nEND\nlet ok = 1\n", "1-3 faulty" },
              Row { "cat <<EOF\n& echo mark\nEOF\nlet ok = 1\n", "1-3 faulty" },
              Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
-             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
+             // The text is no part of the statement, so the `)?` behind it is named on its own.
+             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-3 faulty, 4-4 faulty" },
              Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
              // A command can be an element of what is open, a definition cannot.
              Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
