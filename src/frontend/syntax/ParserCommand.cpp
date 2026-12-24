@@ -48,7 +48,7 @@ namespace
         std::string_view source;         ///< What stands in front of it: `2`, `&` or nothing.
         Token kind;                      ///< The operator.
         RedirectKind redirect;           ///< What it does.
-        std::string_view channel {};     ///< The number behind it; empty if a file follows.
+        std::string_view channel;        ///< The number behind it; empty if a file follows.
         Dialect dialect = Dialect::File; ///< Prompt if files do not have it.
     };
 

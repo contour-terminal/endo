@@ -82,7 +82,7 @@ namespace
             for (auto const& part: test.expectedErrors)
                 if (!output.contains(part))
                     return std::format(
-                        "Expected the error \"{}\", got \"{}\"", part, escapeForDisplay(output));
+                        R"(Expected the error "{}", got "{}")", part, escapeForDisplay(output));
             return std::nullopt;
         }
         if (exitCode != test.expectedExitCode)

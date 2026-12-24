@@ -14,7 +14,6 @@
 #include <frontend/syntax/WordScope.hpp>
 
 /// Here-documents and here-strings, which only the prompt has: rules D3 of docs/internals/prompt.md.
-#include <frontend/Diagnostic.hpp>
 
 namespace endo::frontend::syntax
 {

@@ -250,10 +250,12 @@ namespace
             if (!isCommandWithWords(*first) && !(isUnknownAlone && _reporter.canBeProgram(alone->name)))
                 return false;
             auto const* const call = std::get_if<syntax::Call>(&first->node);
-            auto const& name = call == nullptr ? *alone : std::get<syntax::Name>(call->callee->node);
+            auto const* const name = call == nullptr ? alone : std::get_if<syntax::Name>(&call->callee->node);
+            if (name == nullptr)
+                return false;
             auto const& range = call == nullptr ? first->range : call->callee->range;
             // visit(Call) has more to say, unless a known name is close to this one.
-            if (!chain && call != nullptr && _reporter.isLikelyProgram(name.name))
+            if (!chain && call != nullptr && _reporter.isLikelyProgram(name->name))
                 return false;
             constexpr auto Alone = std::string_view { "to run a program, write & in front of it" };
             constexpr auto WithAnd = std::string_view { "to run programs, write each on a line of its own "
@@ -261,12 +263,10 @@ namespace
             constexpr auto WithOr = std::string_view {
                 "to run a program, write & in front of it; for '||', handle the error with 'try … with'"
             };
-            _errors.add(range,
-                        name.name,
-                        std::format("unknown name '{}'", name.name),
-                        !chain                            ? Alone
-                        : *chain == syntax::BinaryOp::And ? WithAnd
-                                                          : WithOr);
+            auto hint = Alone;
+            if (chain)
+                hint = *chain == syntax::BinaryOp::And ? WithAnd : WithOr;
+            _errors.add(range, name->name, std::format("unknown name '{}'", name->name), hint);
             return true;
         }
 

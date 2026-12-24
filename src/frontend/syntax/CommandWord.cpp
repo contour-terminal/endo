@@ -192,8 +192,8 @@ namespace
     {
         /// Whether a word has it. It gets the word of maskEscapes().
         bool (*isIn)(std::string_view text, WordPosition position) = nullptr;
-        WordMistake mistake;               ///< What to say.
-        std::optional<Dialect> dialect {}; ///< Where it is one; everywhere if there is none.
+        WordMistake mistake;            ///< What to say.
+        std::optional<Dialect> dialect; ///< Where it is one; everywhere if there is none.
     };
 
     constexpr auto MistakeRules = std::array {

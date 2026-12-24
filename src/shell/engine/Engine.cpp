@@ -311,7 +311,7 @@ struct Engine::State
 
     /// Takes properties back.
     /// @param changes Those of a layer.
-    void undoProperties(Changes<Properties> const& changes);
+    void undoProperties(Changes<Properties> const& changes) const;
 
     /// Takes back the functions that complete arguments, and remembers for the modules those that they had
     /// set.
@@ -487,7 +487,7 @@ void Engine::State::undoVariables(VariableChanges const& changes)
         });
 }
 
-void Engine::State::undoProperties(Changes<Properties> const& changes)
+void Engine::State::undoProperties(Changes<Properties> const& changes) const
 {
     if (properties == nullptr)
         return;

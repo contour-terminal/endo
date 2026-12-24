@@ -108,30 +108,32 @@ TEST_CASE("LinesOfPrompt.where_a_file_stops")
         "let rec deep (n: i64) : i64 = 1 + deep (n + 1)\nlet a = 1\nlet r = deep 1\nlet b = 2\n"
     };
     for (auto const& [source, stop, skipped]: {
-             Row { "let a = 1\nprintln a\n", "", "" },
-             Row { "let a = 1\n& endo-test-program exit 3\n\nlet b = 2\nprintln b\n",
-                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
-                   "lines 4 to 5 did not run" },
-             Row { "let a = 1\n& endo-test-program exit 3\nprintln a\n",
-                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
-                   "line 3 did not run" },
-             Row { "let a = 1\n& nosuch\n", "f stopped at line 2", "" },
-             Row { "let a = 1\nlet f n = 10 / n\nlet b = 2\nlet c = f 0\nlet d = 3\n",
-                   "f stopped at line 4",
-                   "line 5 did not run" },
-             Row { "let a = 0\nif a == 0 then\n    println (1 / a)\n", "f stopped at line 2", "" },
+             Row { .source = "let a = 1\nprintln a\n", .stop = "", .skipped = "" },
+             Row { .source = "let a = 1\n& endo-test-program exit 3\n\nlet b = 2\nprintln b\n",
+                   .stop = "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   .skipped = "lines 4 to 5 did not run" },
+             Row { .source = "let a = 1\n& endo-test-program exit 3\nprintln a\n",
+                   .stop = "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   .skipped = "line 3 did not run" },
+             Row { .source = "let a = 1\n& nosuch\n", .stop = "f stopped at line 2", .skipped = "" },
+             Row { .source = "let a = 1\nlet f n = 10 / n\nlet b = 2\nlet c = f 0\nlet d = 3\n",
+                   .stop = "f stopped at line 4",
+                   .skipped = "line 5 did not run" },
+             Row { .source = "let a = 0\nif a == 0 then\n    println (1 / a)\n",
+                   .stop = "f stopped at line 2",
+                   .skipped = "" },
              // A function counts only if all values in front of it do.
-             Row { "& endo-test-program exit 3\nlet f n = 1\n",
-                   "f stopped at line 1: 'endo-test-program' failed with exit code 3",
-                   "" },
-             Row { "& endo-test-program exit 3\nlet a = 1\nlet f n =\n    let b = n\n    b\n",
-                   "f stopped at line 1: 'endo-test-program' failed with exit code 3",
-                   "lines 2 to 5 did not run" },
+             Row { .source = "& endo-test-program exit 3\nlet f n = 1\n",
+                   .stop = "f stopped at line 1: 'endo-test-program' failed with exit code 3",
+                   .skipped = "" },
+             Row { .source = "& endo-test-program exit 3\nlet a = 1\nlet f n =\n    let b = n\n    b\n",
+                   .stop = "f stopped at line 1: 'endo-test-program' failed with exit code 3",
+                   .skipped = "lines 2 to 5 did not run" },
              // Nobody knows which of them it was.
-             Row { "let f n = 10 / n\nprintln (f 0)\nprintln (f 1)\nlet a = 1\nprintln a\n",
-                   "f stopped between lines 2 and 4",
-                   "line 5 did not run" },
-             Row { Endless, "f stopped at line 3", "line 4 did not run" },
+             Row { .source = "let f n = 10 / n\nprintln (f 0)\nprintln (f 1)\nlet a = 1\nprintln a\n",
+                   .stop = "f stopped between lines 2 and 4",
+                   .skipped = "line 5 did not run" },
+             Row { .source = Endless, .stop = "f stopped at line 3", .skipped = "line 4 did not run" },
          })
     {
         CAPTURE(source);
@@ -171,38 +173,46 @@ TEST_CASE("LinesOfPrompt.where_a_file_with_source_stops")
         std::ofstream { folder / name, std::ios::binary } << text;
 
     for (auto const& [source, stop, skipped]: {
-             Row { "& source \"good.endo\"\nlet x = good\n", "", "" },
+             Row { .source = "& source \"good.endo\"\nlet x = good\n", .stop = "", .skipped = "" },
              // In the part in front of the `source`, all of the rest is missing.
-             Row { "let x = 1\n& endo-test-program exit 3\n& source \"good.endo\"\n\nlet y = 2\nlet z = 3\n# "
-                   "end\n",
-                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
-                   "lines 3 to 6 did not run" },
+             Row { .source = "let x = 1\n& endo-test-program exit 3\n& source \"good.endo\"\n\nlet y = "
+                             "2\nlet z = 3\n# "
+                             "end\n",
+                   .stop = "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   .skipped = "lines 3 to 6 did not run" },
              // In a later part, with the lines of the whole file.
-             Row { "let x = 1\n& source \"good.endo\"\nlet y = 2\n& endo-test-program exit 3\nlet z = 3\n",
-                   "f stopped at line 4: 'endo-test-program' failed with exit code 3",
-                   "line 5 did not run" },
-             Row { "& source \"good.endo\"\n& endo-test-program exit 3\n& source \"good.endo\"\nlet y = 2\n",
-                   "f stopped at line 2: 'endo-test-program' failed with exit code 3",
-                   "lines 3 to 4 did not run" },
+             Row {
+                 .source =
+                     "let x = 1\n& source \"good.endo\"\nlet y = 2\n& endo-test-program exit 3\nlet z = 3\n",
+                 .stop = "f stopped at line 4: 'endo-test-program' failed with exit code 3",
+                 .skipped = "line 5 did not run" },
+             Row { .source = "& source \"good.endo\"\n& endo-test-program exit 3\n& source "
+                             "\"good.endo\"\nlet y = 2\n",
+                   .stop = "f stopped at line 2: 'endo-test-program' failed with exit code 3",
+                   .skipped = "lines 3 to 4 did not run" },
              // In a sourced file, and in one that this one runs.
-             Row { "let x = 1\nif true then\n    & source \"work.endo\"\nlet y = 2\nlet z = 3\n",
-                   "f stopped at line 2: work.endo stopped at line 2: 'endo-test-program' failed with exit "
-                   "code 3",
-                   "lines 4 to 5 did not run" },
-             Row { "& source \"outer.endo\"\nlet y = 2\n",
-                   "f stopped at line 1: outer.endo stopped at line 3: work.endo stopped at line 2: "
-                   "'endo-test-program' failed with exit code 3",
-                   "line 2 did not run" },
-             Row { "& source \"work.endo\"\n",
-                   "f stopped at line 1: work.endo stopped at line 2: 'endo-test-program' failed with exit "
-                   "code 3",
-                   "" },
-             Row { "& source \"circle.endo\"\nlet y = 2\n",
-                   "f stopped at line 1: circle.endo stopped at line 1",
-                   "line 2 did not run" },
+             Row {
+                 .source = "let x = 1\nif true then\n    & source \"work.endo\"\nlet y = 2\nlet z = 3\n",
+                 .stop =
+                     "f stopped at line 2: work.endo stopped at line 2: 'endo-test-program' failed with exit "
+                     "code 3",
+                 .skipped = "lines 4 to 5 did not run" },
+             Row { .source = "& source \"outer.endo\"\nlet y = 2\n",
+                   .stop = "f stopped at line 1: outer.endo stopped at line 3: work.endo stopped at line 2: "
+                           "'endo-test-program' failed with exit code 3",
+                   .skipped = "line 2 did not run" },
+             Row {
+                 .source = "& source \"work.endo\"\n",
+                 .stop =
+                     "f stopped at line 1: work.endo stopped at line 2: 'endo-test-program' failed with exit "
+                     "code 3",
+                 .skipped = "" },
+             Row { .source = "& source \"circle.endo\"\nlet y = 2\n",
+                   .stop = "f stopped at line 1: circle.endo stopped at line 1",
+                   .skipped = "line 2 did not run" },
              // A mistake stops nothing.
-             Row { "& source \"wrong.endo\"\nlet y = 2\n", "", "" },
-             Row { "let y = 2\n& source \"wrong.endo\"\n", "", "" },
+             Row { .source = "& source \"wrong.endo\"\nlet y = 2\n", .stop = "", .skipped = "" },
+             Row { .source = "let y = 2\n& source \"wrong.endo\"\n", .stop = "", .skipped = "" },
          })
     {
         CAPTURE(source);

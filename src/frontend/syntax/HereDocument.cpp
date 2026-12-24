@@ -307,7 +307,7 @@ ExprPtr Parser::parseHereString()
     if (isBoundary(peek()) || at(Token::EndOfInput))
         failIncurably("a word after '<<<'");
     if (at(Token::Identifier) && peek().text.starts_with("..."))
-        fail(peek().range, "'<<<' takes one word", "write <<< (join \"\\n\" list)");
+        fail(peek().range, "'<<<' takes one word", R"(write <<< (join "\n" list))");
     if (_failed)
         return errorExpr();
     auto argument = parseCommandArgument(CommandPart::Target);
@@ -380,7 +380,10 @@ void Parser::refuseHereOperators(std::size_t firstToken)
         return;
     }
     if constexpr (HereDocuments == HereDocumentSupport::Refused)
-        return refuseHereDocument(place);
+    {
+        refuseHereDocument(place);
+        return;
+    }
     fail(place,
          "'<<' in front of a word starts a here-document, which cannot stand here",
          "write '&' in front of a command, or a blank behind '<<' to compose functions");

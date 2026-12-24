@@ -579,7 +579,7 @@ namespace
         std::optional<SessionFile> file = std::nullopt; ///< What file it is; nothing for a part of a line.
         FileNames const* fileNames = nullptr; ///< Of a file with several parts what these see; else null.
         /// What only the parts of that file see, by the names in the interface.
-        std::vector<std::string> privateNames = {};
+        std::vector<std::string> privateNames;
         ModuleInterface missing; ///< What it should have defined but did not, once it is finished.
     };
 

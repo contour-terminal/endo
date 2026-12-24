@@ -168,12 +168,16 @@ std::string hintForFormerName(ShellProperty const& property,
     auto const instead = isAssigned ? valueFor(property, catalogue, *value) : std::nullopt;
     auto const isText = isAssigned && std::holds_alternative<syntax::StringLit>(valueOf(*value).node);
     auto const cases = isText && !instead ? casesOf(property, catalogue) : std::vector<std::string_view> {};
-    auto const text =
-        instead ? std::format("{} <- {}", property.name, *instead)
-        : !cases.empty()
-            ? std::format(
-                  "{} <- {}.{}; the cases are {}", property.name, property.type, cases.front(), listed(cases))
-            : std::string { property.name };
+    auto text = std::string { property.name };
+    if (instead)
+    {
+        text = std::format("{} <- {}", property.name, *instead);
+    }
+    else if (!cases.empty())
+    {
+        text = std::format(
+            "{} <- {}.{}; the cases are {}", property.name, property.type, cases.front(), listed(cases));
+    }
     return syntax::filled(isPossible ? "write {}" : "write in init.endo: {}", text);
 }
 

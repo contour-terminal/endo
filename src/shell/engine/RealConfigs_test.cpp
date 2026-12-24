@@ -41,16 +41,16 @@ class KeptMessages final: public PromptMessages
 
     void show(frontend::Diagnostic const& diagnostic, std::string_view /*source*/) override
     {
-        all += diagnostic.message + "\n";
+        _all += diagnostic.message + "\n";
     }
 
-    void show(std::string_view text) override { all += std::format("{}\n", text); }
+    void show(std::string_view text) override { _all += std::format("{}\n", text); }
 
     /// @return What was shown since the last call.
-    std::string take() { return std::exchange(all, {}); }
+    std::string take() { return std::exchange(_all, {}); }
 
   private:
-    std::string all;
+    std::string _all;
 };
 
 /// A prompt with directory configs, its trust in them, the real front end and real files. The home folder is

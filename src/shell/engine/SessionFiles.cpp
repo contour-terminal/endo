@@ -483,8 +483,11 @@ std::expected<SessionFiles::Judged, std::string> SessionFiles::judge(
             "warning: cannot read {}: {}", inQuotes(config), frontend::printable(texts.error())) };
     auto const isAllowed = (*entry)->decision == TrustDecision::Allowed;
     auto const isSame = hashOf(config.parent_path(), (*texts)->files()) == (*entry)->hash;
-    auto const trust = isSame ? (isAllowed ? Trust::Allowed : Trust::Denied)
-                              : (isAllowed ? Trust::Changed : Trust::Undecided);
+    auto trust = Trust::Undecided;
+    if (isSame)
+        trust = isAllowed ? Trust::Allowed : Trust::Denied;
+    else if (isAllowed)
+        trust = Trust::Changed;
     return Judged { .trust = trust, .config = *std::move(texts) };
 }
 

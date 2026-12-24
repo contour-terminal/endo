@@ -75,7 +75,10 @@ struct Read
             auto const* const string = part.value ? std::get_if<StringLit>(&part.value->node) : nullptr;
             auto const isSpecial = part.kind == WordPartKind::Glob || part.kind == WordPartKind::Braces
                                    || part.kind == WordPartKind::Home;
-            word += isSpecial ? "<" + part.text + ">" : string != nullptr ? string->value : part.text;
+            if (isSpecial)
+                word += "<" + part.text + ">";
+            else
+                word += string != nullptr ? string->value : part.text;
         }
     };
     for (auto const& stage: command->stages)
@@ -215,7 +218,7 @@ TEST_CASE("PromptEscape: a backslash at the end of the text", "[frontend][prompt
 {
     for (auto const* const text: { "docker run \\",
                                    "echo a\\",
-                                   "echo \"a\"\\",
+                                   R"(echo "a"\)",
                                    "echo a\\ \\",
                                    "echo a | \\",
                                    "echo a > \\",

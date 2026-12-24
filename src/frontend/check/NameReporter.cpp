@@ -443,11 +443,10 @@ void NameReporter::reportMissing(SourceRange range,
                 auto closest = ClosestName { name };
                 if (takeSearch())
                     considerNames(closest, *lookup.module, kinds, Audience::Public, PartPlace::Behind);
-                auto const property =
-                    std::ranges::find(ShellProperties, lookup.module->path(), &ShellProperty::type);
-                return closest.best().empty() && property != ShellProperties.end()
-                           ? casesHint(*property, _catalogue)
-                           : didYouMean(closest.best());
+                auto const* const property =
+                    syntax::findRow(ShellProperties, lookup.module->path(), &ShellProperty::type);
+                return closest.best().empty() && property != nullptr ? casesHint(*property, _catalogue)
+                                                                     : didYouMean(closest.best());
             });
         return;
     }

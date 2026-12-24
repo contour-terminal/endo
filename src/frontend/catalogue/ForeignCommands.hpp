@@ -63,7 +63,7 @@ namespace detail
         inline constexpr auto JobHint = std::string_view { "files have no jobs in the background" };
         inline constexpr auto ExitHint = std::string_view { "a script ends with exit 0" };
         inline constexpr auto BindHint =
-            std::string_view { "write (Shell.bind \"ctrl+y\" \"yank\")? in init.endo" };
+            std::string_view { R"(write (Shell.bind "ctrl+y" "yank")? in init.endo)" };
     } // namespace in_file
 } // namespace detail
 

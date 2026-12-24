@@ -51,9 +51,6 @@
 #if defined(ENDO_ISOLINE_SHELL) && ENDO_ISOLINE_SHELL
     #include <lsp/StrictLspServer.hpp>
 
-    #include <core/platform/NativeFileSystem.hpp>
-    #include <core/platform/Types.hpp>
-
     #include <filesystem>
     #include <ranges>
     #include <utility>

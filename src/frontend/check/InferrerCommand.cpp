@@ -141,7 +141,7 @@ std::optional<PromptOnlyText> promptOnlyText(std::string_view name, std::span<st
     if (name == "bind" && (words.empty() || words.front().starts_with('-')))
         text.hint = "files can only make a binding, with Shell.bind in init.endo";
     else if (name == "bind" && words.size() == 2)
-        text.hint = std::format("write (Shell.bind \"{}\" \"{}\")? in init.endo",
+        text.hint = std::format(R"(write (Shell.bind "{}" "{}")? in init.endo)",
                                 syntax::shownCode(words[0]),
                                 syntax::shownCode(words[1]));
     return text;

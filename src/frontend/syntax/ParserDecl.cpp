@@ -209,7 +209,7 @@ bool Parser::failLineOfShell()
     {
         fail(token.range,
              "'bind' is only available at the prompt",
-             std::format("write (Shell.bind \"{}\" \"{}\")? in init.endo",
+             std::format(R"(write (Shell.bind "{}" "{}")? in init.endo)",
                          shownCode(words[1]),
                          words.size() > 2 ? shownCode(words[2]) : std::string_view { "yank" }));
         return true;

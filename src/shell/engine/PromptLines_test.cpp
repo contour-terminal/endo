@@ -237,7 +237,7 @@ struct Fixture
 /// The real front end and engine together.
 struct RealPrompt
 {
-    std::vector<std::filesystem::path> moduleFolders = {}; ///< Where every line finds modules.
+    std::vector<std::filesystem::path> moduleFolders; ///< Where every line finds modules.
     TestSurroundings around;
     Engine engine = Engine::create(around.get()).value();
     endo::frontend::PromptFrontEnd frontEnd { endo::frontend::Catalogue::builtIn(),
@@ -280,11 +280,11 @@ struct RealPrompt
 
     /// Runs a session file.
     /// @return The same as run().
-    std::string runFile(std::string source,
+    std::string runFile(std::string const& source,
                         endo::frontend::SessionFile kind = endo::frontend::SessionFile::Init,
                         Layer layer = Layer::Prompt)
     {
-        auto const result = lines.runFile(std::move(source), "/home/init.endo", kind, layer);
+        auto const result = lines.runFile(source, "/home/init.endo", kind, layer);
         auto text = std::format("{} ", result.exitCode) + around.output.take();
         for (auto const& message: messages.take())
             text += message + "; ";
@@ -467,8 +467,8 @@ struct Place
 {
     std::vector<std::string> head; ///< The lines up to the text. `{}` stands for the operator and its word.
     Here here {};
-    std::string afterText {}; ///< What a `|`, `&&` or `\` of the head needs behind the text.
-    std::string printed {};   ///< What the head prints; `T` stands for the text.
+    std::string afterText; ///< What a `|`, `&&` or `\` of the head needs behind the text.
+    std::string printed;   ///< What the head prints; `T` stands for the text.
 };
 
 TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
@@ -555,7 +555,9 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
             expected.replace(at, 1, "@\n# t\n");
     }
     else if (here == Here::Nothing)
+    {
         expected = place.printed;
+    }
     auto const rest = std::string { isClosed ? "one\ntwo\nthree\n" : "" };
     auto const isRefused = here == Here::Refuses || !isClosed;
     CAPTURE(joined(lines));
@@ -1313,6 +1315,15 @@ using NamesByKind = std::set<std::string>;
     return shown;
 }
 
+/// @return The letter that stands for a kind of name in namesIn().
+[[nodiscard]] char letterOf(endo::frontend::NameKind kind)
+{
+    using endo::frontend::NameKind;
+    if (kind == NameKind::Type)
+        return 't';
+    return kind == NameKind::Module ? 'm' : 'v';
+}
+
 /// @return What the prompt finds in a layer.
 [[nodiscard]] NamesByKind namesIn(endo::frontend::PromptFrontEnd const& frontEnd, Layer layer)
 {
@@ -1320,11 +1331,7 @@ using NamesByKind = std::set<std::string>;
     auto names = NamesByKind {};
     for (auto const& each: frontEnd.scope().names())
         if (each.layer == layer)
-            names.insert(std::format("{} {}",
-                                     each.kind == NameKind::Type     ? 't'
-                                     : each.kind == NameKind::Module ? 'm'
-                                                                     : 'v',
-                                     each.name));
+            names.insert(std::format("{} {}", letterOf(each.kind), each.name));
     return names;
 }
 
@@ -1359,117 +1366,121 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
     auto const samples = std::vector<ConfigSample> {
         // A link, and a module beside it.
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
-                     { "p/Tools.endo", Text } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\nlet a = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text } },
           .target = "p/cfg/real.endo",
           .modules = { "p/Tools.endo" } },
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\nlet a = 1\n" },
-                     { "p/Tools.endo", Text },
-                     { "lib/Tools.endo", "let harmless = 1\n" } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\nlet a = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text },
+                     { .path = "lib/Tools.endo", .text = "let harmless = 1\n" } },
           .target = "p/cfg/real.endo",
           .modules = { "p/Tools.endo" } },
         { .config = Config,
-          .files = { { "p/cfg/real.endo", "import Tools\nopen Tools\n" },
-                     { "p/cfg/Tools.endo", "let real = 1\n" },
-                     { "p/Tools.endo", Text } },
+          .files = { { .path = "p/cfg/real.endo", .text = "import Tools\nopen Tools\n" },
+                     { .path = "p/cfg/Tools.endo", .text = "let real = 1\n" },
+                     { .path = "p/Tools.endo", .text = Text } },
           .target = "p/cfg/real.endo",
           .modules = { "p/cfg/Tools.endo" } },
         // Modules beside it, and some of the user.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nimport Mine\nopen Mine\nlet a = Tools.b\n" },
-                     { "p/Tools.endo", "import Deep.Text\nlet b = Deep.Text.c\n" },
-                     { "p/Deep/Text.endo", "let c = 1\n" },
-                     { "lib/Mine.endo", "import Other\nlet d = Other.e\n" },
-                     { "lib/Other.endo", "let e = 1\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\nimport Mine\nopen Mine\nlet a = Tools.b\n" },
+                     { .path = "p/Tools.endo", .text = "import Deep.Text\nlet b = Deep.Text.c\n" },
+                     { .path = "p/Deep/Text.endo", .text = "let c = 1\n" },
+                     { .path = "lib/Mine.endo", .text = "import Other\nlet d = Other.e\n" },
+                     { .path = "lib/Other.endo", .text = "let e = 1\n" } },
           .target = {},
           .modules = { "p/Deep/Text.endo", "p/Tools.endo" } },
         // A project that lies below the module folder.
         { .config = "lib/Cloned/.local-env.endo",
-          .files = { { "lib/Cloned/.local-env.endo", "import Tools\nopen Tools\n" },
-                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
-                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Tools\nopen Tools\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "import Near\nlet ls = Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
         { .config = "lib/Cloned/.local-env.endo",
-          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Tools\n" },
-                     { "lib/Cloned/Tools.endo", "import Near\nlet ls = Near.a\n" },
-                     { "lib/Cloned/Near.endo", "let a = 1\n" } },
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Cloned.Tools\nimport Tools\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "import Near\nlet ls = Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
         // It imports itself through the module folder.
         { .config = "lib/Cloned/.local-env.endo",
-          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Mine\n" },
-                     { "lib/Cloned/Tools.endo", "import Cloned.Near\nlet ls = Cloned.Near.a\n" },
-                     { "lib/Cloned/Near.endo", "let a = 1\n" },
-                     { "lib/Mine.endo", "let b = 1\n" } },
+          .files = { { .path = "lib/Cloned/.local-env.endo", .text = "import Cloned.Tools\nimport Mine\n" },
+                     { .path = "lib/Cloned/Tools.endo",
+                       .text = "import Cloned.Near\nlet ls = Cloned.Near.a\n" },
+                     { .path = "lib/Cloned/Near.endo", .text = "let a = 1\n" },
+                     { .path = "lib/Mine.endo", .text = "let b = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
         // The same from a folder of the clone, and by way of a module of the user.
         { .config = "lib/Cloned/sub/.local-env.endo",
-          .files = { { "lib/Cloned/sub/.local-env.endo", "import Mine\n" },
-                     { "lib/Mine.endo", "import Cloned.Tools\nlet b = Cloned.Tools.ls\n" },
-                     { "lib/Cloned/Tools.endo", "let ls = 1\n" } },
+          .files = { { .path = "lib/Cloned/sub/.local-env.endo", .text = "import Mine\n" },
+                     { .path = "lib/Mine.endo", .text = "import Cloned.Tools\nlet b = Cloned.Tools.ls\n" },
+                     { .path = "lib/Cloned/Tools.endo", .text = "let ls = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Tools.endo" } },
         // A module folder below the config.
         { .config = ".local-env.endo",
-          .files = { { ".local-env.endo", "import Mine\n" }, { "lib/Mine.endo", "let b = 1\n" } },
+          .files = { { .path = ".local-env.endo", .text = "import Mine\n" },
+                     { .path = "lib/Mine.endo", .text = "let b = 1\n" } },
           .target = {},
           .modules = { "lib/Mine.endo" } },
         // Mistakes.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "let x = 1\nlet y: i64 = \"a\"\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "let x = 1\nlet y: i64 = \"a\"\n" } },
           .target = {},
           .modules = {},
           .isFaulty = true },
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
-                     { "p/Tools.endo", "import Mine\nlet ls = Mine.b\n" },
-                     { "lib/Mine.endo", "let a = 1\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Tools\nlet x = 1\n" },
+                     { .path = "p/Tools.endo", .text = "import Mine\nlet ls = Mine.b\n" },
+                     { .path = "lib/Mine.endo", .text = "let a = 1\n" } },
           .target = {},
           .modules = { "p/Tools.endo" },
           .isFaulty = true },
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Nowhere\nlet x = 1\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Nowhere\nlet x = 1\n" } },
           .target = {},
           .modules = {},
           .isFaulty = true },
         // Variables of the environment.
         { .config = Config,
-          .files = { { "p/.local-env.endo",
-                       "import Tools\n"
-                       "let export OWN = \"a\"\n"
-                       "module M =\n"
-                       "    let export INNER = \"b\"\n"
-                       "    module Deep =\n"
-                       "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet path = Near.a\n" },
-                     { "p/Near.endo", "let a = \"/nowhere\"\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\n"
+                               "let export OWN = \"a\"\n"
+                               "module M =\n"
+                               "    let export INNER = \"b\"\n"
+                               "    module Deep =\n"
+                               "        let export DEEPEST = \"c\"\n" },
+                     { .path = "p/Tools.endo", .text = "import Near\nlet path = Near.a\n" },
+                     { .path = "p/Near.endo", .text = "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
         // A module cannot set one, so nothing of this runs.
         { .config = Config,
-          .files = { { "p/.local-env.endo", "import Tools\nlet x = 1\n" },
-                     { "p/Tools.endo", "let export PATH = \"/nowhere\"\n" } },
+          .files = { { .path = "p/.local-env.endo", .text = "import Tools\nlet x = 1\n" },
+                     { .path = "p/Tools.endo", .text = "let export PATH = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Tools.endo" },
           .isFaulty = true },
         // Types, with their cases and functions.
         { .config = Config,
-          .files = { { "p/.local-env.endo",
-                       "import Tools\n"
-                       "open Tools\n"
-                       "type Port = i64 where self > 0\n"
-                       "type Side = | Left | Right of i64\n"
-                       "type Row = { a: i64 }\n"
-                       "module M =\n"
-                       "    type Inner = i64 where self > 1\n"
-                       "open M\n"
-                       "let (one, two) = (1, 2)\n"
-                       "let p with get () = 1\n"
-                       "let private hidden = 1\n" },
-                     { "p/Tools.endo", "type Count = i64 where self > 2\nlet private secret = 1\n" } },
+          .files = { { .path = "p/.local-env.endo",
+                       .text = "import Tools\n"
+                               "open Tools\n"
+                               "type Port = i64 where self > 0\n"
+                               "type Side = | Left | Right of i64\n"
+                               "type Row = { a: i64 }\n"
+                               "module M =\n"
+                               "    type Inner = i64 where self > 1\n"
+                               "open M\n"
+                               "let (one, two) = (1, 2)\n"
+                               "let p with get () = 1\n"
+                               "let private hidden = 1\n" },
+                     { .path = "p/Tools.endo",
+                       .text = "type Count = i64 where self > 2\nlet private secret = 1\n" } },
           .target = {},
           .modules = { "p/Tools.endo" } },
     };

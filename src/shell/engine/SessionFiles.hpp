@@ -45,7 +45,7 @@ struct SessionPlaces
     /// The same for the completers that Endo ships. Each is named like the only command that it is for.
     std::vector<std::filesystem::path> shippedCompleterFolders;
     /// Where the shell looks for modules, wherever a file lies: the user's own and those that come with Endo.
-    std::vector<std::filesystem::path> moduleFolders = {};
+    std::vector<std::filesystem::path> moduleFolders;
     /// The last folder in which configs are looked for on the way up; without it there are none, and
     /// `dirconfig` refuses to work.
     std::optional<std::filesystem::path> home;
@@ -94,7 +94,7 @@ class SessionFiles final: public PartFollower
         std::function<std::optional<std::string>(std::string_view text)> ask;
         /// Says that `init.endo` still runs, once if that takes long. Is called in another thread and must
         /// not throw; empty if nobody waits.
-        std::function<void()> tellSlowStart = {};
+        std::function<void()> tellSlowStart;
     };
 
     /// @param parts What it works with.

@@ -256,11 +256,17 @@ namespace
                 target = ImportRef { .module = std::string { _session }, .name = *name };
             }
             else if (auto* const type = std::get_if<TypeRef>(&*target))
+            {
                 ofType(*type);
+            }
             else if (auto* const item = std::get_if<CaseRef>(&*target))
+            {
                 ofType(item->type);
+            }
             else if (auto* const attempt = std::get_if<TryRef>(&*target))
+            {
                 ofType(attempt->type);
+            }
             return true;
         }
 

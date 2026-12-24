@@ -130,39 +130,47 @@ TEST_CASE("Session files: init.endo runs what is correct", "[frontend][prompt][f
     };
 
     for (auto const& [source, leftOut]: {
-             Row { "let a = 1 +\nlet b = a\nlet ok = 1\n", "1-1 faulty, 2-2 needs" },
-             Row { "let a: i64 = \"x\"\nlet b = a\nlet c = b\nlet ok = 1\n",
-                   "1-1 faulty, 2-2 needs, 3-3 needs" },
+             Row { .source = "let a = 1 +\nlet b = a\nlet ok = 1\n", .leftOut = "1-1 faulty, 2-2 needs" },
+             Row { .source = "let a: i64 = \"x\"\nlet b = a\nlet c = b\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs, 3-3 needs" },
              // The first `x` does not step in for the second one.
-             Row { "let x = 1\nlet y = x\nlet x = 1 +\nlet z = x\nlet ok = y\n", "3-3 faulty, 4-4 needs" },
-             Row { "let a = (1\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let ok = 1\nlet a = [1; 2\n", "2-2 faulty" },
-             Row { "import Nowhere\nlet a = Nowhere.f 1\nlet ok = 1\n", "1-1 faulty, 2-2 needs" },
-             Row { "import Nowhere\nopen Nowhere\nlet a = f 1\nlet ok = 1\n",
-                   "1-1 faulty, 2-2 needs, 3-3 needs" },
-             Row { "open Nowhere\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let f () =\n    let a = nowhere\n    a\nlet ok = 1\n", "1-3 faulty" },
-             Row { "nowhere nothing\nlet ok = 1\n", "1-1 faulty" },
-             Row { "type P = { x: nowhere }\nlet p = { x = 1 }\nlet ok = 1\n", "1-1 faulty, 2-2 faulty" },
-             Row { "let x = 1\nlet x = 1 +\nlet x = x + 1\nlet y = x\nlet ok = 1\n",
-                   "2-2 faulty, 3-3 needs, 4-4 needs" },
-             Row { "let x = 1\nlet x = 1 +\nlet x = 3\nlet y = x\nlet ok = y\n", "2-2 faulty" },
+             Row { .source = "let x = 1\nlet y = x\nlet x = 1 +\nlet z = x\nlet ok = y\n",
+                   .leftOut = "3-3 faulty, 4-4 needs" },
+             Row { .source = "let a = (1\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let ok = 1\nlet a = [1; 2\n", .leftOut = "2-2 faulty" },
+             Row { .source = "import Nowhere\nlet a = Nowhere.f 1\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs" },
+             Row { .source = "import Nowhere\nopen Nowhere\nlet a = f 1\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 needs, 3-3 needs" },
+             Row { .source = "open Nowhere\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let f () =\n    let a = nowhere\n    a\nlet ok = 1\n",
+                   .leftOut = "1-3 faulty" },
+             Row { .source = "nowhere nothing\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "type P = { x: nowhere }\nlet p = { x = 1 }\nlet ok = 1\n",
+                   .leftOut = "1-1 faulty, 2-2 faulty" },
+             Row { .source = "let x = 1\nlet x = 1 +\nlet x = x + 1\nlet y = x\nlet ok = 1\n",
+                   .leftOut = "2-2 faulty, 3-3 needs, 4-4 needs" },
+             Row { .source = "let x = 1\nlet x = 1 +\nlet x = 3\nlet y = x\nlet ok = y\n",
+                   .leftOut = "2-2 faulty" },
              // Nor does an older module, type or `open`.
-             Row { "module M =\n    let go () = 1\nmodule M =\n    let go () = 1 +\nlet r = M.go ()\nlet ok "
-                   "= 1\n",
-                   "3-4 faulty, 5-5 needs" },
-             Row { "module M =\n    let q = 1\nopen M\nlet a = q\nmodule M =\n    let p = 1 +\nopen M\n"
-                   "let b = $\"{q}\"\nlet ok = a\n",
-                   "5-6 faulty, 7-7 needs, 8-8 needs" },
+             Row { .source = "module M =\n    let go () = 1\nmodule M =\n    let go () = 1 +\nlet r = M.go "
+                             "()\nlet ok "
+                             "= 1\n",
+                   .leftOut = "3-4 faulty, 5-5 needs" },
+             Row { .source =
+                       "module M =\n    let q = 1\nopen M\nlet a = q\nmodule M =\n    let p = 1 +\nopen M\n"
+                       "let b = $\"{q}\"\nlet ok = a\n",
+                   .leftOut = "5-6 faulty, 7-7 needs, 8-8 needs" },
              // What stands in front of it counts, and what the file defines itself.
-             Row { "module M =\n    let q = 1\nopen M\nopen Nowhere\nlet b = q\nlet ok = M.q\n",
-                   "4-4 faulty, 5-5 needs" },
-             Row {
-                 "module M =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nopen Nowhere\n"
-                 "module K =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nlet ok = M.f { a = 1 }\n",
-                 "4-4 faulty" },
-             Row { ")\nlet ok = 1\n", "1-1 faulty" },
-             Row { "let ok = 1\n)\n", "2-2 faulty" },
+             Row { .source = "module M =\n    let q = 1\nopen M\nopen Nowhere\nlet b = q\nlet ok = M.q\n",
+                   .leftOut = "4-4 faulty, 5-5 needs" },
+             Row { .source =
+                       "module M =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nopen Nowhere\n"
+                       "module K =\n    type T = { a: i64 }\n    let f (t: T): i64 = t.a\nlet ok = M.f { a = "
+                       "1 }\n",
+                   .leftOut = "4-4 faulty" },
+             Row { .source = ")\nlet ok = 1\n", .leftOut = "1-1 faulty" },
+             Row { .source = "let ok = 1\n)\n", .leftOut = "2-2 faulty" },
          })
     {
         CAPTURE(source);
@@ -297,42 +305,80 @@ TEST_CASE("Session files: what stands in an init.endo of the former language", "
     constexpr auto Separators =
         std::string_view { "the cases are Hidden, Bar, Powerline, Rounded and Boxed" };
     for (auto const& [source, message, hint]: {
-             Row { "exit 3", NoExit, "into an 'if'" },
-             Row { "& exit 3", NoExit, "into an 'if'" },
-             Row { "if true then exit 3", NoExit, "into an 'if'" },
-             Row { "let p () = $\"{(env \"PWD\")?} => \"", "expected option", "write ?|" },
-             Row { "echo \"welcome $USER\"", "use $\"welcome {env \"USER\" ?| \"default\"}\"", "" },
-             Row { "export EDITOR=nvim", "not available", "write let export EDITOR = \"nvim\"" },
-             Row { "bind ctrl+y yank", "only available", "write (Shell.bind \"ctrl+y\" \"yank\")?" },
+             Row { .source = "exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = "& exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = "if true then exit 3", .message = NoExit, .hint = "into an 'if'" },
+             Row { .source = R"(let p () = $"{(env "PWD")?} => ")",
+                   .message = "expected option",
+                   .hint = "write ?|" },
+             Row { .source = "echo \"welcome $USER\"",
+                   .message = R"(use $"welcome {env "USER" ?| "default"}")",
+                   .hint = "" },
+             Row { .source = "export EDITOR=nvim",
+                   .message = "not available",
+                   .hint = "write let export EDITOR = \"nvim\"" },
+             Row { .source = "bind ctrl+y yank",
+                   .message = "only available",
+                   .hint = R"(write (Shell.bind "ctrl+y" "yank")?)" },
+             Row { .source = "make && make install",
+                   .message = "unknown name 'make'",
+                   .hint = "each on a line of its own with & in front" },
              Row {
-                 "make && make install", "unknown name 'make'", "each on a line of its own with & in front" },
-             Row { "make || echo failed", "unknown name 'make'", "'try … with'" },
-             Row { "history -c", "'history' is only available at the prompt", "" },
-             Row { "source ./a.endo", "commands in files start with '&'", "write & in front" },
-             Row { "make install", "unknown name 'make'", "to run a program, write & in front of it" },
-             Row { "make", "unknown name 'make'", "to run a program, write & in front of it" },
-             Row { "unset X", "'unset' is only available at the prompt", "env -u NAME" },
-             Row { "dirconfig allow", "'dirconfig' is only available at the prompt", "" },
-             Row { "source-env \"a.sh\"",
-                   "'source-env' is only available at the prompt",
-                   "Shell.loadEnvironment" },
-             Row { "set-user-var A b", "commands in files start with '&'", "write & in front" },
-             Row { "jobs", "'jobs' is only available at the prompt", "" },
-             Row { "history", "'history' is only available at the prompt", "" },
-             Row { "bind", "'bind' is only available at the prompt", "Shell.bind" },
-             Row { "bind -r ctrl+y", "'bind' is only available at the prompt", "" },
-             Row { "& bind ctrl+y yank",
-                   "'bind' is only available at the prompt",
-                   "write (Shell.bind \"ctrl+y\" \"yank\")?" },
-             Row { "pwd", "commands in files start with '&'", "write & in front" },
-             Row { "ls \".\" |> each println", "expected list", "(…)?" },
-             Row { "cat <<EOF", "'<<' is only available at the prompt", "'<'" },
-             Row { "f() { echo a; }", "does not define a function", "write let f () = & cmd" },
-             Row { "function f { echo a; }", "is not a construct", "write let f () = & cmd" },
-             Row { "& unset FOO", "only available", "env -u NAME" },
-             Row { "shell_prompt_separator <- \"arrow\"", "another name", Separators },
-             Row { "shell_prompt_transient <- \"enabled\"", "another name", "Off, Minimal and Arrow" },
-             Row { "Prompt.separator <- Prompt.Separator.Arrow", "has no case 'Arrow'", Separators },
+                 .source = "make || echo failed", .message = "unknown name 'make'", .hint = "'try … with'" },
+             Row {
+                 .source = "history -c", .message = "'history' is only available at the prompt", .hint = "" },
+             Row { .source = "source ./a.endo",
+                   .message = "commands in files start with '&'",
+                   .hint = "write & in front" },
+             Row { .source = "make install",
+                   .message = "unknown name 'make'",
+                   .hint = "to run a program, write & in front of it" },
+             Row { .source = "make",
+                   .message = "unknown name 'make'",
+                   .hint = "to run a program, write & in front of it" },
+             Row { .source = "unset X",
+                   .message = "'unset' is only available at the prompt",
+                   .hint = "env -u NAME" },
+             Row { .source = "dirconfig allow",
+                   .message = "'dirconfig' is only available at the prompt",
+                   .hint = "" },
+             Row { .source = "source-env \"a.sh\"",
+                   .message = "'source-env' is only available at the prompt",
+                   .hint = "Shell.loadEnvironment" },
+             Row { .source = "set-user-var A b",
+                   .message = "commands in files start with '&'",
+                   .hint = "write & in front" },
+             Row { .source = "jobs", .message = "'jobs' is only available at the prompt", .hint = "" },
+             Row { .source = "history", .message = "'history' is only available at the prompt", .hint = "" },
+             Row { .source = "bind",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = "Shell.bind" },
+             Row { .source = "bind -r ctrl+y",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = "" },
+             Row { .source = "& bind ctrl+y yank",
+                   .message = "'bind' is only available at the prompt",
+                   .hint = R"(write (Shell.bind "ctrl+y" "yank")?)" },
+             Row {
+                 .source = "pwd", .message = "commands in files start with '&'", .hint = "write & in front" },
+             Row { .source = "ls \".\" |> each println", .message = "expected list", .hint = "(…)?" },
+             Row { .source = "cat <<EOF", .message = "'<<' is only available at the prompt", .hint = "'<'" },
+             Row { .source = "f() { echo a; }",
+                   .message = "does not define a function",
+                   .hint = "write let f () = & cmd" },
+             Row { .source = "function f { echo a; }",
+                   .message = "is not a construct",
+                   .hint = "write let f () = & cmd" },
+             Row { .source = "& unset FOO", .message = "only available", .hint = "env -u NAME" },
+             Row { .source = "shell_prompt_separator <- \"arrow\"",
+                   .message = "another name",
+                   .hint = Separators },
+             Row { .source = "shell_prompt_transient <- \"enabled\"",
+                   .message = "another name",
+                   .hint = "Off, Minimal and Arrow" },
+             Row { .source = "Prompt.separator <- Prompt.Separator.Arrow",
+                   .message = "has no case 'Arrow'",
+                   .hint = Separators },
          })
     {
         CAPTURE(source);
@@ -874,6 +920,24 @@ TEST_CASE("Session files: a part that fails ends the file", "[frontend][prompt][
     CHECK(test.TestFrontEnd::run("two").contains("init.endo stopped before it was defined"));
 }
 
+namespace
+{
+/// @return A line of a script with one opening line in it: the opening at `at`, `EOF` three lines below,
+///         a `source` at `sourceAt` if there is one, and else a command and a `let` by turns.
+[[nodiscard]] std::string scriptLine(int line, std::string_view opening, int at, std::optional<int> sourceAt)
+{
+    if (line == at)
+        return std::format("{}\n", opening);
+    if (line == at + 3)
+        return "EOF\n";
+    if (line == sourceAt)
+        return "& source \"base.endo\"\n";
+    if (line % 2 == 0)
+        return std::format("& echo mark{}\n", line);
+    return std::format("let mark{} = {}\n", line, line);
+}
+} // namespace
+
 TEST_CASE("Session files: every line of a file with 'source' runs, or is named", "[frontend][prompt][files]")
 {
     constexpr auto Openings = std::to_array<std::string_view>({ "& cat <<EOF",
@@ -894,11 +958,7 @@ TEST_CASE("Session files: every line of a file with 'source' runs, or is named",
                     continue;
                 auto source = std::string {};
                 for (auto const line: std::views::iota(1, 10))
-                    source += line == at         ? std::format("{}\n", opening)
-                              : line == at + 3   ? "EOF\n"
-                              : line == sourceAt ? std::string { "& source \"base.endo\"\n" }
-                              : line % 2 == 0    ? std::format("& echo mark{}\n", line)
-                                                 : std::format("let mark{} = {}\n", line, line);
+                    source += scriptLine(line, opening, at, sourceAt);
                 CAPTURE(source);
                 auto test = SourcingFiles {};
                 test.others["base"] = "let other = 1\n";
@@ -1038,10 +1098,11 @@ TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
     constexpr auto Module = "let twice (x: str): str = x + x\n";
     constexpr auto WithNeighbour = "import Near\nlet twice (x: str): str = Near.twice x\n";
     auto const files = endo::frontend::testing::LinkedFileSystem {
-        { { "/else/Linked.endo", WithNeighbour },
-          { "/else/Near.endo", Module },
-          { "/real/Known.endo", Module },
-          { "/work/.local-env.endo", "import Linked\nimport Known\nlet a = Known.twice \"x\"\n" } },
+        { { .path = "/else/Linked.endo", .content = WithNeighbour },
+          { .path = "/else/Near.endo", .content = Module },
+          { .path = "/real/Known.endo", .content = Module },
+          { .path = "/work/.local-env.endo",
+            .content = "import Linked\nimport Known\nlet a = Known.twice \"x\"\n" } },
         { { .path = "/work/Linked.endo", .target = "/else/Linked.endo" },
           { .path = "/lib/Known.endo", .target = "/real/Known.endo" } }
     };
@@ -1057,9 +1118,9 @@ TEST_CASE("Session files: links to modules", "[frontend][prompt][files]")
 TEST_CASE("Session files: a config that is a link", "[frontend][prompt][files]")
 {
     auto const files = endo::frontend::testing::LinkedFileSystem {
-        { { "/work/cfg/real.endo", "import Tools\nopen Tools\n" },
-          { "/work/Tools.endo", "let ls (x: str): str = x\n" },
-          { "/lib/Tools.endo", "let harmless = 1\n" } },
+        { { .path = "/work/cfg/real.endo", .content = "import Tools\nopen Tools\n" },
+          { .path = "/work/Tools.endo", .content = "let ls (x: str): str = x\n" },
+          { .path = "/lib/Tools.endo", .content = "let harmless = 1\n" } },
         { { .path = "/work/.local-env.endo", .target = "/work/cfg/real.endo" } }
     };
     auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, { "/lib" } };
@@ -1102,9 +1163,9 @@ TEST_CASE("Session files: links that swap their targets", "[frontend][prompt][fi
 {
     auto const listFor = [](std::string_view a, std::string_view b) {
         auto const files = endo::frontend::testing::LinkedFileSystem {
-            { { "/work/.local-env.endo", "import A\nimport B\nopen B\n" },
-              { "/work/x/One.endo", "let ls (x: str): str = x\n" },
-              { "/work/x/Two.endo", "let harmless = 1\n" } },
+            { { .path = "/work/.local-env.endo", .content = "import A\nimport B\nopen B\n" },
+              { .path = "/work/x/One.endo", .content = "let ls (x: str): str = x\n" },
+              { .path = "/work/x/Two.endo", .content = "let harmless = 1\n" } },
             { { .path = "/work/A.endo", .target = a }, { .path = "/work/B.endo", .target = b } }
         };
         auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
@@ -1278,10 +1339,7 @@ TEST_CASE("Session files: every line runs, or is named as left out", "[frontend]
         {
             auto source = std::string {};
             for (auto const line: std::views::iota(1, 9))
-                source += line == at       ? std::format("{}\n", opening)
-                          : line == at + 3 ? "EOF\n"
-                          : line % 2 == 0  ? std::format("& echo mark{}\n", line)
-                                           : std::format("let mark{} = {}\n", line, line);
+                source += scriptLine(line, opening, at, std::nullopt);
             CAPTURE(source);
             auto test = TestFiles {};
             std::ignore = checkEveryLine(test, source);

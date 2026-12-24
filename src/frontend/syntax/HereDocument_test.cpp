@@ -426,18 +426,18 @@ TEST_CASE("HereDocument: all readers of a source agree on where a text ends", "[
     };
 
     for (auto const& [line, texts, isClosed]: std::initializer_list<Case> {
-             { "cat <<X", "a\nX", true },
-             { "cat <<-X", "\ta\n\t\tX", true },
-             { "cat <<-X", "a\n  X", false },
-             { "cat <<'X Y'", "a\\\nX Y", true },
-             { "cat <<\"X\"", "$a\nX\r", true },
-             { "cat <<X", "a\\\nX", false },
-             { "cat <<A <<B", "a\nA\nb\nB", true },
-             { "cat <<A; cat <<B", "A\nb", false },
-             { "cat <<A && cat <<B", "a\nA\nb", false },
-             { "cat <<X", "x\n X\nX ", false },
-             { "cat <<E\"O\"F", "E\nEOF", true },
-             { "cat << X", "", false },
+             { .line = "cat <<X", .texts = "a\nX", .isClosed = true },
+             { .line = "cat <<-X", .texts = "\ta\n\t\tX", .isClosed = true },
+             { .line = "cat <<-X", .texts = "a\n  X", .isClosed = false },
+             { .line = "cat <<'X Y'", .texts = "a\\\nX Y", .isClosed = true },
+             { .line = "cat <<\"X\"", .texts = "$a\nX\r", .isClosed = true },
+             { .line = "cat <<X", .texts = "a\\\nX", .isClosed = false },
+             { .line = "cat <<A <<B", .texts = "a\nA\nb\nB", .isClosed = true },
+             { .line = "cat <<A; cat <<B", .texts = "A\nb", .isClosed = false },
+             { .line = "cat <<A && cat <<B", .texts = "a\nA\nb", .isClosed = false },
+             { .line = "cat <<X", .texts = "x\n X\nX ", .isClosed = false },
+             { .line = "cat <<E\"O\"F", .texts = "E\nEOF", .isClosed = true },
+             { .line = "cat << X", .texts = "", .isClosed = false },
          })
     {
         CAPTURE(line, texts);

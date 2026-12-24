@@ -370,7 +370,10 @@ namespace
             auto const end = rest.substr(0, 1);
             auto const last = std::ranges::find(_open | std::views::reverse, end, &Open::close);
             if (last == _open.rend() || last->end != RestEnd::InText)
-                return close(end);
+            {
+                close(end);
+                return;
+            }
             if (start == PartStart::None || (rest.size() > 1 && !Ends.contains(rest[1])))
                 return;
             auto body = std::next(last).base();
@@ -398,13 +401,14 @@ namespace
                 // `f() {`
                 auto const isBrace = pair->open == "{";
                 auto const hasBody = isBrace && isLineEnd(rest.substr(1));
+                auto restEnd = hasBody ? RestEnd::InBody : RestEnd::InBracket;
+                if (isBrace && isBehindShellFunction(start))
+                    restEnd = RestEnd::InText;
                 _open.push_back({ .open = pair->open,
                                   .close = pair->close,
                                   .place = _position,
                                   .hasBody = hasBody,
-                                  .end = isBrace && isBehindShellFunction(start) ? RestEnd::InText
-                                         : hasBody                               ? RestEnd::InBody
-                                                                                 : RestEnd::InBracket });
+                                  .end = restEnd });
                 return startPart(PartStart::Other, 1);
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
@@ -604,7 +608,9 @@ namespace
                 _isHeldBack = false;
             }
             else if (!startsWithBlank(_text.substr(_position)))
+            {
                 _isHeldBack = _isHeldBack || isBehindOpenLine();
+            }
             if (!isInBracket() && !startsWithBlank(_text.substr(_position)))
             {
                 _isConstruct = false;
