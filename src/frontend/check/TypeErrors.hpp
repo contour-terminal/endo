@@ -32,7 +32,7 @@ class TypeErrors
     void report(SourceRange range, std::string message, std::string hint = {});
 
     /// Adds to the hint of the last error.
-    /// @param more What to add, without a space in front.
+    /// @param more What to add; a `;` comes in front of it if there is a hint already.
     void addToHint(std::string_view more);
 
     /// Reports that an expression has the wrong type.

@@ -168,8 +168,10 @@ void TypeErrors::mismatch(
 
 void TypeErrors::addToHint(std::string_view more)
 {
-    if (!_entries.empty())
-        _entries.back().hint += more;
+    if (_entries.empty())
+        return;
+    auto& hint = _entries.back().hint;
+    hint += std::format("{}{}", hint.empty() ? "" : "; ", more);
 }
 
 std::string TypeErrors::hintFor(syntax::Expr const* expr, TermId expected, TermId actual) const

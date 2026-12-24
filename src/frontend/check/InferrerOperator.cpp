@@ -184,7 +184,7 @@ void Inferrer::arithmetic(syntax::Expr const& expr, syntax::Binary const& node, 
         // The output of a command is a text, and it can be meant as a number. A string is meant as a text.
         auto const* const name = std::get_if<syntax::Name>(&textSide.node);
         if (_errors.count() == errorsBefore + 1 && isWithNumber && name != nullptr)
-            _errors.addToHint(std::format("; to calculate, write (parseI64 {})?", name->name));
+            _errors.addToHint(std::format("to calculate, write (parseI64 {})?", name->name));
         giveUp(expr, expected);
         return;
     }
