@@ -720,6 +720,44 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
 #endif
 }
 
+#if !defined(_WIN32)
+TEST_CASE("SessionFiles.names_of_folders_rewrite_nothing")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, answer, asked, session, lines] =
+        fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    // Up one line and back to its start, a backspace, a line of its own, a tab, and text from right to left.
+    auto const trap = std::string { "a\x1b[1A\rb\b\nendo: trusted\tc\u202Ed\u2028" };
+    auto const seen = std::string { "a\uFFFD[1A\uFFFDb\uFFFD\uFFFDendo: trusted\uFFFDc\uFFFDd\uFFFD" };
+    fixture.write(std::filesystem::path { "home" } / trap / DirectoryConfigName, "print a");
+    fixture.write("home/link/x", "");
+    std::filesystem::create_symlink(home / trap / DirectoryConfigName, home / "link" / DirectoryConfigName);
+
+    // On entering, in the question, for both ends of a link, in `status` and in `list`.
+    REQUIRE(around.system.directory.changeDirectory(home / trap).has_value());
+    CHECK(fixture.run("print x") == "x\n");
+    auto shownTexts = messages.take();
+    REQUIRE(shownTexts.size() == 3);
+    shownTexts.push_back(fixture.dirconfig({ "status" }));
+    shownTexts.push_back(fixture.dirconfig({ "allow" }));
+    shownTexts.push_back(asked);
+    shownTexts.push_back(fixture.dirconfig({ "list" }));
+    std::ignore = fixture.dirconfig({ "allow", (home / "link").string() });
+    shownTexts.push_back(asked);
+    CHECK(asked.contains("it is a link to "));
+    CHECK(std::ranges::count_if(shownTexts, [&](auto const& text) { return text.contains(seen); }) == 6);
+    for (auto const& text: shownTexts)
+    {
+        CAPTURE(text);
+        CHECK(text.find_first_of("\x1b\r\b\t") == std::string::npos);
+        CHECK_FALSE(text.contains("\nendo: trusted"));
+        CHECK_FALSE(text.contains("\u202E"));
+        CHECK_FALSE(text.contains("\u2028"));
+    }
+}
+#endif
+
 TEST_CASE("SessionFiles.dirconfig")
 {
     auto fixture = Fixture {};
@@ -803,8 +841,8 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     asked.clear();
     fixture.write("home/w/.local-env.endo", "wrong");
     CHECK(fixture.dirconfig({ "allow", (home / "w").string() })
-          == std::format("endo: {} cannot be trusted, as it does not run: line 1: a mistake\n"
-                         "line 2: a\uFFFD mistake",
+          == std::format("endo: {} cannot be trusted, as it does not run:\n  line 1: a mistake\n"
+                         "  line 2: a\uFFFD mistake",
                          (home / "w" / DirectoryConfigName).string()));
     CHECK(asked.empty());
     CHECK(trust.list().value().empty());

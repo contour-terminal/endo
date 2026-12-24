@@ -32,8 +32,10 @@ namespace
     /// How many names are shown that hide nothing.
     constexpr auto MostNames = std::size_t { 40 };
 
-    /// @return A name or path for people: as frontend::printable(), and with a placeholder also for
-    /// characters that show nothing, so that two names which differ look different.
+    /// @return A name or path for people, on one line. Whoever made it can be a stranger, so as in
+    ///         frontend::printable() nothing in it steers the terminal, and there is a placeholder also for a
+    ///         tab, for what separates lines, and for characters that show nothing: names that differ look
+    ///         different. All names and paths that dirconfig shows come from here.
     [[nodiscard]] std::string shown(std::string_view text)
     {
         auto const printable = frontend::printable(text);
@@ -42,9 +44,9 @@ namespace
         while (!rest.empty())
         {
             auto const [character, length] = frontend::firstCharacterOf(rest);
-            result += frontend::lookOf(character) == frontend::CharacterLook::Invisible
-                          ? "\uFFFD"
-                          : rest.substr(0, length);
+            auto const isHidden = character == U'\t' || character == U'\u2028' || character == U'\u2029'
+                                  || frontend::lookOf(character) == frontend::CharacterLook::Invisible;
+            result += isHidden ? "\uFFFD" : rest.substr(0, length);
             rest.remove_prefix(length);
         }
         return result;
@@ -53,6 +55,16 @@ namespace
     [[nodiscard]] std::string shown(std::filesystem::path const& path)
     {
         return shown(std::string_view { commands::fromSystemPath(path) });
+    }
+
+    /// @return A text of several lines from somewhere else, each indented. It can quote the path of a
+    ///         stranger, with a line feed in it, so no line of it may look like one of endo.
+    [[nodiscard]] std::string indented(std::string_view text)
+    {
+        auto result = std::string {};
+        for (auto const line: text | std::views::split('\n'))
+            result += std::format("\n  {}", frontend::printable(std::string_view { line }));
+        return result;
     }
 
     [[nodiscard]] std::unexpected<CommandError> mistake(std::string text)
@@ -591,9 +603,8 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
     return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
         auto const names = texts->definedNames();
         if (!names)
-            return mistake(std::format("endo: {} cannot be trusted, as it does not run: {}",
-                                       shown(config),
-                                       frontend::printableLines(names.error())));
+            return mistake(std::format(
+                "endo: {} cannot be trusted, as it does not run:{}", shown(config), indented(names.error())));
         // The file that was read. If somebody turns a link elsewhere now, this still names the right one.
         auto const& file = texts->files().front().path;
         auto const link =
