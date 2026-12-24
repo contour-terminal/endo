@@ -48,10 +48,17 @@ bool OwnershipAnalysis::isTakenCareOf(syntax::Expr const& body, ClosedNames cons
         auto const* const local = _values.localOf(argument->id);
         return local != nullptr && names.contains(*local);
     };
+    auto const finishes = [&](syntax::Expr const* function) {
+        return _values.isFinishing(*function);
+    };
     return anyExpr(body, [&](syntax::Expr const& expr) {
         auto const* const callee = calleeOf(_file, expr);
-        return callee != nullptr && _values.isFinishing(*callee)
-               && std::ranges::any_of(givenIn(_file, expr), isNamed);
+        if (callee == nullptr)
+            return false;
+        // Also `each File.close files`.
+        auto const arguments = givenIn(_file, expr);
+        return (finishes(callee) || std::ranges::any_of(arguments, finishes))
+               && std::ranges::any_of(arguments, isNamed);
     });
 }
 
@@ -118,8 +125,32 @@ void OwnershipAnalysis::warnOfUnknown(
          std::format("nobody is known to {} {}",
                      kind.verb,
                      name.empty() ? std::string { "this value" } : std::format("'{}'", name)),
-         isNew ? std::format("{} it, or bind it with 'let use'", kind.verb)
+         isNew ? std::format("{} it when nobody uses it any more", kind.verb)
                : std::format("if it is yours, {} it", kind.verb));
+}
+
+void OwnershipAnalysis::warnOfLoop(syntax::For const& loop, Origin const& origin)
+{
+    auto const isNew = origin.kind == Origin::Kind::New;
+    if (origin.kind == Origin::Kind::Belongs || (isNew && !origin.hasNew)
+        || _result.loops.contains(loop.pattern->id))
+        return;
+    syntax::forEachName(*loop.pattern, [&](syntax::Pattern const& name) {
+        auto const* const local = _values.localOf(name.id);
+        if (local == nullptr || !_values.holdsKind(name.id)
+            || isTakenCareOf(*loop.body, ClosedNames { { *local, ClosedName {} } }))
+            return;
+        auto const& kind = _values.kindIn(name.id, loop.source->id);
+        auto const& text = std::get<syntax::NamePattern>(name.node).name;
+        if (!isNew || _values.kindOf(name.id) != nullptr)
+            warnOfUnknown(name.id, name.range, text, kind, isNew);
+        else
+            warn(name.id,
+                 name.range,
+                 std::format("'{}' holds a value that nothing {}s", text, kind.verb),
+                 std::format("make it in the loop, and take it apart with 'match': an arm {}s what it names",
+                             kind.verb));
+    });
 }
 
 void OwnershipAnalysis::warnOfElements(syntax::Comprehension const& list)

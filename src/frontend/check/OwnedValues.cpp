@@ -22,6 +22,11 @@ namespace
                || std::holds_alternative<typedtree::SeqType>(type);
     }
 
+    [[nodiscard]] bool isCodeOrOpen(typedtree::Type const& type)
+    {
+        return isCode(type) || std::holds_alternative<typedtree::TypeVariable>(type);
+    }
+
     /// Finds values of the kinds.
     /// @param variables Whether a type variable counts.
     [[nodiscard]] HeldTypes::Wanted oneOf(OwnedKinds const& kinds, bool variables)
@@ -39,7 +44,9 @@ OwnedValues::OwnedValues(RuleInput const& input):
     _kinds { input.catalogue.ownedKinds() },
     _held { input.file, input.imported, oneOf(_kinds, false), HeldTypes::Content::AlsoLater },
     _code { input.file, input.imported, &isCode, HeldTypes::Content::AlsoLater },
-    _heldOrOpen { input.file, input.imported, oneOf(_kinds, true), HeldTypes::Content::AlsoLater }
+    _codeOrOpen { input.file, input.imported, &isCodeOrOpen, HeldTypes::Content::AlsoLater },
+    _heldOrOpen { input.file, input.imported, oneOf(_kinds, true), HeldTypes::Content::AlsoLater },
+    _givenOrOpen { input.file, input.imported, oneOf(_kinds, true), HeldTypes::Content::AlsoCalls }
 {
     for (auto const* const module: reachableModules(input.imported))
         _modules.emplace(module->name, module);
@@ -103,10 +110,22 @@ bool OwnedValues::canHold(syntax::NodeId node)
     return type && _heldOrOpen.holds(*type);
 }
 
+bool OwnedValues::canGive(syntax::NodeId node)
+{
+    auto const type = typeOf(node);
+    return type && _givenOrOpen.holds(*type);
+}
+
 bool OwnedValues::holdsCode(syntax::NodeId node)
 {
     auto const type = typeOf(node);
     return type && _code.holds(*type);
+}
+
+bool OwnedValues::canHoldCode(syntax::NodeId node)
+{
+    auto const type = typeOf(node);
+    return type && _codeOrOpen.holds(*type);
 }
 
 bool OwnedValues::holdsKind(syntax::NodeId node)

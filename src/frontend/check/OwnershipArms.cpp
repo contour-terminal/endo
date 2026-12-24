@@ -44,15 +44,19 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
         if (std::ranges::any_of(found.unsure, isUnsure))
             continue; // Another alternative takes a value of somebody else under this name.
         auto values = std::vector<ClosedNames> {};
+        auto code = std::vector<LocalId> {};
         auto kept = Kept::Never;
         for (auto const& value: found.values)
             if (std::ranges::contains(value.locals, finished.names.front()))
             {
                 values.push_back(withOtherNames(_file, body, namesOf(found, value), _tests));
+                for (auto const& [local, source]: found.code)
+                    if (source == value.subject)
+                        code.push_back(local);
                 if (auto const each = keptIn(body, value); kept == Kept::Never || each == Kept::Unsure)
                     kept = each;
             }
-        switch (outcomeOf(body, values, kept, *finished.kind))
+        switch (outcomeOf(body, values, code, kept, *finished.kind))
         {
             case Outcome::Finished: result.finishes.push_back(std::move(finished)); break;
             case Outcome::GivenOn:
@@ -64,11 +68,16 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
                 auto const& value = *std::ranges::find_if(found.values, [&](ArmValues::Value const& each) {
                     return std::ranges::contains(each.locals, finished.names.front());
                 });
-                warnOfUnknown(value.pattern->id,
-                              value.pattern->range,
-                              value.names.at(value.locals.front()).text,
-                              *finished.kind,
-                              true);
+                auto const& name = value.names.at(value.locals.front()).text;
+                if (!isFinishedIn(body, values))
+                    warnOfUnknown(value.pattern->id, value.pattern->range, name, *finished.kind, true);
+                else if (!isLentOnly(body, value))
+                    warn(value.pattern->id,
+                         value.pattern->range,
+                         std::format("'{}' is {} in this arm, which may give it out",
+                                     name,
+                                     finished.kind->participle),
+                         std::format("{} it in the caller", finished.kind->verb));
                 break;
             }
         }
@@ -76,6 +85,21 @@ ArmEnd OwnershipAnalysis::endOf(syntax::Arm const& arm, syntax::Expr const& subj
     if (!found.mixed)
         warnOfArm(arm, found, place);
     return result;
+}
+
+bool OwnershipAnalysis::isFinishedIn(syntax::Expr const& body, std::span<ClosedNames const> values) const
+{
+    return std::ranges::all_of(values, [&](ClosedNames const& value) {
+        auto paths = OwnedPaths { _file, value, _tests };
+        paths.follow(body);
+        return paths.isFinished();
+    });
+}
+
+bool OwnershipAnalysis::isLentOnly(syntax::Expr const& body, ArmValues::Value const& value)
+{
+    auto const locals = value.names | std::views::keys | std::ranges::to<std::vector>();
+    return !_values.holdsCode(body.id) && _sources.isGivenByCallerOnly(body, locals);
 }
 
 Kept OwnershipAnalysis::keptIn(syntax::Expr const& body, ArmValues::Value const& value)
@@ -111,6 +135,7 @@ bool OwnershipAnalysis::usesOnlyOtherParts(syntax::Expr const& body,
 
 OwnershipAnalysis::Outcome OwnershipAnalysis::outcomeOf(syntax::Expr const& body,
                                                         std::span<ClosedNames const> values,
+                                                        std::span<LocalId const> code,
                                                         Kept kept,
                                                         OwnedKind const& kind)
 {
@@ -124,7 +149,7 @@ OwnershipAnalysis::Outcome OwnershipAnalysis::outcomeOf(syntax::Expr const& body
     if (std::ranges::none_of(results, isGivenOut))
     {
         if ((kept != Kept::Never && kept != Kept::Nothing)
-            || (results.empty() && canBeUsedLater(_file, body, names, _tests)))
+            || (results.empty() && canBeUsedLater(_file, body, names, code, _tests)))
             return Outcome::NotSure;
         reportFinished(body, results, false, kind);
         return Outcome::Finished;
@@ -228,6 +253,12 @@ void OwnershipAnalysis::reportFinished(syntax::Expr const& body,
               hint);
 }
 
+void OwnershipAnalysis::addCode(syntax::Pattern const& name, syntax::Expr const& subject, ArmValues& found)
+{
+    if (auto const* const local = _values.localOf(name.id); local != nullptr && _values.canHoldCode(name.id))
+        found.code.push_back({ .local = *local, .subject = &subject });
+}
+
 void OwnershipAnalysis::addValues(syntax::Pattern const& pattern,
                                   syntax::Expr const& subject,
                                   ArmValues& found)
@@ -277,6 +308,7 @@ void OwnershipAnalysis::addValues(syntax::Pattern const& pattern,
         auto const* const holder = _values.localOf(named->name->id);
         if (holder != nullptr)
             found.around.push_back({ .local = *holder, .part = {} });
+        addCode(*named->name, subject, found);
         addValues(*named->pattern, subject, found);
         if (holder != nullptr)
             found.around.pop_back();
@@ -284,6 +316,8 @@ void OwnershipAnalysis::addValues(syntax::Pattern const& pattern,
     }
     if (isName || std::holds_alternative<syntax::WildcardPattern>(pattern.node))
     {
+        if (isName)
+            addCode(pattern, subject, found);
         auto names = ClosedNames {};
         for (auto const& holder: found.around)
             names.emplace(holder.local, ClosedName { .text = {}, .part = holder.part });
@@ -370,7 +404,8 @@ void OwnershipAnalysis::addNamed(syntax::Pattern const& pattern,
     });
     if (!isListed)
         found.finishes.push_back({ .kind = &kind, .names = locals });
-    found.values.push_back({ .pattern = &pattern, .locals = std::move(locals), .names = std::move(names) });
+    found.values.push_back(
+        { .pattern = &pattern, .subject = &subject, .locals = std::move(locals), .names = std::move(names) });
 }
 
 } // namespace endo::frontend

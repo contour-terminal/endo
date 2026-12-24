@@ -484,27 +484,49 @@ std::vector<ClosedResult> closedResultsOf(TypedFile const& file,
 bool canBeUsedLater(TypedFile const& file,
                     syntax::Expr const& expr,
                     ClosedNames const& closed,
+                    std::span<typedtree::LocalId const> code,
                     ValueTests const& tests)
 {
-    auto const isOutlasting = [&]<typename Part>(Part const& part) {
-        if constexpr (std::is_same_v<Part, syntax::Expr>)
-        {
-            auto const* const assignment = std::get_if<syntax::Binary>(&part.node);
-            return assignment != nullptr && assignment->op == syntax::BinaryOp::Assign
-                   && tests.holdsCode(assignment->right->id);
-        }
-        return false;
+    // Whether code can leave the expression, as its result or by an assignment.
+    auto const canLeave = [&](NodeTest const& isCode) {
+        return isCode(expr.id) || anyIn(expr, [&]<typename Part>(Part const& part) {
+                   if constexpr (std::is_same_v<Part, syntax::Expr>)
+                   {
+                       auto const* const assignment = std::get_if<syntax::Binary>(&part.node);
+                       return assignment != nullptr && assignment->op == syntax::BinaryOp::Assign
+                              && isCode(assignment->right->id);
+                   }
+                   return false;
+               });
     };
-    if (closed.empty() || (!tests.holdsCode(expr.id) && !anyIn(expr, isOutlasting)))
-        return false;
-    auto const isUse = [&]<typename Part>(Part const& part) {
+    auto const isNameIn = [&]<typename Part>(Part const& part, auto const& isWanted) {
         if constexpr (std::is_same_v<Part, syntax::Expr>)
         {
             auto const* const local =
                 std::holds_alternative<syntax::Name>(part.node) ? rootLocalOf(file, part) : nullptr;
-            return local != nullptr && closed.contains(local->local);
+            return local != nullptr && isWanted(local->local);
         }
         return false;
+    };
+    auto const isCodeUse = [&](auto const& part) {
+        return isNameIn(part, [&](typedtree::LocalId local) { return std::ranges::contains(code, local); });
+    };
+    // It can also be in what a `?` passes on.
+    auto const isPassedOn = [&]<typename Part>(Part const& part) {
+        if constexpr (std::is_same_v<Part, syntax::Expr>)
+        {
+            auto const* const exit = std::get_if<syntax::Unary>(&part.node);
+            return exit != nullptr && exit->op == syntax::UnaryOp::Propagate
+                   && tests.canHoldCode(exit->operand->id);
+        }
+        return false;
+    };
+    if (!code.empty() && (canLeave(tests.canHoldCode) || anyIn(expr, isPassedOn)) && anyIn(expr, isCodeUse))
+        return true;
+    if (closed.empty() || !canLeave(tests.holdsCode))
+        return false;
+    auto const isUse = [&](auto const& part) {
+        return isNameIn(part, [&](typedtree::LocalId local) { return closed.contains(local); });
     };
     auto const isCode = [&]<typename Part>(Part const& part) {
         if constexpr (std::is_same_v<Part, syntax::Expr>)

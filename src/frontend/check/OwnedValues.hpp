@@ -36,12 +36,23 @@ class OwnedValues
     ///         that a pattern can take out. That does not hold for a function, but for a type variable.
     [[nodiscard]] bool canHold(syntax::NodeId node);
 
+    /// @return Whether one that must be finished can come out of the value of an expression or pattern in any
+    ///         way, also by calling a function in it. That holds for all of which canHold() does.
+    [[nodiscard]] bool canGive(syntax::NodeId node);
+
     /// @param type A type of the file.
     /// @return Whether a value of it can have one in it that must be finished; see canHold().
     [[nodiscard]] bool holds(typedtree::TypeId type) { return _heldOrOpen.holds(type); }
 
-    /// @return Whether the value of an expression can have code in it that runs later.
+    /// @param type A type of the file.
+    /// @return Whether such a value can come out of a value of it; see canGive().
+    [[nodiscard]] bool gives(typedtree::TypeId type) { return _givenOrOpen.holds(type); }
+
+    /// @return Whether the value of an expression can have code in it that runs later. A type variable does
+    ///         not count.
     [[nodiscard]] bool holdsCode(syntax::NodeId node);
+    /// @return The same, but a type variable counts.
+    [[nodiscard]] bool canHoldCode(syntax::NodeId node);
     /// @return Whether the value of an expression can have one in it that must be finished. A type variable
     /// does
     ///         not count.
@@ -68,7 +79,9 @@ class OwnedValues
     std::map<std::string_view, ModuleInterface const*> _modules; ///< All that the types can mention.
     HeldTypes _held;                                             ///< Finds values of one of the kinds.
     HeldTypes _code;                                             ///< Finds functions, `lazy` and `seq`.
-    HeldTypes _heldOrOpen; ///< The same, or a value whose type is a variable.
+    HeldTypes _codeOrOpen;  ///< The same, or a value whose type is a variable.
+    HeldTypes _heldOrOpen;  ///< Finds values of one of the kinds, or whose type is a variable.
+    HeldTypes _givenOrOpen; ///< The same, also those that a function gives.
 };
 
 } // namespace endo::frontend

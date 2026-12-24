@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -66,7 +67,8 @@ struct ValueTests
     /// The arguments of a call that are in its result exactly once for sure, as in `id x`.
     std::function<std::vector<syntax::Expr const*>(syntax::Expr const&)> givenOnBy;
     NodeTest holdsCode; ///< Whether a value can have code in it that runs later: a function, `lazy` or `seq`.
-    ExprTest isClosing; ///< Whether a function closes what it is given.
+    NodeTest canHoldCode; ///< The same, but a type variable can stand for such a value, too.
+    ExprTest isClosing;   ///< Whether a function closes what it is given.
 };
 
 /// @param access A field or element of something.
@@ -101,9 +103,12 @@ struct ValueTests
 /// that is wrong only in one direction.
 /// @param expr The block, or the body of the arm.
 /// @param closed What is closed at its end, see withOtherNames().
+/// @param code The names of what comes from the same place as the closed values and can have code in it. That
+///        may use them, so any use of such a name counts if code can leave the expression.
 [[nodiscard]] bool canBeUsedLater(TypedFile const& file,
                                   syntax::Expr const& expr,
                                   ClosedNames const& closed,
+                                  std::span<typedtree::LocalId const> code,
                                   ValueTests const& tests);
 
 } // namespace endo::frontend

@@ -55,6 +55,12 @@ class ValueSources
     /// @return How often one of these values is in what an expression gives.
     [[nodiscard]] Kept keptIn(syntax::Expr const& expr, std::span<typedtree::LocalId const> locals);
 
+    /// @param locals Some names of values.
+    /// @return Whether nothing gives these values on but functions that the program takes as arguments, of
+    ///         which the type does not say that they give such a value.
+    [[nodiscard]] bool isGivenByCallerOnly(syntax::Expr const& expr,
+                                           std::span<typedtree::LocalId const> locals);
+
     /// @return The arguments of a call that are in its result exactly once for sure. Those for a function
     /// that
     ///         is passed on do not count.
@@ -77,6 +83,7 @@ class ValueSources
             Kept kept {};
             std::string_view text;
             bool isFunction = false; ///< Whether the value is a result of the function with this name.
+            bool isByCaller = false; ///< Whether only a function that is an argument can give it on.
 
             bool operator==(Local const&) const = default;
         };
@@ -103,7 +110,8 @@ class ValueSources
     struct Definition
     {
         std::string_view text;
-        std::optional<syntax::NodeId> function; ///< The key in _functions, if it is a function of the file.
+        /// The key in _functions, if it is a function of the file that is always the same.
+        std::optional<syntax::NodeId> function;
         /// What it is a name for, if a pattern takes that as a whole; null if it does not.
         syntax::Expr const* value = nullptr;
     };
@@ -149,7 +157,8 @@ class ValueSources
 
     [[nodiscard]] Held const& heldIn(syntax::Expr const& expr);
     [[nodiscard]] Held find(syntax::Expr const& expr);
-    /// @return Something that can hold the value of every name in a part of the file.
+    /// @return Something that can hold, or give when it is called, the value of every name in a part of the
+    ///         file.
     template <typename Part>
     [[nodiscard]] Held unknownIn(Part const& part);
     [[nodiscard]] Held ofName(syntax::Expr const& name, Target const* target);
@@ -193,6 +202,8 @@ class ValueSources
     [[nodiscard]] static Held scaled(Held held, Kept kept);
     /// @return The same if a name stands for the value, so that nobody sees which of several it is.
     [[nodiscard]] static Held named(Held held, Kept kept);
+    /// @return Held::Local::isByCaller of a name that is in two values.
+    [[nodiscard]] static bool isByCallerInBoth(Held::Local const& left, Held::Local const& right);
     /// @return One of two values.
     [[nodiscard]] static Held either(Held left, Held const& right);
     /// @return Something with both values in it.

@@ -205,11 +205,21 @@ std::vector<TypeId> HeldTypes::contentOf(Type const& type)
             else if constexpr (std::is_same_v<Node, typedtree::LazyType>
                                || std::is_same_v<Node, typedtree::SeqType>
                                || std::is_same_v<Node, typedtree::RefType>)
-                return _content == Content::AlsoLater ? partsOf(type) : std::vector<TypeId> {};
+                return _content == Content::Now ? std::vector<TypeId> {} : partsOf(type);
+            else if constexpr (std::is_same_v<Node, typedtree::FunctionType>)
+                return _content == Content::AlsoCalls ? givenBy(node) : std::vector<TypeId> {};
             else
                 return {};
         },
         type);
+}
+
+std::vector<TypeId> HeldTypes::givenBy(typedtree::FunctionType const& type) const
+{
+    auto given = std::vector { type.result };
+    if (auto const* const taken = std::get_if<typedtree::FunctionType>(&_types[type.parameter]))
+        given.push_back(taken->parameter);
+    return given;
 }
 
 std::vector<TypeId> HeldTypes::contentOfNamed(typedtree::NamedType const& type)

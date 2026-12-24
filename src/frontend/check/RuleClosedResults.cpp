@@ -27,6 +27,7 @@ namespace
             _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
                      .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
                      .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
+                     .canHoldCode = [this](syntax::NodeId node) { return _values.canHoldCode(node); },
                      .isClosing =
                          [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
         {
@@ -90,11 +91,16 @@ namespace
         /// Warns of values that may be given out in a way that nobody can follow.
         void warnOfUnknown(syntax::Expr const& block, ClosedNames const& closed, ClosedNames const& names)
         {
-            auto const isUsedLater = canBeUsedLater(_file, block, names, _tests);
+            auto const isUsedLater = canBeUsedLater(_file, block, names, {}, _tests);
             for (auto const& [local, name]: closed)
             {
-                auto const kept = _sources.keptIn(block, std::array { local });
-                if (isUsedLater || (kept != Kept::Never && kept != Kept::Nothing))
+                // What a function of the caller makes of the value can be anything, but a `let use` says that
+                // it is not the value.
+                auto const locals = std::array { local };
+                auto const kept = _sources.keptIn(block, locals);
+                if (isUsedLater
+                    || (kept != Kept::Never && kept != Kept::Nothing
+                        && !_sources.isGivenByCallerOnly(block, locals)))
                     _reports.warning(
                         block.range,
                         std::format("'{}' is closed at the end of this block, which may give it out",

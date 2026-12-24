@@ -88,6 +88,11 @@ namespace
         return inner == Kept::Once ? outer : Kept::Unsure;
     }
 
+    [[nodiscard]] bool isThere(Kept kept)
+    {
+        return kept != Kept::Nothing && kept != Kept::Never;
+    }
+
     /// @return The same if nobody can see the paths on which the value is there.
     [[nodiscard]] Kept withoutPaths(Kept kept)
     {
@@ -159,7 +164,7 @@ Origin ValueSources::originOf(syntax::Expr const& expr)
     auto const isOutside = !owner.empty();
     for (auto const& local: held.locals | std::views::values)
     {
-        if (local.kept == Kept::Nothing || local.kept == Kept::Never)
+        if (!isThere(local.kept))
             continue;
         if (local.isFunction)
             isSure = false;
@@ -182,6 +187,15 @@ Kept ValueSources::keptIn(syntax::Expr const& expr, std::span<LocalId const> loc
             kept = bothOf(kept, found->second.kept);
     // In front of the arm or block, there is no function that could tell more.
     return kept == Kept::ByFunction ? Kept::Unsure : kept;
+}
+
+bool ValueSources::isGivenByCallerOnly(syntax::Expr const& expr, std::span<LocalId const> locals)
+{
+    auto const& held = heldIn(expr);
+    return !_values.holdsKind(expr.id) && std::ranges::all_of(locals, [&](LocalId local) {
+        auto const found = held.locals.find(nameOf(local));
+        return found == held.locals.end() || !isThere(found->second.kept) || found->second.isByCaller;
+    });
 }
 
 std::vector<syntax::Expr const*> ValueSources::givenOnBy(syntax::Expr const& call)
@@ -299,13 +313,17 @@ void ValueSources::collect(Part const& part, std::vector<Source>& found)
     {
         if (auto const* const let = std::get_if<syntax::Let>(&part.node))
         {
+            // What is assigned to a `let mut` later is not known at a call.
+            auto const isKnown = [&](syntax::Binding const& binding) {
+                return let->kind != syntax::LetKind::Mutable && isFunction(binding);
+            };
             // Each definition of a `let rec … and` can use the later ones.
             for (auto const& binding: let->bindings)
-                if (isFunction(binding))
+                if (isKnown(binding))
                     define(*binding.target, true);
             for (auto const& binding: let->bindings)
             {
-                if (!isFunction(binding))
+                if (!isKnown(binding))
                 {
                     if (let->kind == syntax::LetKind::Plain || let->kind == syntax::LetKind::Manual)
                         noteValues(*binding.target, *binding.body);
@@ -405,7 +423,7 @@ bool ValueSources::givesErrors(Part const& part)
             exit != nullptr && exit->op == syntax::UnaryOp::Propagate)
             if (auto const* const type = typeOfNode(_file, exit->operand->id))
                 if (auto const* const result = std::get_if<typedtree::ResultType>(type);
-                    result != nullptr && _values.holds(result->error))
+                    result != nullptr && _values.gives(result->error))
                     return true;
     }
     auto isFound = false;
@@ -420,7 +438,12 @@ ValueSources::Held const& ValueSources::heldIn(syntax::Expr const& expr)
 {
     if (auto const known = _held.find(expr.id); known != _held.end())
         return known->second;
-    auto held = _values.canHold(expr.id) ? find(expr) : Held {};
+    // Nobody follows what a function gives that something else holds.
+    auto held = Held {};
+    if (_values.canHold(expr.id))
+        held = find(expr);
+    else if (_values.canGive(expr.id))
+        held = unknownIn(expr);
     return _held.insert_or_assign(expr.id, std::move(held)).first->second;
 }
 
@@ -486,7 +509,7 @@ ValueSources::Held ValueSources::find(syntax::Expr const& expr)
                     auto given = heldIn(*arm.body);
                     auto const kept = keptBy(*arm.pattern, given);
                     forget(*arm.pattern, given);
-                    given.isUnsure = given.isUnsure || (kept != Kept::Nothing && kept != Kept::Never);
+                    given.isUnsure = given.isUnsure || isThere(kept);
                     held = either(std::move(held), given);
                 }
                 return held;
@@ -509,7 +532,7 @@ ValueSources::Held ValueSources::unknownIn(Part const& part)
     if constexpr (std::is_same_v<Part, syntax::Expr>)
         if (auto const* const local = _values.localOf(part.id))
             if (auto const known = _definitions.find(part.id);
-                known != _definitions.end() && (_values.canHold(part.id) || _values.isFunction(part.id)))
+                known != _definitions.end() && (_values.canGive(part.id) || _values.isFunction(part.id)))
                 held.locals.emplace(nameOf(*local),
                                     Held::Local { .kept = Kept::Unsure, .text = known->second.text });
     syntax::forEachChild(part, [&](auto const& child) { held = both(std::move(held), unknownIn(child)); });
@@ -599,14 +622,16 @@ ValueSources::Held ValueSources::ofBlock(std::span<syntax::StmtPtr const> statem
         for (auto const& binding: let->bindings | std::views::reverse)
         {
             auto const isFunction = !binding.parameters.empty() || _values.isFunction(binding.target->id);
-            auto const kept = isFunction ? Kept::Never : keptBy(*binding.target, held);
+            auto const kept = keptBy(*binding.target, held);
             forget(*binding.target, held);
             // It can have got its value anywhere in the block.
-            if (let->kind == syntax::LetKind::Mutable && kept != Kept::Never && kept != Kept::Nothing)
+            if (let->kind == syntax::LetKind::Mutable && isThere(kept))
                 for (auto const& each: statements)
                     held = both(std::move(held), unknownIn(*each));
             else if (!isFunction)
                 held = both(std::move(held), named(heldIn(*binding.body), kept));
+            else if (isThere(kept)) // Something holds the function, which can be called there.
+                held = both(std::move(held), unknownIn(*binding.body));
         }
     }
     return held;
@@ -622,7 +647,7 @@ ValueSources::Held ValueSources::ofElements(syntax::Comprehension const& list)
         auto kept = keptBy(*generator.pattern, held);
         // What a guard leaves out is lost, and what stands in front of another source is there for each of
         // its elements.
-        if ((generator.guard || isRepeated) && kept != Kept::Nothing && kept != Kept::Never)
+        if ((generator.guard || isRepeated) && isThere(kept))
             kept = Kept::Unsure;
         sources.push_back(named(heldIn(*generator.source), kept));
         isRepeated = true;
@@ -830,9 +855,7 @@ ValueSources::Function ValueSources::functionIn(syntax::Expr const& expr)
         first.given = ValueSources::both(std::move(second.given), scaled(std::move(first.given), kept));
         return first;
     }
-    auto unknown = Function {};
-    unknown.given.isUnsure = true;
-    return unknown;
+    return { .given = unknownIn(function), .parameters = {} };
 }
 
 Kept ValueSources::keptByFunctions(Application const& application)
@@ -884,10 +907,14 @@ ValueSources::Function ValueSources::apply(Application const& application)
             given.isUnsure = true;
         if (!_values.isFunction(argument.value->id))
         {
-            given = both(std::move(given), scaled(heldIn(*argument.value), kept));
+            auto held = scaled(heldIn(*argument.value), kept);
+            if (kept == Kept::ByFunction)
+                for (auto& local: held.locals | std::views::values)
+                    local.isByCaller = true;
+            given = both(std::move(given), held);
             continue;
         }
-        if (kept == Kept::Nothing || kept == Kept::Never)
+        if (!isThere(kept))
             continue;
         // Each call makes its own new values, but gives the others once more.
         auto results = functionIn(*argument.value).given;
@@ -916,10 +943,10 @@ Kept ValueSources::keptBy(syntax::Pattern const& pattern, Held const& held)
             return Kept::Nothing; // It is a case, or has an error.
         if (auto const known = held.locals.find(nameOf(*local)); known != held.locals.end())
             return known->second.kept;
-        return _values.canHold(pattern.id) || _values.isFunction(pattern.id) ? Kept::Never : Kept::Nothing;
+        return _values.canGive(pattern.id) || _values.isFunction(pattern.id) ? Kept::Never : Kept::Nothing;
     }
     if (std::holds_alternative<syntax::WildcardPattern>(pattern.node))
-        return _values.canHold(pattern.id) ? Kept::Never : Kept::Nothing;
+        return _values.canGive(pattern.id) ? Kept::Never : Kept::Nothing;
     auto kept = Kept::Nothing;
     syntax::forEachChild(pattern, [&](auto const& child) {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
@@ -960,6 +987,11 @@ ValueSources::Held ValueSources::named(Held held, Kept kept)
     return scaled(std::move(held), kept);
 }
 
+bool ValueSources::isByCallerInBoth(Held::Local const& left, Held::Local const& right)
+{
+    return (left.isByCaller || !isThere(left.kept)) && (right.isByCaller || !isThere(right.kept));
+}
+
 ValueSources::Held ValueSources::either(Held left, Held const& right)
 {
     for (auto& [name, local]: left.locals)
@@ -968,7 +1000,9 @@ ValueSources::Held ValueSources::either(Held left, Held const& right)
     for (auto const& [name, local]: right.locals)
     {
         auto const [place, isNew] = left.locals.emplace(name, local);
-        place->second.kept = eitherOf(isNew ? Kept::Never : place->second.kept, local.kept);
+        auto& known = place->second;
+        known.isByCaller = isByCallerInBoth(known, local);
+        known.kept = eitherOf(isNew ? Kept::Never : known.kept, local.kept);
     }
     left.hasNew = left.hasNew || right.hasNew;
     left.isUnsure = left.isUnsure || right.isUnsure;
@@ -982,7 +1016,10 @@ ValueSources::Held ValueSources::both(Held left, Held const& right)
 {
     for (auto const& [name, local]: right.locals)
         if (auto const [place, isNew] = left.locals.emplace(name, local); !isNew)
+        {
+            place->second.isByCaller = isByCallerInBoth(place->second, local);
             place->second.kept = bothOf(place->second.kept, local.kept);
+        }
     left.hasNew = left.hasNew || right.hasNew;
     left.isUnsure = left.isUnsure || right.isUnsure;
     left.isCircle = left.isCircle || right.isCircle;

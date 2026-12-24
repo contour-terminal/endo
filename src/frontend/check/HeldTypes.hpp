@@ -22,7 +22,7 @@ namespace endo::frontend
 [[nodiscard]] std::vector<ModuleInterface const*> reachableModules(ModuleExports const& imported);
 
 /// Finds out whether a value of a type holds a value of a certain kind: as an element of a tuple or list, in
-/// an option or result, or in a record or union. What a function can give does not count.
+/// an option or result, or in a record or union. What a function can give counts only on request.
 class HeldTypes
 {
   public:
@@ -34,6 +34,7 @@ class HeldTypes
     {
         Now,       ///< Nothing else.
         AlsoLater, ///< Also what a `lazy`, `seq` or `ref` can give.
+        AlsoCalls, ///< Also what a function gives: as its result, or to a function that it takes.
     };
 
     /// @param file The file; must outlive this object, like the modules.
@@ -83,6 +84,10 @@ class HeldTypes
     [[nodiscard]] typedtree::TypeId copy(typedtree::TypeTable const& types,
                                          typedtree::TypeId id,
                                          Arguments const& arguments);
+
+    /// @return The types of what can come out of a function: its result, and what it gives a function that it
+    ///         takes.
+    [[nodiscard]] std::vector<typedtree::TypeId> givenBy(typedtree::FunctionType const& type) const;
 
     /// @return The types of what a value of a type is made of.
     [[nodiscard]] std::vector<typedtree::TypeId> contentOf(typedtree::Type const& type);

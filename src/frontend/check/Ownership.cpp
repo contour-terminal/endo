@@ -27,6 +27,7 @@ OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):
     _tests { .canHold = [this](syntax::NodeId node) { return _values.canHold(node); },
              .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
              .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
+             .canHoldCode = [this](syntax::NodeId node) { return _values.canHoldCode(node); },
              .isClosing = [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
 {
 }
@@ -66,22 +67,32 @@ void OwnershipAnalysis::found(syntax::Stmt const& /*statement*/, syntax::Let con
 
 void OwnershipAnalysis::found(syntax::Stmt const& /*statement*/, syntax::For const& loop)
 {
-    // A `seq` can stop in the middle of a round.
-    if (std::ranges::contains(around(), Surrounding::Seq) || !_values.canHold(loop.source->id)
-        || _sources.originOf(*loop.source).kind != Origin::Kind::New)
+    if (!_values.canHold(loop.source->id))
         return;
+    auto const origin = _sources.originOf(*loop.source);
+    // A `seq` can stop in the middle of a round.
+    if (origin.kind == Origin::Kind::New && !std::ranges::contains(around(), Surrounding::Seq))
+        finishRounds(loop);
+    warnOfLoop(loop, origin);
+}
+
+void OwnershipAnalysis::finishRounds(syntax::For const& loop)
+{
     auto finishes = std::vector<FinishedValue> {};
+    auto code = std::vector<typedtree::LocalId> {};
     syntax::forEachName(*loop.pattern, [&](syntax::Pattern const& name) {
         auto const* const kind = _values.kindOf(name.id);
         auto const* const local = _values.localOf(name.id);
         if (kind != nullptr && local != nullptr)
             finishes.push_back({ .kind = kind, .names = { *local } });
+        else if (local != nullptr && _values.canHoldCode(name.id))
+            code.push_back(*local);
     });
     auto names = ClosedNames {};
     for (auto const& each: finishes)
         names.emplace(each.names.front(), ClosedName {});
     if (!finishes.empty()
-        && !canBeUsedLater(_file, *loop.body, withOtherNames(_file, *loop.body, names, _tests), _tests))
+        && !canBeUsedLater(_file, *loop.body, withOtherNames(_file, *loop.body, names, _tests), code, _tests))
         _result.loops.insert_or_assign(loop.pattern->id, std::move(finishes));
 }
 

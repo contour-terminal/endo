@@ -40,6 +40,9 @@ class OwnedPaths
     ///         open.
     [[nodiscard]] bool canLeave() const noexcept { return _canLeave; }
 
+    /// @return Whether each path finishes the value, whatever it gives on.
+    [[nodiscard]] bool isFinished() const noexcept { return !_canLeave && (_end & Open) == 0; }
+
     /// @return Whether a path gives the value on that has finished it.
     [[nodiscard]] bool canBeFinished() const noexcept { return (_end & (FinishedWith | FinishedTwice)) != 0; }
 

@@ -87,6 +87,7 @@ class OwnershipAnalysis: public RuleWalk
         struct Value
         {
             syntax::Pattern const* pattern = nullptr;
+            syntax::Expr const* subject = nullptr;  ///< What the pattern takes apart.
             std::vector<typedtree::LocalId> locals; ///< Its names.
             ClosedNames names;                      ///< Also those of what holds it, as r in `(Ok h) as r`.
         };
@@ -114,11 +115,23 @@ class OwnershipAnalysis: public RuleWalk
         };
 
         std::vector<Holder> around; ///< Those of the current part.
+
+        /// A name for something that can have code in it.
+        struct Code
+        {
+            typedtree::LocalId local {};
+            syntax::Expr const* subject = nullptr; ///< What it is a part of.
+        };
+
+        /// Such code can use each value of the same subject.
+        std::vector<Code> code;
     };
 
     // {{{ Ownership.cpp: the walk, and what is new
 
     void visitExpr(syntax::Expr const& expr);
+    /// Finds out what each round of a loop over a new list finishes.
+    void finishRounds(syntax::For const& loop);
     /// @param subject What the patterns take apart; for a `try`, its body.
     void visitArms(std::span<syntax::Arm const> arms, syntax::Expr const& subject, ArmsOf whole);
 
@@ -134,6 +147,8 @@ class OwnershipAnalysis: public RuleWalk
     /// Finds out what an arm finishes, and reports what is wrong with that. A value that it only gives on is
     /// not finished; if that is possible, but not sure, it is an error.
     [[nodiscard]] ArmEnd endOf(syntax::Arm const& arm, syntax::Expr const& subject, ArmPlace place);
+    /// Notes a name of a pattern if what it stands for can have code in it.
+    void addCode(syntax::Pattern const& name, syntax::Expr const& subject, ArmValues& found);
     /// Adds the values in a pattern that must be finished.
     /// @param subject What the pattern takes apart.
     void addValues(syntax::Pattern const& pattern, syntax::Expr const& subject, ArmValues& found);
@@ -159,12 +174,20 @@ class OwnershipAnalysis: public RuleWalk
     };
 
     /// @param values The names of the value in each alternative, with the other ones that the body gives it.
+    /// @param code The names of what can have code in it that uses the value.
     /// @param kept How often the body gives it on, see ValueSources::keptIn().
     /// @param kind Its kind.
     [[nodiscard]] Outcome outcomeOf(syntax::Expr const& body,
                                     std::span<ClosedNames const> values,
+                                    std::span<typedtree::LocalId const> code,
                                     Kept kept,
                                     OwnedKind const& kind);
+    /// @param values See outcomeOf().
+    /// @return Whether the body of an arm finishes a value on each path.
+    [[nodiscard]] bool isFinishedIn(syntax::Expr const& body, std::span<ClosedNames const> values) const;
+    /// @return Whether the body of an arm gives a value only to functions that are arguments themselves, and
+    ///         nothing says that these give it back.
+    [[nodiscard]] bool isLentOnly(syntax::Expr const& body, ArmValues::Value const& value);
     /// @return How often the body of an arm gives a value on.
     [[nodiscard]] Kept keptIn(syntax::Expr const& body, ArmValues::Value const& value);
     /// Reports something about the body of an arm, once.
@@ -178,7 +201,10 @@ class OwnershipAnalysis: public RuleWalk
     // }}}
     // {{{ OwnershipWarnings.cpp: values that nothing finishes
 
-    /// @return Whether an arm finishes a value itself, or gives it out.
+    /// Warns of the values of a list that a loop takes and nothing finishes.
+    /// @param origin Whose they are.
+    void warnOfLoop(syntax::For const& loop, Origin const& origin);
+    /// @return Whether an arm or a round of a loop finishes a value itself, or gives it out.
     [[nodiscard]] bool isTakenCareOf(syntax::Expr const& body, ClosedNames const& fromPattern);
     /// Warns of what an arm takes and nothing finishes.
     void warnOfArm(syntax::Arm const& arm, ArmValues const& found, ArmPlace place);
