@@ -95,11 +95,13 @@ void Parser::noteToken()
     if (_dialect == Dialect::File)
         return;
     auto const& token = _cursor.current();
-    _taken.push_back({ .kind = token.kind,
-                       .word = token.word,
-                       .range = token.range,
-                       .isBareWord = token.isBareWord,
-                       .hasSpaceBefore = token.hasSpaceBefore });
+    _taken.push_back(
+        { .kind = token.kind,
+          .word = token.word,
+          .range = token.range,
+          .isBareWord = token.isBareWord,
+          .startsPart = token.range.line == _partStart.line && token.range.column == _partStart.column,
+          .hasSpaceBefore = token.hasSpaceBefore });
 }
 
 /// Looks at a token that has just become the current one.

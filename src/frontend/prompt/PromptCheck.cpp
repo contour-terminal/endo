@@ -54,21 +54,66 @@ namespace
         return line == nullptr ? nullptr : line->expr.get();
     }
 
-    /// @return What to write instead of `x > 3 && println "big"`; empty if it is something else that is
-    /// wrong.
+    /// What is said of an operand of `&&` that ends like a command.
+    constexpr auto GotUnit = std::string_view { "expected bool, got unit" };
+    constexpr auto GotResult = std::string_view { "expected bool, got result<" };
+
+    [[nodiscard]] bool endsLikeCommand(Diagnostic const& diagnostic) noexcept
+    {
+        return diagnostic.message == GotUnit || diagnostic.message.starts_with(GotResult);
+    }
+
+    /// @return The expression as a `&&` or `||`; null if it is something else.
+    [[nodiscard]] syntax::Binary const* conditionIn(syntax::Expr const* expr)
+    {
+        auto const* const both = expr == nullptr ? nullptr : std::get_if<syntax::Binary>(&expr->node);
+        auto const isCondition =
+            both != nullptr && (both->op == syntax::BinaryOp::And || both->op == syntax::BinaryOp::Or);
+        return isCondition ? both : nullptr;
+    }
+
+    /// @return Whether the first operand of `a && b || c` ends like a command.
+    [[nodiscard]] DividedByType dividedByType(TypedFile const& file, std::span<Diagnostic const> diagnostics)
+    {
+        auto const* first = expressionOf(file.resolved.file);
+        if (conditionIn(first) == nullptr)
+            return DividedByType::No;
+        while (auto const* const both = conditionIn(first))
+            first = both->left.get();
+        // The message is about what stands in the parentheses.
+        while (auto const* const paren = std::get_if<syntax::Paren>(&first->node))
+            first = paren->inner.get();
+        auto const isAboutFirst = [&](Diagnostic const& diagnostic) {
+            return diagnostic.range == first->range && endsLikeCommand(diagnostic);
+        };
+        return std::ranges::any_of(diagnostics, isAboutFirst) ? DividedByType::Yes : DividedByType::No;
+    }
+
+    /// @param diagnostics All that is wrong.
+    /// @param wrong What is wrong with the operand behind a `&&` or `||`.
+    /// @return What to write instead of `x > 3 && println "big"`; empty if something in front of it is wrong,
+    ///         too.
     [[nodiscard]] std::string hintForCondition(TypedFile const& file,
                                                std::string_view source,
-                                               SourceRange const& place)
+                                               std::span<Diagnostic const> diagnostics,
+                                               Diagnostic const& wrong)
     {
-        auto const* const expr = expressionOf(file.resolved.file);
-        auto const* const both = expr == nullptr ? nullptr : std::get_if<syntax::Binary>(&expr->node);
-        if (both == nullptr || (both->op != syntax::BinaryOp::And && both->op != syntax::BinaryOp::Or)
-            || both->right->range != place)
+        auto const* both = conditionIn(expressionOf(file.resolved.file));
+        while (both != nullptr && both->right->range != wrong.range)
+            both = conditionIn(both->left.get());
+        if (both == nullptr)
             return {};
+        auto const isInFront = [&](Diagnostic const& diagnostic) {
+            return diagnostic.severity == Severity::Error && &diagnostic != &wrong
+                   && startOf(diagnostic.range) < startOf(both->right->range);
+        };
         auto const condition = textAt(source, both->left->range);
-        auto const action = textAt(source, both->right->range);
-        if (condition.empty() || action.empty())
+        auto const operand = textAt(source, both->right->range);
+        if (condition.empty() || operand.empty() || std::ranges::any_of(diagnostics, isInFront))
             return {};
+        // Nothing else would look at the result there.
+        auto const action =
+            wrong.message == GotUnit ? std::string { operand } : std::format("({})?", operand);
         return both->op == syntax::BinaryOp::And ? std::format("if {} then {}", condition, action)
                                                  : std::format("if not ({}) then {}", condition, action);
     }
@@ -154,8 +199,8 @@ namespace
         for (auto& diagnostic: diagnostics)
         {
             auto hint = std::string {};
-            if (diagnostic.message == "expected bool, got unit")
-                hint = hintForCondition(file, source, diagnostic.range);
+            if (endsLikeCommand(diagnostic))
+                hint = hintForCondition(file, source, diagnostics, diagnostic);
             else if (diagnostic.message.starts_with("the next command reads str"))
                 hint = hintForPassedValue(file, source, diagnostic.range);
             else if (diagnostic.message.starts_with(UnknownTypeMessage))
@@ -188,6 +233,15 @@ namespace
                            .range = diagnostic.range,
                            .hint = "write it again" };
         }
+    }
+
+    /// Says of a command without `&` in a body or in parentheses what is wrong there.
+    void rewordForLine(std::vector<Diagnostic>& diagnostics)
+    {
+        constexpr auto InFile = std::string_view { "commands in files start" };
+        for (auto& diagnostic: diagnostics)
+            if (diagnostic.message.starts_with(InFile))
+                diagnostic.message.replace(0, InFile.size(), "here, commands start");
     }
 
     /// Reports what a typed line cannot have, but a file can.
@@ -336,8 +390,11 @@ CheckedPart checkPart(syntax::File file,
     if (!diagnostics.hasErrors())
         result.tree = lower(typed, catalogue, known, diagnostics, &part);
     result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
+    result.divided = dividedByType(typed, result.diagnostics);
     sharpen(result.diagnostics, typed, source);
     explainUndefined(result.diagnostics, scope, source);
+    if (typed.resolved.file.name.empty())
+        rewordForLine(result.diagnostics);
     if (diagnostics.hasErrors())
         result.tree.reset();
     if (!result.tree)

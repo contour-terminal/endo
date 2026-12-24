@@ -28,6 +28,7 @@ if(ENDO_TESTING)
         ${CMAKE_SOURCE_DIR}/src/runtime/test_main.cpp
         ConfigTrust_test.cpp
         Engine_test.cpp
+        LinesOfPrompt_test.cpp
         PromptCommandsOfShell_test.cpp
         PromptLines_test.cpp
         SessionFiles_test.cpp

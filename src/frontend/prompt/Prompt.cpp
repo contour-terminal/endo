@@ -2,6 +2,7 @@
 #include <core/platform/FileSystem.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -91,36 +92,87 @@ namespace
     [[nodiscard]] ReadPart readPart(std::string_view source, NextPart const& from, PromptScope const& scope)
     {
         auto diagnostics = Diagnostics { "" };
-        auto line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
+        auto [line, next] = syntax::parseFirstPart(from.text, scope, diagnostics, from.joiner);
         auto result = ReadPart {};
+        result.tokens = std::move(line.tokens);
         if (!line.parts.empty())
             result.place = line.parts.front().range;
-        if (line.parts.size() < 2)
+        if (!next)
         {
             result.diagnostics = diagnostics.all() | std::ranges::to<std::vector>();
             result.isIncomplete = line.isIncomplete;
-            result.tokens = std::move(line.tokens);
             if (!line.parts.empty())
                 (diagnostics.hasErrors() ? result.broken : result.part) = std::move(line.parts.front());
             return result;
         }
-        auto const& behind = line.parts[1];
+        // The first token behind the part has been read, and there can be something suspicious in it.
         auto const isInPart = [&](Diagnostic const& diagnostic) {
-            return diagnostic.severity != Severity::Error
-                   && std::pair { diagnostic.range.line, diagnostic.range.column }
-                          < std::pair { behind.range.line, behind.range.column };
+            return diagnostic.severity != Severity::Error && startOf(diagnostic.range) < startOf(next->place);
         };
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
-        std::erase_if(line.tokens, [&](syntax::LineToken const& token) {
-            return startOf(token.range) >= startOf(behind.range);
-        });
-        result.tokens = std::move(line.tokens);
-        result.next = NextPart { .text = syntax::sourceFrom(source, behind.range),
-                                 .joiner = behind.joiner,
-                                 .place = behind.range };
+        result.next = NextPart { .text = syntax::sourceFrom(source, next->place),
+                                 .joiner = next->joiner,
+                                 .place = next->place };
         result.part = std::move(line.parts.front());
         return result;
+    }
+
+    /// Checks a part, whose file is moved out of it.
+    /// @param part The part.
+    /// @param source The whole line.
+    /// @param session The name of its tree.
+    /// @param scope The names in scope.
+    /// @param catalogue The built-in functions and types.
+    [[nodiscard]] CheckedPart check(syntax::LinePart& part,
+                                    std::string_view source,
+                                    std::string session,
+                                    PromptScope const& scope,
+                                    Catalogue const& catalogue)
+    {
+        auto const about = SessionPart { .session = std::move(session),
+                                         .role = part.role,
+                                         .deciding = part.deciding,
+                                         .nameChange = part.nameChange };
+        return checkPart(std::move(part.file), source, about, scope, catalogue, {});
+    }
+
+    /// A part that was read and, without an error in its syntax, checked.
+    struct ReadAndChecked
+    {
+        ReadPart read; ///< The part; its file is in `checked`.
+        std::optional<CheckedPart> checked;
+    };
+
+    /// Reads one part and checks it. Whether `f () && println "a"` is one value or two parts depends on the
+    /// type of `f ()`, so such a part is read twice.
+    /// @param source The whole line.
+    /// @param from Where to read.
+    /// @param session The name of the tree.
+    /// @param scope The names in scope.
+    /// @param catalogue The built-in functions and types.
+    [[nodiscard]] ReadAndChecked readAndCheck(std::string_view source,
+                                              NextPart const& from,
+                                              std::string const& session,
+                                              PromptScope const& scope,
+                                              Catalogue const& catalogue)
+    {
+        auto read = readPart(source, from, scope);
+        if (!read.part)
+            return { .read = std::move(read), .checked = std::nullopt };
+        auto checked = check(*read.part, source, session, scope, catalogue);
+        if (checked.divided == DividedByType::Yes && from.joiner == syntax::Joiner::Always)
+        {
+            // Behind another part, every `&&` divides.
+            auto behind = from;
+            behind.joiner = syntax::Joiner::IfSucceeded;
+            if (auto again = readPart(source, behind, scope); again.part)
+            {
+                read = std::move(again);
+                checked = check(*read.part, source, session, scope, catalogue);
+            }
+        }
+        return { .read = std::move(read), .checked = std::move(checked) };
     }
 
     /// @param checked A part that has a tree.
@@ -152,6 +204,37 @@ namespace
         std::vector<std::vector<std::string>> definitions;
     };
 
+    /// How much of a text is checked while it is typed, or where completion looks for a part. Each part needs
+    /// a check of its own, and a longer text is pasted. Behind that, only the syntax counts.
+    constexpr auto MostCheckedParts = uint32_t { 64 };
+    constexpr auto MostCheckedBytes = std::size_t { 8192 };
+
+    /// Reads the rest of a text at once, as if no part defines a name. So an error can be none, and only that
+    /// the text ends too early is said. The others show when it runs.
+    /// @param source The whole text.
+    /// @param from Where to read.
+    /// @param scope The names in scope.
+    /// @param highlighter Gets the tokens.
+    /// @param result Receives what can be done with the text.
+    void readRest(std::string_view source,
+                  NextPart const& from,
+                  PromptScope const& scope,
+                  PromptHighlighter& highlighter,
+                  ReadLine& result)
+    {
+        auto diagnostics = Diagnostics { "" };
+        auto const line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
+        highlighter.addPart(line.tokens, nullptr);
+        if (line.isIncomplete)
+            result.end = LineEnd::Incomplete;
+        else if (diagnostics.hasErrors() || line.parts.empty())
+            result.end = LineEnd::Broken;
+        else
+            result.end = syntax::canGoOn(source, line.parts.back()) ? LineEnd::Open : LineEnd::Complete;
+        if (result.status != InputStatus::Faulty)
+            result.status = line.isIncomplete ? InputStatus::Incomplete : InputStatus::Ready;
+    }
+
     /// Whether the first mistake of a line is in a part.
     enum class IsMistake : uint8_t
     {
@@ -169,6 +252,33 @@ namespace
         std::ranges::move(added, std::back_inserter(definitions));
     }
 
+    /// @param source A line, maybe an incomplete one.
+    /// @return Whether the user has ended it with an empty line.
+    [[nodiscard]] bool isEnded(std::string_view source)
+    {
+        auto const last = source.rfind('\n');
+        return last != std::string_view::npos && syntax::withoutBlanks(source.substr(last + 1)).empty();
+    }
+
+    /// @return Whether a part is a `let rec`, below which an `and` can follow.
+    [[nodiscard]] bool isRecursive(syntax::File const& part)
+    {
+        auto const* const let = std::get_if<syntax::Let>(&part.statements.front()->node);
+        return let != nullptr && let->recursion == syntax::Recursion::Recursive;
+    }
+
+    /// @return Whether nothing but unknown names is wrong. One with an argument looks like a command.
+    [[nodiscard]] bool lacksOnlyNames(std::span<Diagnostic const> diagnostics)
+    {
+        constexpr auto Starts =
+            std::to_array<std::string_view>({ "unknown name '", "here, commands start with '&'" });
+        return std::ranges::all_of(diagnostics, [&](Diagnostic const& diagnostic) {
+            return diagnostic.severity != Severity::Error
+                   || std::ranges::any_of(
+                       Starts, [&](auto const start) { return diagnostic.message.starts_with(start); });
+        });
+    }
+
     /// Checks a whole line, as if each of its parts runs and succeeds. Only the first error counts.
     ///
     /// Behind a part that can change the names in scope, only the syntax counts.
@@ -176,6 +286,7 @@ namespace
     /// @param scope The names in scope; a copy, which gets those of the line.
     /// @param catalogue The built-in functions and types.
     /// @param highlighter Gets all parts, also those behind an error; null if nobody wants to see the line.
+    ///                    If somebody does, not more than MostCheckedParts and MostCheckedBytes are checked.
     [[nodiscard]] ReadLine readThrough(std::string const& source,
                                        PromptScope scope,
                                        Catalogue const& catalogue,
@@ -189,7 +300,14 @@ namespace
         auto count = uint32_t { 0 };
         while (next)
         {
-            auto read = readPart(source, *next, scope);
+            if (highlighter != nullptr && (count == MostCheckedParts || source.size() > MostCheckedBytes))
+            {
+                readRest(source, *next, scope, *highlighter, result);
+                return result;
+            }
+            // No tree that runs has such a name.
+            auto [read, whole] =
+                readAndCheck(source, *next, std::format("session:check-{}", ++count), scope, catalogue);
             next = std::move(read.next);
             auto const isBroken = hasErrors(read.diagnostics);
             auto const wasFaulty = result.status == InputStatus::Faulty;
@@ -214,18 +332,23 @@ namespace
                     result.definitions, std::move(rest), wasFaulty ? IsMistake::No : IsMistake::Yes);
                 return result;
             }
-            result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
+            if (!next)
+                result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
+            // What defines nothing says nothing any more.
+            if (isSyntaxOnly && highlighter == nullptr && read.part->role != syntax::PartRole::Statement)
+                continue;
 
-            // No tree that runs has such a name.
-            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
-                                               .role = read.part->role,
-                                               .deciding = read.part->deciding,
-                                               .nameChange = read.part->nameChange };
-            auto checked = checkPart(std::move(read.part->file), source, session, scope, catalogue, {});
+            auto& checked = *whole;
+            auto const canDefineMore =
+                !next && !isEnded(source) && checked.typed && isRecursive(checked.typed->resolved.file);
             if (highlighter != nullptr)
                 highlighter->addPart(read.tokens, checked.typed ? &*checked.typed : nullptr);
             if (result.status == InputStatus::Empty)
                 result.status = InputStatus::Ready;
+            // The name can be that of a function in the next line.
+            if (canDefineMore && !checked.tree && lacksOnlyNames(checked.diagnostics)
+                && result.status != InputStatus::Faulty)
+                result.end = LineEnd::Open;
             if (!isSyntaxOnly)
             {
                 std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
@@ -241,14 +364,6 @@ namespace
                 checked.interface, namesOfValues(*checked.interface), std::move(checked.uses), Layer::Prompt);
         }
         return result;
-    }
-
-    /// @param source A line that is refused although it is only incomplete.
-    /// @return Whether the user has ended it with an empty line.
-    [[nodiscard]] bool isEnded(std::string_view source)
-    {
-        auto const last = source.rfind('\n');
-        return last != std::string_view::npos && syntax::withoutBlanks(source.substr(last + 1)).empty();
     }
 
     /// Notes what a line would have defined that does not run.
@@ -267,7 +382,7 @@ namespace
     /// @param lines A line.
     /// @param tokens The tokens of a part and of those in front of it.
     /// @return Whether a place is in a comment. The end of one like `# text` still is.
-    [[nodiscard]] bool isInComment(SourceLines const& lines,
+    [[nodiscard]] bool isInComment(PlaceTable const& lines,
                                    std::span<syntax::LineToken const> tokens,
                                    SourcePosition position)
     {
@@ -286,6 +401,23 @@ namespace
         std::vector<Diagnostic> diagnostics; ///< What was found when it was read.
     };
 
+    /// @return Where to start to look for the part around a place in a text that is too long to check all in
+    /// front
+    ///         of it: at that part. The names that the text itself defines are not known then.
+    [[nodiscard]] NextPart startNear(std::string const& source,
+                                     SourcePosition position,
+                                     PromptScope const& scope)
+    {
+        auto diagnostics = Diagnostics { "" };
+        auto const line = syntax::parseLine(source, scope, diagnostics);
+        auto const behind = std::ranges::upper_bound(
+            line.parts, position, {}, [](syntax::LinePart const& part) { return startOf(part.range); });
+        if (behind == line.parts.begin())
+            return { .text = source };
+        auto const& part = *std::prev(behind);
+        return { .text = syntax::sourceFrom(source, part.range), .joiner = part.joiner, .place = part.range };
+    }
+
     /// Reads a line up to the part around a place. Errors in the parts in front of it do not matter.
     /// @param source The line.
     /// @param position The place.
@@ -297,27 +429,29 @@ namespace
                                                   PromptScope scope,
                                                   Catalogue const& catalogue)
     {
-        auto const lines = SourceLines { source };
-        auto next = std::optional { NextPart { .text = source } };
+        auto const lines = PlaceTable { source };
+        auto next = std::optional { source.size() > MostCheckedBytes ? startNear(source, position, scope)
+                                                                     : NextPart { .text = source } };
         auto tokens = std::vector<syntax::LineToken> {};
         auto count = uint32_t { 0 };
         while (next)
         {
-            auto read = readPart(source, *next, scope);
+            // No tree that runs has such a name.
+            auto const session = std::format("session:check-{}", ++count);
+            auto [read, whole] = readAndCheck(source, *next, session, scope, catalogue);
             next = std::move(read.next);
             tokens.append_range(read.tokens);
             // Behind an error in the syntax nothing is read, so the part with it is the last one.
             auto const isBroken = !read.part;
-            auto part = std::move(isBroken ? read.broken : read.part);
+            auto& part = isBroken ? read.broken : read.part;
             if (!part || position < startOf(part->range))
                 return std::nullopt;
             auto const range = part->range;
-            // No tree that runs has such a name.
-            auto const session = SessionPart { .session = std::format("session:check-{}", ++count),
-                                               .role = part->role,
-                                               .deciding = part->deciding };
-            auto checked = checkPart(std::move(part->file), source, session, scope, catalogue, {});
-            auto const isLast = !next || lines.offsetOf(position) < next->text.find_first_not_of(" \t\r\n");
+            auto const isLast = !next || position < startOf(next->place);
+            // Only statements define names.
+            if (!isLast && part->role != syntax::PartRole::Statement)
+                continue;
+            auto checked = whole ? *std::move(whole) : check(*part, source, session, scope, catalogue);
             if (!isLast)
             {
                 std::ignore =
@@ -510,7 +644,9 @@ namespace
                 // The names can be others than when the line was read. A mistake that appears now ends the
                 // line: what follows was not meant for it, also not behind `||`.
                 auto const joiner = _next->joiner;
-                auto read = readPart(_source->text, *_next, _memory->scope);
+                auto const session = _memory->newSession();
+                auto [read, result] =
+                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue);
                 _next = std::move(read.next);
                 if (!read.part && !hasErrors(read.diagnostics))
                     break;
@@ -521,16 +657,7 @@ namespace
                     return std::unexpected { std::move(read.diagnostics) };
                 }
 
-                auto const session = SessionPart { .session = _memory->newSession(),
-                                                   .role = read.part->role,
-                                                   .deciding = read.part->deciding,
-                                                   .nameChange = read.part->nameChange };
-                auto checked = checkPart(std::move(read.part->file),
-                                         _source->text,
-                                         session,
-                                         _memory->scope,
-                                         _memory->catalogue,
-                                         {});
+                auto& checked = *result;
                 if (isSkipped(joiner, previous))
                 {
                     _missing.add(*checked.interface);
@@ -543,8 +670,7 @@ namespace
                 }
                 std::ranges::move(checked.diagnostics, std::back_inserter(read.diagnostics));
                 std::erase_if(read.diagnostics, [&](Diagnostic const& notice) { return wasShown(notice); });
-                return give(
-                    std::move(checked), session.session, read.part->range, std::move(read.diagnostics));
+                return give(std::move(checked), session, read.part->range, std::move(read.diagnostics));
             }
             _missing.clear();
             return std::nullopt;
@@ -790,7 +916,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return syntax::seemsToGoOn(source, before.lastPart, line);
     // Behind another mistake, the end of the text can still be missing.
     if (before.end == LineEnd::Incomplete)
-        return true;
+        return !isEnded(source) || syntax::seemsToGoOn(source, before.lastPart, line);
     // The parser decides: the line belongs to the text if no part starts there.
     auto const lineCount = std::ranges::count(source, '\n') + 1;
     return std::cmp_less_equal(read(std::format("{}\n{}", source, line)).lastPart.line, lineCount);

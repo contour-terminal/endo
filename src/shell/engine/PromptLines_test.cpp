@@ -428,6 +428,9 @@ TEST_CASE("PromptLines.input")
     CHECK(prompt.around.output.take().empty());
     CHECK_FALSE(prompt.messages.take().empty());
 
+    CHECK(prompt.runInput({ "exit 7\n", "println \"never\"\n" }) == 7);
+    CHECK(prompt.around.output.take().empty());
+
     CHECK(prompt.runInput({ "\n" }, false) == 1);
     CHECK(prompt.messages.take() == Texts { "endo: the input cannot be read" });
 }

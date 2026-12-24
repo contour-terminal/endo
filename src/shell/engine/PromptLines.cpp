@@ -5,6 +5,7 @@
 #include <format>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 #include <commands/SystemText.hpp>
 #include <frontend/check/Modules.hpp>
@@ -296,11 +297,17 @@ int PromptLines::runInput(LineSource const& readLine, frontend::PromptFeed& feed
     auto exitCode = EXIT_SUCCESS;
     auto shellExit = std::optional<int> {};
     auto const runWhatIsWhole = [&] {
-        while (auto const text = shellExit ? std::nullopt : feed.next())
+        while (auto const item = shellExit ? std::nullopt : feed.next())
         {
-            auto const result = runLine(*text);
+            if (auto const* const notice = std::get_if<frontend::FeedNotice>(&*item))
+            {
+                _messages->show(notice->message);
+                continue;
+            }
+            auto const& text = std::get<frontend::FeedText>(*item).text;
+            auto const result = runLine(text);
             if (result.status == InputStatus::Incomplete)
-                refuseIncomplete(*text);
+                refuseIncomplete(text);
             // Also for what follows outside of the shell, such as somebody who reads along.
             std::ignore = host.flush();
             if (result.status != InputStatus::Empty)

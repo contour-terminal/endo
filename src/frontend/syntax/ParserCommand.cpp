@@ -271,6 +271,12 @@ void Parser::endCommand(CommandExpr const& command)
              std::format("if it belongs to an argument, put the {} in quotes", describe(token)));
     else if (!endsPartOfLine())
         checkCommandToken(command);
+    leaveCommand();
+}
+
+/// Reads the source behind the last word of a command as an expression.
+void Parser::leaveCommand()
+{
     if (_failed)
         return;
     _cursor.reread(ReadMode::Expression);

@@ -7,6 +7,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
@@ -29,14 +30,17 @@ Texts textsOf(std::string_view input)
     auto feed = PromptFeed { frontEnd };
     auto texts = Texts {};
     auto const take = [&] {
-        while (auto const text = feed.next())
+        while (auto const item = feed.next())
         {
-            auto line = frontEnd.readLine(*text, "/");
+            auto const* const text = std::get_if<FeedText>(&*item);
+            if (text == nullptr)
+                continue;
+            auto line = frontEnd.readLine(text->text, "/");
             auto const status = line.status();
             texts.push_back((status == InputStatus::Faulty       ? "faulty: "
                              : status == InputStatus::Incomplete ? "incomplete: "
                                                                  : "")
-                            + *text);
+                            + text->text);
             // All of it runs and counts.
             while (auto const part = line.next(PartEnd::Succeeded, "/").value_or(std::nullopt))
             {
@@ -184,4 +188,173 @@ TEST_CASE("PromptFeed: a name whose definition had a mistake", "[frontend][promp
                      "clean" });
     CHECK(textsOf("let clean dir =\n  let = 3\n  dir\nclean build")
           == Texts { "faulty: let clean dir =\n  let = 3", "faulty: clean build" });
+}
+
+TEST_CASE("PromptFeed: a 'let rec' whose partner is in the next line", "[frontend][prompt][feed]")
+{
+    std::string const even = "let rec even (n: i64): bool = if n == 0 then true else odd (n - 1)";
+    std::string const odd = "and odd (n: i64): bool = if n == 0 then false else even (n - 1)";
+    CHECK(textsOf(even + "\n" + odd + "\neven 4") == Texts { even + "\n" + odd, "even 4" });
+    CHECK(textsOf(even + "\necho a") == Texts { "faulty: " + even, "echo a" });
+    CHECK(textsOf(even) == Texts { "faulty: " + even });
+}
+
+namespace
+{
+
+/// @param input Lines that come one by one.
+/// @return What is given out, and in between, in parentheses, what is said about dropped lines.
+Texts textsAndNotices(std::string_view input)
+{
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    auto const frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+    auto feed = PromptFeed { frontEnd };
+    auto texts = Texts {};
+    auto const take = [&] {
+        while (auto const item = feed.next())
+        {
+            auto const* const notice = std::get_if<FeedNotice>(&*item);
+            texts.push_back(notice != nullptr ? "(" + notice->message + ")" : std::get<FeedText>(*item).text);
+        }
+    };
+    for (auto const line: input | std::views::split('\n'))
+    {
+        feed.add(line | std::ranges::to<std::string>());
+        take();
+    }
+    feed.end();
+    take();
+    return texts;
+}
+
+} // namespace
+
+TEST_CASE("PromptFeed: an empty line ends what is only not closed", "[frontend][prompt][feed]")
+{
+    /// A refused line, and what is said to be open in it.
+    struct Case
+    {
+        std::string line;
+        std::string open;
+    };
+
+    for (auto const& [line, open]: {
+             Case { "! rm (*.txt", "'(' in line 1 has no ')'" },
+             Case { "! find . -name (*.c", "'(' in line 1 has no ')'" },
+             Case { "println nosuch; echo (a", "'(' in line 1 has no ')'" },
+             Case { "let x = ) + [", "'[' in line 1 has no ']'" },
+             Case { "if 1 == 1; then println \"x\"", "'then' in line 1 has no 'fi'" },
+             Case { "for x in [1; 2]; do println x", "'do' in line 1 has no 'done'" },
+         })
+    {
+        CAPTURE(line);
+        CHECK(textsAndNotices(line + "\necho a\necho b\n\necho c\n\necho d")
+              == Texts { line,
+                         "(lines 2 to 3 belong to the refused line 1 and did not run: the " + open + ")",
+                         "echo c",
+                         "echo d" });
+        CHECK(textsAndNotices(line + "\n\necho c") == Texts { line, "echo c" });
+        CHECK(textsAndNotices(line) == Texts { line });
+    }
+}
+
+TEST_CASE("PromptFeed: an empty line does not end the body of a loop of another shell",
+          "[frontend][prompt][feed]")
+{
+    for (std::string const block: {
+             "for x in a b; do\n\necho TRACE\n\n\necho TRACE\ndone",
+             "for x in a b; do # note\n\necho TRACE\ndone",
+             "for x in a b\ndo\n\necho TRACE\ndone",
+             "while read x; do\nif [ -f a ]; then\n\necho TRACE\nfi\n\necho TRACE\ndone < a.txt",
+             "if [ -f a ]; then\n\necho TRACE\nelse\n\necho TRACE\nfi",
+             "if [ -f a ]; then\necho TRACE\nelif [ -f b ]; then\n\necho TRACE\nfi",
+             "case $1 in\n\na)\n\necho TRACE;;\nesac",
+             "f() {\n\necho TRACE\n\necho TRACE\n}",
+             "for x in a b; do\nrm (*.txt\n\necho TRACE\ndone",
+         })
+    {
+        CAPTURE(block);
+        auto const isTrace = [](std::string const& text) {
+            return text == "echo TRACE";
+        };
+        auto const texts = textsAndNotices(block + "\necho end");
+        CHECK(texts.back() == "echo end");
+        CHECK(std::ranges::none_of(texts, isTrace));
+        CHECK(texts.size() == 3);
+        CHECK(std::ranges::none_of(textsAndNotices(block), isTrace));
+    }
+    CHECK(textsAndNotices("for x in a b; do\n\necho TRACE\n\necho TRACE\n")
+          == Texts { "for x in a b; do",
+                     "(lines 2 to 5 belong to the refused line 1 and did not run: the 'do' in line 1 has no "
+                     "'done')" });
+}
+
+TEST_CASE("PromptFeed: what a missing quote or end takes is said", "[frontend][prompt][feed]")
+{
+    /// A refused line, and what is said to be open in it.
+    struct Case
+    {
+        std::string line;
+        std::string open;
+    };
+
+    for (auto const& [line, open]: {
+             Case { "! git commit -m it's done (fix", "quote ' in line 3 is not closed" },
+             Case { "git commit -m it's done (fix", "quote ' in line 3 is not closed" },
+             Case { "let y: i64 = \"a\"; echo it's", "quote ' in line 3 is not closed" },
+             Case { "alias ll='ls -l", "quote ' in line 3 is not closed" },
+             Case { "let s = $\"{nosuch\"", "quote \" in line 3 is not closed" },
+             Case { "! echo \"a", "quote \" in line 3 is not closed" },
+             Case { "! sort <<X (", "here-document in line 3 has no line 'X' at its end" },
+         })
+    {
+        CAPTURE(line);
+        CHECK(textsAndNotices("echo a\n\n" + line + "\necho TRACE\n\necho TRACE\n\n")
+              == Texts { "echo a",
+                         line
+                             + ((line.starts_with("git") || line.starts_with("let s"))
+                                    ? "\necho TRACE\n\necho TRACE\n\n"
+                                    : ""),
+                         "(lines 4 to 6 belong to the refused line 3 and did not run: the " + open + ")" });
+    }
+}
+
+TEST_CASE("PromptFeed: what belongs to a refused line is said once", "[frontend][prompt][feed]")
+{
+    CHECK(
+        textsAndNotices("! sort <<X\necho TRACE\nX\necho end")
+        == Texts { "! sort <<X", "(lines 2 to 3 belong to the refused line 1 and did not run)", "echo end" });
+    CHECK(textsAndNotices("! touch a \\\necho TRACE\necho end")
+          == Texts { "! touch a \\", "(line 2 belongs to the refused line 1 and did not run)", "echo end" });
+    CHECK(textsAndNotices("if ! a then b )\n  echo TRACE\nelse\n  echo TRACE\n! c\necho end")
+          == Texts { "if ! a then b )",
+                     "(lines 2 to 4 belong to the refused line 1 and did not run)",
+                     "! c",
+                     "echo end" });
+    // The message about a block shows all of it.
+    CHECK(textsAndNotices("if true then\n  println (1 + \"a\")\nelse\n  println \"b\"\necho end")
+          == Texts { "if true then\n  println (1 + \"a\")\nelse\n  println \"b\"", "echo end" });
+    // Nor is it silent if the end is missing for another reason.
+    CHECK(textsAndNotices("let f () =\n  1 +")
+          == Texts { "let f () =\n  1 +", "(line 2 belongs to the refused line 1 and did not run)" });
+    // The mistake shows only when the quote ends far below.
+    CHECK(textsAndNotices("echo it's; ! b\necho TRACE\necho don't; ! c\necho end")
+          == Texts { "echo it's; ! b\necho TRACE\necho don't; ! c",
+                     "(lines 2 to 3 belong to the refused line 1 and did not run)",
+                     "echo end" });
+}
+
+TEST_CASE("PromptFeed: a name with a '", "[frontend][prompt][feed]")
+{
+    for (std::string const line: { "let x' = 1", "let f x' = x' + 1", "let y = 1 + x' * 2", "let f' x = x" })
+    {
+        CAPTURE(line);
+        CHECK(textsAndNotices(line + "\necho end") == Texts { line, "echo end" });
+        auto files = core::platform::testing::InMemoryFileSystem {};
+        auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+        auto const input = frontEnd.readLine(line, "/");
+        REQUIRE(input.diagnostics().size() == 1);
+        CHECK(input.status() == InputStatus::Faulty);
+        CHECK(input.diagnostics().front().message == "names cannot have a '");
+    }
 }

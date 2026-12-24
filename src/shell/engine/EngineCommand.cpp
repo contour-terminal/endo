@@ -36,6 +36,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <codegen/CompiledModule.hpp>
@@ -275,7 +276,8 @@ int runLines(TTY& tty)
         std::println(stderr, "endo: {}", engine.error());
         return EXIT_FAILURE;
     }
-    auto frontEnd = frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, {} };
+    auto frontEnd =
+        frontend::PromptFrontEnd { frontend::Catalogue::builtIn(), services.files, withUserModules({}) };
     auto const trees = treesOf(frontEnd);
     auto const noColor = services.environment.get("NO_COLOR").value_or("");
     auto messages = TerminalMessages {

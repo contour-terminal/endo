@@ -67,6 +67,7 @@ struct LineToken
     Word word {};                ///< The meaning of the word, if it has one.
     SourceRange range;           ///< Where it stands.
     bool isBareWord = false;     ///< Whether it is a word of a command.
+    bool startsPart = false;     ///< Whether a part starts with it.
     bool hasSpaceBefore = false; ///< Whether it does not touch the token before it.
 };
 
@@ -98,10 +99,35 @@ struct ParsedLine
                                    Diagnostics& diagnostics,
                                    Joiner joiner = Joiner::Always);
 
+/// Where a part starts that has not been read.
+struct PartStart
+{
+    SourceRange place;              ///< The place of its first token.
+    Joiner joiner = Joiner::Always; ///< When it runs.
+};
+
+/// What parseFirstPart() returns.
+struct FirstPart
+{
+    /// What parseLine() returns for a line that ends in front of `next`: one part, or none if there is
+    /// nothing.
+    ParsedLine line;
+    std::optional<PartStart> next; ///< What follows. Nothing at the end of the text and after an error.
+};
+
+/// Reads the first part of a line, and nothing of the next one but where it starts. So a text of many parts
+/// is not read again for each of them. See parseLine() for the parameters.
+/// @return The same part as the first one of parseLine().
+[[nodiscard]] FirstPart parseFirstPart(std::string source,
+                                       WordScope const& scope,
+                                       Diagnostics& diagnostics,
+                                       Joiner joiner = Joiner::Always);
+
 /// @param source The text of a line.
 /// @param place Where a part of it stands.
-/// @return The source with everything in front of a place replaced by blanks, line breaks kept. So the places
-///         in the rest stay the same.
+/// @return The source with blanks for what stands in front of a place on its line, and with empty lines
+/// above.
+///         So the places in the rest stay the same.
 [[nodiscard]] std::string sourceFrom(std::string_view source, SourceRange const& place);
 
 /// @param source The text of a line.

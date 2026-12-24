@@ -412,6 +412,32 @@ bool Parser::isForeignValue(SyntaxToken const& token) noexcept
     return token.kind != Token::Identifier && rowOf(ForeignTokens, token) != nullptr;
 }
 
+/// Fails if the current token starts with the `'` of a name such as `x'`, which F# has. The `'` in `don't` is
+/// something else.
+/// @return Whether it did.
+bool Parser::failPrime()
+{
+    // The words of commands are no names.
+    if (_cursor.mode() == ReadMode::Command)
+        return false;
+    auto const& token = peek();
+    auto const front = _cursor.previousRange();
+    auto const isTouching = front.endLine == token.range.line && front.endColumn == token.range.column;
+    if (!isTouching || front.line != front.endLine || _cursor.characterAt(token.range) != U'\'')
+        return false;
+    auto const name = simpleName(_cursor.restOfLine(front));
+    auto const behind = _cursor.restOfLine(token.range).substr(1);
+    if (name.empty() || (!behind.empty() && isNameByte(behind.front())))
+        return false;
+    fail({ .line = token.range.line,
+           .column = token.range.column,
+           .endLine = token.range.line,
+           .endColumn = token.range.column + 1 },
+         "names cannot have a '",
+         std::format("write {}2, or another name", shownCode(name)));
+    return true;
+}
+
 /// Fails if the current token can stand nowhere in a file, or if it is something that files write
 /// differently.
 /// @param hint What to write instead, if more is known about it than its kind.
@@ -419,6 +445,8 @@ bool Parser::isForeignValue(SyntaxToken const& token) noexcept
 bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 {
     auto const& token = peek();
+    if (!hint && failPrime())
+        return true;
     // The prompt has these, so they only stand in the wrong place.
     if (_dialect == Dialect::Prompt && std::ranges::contains(ExpansionStarts, token.kind))
         return false;
@@ -522,9 +550,23 @@ bool Parser::failInvalidToken(std::optional<std::string> const& hint)
 /// @return A message about syntax that no shell of Endo has: at the prompt, it does not speak of files.
 std::string Parser::forDialect(std::string message) const
 {
-    constexpr auto InFiles = std::string_view { " in files" };
-    if (auto const place = message.find(InFiles); _dialect == Dialect::Prompt && place != std::string::npos)
-        message.erase(place, InFiles.size());
+    /// What a message about files says, and what it says in a typed line.
+    struct Wording
+    {
+        std::string_view inFile;
+        std::string_view atPrompt;
+    };
+
+    constexpr auto Wordings = std::to_array<Wording>({
+        { .inFile = "commands in files", .atPrompt = "commands here" },
+        { .inFile = " in files", .atPrompt = "" },
+        // A command that is not in a body or in parentheses can have it.
+        { .inFile = "is only available at the prompt", .atPrompt = "is not possible here" },
+    });
+    auto const* const wording =
+        findRowIf(Wordings, [&](Wording const& row) { return message.contains(row.inFile); });
+    if (_dialect == Dialect::Prompt && wording != nullptr)
+        message.replace(message.find(wording->inFile), wording->inFile.size(), wording->atPrompt);
     return message;
 }
 
