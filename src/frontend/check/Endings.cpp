@@ -7,10 +7,12 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <frontend/check/Endings.hpp>
+#include <frontend/check/EndingsGroup.hpp>
 #include <frontend/check/EndingsWalk.hpp>
 
 namespace endo::frontend
@@ -18,61 +20,6 @@ namespace endo::frontend
 
 namespace
 {
-    /// Finds the circles in which functions call each other.
-    /// @param edges The functions that each one calls.
-    /// @return A number for each function, which is the same for those in one circle.
-    [[nodiscard]] std::vector<std::size_t> circlesOf(std::vector<std::vector<std::size_t>> const& edges)
-    {
-        // Tarjan's algorithm. A group can have any number of functions, so it keeps a stack of its own.
-        struct Visit
-        {
-            std::size_t function {};
-            std::size_t next {}; ///< The first edge that was not followed yet.
-        };
-
-        constexpr auto None = static_cast<std::size_t>(-1);
-        auto order = std::vector<std::size_t>(edges.size(), None);
-        auto lowest = std::vector<std::size_t>(edges.size(), None);
-        auto circles = std::vector<std::size_t>(edges.size(), None);
-        auto waiting = std::vector<std::size_t> {};
-        auto visits = std::vector<Visit> {};
-        auto count = std::size_t { 0 };
-        auto const enter = [&](std::size_t function) {
-            order[function] = lowest[function] = count++;
-            waiting.push_back(function);
-            visits.push_back({ .function = function });
-        };
-        for (auto const start: std::views::iota(std::size_t { 0 }, edges.size()))
-        {
-            if (order[start] == None)
-                enter(start);
-            while (!visits.empty())
-            {
-                auto const function = visits.back().function;
-                if (visits.back().next < edges[function].size())
-                {
-                    auto const callee = edges[function][visits.back().next++];
-                    if (order[callee] == None)
-                        enter(callee);
-                    else if (circles[callee] == None)
-                        lowest[function] = std::min(lowest[function], order[callee]);
-                    continue;
-                }
-                visits.pop_back();
-                if (!visits.empty())
-                    lowest[visits.back().function] =
-                        std::min(lowest[visits.back().function], lowest[function]);
-                if (lowest[function] != order[function])
-                    continue;
-                auto const first = std::ranges::find(waiting, function);
-                for (auto const member: std::ranges::subrange { first, waiting.end() })
-                    circles[member] = function;
-                waiting.erase(first, waiting.end());
-            }
-        }
-        return circles;
-    }
-
     /// Decides about what the walk has found.
     class EndingsDecision
     {
@@ -120,22 +67,44 @@ namespace
             for (auto const& call: _found.calls)
                 if (circles[call.caller] == circles[call.callee])
                     calls[call.caller].push_back(&call);
+            auto const inCircle = endingsOfCircles(circles, calls);
             auto const changing = changingParameters(calls);
             for (auto const index: std::views::iota(std::size_t { 0 }, count))
             {
                 if (calls[index].empty())
                     continue;
                 auto const& function = _found.functions[index];
-                auto const callsOther = std::ranges::any_of(
-                    calls[index], [&](RecursiveCall const* call) { return call->callee != index; });
+                auto const ending = inCircle.find(circles[index]);
                 _endings.functions.emplace(function.name,
-                                           callsOther ? EndingOf { .ending = Ending::NotShown,
-                                                                   .range = calls[index].front()->range,
-                                                                   .measure = {} }
-                                                      : endingOf(function, calls[index]));
+                                           ending == inCircle.end()
+                                               ? endingOf(function, calls[index])
+                                               : EndingOf { .ending = ending->second,
+                                                            .range = calls[index].front()->range,
+                                                            .measure = {} });
                 if (function.measure && !changes(*function.measure, changing))
                     reportMeasure(*function.measure, "one call");
             }
+        }
+
+        /// Decides about each circle of more than one function.
+        /// @param circles The number of the circle of each function.
+        /// @param calls The calls in circles, for each function.
+        /// @return By the numbers of the circles.
+        [[nodiscard]] std::unordered_map<std::size_t, Ending> endingsOfCircles(
+            std::vector<std::size_t> const& circles, std::vector<Calls> const& calls) const
+        {
+            auto together = std::unordered_map<std::size_t, Calls> {};
+            for (auto const* const call: calls | std::views::join)
+                together[circles[call->caller]].push_back(call);
+            // One function alone can also compare several parameters in an order.
+            std::erase_if(together, [](auto const& circle) {
+                return std::ranges::all_of(
+                    circle.second, [](RecursiveCall const* call) { return call->caller == call->callee; });
+            });
+            auto endings = std::unordered_map<std::size_t, Ending> {};
+            for (auto const& [circle, all]: together)
+                endings.emplace(circle, endingOfCircle(_found.functions, all));
+            return endings;
         }
 
         /// @param all The calls of a function to itself.

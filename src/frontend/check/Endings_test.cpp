@@ -345,7 +345,7 @@ TEST_CASE("Endings: a measure has to name something that changes")
                Equals("while WaitsForProof\n4:5 " + round));
     CHECK_THAT(endingsIn("let rec f (n: i64): i64\n    decreases n\n  = g n\nand g (n: i64): i64\n"
                          "    decreases n\n  = f n"),
-               Equals("f NotShown, g NotShown\n2:5 " + call + "5:5 " + call));
+               Equals("f WaitsForProof, g WaitsForProof\n2:5 " + call + "5:5 " + call));
 
     // One call of the circle passes `n` on, and the other one makes it smaller.
     CHECK_THAT(endingsIn("let rec f (n: i64): i64\n    decreases n\n  = if n == 0 then 0 else g n\n"
