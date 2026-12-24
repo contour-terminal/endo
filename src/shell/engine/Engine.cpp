@@ -191,6 +191,13 @@ namespace
             return things;
         }
 
+        /// @return The change of the thing with this name; null if there is none.
+        [[nodiscard]] Change const* find(std::string_view name) const
+        {
+            auto const found = _changes.find(name);
+            return found != _changes.end() ? &found->second : nullptr;
+        }
+
       private:
         /// @return The thing of a name; empty if there is none.
         [[nodiscard]] static Thing thingIn(Things const& things, std::string const& name)
@@ -598,6 +605,7 @@ Outcome Engine::run(typedtree::Tree const& tree,
     auto const isConfig = layer != frontend::Layer::Prompt;
     auto const before = isConfig ? _state->current() : Before {};
     auto outcome = _state->run(tree, modules, layer);
+    outcome.reached = outcome.counted;
     if (isConfig)
         _state->noteChanges(_state->layers[layer], before);
     if (isConfig && outcome.kind != Kind::Completed)
@@ -689,6 +697,15 @@ std::shared_ptr<void const> Engine::functionOf(std::string_view property) const
 std::vector<ClosingFailure> Engine::leave(frontend::Layer layer)
 {
     return _state->leave(layer);
+}
+
+std::optional<bool> Engine::hadVariable(frontend::Layer layer, std::string_view name) const
+{
+    auto const contents = _state->layers.find(layer);
+    if (contents == _state->layers.end())
+        return std::nullopt;
+    auto const* const change = contents->second.variables.find(name);
+    return change != nullptr ? std::optional { change->previous.has_value() } : std::nullopt;
 }
 
 std::vector<ClosingFailure> Engine::leaveAll()

@@ -55,8 +55,7 @@ struct SessionPlaces
 /// @param environment Has PATH.
 /// @param files Where to look for programs.
 /// @return Whether it is a built-in command, a program or a function of the library, so that a definition of
-/// this
-///         name hides one.
+///         this name hides one. Names are compared exactly, also if the disk does not tell `W` from `w`.
 [[nodiscard]] bool isCommand(std::string_view name,
                              core::Environment const& environment,
                              core::platform::FileSystem const& files);
@@ -266,8 +265,8 @@ class SessionFiles final: public PartFollower
     /// @param config The config; what it has defined itself while it is active is hidden by nothing.
     /// @param imports What it imports of its own files.
     /// @param names  The names that it defines.
-    /// @return A line for each name. First come all variables of the environment and all names that hide
-    ///         something; of the others there are at most MostNames, and the rest is counted.
+    /// @return A line for each name. First come all variables of the environment and all names that hide or
+    ///         replace something; of the others there are at most MostNames, and the rest is counted.
     [[nodiscard]] std::string describe(std::filesystem::path const& config,
                                        std::span<frontend::NeededImport const> imports,
                                        std::span<frontend::DefinedName const> names) const;

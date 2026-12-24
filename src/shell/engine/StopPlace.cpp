@@ -70,7 +70,7 @@ namespace
                 std::get_if<typedtree::InitTopLevelExpr>(&tree.expr(statements[index]).kind);
             if (definition == nullptr)
                 continue;
-            if (!std::ranges::contains(*outcome.counted, definition->binding))
+            if (!std::ranges::contains(*outcome.reached, definition->binding))
                 return { bounds.first, index };
             bounds.first = std::min(index + 1, statements.size() - 1);
         }
@@ -100,7 +100,7 @@ namespace
             auto const* const function = std::get_if<typedtree::Function>(&binding.definition);
             auto const isMissing =
                 binding.outlivesCommand
-                && !std::ranges::contains(*outcome.counted,
+                && !std::ranges::contains(*outcome.reached,
                                           typedtree::BindingId { static_cast<uint32_t>(index) });
             if (function != nullptr && isMissing && tree.expr(function->body).range.line > end)
                 add(tree.expr(function->body).range);
@@ -119,7 +119,7 @@ std::optional<StopPlace> stopPlaceOf(typedtree::Tree const& tree, Outcome const&
         return tree.expr(statements[index]).range;
     };
 
-    if (!outcome.counted)
+    if (!outcome.reached)
         return StopPlace { .at = {},
                            .skipped = LineSpan { .first = rangeOf(0).line,
                                                  .last = rangeOf(statements.size() - 1).endLine },

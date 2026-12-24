@@ -386,7 +386,7 @@ def check_directory_config(endo: str, home: str) -> None:
         expect(f"{what}, the function runs", b"config says hello" in shown, code == b"0")
 
     run(b"export EDITOR=before")
-    expect_shown("not allowed", run(b"cd project"), b"found but not trusted", b"dirconfig allow")
+    expect_shown("not allowed", run(b"cd project"), b"does not run until you allow it", b"dirconfig allow")
     expect_state("not allowed", b"before|", b"127")
     expect_shown("answer no", run(b"dirconfig allow", b"n"), b"nothing has changed")
     expect_state("answer no", b"before|", b"127")
@@ -407,7 +407,7 @@ def check_directory_config(endo: str, home: str) -> None:
     run(b"cd ..")
     with open(config, "a", encoding="utf-8") as file:
         file.write("let more = 2\n")
-    expect_shown("changed", run(b"cd project"), b"has changed since you trusted it")
+    expect_shown("changed", run(b"cd project"), b"has changed since you allowed it")
     expect_state("changed", b"before|", b"127")
     shell.hang_up()
     shell.has_ended()
