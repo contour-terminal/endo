@@ -271,6 +271,9 @@ class PromptLines
     void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
 
   private:
+    /// Ctrl-C from before a line or file was not meant for it. One between two parts is meant for the second.
+    void forgetEarlierPress();
+
     /// Whether Incomplete is for the caller or a mistake.
     enum class Ending : uint8_t
     {
