@@ -374,7 +374,7 @@ auto GeminiProvider::generate(std::span<ChatMessage const> messages,
     request.url = buildUrl();
     request.method = http::HttpMethod::Post;
     request.headers = buildAuthHeaders();
-    request.body = requestBody.dump();
+    request.body = dumpJson(requestBody);
 
     auto result = executeStreaming(request, streamCb);
 

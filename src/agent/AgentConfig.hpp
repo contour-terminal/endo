@@ -202,4 +202,17 @@ struct AgentConfig
 /// @return std::nullopt on success, or an error message.
 [[nodiscard]] auto saveAgentConfig(AgentConfig const& config) -> std::optional<std::string>;
 
+/// Chooses the model of a provider.
+/// @param config The settings to change.
+/// @param provider The name of the provider, as ProviderFactory knows it.
+/// @param model The name of the model.
+/// @return Whether the provider has models to choose from by name. If not, nothing changes.
+[[nodiscard]] auto setProviderModel(AgentConfig& config, std::string_view provider, std::string model)
+    -> bool;
+
+/// @param config The settings.
+/// @param provider The name of the provider.
+/// @return Its thinking mode, to be read or changed; null if it has none.
+[[nodiscard]] auto thinkingModeOf(AgentConfig& config, std::string_view provider) -> ThinkingMode*;
+
 } // namespace endo::agent

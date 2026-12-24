@@ -1022,3 +1022,137 @@ TEST_CASE("AgentSession.process_message_with_multiple_images", "[agent]")
     CHECK(std::holds_alternative<ImageBlock>(userMsg.content[1]));
     CHECK(std::holds_alternative<ImageBlock>(userMsg.content[2]));
 }
+
+namespace
+{
+
+/// Reads a text argument, and counts its calls.
+class CountingTool final: public AgentTool
+{
+  public:
+    explicit CountingTool(int& runs): _runs(runs) {}
+
+    [[nodiscard]] auto name() const noexcept -> std::string_view override { return "counting_tool"; }
+
+    [[nodiscard]] auto definition() const -> ToolDefinition override
+    {
+        return { .name = "counting_tool", .description = "Counts", .inputSchema = nlohmann::json::object() };
+    }
+
+    [[nodiscard]] auto execute(nlohmann::json const& arguments)
+        -> std::expected<ToolResult, ToolError> override
+    {
+        auto const text = arguments.value("text", std::string {});
+        ++_runs;
+        return ToolResult { .content = text, .isError = false };
+    }
+
+    [[nodiscard]] auto classifyRisk(nlohmann::json const& arguments) const -> ToolRisk override
+    {
+        return arguments.value("text", std::string {}) == "harmless" ? ToolRisk::ReadOnly : ToolRisk::Unknown;
+    }
+
+  private:
+    int& _runs;
+};
+
+/// @return A call of the tool above.
+auto countingCall(nlohmann::json const& text) -> ToolCall
+{
+    return { .id = "call", .name = "counting_tool", .arguments = { { "text", text } } };
+}
+
+/// @return The tool results in the history of a session.
+auto toolResultsOf(AgentSession const& session) -> std::vector<ToolResultBlock>
+{
+    auto results = std::vector<ToolResultBlock> {};
+    for (auto const& message: session.history().messages())
+        for (auto const& block: message.content)
+            if (auto const* const result = std::get_if<ToolResultBlock>(&block))
+                results.push_back(*result);
+    return results;
+}
+
+} // namespace
+
+TEST_CASE("AgentSession.a_denied_call_does_not_run", "[agent][permissions]")
+{
+    auto runs = 0;
+    auto provider = MockProvider {};
+    auto registry = ToolRegistry {};
+    registry.registerTool(std::make_unique<CountingTool>(runs));
+    auto permissions = PermissionManager { PermissionConfig {} };
+    auto questions = 0;
+    permissions.setPromptCallback([&](PermissionPrompt const&) {
+        ++questions;
+        return PermissionDecision::Denied;
+    });
+    auto session = AgentSession(provider);
+    session.setToolRegistry(&registry);
+    session.setPermissionManager(&permissions);
+
+    provider.pendingToolCalls = { countingCall("anything"), countingCall("harmless") };
+    REQUIRE(session.processMessage("go", nullptr).has_value());
+
+    CHECK(questions == 1);
+    CHECK(runs == 1);
+    auto const results = toolResultsOf(session);
+    REQUIRE(results.size() == 2);
+    CHECK(results[0].isError);
+    CHECK(results[0].content.contains("Permission denied"));
+    CHECK(results[1].content == "harmless");
+}
+
+TEST_CASE("AgentSession.arguments_of_a_wrong_type_are_an_error", "[agent][permissions]")
+{
+    auto runs = 0;
+    auto provider = MockProvider {};
+    auto registry = ToolRegistry {};
+    registry.registerTool(std::make_unique<CountingTool>(runs));
+    auto permissions = PermissionManager { PermissionConfig { .policy = PermissionPolicy::TrustAll } };
+    auto session = AgentSession(provider);
+    session.setToolRegistry(&registry);
+
+    SECTION("with permissions")
+    {
+        session.setPermissionManager(&permissions);
+    }
+    SECTION("without")
+    {
+    }
+
+    provider.pendingToolCalls = { countingCall(5) };
+    REQUIRE(session.processMessage("go", nullptr).has_value());
+    CHECK(runs == 0);
+    auto const results = toolResultsOf(session);
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].isError);
+    CHECK(results[0].content.contains("Invalid arguments"));
+}
+
+TEST_CASE("AgentSession.nothing_runs_after_cancelling", "[agent][permissions]")
+{
+    auto runs = 0;
+    auto provider = MockProvider {};
+    auto registry = ToolRegistry {};
+    registry.registerTool(std::make_unique<CountingTool>(runs));
+    auto session = AgentSession(provider);
+    session.setToolRegistry(&registry);
+    session.setCancelCheck([&] { return runs == 1; }); // While the first call runs.
+
+    provider.pendingToolCalls = { countingCall("harmless"), countingCall("harmless") };
+    auto const result = session.processMessage("go", nullptr);
+
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().code == AgentErrorCode::Cancelled);
+    CHECK(runs == 1);
+    CHECK(provider.generateCallCount == 1);
+    // Each call has a result, or the provider would refuse the history.
+    CHECK(toolResultsOf(session).size() == 2);
+}
+
+TEST_CASE("AgentSession.output_that_is_no_text", "[agent]")
+{
+    // A tool can give any bytes, and a limit can cut a character in half.
+    CHECK(dumpJson(nlohmann::json { { "output", "a\xff" } }) == "{\"output\":\"a\xef\xbf\xbd\"}");
+}

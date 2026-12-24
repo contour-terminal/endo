@@ -13,14 +13,15 @@ namespace endo::agent
 /// - subcommand: The git subcommand (e.g. "status", "diff", "log").
 /// - args: Additional arguments for the subcommand.
 ///
-/// Read-only subcommands are auto-approved. Dangerous patterns
+/// Calls that are known to change nothing are auto-approved, see classifyGitCall(). Dangerous patterns
 /// (push --force, reset --hard, clean -f) are blocked.
 class GitTool final: public AgentTool
 {
   public:
     /// @brief Constructs a git tool using the given shell execution callback.
     /// @param executeCallback Callback that executes shell commands.
-    explicit GitTool(ShellExecuteCallback executeCallback);
+    /// @param place Where the commands run. Without it, every call is asked about.
+    explicit GitTool(ShellExecuteCallback executeCallback, CommandPlace place = {});
 
     [[nodiscard]] auto name() const noexcept -> std::string_view override;
     [[nodiscard]] auto definition() const -> ToolDefinition override;
@@ -30,6 +31,7 @@ class GitTool final: public AgentTool
 
   private:
     ShellExecuteCallback _executeCallback;
+    CommandPlace _place;
 };
 
 } // namespace endo::agent

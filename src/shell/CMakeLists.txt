@@ -203,6 +203,18 @@ target_link_libraries(endo-shell PUBLIC core::log core::cli endo-lexer endo-shel
 if(ENDO_ENABLE_AGENT)
     target_link_libraries(endo-shell PUBLIC endo-agent)
     target_compile_definitions(endo-shell PUBLIC ENDO_ENABLE_AGENT=1)
+    target_sources(endo-shell PRIVATE
+        agent/AgentContext.hpp agent/AgentContext.cpp
+        agent/AgentRunCommand.hpp agent/AgentRunCommand.cpp
+        agent/AgentTools.hpp agent/AgentTools.cpp
+        agent/AgentView.hpp agent/AgentView.cpp
+        agent/CommandNames.hpp agent/CommandNames.cpp
+        agent/Conversations.hpp agent/Conversations.cpp
+        agent/HeadlessAgent.hpp agent/HeadlessAgent.cpp
+        agent/LineRunner.hpp agent/LineRunner.cpp
+        agent/Models.hpp agent/Models.cpp
+        agent/PlainText.hpp
+        agent/PromptAgent.hpp agent/PromptAgent.cpp)
 endif()
 
 add_subdirectory(engine)
@@ -216,7 +228,7 @@ target_sources(endo-shell PRIVATE
     engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
     engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
     engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
-    interactive/InputLine.hpp interactive/ShellSession.hpp
+    interactive/AgentMode.hpp interactive/InputLine.hpp interactive/ShellSession.hpp
     interactive/InteractiveCommand.hpp interactive/InteractiveCommand.cpp
     interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
     interactive/InterruptKey.hpp
@@ -361,6 +373,30 @@ if(ENDO_TESTING)
     enable_clang_tidy(test-endo-prompt)
     enable_static_linking(test-endo-prompt)
 
+    # The agent, with models that are none. It runs the real endo.
+    if(ENDO_ENABLE_AGENT)
+        add_executable(test-endo-agent-mode
+            test_main.cpp
+            agent/AgentContext_test.cpp
+            agent/AgentView_test.cpp
+            agent/CommandNames_test.cpp
+            agent/HeadlessAgent_test.cpp
+            agent/LineRunner_test.cpp
+            agent/ScriptedProvider.hpp
+        )
+        if(NOT WIN32)
+            target_sources(test-endo-agent-mode PRIVATE agent/AgentProgram_test.cpp agent/ModelServer.hpp)
+        endif()
+        target_link_libraries(test-endo-agent-mode endo-shell core::testing Catch2::Catch2)
+        target_compile_definitions(test-endo-agent-mode PRIVATE ENDO_PROGRAM="$<TARGET_FILE:endo-bin>")
+        add_dependencies(test-endo-agent-mode endo-bin)
+        add_test(NAME test-endo-agent-mode COMMAND test-endo-agent-mode)
+        set_tests_properties(test-endo-agent-mode PROPERTIES TIMEOUT 600)
+        enable_sanitizers(test-endo-agent-mode)
+        enable_clang_tidy(test-endo-agent-mode)
+        enable_static_linking(test-endo-agent-mode)
+    endif()
+
     # `endo FILE`:
     # "<test>|<file>|<exit code>|<output>|<whether somebody reads the output>", and "|<option>" if there is one.
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
@@ -416,7 +452,7 @@ if(ENDO_TESTING)
 
     # Ctrl-C while that program runs. Windows sends the key only to a console, which these tests cannot make.
     if(NOT WIN32)
-        add_executable(test-endo-ctrl-c ../runtime/test_main.cpp engine/CtrlC_test.cpp)
+        add_executable(test-endo-ctrl-c ../runtime/test_main.cpp engine/CtrlC_test.cpp engine/EndoOnTerminal.hpp)
         target_link_libraries(test-endo-ctrl-c endo-platform core::testing Catch2::Catch2)
         target_compile_definitions(test-endo-ctrl-c PRIVATE
             ENDO_PROGRAM="$<TARGET_FILE:endo-bin>"

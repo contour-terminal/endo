@@ -53,7 +53,7 @@ namespace
 
 ShellEnd InteractiveShell::run()
 {
-    auto& [input, session, integration, tty, clock] = _parts;
+    auto& [input, session, integration, tty, clock, agent] = _parts;
     if (auto const code = session.start())
         return finish(*code, session.terminal());
 
@@ -83,6 +83,8 @@ ShellEnd InteractiveShell::run()
                 return finish(EXIT_SUCCESS, session.terminal());
             input.takeTerminal();
         }
+        if (std::holds_alternative<AgentRequested>(entered) && agent != nullptr)
+            agent->run();
         if (std::holds_alternative<InterruptedLine>(entered))
         {
             session.interruptLine();

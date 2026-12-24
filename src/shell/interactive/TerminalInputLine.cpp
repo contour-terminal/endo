@@ -40,6 +40,7 @@ TerminalInputLine::TerminalInputLine(Parts const& parts):
     _prompt.setEnvironmentProvider(&_parts.environment);
     _prompt.setWorkingDirectory(&_parts.workingDirectory);
     _prompt.setFileSystem(&_parts.files);
+    _prompt.setAgentKey(_parts.agentKey);
     _prompt.setZoneSequences(
         [this](shellintegration::PromptZone zone) { return _parts.integration.promptZoneSequence(zone); });
     // The functions have run when the prompt is drawn.
@@ -178,6 +179,8 @@ Input TerminalInputLine::read(InputListener& listener)
         return EnteredLine { std::move(text) };
     if (_prompt.lastAction() == PromptComponent::Action::Abort)
         return InterruptedLine {};
+    if (_prompt.lastAction() == PromptComponent::Action::AgentMode)
+        return AgentRequested {};
     return AbandonedLine {};
 }
 

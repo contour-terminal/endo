@@ -210,7 +210,17 @@ class AgentSession
     /// @param pm Pointer to the permission manager (must outlive the session), or nullptr to disable.
     void setPermissionManager(PermissionManager* pm);
 
+    /// @brief Sets how to find out that the user has cancelled the turn.
+    ///
+    /// It is asked before each tool call, which then does not run, and before the model is called again.
+    /// @param isCancelled Returns whether the turn is cancelled; called by the thread that runs the turn.
+    void setCancelCheck(std::function<bool()> isCancelled);
+
   private:
+    /// Finds out whether a tool call may run, and asks the user if that is needed.
+    /// @return Why it may not; empty if it may.
+    [[nodiscard]] auto whyRefused(ToolCall const& call) -> std::string;
+
     /// Executes a batch of tool calls and returns results.
     [[nodiscard]] auto executeToolCalls(std::span<ToolCall const> calls) -> std::vector<ToolResult>;
 
@@ -218,6 +228,7 @@ class AgentSession
     ConversationHistory _history;
     ToolRegistry* _toolRegistry = nullptr;
     PermissionManager* _permissionManager = nullptr;
+    std::function<bool()> _isCancelled;
     AgentTracer* _tracer = nullptr;
     TraceEventCallback _traceEventCallback;
     size_t _maxToolIterations = 25;

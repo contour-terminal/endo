@@ -9,6 +9,7 @@
 #include <core/platform/MessageQueue.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
 
@@ -53,6 +54,11 @@ class AgentWorker
     /// @brief Requests graceful shutdown and joins the worker thread.
     void stop();
 
+    /// @brief Cancels the current turn: questions count as cancelled, and no further tool runs.
+    ///
+    /// A tool that is already running has to be stopped by whoever runs it.
+    void cancel();
+
     /// @brief Returns the inbound message queue for sending messages to the worker.
     [[nodiscard]] auto inbound() -> core::platform::MessageQueue<ToAgentMessage>& { return _inbound; }
 
@@ -71,6 +77,11 @@ class AgentWorker
     /// blocks on the permission response queue until the main thread provides a decision.
     [[nodiscard]] auto makePermissionCallback() -> PermissionPromptCallback;
 
+    /// @brief Returns a function that tells whether the current turn is cancelled, for tools that take long.
+    ///
+    /// Only for what runs on the worker thread.
+    [[nodiscard]] auto makeCancelCheck() -> std::function<bool()>;
+
   private:
     /// Main run loop executed on the worker thread.
     void run(std::stop_token stopToken);
@@ -80,6 +91,10 @@ class AgentWorker
 
     /// Handles plan execution after user approval.
     void handlePlanExecution(PlanApproveMessage const& msg, std::stop_token const& stopToken);
+
+    /// Hands out what has arrived during a turn. Only for the worker thread.
+    /// @return Whether the turn is cancelled.
+    [[nodiscard]] auto isCancelled() -> bool;
 
     /// Creates a StreamCallback that checks for cancellation and pushes tokens.
     [[nodiscard]] auto makeStreamCallback(std::stop_token const& stopToken) -> StreamCallback;

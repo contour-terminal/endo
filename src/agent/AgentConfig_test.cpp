@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/testing/ScopedTempDir.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 #include <agent/AgentConfig.hpp>
 
@@ -263,6 +266,38 @@ TEST_CASE("agent.config.save_creates_parent_directories")
     std::filesystem::remove_all(std::filesystem::temp_directory_path() / "endo-test-config-mkdir");
 }
 
+TEST_CASE("agent.config.save_keeps_what_the_user_wrote")
+{
+    auto const folder = core::testing::ScopedTempDir { "endo_agent_config" };
+    auto const path = folder.path() / "agent.yml";
+    std::ofstream { path } << "active_provider: openai_compat\n"
+                              "openai_compat:\n  model: mine\n  api_key: old\n"
+                              "gemini:\n  api_key: gone\n";
+    auto config = loadAgentConfig(path);
+    REQUIRE(config.has_value());
+    config->claude.apiKey = "new";
+    config->openaiCompat.apiKey.clear();
+    config->gemini.apiKey.clear();
+    // A model that was chosen for one conversation does not get into the file.
+    config->openaiCompat.model = "chosen";
+    REQUIRE_FALSE(saveAgentConfig(*config, path).has_value());
+
+    auto const saved = loadAgentConfig(path);
+    REQUIRE(saved.has_value());
+    CHECK(saved->activeProvider == "openai_compat");
+    CHECK(saved->openaiCompat.model == "mine");
+    CHECK(saved->openaiCompat.apiKey.empty());
+    CHECK(saved->gemini.apiKey.empty());
+    CHECK(saved->claude.apiKey == "new");
+
+    // Nor is a file replaced that has a mistake.
+    std::ofstream { path } << "claude: [";
+    CHECK(saveAgentConfig(*config, path).has_value());
+    auto text = std::string {};
+    std::getline(std::ifstream { path }, text);
+    CHECK(text == "claude: [");
+}
+
 TEST_CASE("agent.config.save_only_non_defaults")
 {
     auto const tmpDir = std::filesystem::temp_directory_path() / "endo-test-config-defaults";
@@ -390,4 +425,18 @@ explore:
     CHECK(loadResult->explore.maxTurns == 25);
 
     std::filesystem::remove_all(tmpDir);
+}
+
+TEST_CASE("AgentConfig.choices_of_a_provider", "[agent][config]")
+{
+    auto config = AgentConfig {};
+    CHECK(setProviderModel(config, "gemini", "other"));
+    CHECK(config.gemini.model == "other");
+    CHECK_FALSE(setProviderModel(config, "local", "other"));
+    CHECK_FALSE(setProviderModel(config, "", "other"));
+
+    REQUIRE(thinkingModeOf(config, "claude") != nullptr);
+    *thinkingModeOf(config, "claude") = ThinkingMode::Normal;
+    CHECK(config.claude.thinkingMode == ThinkingMode::Normal);
+    CHECK(thinkingModeOf(config, "local") == nullptr);
 }

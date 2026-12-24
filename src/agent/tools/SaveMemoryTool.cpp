@@ -62,7 +62,8 @@ auto SaveMemoryTool::execute(nlohmann::json const& arguments) -> std::expected<T
         return std::unexpected(ToolError { .message = "Missing required parameter: content" });
 
     // Reject filenames with path separators to prevent directory traversal.
-    if (filename.find('/') != std::string::npos || filename.find('\\') != std::string::npos)
+    // A colon names a drive or a stream on Windows, and a null character ends the name.
+    if (filename.find_first_of(std::string_view { "/\\:\0", 4 }) != std::string::npos)
         return std::unexpected(ToolError { .message = "Filename must not contain path separators" });
 
     auto const& content = arguments["content"].get_ref<std::string const&>();
@@ -78,6 +79,12 @@ auto SaveMemoryTool::execute(nlohmann::json const& arguments) -> std::expected<T
             ToolError { .message = std::format("Failed to create memory directory: {}", ec.message()) });
 
     auto const filePath = memoryDir / std::format("{}.md", filename);
+    // Through a link, it would write to another file.
+    auto const status = std::filesystem::symlink_status(filePath, ec);
+    if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))
+        return std::unexpected(
+            ToolError { .message = std::format("This is no normal file: {}", filePath.string()) });
+
     auto file = std::ofstream(filePath, std::ios::binary);
     if (!file.is_open())
         return std::unexpected(
