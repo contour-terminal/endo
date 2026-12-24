@@ -33,7 +33,7 @@ The language since version 0.3.0. Design:
 
 # The language before
 
-From here on, this document describes the language of the versions up to 0.2.0, which ran on CoreVM. It is not updated any
+From here on, this document describes the language of the versions before 0.3.0, which ran on CoreVM. It is not updated any
 more. [Moving to the New Language](docs/migration.md) says what changed.
 
 ## Expressions
