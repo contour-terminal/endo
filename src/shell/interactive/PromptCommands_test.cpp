@@ -82,7 +82,9 @@ TEST_CASE("prompt.bindings_of_a_directory_config")
         return all;
     };
     using enum core::tui::EditAction;
-    constexpr auto Config = R"((Shell.bind "ctrl+y" "yank")?
+    constexpr auto Config = R"(uses state
+
+(Shell.bind "ctrl+y" "yank")?
 (Shell.unbind "ctrl+z")?
 (Shell.bind "f5" "undo")?
 )";
@@ -114,7 +116,7 @@ TEST_CASE("prompt.bindings_of_a_directory_config")
     {
         prompt("bind f6 undo")("bind -r ctrl+z");
         auto const own = bindings();
-        enter("(Shell.resetBindings ())?\n");
+        enter("uses state\n\n(Shell.resetBindings ())?\n");
         CHECK(bindings() == before);
         prompt("cd ..");
         CHECK(bindings() == own);
