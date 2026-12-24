@@ -167,6 +167,22 @@ namespace
     }
 
     /// Turns arguments into words.
+    /// What is said if the program of the system must not get a word.
+    std::string whyNotPassedOn(std::string_view name, WordNotPassedOn const& refused)
+    {
+        auto const start = std::format(
+            "{0}: '{1}' comes from a value, so it cannot be passed to the {0} of the system, which would ",
+            name,
+            refused.word->text);
+        if (!refused.would.empty())
+            return start + std::string { refused.would };
+        return start
+               + std::format(
+                   "take it as an option; write './{}' if it is a file, or {} if it is meant as an option",
+                   refused.word->text,
+                   refused.word->howToPassAsOption());
+    }
+
     /// Where a word comes from that stands for itself.
     WordOrigin originOf(ArgumentKind kind)
     {
@@ -275,17 +291,9 @@ namespace
                 found = programs();
             // Nothing has run yet, also not for a job.
             if (!found.empty())
-                if (auto const* const word = findWordNotPassedOn(*prepared.command, prepared.arguments))
+                if (auto const refused = findWordNotPassedOn(*prepared.command, prepared.arguments))
                     return std::unexpected(
-                        CommandError { .code = WrongUsage,
-                                       .message = std::format("{0}: '{1}' comes from a value, so it cannot "
-                                                              "be passed to the {0} of the system, which "
-                                                              "would take it as an option; write './{1}' if "
-                                                              "it is a file, or {2} if it is meant as an "
-                                                              "option",
-                                                              stage.name,
-                                                              word->text,
-                                                              word->howToPassAsOption()) });
+                        CommandError { .code = WrongUsage, .message = whyNotPassedOn(stage.name, *refused) });
         }
         if (stage.kind == StageKind::Builtin && found.empty())
         {

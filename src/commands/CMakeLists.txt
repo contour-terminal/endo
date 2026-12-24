@@ -123,7 +123,8 @@ if(ENDO_TESTING)
     target_link_libraries(test-endo-commands endo-commands core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-commands
         PRIVATE ENDO_TEST_PROGRAM="$<TARGET_FILE:endo-test-program>"
-                ENDO_TEST_SHELL="$<TARGET_FILE:endo-test-shell>")
+                ENDO_TEST_SHELL="$<TARGET_FILE:endo-test-shell>"
+                ENDO_COMMANDS_SOURCES="${CMAKE_CURRENT_SOURCE_DIR}")
     add_dependencies(test-endo-commands endo-test-program endo-test-shell)
     add_test(NAME test-endo-commands COMMAND test-endo-commands)
     enable_windows_manifest(test-endo-commands)

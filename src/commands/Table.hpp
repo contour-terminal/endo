@@ -94,6 +94,10 @@ struct SystemProgram
     std::string_view dataSigns = {};       ///< It reads a word that is one of these as a part of its syntax.
     PlainWords plainWords = PlainWords::Operands;
 
+    /// Set if an operand makes the program do something, whatever it looks like: then it gets no word from a
+    /// value, but as the value of an option in the command's table. It says what would happen, for a message.
+    std::string_view operandsWould = {};
+
     /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
     /// come without the name. Null for all others.
     bool (*refuses)(std::span<CommandWord const> words) = nullptr;

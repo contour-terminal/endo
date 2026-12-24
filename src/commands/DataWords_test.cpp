@@ -3,6 +3,10 @@
 // These run in a file system in memory and with processes that only note what they are sent.
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -202,9 +206,9 @@ TEST_CASE("data words: what a program of the system would read as syntax is not 
         auto const& row = *findCommand(command);
         auto const words = std::vector { written(option), data(value) };
         CHECK(wantsSystemProgram(row, words));
-        CHECK((findWordNotPassedOn(row, words) != nullptr) == isRefused);
+        CHECK(findWordNotPassedOn(row, words).has_value() == isRefused);
         // The same text as a written word is for the program to judge.
-        CHECK(findWordNotPassedOn(row, std::vector { written(option), written(value) }) == nullptr);
+        CHECK_FALSE(findWordNotPassedOn(row, std::vector { written(option), written(value) }));
     }
     // A word from a value does not hand a command over by looking like an option of it.
     CHECK_FALSE(wantsSystemProgram(*findCommand("grep"), std::vector { data("-P"), written("file") }));
@@ -232,4 +236,51 @@ TEST_CASE("data words: a command in a job learns from the option where they are"
         CHECK(run({ option, "sleep", "0" }) == 126);
     }
     CHECK(run({ "--builtins", "sleep", "0" }) == std::nullopt);
+}
+
+TEST_CASE("data words: the date of the system gets one only as the value of an option", "[commands]")
+{
+    auto const* const date = findCommand("date");
+    REQUIRE(date != nullptr);
+    auto const refused = [&](std::vector<CommandWord> const& words) -> std::string {
+        auto const found = findWordNotPassedOn(*date, words);
+        return found ? std::format("{}: {}", found->word->text, found->would) : std::string {};
+    };
+    constexpr auto Clock = ": set the clock with it";
+    // Each is handed over, for the option that only the system's date has.
+    CHECK(refused({ written("-R"), data("123") }) == std::string { "123" } + Clock);
+    CHECK(refused({ data("123"), written("-R") }) == std::string { "123" } + Clock);
+    CHECK(refused({ written("-u"), data("123") }) == std::string { "123" } + Clock);
+    CHECK(refused({ written("-R"), written("--"), data("123") }) == std::string { "123" } + Clock);
+    CHECK(refused({ written("-d"), data("x"), data("123") }) == std::string { "123" } + Clock);
+    // Whether an option of the system takes a value is not known.
+    CHECK(refused({ written("-r"), data("file") }) == std::string { "file" } + Clock);
+    CHECK(refused({ written("-R"), written("-d"), data("yesterday") }).empty());
+    CHECK(refused({ written("--date"), data("x"), written("-R") }).empty());
+    CHECK(refused({ written("-R"), written("123") }).empty());
+    CHECK(refused({ written("-d"), data("-5") }) == "-5: ");
+}
+
+TEST_CASE("data words: no parser looks for itself whether a text begins with `-`", "[commands]")
+{
+    // A parser asks CommandWord::isOption(). These lines look at a text that is not an argument as a whole.
+    auto const exceptions = std::map<std::string, int> {
+        { "CommandWord.hpp", 2 },     // the rule itself
+        { "InlineArgParser.cpp", 2 }, // a line count, and what a message calls a word
+        { "Patterns.cpp", 1 },        // a match of a pattern gets `./`
+        { "Processes.cpp", 1 },       // `kill` refuses a data target that looks like a signal
+        { "Table.cpp", 1 },           // the note
+    };
+    auto found = std::map<std::string, int> {};
+    for (auto const& entry: std::filesystem::directory_iterator(ENDO_COMMANDS_SOURCES))
+    {
+        auto const name = entry.path().filename().string();
+        if ((!name.ends_with(".cpp") && !name.ends_with(".hpp")) || name.ends_with("_test.cpp"))
+            continue;
+        auto file = std::ifstream { entry.path() };
+        for (auto line = std::string {}; std::getline(file, line);)
+            if (line.contains("starts_with('-')"))
+                ++found[name];
+    }
+    CHECK(found == exceptions);
 }

@@ -234,7 +234,7 @@ namespace
           .usageLine = "date [OPTIONS]",
           .options = DateOptions,
           .run = &runDate,
-          .systemProgram = SystemProgram { .dataBeginnings = "-+" } },
+          .systemProgram = SystemProgram { .dataBeginnings = "-+", .operandsWould = "set the clock with it" } },
         { .name = "dirname",   .briefDescription = "Strip last component from pathname.",
           .usageLine = "dirname PATH",
           .options = {}, .run = &runDirname, .acceptsFileArgs = true, .fileArgsRepeatable = false },

@@ -320,12 +320,23 @@ namespace
     }
 } // namespace
 
-CommandWord const* findWordNotPassedOn(CommandDescription const& command, std::span<CommandWord const> words)
+std::optional<WordNotPassedOn> findWordNotPassedOn(CommandDescription const& command,
+                                                   std::span<CommandWord const> words)
 {
     auto const& program = command.systemProgram.value();
-    auto const word =
-        std::ranges::find_if(words, [&](CommandWord const& each) { return isReadAsSyntax(program, each); });
-    return word != words.end() ? &*word : nullptr;
+    auto isValue = false; // Whether an option in front takes the next word.
+    for (auto const& word: words)
+    {
+        if (isReadAsSyntax(program, word))
+            return WordNotPassedOn { .word = &word, .would = {} };
+        if (!program.operandsWould.empty() && !isValue && word.origin != WordOrigin::Written)
+            return WordNotPassedOn { .word = &word, .would = program.operandsWould };
+        auto const option = !isValue && word.isOption()
+                                ? readOption(word.text, command.options, program.valueInWord)
+                                : std::nullopt;
+        isValue = option && option->valueOf != nullptr;
+    }
+    return std::nullopt;
 }
 
 bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord const> words)
