@@ -92,9 +92,10 @@ Each task lists its files; a file has one owner in each step.
 | D | 6 | 2, 4b, 4c, 5b |
 | E | 7 · 10 | 6 |
 | F | 8 · 9 | 7 (8 shares `PromptCheck.cpp` with it, 9 `CheckCommand.cpp`) |
-| G | 11 | 7, 8, 10; not 3 and not 9, which may run beside it |
-| H | 12 | all before |
-| I | 13 | the switch, and the engine's agreement |
+| G | 10b | 2 (`LoweringNames.hpp`), the switch, and the engine's agreement; may run beside 7 to 10 |
+| H | 11 | 7, 8, 10, **10b**; not 3 and not 9, which may run beside it |
+| I | 12 | all before |
+| J | 13 | the switch, and the engine's agreement |
 
 New source files go into the `CMakeLists.txt` of their folder; whoever merges second keeps both additions.
 
@@ -530,6 +531,7 @@ state.
   | `& cat a.txt > out.txt`; `& sort < in.txt`; `& echo *.txt`; `& ls ~` | adds `fs.write`; `fs.read`; `fs.read`; `env` |
   | `& git log \| (each println)`, a stage with a function | `process` and the effects of the function |
   | `(& tr a b)`; `(& cat)`; `(& grep x)`: a first stage that reads the terminal | `console` and its own |
+  | `(& cat (path))`; `(& cat ...paths)` | `fs.read`, since a computed argument is data (R158, Task 10b); `console, fs.read` |
   | `(& echo a \| tr a b)`; `(& tr a b < in.txt)` | `none`; `fs.read` |
   | `let ll ...args = & ls -l ...args`, then `ll ()`, `ll "-a"` | `m: console, fs.read` each |
   | `let export X = "a"`; `println (env "X")` | `env`; `console, env` |
@@ -987,6 +989,123 @@ section in `check.md`
 - [ ] **Step 4: Run both tests.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(lsp): correct a uses line, and show effects`.
 
+### Task 10b: A computed argument of a built-in command is data
+
+A gate for Task 11: the effects of Task 4b rest on it (`(& cat (path))` is `fs.read` without `console`).
+
+**The rule (R158, R159).** *One* computed argument of a built-in command is never an option, never `--` and never the
+`-` for standard input, as if it stood behind `--`. Computed are `(x)`, also `("-rf")`; `$NAME`; and a word or string
+whose first part is computed, as `$"{x}y"` and `~/x`. Written, so possibly an option, is a word that starts with text
+of the source, as `-n$"{x}"` or `$"--color={x}"`. `...list` passes options along; that is its purpose. The words of an
+unquoted `$(…)` at the prompt are such a list. Programs from outside get every argument unchanged.
+
+**How arguments travel today** (`42f86df1`). The tree has an expression for each argument and says whether it is a
+`pattern`, but not whether it was computed: `("-rf")` and `-rf` are the same node, and a word that has to be computed
+earlier becomes a `local`. The code generator keeps one `ArgumentForm` for each argument, the runtime makes
+`commands::Argument` of it, and `expandArguments` (Pipeline.cpp) turns all into `std::string`. About twenty parsers in
+`src/commands` then compare texts; `parseInlineArgs` is only one of them. A pattern is safe already: its matches get
+`./` in front.
+
+**The way chosen.** The lowering wraps such an argument in a call of a new private native,
+`Command.data : str -> str`, as `Command.notEmpty` came before it. It does so when it puts the finished node together,
+behind everything that moves values, and only for built-in commands. So version 4 of the tree stays, and a consumer
+that does not know the rule can treat the function as one that returns its argument. Behind the runtime, a type of its
+own instead of `std::string` carries the mark, so that no parser that compares texts compiles by accident.
+
+**Files:**
+- Ours: `src/runtime/library/Natives.endoi`, `src/frontend/testdata/native-effects.txt`,
+  `src/frontend/check/{LoweringNames.hpp,LowererCommand.cpp,LoweringCommand_test.cpp}`; create
+  `src/frontend/check/{RuleOptionValues.cpp,RuleOptionValues_test.cpp}`; `docs/strict/language/command-execution.md`,
+  `docs/internals/typed-tree.md` (the table of built-ins, the row "built-in command"),
+  `tests-strict/commands/data_*.endo`.
+- **The engine's, only with its agreement:** `src/codegen/{Builtins.cpp,CompiledModule.hpp,LoweringCommands.cpp}`,
+  `src/runtime/{CommandFunctions.cpp,NativeFunctions.cpp}`, all of `src/commands`,
+  `src/shell/engine/PromptCommandsOfShell.*`. Ask it for three things: that `Command.data` may join the natives
+  without a new version of the tree; that `commands::Command` takes `CommandWord`s; and who writes this half. Today's
+  shell runs the same commands (`src/shell/builtins/InlineCommands.cpp`), so do it **after the switch**; before that,
+  it would need a converter that makes every word a written one.
+
+**Interfaces:**
+- Produces:
+
+  ```cpp
+  // src/commands/CommandWord.hpp
+  enum class WordOrigin : std::uint8_t { Written, Data };
+  /// An argument of a built-in command.
+  struct CommandWord
+  {
+      std::string text;
+      WordOrigin origin = WordOrigin::Written;
+      /// @return Whether it can be an option: written, with a `-` in front, and longer than that.
+      [[nodiscard]] bool isOption() const noexcept;
+      [[nodiscard]] bool isEndOfOptions() const noexcept;   ///< A written `--`.
+      [[nodiscard]] bool isStandardInput() const noexcept;  ///< A written `-`.
+      /// @return Whether it is this word of the command's own syntax, such as `!` or `(` of `find`: only if written.
+      [[nodiscard]] bool is(std::string_view word) const noexcept;
+  };
+  using Command = int (*)(Context& context, std::span<CommandWord const> arguments);
+  // ArgumentForm and ArgumentKind get the value Data.
+  ```
+
+  A command in a job runs as `endo --builtin NAME …`. There the marks travel as the positions of the data words:
+  `--builtin=1,3 NAME …`.
+
+**Rules for single commands.** Behind an option that takes a value, a word is that value, whatever its origin:
+`& find (dir) -name (p)`, `& head -n (n)`, `& grep -e (p)`, `& kill -s (name) (pid)`. The value itself is checked as
+today.
+
+- [ ] **Step 1: Write failing tests.** `LoweringCommand_test.cpp`: `& rm (f)` has
+  `(callDirect (builtin "Command.data")` around the value; `& rm -r`, `& rm "-r"`, `& rm $"-{x}"`, `& rm ...fs`,
+  `& rm *$"{x}"` and `& git log (f)` have none; `& rm $"{x}y"`, `& rm ("-rf")` and `& rm ~/a` have one; the same if a
+  later argument forces the value into a local. Then programs, in `data_*.endo` and in the tests of the commands; the
+  folder is empty but for what the row names:
+
+  | Program | Result |
+  |---|---|
+  | files `-rf` and `keep`; `let f = "-rf"`, `& rm (f)` | `-rf` is gone, `keep` is there, exit code 0 |
+  | the same with `& rm ("-rf")`, with `& rm $"{f}"`, and at the prompt with `rm $f` | the same |
+  | a folder `d` with a file; `& rm (f) d` | error: `d` is a folder; it is still there |
+  | the same with `& rm ...[f; "d"]` | `d` is gone |
+  | a file `-` with the text `a`; `let p = "-"`, `(& cat (p))?`, with `b` as standard input | `a` |
+  | the same with `& cat -` | `b` |
+  | `& echo ("-n") ("x")`; `& echo -n (x)` with `x = "-e"` | `-n x` and a line break; `-e` without one |
+  | a file `t` with the lines `-v` and `x`; `& grep (p) t` with `p = "-v"`; `& grep -e (p) t` | `-v` each |
+  | `& head -n (2) (f)`, where the file is called `-3` and has three lines | its first two lines |
+  | a folder `-x` with the file `-delete`; `& find (d) -name (n)`, `d = "-x"`, `n = "-delete"` | `-x/-delete`, and the file is still there |
+  | `& find . (n)` with `n = "-delete"` or `"!"` | exit code 1, `find: unexpected argument '-delete'`; nothing is deleted |
+  | `& kill (s) (pid)` with `s = "-9"` | exit code 1, `kill: '-9' is no process`; no signal is sent, also not to process group 9 |
+  | `& kill -s (s) (pid)` with `s = "TERM"` | the process ends |
+  | a folder `-`; `& cd (d)` with `d = "-"`; without that folder | in the folder `-`; `cd: cannot change to '-': …`, never `OLDPWD` |
+  | `& mkdir (h)`, `h = "--help"` | a folder `--help`, no help |
+  | `& ls (flag)`, `flag = "-l"`, no such file | exit code as for any missing file, today's message and the note below |
+  | `& ls ...[flag]` | the long list |
+  | `rm (f) &` at the prompt, as a job, with `f = "-rf"` and `keep` | as the first row |
+  | `& sh -c (code)`, `& git log (f)` with `f = "--oneline"` | passed on unchanged |
+
+  **The note** is written once, where every command is run, not in each: if a command has written an error and one of
+  its data words starts with `-` and is longer than that:
+  `ls: '-l' comes from a value, so it is no option; to pass options, write ...["-l"]`. A command without an error gets
+  none.
+
+  `RuleOptionValues_test.cpp`: `endo check` and the editor warn where the text is known,
+  `'-l' is passed to 'ls' as a name, not as an option`, hint `write it as a word: ls -l; or pass a list: ...["-l"]`:
+  for `& ls ("-l")`, for `& kill (-9) (pid)`, and for `& ls (flag)` with `let flag = "-l"`. No warning behind `--`,
+  behind a word that starts with `-` and could take a value, for `echo`, for a program from outside, or where the text
+  is not known.
+- [ ] **Step 2: Run tests `test-endo-frontend`, `test-endo-commands` and `ctest -R '^endo-test-strict'`.** Expected:
+  FAIL.
+- [ ] **Step 3: The native first,** as a commit of its own: `Natives.endoi`, `Builtins.cpp` and `NativeFunctions.cpp`,
+  where it returns its argument. Nothing changes yet.
+- [ ] **Step 4: The commands.** Change the type and mend what no longer compiles. No parser reads
+  `text.starts_with('-')` afterwards: a test looks for that in `src/commands` and names the exceptions (values such as
+  `-size -100k`, `parseSignalSpec`). Messages show `text`.
+- [ ] **Step 5: The lowering, the warning and the pages.** `command-execution.md` replaces "can still be taken for an
+  option" by the rule, shows `...options`, and says what stays a **risk**: a program from outside gets a value such as
+  `--output=/etc/x` as it is, so write `--` in front, as in `& git log -- (file)`, if the program knows it.
+- [ ] **Step 6: Run the tests of step 2, `test-endo-engine`, `test-endo-prompt` and `test-endo-codegen`.** Expected:
+  PASS.
+- [ ] **Step 7: Commit** `feat(commands): a computed argument is never an option`.
+
 ### Task 11: Convert the programs and turn the errors on
 
 **Files:** Modify `src/frontend/check/EffectRules.hpp` (the constant); the `.endo` files in `tests-strict/` and
@@ -996,6 +1115,9 @@ holds programs. Create `tests-strict/effects/*.endo`, `tests-strict/errors/effec
 `src/frontend/check/EffectCorpus_test.cpp`, `src/frontend/testdata/effect-exceptions.txt`,
 `src/frontend/check/TestEffects.hpp`. Otherwise nobody touches these files while this task runs. Agree with the
 engine's session on the tests in `src/program`, `src/shell/engine` and `src/endo-test` before you start.
+
+**Gate:** Task 10b is on the main line. Without it, a computed `-` makes `cat`, `sort` and others read the terminal,
+although the program declares no `console`.
 
 - [ ] **Step 1: Run the tool,** not hands: `endo check --fix tests-strict data/strict`. 1,716 of the 1,865 programs in
   `tests-strict` have a `uses` line already.
