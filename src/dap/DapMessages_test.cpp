@@ -5,6 +5,7 @@
 
 #include <ranges>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -74,6 +75,30 @@ TEST_CASE("DapChannel.several_threads", "[dap]")
     REQUIRE(messages.size() == 2 * Each);
     for (auto const& [index, message]: std::views::enumerate(messages))
         CHECK(message.at("seq") == index + 1);
+}
+
+TEST_CASE("DapChannel.the_answer_comes_first", "[dap]")
+{
+    auto output = std::ostringstream {};
+    auto channel = DapChannel { output };
+    channel.answerFirst([&] {
+        // As the program does, on its own thread.
+        std::thread { [&] { channel.announce("stopped"); } }.join();
+        channel.respond({ .seq = 1, .command = "continue" });
+    });
+    CHECK_THROWS(channel.answerFirst([&] {
+        channel.announce("output");
+        throw std::runtime_error { "wrong" };
+    }));
+    channel.announce("terminated");
+
+    auto const messages = sentTo(output);
+    REQUIRE(messages.size() == 4);
+    CHECK(messages[0].at("type") == "response");
+    CHECK(messages[1].at("event") == "stopped");
+    CHECK(messages[2].at("event") == "output");
+    CHECK(messages[3].at("event") == "terminated");
+    CHECK(messages[3].at("seq") == 4);
 }
 
 TEST_CASE("DapTypes.requests", "[dap]")

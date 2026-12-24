@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,6 +14,14 @@
 
 namespace endo::dap
 {
+
+/// How a client counts and names things.
+struct InitializeArguments
+{
+    bool linesStartAt1 = true;       ///< Whether the first line is 1, and not 0.
+    bool columnsStartAt1 = true;     ///< The same for columns.
+    std::string pathFormat = "path"; ///< `path` or `uri`.
+};
 
 /// What `launch` asks for.
 struct LaunchArguments
@@ -42,7 +51,7 @@ struct SetBreakpointsArguments
 /// What became of a breakpoint.
 struct Breakpoint
 {
-    int id = 0;                         ///< Names it in later events.
+    uint32_t id = 0;                    ///< Names it in later events; 0 if nobody will.
     bool verified = false;              ///< Whether the program can stop there.
     int line = 0;                       ///< Where it is; not always where it was wanted.
     std::optional<std::string> message; ///< Why it is not verified.
@@ -61,21 +70,22 @@ struct StackFrame
 /// Variables that belong together.
 struct Scope
 {
-    std::string name;             ///< What the client shows above them.
-    int variablesReference = 0;   ///< What to ask `variables` for.
-    std::string presentationHint; ///< `arguments`, `locals` and the like; may be empty.
+    std::string name;                ///< What the client shows above them.
+    uint32_t variablesReference = 0; ///< What to ask `variables` for.
+    std::string presentationHint;    ///< `arguments`, `locals` and the like; may be empty.
 };
 
 /// A variable and its value.
 struct Variable
 {
-    std::string name;           ///< The name.
-    std::string value;          ///< The value as text.
-    std::string type;           ///< The type as text; may be empty.
-    int variablesReference = 0; ///< What to ask `variables` for its parts; 0 if there are none.
+    std::string name;                ///< The name.
+    std::string value;               ///< The value as text.
+    std::string type;                ///< The type as text; may be empty.
+    uint32_t variablesReference = 0; ///< What to ask `variables` for its parts; 0 if there are none.
 };
 
 // Each throws nlohmann::json::exception if a member has the wrong type, or a necessary one is missing.
+void from_json(nlohmann::json const& json, InitializeArguments& arguments);
 void from_json(nlohmann::json const& json, LaunchArguments& arguments);
 void from_json(nlohmann::json const& json, SourceBreakpoint& breakpoint);
 void from_json(nlohmann::json const& json, SetBreakpointsArguments& arguments);

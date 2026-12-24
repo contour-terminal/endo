@@ -29,6 +29,13 @@ namespace
     }
 } // namespace
 
+void from_json(nlohmann::json const& json, InitializeArguments& arguments)
+{
+    readIfThere(json, "linesStartAt1", arguments.linesStartAt1);
+    readIfThere(json, "columnsStartAt1", arguments.columnsStartAt1);
+    readIfThere(json, "pathFormat", arguments.pathFormat);
+}
+
 void from_json(nlohmann::json const& json, LaunchArguments& arguments)
 {
     json.at("program").get_to(arguments.program);
@@ -53,7 +60,9 @@ void from_json(nlohmann::json const& json, SetBreakpointsArguments& arguments)
 
 void to_json(nlohmann::json& json, Breakpoint const& breakpoint)
 {
-    json = { { "id", breakpoint.id }, { "verified", breakpoint.verified }, { "line", breakpoint.line } };
+    json = { { "verified", breakpoint.verified }, { "line", breakpoint.line } };
+    if (breakpoint.id != 0)
+        json["id"] = breakpoint.id;
     if (breakpoint.message)
         json["message"] = *breakpoint.message;
 }
