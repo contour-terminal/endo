@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <endo-language/CompileToIR.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 
 #include <CoreVM/types/TypeRegistry.hpp>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

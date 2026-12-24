@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/ide/CompletionContext.hpp>
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <algorithm>
 #include <cctype>
+
+#include <ide/CompletionContext.hpp>
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <endo-language/ide/Completer.hpp>
-#include <endo-language/ide/CompletionContext.hpp>
 #include <endo-language/ide/TypeRegistryCompletionAdapter.hpp>
 
 #include <CoreVM/types/TypeRegistry.hpp>
@@ -8,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+
+#include <ide/CompletionContext.hpp>
 
 using namespace endo;
 

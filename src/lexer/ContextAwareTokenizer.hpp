@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-#include <endo-language/lexer/TokenClassification.hpp>
-
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
+#include <lexer/TokenClassification.hpp>
 
 namespace endo
 {

@@ -2,7 +2,6 @@
 #pragma once
 
 #include <endo-language/ast/AST.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
 
 #include <CoreVM/CoreVM.hpp>
@@ -13,6 +12,8 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

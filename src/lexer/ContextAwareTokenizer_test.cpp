@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/lexer/ContextAwareTokenizer.hpp>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <string_view>
 #include <vector>
+
+#include <lexer/ContextAwareTokenizer.hpp>
 
 using endo::ClassifiedToken;
 using endo::TokenCategory;

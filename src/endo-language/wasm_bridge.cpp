@@ -5,7 +5,6 @@
 #include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/builtins/TypeFormatters.hpp>
 #include <endo-language/codegen/IRGenerator.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 
 #include <CoreVM/CoreVM.hpp>
@@ -18,6 +17,7 @@
 #include <vector>
 
 #include <emscripten/emscripten.h>
+#include <lexer/Lexer.hpp>
 
 namespace
 {

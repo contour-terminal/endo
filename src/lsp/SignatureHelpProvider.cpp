@@ -3,7 +3,6 @@
 
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/builtins/StdlibDescriptors.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 #include <endo-language/types/Type.hpp>
 
@@ -13,6 +12,7 @@
 #include <vector>
 
 #include "SymbolCollector.hpp"
+#include <lexer/Lexer.hpp>
 
 namespace endo::lsp
 {

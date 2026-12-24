@@ -2,25 +2,6 @@
 # This library contains the lexer, parser, AST, IR generator, and related components
 # for the Endo shell language.
 
-# Lexical analysis is a library of its own, so that the strict front end (src/frontend) can use it
-# without depending on CoreVM.
-add_library(endo-lexer STATIC
-    lexer/Lexer.hpp
-    lexer/Lexer.cpp
-    lexer/TokenClassification.hpp
-    lexer/ContextAwareTokenizer.hpp
-    lexer/ContextAwareTokenizer.cpp
-)
-
-target_link_libraries(endo-lexer PUBLIC core::base unicode::unicode)
-target_include_directories(endo-lexer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-if(ENDO_TRACE_LEXER)
-    target_compile_definitions(endo-lexer PUBLIC ENDO_TRACE_LEXER)
-endif()
-
-# Enable sanitizers and clang-tidy for the production library (always).
-enable_sanitizers(endo-lexer)
-enable_clang_tidy(endo-lexer)
 
 add_library(endo STATIC
     # AST
@@ -70,16 +51,12 @@ add_library(endo STATIC
     codegen/PatternIRGenerator.cpp
 
     # IDE Intelligence (completion, hover, diagnostics)
-    ide/CompletionItem.hpp
-    ide/CompletionContext.hpp
-    ide/CompletionContext.cpp
     ide/CompletionCandidates.hpp
     ide/CompletionCandidates.cpp
     ide/Completer.hpp
     ide/Completer.cpp
     ide/TypeRegistryCompletionAdapter.hpp
     ide/TypeRegistryCompletionAdapter.cpp
-    ide/HoverInfo.hpp
     ide/HoverProvider.hpp
     ide/HoverProvider.cpp
     ide/DiagnosticsCollector.hpp
@@ -125,7 +102,7 @@ add_library(endo STATIC
     ScopedLogger.hpp
 )
 
-target_link_libraries(endo PUBLIC endo-lexer CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode endo-format-config)
+target_link_libraries(endo PUBLIC endo-lexer endo-ide CoreVM core::base core::log core::cli core::platform nlohmann_json::nlohmann_json unicode::unicode endo-format-config)
 target_include_directories(endo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # Tracing support
@@ -139,8 +116,6 @@ if(ENDO_TESTING)
         test_main.cpp
         TestHelper.hpp
         TestHelper.cpp
-        lexer/Lexer_test.cpp
-        lexer/ContextAwareTokenizer_test.cpp
         ast/Pattern_test.cpp
         parser/Parser_test.cpp
         parser/Diagnostics_test.cpp
@@ -157,7 +132,6 @@ if(ENDO_TESTING)
         module/Module_test.cpp
 
         ide/CompletionCandidates_test.cpp
-        ide/CompletionContext_test.cpp
         ide/Completer_test.cpp
         ide/HoverProvider_test.cpp
         ide/DiagnosticsCollector_test.cpp

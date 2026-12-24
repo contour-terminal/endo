@@ -8,14 +8,14 @@
 /// hand-rolled its own builder had to be found and updated whenever a field moved. These
 /// live here so there is one of each.
 
-#include <endo-language/ide/CompletionContext.hpp>
-
 #include <core/tui/completer/CompletionItem.hpp>
 
 #include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <ide/CompletionContext.hpp>
 
 namespace endo::test
 {

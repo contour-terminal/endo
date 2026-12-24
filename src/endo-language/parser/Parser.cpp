@@ -6,7 +6,6 @@
 #include <endo-language/ast/ASTPrinter.hpp>
 #include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/builtins/CompilerBuiltinRegistry.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
 #include <endo-language/parser/Parser.hpp>
 
@@ -23,6 +22,8 @@
 #include <optional>
 #include <ranges>
 #include <unordered_set>
+
+#include <lexer/Lexer.hpp>
 
 // Use centralized log category from LogCategories.hpp
 inline auto& parserLog()

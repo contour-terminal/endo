@@ -2,7 +2,6 @@
 #include "CompletionProvider.hpp"
 
 #include <endo-language/ide/Completer.hpp>
-#include <endo-language/ide/CompletionItem.hpp>
 #include <endo-language/ide/TypeRegistryCompletionAdapter.hpp>
 
 #include <CoreVM/types/TypeRegistry.hpp>
@@ -10,6 +9,7 @@
 #include <algorithm>
 
 #include "SymbolCollector.hpp"
+#include <ide/CompletionItem.hpp>
 
 namespace endo::lsp
 {

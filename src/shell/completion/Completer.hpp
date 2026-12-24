@@ -10,9 +10,6 @@
 #include <shell/completion/VariableCompleter.hpp>
 #include <shell/history/History.hpp>
 
-#include <endo-language/ide/CompletionContext.hpp>
-#include <endo-language/ide/CompletionItem.hpp>
-
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
@@ -24,6 +21,8 @@
 #include <vector>
 
 #include <commands/Table.hpp>
+#include <ide/CompletionContext.hpp>
+#include <ide/CompletionItem.hpp>
 #include <platform/ProcessProvider.hpp>
 
 namespace endo

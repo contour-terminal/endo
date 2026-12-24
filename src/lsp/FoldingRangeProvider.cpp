@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "FoldingRangeProvider.hpp"
 
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 
 #include <editor-protocol/StubRuntime.hpp>
@@ -10,6 +9,7 @@
 #include <vector>
 
 #include "AstWalker.hpp"
+#include <lexer/Lexer.hpp>
 
 namespace endo::lsp
 {

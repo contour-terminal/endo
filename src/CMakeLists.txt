@@ -12,6 +12,7 @@ endforeach()
 
 add_subdirectory(CoreVM)
 add_subdirectory(typedtree)
+add_subdirectory(lexer)
 add_subdirectory(format)
 add_subdirectory(endo-language)
 add_subdirectory(frontend)

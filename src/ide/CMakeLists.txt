@@ -4,6 +4,9 @@
 add_library(endo-ide STATIC
     Completion.hpp
     Completion.cpp
+    CompletionContext.hpp
+    CompletionContext.cpp
+    CompletionItem.hpp
     CompletionSpot.hpp
     CompletionSpot.cpp
     Definition.hpp
@@ -11,6 +14,7 @@ add_library(endo-ide STATIC
     Documentation.hpp
     Documentation.cpp
     Hover.hpp
+    HoverInfo.hpp
     Hover.cpp
     Members.hpp
     Members.cpp
@@ -29,6 +33,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-ide
         test_main.cpp
         Completion_test.cpp
+        CompletionContext_test.cpp
         CompletionSpot_test.cpp
         Hover_test.cpp
     )

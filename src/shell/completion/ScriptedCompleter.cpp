@@ -2,10 +2,10 @@
 #include <shell/completion/CompletionAdapter.hpp>
 #include <shell/completion/ScriptedCompleter.hpp>
 
-#include <endo-language/ide/CompletionContext.hpp>
-
 #include <sstream>
 #include <utility>
+
+#include <ide/CompletionContext.hpp>
 
 namespace endo
 {

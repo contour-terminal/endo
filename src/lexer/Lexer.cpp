@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <algorithm>
 
+#include <lexer/Lexer.hpp>
 #include <libunicode/utf8.h>
 
 using namespace std::string_view_literals;

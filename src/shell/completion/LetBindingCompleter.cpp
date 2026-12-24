@@ -3,10 +3,11 @@
 #include <shell/completion/CompletionAdapter.hpp>
 
 #include <endo-language/ide/CompletionCandidates.hpp>
-#include <endo-language/ide/CompletionItem.hpp>
 #include <endo-language/types/Type.hpp>
 
 #include <algorithm>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

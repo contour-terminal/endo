@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/DiagnosticsAdapter.hpp>
 
 #include <CoreVM/CoreVM.hpp>
@@ -8,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string_view>
+
+#include <lexer/Lexer.hpp>
 
 using namespace std::string_view_literals;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <catch2/catch_test_macros.hpp>
+
+#include <lexer/Lexer.hpp>
 
 TEST_CASE("Lexer.basic")
 {

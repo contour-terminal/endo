@@ -5,7 +5,6 @@
 #include <endo-language/builtins/BuiltinSignatures.hpp>
 #include <endo-language/builtins/TypeFormatters.hpp>
 #include <endo-language/codegen/IRGenerator.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 
 #include <editor-protocol/JsonTransport.hpp>
@@ -20,6 +19,7 @@
 #include <sstream>
 
 #include "DebugSession.hpp"
+#include <lexer/Lexer.hpp>
 
 namespace endo::dap
 {

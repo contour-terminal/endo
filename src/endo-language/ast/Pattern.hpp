@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/types/Type.hpp>
 
 #include <memory>
@@ -9,6 +8,8 @@
 #include <string>
 #include <variant>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
 
 // Forward declaration to avoid circular dependency
 namespace endo::ast

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
 
 namespace CoreVM
 {
@@ -23,7 +23,7 @@ struct BindingInfo
 {
     CoreVM::Value* value = nullptr;
     bool isMutable = false;
-    bool isRefCell = false;                             ///< Whether the binding holds a ref cell
+    bool isRefCell = false; ///< Whether the binding holds a ref cell
     bool isExported = false;
     bool isUsed = false;                                ///< Whether the binding has been referenced
     std::optional<SourceLocationRange> bindingLocation; ///< Source location of the binding definition

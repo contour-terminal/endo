@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "DocumentLinkProvider.hpp"
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <filesystem>
 #include <string>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo::lsp
 {

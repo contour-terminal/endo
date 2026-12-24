@@ -16,7 +16,6 @@
 #include <endo-language/builtins/TypeFormatters.hpp>
 #include <endo-language/codegen/IRGenerator.hpp>
 #include <endo-language/ide/TypeRegistryCompletionAdapter.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/module/ModuleLoader.hpp>
 #include <endo-language/parser/Parser.hpp>
 
@@ -57,6 +56,7 @@
 
 #include "Error.hpp"
 #include "TTY.hpp"
+#include <lexer/Lexer.hpp>
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     #include <shell/AgentContext.hpp>
     #include <shell/AgentModeSession.hpp>

@@ -4,8 +4,6 @@
 #include <endo-language/ast/AST.hpp>
 #include <endo-language/ast/Pattern.hpp>
 #include <endo-language/ast/Visitor.hpp>
-#include <format/FormatConfig.hpp>
-#include <endo-language/lexer/CommentTrivia.hpp>
 
 #include <functional>
 #include <optional>
@@ -13,6 +11,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <format/FormatConfig.hpp>
+#include <lexer/CommentTrivia.hpp>
 
 namespace endo::format
 {

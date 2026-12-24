@@ -2,11 +2,12 @@
 
 #include <endo-language/TestHelper.hpp>
 #include <endo-language/ast/AST.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 #include <endo-language/types/Type.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <lexer/Lexer.hpp>
 
 using namespace endo::test;
 

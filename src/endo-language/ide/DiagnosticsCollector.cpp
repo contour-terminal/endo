@@ -4,7 +4,6 @@
 #include <endo-language/builtins/StubRuntime.hpp>
 #include <endo-language/codegen/IRGenerator.hpp>
 #include <endo-language/ide/DiagnosticsCollector.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 
 #include <cstdlib>
@@ -13,6 +12,8 @@
 #include <set>
 #include <string>
 #include <unordered_set>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

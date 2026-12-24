@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <endo-language/lexer/ContextAwareTokenizer.hpp>
-
 #include <ranges>
+
+#include <lexer/ContextAwareTokenizer.hpp>
 
 namespace endo
 {

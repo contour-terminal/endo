@@ -5,7 +5,6 @@
 #include <endo-language/ast/Visitor.hpp>
 #include <endo-language/builtins/CompilerBuiltinRegistry.hpp>
 #include <endo-language/codegen/AnnotationTracker.hpp>
-#include <endo-language/ide/CompletionItem.hpp>
 #include <endo-language/ide/TypeRegistryCompletionAdapter.hpp>
 #include <endo-language/sema/SemanticAnalyzer.hpp>
 #include <endo-language/types/TypeInferencer.hpp>
@@ -21,6 +20,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

@@ -3,7 +3,6 @@
 
 #include <endo-language/ast/Pattern.hpp>
 #include <endo-language/ast/Visitor.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/types/Type.hpp>
 
 #include <CoreVM/CoreVM.hpp>
@@ -15,6 +14,8 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo::ast
 {

@@ -4,7 +4,6 @@
 #include <endo-language/builtins/StubRuntime.hpp>
 #include <endo-language/ide/HoverProvider.hpp>
 #include <endo-language/ide/TypeRegistryCompletionAdapter.hpp>
-#include <endo-language/lexer/Lexer.hpp>
 #include <endo-language/parser/Parser.hpp>
 #include <endo-language/types/Type.hpp>
 
@@ -14,6 +13,8 @@
 #include <format>
 #include <unordered_map>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo
 {

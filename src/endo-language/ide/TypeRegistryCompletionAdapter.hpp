@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/ide/CompletionItem.hpp>
-
 #include <CoreVM/types/TypeDescriptor.hpp>
 #include <CoreVM/types/TypeRegistry.hpp>
 
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <ide/CompletionItem.hpp>
 
 namespace endo
 {

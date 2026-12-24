@@ -29,7 +29,6 @@ using core::escape;
 #include <shell/testing/InjectedShell.hpp>
 
 #include <endo-language/LogCategories.hpp>
-#include <endo-language/ide/CompletionContext.hpp>
 
 #include <http/LocalTcpListener.hpp>
 
@@ -46,6 +45,7 @@ using core::escape;
 
 #include "Shell.hpp"
 #include "TTY.hpp"
+#include <ide/CompletionContext.hpp>
 #include <platform/InstallPaths.hpp>
 #include <platform/testing/MockProcessManager.hpp>
 
@@ -4051,7 +4051,6 @@ TEST_CASE("shell.env.endo_shlvl_handles_malformed")
 // ============================================================================
 // ShellLevelModule
 // ============================================================================
-
 
 // ============================================================================
 // Builtin: find

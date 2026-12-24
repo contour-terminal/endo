@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/ide/HoverInfo.hpp>
-
 #include <set>
 #include <string>
 #include <vector>
+
+#include <ide/HoverInfo.hpp>
 
 namespace endo
 {

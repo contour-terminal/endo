@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <endo-language/lexer/Lexer.hpp>
-
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include <lexer/Lexer.hpp>
 
 namespace endo::lsp
 {
