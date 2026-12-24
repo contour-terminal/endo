@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -67,7 +68,8 @@ class PromptFeed
         Refused,    ///< It is faulty and was given out. What belongs to it is dropped.
     };
 
-    void refuse();
+    void refuse(std::span<Diagnostic const> diagnostics);
+    [[nodiscard]] bool isEndedBefore(std::string const& line) const;
     [[nodiscard]] std::optional<FeedItem> endRefused();
 
     PromptFrontEnd const* _frontEnd;  ///< Never null.

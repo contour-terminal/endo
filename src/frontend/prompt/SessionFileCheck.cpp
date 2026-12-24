@@ -261,29 +261,33 @@ namespace
                     PropertyAccess access,
                     ReadImports const* read):
             _lines { source },
+            _code { source },
             _path { path },
             _name { pathForMessage(path) },
             _part { .session = std::move(session) },
             _catalogue { catalogue },
+            _builtIns { catalogue },
             _modules { modules },
             _access { access },
             _read { read }
         {
-            auto diagnostics = Diagnostics { _name };
-            auto const file = parseStatements(source, _name, diagnostics);
-            _verdicts.resize(file.statements.size());
-            for (auto const& statement: file.statements)
+            auto diagnostics = std::vector<Diagnostic> {};
+            auto file = readStatements(diagnostics);
+            auto starts = findFaulty(file, diagnostics);
+            // Each turn is about another statement, further down.
+            while (hideTextIn(starts, diagnostics))
             {
-                _places.push_back(statement->range);
-                _names.push_back(namesOf(statement->node));
-                _isDefinition.push_back(isDefinition(*statement));
-                _isOpen.push_back(textAt(statement->range).starts_with("open "));
-                if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
-                    _names.back() = lost->names;
-                auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
-                _imports.push_back(import == nullptr ? std::string {} : import->module.name);
+                file = readStatements(diagnostics);
+                starts = findFaulty(file, diagnostics);
             }
-            judgeSyntax(file, listOf(diagnostics));
+            for (auto const& diagnostic: _hidden)
+                if (auto const index = lastStatementTo(startOf(diagnostic.range));
+                    !index || std::ranges::none_of(diagnostics, [&](Diagnostic const& each) {
+                        return each.severity == Severity::Error && statementAt(each.range) == index;
+                    }))
+                    diagnostics.push_back(diagnostic);
+            takeAlong(starts);
+            _diagnostics = std::move(diagnostics);
             findSkippedLines(file);
         }
 
@@ -352,8 +356,70 @@ namespace
             return static_cast<std::size_t>(std::ranges::distance(_places.begin(), next)) - 1;
         }
 
-        /// Finds the statements that cannot be read, and what they take along.
-        void judgeSyntax(syntax::File const& file, std::vector<Diagnostic> diagnostics)
+        /// Parses the code, and remembers its statements.
+        /// @param diagnostics Gets what is wrong with it.
+        [[nodiscard]] syntax::File readStatements(std::vector<Diagnostic>& diagnostics)
+        {
+            auto found = Diagnostics { _name };
+            auto file = parseStatements(_code, _name, found);
+            diagnostics = listOf(found);
+            _verdicts.assign(file.statements.size(), Verdict::Runs);
+            _places.clear();
+            _names.clear();
+            _isDefinition.clear();
+            _isOpen.clear();
+            _imports.clear();
+            _unread.clear();
+            for (auto const& statement: file.statements)
+            {
+                _places.push_back(statement->range);
+                _names.push_back(namesOf(statement->node));
+                _isDefinition.push_back(isDefinition(*statement));
+                _isOpen.push_back(textAt(statement->range).starts_with("open "));
+                if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
+                    _names.back() = lost->names;
+                auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
+                _imports.push_back(import == nullptr ? std::string {} : import->module.name);
+            }
+            return file;
+        }
+
+        /// Replaces a here-document or a long string in something faulty by blanks, so that its lines are not
+        /// read as code: a quote in them would take right statements below along.
+        /// @param starts Where what cannot be read starts, in order.
+        /// @param diagnostics What is wrong with the file.
+        /// @return Whether there was one.
+        bool hideTextIn(std::span<std::size_t const> starts, std::span<Diagnostic const> diagnostics)
+        {
+            for (auto const start: starts)
+            {
+                auto const text = _hiddenIn.contains(start)
+                                      ? std::nullopt
+                                      : syntax::refusedTextIn(std::string_view { _code }.substr(start));
+                if (!text)
+                    continue;
+                _hiddenIn.insert(start);
+                // Without the text, the mistake can be gone.
+                for (auto const& diagnostic: diagnostics)
+                    if (auto const place = _lines.offsetOf(startOf(diagnostic.range));
+                        diagnostic.severity == Severity::Error && place >= start && place < start + text->end)
+                    {
+                        _hidden.push_back(diagnostic);
+                        break;
+                    }
+                for (auto& character:
+                     std::span { _code }.subspan(start + text->start, text->end - text->start))
+                    if (character != '\n')
+                        character = ' ';
+                return true;
+            }
+            return false;
+        }
+
+        /// Finds the statements that cannot be read.
+        /// @return Where they and other mistakes start, in order.
+        [[nodiscard]] std::vector<std::size_t> findFaulty(syntax::File const& file,
+                                                          std::span<Diagnostic const> diagnostics)
         {
             for (auto const& [index, statement]: std::views::enumerate(file.statements))
             {
@@ -361,8 +427,10 @@ namespace
                 // of them shows its own mistakes.
                 auto alone = Diagnostics { "" };
                 std::ignore = syntax::parse(std::string { textAt(statement->range) }, {}, alone);
-                if (alone.hasErrors() || std::holds_alternative<syntax::ErrorStmt>(statement->node))
-                    _verdicts[static_cast<std::size_t>(index)] = Verdict::Faulty;
+                auto const at = static_cast<std::size_t>(index);
+                if (alone.hasErrors() || std::holds_alternative<syntax::ErrorStmt>(statement->node)
+                    || _hiddenIn.contains(startOfStatement(at)))
+                    _verdicts[at] = Verdict::Faulty;
             }
             auto starts = std::vector<std::size_t> {}; // Where what cannot be read starts.
             for (auto const& diagnostic: diagnostics)
@@ -386,9 +454,27 @@ namespace
             for (auto const& [index, verdict]: std::views::enumerate(_verdicts))
                 if (verdict == Verdict::Faulty)
                     starts.push_back(startOfStatement(static_cast<std::size_t>(index)));
+            std::ranges::sort(starts);
+            return starts;
+        }
+
+        /// Takes out what faulty statements take along.
+        /// @param starts Where these start, in order.
+        void takeAlong(std::vector<std::size_t> const& starts)
+        {
+            auto taken = std::pair { std::size_t { 0 }, std::size_t { 0 } }; // From where to where.
             for (auto const start: starts)
-                swallow(start);
-            _diagnostics = std::move(diagnostics);
+            {
+                // The lines of a text can look like mistakes, but open nothing.
+                auto const isInText =
+                    taken.first < start && start < taken.second
+                    && syntax::endOfRest(withoutLastBreak(std::string_view { _lines.source() }.substr(
+                                             taken.first, start - taken.first)),
+                                         &_builtIns)
+                           == syntax::RestEnd::InText;
+                if (!isInText)
+                    taken = { start, swallow(start) };
+            }
         }
 
         /// Finds the lines that the parser has skipped, so that they are in no statement.
@@ -425,12 +511,12 @@ namespace
 
         /// Takes out the statements that can belong to something that is open.
         /// @param start Where the text starts that has the mistake.
-        void swallow(std::size_t start)
+        /// @return Where the text ends that was taken: at the next statement that does not belong to it.
+        std::size_t swallow(std::size_t start)
         {
             // Whether a bracket or operator has taken a command along. Then it takes all up to an empty line,
             // whatever closes it: how those commands are divided is only a guess.
             auto isOpen = false;
-            auto isNext = true; // Whether nothing stands in between.
             for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
             {
                 auto const next = startOfStatement(index);
@@ -438,19 +524,19 @@ namespace
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
                 // `& a &&` and `[` take the next command along, but no definition.
-                auto const end = syntax::endOfRest(withoutLastBreak(text));
+                auto const end = syntax::endOfRest(withoutLastBreak(text), &_builtIns);
                 // A body or text has an end that is easy to tell, and commands run behind it.
                 isOpen =
                     isOpen || end == syntax::RestEnd::BehindOperator || end == syntax::RestEnd::InBracket;
                 auto const isElement = !_isDefinition[index]
                                        && (end == syntax::RestEnd::InBody || (isOpen && !hasEmptyLine(text)));
                 // The body of `foo ()` as other shells write it. Alone, it would be a block.
-                auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
-                isNext = false;
+                auto const isBody = syntax::isInShellBlock(text, textAt(_places[index]));
                 if (!isElement && !isBody && end != syntax::RestEnd::InText)
-                    return;
+                    return next;
                 _verdicts[index] = Verdict::Swallowed;
             }
+            return _lines.source().size();
         }
 
         /// Takes a statement out.
@@ -481,7 +567,7 @@ namespace
                     _isUnusable = true;
                 else if (takeOut(*index, Verdict::Faulty))
                     // Without `&`, `cat <<EOF` can be read as an expression.
-                    swallow(startOfStatement(*index));
+                    std::ignore = swallow(startOfStatement(*index));
             }
             return hasMistake;
         }
@@ -507,7 +593,7 @@ namespace
         [[nodiscard]] syntax::File remainingFile() const
         {
             auto ignored = Diagnostics { _name };
-            auto file = parseStatements(_lines.source(), _name, ignored);
+            auto file = parseStatements(_code, _name, ignored);
             for (auto const& [index, statement]: std::views::enumerate(file.statements))
                 if (auto const at = static_cast<std::size_t>(index);
                     _verdicts[at] != Verdict::Runs && !staysInFile(*statement, _verdicts[at]))
@@ -758,7 +844,9 @@ namespace
             {
                 auto const isInside =
                     !result.empty() && startOf(statement.range) < endOf(result.back().range);
-                if (result.empty() || (!isInside && !isSwallowed))
+                // Two statements in one line are one that is left out.
+                auto const isOnLine = !result.empty() && statement.range.line <= result.back().range.endLine;
+                if (result.empty() || (!isInside && !isOnLine && !isSwallowed))
                 {
                     result.push_back(statement);
                     ownEnds.push_back(endOf(statement.range));
@@ -792,10 +880,16 @@ namespace
         }
 
         SourceLines _lines;
+        std::string _code;               ///< The file, with blanks for the text in what is faulty.
+        std::set<std::size_t> _hiddenIn; ///< Where the statements start whose text is hidden.
+        std::vector<Diagnostic> _hidden; ///< The first mistake of each of them, as it was with the text.
         std::filesystem::path const& _path;
         std::string _name; ///< The name of the file in messages.
         SessionPart _part;
         Catalogue const& _catalogue;
+        /// Tells whether a `<<` with a blank in a faulty statement composes functions. A name of the file
+        /// itself is not in it, so such a statement takes rather too much along.
+        PromptScope _builtIns;
         SessionModules& _modules;
         PropertyAccess _access;           ///< What the file can do with the properties of the shell.
         ReadImports const* _read;         ///< See SessionModules::load().

@@ -536,7 +536,8 @@ TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
                 lines.push_back(place.afterText);
         }
     }
-    lines.insert(lines.end(), { "echo one; echo two", "echo three" });
+    // Behind a refused line that ends in an operator, all lines up to an empty one are dropped.
+    lines.insert(lines.end(), { "", "echo one; echo two", "echo three" });
 
     // What the head prints, and whether the lines behind it run.
     auto expected = std::string {};
