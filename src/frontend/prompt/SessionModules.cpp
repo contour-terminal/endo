@@ -189,6 +189,34 @@ namespace
         return importer;
     }
 
+    /// @return Whether a path is a folder or lies below it.
+    [[nodiscard]] bool isIn(std::filesystem::path const& folder, std::filesystem::path const& path)
+    {
+        return std::ranges::mismatch(folder, path).in1 == folder.end();
+    }
+
+    /// @param file A session file as it was given; it can be a link.
+    /// @param moduleFolders The module folders.
+    /// @return The folders whose modules come with the file, whatever way leads to them.
+    [[nodiscard]] std::vector<std::filesystem::path> projectOf(
+        std::filesystem::path const& file,
+        std::vector<std::filesystem::path> const& moduleFolders,
+        ModuleSource const& source)
+    {
+        auto folders =
+            std::vector { source.canonical(file.parent_path()), source.canonical(file).parent_path() };
+        // Something that was cloned into a module folder is one thing, also if the file is deep in it.
+        for (auto const& each: moduleFolders)
+        {
+            auto const moduleFolder = source.canonical(each);
+            for (auto& folder: folders)
+                if (auto const [end, next] = std::ranges::mismatch(moduleFolder, folder);
+                    end == moduleFolder.end() && next != folder.end())
+                    folder = moduleFolder / *next;
+        }
+        return folders;
+    }
+
     /// @param graph The modules that a file imports.
     /// @param lines Its import lines.
     /// @return For each module the first line that leads to it.
@@ -227,24 +255,29 @@ namespace
         return lines;
     }
 
-    /// @return What was found in a module, as a diagnostic about an import line.
-    [[nodiscard]] Diagnostic atLine(Diagnostic diagnostic, SourceRange const& line)
+    /// @param file The name of the file with the import line; empty for a typed line.
+    /// @return What was found in a module, as a diagnostic about that line.
+    [[nodiscard]] Diagnostic atLine(Diagnostic diagnostic, std::string const& file, SourceRange const& line)
     {
         diagnostic.message = std::format("{}:{}:{}: {}",
                                          diagnostic.file,
                                          diagnostic.range.line,
                                          diagnostic.range.column,
                                          diagnostic.message);
-        diagnostic.file.clear();
+        diagnostic.file = file;
         diagnostic.range = line;
         return diagnostic;
     }
 
-    [[nodiscard]] Diagnostic noticeAt(SourceRange const& line, std::string message, std::string hint = {})
+    /// @param file The same.
+    [[nodiscard]] Diagnostic noticeAt(std::string const& file,
+                                      SourceRange const& line,
+                                      std::string message,
+                                      std::string hint = {})
     {
         return { .severity = Severity::Note,
                  .message = std::move(message),
-                 .file = {},
+                 .file = file,
                  .range = line,
                  .hint = std::move(hint) };
     }
@@ -345,8 +378,12 @@ EarlierModules SessionModules::earlier(ReadImports const* read) const
 
 /// Tells once for each file that it is different from what is kept, also for those that a kept module needs.
 /// @param module A kept module, with the present text of its file.
-/// @param line The line that imports it.
-void SessionModules::noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded)
+/// @param file The name of the file that imports it.
+/// @param line The line there.
+void SessionModules::noteChanges(ImportedModule const& module,
+                                 std::string const& file,
+                                 SourceRange const& line,
+                                 Loaded& loaded)
 {
     auto left = std::vector { module.path };
     auto seen = std::set<std::filesystem::path> {};
@@ -364,7 +401,8 @@ void SessionModules::noteChanges(ImportedModule const& module, SourceRange const
                 : _files->readFile(path) == std::expected<std::string, std::string> { kept.source };
         if (!isSame && _shown.changes.insert(path).second)
             loaded.notices.push_back(
-                noticeAt(line,
+                noticeAt(file,
+                         line,
                          std::format("'{}' is different now; this shell keeps the version that it has read",
                                      pathForMessage(path)),
                          "start a new shell to use the new one"));
@@ -374,8 +412,10 @@ void SessionModules::noteChanges(ImportedModule const& module, SourceRange const
 /// Fills Loaded::files and Loaded::imports.
 /// @param needs What the file imports.
 /// @param modules Those that were loaded for it. Of a kept one, the imports are not among them.
+/// @param project See projectOf().
 void SessionModules::addFiles(std::vector<Need> const& needs,
                               std::span<Module const> modules,
+                              std::span<std::filesystem::path const> project,
                               Loaded& loaded) const
 {
     auto const find = [&](std::filesystem::path const& path) -> Module const& {
@@ -391,7 +431,10 @@ void SessionModules::addFiles(std::vector<Need> const& needs,
         auto own = std::vector<NeededImport> {};
         for (auto const& need: imports)
         {
-            auto const owner = ownerOf(need.place, importer);
+            auto const isInProject = std::ranges::any_of(project, [&](auto const& folder) {
+                return isIn(folder, need.path) || isIn(folder, need.found);
+            });
+            auto const owner = isInProject ? Owner::Project : ownerOf(need.place, importer);
             if (owner == Owner::Project)
                 own.push_back({ .name = need.writtenName, .found = need.found, .path = need.path });
             if (seen.emplace(need.path, owner).second)
@@ -465,7 +508,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
         auto const& line = places[static_cast<std::size_t>(index)];
         if (auto const kept = _kept.find(module.path); kept != _kept.end())
         {
-            noteChanges(module, line, loaded);
+            noteChanges(module, file.name, line, loaded);
             modules.push_back(kept->second);
             isFaulty.push_back(false);
             continue;
@@ -489,7 +532,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
                                        [&](std::size_t needed) { return modules[needed].canChangeNames; }),
         };
         for (auto const& diagnostic: module.diagnostics.all())
-            loaded.diagnostics.push_back(atLine(diagnostic, line));
+            loaded.diagnostics.push_back(atLine(diagnostic, file.name, line));
         isFaulty.push_back(!tree || module.diagnostics.hasErrors());
         if (!isFaulty.back())
             loaded.newModules.push_back({ .module = result, .tree = *std::move(tree) });
@@ -497,7 +540,10 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
     }
 
     loaded.imported = exportsOf(graph.imports);
-    addFiles(needsOf(source.canonical(path), graph.imports, graph, source), modules, loaded);
+    addFiles(needsOf(source.canonical(path), graph.imports, graph, source),
+             modules,
+             isTyped ? std::vector<std::filesystem::path> {} : projectOf(place, _folders, source),
+             loaded);
     loaded.read = source.takeRead();
     for (auto const& line: lines)
     {
@@ -509,8 +555,10 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             loaded.nameChangers.insert(module.name);
         if (isTyped && forLine.isFromWorkingDirectory(module.path)
             && _shown.places.insert(module.path).second)
-            loaded.notices.push_back(noticeAt(
-                line.range, std::format("the module '{}' is '{}'", line.name, pathForMessage(module.path))));
+            loaded.notices.push_back(
+                noticeAt(file.name,
+                         line.range,
+                         std::format("the module '{}' is '{}'", line.name, pathForMessage(module.path))));
     }
     if (haveErrors(loaded.diagnostics))
         loaded.newModules.clear();

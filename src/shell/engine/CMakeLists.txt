@@ -31,6 +31,7 @@ if(ENDO_TESTING)
         LinesOfPrompt_test.cpp
         PromptCommandsOfShell_test.cpp
         PromptLines_test.cpp
+        RealConfigs_test.cpp
         SessionFiles_test.cpp
         SettingsOfShell_test.cpp
         ShippedCompleters_test.cpp
