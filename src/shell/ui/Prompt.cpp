@@ -766,7 +766,9 @@ void Prompt::leaveLine(std::string_view mark)
     _screen->draw();
     auto& out = _terminal.output();
     if (_promptConfig.transient != TransientMode::Off)
+    {
         emitTransientPrompt(_promptComponent->text(), mark);
+    }
     else
     {
         if (!mark.empty())
