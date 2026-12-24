@@ -1483,6 +1483,14 @@ TEST_CASE("PromptLines.a_backslash_behind_a_path_from_a_drive_joins_no_line")
     CHECK(typed.messages.all.empty());
 }
 
+TEST_CASE("PromptLines.the_end_word_in_the_line_below")
+{
+    auto typed = TypedLines {};
+    typed.type(std::array<std::string, 6> { "cat << \\", "EOF", "echo T1", "", "EOF", "echo C1" });
+    CHECK(typed.around.output.take() == "echo T1\n\nC1\n");
+    CHECK(typed.messages.all.empty());
+}
+
 // Composition that is right is never refused, however it is written.
 TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
 {

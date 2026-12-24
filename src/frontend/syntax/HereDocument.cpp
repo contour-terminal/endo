@@ -340,6 +340,10 @@ Redirect Parser::parseHereRedirect()
                      ? parseHereString()
                      : parseHereDocument(operation.kind == Token::LessLessDash ? TabHandling::Remove
                                                                                : TabHandling::Keep);
+    // The word can stand in the next line, which is not there yet.
+    auto const line = _cursor.sourceBehind(start);
+    if (_failed && !line.contains('\n') && isContinuedBelow(line))
+        _isIncomplete = true;
     auto const range = spanFrom(start);
     _hereOperators.push_back(start);
     // What the command reads is named by the operator and its word, not by the lines of the text.
