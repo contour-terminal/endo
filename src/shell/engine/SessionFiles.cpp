@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SlowNotice.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <format>
 #include <iterator>
@@ -99,6 +101,9 @@ namespace
         std::unreachable();
     }
 
+    /// When the user is told that `init.endo` still runs.
+    constexpr auto SlowStart = std::chrono::seconds { 2 };
+
     /// Said with each question about the trust, as the hash covers only what the config is made of.
     constexpr std::string_view WhatIsNotChecked = "it can run programs, whose content is not checked";
 
@@ -173,9 +178,28 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
 {
     auto shellExit = std::optional<int> {};
     keepingExitCode([&] {
-        if (!_places.initFile || !_parts.files.exists(*_places.initFile))
+        if (!_places.initFile)
             return;
-        auto const result = runTrusted(lines, *_places.initFile, SessionFile::Init);
+        auto const& path = *_places.initFile;
+        if (!_parts.files.exists(path))
+        {
+            // Such as one whose target has moved. Without the file, all is as it should be.
+            if (_parts.files.isSymlink(path))
+                say(std::format("endo: init.endo does not run: {} is a link that leads to no file",
+                                shown(path)));
+            return;
+        }
+        if (_parts.files.isDirectory(path))
+        {
+            say(std::format("endo: init.endo does not run: {} is a folder", shown(path)));
+            return;
+        }
+        auto const result = [&] {
+            auto notice = std::optional<SlowNotice> {};
+            if (_parts.tellSlowStart)
+                notice.emplace(SlowStart, _parts.tellSlowStart);
+            return runTrusted(lines, path, SessionFile::Init);
+        }();
         if (!result)
             return;
         shellExit = result->shellExit;

@@ -83,6 +83,9 @@ class SessionFiles final: public PartFollower
         /// Shows a text that ends with a question, and reads a line as the answer: empty if the user just
         /// presses Enter or Ctrl-C, nothing if there is no terminal.
         std::function<std::optional<std::string>(std::string_view text)> ask;
+        /// Says that `init.endo` still runs, once if that takes long. Is called in another thread and must
+        /// not throw; empty if nobody waits.
+        std::function<void()> tellSlowStart = {};
     };
 
     /// @param parts What it works with.

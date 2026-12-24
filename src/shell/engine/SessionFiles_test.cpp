@@ -3,12 +3,15 @@
 #include <shell/engine/Engine.hpp>
 #include <shell/engine/PromptLines.hpp>
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SlowNotice.hpp>
 #include <shell/engine/TestSurroundings.hpp>
 
 #include <core/platform/NativeFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -459,6 +462,47 @@ TEST_CASE("SessionFiles.start")
     session.needCompleters(lines);
     CHECK(around.output.take().empty());
     CHECK(engine.lastExitCode() == 7);
+}
+
+TEST_CASE("SessionFiles.init_is_no_file")
+{
+    auto fixture = Fixture {};
+    auto const init = fixture.root / "init.endo";
+    auto const start = [&] {
+        CHECK(fixture.session.start(fixture.lines) == std::nullopt);
+        return fixture.messages.take();
+    };
+    CHECK(start().empty());
+    std::filesystem::create_directory(init);
+    CHECK(start() == Texts { std::format("endo: init.endo does not run: {} is a folder", init.string()) });
+    std::filesystem::remove(init);
+#if !defined(_WIN32) // There, a user may not make links.
+    std::filesystem::create_symlink(fixture.root / "moved", init);
+    auto const message =
+        std::format("endo: init.endo does not run: {} is a link that leads to no file", init.string());
+    CHECK(start() == Texts { message });
+    std::filesystem::remove(init);
+    std::filesystem::create_symlink(init, init);
+    CHECK(start() == Texts { message });
+#endif
+}
+
+TEST_CASE("SessionFiles.slow_notice")
+{
+    auto count = std::atomic<int> { 0 };
+    auto const tell = [&] {
+        ++count;
+        count.notify_all();
+    };
+    {
+        auto const quick = SlowNotice { std::chrono::hours { 1 }, tell };
+    }
+    CHECK(count == 0);
+    {
+        auto const slow = SlowNotice { std::chrono::milliseconds { 1 }, tell };
+        count.wait(0);
+    }
+    CHECK(count == 1);
 }
 
 TEST_CASE("SessionFiles.init_can_end_the_shell")
