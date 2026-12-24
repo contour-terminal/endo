@@ -3,3 +3,4 @@ docs/internals/typed-tree.md text eol=lf
 src/typedtree/testdata/*.endo text eol=lf
 src/runtime/library/*.endo text eol=lf
 src/runtime/library/*.endoi text eol=lf
+src/frontend/testdata/*.txt text eol=lf
