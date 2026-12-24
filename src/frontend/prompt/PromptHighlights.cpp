@@ -187,7 +187,8 @@ void PromptHighlighter::addErrors(std::span<Diagnostic const> diagnostics)
                    && endOf(diagnostic.range) <= endOf(token.range);
         });
         if (diagnostic.severity == Severity::Error && isInToken
-            && !std::ranges::contains(_known, diagnostic.range))
+            && std::ranges::none_of(_known,
+                                    [&](SourceRange const& known) { return known == diagnostic.range; }))
             add(diagnostic.range, HighlightKind::Error);
     }
 }
