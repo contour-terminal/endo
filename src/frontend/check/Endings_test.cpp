@@ -306,6 +306,93 @@ TEST_CASE("Endings: a number that counts waits for a proof")
     }));
 }
 
+TEST_CASE("Endings: a function that counts away from its bound does not end")
+{
+    check(std::to_array<Sample>({
+        // The right way and the wrong one, for each comparison and both orders of the operands.
+        { "let rec f (n: i64): i64 = if n > 0 then f (n - 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n > 0 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n >= 0 then f (n - 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n >= 0 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n < 9 then f (n + 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n < 9 then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n <= 9 then f (n + 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n <= 9 then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if 9 > n then f (n + 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if 9 > n then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if 0 <= n then f (n + 1) else 0", "f NotShown" },
+        // The opposite holds in the `else`, behind `!`, and for the next `elif`.
+        { "let rec f (n: i64): i64 = if n <= 0 then 0 else f (n - 1)", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n <= 0 then 0 else f (n + 1)", "f NotShown" },
+        { "let rec f (n: i64): i64 = if !(n <= 0) then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 = if n <= 0 then 0 elif b then f (n + 1) b else 0",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 = if n <= 0 || b then 0 else f (n + 1) b", "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 = if n > 0 && b then f (n - 1) b else 0", "f WaitsForProof" },
+        // One of two bounds is enough.
+        { "let rec f (n: i64): i64 = if n > 0 && n < 9 then f (n + 1) else 0", "f WaitsForProof" },
+        // `==` and `!=` do not tell a direction.
+        { "let rec f (n: i64): i64 = if n == 9 then 0 else f (n + 1)", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n != 9 then f (n - 1) else 0", "f WaitsForProof" },
+        // The `match` itself tells nothing if every pattern fits.
+        { "let rec f (n: i64): i64 =\n    match n with\n    | x when x > 0 -> f (n + 1)\n    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (n: i64): i64 =\n    match n with\n    | x when x <= 0 -> 0\n    | _ -> f (n + 1)",
+          "f NotShown" },
+        { "let rec f (n: i64): i64 =\n    match n > 0 with\n    | true -> f (n + 1)\n    | false -> 0",
+          "f NotShown" },
+        // A guard in front also decides about the arms behind it.
+        { "let rec f (n: i64) (b: bool): i64 =\n    match b with\n    | _ when n <= 0 -> 0\n"
+          "    | true -> f (n - 1) b\n    | false -> 0",
+          "f WaitsForProof" },
+        // The condition does not decide about the call.
+        { "let rec f (n: i64): i64 =\n    if n > 0 then println n\n    f (n - 1)", "f NotShown" },
+        // Numbers without a sign are never below 0, and no number is above the largest one.
+        { "let rec f (n: u32): u32 = if n > 0 then f (n - 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: u32): u32 = if n > 0 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: u32): u32 = if n >= 0 then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: u32): u32 = if n < 0 then 0 else f (n - 1)", "f NotShown" },
+        { "let rec f (n: u8): u8 = if n <= 255 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i8): i8 = if n >= -128 then f (n - 1) else 0", "f NotShown" },
+    }));
+}
+
+TEST_CASE("Endings: what stands in front of a && or || decides like a condition")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (n: i64): bool = n == 0 || f (n - 1)", "f WaitsForProof" },
+        { "let rec f (n: i64): bool = n > 0 && f (n - 1)", "f WaitsForProof" },
+        { "let rec f (n: i64): bool = n <= 0 || f (n - 1)", "f WaitsForProof" },
+        { "let rec f (n: i64): bool = n > 0 || f (n - 1)", "f NotShown" },
+        { "let rec f (n: i64): bool = n > 0 && f (n + 1)", "f NotShown" },
+        { "let rec f (n: i64): bool = f (n - 1) || n == 0", "f NotShown" },
+        { "let rec f (n: i64): bool = f (n - 1) && n > 0", "f NotShown" },
+        { "let rec f (n: i64) (b: bool): bool = n > 0 && b && f (n - 1) b", "f WaitsForProof" },
+    }));
+}
+
+TEST_CASE("Endings: a loop that counts away from its bound does not end")
+{
+    check(std::to_array<Sample>({
+        { "let mut i = 0\nwhile i < 5 do i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile i <= 5 do i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile i <= 5 do i <- i + 1", "while WaitsForProof" },
+        { "let mut i = 9\nwhile i > 5 do i <- i + 1", "while NotShown" },
+        { "let mut i = 9\nwhile i >= 5 do i <- i + 1", "while NotShown" },
+        { "let mut i = 9\nwhile i >= 5 do i <- i - 1", "while WaitsForProof" },
+        { "let mut i = 0\nwhile 5 > i do i <- i + 1", "while WaitsForProof" },
+        { "let mut i = 0\nwhile 5 > i do i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile !(i >= 5) do i <- i + 1", "while WaitsForProof" },
+        { "let mut i = 0\nwhile !(i >= 5) do i <- i - 1", "while NotShown" },
+        { "let mut i = 0\nwhile i != 5 do i <- i - 1", "while WaitsForProof" },
+        { "let mut i = 0\nwhile i < 5 do i <- i + 0", "while NotShown" },
+        { "let i = ref 0\nwhile i.value < 5 do i <- i.value - 1", "while NotShown" },
+        { "let mut i: u32 = 9\nwhile i > 0 do i <- i - 1", "while WaitsForProof" },
+        { "let mut i: u32 = 9\nwhile i >= 0 do i <- i - 1", "while NotShown" },
+        { "let mut i: u32 = 9\nwhile 0 <= i do i <- i - 1", "while NotShown" },
+    }));
+}
+
 TEST_CASE("Endings: a written measure waits for a proof")
 {
     check(std::to_array<Sample>({

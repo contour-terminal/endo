@@ -34,15 +34,6 @@ namespace
         return *inner;
     }
 
-    constexpr auto Comparisons = std::to_array<syntax::BinaryOp>({
-        syntax::BinaryOp::Equal,
-        syntax::BinaryOp::NotEqual,
-        syntax::BinaryOp::Less,
-        syntax::BinaryOp::LessEqual,
-        syntax::BinaryOp::Greater,
-        syntax::BinaryOp::GreaterEqual,
-    });
-
     /// Goes through a file and finds what repeats. Whatever it does not know is of unknown size.
     class EndingsWalk
     {
@@ -98,6 +89,18 @@ namespace
             Value value;                        ///< Its value, if a function gives it.
         };
 
+        /// What a condition says about a number.
+        struct Limit
+        {
+            std::optional<ParameterId> parameter; ///< The parameter that it is, or
+            std::optional<std::size_t> variable;  ///< the variable.
+            Bound bound {};                       ///< How it is limited.
+
+            bool operator==(Limit const&) const = default;
+
+            [[nodiscard]] bool isOfParameter() const { return parameter.has_value(); }
+        };
+
         /// Counts something that is around the current part.
         class Inside
         {
@@ -137,16 +140,18 @@ namespace
             return type && std::holds_alternative<Kind>(_file.types[*type]);
         }
 
-        [[nodiscard]] bool isWholeNumber(syntax::NodeId node) const
+        /// @return The type of an expression, if it is one of whole numbers.
+        [[nodiscard]] std::optional<typedtree::Primitive> wholeNumberType(syntax::NodeId node) const
         {
             auto const type = typeOf(node);
             auto const* const primitive =
                 type ? std::get_if<typedtree::PrimitiveType>(&_file.types[*type]) : nullptr;
             if (primitive == nullptr)
-                return false;
+                return std::nullopt;
             auto const numberClass = typedtree::primitiveInfo(primitive->primitive).numberClass;
-            return numberClass != typedtree::NumberClass::None
-                   && numberClass != typedtree::NumberClass::Float;
+            auto const isWhole =
+                numberClass != typedtree::NumberClass::None && numberClass != typedtree::NumberClass::Float;
+            return isWhole ? std::optional { primitive->primitive } : std::nullopt;
         }
 
         /// @return What is known about a name of this file; null if it is another one.
@@ -385,7 +390,9 @@ namespace
         {
             auto loop = FoundLoop { .whileNode = statement.id, .range = statement.range };
             loop.measure = measureIn(node.clauses);
-            findCompared(*node.condition, loop.compared);
+            for (auto const& limit: limitsIn(*node.condition, true))
+                if (limit.variable)
+                    loop.compared.push_back({ .variable = *limit.variable, .bound = limit.bound });
             findCertain(*node.body, loop.certain);
             _loops.push_back(std::move(loop));
             visit(*node.condition);
@@ -417,25 +424,6 @@ namespace
         {
             _found.loops.push_back(std::move(_loops.back()));
             _loops.pop_back();
-        }
-
-        /// Collects the variables that a condition compares, also in the parts of an `&&`.
-        void findCompared(syntax::Expr const& condition, std::vector<std::size_t>& compared)
-        {
-            auto const* const binary = std::get_if<syntax::Binary>(&inside(condition).node);
-            if (binary == nullptr)
-                return;
-            auto const isBoth = binary->op == syntax::BinaryOp::And;
-            if (!isBoth && !std::ranges::contains(Comparisons, binary->op))
-                return;
-            for (auto const* const side: { binary->left.get(), binary->right.get() })
-            {
-                if (isBoth)
-                    findCompared(*side, compared);
-                else if (auto const variable = variableReadBy(*side);
-                         variable && isWholeNumber(inside(*side).id))
-                    compared.push_back(*variable);
-            }
         }
 
         /// Collects the assignments that a body gets to unless something ends the round before.
@@ -585,6 +573,114 @@ namespace
         }
 
         // }}}
+        // {{{ Conditions
+
+        /// Visits something that a condition decides about.
+        /// @param limits What the condition says then.
+        /// @param body Visits it.
+        template <typename Body>
+        void visitLimited(std::vector<Limit> const& limits, Body const& body)
+        {
+            auto const count = _limits.size();
+            _limits.insert(_limits.end(), limits.begin(), limits.end());
+            body();
+            _limits.erase(_limits.begin() + static_cast<std::ptrdiff_t>(count), _limits.end());
+        }
+
+        /// Adds limits to others, each once, so that a long `match` stays cheap.
+        static void add(std::vector<Limit>& limits, std::vector<Limit> const& more)
+        {
+            for (auto const& limit: more)
+                if (!std::ranges::contains(limits, limit))
+                    limits.push_back(limit);
+        }
+
+        /// @param condition A condition. It is not visited.
+        /// @param holds Whether it is true.
+        /// @return What is known then about parameters and variables.
+        [[nodiscard]] std::vector<Limit> limitsIn(syntax::Expr const& condition, bool holds)
+        {
+            auto const& expr = inside(condition);
+            if (auto const* const unary = std::get_if<syntax::Unary>(&expr.node);
+                unary != nullptr && unary->op == syntax::UnaryOp::Not)
+                return limitsIn(*unary->operand, !holds);
+            auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
+            if (binary == nullptr)
+                return mentionedIn(expr);
+            if (binary->op == syntax::BinaryOp::And || binary->op == syntax::BinaryOp::Or)
+            {
+                auto limits = limitsIn(*binary->left, holds);
+                limits.append_range(limitsIn(*binary->right, holds));
+                // Both sides are true in `a && b`, and false in `a || b` if that is false.
+                return (binary->op == syntax::BinaryOp::And) == holds ? limits : eitherOf(limits);
+            }
+            if (!isComparison(binary->op))
+                return mentionedIn(expr);
+            auto limits = std::vector<Limit> {};
+            for (auto const* const operand: { binary->left.get(), binary->right.get() })
+                limits.append_range(limitsOf(*binary, *operand, holds));
+            return limits;
+        }
+
+        /// @return What a comparison says about one of its operands.
+        [[nodiscard]] std::vector<Limit> limitsOf(syntax::Binary const& comparison,
+                                                  syntax::Expr const& operand,
+                                                  bool holds)
+        {
+            auto const& expr = inside(operand);
+            auto const* const known = knownOf(expr);
+            auto const isParameter = known != nullptr && known->value.size.relation == SizeRelation::Same;
+            auto const variable = variableReadBy(expr);
+            auto const type = wholeNumberType(expr.id);
+            if (!type || (!isParameter && !variable))
+                return mentionedIn(expr);
+            auto const bound = boundOf(comparison, operand, holds, *type);
+            if (!bound)
+                return {};
+            return { { .parameter =
+                           isParameter ? std::optional { known->value.size.parameter } : std::nullopt,
+                       .variable = variable,
+                       .bound = *bound } };
+        }
+
+        /// @return For each parameter that an expression names that it matters, but not how.
+        [[nodiscard]] std::vector<Limit> mentionedIn(syntax::Expr const& expr)
+        {
+            auto limits = std::vector<Limit> {};
+            auto const look = [&](this auto const& self, auto const& node) -> void {
+                if (auto const* const known = knownOf(targetOf(node.id));
+                    known != nullptr && known->value.size.relation == SizeRelation::Same)
+                    limits.push_back({ .parameter = known->value.size.parameter, .bound = Bound::Unknown });
+                syntax::forEachChild(node, self);
+            };
+            look(expr);
+            return limits;
+        }
+
+        /// @param limits What two conditions say.
+        /// @return What is known about the parameters if one of the two is true. Two different sides are an
+        ///         unknown one.
+        [[nodiscard]] static std::vector<Limit> eitherOf(std::vector<Limit> const& limits)
+        {
+            auto merged = std::vector<Limit> {};
+            for (auto const& limit: limits | std::views::filter(&Limit::isOfParameter))
+                if (auto const found = std::ranges::find(merged, limit.parameter, &Limit::parameter);
+                    found == merged.end())
+                    merged.push_back({ .parameter = limit.parameter, .bound = limit.bound });
+                else if (found->bound != limit.bound)
+                    found->bound = Bound::Unknown;
+            return merged;
+        }
+
+        /// @return Whether a parameter that counts gets to a limit that decides about the current part.
+        [[nodiscard]] bool isLimited(Size size) const
+        {
+            return std::ranges::any_of(_limits, [&](Limit const& limit) {
+                return limit.parameter == size.parameter && leadsTo(size.relation, limit.bound);
+            });
+        }
+
+        // }}}
         // {{{ Patterns
 
         [[nodiscard]] static Value partOf(Value const& whole) { return { .size = sizeOfPart(whole.size) }; }
@@ -699,13 +795,6 @@ namespace
             });
         }
 
-        /// Visits what decides where the program goes on.
-        Value visitCondition(syntax::Expr const& expr)
-        {
-            auto const inCondition = Inside { _conditions };
-            return visit(expr);
-        }
-
         template <typename Node>
         Value visitExpr(syntax::Expr const& /*expr*/, Node const& node)
         {
@@ -739,8 +828,6 @@ namespace
                 addCall(*known->function, {}, expr.range);
             if (known->variable)
                 _found.variables[*known->variable].isEscaped = true;
-            if (_conditions > 0 && known->value.size.relation == SizeRelation::Same)
-                _found.parameters[std::to_underlying(known->value.size.parameter)].isLookedAt = true;
             return known->value;
         }
 
@@ -773,8 +860,15 @@ namespace
             if (node.op == syntax::BinaryOp::Pipe)
                 return apply(*node.right, { { .expr = node.left.get() } }, expr.range);
             auto const left = visit(*node.left);
+            if (node.op == syntax::BinaryOp::And || node.op == syntax::BinaryOp::Or)
+            {
+                // The left side decides whether the right one runs.
+                visitLimited(limitsIn(*node.left, node.op == syntax::BinaryOp::And),
+                             [&] { visit(*node.right); });
+                return {};
+            }
             auto const right = visit(*node.right);
-            if (!isWholeNumber(expr.id))
+            if (!wholeNumberType(expr.id))
                 return {};
             if (node.op == syntax::BinaryOp::Remainder && right.size.relation == SizeRelation::Same)
                 return { .size = { .relation = SizeRelation::Remainder, .parameter = right.size.parameter } };
@@ -786,38 +880,89 @@ namespace
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::If const& node)
         {
+            auto others = std::vector<Limit> {};
             for (auto const& branch: node.branches)
             {
-                visitCondition(*branch.condition);
-                visit(*branch.body);
+                visitLimited(others, [&] {
+                    visit(*branch.condition);
+                    visitLimited(limitsIn(*branch.condition, true), [&] { visit(*branch.body); });
+                });
+                // What follows runs only if no condition so far is true.
+                add(others, limitsIn(*branch.condition, false));
             }
             if (node.otherwise)
-                visit(*node.otherwise);
+                visitLimited(others, [&] { visit(*node.otherwise); });
             return {};
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::Match const& node)
         {
-            visitArms(node.arms, visitCondition(*node.subject));
+            auto const subject = visit(*node.subject);
+            visitArms(node.arms, subject, node.subject.get());
             return {};
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::TryWith const& node)
         {
             visit(*node.body);
-            visitArms(node.arms, {});
+            visitArms(node.arms, {}, nullptr);
             return {};
         }
 
-        void visitArms(std::span<syntax::Arm const> arms, Value const& subject)
+        /// @param value What is known about the subject.
+        /// @param subject What is matched; null for an error.
+        void visitArms(std::span<syntax::Arm const> arms, Value const& value, syntax::Expr const* subject)
         {
+            auto others = std::vector<Limit> {};
             for (auto const& arm: arms)
             {
-                bind(*arm.pattern, subject);
-                if (arm.guard)
-                    visitCondition(*arm.guard);
-                visit(*arm.body);
+                bind(*arm.pattern, value);
+                auto const isAny = fitsAll(*arm.pattern);
+                auto limits = others;
+                if (!isAny && subject != nullptr)
+                {
+                    add(limits, limitsOfPattern(*subject, *arm.pattern, true));
+                    // Without its guard, the pattern fits in the next arms too, or not.
+                    add(others,
+                        arm.guard ? mentionedIn(*subject) : limitsOfPattern(*subject, *arm.pattern, false));
+                }
+                visitLimited(limits, [&] {
+                    if (!arm.guard)
+                    {
+                        visit(*arm.body);
+                        return;
+                    }
+                    visit(*arm.guard);
+                    visitLimited(limitsIn(*arm.guard, true), [&] { visit(*arm.body); });
+                });
+                if (!arm.guard)
+                    continue;
+                // The next arms run if the guard is false, or if the pattern did not fit.
+                for (auto limit: limitsIn(*arm.guard, false))
+                {
+                    limit.bound = isAny ? limit.bound : Bound::Unknown;
+                    add(others, { limit });
+                }
             }
+        }
+
+        /// @return Whether a pattern matches every value and so tells nothing about it.
+        [[nodiscard]] static bool fitsAll(syntax::Pattern const& pattern)
+        {
+            return std::holds_alternative<syntax::NamePattern>(pattern.node)
+                   || std::holds_alternative<syntax::WildcardPattern>(pattern.node);
+        }
+
+        /// @param fits Whether the pattern matches.
+        /// @return What this says about the numbers in the subject.
+        [[nodiscard]] std::vector<Limit> limitsOfPattern(syntax::Expr const& subject,
+                                                         syntax::Pattern const& pattern,
+                                                         bool fits)
+        {
+            auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
+            auto const* const truth =
+                literal == nullptr ? nullptr : std::get_if<syntax::BoolLit>(&literal->literal->node);
+            return truth == nullptr ? mentionedIn(subject) : limitsIn(subject, truth->value == fits);
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::Comprehension const& node)
@@ -978,9 +1123,12 @@ namespace
                                           arguments.size(),
                                           std::size_t { function.fixedArguments.value_or(UINT32_MAX) } });
             std::ranges::copy(arguments.first(count), sizes.begin());
+            auto limited = sizes | std::views::transform([&](Size size) { return isLimited(size); })
+                           | std::ranges::to<std::vector<bool>>();
             _found.calls.push_back({ .caller = caller->number,
                                      .callee = callee,
                                      .arguments = std::move(sizes),
+                                     .isLimited = std::move(limited),
                                      .range = range });
         }
 
@@ -995,9 +1143,9 @@ namespace
         std::vector<OpenFunction> _open;                       ///< The outermost first.
         std::vector<FoundLoop> _loops;                         ///< Those around, the outermost first.
         std::vector<Size> _placeholders; ///< What `_` is in each PlaceholderLambda around.
-        std::size_t _functions = 0;  ///< How many functions, `lazy` and `seq` are around the current part.
-        std::size_t _seqs = 0;       ///< How many of these are a `seq`.
-        std::size_t _conditions = 0; ///< How many conditions are around the current part.
+        std::size_t _functions = 0; ///< How many functions, `lazy` and `seq` are around the current part.
+        std::size_t _seqs = 0;      ///< How many of these are a `seq`.
+        std::vector<Limit> _limits; ///< What the conditions say that decide about the current part.
         bool _isLaterAlternative = false; ///< Whether an alternative in front defines the same names.
         Findings _found;
     };

@@ -24,8 +24,7 @@ namespace endo::frontend
 /// A parameter of a function that can call itself.
 struct FoundParameter
 {
-    std::string name;   ///< Its name; empty if it is a pattern.
-    bool isLookedAt {}; ///< Whether a `match` or the condition of an `if` looks at it.
+    std::string name; ///< Its name; empty if it is a pattern.
 };
 
 /// What a `decreases` names.
@@ -53,7 +52,10 @@ struct RecursiveCall
     std::size_t caller {};       ///< The function whose body has it.
     std::size_t callee {};       ///< The function that is called.
     std::vector<Size> arguments; ///< One for each parameter of the callee.
-    SourceRange range;           ///< Where it stands.
+    /// For each argument whether a condition that decides about the call limits the parameter that the
+    /// argument counts, on the side to which it counts.
+    std::vector<bool> isLimited;
+    SourceRange range; ///< Where it stands.
 };
 
 /// A `let mut`, or a ref that a `let` makes.
@@ -65,6 +67,13 @@ struct FoundVariable
     bool isEscaped {};           ///< Whether the ref is used in another way than to read or write it.
     bool isAssigned {};          ///< Whether anything assigns to it.
     bool isAssignedElsewhere {}; ///< Whether a function that is further inside assigns to it.
+};
+
+/// A limit of a variable.
+struct VariableBound
+{
+    std::size_t variable {}; ///< Which one.
+    Bound bound {};          ///< How it is limited.
 };
 
 /// An assignment in a loop.
@@ -81,7 +90,7 @@ struct FoundLoop
     std::optional<syntax::NodeId> whileNode;    ///< The statement, if it is a `while`.
     SourceRange range;                          ///< Where it stands.
     std::optional<WrittenMeasure> measure;      ///< Its `decreases`.
-    std::vector<std::size_t> compared;          ///< The variables that its condition compares.
+    std::vector<VariableBound> compared;        ///< The variables that its condition compares.
     std::vector<FoundChange> changes;           ///< The assignments in it.
     std::unordered_set<syntax::NodeId> certain; ///< The assignments that are in no branch.
     bool hasContinue {};                        ///< Whether a `continue` was found so far.

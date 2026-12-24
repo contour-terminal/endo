@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <ranges>
 #include <set>
 #include <string>
@@ -32,6 +33,45 @@ namespace
         { .op = syntax::BinaryOp::Add, .relation = SizeRelation::More, .isOneAllowed = true },
         { .op = syntax::BinaryOp::Divide, .relation = SizeRelation::Divided, .isOneAllowed = false },
     });
+
+    /// What a comparison says about its left operand.
+    struct ComparisonRow
+    {
+        syntax::BinaryOp op {};
+        syntax::BinaryOp opposite {}; ///< What holds if it does not.
+        syntax::BinaryOp mirrored {}; ///< The same with the operands exchanged.
+        Bound bound {};               ///< The limit of the left operand.
+    };
+
+    constexpr auto ComparisonRows = [] {
+        using enum syntax::BinaryOp;
+        return std::to_array<ComparisonRow>({
+            { .op = Equal, .opposite = NotEqual, .mirrored = Equal, .bound = Bound::Unknown },
+            { .op = NotEqual, .opposite = Equal, .mirrored = NotEqual, .bound = Bound::Unknown },
+            { .op = Less, .opposite = GreaterEqual, .mirrored = Greater, .bound = Bound::Below },
+            { .op = LessEqual, .opposite = Greater, .mirrored = GreaterEqual, .bound = Bound::Below },
+            { .op = Greater, .opposite = LessEqual, .mirrored = Less, .bound = Bound::Above },
+            { .op = GreaterEqual, .opposite = Less, .mirrored = LessEqual, .bound = Bound::Above },
+        });
+    }();
+
+    /// @return Whether every number of a type is `op` a literal: `>=` the smallest one, or `<=` the largest.
+    [[nodiscard]] bool holdsForAll(syntax::BinaryOp op,
+                                   syntax::Expr const& literal,
+                                   typedtree::Primitive type)
+    {
+        auto const* const number = std::get_if<syntax::NumberLit>(&literal.node);
+        auto const& info = typedtree::primitiveInfo(type);
+        auto const isSigned = info.numberClass == typedtree::NumberClass::Signed;
+        if (number == nullptr || (!isSigned && info.numberClass != typedtree::NumberClass::Unsigned))
+            return false;
+        auto const valueBits = info.bits - (isSigned ? 1 : 0);
+        auto const largest = std::numeric_limits<uint64_t>::max() >> (64 - valueBits);
+        auto const text = decimalOf(number->text);
+        return (op == syntax::BinaryOp::LessEqual && text == std::to_string(largest))
+               || (op == syntax::BinaryOp::GreaterEqual
+                   && text == (isSigned ? "-" + std::to_string(largest + 1) : "0"));
+    }
 
     /// How one gets from a value to one of a type variable in its type.
     enum class Way : uint8_t
@@ -137,6 +177,37 @@ SizeRelation stepOf(syntax::BinaryOp op, syntax::Expr const& right)
         return SizeRelation::Unknown;
     auto const digits = decimalOf(number->text);
     return digits == "0" || (digits == "1" && !row->isOneAllowed) ? SizeRelation::Unknown : row->relation;
+}
+
+bool isComparison(syntax::BinaryOp op) noexcept
+{
+    return syntax::findRow(ComparisonRows, op, &ComparisonRow::op) != nullptr;
+}
+
+std::optional<Bound> boundOf(syntax::Binary const& comparison,
+                             syntax::Expr const& operand,
+                             bool holds,
+                             typedtree::Primitive type)
+{
+    auto const rowOf = [](syntax::BinaryOp op) {
+        return syntax::findRow(ComparisonRows, op, &ComparisonRow::op);
+    };
+    auto const isLeft = &operand == comparison.left.get();
+    auto const* row = rowOf(comparison.op);
+    if (!holds)
+        row = rowOf(row->opposite);
+    if (!isLeft)
+        row = rowOf(row->mirrored);
+    auto const* other = isLeft ? comparison.right.get() : comparison.left.get();
+    while (auto const* const paren = std::get_if<syntax::Paren>(&other->node))
+        other = paren->inner.get();
+    return holdsForAll(row->op, *other, type) ? std::nullopt : std::optional { row->bound };
+}
+
+bool leadsTo(SizeRelation step, Bound bound) noexcept
+{
+    return (step == SizeRelation::Less && bound != Bound::Below)
+           || (step == SizeRelation::More && bound != Bound::Above);
 }
 
 CallSizes::CallSizes(CalleeType callee): _callee { std::move(callee) }

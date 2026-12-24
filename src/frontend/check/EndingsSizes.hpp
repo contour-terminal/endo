@@ -60,6 +60,34 @@ struct Size
 /// @return What `x op right` is, compared with the whole number `x`. Unknown unless `right` is a literal.
 [[nodiscard]] SizeRelation stepOf(syntax::BinaryOp op, syntax::Expr const& right);
 
+/// On which side a condition limits a number.
+enum class Bound : uint8_t
+{
+    Unknown, ///< It depends on the number, but nobody knows how.
+    Below,   ///< The number is below something, so counting up ends.
+    Above,   ///< The number is above something, so counting down ends.
+};
+
+/// @param op An operator.
+/// @return Whether it compares two values.
+[[nodiscard]] bool isComparison(syntax::BinaryOp op) noexcept;
+
+/// @param comparison A comparison of whole numbers.
+/// @param operand One of its operands.
+/// @param holds Whether the comparison holds, or its opposite.
+/// @param type The type of the operands.
+/// @return How the operand is limited; none if this is true for every number of the type, as `n >= 0` for one
+///         without a sign.
+[[nodiscard]] std::optional<Bound> boundOf(syntax::Binary const& comparison,
+                                           syntax::Expr const& operand,
+                                           bool holds,
+                                           typedtree::Primitive type);
+
+/// @param step How a number changes.
+/// @param bound How it is limited.
+/// @return Whether the number may get to the end of what the limit allows.
+[[nodiscard]] bool leadsTo(SizeRelation step, Bound bound) noexcept;
+
 /// The type of a function that is called.
 struct CalleeType
 {

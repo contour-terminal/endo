@@ -203,12 +203,14 @@ namespace
                 return Progress::None;
             if (only({ SizeRelation::Same, SizeRelation::Part }))
                 return Progress::Parts;
-            // A number that nothing looks at, or that also counts in the other direction, has no end.
+            // A number has no end if no condition stops it, or if it also counts in the other direction.
             auto const everywhere = relationsIn(function, index, all);
             auto const isOneWay = !std::ranges::contains(everywhere, SizeRelation::Less)
                                   || !std::ranges::contains(everywhere, SizeRelation::More);
-            auto const& parameter = _found.parameters[std::to_underlying(function.parameters[index])];
-            return parameter.isLookedAt && isOneWay
+            auto const isLimited = std::ranges::all_of(left, [&](RecursiveCall const* call) {
+                return call->arguments[index].relation == SizeRelation::Same || call->isLimited[index];
+            });
+            return isLimited && isOneWay
                            && only({ SizeRelation::Same, SizeRelation::Less, SizeRelation::More })
                        ? Progress::Counts
                        : Progress::None;
@@ -256,7 +258,7 @@ namespace
             if (!loop.whileNode)
                 return;
             auto const isCounting = std::ranges::any_of(
-                loop.compared, [&](std::size_t variable) { return counts(loop, variable); });
+                loop.compared, [&](VariableBound const& compared) { return counts(loop, compared); });
             auto const isWaiting = loop.measure || isCounting;
             _endings.loops.emplace(*loop.whileNode,
                                    EndingOf { .ending = isWaiting ? Ending::WaitsForProof : Ending::NotShown,
@@ -276,10 +278,14 @@ namespace
                       });
         }
 
-        [[nodiscard]] bool counts(FoundLoop const& loop, std::size_t variable) const
+        /// @return Whether a loop counts a variable to the limit that its condition names.
+        [[nodiscard]] bool counts(FoundLoop const& loop, VariableBound const& compared) const
         {
-            return (hasOnlyStep(loop, variable, SizeRelation::Less)
-                    || hasOnlyStep(loop, variable, SizeRelation::More))
+            auto const variable = compared.variable;
+            auto const isStep = [&](SizeRelation step) {
+                return leadsTo(step, compared.bound) && hasOnlyStep(loop, variable, step);
+            };
+            return (isStep(SizeRelation::Less) || isStep(SizeRelation::More))
                    && std::ranges::any_of(loop.changes, [&](FoundChange const& change) {
                           return change.variable == variable && change.isCertain;
                       });
@@ -288,10 +294,10 @@ namespace
         /// @return The variable that a loop only divides; empty if there is none.
         [[nodiscard]] std::string measureFor(FoundLoop const& loop) const
         {
-            auto const found = std::ranges::find_if(loop.compared, [&](std::size_t variable) {
-                return hasOnlyStep(loop, variable, SizeRelation::Divided);
+            auto const found = std::ranges::find_if(loop.compared, [&](VariableBound const& compared) {
+                return hasOnlyStep(loop, compared.variable, SizeRelation::Divided);
             });
-            return found == loop.compared.end() ? std::string {} : _found.variables[*found].name;
+            return found == loop.compared.end() ? std::string {} : _found.variables[found->variable].name;
         }
 
         // }}}
