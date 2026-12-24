@@ -111,14 +111,28 @@ struct PropertyPrompt
     int lines = 0;
 
     /// Runs statements that can use `Prompt.set` and `Prompt.setFunction`.
-    Outcome run(std::string statements)
+    Outcome run(std::string statements, frontend::Layer layer = frontend::Layer::Prompt)
     {
         return engine.run(sessionTree({ .name = std::format("line-{}", ++lines),
                                         .uses = R"((builtin "Prompt.set" (type 26) (arity 2) (generics ()))
                                      (builtin "Prompt.setFunction" (type 22) (arity 2) (generics)))",
                                         .statements = std::move(statements) }),
                           {},
-                          frontend::Layer::Prompt);
+                          layer);
+    }
+
+    /// Sets the preset `LambdaClean`.
+    Outcome setPreset(frontend::Layer layer = frontend::Layer::Prompt)
+    {
+        auto const tree = treeOf(std::format(R"((tree 4 "" session "session:preset-{0}"
+  (types (0 unit) (1 str) (2 (named "session:preset-{0}" "Preset")) (3 (var 0)) (4 (fun 3 0)) (5 (fun 1 4)))
+  (uses (builtin "Prompt.set" (type 5) (arity 2) (generics ())))
+  (union "session:preset-{0}" "Preset" 0 (case "MinimalArrow") (case "LambdaClean"))
+  (main (notChecked) (cleanup)
+    (callDirect (builtin "Prompt.set") 0 @1:1-1:9 (typeArgs 2)
+      (string "Prompt.preset" 1 @1:1-1:9) (case "LambdaClean" 2 @1:1-1:9)))))",
+                                             ++lines));
+        return engine.run(tree, {}, layer);
     }
 
     /// Sets a property to a function.
@@ -330,16 +344,42 @@ TEST_CASE("PropertyFunctions.values")
           == Outcome::Kind::Completed);
     CHECK(prompt.settings.get("Prompt.spacing") == PropertyValue { int64_t { 0 } });
     CHECK(prompt.indicator() == "> ");
-    auto const preset = treeOf(R"((tree 4 "" session "session:preset"
-  (types (0 unit) (1 str) (2 (named "session:preset" "Preset")) (3 (var 0)) (4 (fun 3 0)) (5 (fun 1 4)))
-  (uses (builtin "Prompt.set" (type 5) (arity 2) (generics ())))
-  (union "session:preset" "Preset" 0 (case "MinimalArrow") (case "LambdaClean"))
-  (main (notChecked) (cleanup)
-    (callDirect (builtin "Prompt.set") 0 @1:1-1:9 (typeArgs 2)
-      (string "Prompt.preset" 1 @1:1-1:9) (case "LambdaClean" 2 @1:1-1:9)))))");
-    CHECK(prompt.engine.run(preset, {}, frontend::Layer::Prompt).kind == Outcome::Kind::Completed);
+    CHECK(prompt.setPreset().kind == Outcome::Kind::Completed);
     CHECK(prompt.settings.settings().prompt.name == "lambda-clean");
     CHECK(prompt.indicator() == std::nullopt);
+}
+
+TEST_CASE("SettingsOfShell.a_config_is_left")
+{
+    auto prompt = PropertyPrompt {};
+    auto& settings = prompt.settings;
+    constexpr auto Config = frontend::Layer { 1 };
+    auto const valuesNow = [&] {
+        auto values = std::vector<std::optional<PropertyValue>> {};
+        for (auto const name: settings.names())
+            values.push_back(settings.get(name));
+        return values;
+    };
+    REQUIRE(settings.set("Prompt.spacing", int64_t { 0 }) == PropertyChange::Made);
+    REQUIRE(settings.set("Prompt.colorBackground", "#102030") == PropertyChange::Made);
+    REQUIRE(settings.set("Shell.lsIcons", false) == PropertyChange::Made);
+    CHECK(prompt.setIndicator("> ").kind == Outcome::Kind::Completed);
+    auto const before = valuesNow();
+
+    // Its preset resets what the user has set, so all of that comes back.
+    CHECK(prompt.setPreset(Config).kind == Outcome::Kind::Completed);
+    CHECK(settings.get("Prompt.spacing") == PropertyValue { int64_t { 1 } });
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(valuesNow() == before);
+    CHECK(prompt.indicator() == "> ");
+
+    // But what the user sets meanwhile stays.
+    CHECK(prompt.setPreset(Config).kind == Outcome::Kind::Completed);
+    REQUIRE(settings.set("Prompt.layout", PropertyCase { 2 }) == PropertyChange::Made);
+    CHECK(prompt.engine.leave(Config).empty());
+    CHECK(settings.settings().prompt.name == "endo-signature");
+    CHECK(settings.get("Prompt.layout") == PropertyValue { PropertyCase { 2 } });
+    CHECK(settings.get("Prompt.spacing") == PropertyValue { int64_t { 0 } });
 }
 
 TEST_CASE("PropertyFunctions.a_failure_is_told_once")

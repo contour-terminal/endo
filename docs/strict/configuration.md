@@ -53,6 +53,31 @@ endo --no-profile
 endo --no-profile -c 'echo "no init.endo loaded"'
 ```
 
+## Directory Configurations
+
+A folder can have a file `.local-env.endo`. Endo runs it when you enter the folder or one below it, once you have
+allowed it with [`dirconfig allow`](shell/builtins.md#dirconfig).
+
+When you leave the folder, Endo takes back what the file has changed:
+
+- Variables get the value from before. One that the file has added is gone, and one that it has removed is back.
+- Properties of the shell, such as `Prompt.layout`, get the value from before too.
+- What the file defines, such as an alias, is gone.
+
+The same happens if the file fails while it runs.
+
+Some things stay:
+
+- What you have changed yourself since then. If you set `EDITOR` at the prompt after the file has set it, your
+  value stays.
+- The working directory, with `PWD` and `OLDPWD`.
+- Key bindings.
+
+**Modules run only once.** If the file imports a module, the module's top-level code runs the first time and not
+each time you enter the folder. Endo sets the variables of the module again, but not one that you have changed
+since you left. So if a module puts a folder in front of `PATH`, and you change `PATH` later, the folder is missing
+the next time. What must happen each time you enter belongs in `.local-env.endo` itself.
+
 ## Environment Variables
 
 ### Setting Variables

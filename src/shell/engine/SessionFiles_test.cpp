@@ -491,6 +491,28 @@ TEST_CASE("SessionFiles.configs_follow_the_directory")
     CHECK(messages.take().empty());
 }
 
+TEST_CASE("SessionFiles.a_folder_is_left_in_the_middle_of_a_line")
+{
+    auto fixture = Fixture {};
+    auto& variables = fixture.around.system.variables;
+    auto const ofUser = variables.get("PATH");
+    fixture.allowed("home/a", "set PATH config\nset A 1");
+    CHECK(fixture.session.start(fixture.lines) == std::nullopt);
+    CHECK(fixture.run("cd a && print in") == "in\n");
+    CHECK(variables.get("PATH") == "config");
+    // The program is only found with the user's PATH.
+    CHECK(fixture.lines.runLine("cd .. && exit 3").exitCode == 3);
+    CHECK(variables.get("PATH") == ofUser);
+    CHECK(fixture.lines.runLine("cd a && cd .. && exit 3").exitCode == 3);
+    CHECK(variables.get("PATH") == ofUser);
+    CHECK(variables.get("A") == std::nullopt);
+
+    // Where the user is does not belong to a config, also if that has changed it.
+    fixture.allowed("home/b", "cd /\nset A 1\nexit 3");
+    fixture.run("cd b");
+    CHECK(variables.get("PWD") == endo::commands::currentDirectory(fixture.around.system.directory).value());
+}
+
 TEST_CASE("SessionFiles.failing_configs")
 {
     auto fixture = Fixture {};
