@@ -148,6 +148,22 @@ TEST_CASE("LinesOfPrompt.export_computes_all_values_first")
     CHECK(prompt("export A=x B=$(echo (value1)); echo $B; println value1") == "mine\nmine\n");
 }
 
+TEST_CASE("LinesOfPrompt.functions_behind_a_pipe")
+{
+    auto prompt = Prompt {};
+    // There is no such program, but a function of the library.
+    CHECK(prompt("echo a | toUpper") == "'toUpper' was not found, but it is a function: write | (toUpper)\n");
+    CHECK(prompt.last.exitCode == 127);
+    CHECK(prompt("echo a | nosuch") == "'nosuch' was not found\n");
+    CHECK(prompt("echo a | (toUpper)") == "A\n");
+    // A program of this name runs, with a warning only for a function of the user.
+    CHECK(prompt("echo a | endo-test-program") == "\n");
+    CHECK(prompt("let wc (s: str) = s").empty());
+    CHECK_THAT(prompt("echo a | wc -l"), ContainsSubstring("'wc' is a function, but this runs the program"));
+    CHECK(prompt("(\"a\" |> println) && println \"b\"") == "a\nb\n");
+    CHECK(prompt("(\"nosuch\" |> File.readAll) && println \"b\"").contains("b\n") == false);
+}
+
 TEST_CASE("LinesOfPrompt.nothing_runs_that_is_not_meant")
 {
     auto prompt = Prompt {};

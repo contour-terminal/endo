@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <format>
@@ -782,6 +783,8 @@ TEST_CASE("Prompt: a result in front of '&&' divides the line", "[frontend][prom
     CHECK(test.run("(mk 1) && println \"a\"") == "1-7, 11-22");
     CHECK(test.run("File.readAll \"a\" && println \"b\"") == "1-17, 21-32");
     CHECK(test.run("println \"a\" && println \"b\"") == "1-12, 16-27");
+    CHECK(test.run("(\"a\" |> println) && println \"b\"") == "1-17, 21-32");
+    CHECK(test.run("(\"a\" |> File.readAll) || println \"b\"", { Failed }) == "1-22, 26-37");
     // Behind a part that changes the names, the mistake shows only when the line gets there.
     CHECK(test.run("cd /; f () && println \"b\"") == "1-5, 7-11, 15-26");
     CHECK(test.run("cd /; f () && println nosuch || echo c") == "1-5, 7-11, unknown name 'nosuch'");
@@ -830,6 +833,47 @@ TEST_CASE("Prompt: what is one value stays one", "[frontend][prompt][input]")
         CHECK(found == hints);
     }
     CHECK(test.run("if b then (f ())?") == "1-18");
+}
+
+TEST_CASE("Prompt: '&&' behind the function of a '|>'", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE_FALSE(test.run("let ok = true").contains("line: "));
+    for (auto const& [line, message, hint]: std::to_array<std::array<std::string, 3>>({
+             { "\"a\" |> println && println \"b\"",
+               "'&&' belongs to what stands behind the '|>' here: \"a\" would go to println && println \"b\"",
+               "write (\"a\" |> println) && println \"b\"" },
+             { "\"a\" |> println || println \"b\" && ok",
+               "'||' belongs to what stands behind the '|>' here: \"a\" would go to println || println \"b\" "
+               "&& ok",
+               "write (\"a\" |> println) || println \"b\" && ok" },
+         }))
+    {
+        CAPTURE(line);
+        auto const input = test.frontEnd.readLine(line, "/");
+        CHECK(input.status() == InputStatus::Faulty);
+        REQUIRE(input.diagnostics().size() == 1);
+        CHECK(input.diagnostics().front().message == message);
+        CHECK(input.diagnostics().front().hint == hint);
+    }
+    CHECK(test.run("\"a\" |> println && println nosuch").contains("unknown name 'nosuch'"));
+    CHECK(test.run("ok |> (fun x -> x) && ok").contains("belongs to"));
+}
+
+TEST_CASE("Prompt: a program in place of a definition with a mistake", "[frontend][prompt][input]")
+{
+    auto test = TestFrontEnd {};
+    REQUIRE(test.run("let clean (s: str) = nosuch").contains("nosuch"));
+    auto input = test.frontEnd.readLine("echo a | clean", "/");
+    REQUIRE(input.status() == InputStatus::Ready);
+    auto const part = input.next(PartEnd::Succeeded, "/");
+    REQUIRE((part && *part));
+    auto notices = std::vector<Diagnostic> { input.diagnostics().begin(), input.diagnostics().end() };
+    notices.insert(notices.end(), (*part)->notices.begin(), (*part)->notices.end());
+    REQUIRE(notices.size() == 1);
+    CHECK(notices.front().severity == Severity::Warning);
+    CHECK(notices.front().message
+          == "'clean' is not defined, since its definition had a mistake; this runs the program 'clean'");
 }
 
 TEST_CASE("Prompt: the part around a place behind a function that gives a result",

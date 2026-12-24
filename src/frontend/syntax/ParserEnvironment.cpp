@@ -80,25 +80,16 @@ namespace
         return "write export NAME=value; a value with blanks in it needs quotes";
     }
 
-    /// @return The built-in command that a stage runs, or null if it runs an external program.
-    [[nodiscard]] BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept
-    {
-        auto const& parts = stage.program.parts;
-        auto const isBare =
-            stage.kind == ProgramKind::Name && parts.size() == 1 && parts.front().kind == WordPartKind::Text;
-        return isBare ? findBuiltinCommand(parts.front().text) : nullptr;
-    }
-
-    /// @return Whether a stage behind a `|` runs a program that sees the variables of the command.
-    [[nodiscard]] bool seesVariables(Stage const& stage) noexcept
-    {
-        // The built-in command that runs an external program.
-        constexpr auto Runner = std::string_view { "timeout" };
-        auto const* const program = std::get_if<ProgramStage>(&stage);
-        auto const* const builtin = program == nullptr ? nullptr : builtinOf(*program);
-        return program != nullptr && (builtin == nullptr || builtin->name == Runner);
-    }
 } // namespace
+
+/// @return The built-in command that a stage runs, or null if it runs an external program.
+BuiltinCommand const* Parser::builtinOf(ProgramStage const& stage) noexcept
+{
+    auto const& parts = stage.program.parts;
+    auto const isBare =
+        stage.kind == ProgramKind::Name && parts.size() == 1 && parts.front().kind == WordPartKind::Text;
+    return isBare ? findBuiltinCommand(parts.front().text) : nullptr;
+}
 
 /// @return Whether the current token stands behind the last word of a part of the line.
 bool Parser::isAtPartEnd() const noexcept
@@ -338,6 +329,14 @@ void Parser::checkVariablesOfStages(CommandExpr const& command,
 {
     if (_failed)
         return;
+    // Whether a stage runs a program that sees the variables of the command.
+    auto const seesVariables = [](Stage const& stage) {
+        // The built-in command that runs an external program.
+        constexpr auto Runner = std::string_view { "timeout" };
+        auto const* const external = std::get_if<ProgramStage>(&stage);
+        auto const* const builtin = external == nullptr ? nullptr : builtinOf(*external);
+        return external != nullptr && (builtin == nullptr || builtin->name == Runner);
+    };
     auto const line = _cursor.restOfLine(start);
     auto const isOneLine = start.line == program.line;
     auto const behind = isOneLine ? _cursor.restOfLine(program) : std::string_view {};
