@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -69,11 +71,11 @@ namespace
             for (auto& statement: statements)
             {
                 auto& node = statement->node;
-                auto condition = syntax::StmtPtr {};
+                auto conditions = std::vector<syntax::StmtPtr> {};
                 if (auto* const type = std::get_if<syntax::TypeDecl>(&node))
                 {
                     if (types.insert(type->name.name).second)
-                        condition = functionOf(*type);
+                        conditions = functionsOf(*type);
                 }
                 else if (auto* const module = std::get_if<syntax::ModuleDecl>(&node))
                 {
@@ -95,8 +97,7 @@ namespace
                         lift(accessor.function);
                 }
                 all.push_back(std::move(statement));
-                if (condition)
-                    all.push_back(std::move(condition));
+                std::ranges::move(conditions, std::back_inserter(all));
             }
             statements = std::move(all);
         }
@@ -154,15 +155,20 @@ namespace
             }
         }
 
-        /// @return The function for the condition of a type; null if it has none, or value parameters, of
-        /// which a
-        ///         running program knows nothing.
-        [[nodiscard]] syntax::StmtPtr functionOf(syntax::TypeDecl& type)
+        /// @return The functions for the conditions of a type and of its fields. None if it has value
+        /// parameters, of
+        ///         which a running program knows nothing.
+        [[nodiscard]] std::vector<syntax::StmtPtr> functionsOf(syntax::TypeDecl& type)
         {
-            if (!type.condition || isLifted(type)
-                || std::ranges::any_of(
-                    type.parameters, [](syntax::TypeParameter const& each) { return each.type != nullptr; }))
-                return nullptr;
+            auto functions = std::vector<syntax::StmtPtr> {};
+            if (std::ranges::any_of(type.parameters,
+                                    [](syntax::TypeParameter const& each) { return each.type != nullptr; }))
+                return functions;
+            // Those of the fields come first, as their values are there before the whole one is.
+            if (type.parameters.empty())
+                addFields(type, functions);
+            if (!type.condition || isLifted(type))
+                return functions;
             auto const range = type.condition->range;
             auto condition =
                 std::exchange(type.condition, make<syntax::Expr>(range, syntax::BoolLit { .value = true }));
@@ -171,20 +177,73 @@ namespace
             for (auto const& parameter: type.parameters)
                 arguments.push_back(
                     make<syntax::TypeExpr>(range, syntax::TickType { .name = parameter.name }));
+            auto self = make<syntax::TypeExpr>(
+                range, syntax::NamedType { .name = type.name.name, .arguments = std::move(arguments) });
+            functions.push_back(
+                functionFor(type.name.name, type.name.range, std::move(self), std::move(condition)));
+            return functions;
+        }
 
+        /// Adds the functions for the conditions in the types of fields and of the parts of cases.
+        void addFields(syntax::TypeDecl& type, std::vector<syntax::StmtPtr>& functions)
+        {
+            auto const add = [&](std::string const& name, syntax::FieldDecl& field) {
+                auto* const conditioned =
+                    field.type ? std::get_if<syntax::ConditionedType>(&field.type->node) : nullptr;
+                auto self = conditioned == nullptr ? nullptr : copyOf(*conditioned->base);
+                if (self == nullptr)
+                    return;
+                functions.push_back(
+                    functionFor(name, field.type->range, std::move(self), std::move(conditioned->condition)));
+                auto base = std::move(conditioned->base);
+                field.type = std::move(base);
+            };
+            auto const& name = type.name.name;
+            if (auto* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+                for (auto& field: record->fields)
+                    add(std::format("{}.{}", name, field.name), field);
+            if (auto* const choice = std::get_if<syntax::UnionDecl>(&type.definition))
+                for (auto& each: choice->cases)
+                    for (auto const index: std::views::iota(std::size_t { 0 }, each.parts.size()))
+                        add(std::format("{}.{}.{}", name, each.name.name, index), each.parts[index]);
+        }
+
+        /// @return The same type once more; null if it is made of more than names.
+        [[nodiscard]] syntax::TypePtr copyOf(syntax::TypeExpr const& type)
+        {
+            auto const* const named = std::get_if<syntax::NamedType>(&type.node);
+            if (named == nullptr)
+                return nullptr;
+            auto arguments = std::vector<syntax::TypePtr> {};
+            for (auto const& argument: named->arguments)
+            {
+                arguments.push_back(copyOf(*argument));
+                if (arguments.back() == nullptr)
+                    return nullptr;
+            }
+            return make<syntax::TypeExpr>(
+                type.range, syntax::NamedType { .name = named->name, .arguments = std::move(arguments) });
+        }
+
+        /// @param type What the condition belongs to, see typedtree::conditionName().
+        /// @param place Where that is named.
+        /// @param self The type of `self`.
+        [[nodiscard]] syntax::StmtPtr functionFor(std::string const& type,
+                                                  SourceRange place,
+                                                  syntax::TypePtr self,
+                                                  syntax::ExprPtr condition)
+        {
+            auto const range = condition->range;
             auto parameters = std::vector<syntax::Parameter> {};
-            parameters.push_back(
-                { .range = range,
-                  .kind = syntax::ParameterKind::Single,
-                  .pattern = make<syntax::Pattern>(range, syntax::NamePattern { "self" }),
-                  .type = make<syntax::TypeExpr>(
-                      range,
-                      syntax::NamedType { .name = type.name.name, .arguments = std::move(arguments) }) });
+            parameters.push_back({ .range = range,
+                                   .kind = syntax::ParameterKind::Single,
+                                   .pattern = make<syntax::Pattern>(range, syntax::NamePattern { "self" }),
+                                   .type = std::move(self) });
             auto bindings = std::vector<syntax::Binding> {};
             bindings.push_back(
                 { .range = range,
-                  .target = make<syntax::Pattern>(
-                      type.name.range, syntax::NamePattern { typedtree::conditionName(type.name.name) }),
+                  .target =
+                      make<syntax::Pattern>(place, syntax::NamePattern { typedtree::conditionName(type) }),
                   .parameters = std::move(parameters),
                   .type =
                       make<syntax::TypeExpr>(range, syntax::NamedType { .name = "bool", .arguments = {} }),

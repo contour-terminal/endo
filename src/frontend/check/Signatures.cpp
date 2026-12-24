@@ -123,7 +123,7 @@ namespace
                 auto const line = statement->range.line;
                 if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
                     addType(*type,
-                            conditionBehind(*type, statements.subspan(static_cast<std::size_t>(index) + 1)),
+                            conditionsBehind(statements.subspan(static_cast<std::size_t>(index) + 1)),
                             statement->range,
                             prefix);
                 else if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
@@ -138,20 +138,25 @@ namespace
 
         // {{{ Entries
 
-        /// @param behind The statements behind the type.
-        /// @return The condition of the type, if it is in a function by now, see liftConditions(); else null.
-        [[nodiscard]] static syntax::Expr const* conditionBehind(syntax::TypeDecl const& type,
-                                                                 std::span<syntax::StmtPtr const> behind)
+        /// @param behind The statements behind a type.
+        /// @return Its conditions that are in functions by now, see liftConditions().
+        [[nodiscard]] static std::vector<syntax::Expr const*> conditionsBehind(
+            std::span<syntax::StmtPtr const> behind)
         {
-            if (!isLifted(type) || behind.empty())
-                return nullptr;
-            auto const* const let = std::get_if<syntax::Let>(&behind.front()->node);
-            return let == nullptr ? nullptr : let->bindings.front().body.get();
+            auto conditions = std::vector<syntax::Expr const*> {};
+            for (auto const& statement: behind)
+            {
+                auto const* const let = std::get_if<syntax::Let>(&statement->node);
+                if (let == nullptr || let->bindings.front().purpose != syntax::BindingPurpose::Condition)
+                    break;
+                conditions.push_back(let->bindings.front().body.get());
+            }
+            return conditions;
         }
 
-        /// @param condition Its condition, if that is in a function by now, see liftConditions().
+        /// @param conditions See conditionsBehind().
         void addType(syntax::TypeDecl const& type,
-                     syntax::Expr const* condition,
+                     std::span<syntax::Expr const* const> conditions,
                      SourceRange const& range,
                      std::string const& prefix)
         {
@@ -163,7 +168,7 @@ namespace
                 addLongTexts(child, names);
             };
             syntax::forEachChild(type, add);
-            if (condition != nullptr)
+            for (auto const* const condition: conditions)
                 add(*condition);
             addComment(_types, range.line);
             _types += textOf(range, names, Comments::LeftOut) + "\n";

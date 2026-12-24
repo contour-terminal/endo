@@ -4,9 +4,11 @@
 #include <cassert>
 #include <charconv>
 #include <concepts>
+#include <cstddef>
 #include <format>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <ranges>
 #include <set>
@@ -189,6 +191,7 @@ namespace
                                    .measure = {},
                                    .mark = {},
                                    .usedBefore = {} } };
+                    _current = index;
                     _state = { .path = terms().truth(true), .locals = {} };
                     _functions.clear();
                     bind(function->params);
@@ -825,15 +828,23 @@ namespace
 
         [[nodiscard]] TermId matches(RecordPattern const& kind, Pattern const& pattern, TermId value)
         {
+            assume(known(pattern.type, "", value));
             return matchesParts(pattern, terms().truth(true), [&](std::size_t index, TypeId type) {
-                return partOf(value, "field." + kind.fields.at(index), type);
+                auto const part = partOf(value, "field." + kind.fields.at(index), type);
+                assume(known(pattern.type, "." + kind.fields.at(index), part));
+                return part;
             });
         }
 
         [[nodiscard]] TermId matches(CasePattern const& kind, Pattern const& pattern, TermId value)
         {
-            return matchesParts(pattern, isCase(value, kind.name), [&](std::size_t index, TypeId type) {
-                return partOf(value, std::format("case.{}.{}", kind.name, index), type);
+            auto const isIt = isCase(value, kind.name);
+            return matchesParts(pattern, isIt, [&](std::size_t index, TypeId type) {
+                auto const part = partOf(value, std::format("case.{}.{}", kind.name, index), type);
+                // Of a value of another case, that part says nothing.
+                assume(terms().either(terms().negation(isIt),
+                                      known(pattern.type, std::format(".{}.{}", kind.name, index), part)));
+                return part;
             });
         }
 
@@ -1580,7 +1591,49 @@ namespace
 
         TermId evaluate(FieldExpr const& kind, Expr const& expr)
         {
-            return partOf(evaluate(expr.children.front()), "field." + kind.name, expr.type);
+            auto const whole = evaluate(expr.children.front());
+            auto const part = partOf(whole, "field." + kind.name, expr.type);
+            auto const type = tree().expr(expr.children.front()).type;
+            assume(known(type, "", whole));
+            assume(known(type, "." + kind.name, part));
+            return part;
+        }
+
+        /// @param part What the condition is about: empty for a whole value of the type, else a field or the
+        /// part of a
+        ///             case, with a dot in front.
+        /// @return What the condition in the type of a value says about it. Whoever has made the value has
+        /// checked that.
+        [[nodiscard]] TermId known(TypeId type, std::string_view part, TermId value)
+        {
+            auto const* const named = std::get_if<NamedType>(&tree().types()[type]);
+            // What is looked at again belongs to a condition, which must not count on itself.
+            if (named == nullptr || !named->arguments.empty() || _mode == Mode::Recall || _tree != _own)
+                return terms().truth(true);
+            auto const module = _modules.find(named->module);
+            auto const isOther =
+                module != _modules.end() && module->second != nullptr && module->second != _own;
+            auto const* const home = isOther ? module->second : _own;
+            auto const name = conditionName(named->name + std::string { part });
+            auto const bindings = home->bindings();
+            auto const binding = std::ranges::find(bindings, name, &Binding::name);
+            if (binding == bindings.end())
+                return terms().truth(true);
+            // What stands in front of a type can be called by its condition, with a value that does not
+            // fulfil it.
+            if (!isOther && std::cmp_greater_equal(binding - bindings.begin(), _current))
+                return terms().truth(true);
+            auto const* const function = std::get_if<Function>(&binding->definition);
+            if (function == nullptr || _depth >= MaxDepth)
+                return terms().truth(true);
+            auto const callee = Callee { .tree = home,
+                                         .params = function->params,
+                                         .body = function->body,
+                                         .isTransparent = true,
+                                         .group = {},
+                                         .local = {} };
+            auto const fact = insideOf(callee, { &value, 1 }, home->expr(function->body).type);
+            return terms()[fact].sort == Sort::Truth ? fact : terms().truth(true);
         }
 
         TermId evaluate(ListExpr const&, Expr const& expr)
@@ -1749,10 +1802,13 @@ namespace
         std::set<MarkId> _neededMarks;         ///< Those of each `requires`.
         std::optional<Question> _lastNeed;     ///< About the last `requires` so far, if it can be asked for.
         std::vector<Question> _contradictions; ///< See QuestionKind::Contradiction.
-        std::vector<Running> _running;         ///< The functions around this place, the outermost first.
-        std::set<LocalId> _namesOfNext;        ///< Running::locals for the lambda that comes next.
-        std::set<MarkId> _loopMeasures;        ///< The marks of each `decreases` of a loop.
-        std::map<LocalId, Callee> _functions;  ///< The locals that are a `fun`.
+        /// The place of the function that is being looked at among all bindings. The top-level code can only
+        /// be reached by itself.
+        std::ptrdiff_t _current = std::numeric_limits<std::ptrdiff_t>::max();
+        std::vector<Running> _running;        ///< The functions around this place, the outermost first.
+        std::set<LocalId> _namesOfNext;       ///< Running::locals for the lambda that comes next.
+        std::set<MarkId> _loopMeasures;       ///< The marks of each `decreases` of a loop.
+        std::map<LocalId, Callee> _functions; ///< The locals that are a `fun`.
         /// For a `for`, the checks behind it.
         std::map<Expr const*, std::vector<Expr const*>> _checksBehind;
         std::set<Expr const*> _provenByLoop;       ///< All of these.

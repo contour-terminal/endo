@@ -408,6 +408,24 @@ TEST_CASE("verifier.types_with_a_condition")
           "where!" },
         { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3; 4] }\n", "where" },
         { "type R<'a> = { xs: list<'a> } where length self.xs == 2\nlet f () = { xs = [3] }\n", "where!" },
+        // Conditions of fields and of the parts of cases
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 1 }\n", "where" },
+        { "type R = { d: i64 where self > 0 }\nlet f () = { d = 0 }\n", "where!" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with e = 0 }\n", "" },
+        { "type R = { d: i64 where self > 0; e: i64 }\nlet f (r: R) = { r with d = r.e }\n", "where!" },
+        { "type R = { d: i64 where self > 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero" },
+        { "type R = { d: i64 where self >= 0 }\nlet f (r: R) = 100 / r.d\n", "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A n -> 100 / n\n    | B _ -> 0\n",
+          "overflow, divisionByZero" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f (s: S) =\n    match s with\n"
+          "    | A _ -> 0\n    | B n -> 100 / n\n",
+          "overflow, divisionByZero!" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 1; B 0]\n", "where" },
+        { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 0; B 1]\n", "where!" },
+        // Not in front of the type, since its condition can call that.
+        { "let isGood (r: R): bool = 100 / r.d != 7\ntype R = { d: i64 } where isGood self && self.d != 0\n",
+          "overflow, divisionByZero!" },
         // A condition can use functions of which the bodies only compute something.
         { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 9\n", "where" },
         { "let isSmall (n: i64): bool = n < 10\ntype P = i64 where isSmall self\nlet f () = P 10\n",

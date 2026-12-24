@@ -35,7 +35,7 @@ println (gcd 48 18)
 | `requires` | between the signature and the `=` of a function | what has to hold when the function is called |
 | `ensures` | the same | what holds when it gives its result, which is called `result`; also for a `None` or `Error` with which `?` leaves early |
 | `invariant` | first lines of the body of a loop | what holds in front of each round, and behind the last one. In a `for`, one that names the element holds only in front of a round |
-| `where` | in the type of a parameter or result, or behind a [type](type-system.md#types-with-a-condition) | what holds for the value, which is called `self` |
+| `where` | in the type of a parameter, result, field or single value, or behind a [type](type-system.md#types-with-a-condition) | what holds for the value, which is called `self` |
 | `decreases` | a function or loop | what gets smaller, so that it [ends](effects.md#what-ends) |
 | `assert` | a line of its own | what holds there |
 | `assume … because "…"` | a line of its own | the same, but nobody has to prove it |
@@ -110,9 +110,10 @@ It does not prove that `None` is right: nothing in the contract asks for that.
 
 ## What Does Not Work Yet
 
-- A `where` in the type of a field, of an element as in `list<(i64 where self > 0)>`, of a single `let` or of a `fun` is
-  read, but not checked. A program with one does not run. Give the type a name, as in `type Port = i64 where …`.
+- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, of a `let mut`, of a parameter of a `fun`, or of
+  a field of a generic type is read, but not checked. A program with one does not run. Give the type a name, as in
+  `type Port = i64 where …`.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
   type does not run.
-- `requires` and `ensures` belong to functions with parameters, not to a plain value.
+- `requires` belongs to functions, not to a plain value.
