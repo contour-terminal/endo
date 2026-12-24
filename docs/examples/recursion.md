@@ -30,7 +30,9 @@ print "fib(20) = "
 println (fib 20 0 1)
 
 // Greatest common divisor (Euclidean algorithm)
-let rec gcd (a: i64) (b: i64): i64 =
+let rec gcd (a: i64) (b: i64): i64
+    decreases b
+  =
     match b with
     | 0 -> a
     | _ -> gcd b (a % b)
