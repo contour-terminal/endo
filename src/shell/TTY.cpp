@@ -210,6 +210,10 @@ TestPTY::~TestPTY()
     // its own within one 50ms timeout at worst. pthread_cancel() was doing this before, but
     // it can fire while the reader holds _outputMutex, leaving it locked forever, and
     // unwinding a C++ thread through cancellation is not something the standard promises.
+    //
+    // Nobody reads any more what is still on its way to the terminal, and macOS waits a while for that when
+    // the slave is closed.
+    tcflush(_ptySlave, TCOFLUSH);
     safeClose(&_ptySlave);
     if (_updateThread.joinable())
         _updateThread.join();
