@@ -598,6 +598,7 @@ Outcome Engine::run(typedtree::Tree const& tree,
     auto const isConfig = layer != frontend::Layer::Prompt;
     auto const before = isConfig ? _state->current() : Before {};
     auto outcome = _state->run(tree, modules, layer);
+    outcome.reached = outcome.counted;
     if (isConfig)
         _state->noteChanges(_state->layers[layer], before);
     if (isConfig && outcome.kind != Kind::Completed)
