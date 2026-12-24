@@ -3,7 +3,7 @@
 # description: Combined arithmetic and comparison
 # mode: check
 
-uses console
+uses none
 
 let a = 5
 

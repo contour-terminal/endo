@@ -4,4 +4,6 @@
 # expect-exit: 1
 # mode: check
 
+uses env
+
 let x = (env "NONEXISTENT_VAR_12345")?

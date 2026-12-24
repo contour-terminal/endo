@@ -3,6 +3,6 @@
 # description: Simple lambda assigned to a variable
 # mode: check
 
-uses console
+uses none
 
 let f: bigint -> bigint = _ * 2

@@ -3,7 +3,7 @@
 # description: Store lambda in variable, use in pipeline
 # mode: check
 
-uses console
+uses none
 
 let double: bigint -> bigint = _ * 2
 

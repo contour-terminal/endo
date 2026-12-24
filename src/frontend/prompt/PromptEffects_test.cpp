@@ -181,7 +181,7 @@ TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][ef
                .effects = { "none", "fs.write, net, random" } },
              { .lines = { "git status | (lines)" }, .effects = { "process" } },
              { .lines = { "rm a.txt" }, .effects = { "console, fs.write" } },
-             { .lines = { "cd .." }, .effects = { "console, env" } },
+             { .lines = { "cd .." }, .effects = { "console, env, state" } },
              { .lines = { "echo $HOME" }, .effects = { "console, env" } },
              // How the prompt shows the value is not an effect of the line.
              { .lines = { "ls" }, .effects = { "fs.read" } },
@@ -194,7 +194,9 @@ TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][ef
              { .lines = { "let ll ...args = & ls -l ...args", "ll -a", "ll" },
                .effects = { "none", "console, fs.read", "console, fs.read" } },
              { .lines = { "let hi () = println 1", "hi" }, .effects = { "none", "console" } },
-             { .lines = { "let export X = \"a\"", "X" }, .effects = { "env", "none" } },
+             { .lines = { "let export X = \"a\"", "X" }, .effects = { "env, state", "none" } },
+             { .lines = { "let export mut X = \"a\"", "X <- \"b\"", "X" },
+               .effects = { "env, state", "env, state", "state" } },
              // Each part on its own.
              { .lines = { "println 1; ls && git status" }, .effects = { "console", "fs.read", "process" } },
              { .lines = { "let f () = println 1; f ()" }, .effects = { "none", "console" } },

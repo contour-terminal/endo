@@ -4,7 +4,7 @@
 # expect: /bin:/usr/bin
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export X = ["/bin"; "/usr/bin"] |> join ":"
 

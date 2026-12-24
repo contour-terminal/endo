@@ -5,7 +5,7 @@
 # expect:
 # mode: check
 
-uses console
+uses console, fs.read
 
 let has (word: str) (text: str): result<bool, Error> =
     match (& echo (text) | grep (word)) with

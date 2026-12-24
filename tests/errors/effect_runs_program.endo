@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A script that runs a program from outside
+# expect-error: this script uses process, since it runs 'git' in line 9
+# mode: check
+
+uses console
+
+& git status

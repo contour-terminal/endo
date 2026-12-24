@@ -7,6 +7,6 @@
 # expect-expr: _ |> contains "26 27 28 29 30"
 # mode: check
 
-uses console, process
+uses console, clock
 
 & cal --no-color -s 4 2026

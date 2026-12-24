@@ -4,7 +4,7 @@
 # expect: 510
 # mode: check
 
-uses console
+uses console, state
 
 let mut _a: bigint = 0
 

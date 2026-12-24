@@ -9,7 +9,7 @@
 # expect: still there: false
 # mode: check
 
-uses console, process, fs.read, fs.write
+uses console, fs.read, fs.write
 
 let f = "-rf"
 

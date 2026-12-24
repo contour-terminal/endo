@@ -137,6 +137,7 @@ class Checker
         /// programs are the same objects.
         std::vector<ModuleInterface const*> needs;
         std::set<std::string> faulty; ///< The names of the files with errors among them and what they need.
+        Readable readable = Readable::Yes; ///< Whether all of them can be read.
     };
 
     /// @param names The imports of a file, as in ImportGraph.

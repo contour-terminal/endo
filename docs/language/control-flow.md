@@ -100,9 +100,9 @@ println (steps 6)
 A `while` loop goes on as long as its condition is true. What changes from one round to the next is a `let mut` or a
 `ref`.
 
-It is planned that each `while` loop must be shown to end, or that the function says `uses diverge`. Today a loop
-that never ends is not reported. `invariant` and `decreases` at the start of the body are read, but not checked yet;
-a program with them does not run.
+A loop has to [end](effects.md#what-ends): something that its condition looks at grows or shrinks by a fixed amount in each
+round, or a `decreases` at the start of its body names what gets smaller. Otherwise the function or script says
+`uses diverge`. `invariant` is read, but not checked yet; a program with it does not run.
 
 ## Leaving a Loop
 

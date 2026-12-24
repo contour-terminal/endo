@@ -7,7 +7,7 @@
 # expect:
 # mode: check
 
-uses console
+uses console, fs.read
 
 let shout (text: str): str = toUpper text + "!"
 

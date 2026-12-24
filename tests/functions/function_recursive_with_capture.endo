@@ -4,11 +4,13 @@
 # expect: 0
 # mode: check
 
-uses console
+uses console, diverge
 
 let step = 2
 
-let rec count (n: i64) =
+let rec count (n: i64)
+    uses diverge
+  =
     if n <= 0 then 0
     else count (n - step)
 

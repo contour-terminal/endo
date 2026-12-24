@@ -56,7 +56,7 @@ A script and a session file say in front of the first statement what they do out
 | `console` | input and output of the terminal, the clipboard |
 | `fs.read`, `fs.write` | files and directories |
 | `net` | the network |
-| `process` | starting programs, sending signals. It includes all others, since a program can do anything |
+| `process` | starting programs, sending signals. It includes all others except `state`, since a program can do anything |
 | `env` | environment variables, the working directory, user and host |
 | `clock`, `random` | time and random numbers |
 | `state` | data that several functions change |
@@ -64,10 +64,8 @@ A script and a session file say in front of the first statement what they do out
 
 In a function, `uses` stands behind the signature: `let load (path: str): result<str, str> uses fs.read = …`.
 
-!!! warning "Read, not checked"
-
-    `endo check` does not compare `uses` with what the program does. A missing, incomplete or misspelt `uses` is not
-    reported yet, except for one in the wrong place. The line `not checked yet` in its output counts them.
+A script that does something else, too, does not run. [Effects](effects.md) has the rules, also for functions as
+arguments, and for what ends.
 
 ### Comments
 
@@ -102,9 +100,9 @@ println (Prices.withTax 10.0)
 - Everything that is not `private` is exported. The types of an exported function must be written out. The error for
   a missing one shows how.
 - A module defines each name once.
-- A module cannot run commands at its top level, and has no `args`. Its top-level code is meant to have no effects
-  at all, so that importing it does nothing, and it has no `uses` line; one is an error. That it has no effects is
-  not checked yet, except for commands.
+- A module cannot run commands at its top level, and has no `args`. Its top-level code has no effects at
+  all, so that importing it does nothing, and it has no `uses` line; one is an error. An exported function says what it
+  does.
 - A script cannot be imported: `'tool' is a script and cannot be imported`.
 - Modules cannot import each other in a circle.
 - A file `Prices.endoi` beside the module does not change what an import means. If `endo check --signatures` has written

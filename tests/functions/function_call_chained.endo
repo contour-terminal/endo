@@ -3,7 +3,7 @@
 # description: Chain function calls
 # mode: check
 
-uses console
+uses none
 
 let double (x: bigint) = x * 2
 

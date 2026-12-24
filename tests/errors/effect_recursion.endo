@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A recursion that nothing shows to end
+# expect-error: 'f' may never finish, since it calls itself in line 13 and nothing shows that this ends
+# mode: check
+
+uses none
+
+let rec f (n: i64): i64
+    uses none
+  =
+    if n == 0 then 0
+    else f (n * 2)
+
+ignore (f 1)

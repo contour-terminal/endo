@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A variable of the environment is shared by the whole program
+# expect-error: this script uses env and state, since it sets the variable 'X' in line 9
+# mode: check
+
+uses none
+
+let export X = "a"

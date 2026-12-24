@@ -5,6 +5,6 @@
 # expect: line4
 # mode: check
 
-uses console, process
+uses console, fs.read, diverge
 
 & echo "line1\nline2\nline3\nline4" | tail -n 2

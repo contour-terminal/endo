@@ -6,6 +6,6 @@
 # expect: clip: terminal refused clipboard access (EPERM)
 # mode: check
 
-uses console, process
+uses console
 
 & clip secret 2>&1

@@ -5,7 +5,7 @@
 # expect-env: Z=3
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export mut Z = 1
 

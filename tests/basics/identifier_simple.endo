@@ -3,7 +3,7 @@
 # description: Reference a previously bound identifier
 # mode: check
 
-uses console
+uses none
 
 let x = 42
 

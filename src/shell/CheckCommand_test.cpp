@@ -48,10 +48,18 @@ struct Outcome
     std::string err; ///< Its standard error stream.
 };
 
+/// The settings of a run that does not check effects, for what is said about everything else.
+[[nodiscard]] CheckSettings withoutEffects()
+{
+    return {
+        .modulePaths = {}, .errorStyle = {}, .effects = endo::frontend::EffectChecks::Off, .namesOf = {}
+    };
+}
+
 /// Runs the command.
 [[nodiscard]] Outcome run(core::platform::FileSystem const& files,
                           std::vector<char const*> const& args,
-                          CheckSettings const& settings = {})
+                          CheckSettings const& settings = withoutEffects())
 {
     auto out = std::ostringstream {};
     auto err = std::ostringstream {};
@@ -157,6 +165,22 @@ TEST_CASE("CheckCommand: effects that a file does not declare are no silent 'ok'
     CHECK(run(files, { "/p/a.endo" }).out == complete("ok: 1 file, no errors\n"));
     CHECK(nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }).out).at("notCheckedInAnyFile")
           == nlohmann::json { "effects (uses)", "whether loops and recursion end" });
+}
+
+TEST_CASE("CheckCommand: effects are checked unless somebody asks for something else")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "println 1\n");
+    auto const wrong = run(files, { "/p/a.endo" }, CheckSettings {});
+    CHECK(wrong.err.starts_with("error: this script uses console, since it calls 'println' in line 1\n"));
+    CHECK(wrong.out.starts_with("failed: 1 file, 1 error\n"));
+    CHECK(wrong.status == 1);
+
+    files.addFile("/p/a.endo", "uses console\nprintln 1\n");
+    auto const correct = run(files, { "/p/a.endo" }, CheckSettings {});
+    CHECK_THAT(correct.err, Catch::Matchers::IsEmpty());
+    CHECK(correct.out == "ok: 1 file, no errors\n");
+    CHECK(correct.status == 0);
 }
 
 TEST_CASE("CheckCommand: a type error")

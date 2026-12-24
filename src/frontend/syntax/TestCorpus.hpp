@@ -58,6 +58,13 @@ struct Program
     return programs;
 }
 
+/// @return Whether a program is there for a mistake in its effects, which only the checks of effects find.
+///         Checker_test.cpp and endo-test compare the messages.
+[[nodiscard]] inline bool isWrongInItsEffects(Program const& program)
+{
+    return program.name.starts_with("errors/effect_");
+}
+
 /// @return What follows `directive` on each line that begins with it, without the spaces in between.
 [[nodiscard]] inline std::vector<std::string> valuesOf(Program const& program, std::string_view directive)
 {

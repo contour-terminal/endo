@@ -3,6 +3,6 @@
 # description: Binary comparison le
 # mode: check
 
-uses console
+uses none
 
 let x = 3 <= 5

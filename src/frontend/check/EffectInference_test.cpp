@@ -698,6 +698,7 @@ TEST_CASE("EffectInference: where 'process' is allowed, 'state' is not", "[front
     // It implies all others.
     CHECK(mismatchWith("ignore (File.exists \"a\")").empty());
     CHECK(mismatchWith("ignore (fetch \"a\")").empty());
+    CHECK(mismatchWith("Env.set \"A\" \"b\"") == "3:5 Argument given env, state allowed process taker run\n");
     CHECK(mismatchWith("n <- 1") == "3:5 Argument given state allowed process taker run\n");
 }
 
@@ -879,6 +880,8 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
     for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
     {
         INFO(program.name);
+        if (syntax::testing::isWrongInItsEffects(program))
+            continue;
         auto const file = inferred(program.source);
         if (!file.diagnostics.empty())
             continue;

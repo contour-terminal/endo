@@ -5,7 +5,7 @@
 # expect-env: X=100
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export mut X = 10
 

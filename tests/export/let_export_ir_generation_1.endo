@@ -3,6 +3,6 @@
 # description: Basic IR generation succeeds
 # mode: check
 
-uses env
+uses env, state
 
 let export X = 42

@@ -3,7 +3,7 @@
 # description: Define and call two-arg function
 # mode: check
 
-uses console
+uses none
 
 let add (x: bigint) (y: bigint) = x + y
 
