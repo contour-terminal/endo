@@ -144,6 +144,8 @@ Input TerminalInputLine::read(InputListener& listener)
         return EndOfInput {};
     if (_prompt.lastAction() == PromptComponent::Action::Submit)
         return EnteredLine { std::move(text) };
+    if (_prompt.lastAction() == PromptComponent::Action::Abort)
+        return InterruptedLine {};
     return AbandonedLine {};
 }
 

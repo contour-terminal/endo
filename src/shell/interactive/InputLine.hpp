@@ -40,7 +40,13 @@ struct EnteredLine
     bool operator==(EnteredLine const&) const = default;
 };
 
-/// The user has given up a line, for example with Ctrl-C. A new prompt follows.
+/// The user has given up a line with Ctrl-C, which counts as the end of a command. A new prompt follows.
+struct InterruptedLine
+{
+    bool operator==(InterruptedLine const&) const = default;
+};
+
+/// There is no line, but nothing has happened either, such as after the key for a new prompt.
 struct AbandonedLine
 {
     bool operator==(AbandonedLine const&) const = default;
@@ -59,7 +65,7 @@ struct TerminalIsGone
 };
 
 /// What InputLine::read() ends with.
-using Input = std::variant<EnteredLine, AbandonedLine, EndOfInput, TerminalIsGone>;
+using Input = std::variant<EnteredLine, InterruptedLine, AbandonedLine, EndOfInput, TerminalIsGone>;
 
 /// What an InputLine tells and asks while it reads.
 class InputListener

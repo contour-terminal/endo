@@ -238,6 +238,7 @@ Commands, pipes, redirections, `&&`, `||`, `;`, jobs, here-strings (`<<<`), `$NA
   be a division or a path.
 - **Enter on an unfinished line begins a new line**, for example after `|` or inside a bracket. On an empty last
   line it submits.
+- **Ctrl+C at the prompt gives up the line**, as in other shells. Before, it did nothing without a selection.
 - **Closing the terminal window ends background jobs too**, as in bash. Before, they went on. A program that you
   start with `nohup` lives on.
 - **The exit code of a command that you stop with Ctrl+Z is 148** on every system.

@@ -184,6 +184,12 @@ class PreparedSession final: public ShellSession
 
     void expectLine() override { _events->emplace_back("expect"); }
 
+    void interruptLine() override
+    {
+        _events->emplace_back("interrupt");
+        _lastExitCode = 130;
+    }
+
     [[nodiscard]] LineResult run(std::string const& line) override
     {
         _events->push_back("run " + line);
@@ -276,6 +282,22 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
+}
+
+TEST_CASE("InteractiveShell.interrupted_line")
+{
+    auto fixture = Fixture {};
+    fixture.input.inputs = { EnteredLine { "ls" }, InterruptedLine {}, EnteredLine { "pwd" } };
+    CHECK(fixture.shell.run().exitCode == 0);
+    // It does not run, and nobody remembers it.
+    CHECK(std::ranges::count(fixture.events, "interrupt") == 1);
+    CHECK(std::ranges::count(fixture.events, "started") == 2);
+    auto const& looks = fixture.input.looks;
+    REQUIRE(looks.size() == 4);
+    CHECK(looks[1].lastDuration == 1500ms);
+    CHECK(looks[2].lastExitCode == 130);
+    CHECK(looks[2].lastDuration == 0ms);
+    CHECK(looks[3].lastExitCode == 0);
 }
 
 TEST_CASE("InteractiveShell.refused_line")

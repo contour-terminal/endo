@@ -287,6 +287,13 @@ struct PromptSession::State
         return result.status == frontend::InputStatus::Empty ? lastExitCode : result.exitCode;
     }
 
+    /// Sets `$?` where no line has run.
+    void setExitCode(int code)
+    {
+        lastExitCode = code;
+        engine->setLastExitCode(code);
+    }
+
     /// Shows a question and reads the answer, see SessionFiles::Parts::ask.
     std::optional<std::string> ask(std::string_view text)
     {
@@ -462,6 +469,11 @@ std::vector<std::string> PromptSession::takeNews()
 void PromptSession::expectLine()
 {
     _state->lines->expectLine();
+}
+
+void PromptSession::interruptLine()
+{
+    _state->setExitCode(commands::StoppedExitCode);
 }
 
 LineResult PromptSession::run(std::string const& line)

@@ -81,6 +81,11 @@ ShellEnd InteractiveShell::run()
             input.giveTerminal();
             return finish(EXIT_SUCCESS, TerminalState::Present);
         }
+        if (std::holds_alternative<InterruptedLine>(entered))
+        {
+            session.interruptLine();
+            _lastDuration = {};
+        }
         if (auto const* const line = std::get_if<EnteredLine>(&entered))
             if (auto const code = runLine(line->text, look))
                 return finish(*code, session.terminal());

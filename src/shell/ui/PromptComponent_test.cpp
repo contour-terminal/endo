@@ -42,6 +42,14 @@ core::tui::InputEvent ctrlD()
                                  .codepoint = 'd' };
 }
 
+/// @brief Creates a Ctrl+C key event.
+core::tui::InputEvent ctrlC()
+{
+    return core::tui::KeyEvent { .key = static_cast<core::tui::KeyCode>('c'),
+                                 .modifiers = core::tui::Modifier::Ctrl,
+                                 .codepoint = 'c' };
+}
+
 /// @brief Creates a regular character key event.
 core::tui::InputEvent charEvent(char ch)
 {
@@ -115,6 +123,72 @@ TEST_CASE("PromptComponent.ctrl_d_double_press_exits", "[prompt]")
 
     auto const second = comp.processInput(ctrlD());
     CHECK(second == PromptComponent::Action::Eof);
+}
+
+TEST_CASE("PromptComponent.ctrl_c_gives_up_the_line", "[prompt]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    comp.setMultiline(true);
+    // Also an empty one, and one of several lines.
+    for (auto const* const text: { "", "let", "echo \"abc\ndef" })
+    {
+        CAPTURE(text);
+        comp.inputField().setText(text);
+        CHECK(comp.processInput(ctrlC()) == PromptComponent::Action::Abort);
+        // It is still there to be drawn for the last time.
+        CHECK(comp.text() == text);
+    }
+
+    // After the first Ctrl+D it takes back the question.
+    comp.inputField().setText("");
+    CHECK(comp.processInput(ctrlD()) == PromptComponent::Action::Changed);
+    CHECK(comp.processInput(ctrlC()) == PromptComponent::Action::Abort);
+    CHECK_FALSE(comp.inputField().hasGhostText());
+    CHECK(comp.processInput(ctrlD()) == PromptComponent::Action::Changed);
+}
+
+TEST_CASE("PromptComponent.ctrl_c_copies_a_selection", "[prompt]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    comp.inputField().setText("let");
+    std::ignore = comp.processInput(
+        core::tui::KeyEvent { .key = static_cast<core::tui::KeyCode>('a'),
+                              .modifiers = core::tui::Modifier::Ctrl | core::tui::Modifier::Shift,
+                              .codepoint = 'a' });
+    REQUIRE(comp.inputField().hasSelection());
+    CHECK(comp.processInput(ctrlC()) == PromptComponent::Action::Changed);
+    CHECK(comp.text() == "let");
+}
+
+TEST_CASE("PromptComponent.ctrl_c_does_what_the_user_has_bound", "[prompt]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    comp.inputField().setText("let");
+    comp.inputField().keyBindings().bind(core::tui::KeyChord::fromChar('c', core::tui::Modifier::Ctrl),
+                                         core::tui::EditAction::MoveToLineStart);
+    CHECK(comp.processInput(ctrlC()) != PromptComponent::Action::Abort);
+}
+
+TEST_CASE("PromptComponent.ctrl_c_first_closes_what_is_open", "[prompt]")
+{
+    auto history = endo::InMemoryHistory {};
+    history.add("echo one");
+    history.add("echo two");
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    comp.setHistory(&history);
+    comp.inputField().setText("echo");
+    std::ignore = comp.processInput(core::tui::KeyEvent { .key = static_cast<core::tui::KeyCode>('r'),
+                                                          .modifiers = core::tui::Modifier::Ctrl,
+                                                          .codepoint = 'r' });
+    REQUIRE(comp.completionVisible());
+    CHECK(comp.processInput(ctrlC()) == PromptComponent::Action::Changed);
+    CHECK_FALSE(comp.completionVisible());
+    CHECK(comp.text() == "echo");
+    CHECK(comp.processInput(ctrlC()) == PromptComponent::Action::Abort);
 }
 
 TEST_CASE("PromptComponent.tab_inserts_common_prefix_before_popup", "[prompt]")

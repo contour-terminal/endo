@@ -196,6 +196,9 @@ the new prompt is there still runs.
 
 ## While you type
 
+Ctrl+C gives up what you have typed, also over several lines, and shows an empty prompt. The text goes
+into no history, and `$?` is 130. An open menu closes first, and a selection is copied.
+
 Tab completes commands, names and `$NAME`. For a variable that looks like a secret, the name is shown
 without its value. A completer in a file named like the command is loaded at the first Tab behind that
 command.

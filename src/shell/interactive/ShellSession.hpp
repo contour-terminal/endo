@@ -73,6 +73,9 @@ class ShellSession
     /// more, and from now on it ends the line. run() follows.
     virtual void expectLine() = 0;
 
+    /// Called when the user has given up a line with Ctrl-C. Nothing keeps it, but `$?` says so.
+    virtual void interruptLine() = 0;
+
     /// Keeps a line in the history and runs it.
     /// @param line The line.
     /// @return What became of it.

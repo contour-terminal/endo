@@ -301,6 +301,9 @@ class PromptComponent: public core::tui::Component
 
   private:
     core::tui::InputField _inputField;
+    /// @return Whether an event is Ctrl+C where it copies nothing, so that it gives up the line.
+    [[nodiscard]] bool givesUp(core::tui::InputEvent const& event) const;
+
     core::tui::CompletionPopup _completionPopup;
     core::tui::CommandPalettePopup _commandPalette;
     core::tui::FuzzyPickerPopup _fuzzyFileFinder;
