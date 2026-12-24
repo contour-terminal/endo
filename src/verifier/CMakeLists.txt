@@ -4,6 +4,8 @@
 add_library(endo-verifier STATIC
     DirectSolver.cpp
     DirectSolver.hpp
+    InstalledSolver.cpp
+    InstalledSolver.hpp
     Messages.cpp
     Messages.hpp
     Proofs.cpp

@@ -146,6 +146,11 @@ TEST_CASE("StrictFormatter: declarations", "[format]")
     check({
         { "uses line", "uses   console,fs.read\n\nprintln 1\n", "uses console, fs.read\n\nprintln 1\n" },
         {
+            "proof line",
+            "uses   console\n# why\nrequires    proof   # all\nprintln 1\n",
+            "uses console\n# why\nrequires proof # all\nprintln 1\n",
+        },
+        {
             "modules",
             "import A\nopen B with (x,y)\nmodule M =\n  let a = 1\n",
             "import A\nopen B with (x, y)\n\nmodule M =\n    let a = 1\n",
@@ -337,6 +342,11 @@ TEST_CASE("StrictFormatter: what is switched off stays, also behind other commen
             "the uses line",
             "# endo format off\nuses   console\n# endo format on\nprintln   1\n",
             "# endo format off\nuses   console\n# endo format on\nprintln 1\n",
+        },
+        {
+            "the proof line with the uses line",
+            "# endo format off\nuses   console\nrequires   proof\n# endo format on\nprintln   1\n",
+            "# endo format off\nuses   console\nrequires   proof\n# endo format on\nprintln 1\n",
         },
         {
             "a whole file",

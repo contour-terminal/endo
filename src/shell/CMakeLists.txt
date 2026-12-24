@@ -41,7 +41,7 @@ add_library(endo-shell-common STATIC
     ui/PromptPresets.cpp
 )
 target_include_directories(endo-shell-common PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform endo-verifier core::tui yaml-cpp::yaml-cpp)
+target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform endo-proving endo-verifier core::tui yaml-cpp::yaml-cpp)
 if(WIN32)
     target_sources(endo-shell-common PRIVATE platform/WindowsTestPTY.cpp platform/WindowsTTY.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -362,7 +362,7 @@ if(ENDO_TESTING)
     enable_static_linking(test-endo-prompt)
 
     # `endo FILE`:
-    # "<test>|<file>|<exit code>|<output>|<whether somebody reads the output>".
+    # "<test>|<file>|<exit code>|<output>|<whether somebody reads the output>", and "|<option>" if there is one.
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
     # library and the commands share one object: all native ones work with the environment of the process.
     set(_engine_tests
@@ -370,6 +370,9 @@ if(ENDO_TESTING)
         "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
         "engine-source|tests/arithmetic/exec_arith_div.endo|0|^5$|read"
         "engine-mistake|tests/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
+        "engine-asks-for-proof|src/shell/engine/testdata/not-proven.endo|1|not-proven.endo:[0-9]+:61: this can divide by zero[^\n]*\n$|read"
+        "engine-not-proven|tests/clauses/contracts.endo|1|contracts.endo:73:[0-9]+: nothing proves this 'assume'|read|--proven"
+        "engine-proven|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--proven"
         "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
         "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
         "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
@@ -388,6 +391,11 @@ if(ENDO_TESTING)
         list(GET _row 2 _exit)
         list(GET _row 3 _text)
         list(GET _row 4 _output)
+        set(_option "")
+        list(LENGTH _row _count)
+        if(_count GREATER 5)
+            list(GET _row 5 _option)
+        endif()
         add_test(
             NAME ${_name}
             COMMAND ${CMAKE_COMMAND}
@@ -396,6 +404,7 @@ if(ENDO_TESTING)
                 -DEXPECT_EXIT=${_exit}
                 "-DEXPECT_TEXT=${_text}"
                 -DOUTPUT=${_output}
+                "-DOPTION=${_option}"
                 -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestEngineOption.cmake
         )
         set_tests_properties(${_name} PROPERTIES

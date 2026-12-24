@@ -109,6 +109,47 @@ error: this can go on for ever, for example with wanted = 0, length xs = 1324, l
 
 It does not prove that `None` is right: nothing in the contract asks for that.
 
+## Running Only What Is Proven
+
+`endo FILE` runs a file whether it is proven or not. With the line `requires proof`, it does not start before all of it is
+proven. The same goes for a program that imports such a module:
+
+<!-- tests/docs/requires_proof.endo -->
+```endo
+uses console
+requires proof
+
+let share (total: i64 where self >= 0) (people: i64): option<i64> =
+    if people > 0 then Some (total / people)
+    else None
+
+println (share 7 2)
+println (share 7 0)
+# => Some 3
+# => None
+```
+
+With `: i64 = total / people` instead, there is no output, but the error of [`endo check --prove`](check.md#proving):
+
+```text
+share.endo:4:61: this can divide by zero, for example with total = 0, people = 0 (look first whether the divisor is 0)
+```
+
+- The line stands before the first statement, behind `uses`. It counts for the file and for all modules that it imports.
+- `endo --proven FILE` asks the same of a file without the line. `endo check` proves a file with it without an option.
+- An `assume` and a condition that is [only read so far](#what-does-not-work-yet) are errors here, since nothing proves
+  them. So is a loop or recursion that is not shown to end, unless the file says `uses diverge`.
+- The prompt, `endo -c` and session files such as `init.endo` run without a proof.
+- The proof is made each time before the program starts, which takes a moment. The checks stay in the running program.
+
+**What a proof does not cover:**
+
+- What comes from outside. A file can be missing and a server can be down; the program gets an `Error` and has to handle
+  it.
+- A contract that says something else than you mean.
+- Memory: a program can still run out of it.
+- Mistakes in Endo, Isoline or Z3 themselves.
+
 ## What Does Not Work Yet
 
 - A `fun` that is passed on, as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`, checks its condition each time it is

@@ -479,6 +479,10 @@ void Parser::failClause(ClausePlace place)
         fail(peek().range,
              std::format("'{}' {}", rule->text, mistake->message),
              std::string { mistake->hint });
+    else if (rule->word == Word::Requires && behindWord().text == "proof")
+        fail(peek().range,
+             "'requires proof' stands before the first statement and behind 'uses', in the first column",
+             "it counts for the whole file");
     else
         fail(peek().range, std::string { rule->misplaced }, std::string { rule->misplacedHint });
 }

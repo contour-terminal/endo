@@ -1391,7 +1391,7 @@ TEST_CASE("CheckCommand: what is not proven is an error")
     // Nor does one that is not there.
     auto const missing = run(files, { "/p/a.endo", "--prove" }, CheckSettings {});
     CHECK(missing.status == 2);
-    CHECK(missing.err.contains("needs the solver Z3"));
+    CHECK(missing.err.contains("a proof needs the solver Z3"));
 }
 
 TEST_CASE("CheckCommand: which solver is asked")
@@ -1448,4 +1448,21 @@ TEST_CASE("CheckCommand: what no proof is about is an error too")
     // Conditions that the running program does not check either
     CHECK(outputFor("let f (xs: list<(i64 where self > 0)>) = xs\n")
           == "error: nothing can be proven here, since a condition is not checked yet");
+}
+
+TEST_CASE("CheckCommand: a file that asks for a proof is proven without an option")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "requires proof\nlet f (n: i64) =\n    assume n > 0 because \"so\"\n    n\n");
+    files.addFile("/p/b.endo", "let half (n: i64): i64 = n / 2\n");
+    auto questions = 0;
+    auto const open =
+        withSolver({ .answer = Answer::Unknown, .example = {}, .reason = "it is hard" }, questions);
+    auto const both = run(files, { "/p/a.endo", "/p/b.endo" }, open);
+    CHECK(both.status == 1);
+    CHECK(both.err.contains("nothing proves this 'assume'"));
+    CHECK_FALSE(both.err.contains("b.endo"));
+    CHECK(questions == 1);
+    CHECK(run(files, { "/p/a.endo" }, CheckSettings {}).status == 2);
 }

@@ -605,6 +605,12 @@ std::string print(File const& file)
         writer.write(*file.uses);
         separator = "\n";
     }
+    if (file.proof)
+    {
+        writer.write(separator);
+        writer.write("(requires proof)");
+        separator = "\n";
+    }
     for (auto const& statement: file.statements)
     {
         writer.write(separator);
