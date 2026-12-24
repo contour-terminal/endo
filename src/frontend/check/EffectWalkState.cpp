@@ -168,7 +168,8 @@ bool EffectWalk::leavesHome(CellId cell, std::unordered_set<EffectNode> const& o
         for (auto const id: _graph.edgesFrom(node))
         {
             auto const next = _graph.edge(id).to;
-            if (next == known.home)
+            // Nothing goes there, see EffectShapes::codeAround().
+            if (next == known.home || _graph.edge(id).kind == EffectEdgeKind::Undeclared)
                 continue;
             if (_graph.isFixed(next))
             {

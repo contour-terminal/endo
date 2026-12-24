@@ -17,10 +17,12 @@
 #include <frontend/SourcePosition.hpp>
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/check/CommandPlaces.hpp>
+#include <frontend/check/EffectRules.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/NameTable.hpp>
+#include <frontend/check/Reports.hpp>
 #include <frontend/check/Target.hpp>
 #include <frontend/prompt/SessionFileCheck.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -325,8 +327,7 @@ namespace
                     std::filesystem::path const& path,
                     Catalogue const& catalogue,
                     SessionModules& modules,
-                    FileAccess access,
-                    OnMistake onMistake,
+                    SessionFileRules const& rules,
                     ReadImports const* read):
             _lines { source },
             _code { source },
@@ -335,8 +336,7 @@ namespace
             _catalogue { catalogue },
             _builtIns { catalogue },
             _modules { modules },
-            _access { access },
-            _onMistake { onMistake },
+            _rules { rules },
             _read { read }
         {
             auto diagnostics = std::vector<Diagnostic> {};
@@ -385,11 +385,11 @@ namespace
             {
                 round = checkOnce();
                 hasMistake = hasMistake || round.hasNewMistake;
-                if (round.hasNewMistake && _onMistake == OnMistake::LeaveOut)
+                if (round.hasNewMistake && _rules.onMistake == OnMistake::LeaveOut)
                     continue;
                 // The statement that ends the part can be out by now. Then no other file runs there.
                 auto const end = endFrom(_begin);
-                if (end == _end || (hasMistake && _onMistake == OnMistake::RunNothing))
+                if (end == _end || (hasMistake && _rules.onMistake == OnMistake::RunNothing))
                     break;
                 _end = end;
             }
@@ -402,12 +402,15 @@ namespace
                 _begin < _end
                 && std::ranges::none_of(
                     indexes(_begin, _end), [&](auto index) { return _verdicts[index] == Verdict::Runs; });
-            if (isAllOut || (_onMistake == OnMistake::RunNothing && hasMistake))
+            if (isAllOut || (_rules.onMistake == OnMistake::RunNothing && hasMistake))
                 result.checked.tree.reset();
             if (result.checked.tree && !isWhole())
+            {
                 result.privateNames = privateNames(*result.checked.typed);
+                _effects.add(*result.checked.typed);
+            }
             // Nothing follows if the file cannot start, or if a mistake stops it.
-            if (!result.checked.tree && (_begin == 0 || _onMistake == OnMistake::RunNothing))
+            if (!result.checked.tree && (_begin == 0 || _rules.onMistake == OnMistake::RunNothing))
                 _end = _places.size();
             finish(result);
             _begin = _end;
@@ -448,11 +451,12 @@ namespace
             auto summary = SessionFileParts::Summary { .leftOut = joined(outParts()), .diagnostics = {} };
             if (_endedByLine && !summary.leftOut.empty())
                 summary.leftOut.back().isToTheEnd = true;
-            if (_onMistake == OnMistake::LeaveOut && !summary.leftOut.empty())
+            if (_rules.onMistake == OnMistake::LeaveOut && !summary.leftOut.empty())
                 summary.diagnostics.push_back(summaryOf(summary.leftOut, _path, _endedByLine));
             forgetSwallowed();
             summary.diagnostics.append_range(std::exchange(_diagnostics, {}));
             summary.diagnostics.append_range(std::exchange(_swallowed, {}));
+            checkDeclared(summary.diagnostics);
             std::ranges::stable_sort(summary.diagnostics, {}, &Diagnostic::range);
             return summary;
         }
@@ -465,6 +469,60 @@ namespace
             SessionModules::Loaded loaded;
             bool hasNewMistake = false; ///< Whether a statement is out now that was not before.
         };
+
+        /// What the parts of a file do that has several.
+        struct PartEffects
+        {
+            std::optional<EffectsOfFile> effects; ///< Nothing if none is known.
+            Endings endings;
+
+            /// @param part A part that runs.
+            void add(TypedFile const& part)
+            {
+                if (!part.effects)
+                    return;
+                auto& whole = effects ? *effects : effects.emplace();
+                whole.bodies.insert_range(part.effects->bodies);
+                auto const& main = part.effects->main;
+                whole.main.effects.own = whole.main.effects.own | main.effects.own;
+                whole.main.complete = whole.main.complete | main.complete;
+                for (auto const& cause: main.causes)
+                    if (!std::ranges::contains(whole.main.causes, cause.effect, &EffectCause::effect))
+                        whole.main.causes.push_back(cause);
+                endings.functions.insert_range(part.endings.functions);
+                endings.loops.insert_range(part.endings.loops);
+                endings.straight.insert_range(part.endings.straight);
+            }
+        };
+
+        /// @return Whether every statement of the current part runs.
+        [[nodiscard]] FileExtent extent() const
+        {
+            return outParts().empty() ? FileExtent::Whole : FileExtent::Part;
+        }
+
+        /// Compares what the parts do with the `uses` of the file, once for all of them.
+        void checkDeclared(std::vector<Diagnostic>& diagnostics)
+        {
+            auto const effects = std::exchange(_effects, {});
+            if (!effects.effects)
+                return;
+            auto ignored = Diagnostics { _name };
+            auto file = TypedFile {};
+            file.resolved.file = parseStatements(_code, _name, ignored);
+            file.resolved.kind = typedtree::FileKind::Session;
+            auto const isComplete = isAtEnd() && extent() == FileExtent::Whole;
+            auto reports = Reports {};
+            checkTopLevelEffects({ .file = file, .catalogue = _catalogue, .imported = {}, .part = nullptr },
+                                 *effects.effects,
+                                 effects.endings,
+                                 _rules.place,
+                                 isComplete ? ImportedModules::Right : ImportedModules::Faulty,
+                                 reports);
+            auto found = Diagnostics { _name };
+            std::move(reports).moveTo(found);
+            diagnostics.append_range(found.all());
+        }
 
         /// @return The place of some statements, at least one.
         [[nodiscard]] SourceRange rangeOf(std::size_t begin, std::size_t end) const
@@ -573,7 +631,7 @@ namespace
                     _names.back() = lost->names;
                 auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
                 _imports.push_back(import == nullptr ? std::string {} : import->module.name);
-                if (_access.sources == SourceAccess::Allowed && hasSource(*statement))
+                if (_rules.access.sources == SourceAccess::Allowed && hasSource(*statement))
                     _cuts.push_back(_places.size());
             }
             return file;
@@ -865,17 +923,19 @@ namespace
                                                                          .types = shown.names,
                                                                          .records = shown.records } }
                                         : std::nullopt;
-            auto [typed, ownership] = checkFile(remainingFile(),
-                                                _lines.source(),
-                                                typedtree::FileKind::Session,
-                                                _access,
-                                                _catalogue,
-                                                imported,
-                                                diagnostics,
-                                                { .checks = EffectChecks::Off,
-                                                  .place = EffectPlace::LoadedSession,
-                                                  .modules = ImportedModules::Right },
-                                                earlier ? &*earlier : nullptr);
+            auto [typed, ownership] =
+                checkFile(remainingFile(),
+                          _lines.source(),
+                          typedtree::FileKind::Session,
+                          _rules.access,
+                          _catalogue,
+                          imported,
+                          diagnostics,
+                          { .checks = _rules.effects,
+                            .place = isWhole() ? _rules.place : EffectPlace::SessionPart,
+                            .modules = ImportedModules::Right,
+                            .extent = extent() },
+                          earlier ? &*earlier : nullptr);
             auto needed = imported;
             needed.insert_range(exportsFor(typed.resolved));
             auto known = needed;
@@ -1164,8 +1224,7 @@ namespace
         /// itself is not in it, so such a statement takes rather too much along.
         PromptScope _builtIns;
         SessionModules& _modules;
-        FileAccess _access; ///< What the file can do with the shell.
-        OnMistake _onMistake;
+        SessionFileRules _rules;
         ReadImports const* _read;                     ///< See SessionModules::load().
         std::vector<SourceRange> _places;             ///< Where each statement stands.
         std::vector<std::vector<std::string>> _names; ///< What each defines.
@@ -1187,6 +1246,7 @@ namespace
         PromptScope const* _earlier = nullptr; ///< What the current part sees of the others.
         /// What the files define that ran in front of a statement, by the number of that.
         std::map<std::size_t, std::set<std::string, std::less<>>> _arrived;
+        PartEffects _effects;     ///< What the parts do that were checked.
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
     };
 } // namespace
@@ -1196,12 +1256,10 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     std::string session,
                                     Catalogue const& catalogue,
                                     SessionModules& modules,
-                                    FileAccess access,
-                                    OnMistake onMistake,
+                                    SessionFileRules const& rules,
                                     ReadImports const* read)
 {
-    return FileChecker { source, path, catalogue, modules, access, onMistake, read }.check(std::move(session),
-                                                                                           nullptr);
+    return FileChecker { source, path, catalogue, modules, rules, read }.check(std::move(session), nullptr);
 }
 
 struct SessionFileParts::Contents
@@ -1213,11 +1271,10 @@ SessionFileParts::SessionFileParts(std::string const& source,
                                    std::filesystem::path const& path,
                                    Catalogue const& catalogue,
                                    SessionModules& modules,
-                                   FileAccess access,
-                                   OnMistake onMistake,
+                                   SessionFileRules const& rules,
                                    ReadImports const* read):
     _contents { std::make_unique<Contents>(
-        Contents { .checker = FileChecker { source, path, catalogue, modules, access, onMistake, read } }) }
+        Contents { .checker = FileChecker { source, path, catalogue, modules, rules, read } }) }
 {
 }
 

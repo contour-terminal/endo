@@ -30,7 +30,8 @@ namespace
                    return ArrowEffects { .declared = each.own,
                                          .real = each.own,
                                          .ofParameters = each.ofParameters,
-                                         .written = {} };
+                                         .written = {},
+                                         .hasUnknownName = each.hasUnknownName };
                })
                | std::ranges::to<std::vector>();
     }
@@ -177,6 +178,8 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
         return readShellProperty(node, name, range);
     if (auto const effects = effectsOfLanguageName(name))
         return useLanguageFunction(node, *effects);
+    if (changesWithCommands(name))
+        countEffects({ typedtree::Effect::State }, CauseKind::Variable, name, range);
     auto known = _builtins.find(name);
     if (known == _builtins.end())
     {
@@ -255,18 +258,32 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
     return &*entry->second;
 }
 
+void EffectWalk::countUndeclared(ImportRef const& import, SourceRange range)
+{
+    auto const* const value = valueOf(import);
+    if (value == nullptr || !value->effects || !isSession(import.module))
+        return;
+    auto const further = mayBe(value->furtherEffects) ? NotKnownEffects : EffectSet {};
+    countEffects(value->undeclared | further,
+                 CauseKind::Call,
+                 std::string { writtenName(import.name) },
+                 range,
+                 EffectCount::Real);
+}
+
 EffectWalk::Value EffectWalk::useImport(syntax::NodeId node, ImportRef const& import, SourceRange range)
 {
+    countUndeclared(import, range);
     if (isProperty(import))
         return readImportedProperty(node, import, range);
+    auto const name = std::string { writtenName(import.name) };
     auto const* const value = valueOf(import);
     auto const isKnown = value != nullptr && value->effects && value->effects->get;
-    countEffects(
-        isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, import.name, range);
+    countEffects(isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, name, range);
     auto const* const known = importedName(import);
     if (known == nullptr)
         return unknownValue();
-    return useKnown(node, *known, import.name, range);
+    return useKnown(node, *known, name, range);
 }
 
 /// `ref`, `force` and `args`.
@@ -881,7 +898,6 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::If const& 
 }
 
 void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
-                          syntax::Expr const& subject,
                           ShapeId shape,
                           std::vector<std::pair<ShapeId, SourceRange>>& values)
 {
@@ -890,14 +906,15 @@ void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
         bind(*arm.pattern, shape);
         walkIfAny(arm.guard);
         values.emplace_back(walk(*arm.body).shape, arm.body->range);
-        finishNewValues(*arm.pattern, subject);
+        if (auto const* const end = _ownership.findArm(arm.pattern->id))
+            finishValues(*arm.pattern, end->finishes);
     }
 }
 
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Match const& node)
 {
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
-    walkArms(node.arms, *node.subject, walk(*node.subject).shape, values);
+    walkArms(node.arms, walk(*node.subject).shape, values);
     return { .shape = join(expr.id, values) };
 }
 
@@ -920,7 +937,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::TryWith co
 
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
     values.emplace_back(isWrapped ? _shapes.part(body, 0) : body, node.body->range);
-    walkArms(node.arms, *node.body, handled, values);
+    walkArms(node.arms, handled, values);
     return { .shape = join(expr.id, values) };
 }
 

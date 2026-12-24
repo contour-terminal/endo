@@ -92,6 +92,31 @@ namespace
         return isFunction && effects.empty() ? text + " uses none" : text;
     }
 
+    [[nodiscard]] std::string hintForName(std::string const& name)
+    {
+        auto parts = std::string {};
+        auto closest = ClosestName { name };
+        for (auto const& info: typedtree::EffectInfos)
+        {
+            closest.consider(info.name);
+            if (info.name.starts_with(name + "."))
+                parts += std::format("{}{}", parts.empty() ? "" : " or ", info.name);
+        }
+        if (!parts.empty())
+            return "write " + parts;
+        return closest.best().empty() ? std::string {} : std::format("did you mean '{}'?", closest.best());
+    }
+
+    /// @param effect A name in a `uses` that no effect has.
+    [[nodiscard]] Diagnostic unknownEffect(syntax::Effect const& effect, Severity severity)
+    {
+        return { .severity = severity,
+                 .message = std::format("unknown effect '{}'", effect.name),
+                 .file = {},
+                 .range = effect.range,
+                 .hint = hintForName(effect.name) };
+    }
+
     /// Checks one file.
     class EffectRules
     {
@@ -116,8 +141,8 @@ namespace
 
         void run() &&
         {
-            if (_syntax.uses)
-                checkNames(*_syntax.uses);
+            if (_place != EffectPlace::SessionPart)
+                checkNamesOfFile();
             for (auto const* const list: _places.lists())
                 checkNames(*list);
             _idle = findOut();
@@ -136,6 +161,23 @@ namespace
             for (auto& declaration: _declarations)
                 report(declaration);
             correctCallers();
+            for (auto& [diagnostic, notes]: _found)
+                _reports.add(std::move(diagnostic), std::move(notes));
+        }
+
+        /// See checkTopLevelEffects().
+        void runTopLevel() &&
+        {
+            checkNamesOfFile();
+            _idle = findOut();
+            // What functions lack counts for the correction, but is reported already.
+            for (auto const& definition: _places.definitions())
+                checkFunction(definition);
+            checkTopLevel();
+            _known.clear();
+            for (auto const& declaration: _declarations)
+                if (!declaration.definition)
+                    report(declaration);
             for (auto& [diagnostic, notes]: _found)
                 _reports.add(std::move(diagnostic), std::move(notes));
         }
@@ -204,7 +246,10 @@ namespace
                 return each.diagnostic.severity == Severity::Error;
             };
             auto const isAllKnown = std::ranges::none_of(_found, isError) && _effects.mismatches.empty()
-                                    && _effects.notKnown.empty() && _modules == ImportedModules::Right;
+                                    && _effects.notKnown.empty() && _modules == ImportedModules::Right
+                                    && std::ranges::none_of(_places.lists(), [](auto const* list) {
+                                           return hasUnknownName(*list);
+                                       });
             return isAllKnown ? IdleEffects::Removed : IdleEffects::Kept;
         }
 
@@ -364,6 +409,20 @@ namespace
         // }}}
         // {{{ Names
 
+        /// @return Whether the prompt runs the file whatever it declares, since a shell has to start.
+        [[nodiscard]] bool isLoaded() const noexcept
+        {
+            return _place == EffectPlace::LoadedSession || _place == EffectPlace::SessionPart;
+        }
+
+        /// Looks at the `uses` in front of the first statement.
+        void checkNamesOfFile()
+        {
+            if (!_syntax.uses)
+                return;
+            checkNames(*_syntax.uses);
+        }
+
         void checkNames(syntax::EffectList const& list)
         {
             auto seen = EffectSet {};
@@ -372,12 +431,9 @@ namespace
             {
                 auto const effect = typedtree::effectNamed(each.name);
                 if (!effect)
+                    // What has such a `uses` counts as if it could do anything, so a loaded file can run.
                     _found.push_back(
-                        { .diagnostic = { .severity = Severity::Error,
-                                          .message = std::format("unknown effect '{}'", each.name),
-                                          .file = {},
-                                          .range = each.range,
-                                          .hint = hintForName(each.name) },
+                        { .diagnostic = unknownEffect(each, isLoaded() ? Severity::Warning : Severity::Error),
                           .notes = {} });
                 else if (seen.contains(*effect))
                     _found.push_back(
@@ -406,22 +462,6 @@ namespace
                                   .endLine = repeated.range.endLine,
                                   .endColumn = repeated.range.endColumn },
                        .text = {} } };
-        }
-
-        [[nodiscard]] static std::string hintForName(std::string const& name)
-        {
-            auto parts = std::string {};
-            auto closest = ClosestName { name };
-            for (auto const& info: typedtree::EffectInfos)
-            {
-                closest.consider(info.name);
-                if (info.name.starts_with(name + "."))
-                    parts += std::format("{}{}", parts.empty() ? "" : " or ", info.name);
-            }
-            if (!parts.empty())
-                return "write " + parts;
-            return closest.best().empty() ? std::string {}
-                                          : std::format("did you mean '{}'?", closest.best());
         }
 
         // }}}
@@ -504,7 +544,8 @@ namespace
                 checkModuleCode(main);
                 return;
             }
-            if (_place == EffectPlace::TypedLine || (_syntax.uses && hasUnknownName(*_syntax.uses)))
+            if (_place == EffectPlace::TypedLine || _place == EffectPlace::SessionPart
+                || (_syntax.uses && hasUnknownName(*_syntax.uses)))
                 return;
             auto const* const repetition = repetitionIn(main);
             auto const isOwn =
@@ -564,6 +605,17 @@ namespace
             // The one of its own is added below, if it has to be.
             auto needed =
                 body.effects.own.contains(Effect::Diverge) ? body.complete - diverge : body.complete;
+            // What may only have been meant is not asked for, see UnknownNames::AnyEffect.
+            auto const isGuess = [&](Effect effect) {
+                auto const mistake = mistakeIn(body, effect);
+                auto const* const uses =
+                    mistake ? &_definitions.at(*mistake)->binding->clauses.uses : nullptr;
+                return isLoaded() && (uses == nullptr || (*uses && hasUnknownName(**uses)));
+            };
+            for (auto const& info: typedtree::EffectInfos)
+                if (needed.contains(info.effect) && !body.effects.own.contains(info.effect)
+                    && isGuess(info.effect))
+                    needed = needed - EffectSet { info.effect };
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect))
                     if (auto const mistake = mistakeIn(body, info.effect);
@@ -597,7 +649,7 @@ namespace
                 return;
             }
             auto const reasons = reasonsFor(causesOf(declaration), declaration.missing);
-            auto const severity = _place == EffectPlace::LoadedSession ? Severity::Warning : Severity::Error;
+            auto const severity = isLoaded() ? Severity::Warning : Severity::Error;
             // Only a person can say why something ends, or that it is meant not to.
             auto const isForPerson =
                 declaration.missing == EffectSet { Effect::Diverge } && mayRepeatForever(declaration);
@@ -777,9 +829,11 @@ namespace
         // {{{ What is not known
 
         /// Something that is used has no known effects. It counts as if it could do anything, but no `uses`
-        /// can be right about it.
+        /// can be right about it. What the prompt runs needs none.
         void checkNotKnown()
         {
+            if (_place == EffectPlace::TypedLine || isLoaded())
+                return;
             for (auto const& range: _effects.notKnown)
                 _found.push_back(
                     { .diagnostic = { .severity = Severity::Error,
@@ -868,6 +922,9 @@ namespace
             for (auto const& each: _effects.mismatches)
             {
                 auto const* const written = each.written ? _places.functionTypeAt(*each.written) : nullptr;
+                // What stands there instead of a wrong name is not known, so that error is enough.
+                if (written != nullptr && written->type->uses && hasUnknownName(*written->type->uses))
+                    continue;
                 _found.push_back(
                     { .diagnostic = { .severity = Severity::Error,
                                       .message = messageFor(each),
@@ -1090,6 +1147,25 @@ void checkEffects(RuleInput const& input,
                   Reports& reports)
 {
     EffectRules { input, effects, endings, place, modules, reports }.run();
+}
+
+void checkTopLevelEffects(RuleInput const& input,
+                          EffectsOfFile const& effects,
+                          Endings const& endings,
+                          EffectPlace place,
+                          ImportedModules modules,
+                          Reports& reports)
+{
+    EffectRules { input, effects, endings, place, modules, reports }.runTopLevel();
+}
+
+void checkEffectNames(syntax::File const& file, typedtree::FileKind kind, Reports& reports)
+{
+    auto const places = EffectPlaces { file, kind };
+    for (auto const* const list: places.lists())
+        for (auto const& each: list->effects)
+            if (!typedtree::effectNamed(each.name))
+                reports.add(unknownEffect(each, Severity::Error), {});
 }
 
 } // namespace endo::frontend
