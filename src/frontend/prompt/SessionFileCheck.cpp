@@ -377,7 +377,8 @@ namespace
         /// @param start Where the text starts that has the mistake.
         void swallow(std::size_t start)
         {
-            auto isNext = true; // Whether nothing stands in between.
+            auto isOpen = false; // What takes a command along takes all up to an empty line.
+            auto isNext = true;  // Whether nothing stands in between.
             for (auto const index: std::views::iota(std::size_t { 0 }, _places.size()))
             {
                 auto const next = startOfStatement(index);
@@ -385,8 +386,8 @@ namespace
                     continue;
                 auto const text = std::string_view { _lines.source() }.substr(start, next - start);
                 // `& a &&` and `[` take the next command along, but no definition.
-                auto const isElement =
-                    !_isDefinition[index] && !hasEmptyLine(text) && syntax::isOpenAtEnd(text);
+                isOpen = isOpen || syntax::isOpenAtEnd(text);
+                auto const isElement = isOpen && !_isDefinition[index] && !hasEmptyLine(text);
                 // The body of `foo ()` as other shells write it. Alone, it would be a block.
                 auto const isBody = isNext && !hasEmptyLine(text) && textAt(_places[index]).starts_with('{');
                 isNext = false;

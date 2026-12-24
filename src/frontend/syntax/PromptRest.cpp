@@ -31,7 +31,7 @@ namespace
 
     /// The same behind a word such as `let`.
     constexpr auto OpenInConstructs = std::to_array<std::string_view>({ "=", "->" });
-    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with" });
+    constexpr auto OpenWords = std::to_array<std::string_view>({ "then", "else", "do", "with", "finally" });
 
     /// The words that start a construct, although they can be names elsewhere.
     constexpr auto ContextualStarts =
@@ -53,7 +53,7 @@ namespace
     {
         Opens,         ///< Behind a `;` or alone on its line. Of these, Endo only has `try`.
         OpensWithIn,   ///< At the start of a part, if ` in` follows.
-        OpensWithName, ///< At the start of a line, if a name follows and no `{`.
+        OpensWithName, ///< At the start of a line or behind a `;`, if a name follows and no `{`.
         Closes,        ///< At the start of a part.
     };
 
@@ -79,6 +79,11 @@ namespace
         { .word = "function", .block = ShellBlock::Function, .role = BlockWordRole::OpensWithName },
         { .word = "end", .block = ShellBlock::Function, .role = BlockWordRole::Closes },
     });
+
+    /// The words that have an `end` in fish, besides `function`. Elsewhere they mean something else, so they
+    /// count only in such a function.
+    constexpr auto WordsWithEnd =
+        std::to_array<std::string_view>({ "begin", "for", "if", "switch", "while" });
 
     /// A here-document whose lines follow.
     struct Document
@@ -226,10 +231,10 @@ namespace
             }
             if (auto const bracket = CloseBrackets.find(rest.front()); bracket != std::string_view::npos)
             {
-                _brackets[bracket] -= std::min(_brackets[bracket], std::size_t { 1 });
                 // The `{` can stand below the name of the function.
-                if (rest.front() == '}' && _brackets[bracket] == 0)
+                if (rest.front() == '}' && _brackets[bracket] == 1)
                     _blocks[std::to_underlying(ShellBlock::Function)] = 0;
+                _brackets[bracket] -= std::min(_brackets[bracket], std::size_t { 1 });
                 return 1;
             }
             switch (rest.front())
@@ -282,6 +287,10 @@ namespace
             }
             if (std::ranges::contains(OpenWords, word))
                 _start = PartStart::Other;
+            auto const isStart = start == PartStart::Line || start == PartStart::Semicolon;
+            if (auto& functions = _blocks[std::to_underlying(ShellBlock::Function)];
+                functions > 0 && isStart && std::ranges::contains(WordsWithEnd, word))
+                ++functions;
             auto const* const row = findRow(ShellWords, word, &ShellWord::word);
             if (row == nullptr)
                 return;
@@ -293,10 +302,7 @@ namespace
                 case BlockWordRole::Opens: count += start == PartStart::Semicolon || isAlone ? 1 : 0; break;
                 case BlockWordRole::OpensWithIn: count += behind.contains(" in") ? 1 : 0; break;
                 case BlockWordRole::OpensWithName:
-                    count +=
-                        start == PartStart::Line && !withoutBlanks(behind).empty() && !behind.contains('{')
-                            ? 1
-                            : 0;
+                    count += isStart && !withoutBlanks(behind).empty() && !behind.contains('{') ? 1 : 0;
                     break;
                 case BlockWordRole::Closes: count -= std::min(count, std::size_t { 1 }); break;
             }
