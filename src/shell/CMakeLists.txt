@@ -403,6 +403,15 @@ if(ENDO_TESTING)
         ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
     )
 
+    if(NOT WIN32)
+        add_executable(test-endo-git-at-exit ui/modules/GitQueryAtExit.cpp)
+        target_link_libraries(test-endo-git-at-exit endo-shell core::testing)
+        add_test(NAME test-endo-git-at-exit COMMAND test-endo-git-at-exit)
+        set_tests_properties(test-endo-git-at-exit PROPERTIES TIMEOUT 60)
+        enable_sanitizers(test-endo-git-at-exit)
+        enable_clang_tidy(test-endo-git-at-exit)
+    endif()
+
     add_test(NAME test-endo-shell COMMAND test-endo-shell)
     set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 120)
     if(WIN32)
