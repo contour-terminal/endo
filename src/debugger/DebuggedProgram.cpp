@@ -44,7 +44,13 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
     if (!source)
         return refused(std::format("{}: {}", frontend::pathForMessage(path), source.error()));
     auto finder = frontend::FileModuleSource { _surroundings.files, options.moduleFolders };
-    auto program = program::compile(path, *std::move(source), finder, program::EmbeddedLibrary::instance());
+    // Who ends a stopped program does not want the next line to run.
+    auto program = program::compile(path,
+                                    *std::move(source),
+                                    finder,
+                                    program::EmbeddedLibrary::instance(),
+                                    frontend::DefaultEffectChecks,
+                                    codegen::InterruptChecks::Everywhere);
     if (!program)
         return std::unexpected { program.error().diagnostics | std::views::transform(program::toLine)
                                  | std::ranges::to<std::vector>() };
@@ -68,12 +74,12 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
 
 // ---- DebuggedProgram: called by the user's side
 
-DebuggedProgram::DebuggedProgram(DebugSurroundings const& surroundings,
+DebuggedProgram::DebuggedProgram(DebugSurroundings surroundings,
                                  LaunchOptions options,
                                  program::Program program,
                                  DebuggedModules modules,
                                  std::unique_ptr<ProgramOutput> output):
-    _surroundings { surroundings },
+    _surroundings { std::move(surroundings) },
     _options { std::move(options) },
     _program { std::move(program) },
     _modules { std::move(modules) },
@@ -88,10 +94,15 @@ DebuggedProgram::DebuggedProgram(DebugSurroundings const& surroundings,
 DebuggedProgram::~DebuggedProgram()
 {
     _output->interrupt(ProgramOutput::Ending::AtOnce);
-    auto const lock = std::scoped_lock { _mutex };
-    _isEndWanted = true;
-    _changed.notify_all();
-    // The thread ends before the other members do.
+    {
+        auto const lock = std::scoped_lock { _mutex };
+        _isEndWanted = true;
+        _changed.notify_all();
+        if (_phase == Phase::Running)
+            _debugger.requestPause();
+    }
+    if (_thread.joinable())
+        _thread.join();
 }
 
 std::vector<Breakpoint> DebuggedProgram::setBreakpoints(std::filesystem::path const& file,
@@ -145,7 +156,7 @@ std::expected<void, Refusal> DebuggedProgram::start()
     if (_phase != Phase::Ready)
         return std::unexpected { Refusal::AlreadyStarted };
     _phase = Phase::Running;
-    _thread = std::jthread { [this] { run(); } };
+    _thread = std::thread { [this] { run(); } };
     return {};
 }
 
@@ -177,6 +188,8 @@ void DebuggedProgram::terminate()
     _output->interrupt(std::exchange(_isEndWanted, true) ? ProgramOutput::Ending::AtOnce
                                                          : ProgramOutput::Ending::WithCleanup);
     _changed.notify_all();
+    if (_phase == Phase::Running)
+        _debugger.requestPause();
 }
 
 std::expected<void, Refusal> DebuggedProgram::perform(Task const& task)
@@ -256,7 +269,7 @@ std::expected<std::vector<Variable>, Refusal> DebuggedProgram::variables(Variabl
                        { .name = std::move(value.name),
                          .type = std::move(value.type),
                          .text = std::move(value.text),
-                         .parts = value.parts ? remember(*std::move(value.parts)) : VariablesId::None });
+                         .parts = value.parts ? remember(*std::move(value.parts)) : NoVariables });
            })
         .and_then([&] { return std::move(result); });
 }
@@ -305,7 +318,7 @@ debug::Resume DebuggedProgram::onStop(debug::PausedGuest& guest)
         applyBreakpoints();
         // Its cleanup is not to stop again.
         if (_isEndWanted)
-            return { .kind = debug::ResumeKind::Continue };
+            return towardsEnd(guest);
         if (std::exchange(_isPauseWanted, false))
             _goal = { .kind = ResumeKind::StepIn, .reason = StopReason::Pause };
     }
@@ -352,6 +365,15 @@ std::optional<debug::Resume> DebuggedProgram::towardsGoal(debug::PausedGuest& gu
                            .within = _modules.passedBy(guest, frame) };
 }
 
+debug::Resume DebuggedProgram::towardsEnd(debug::PausedGuest& guest) const
+{
+    // On its own the program asks for Ctrl-C only in loops, recursion and commands: other lines would still
+    // run. There is no access while the session is being made, before anything of the program runs.
+    if (_access)
+        std::ignore = guest.store().setGlobal(_access->askEverywhere, isoline::api::I32 { 1 });
+    return { .kind = debug::ResumeKind::Continue };
+}
+
 debug::Resume DebuggedProgram::show(debug::PausedGuest& guest, Stop const& stop)
 {
     {
@@ -381,7 +403,7 @@ debug::Resume DebuggedProgram::show(debug::PausedGuest& guest, Stop const& stop)
     _phase = Phase::Running;
     applyBreakpoints();
     if (_isEndWanted)
-        return { .kind = debug::ResumeKind::Continue };
+        return towardsEnd(guest);
 
     _goal = { .kind = *std::exchange(_answer, std::nullopt), .reason = StopReason::Step };
     if (_goal.kind == ResumeKind::Continue)

@@ -270,6 +270,8 @@
   (global $interval i32 (i32.const 1024))
   ;; What is left of it until the next question.
   (global $countdown (export "countdown") (mut i32) (i32.const 1024))
+  ;; 1 once a debugger wants the program to end. Only programs that were compiled for one look at it.
+  (global $ask_everywhere (export "ask_everywhere") (mut i32) (i32.const 0))
   ;; How many cleanups are running, one within the other.
   (global $cleaning (mut i32) (i32.const 0))
   ;; 1 if Ctrl-C was pressed during cleanup, so that the program stops after it.
@@ -300,7 +302,8 @@
     ;; Abandon, or an answer the phase does not allow
     (unreachable))
 
-  ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back.
+  ;; Asks for Ctrl-C. Called when the countdown has reached zero, which it sets back. A program under a debugger
+  ;; calls it everywhere while $ask_everywhere is set: see InterruptChecks in ../../codegen/Compiler.hpp.
   (func $check (export "check")
     (call $ask (call $phase)))
 

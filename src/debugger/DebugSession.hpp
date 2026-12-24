@@ -57,8 +57,8 @@ enum class StopReason : uint8_t
 /// A stop.
 struct Stop
 {
-    StopReason reason {};                  ///< Why.
-    std::optional<uint32_t> breakpoint {}; ///< The Breakpoint::id, if it is for one.
+    StopReason reason {};               ///< Why.
+    std::optional<uint32_t> breakpoint; ///< The Breakpoint::id, if it is for one.
 
     /// Equal when both are.
     [[nodiscard]] bool operator==(Stop const&) const = default;
@@ -79,8 +79,8 @@ struct Breakpoint
     uint32_t id = 0; ///< Its number, never 0. The same file and line keep their number in a session.
     /// The line it is really at: the one asked for, or the next one with code. Nothing if there is none, or
     /// if the program does not use the file; the program never stops for it then.
-    std::optional<uint32_t> line {};
-    std::string message {}; ///< Why it has no line, for a person; empty if it has one.
+    std::optional<uint32_t> line;
+    std::string message; ///< Why it has no line, for a person; empty if it has one.
 
     /// Equal when all are.
     [[nodiscard]] bool operator==(Breakpoint const&) const = default;
@@ -100,8 +100,8 @@ struct SourcePlace
 /// A function that is being called.
 struct StackFrame
 {
-    std::string function;                ///< Its name, for a person.
-    std::optional<SourcePlace> place {}; ///< Where it stands; nothing for functions of endo itself.
+    std::string function;             ///< Its name, for a person.
+    std::optional<SourcePlace> place; ///< Where it stands; nothing for functions of endo itself.
 
     /// Equal when both are.
     [[nodiscard]] bool operator==(StackFrame const&) const = default;
@@ -118,8 +118,10 @@ struct StackPage
 /// on; IDebugSession::variables() refuses it afterwards, and never takes it for another one.
 enum class VariablesId : uint32_t
 {
-    None = 0, ///< There are none, such as the parts of a number.
 };
+
+/// There are no variables, such as the parts of a number.
+inline constexpr auto NoVariables = VariablesId { 0 };
 
 /// What the variables of a scope are.
 enum class ScopeKind : uint8_t
@@ -141,7 +143,7 @@ struct Variable
     std::string name;     ///< Its name; `[3]` for an element of a list.
     std::string type;     ///< Its type, as Endo writes it; empty if it is not known.
     std::string text;     ///< Its value; a long one is cut, and ends with `…`.
-    VariablesId parts {}; ///< Its parts; None if it has none, or they cannot be shown.
+    VariablesId parts {}; ///< Its parts; NoVariables if it has none, or they cannot be shown.
 };
 
 /// Why a question or an order was refused.
@@ -271,7 +273,7 @@ class IDebugSession
     /// @param first The first one wanted, counted from 0.
     /// @param count How many at most.
     /// @return Them, in the order of the source; none past the last one. NotStopped or NoSuchVariables, also
-    ///         for VariablesId::None.
+    ///         for NoVariables.
     [[nodiscard]] virtual std::expected<std::vector<Variable>, Refusal> variables(VariablesId group,
                                                                                   uint32_t first,
                                                                                   uint32_t count) = 0;

@@ -497,7 +497,8 @@ namespace
 } // namespace
 
 std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
-                                                    typedtree::ProofTable const& proofs)
+                                                    typedtree::ProofTable const& proofs,
+                                                    InterruptChecks interrupts)
 {
     try
     {
@@ -509,6 +510,9 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
         auto const name = tree.moduleName();
         auto builder = ModuleBuilder { name.empty() ? std::string_view { tree.fileName() } : name };
         auto module = ModuleContext { tree, proofs, *types, builder };
+        if (interrupts == InterruptChecks::Everywhere)
+            builder.checkEverywhere({ .isWanted = module.runtimeGlobal("ask_everywhere"),
+                                      .ask = module.runtimeFunction("check") });
         return define(module).transform([&] { return assemble(module); });
     }
     catch (std::bad_alloc const&)

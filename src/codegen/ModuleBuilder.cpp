@@ -165,7 +165,15 @@ FunctionBuilder& ModuleBuilder::addFunction(TypeRef type, std::string_view name)
     requireOpen();
     auto const& signature = signatureOf(type);
     auto const self = FunctionRef { _functionSpace.add(Origin::Defined) };
-    return _functions.emplace_back(self, type, signature, name);
+    return _functions.emplace_back(self, type, signature, name, _check);
+}
+
+void ModuleBuilder::checkEverywhere(EndCheck check)
+{
+    requireOpen();
+    if (!_functions.empty())
+        throw BuilderMisuse { "checks were asked for after the first function" };
+    _check = check;
 }
 
 GlobalRef ModuleBuilder::addGlobal(wasm::GlobalType const& type, ExpressionBuilder& expression)

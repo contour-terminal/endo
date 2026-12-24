@@ -9,6 +9,7 @@ under `isoline::debug`; `src/debugger/` turns instructions into lines and variab
 | Continue, step over, into and out, pause | Complete |
 | Stack, scopes, variables and their parts | Complete; the fields of records and cases have no type |
 | Output and end of the program as events | Complete |
+| Ending the program: nothing more of it runs but cleanup | Complete |
 | `launch` with arguments, `stopOnEntry`, `noDebug` | Complete |
 | Conditions, hit counts and log messages of breakpoints | Not yet |
 | Breakpoints on functions and on errors | Not yet |

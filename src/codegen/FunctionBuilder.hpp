@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -205,6 +206,13 @@ struct Handler
     return Handler { wasm::CatchKind::CatchAllRef, std::nullopt, target };
 }
 
+/// Asks whether the program is to end. See ModuleBuilder::checkEverywhere().
+struct EndCheck
+{
+    GlobalRef isWanted; ///< An `i32` that is not 0 while it makes sense to ask.
+    FunctionRef ask;    ///< Asks, and throws if the program is to end. Has neither parameters nor results.
+};
+
 class ExpressionBuilder;
 
 /// Restores a builder's source range and role when it goes out of scope (ExpressionBuilder::within).
@@ -353,6 +361,10 @@ class ExpressionBuilder
     /// @return The instructions with the closing `end`.
     [[nodiscard]] std::vector<wasm::Instruction> takeInstructions();
 
+    /// Has a check wherever ModuleBuilder::checkEverywhere() says. Before the first instruction.
+    /// @param check The check.
+    void checkWith(EndCheck check) noexcept { _check = check; }
+
   private:
     friend class ModuleBuilder;
     friend class RangeScope;
@@ -364,6 +376,13 @@ class ExpressionBuilder
         Ended, ///< No: the instructions were handed out.
     };
 
+    /// Appends @p instruction and nothing else.
+    void store(wasm::Instruction const& instruction, InstructionRole role);
+    /// Appends the check of checkWith() if it has to stand before @p opcode, which has @p role.
+    void checkBefore(wasm::Opcode opcode, InstructionRole role);
+    /// Appends the check, whose first instruction gets @p role.
+    void storeCheck(EndCheck const& check, InstructionRole role);
+
     std::vector<wasm::Instruction> _instructions; ///< The instructions; moved out at the end.
     std::vector<typedtree::SourceRange> _ranges;  ///< The range of each; stays.
     std::vector<InstructionRole> _roles;          ///< The role of each; stays.
@@ -371,6 +390,9 @@ class ExpressionBuilder
     InstructionRole _role {};                     ///< The role of the next one.
     bool _isAddedOnly = false;                    ///< Whether addOnly() was called.
     Stage _stage = Stage::Open;                   ///< Whether more may follow.
+    std::optional<EndCheck> _check;               ///< See checkWith().
+    /// The lines that have an instruction of a role, if there is a _check.
+    std::set<std::pair<uint32_t, InstructionRole>> _begunLines;
 };
 
 /// A local for passing use, which goes back to its function for reuse when this object is destroyed
@@ -517,7 +539,12 @@ class FunctionBuilder: public ExpressionBuilder
     /// @param type Its type.
     /// @param signature What that type says.
     /// @param name Its name for debugging; may be empty.
-    FunctionBuilder(FunctionRef self, TypeRef type, wasm::FuncType const& signature, std::string_view name);
+    /// @param check The check to have wherever ModuleBuilder::checkEverywhere() says; nothing for none.
+    FunctionBuilder(FunctionRef self,
+                    TypeRef type,
+                    wasm::FuncType const& signature,
+                    std::string_view name,
+                    std::optional<EndCheck> check = std::nullopt);
 
     /// The function, to call it, refer to it or export it.
     /// @return Its reference.

@@ -77,7 +77,7 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// @param program The program. All of its modules are in Program::library.
     /// @param modules Those of them that have source.
     /// @param output Where its output and all events go.
-    DebuggedProgram(DebugSurroundings const& surroundings,
+    DebuggedProgram(DebugSurroundings surroundings,
                     LaunchOptions options,
                     program::Program program,
                     DebuggedModules modules,
@@ -147,6 +147,11 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// @return Nothing if it is reached.
     [[nodiscard]] std::optional<isoline::debug::Resume> towardsGoal(isoline::debug::PausedGuest& guest);
 
+    /// Has the program ask for Ctrl-C at the next line, call or end of a function that it comes to, and from
+    /// then on. The user's wish to end counts as Ctrl-C, so nothing but cleanup runs then.
+    /// @return How it goes on.
+    [[nodiscard]] isoline::debug::Resume towardsEnd(isoline::debug::PausedGuest& guest) const;
+
     /// Shows the stopped program to the user until that lets it go on.
     /// @return How it does.
     [[nodiscard]] isoline::debug::Resume show(isoline::debug::PausedGuest& guest, Stop const& stop);
@@ -199,7 +204,7 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     uint32_t _firstGroup = 1;                    ///< The VariablesId of the first one; never used again.
 
     isoline::debug::Debugger _debugger; ///< Outlives the thread, whose session uses it.
-    std::jthread _thread;
+    std::thread _thread;                ///< Runs the program; the destructor waits for it.
 };
 
 } // namespace endo::debugger

@@ -16,6 +16,9 @@ struct DebugAccess
     /// Its `countdown` to the next question for Ctrl-C. Whoever calls one of the functions has to put it out
     /// of reach meanwhile: the answer is meant for the program.
     isoline::api::Global countdown;
+    /// Its `ask_everywhere`: an `i32`, 0 at first. Once it is 1, a program that was compiled with
+    /// codegen::InterruptChecks::Everywhere asks for Ctrl-C before it does anything else.
+    isoline::api::Global askEverywhere;
 };
 
 } // namespace endo::runtime

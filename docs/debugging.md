@@ -50,6 +50,9 @@ breakpoint.
 - **The stack**, with functions and lines.
 - **Variables**: parameters, locals, what a lambda has captured, and the top-level values of the file, with type and
   value. Lists, tuples, records, cases and `ref` open up. A variable that has no value yet is not shown.
+- **Stop** ends the program as Ctrl-C does, with the exit code 130. Of a program that stands at a line, neither that
+  line nor anything behind it runs, only the cleanup: `finally`, and closing files. If it stands in the cleanup, that
+  goes on to its end.
 - **The end**: the exit code, and for a failed check its message and place.
 
 What the program prints appears in the debug console. It cannot read anything: its input is empty.

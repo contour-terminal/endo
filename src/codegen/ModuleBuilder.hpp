@@ -9,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -121,6 +122,12 @@ class ModuleBuilder
     [[nodiscard]] TagRef importTag(std::string_view module, std::string_view name, TypeRef type);
 
     // ---- Definitions
+
+    /// Has all functions check whether the program is to end: where a line of the source begins, before each
+    /// call that the source has, and before a function returns. Code that nothing in the source stands for
+    /// does not. Before the first function is added.
+    /// @param check The check.
+    void checkEverywhere(EndCheck check);
 
     /// Adds a function. It can be called and referred to before its body is written.
     /// @param type Its type, a function type.
@@ -293,6 +300,7 @@ class ModuleBuilder
     IndexSpace _tagSpace;                                   ///< The tags.
     std::deque<FunctionBuilder> _functions;                 ///< The defined functions; never move.
     Stage _stage = Stage::Open;                             ///< Whether finish() was called.
+    std::optional<EndCheck> _check;                         ///< See checkEverywhere().
 };
 
 } // namespace endo::codegen

@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -109,7 +111,10 @@ class Listener final: public IDebugEvents
 };
 
 /// The external program that debugged programs run, as they write its path.
-auto const TestProgram = std::filesystem::path { ENDO_TEST_PROGRAM }.generic_string();
+std::string testProgram()
+{
+    return std::filesystem::path { ENDO_TEST_PROGRAM }.generic_string();
+}
 
 constexpr auto File = std::string_view { "/work/program.endo" };
 
@@ -471,15 +476,15 @@ TEST_CASE("Debugger.variables_end_when_the_program_goes_on")
 
     auto const locals = session.scopes(1).value().front().variables;
     auto const names = session.variables(locals, 0, 1).value().front().parts;
-    REQUIRE(names != VariablesId::None);
+    REQUIRE(names != NoVariables);
     auto const page = session.variables(names, 1, 1).value();
     REQUIRE(page.size() == 1);
     CHECK(page.front().name == "[1]");
     CHECK(page.front().type == "str");
     CHECK(page.front().text == R"("b")");
-    CHECK(page.front().parts == VariablesId::None);
+    CHECK(page.front().parts == NoVariables);
     CHECK(session.variables(locals, 1, 5).value().empty());
-    CHECK(session.variables(VariablesId::None, 0, 1).error() == Refusal::NoSuchVariables);
+    CHECK(session.variables(NoVariables, 0, 1).error() == Refusal::NoSuchVariables);
 
     CHECK(debugged.go(ResumeKind::StepOut) == 8);
     // New ones have other numbers, so that nobody gets another value than the one asked for.
@@ -502,7 +507,7 @@ TEST_CASE("Debugger.a_deep_recursion_runs_as_without_a_debugger")
                                "println (sum 9000)\n" };
     REQUIRE(debugged.session().start().has_value());
     CHECK(!debugged.events().nextStop());
-    CHECK(debugged.events().end().value().message == "");
+    CHECK(debugged.events().end().value().message.empty());
     CHECK(debugged.events().output() == "40504500\n");
 }
 
@@ -536,16 +541,126 @@ TEST_CASE("Debugger.pauses_a_program_and_ends_it")
     CHECK(debugged.session().start() == std::unexpected { Refusal::AlreadyStarted });
 }
 
+TEST_CASE("Debugger.a_stopped_program_that_is_to_end_runs_only_its_cleanup")
+{
+    struct Row
+    {
+        std::string_view what;
+        std::string source;            ///< Stops at the line with `# here`.
+        std::vector<ResumeKind> steps; ///< How it goes on from there, before it is to end.
+        std::string output;
+    };
+
+    auto const row = GENERATE(values<Row>({
+        { .what = "nothing on the way counts for Ctrl-C",
+          .source = "uses console\n"
+                    "try\n"
+                    "    println \"one\"\n"
+                    "    println \"two\" # here\n"
+                    "    println \"three\"\n"
+                    "finally\n"
+                    "    println \"cleanup\"\n",
+          .output = "one\ncleanup\n" },
+        { .what = "after a step",
+          .source = "uses console\n"
+                    "println \"one\" # here\n"
+                    "println \"two\"\n"
+                    "println \"three\"\n",
+          .steps = { ResumeKind::StepOver },
+          .output = "one\n" },
+        { .what = "a loop, which keeps the count in a local",
+          .source = "uses console\n"
+                    "let mut sum = 0\n"
+                    "for n in 1..3 do\n"
+                    "    sum <- sum + n # here\n"
+                    "    println sum\n"
+                    "println \"end\"\n",
+          .output = "" },
+        { .what = "a second turn of a loop",
+          .source = "uses console\n"
+                    "for n in [1; 2; 3] do\n"
+                    "    println n # here\n",
+          .steps = { ResumeKind::Continue },
+          .output = "1\n" },
+        { .what = "a native function has called it",
+          .source = "uses console, clock\n"
+                    "let needed = time (fun () ->\n"
+                    "    println \"in\" # here\n"
+                    "    println \"on\")\n"
+                    "println \"after\"\n",
+          .output = "" },
+        { .what = "the library has called it, and nothing else is on its line",
+          .source = "uses console\n"
+                    "let twice (n: i64): i64 =\n"
+                    "    n * 2 # here\n"
+                    "[1; 2] |> map twice |> each println\n",
+          .output = "" },
+        { .what = "the rest of a line after a step out",
+          .source = "uses console\n"
+                    "let twice (n: i64): i64 =\n"
+                    "    n * 2 # here\n"
+                    "println (twice 4)\n",
+          .steps = { ResumeKind::StepOut },
+          .output = "" },
+        { .what = "a function that ends right behind a step out, for a native function",
+          .source = "uses console, clock\n"
+                    "let twice (n: i64): i64 =\n"
+                    "    n * 2 # here\n"
+                    "let needed = time (fun () -> twice 4 + 1)\n"
+                    "println \"after\"\n",
+          .steps = { ResumeKind::StepOut },
+          .output = "" },
+        { .what = "code that calls nothing, which the cleanup would show",
+          .source = "uses console\n"
+                    "let mut n = 1\n"
+                    "try\n"
+                    "    n <- 2 # here\n"
+                    "    n <- 3\n"
+                    "finally\n"
+                    "    println n\n",
+          .output = "1\n" },
+        { .what = "a check that would fail",
+          .source = "let xs = [1] # here\nlet none = xs[7]\n",
+          .output = "" },
+        { .what = "the last line",
+          .source = "uses console\nprintln \"one\"\nlet last = 1 + 2 # here\n",
+          .output = "one\n" },
+        { .what = "a cleanup, which goes on to its end",
+          .source = "uses console\n"
+                    "try\n"
+                    "    println \"one\"\n"
+                    "finally\n"
+                    "    println \"cleanup\" # here\n"
+                    "    println \"goes on\"\n"
+                    "println \"after\"\n",
+          .output = "one\ncleanup\ngoes on\n" },
+    }));
+    INFO(row.what);
+    auto const before = std::string_view { row.source }.substr(0, row.source.find("# here"));
+    auto debugged = Debugged { row.source };
+    auto const line = static_cast<uint32_t>(std::ranges::count(before, '\n')) + 1;
+    REQUIRE(debugged.breakAt({ line }) == Lines { line });
+    REQUIRE(debugged.session().start().has_value());
+    REQUIRE(debugged.events().nextStop());
+    for (auto const step: row.steps)
+        REQUIRE(debugged.go(step));
+
+    debugged.session().terminate();
+    CHECK(!debugged.events().nextStop());
+    CHECK(debugged.events().output() == row.output);
+    CHECK(debugged.events().end() == ProgramEnd { .exitCode = 130, .message = {} });
+}
+
 TEST_CASE("Debugger.the_end_of_the_session_ends_the_program")
 {
     // What the program does when its user leaves, and what it prints first.
     auto const [body, firstOutput] = GENERATE(table<std::string, std::string>({
         { "let mut n = 0\nwhile true do\n    n <- n + 1\n", "runs" },
-        { std::format("& \"{}\" ready-wait 60000\n", TestProgram), "ready" },
-        { std::format("& \"{}\" endless\n", TestProgram), "y" },
+        { std::format("& \"{}\" ready-wait 60000\n", testProgram()), "ready" },
+        { std::format("& \"{}\" endless\n", testProgram()), "y" },
         { std::format("try\n    & \"{0}\" ready-wait 60000\nfinally\n"
                       "    match (& \"{0}\" wait 60000) with\n    | Ok _ -> ()\n    | Error _ -> ()\n",
-                      TestProgram),
+                      testProgram()),
           "ready" },
     }));
     INFO(body);
@@ -561,6 +676,20 @@ TEST_CASE("Debugger.the_end_of_the_session_ends_the_program")
     }
     CHECK(world.events.ends() == 1);
     CHECK(std::chrono::steady_clock::now() - begin < 30s);
+}
+
+TEST_CASE("Debugger.nothing_more_runs_once_the_session_of_a_stopped_program_ends")
+{
+    auto world = World { "uses console\nprintln \"one\"\nprintln \"two\"\nprintln \"three\"\n" };
+    {
+        auto const session = world.launch();
+        REQUIRE(session.has_value());
+        std::ignore = (*session)->setBreakpoints(File, Lines { 3 });
+        REQUIRE((*session)->start().has_value());
+        REQUIRE(world.events.nextStop());
+    }
+    CHECK(world.events.output() == "one\n");
+    CHECK(world.events.end() == ProgramEnd { .exitCode = 130, .message = {} });
 }
 
 TEST_CASE("Debugger.the_second_wish_to_end_also_ends_the_cleanup")
@@ -588,7 +717,7 @@ TEST_CASE("Debugger.a_command_gets_the_users_wish_to_end")
                                            "    & \"{}\" ready-wait 60000\n"
                                            "finally\n"
                                            "    println \"cleanup\"\n",
-                                           TestProgram) };
+                                           testProgram()) };
     REQUIRE(debugged.session().start().has_value());
     debugged.events().waitForOutput("ready");
     debugged.session().terminate();
@@ -648,7 +777,7 @@ TEST_CASE("Debugger.what_a_command_leaves_behind_does_not_hold_up_the_end")
     auto debugged = Debugged { std::format("uses console, process\n"
                                            "& sh -c \"'{}' {} &\"\n"
                                            "println \"after\"\n",
-                                           TestProgram,
+                                           testProgram(),
                                            left) };
     debugged.breakAt({ 3 });
     auto const begin = std::chrono::steady_clock::now();
@@ -671,7 +800,7 @@ TEST_CASE("Debugger.tells_what_commands_print_in_the_order_of_the_program")
                                            "println \"three\"\n"
                                            "& \"{0}\" copy\n"
                                            "println \"four\"\n",
-                                           TestProgram) };
+                                           testProgram()) };
     debugged.breakAt({ 4 });
     REQUIRE(debugged.session().start().has_value());
     REQUIRE(debugged.events().nextStop());

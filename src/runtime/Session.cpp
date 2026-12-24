@@ -1086,7 +1086,8 @@ DebugAccess Session::debugAccess() const
     return { .kind = runtime.function("debugged_kind").value(),
              .text = runtime.function("debugged_text").value(),
              .fields = runtime.function("debugged_fields").value(),
-             .countdown = runtime.global("countdown").value() };
+             .countdown = runtime.global("countdown").value(),
+             .askEverywhere = runtime.global("ask_everywhere").value() };
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const
