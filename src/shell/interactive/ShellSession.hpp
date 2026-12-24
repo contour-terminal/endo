@@ -38,6 +38,13 @@ struct LineResult
     LineFitness fitness = LineFitness::Fit;      ///< Whether it ran at all.
 };
 
+/// Whether the user can leave the shell now.
+enum class Leaving : uint8_t
+{
+    Refused, ///< Not yet. The session has said why, and how to leave all the same.
+    Allowed,
+};
+
 /// Whether there is still somebody to talk to.
 enum class TerminalState : uint8_t
 {
@@ -72,6 +79,13 @@ class ShellSession
     /// Called when the user has entered a line, before anything is done with it: Ctrl-C from before counts no
     /// more, and from now on it ends the line. run() follows.
     virtual void expectLine() = 0;
+
+    /// Called when the user has given up a line with Ctrl-C. Nothing keeps it, but `$?` says so.
+    virtual void interruptLine() = 0;
+
+    /// Called when the user wants to leave with Ctrl-D, with the terminal in its normal mode. For `exit`,
+    /// run() decides the same: it is refused once if a job is stopped, since that would be lost.
+    [[nodiscard]] virtual Leaving askToLeave() = 0;
 
     /// Keeps a line in the history and runs it.
     /// @param line The line.

@@ -108,6 +108,10 @@ class Prompt
     /// @brief Returns whether the prompt is ready to accept input.
     [[nodiscard]] bool ready() const;
 
+    /// @brief Makes the prompt ready again after Ctrl+D, if the shell does not end. Does nothing if there is
+    /// no terminal any more.
+    void continueAfterEof();
+
     /// @brief Reads a line of input from the user, driven by the coroutine runtime.
     ///
     /// Suspends on the runtime's input awaitable until the user submits (Enter) or
@@ -326,7 +330,12 @@ class Prompt
 
     /// @brief Replaces the full prompt with a compact transient indicator before scrolling off.
     /// @param inputText The user's submitted command text.
-    void emitTransientPrompt(std::string_view inputText);
+    /// @param mark What stands behind it, in ASCII; may be empty.
+    void emitTransientPrompt(std::string_view inputText, std::string_view mark);
+
+    /// @brief Draws the line for the last time, and goes below it for what follows.
+    /// @param mark What to show behind the line, such as `^C`.
+    void leaveLine(std::string_view mark = {});
 };
 
 /// @brief Emits a dim partial-line indicator (⏎) and moves to a fresh line.

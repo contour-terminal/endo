@@ -163,7 +163,10 @@ wait
 ```
 
 Ctrl+Z stops the command in the front; `fg` or `bg` goes on with it. Ctrl+C counts from the moment you
-press Enter, also while Endo is still checking the line. Closing the terminal window ends background
+press Enter, also while Endo is still checking the line.
+
+If a job is stopped, `exit` and Ctrl+D do not leave the shell the first time, but name the stopped jobs. A
+second time right after that leaves and ends them. Jobs that run in the background do not hold you up. Closing the terminal window ends background
 jobs too. `a && b &` is an error.
 
 ## Aliases
@@ -199,6 +202,9 @@ The limit: over a slow connection, in a terminal without bracketed paste, a line
 the new prompt is there still runs.
 
 ## While you type
+
+Ctrl+C gives up what you have typed, also over several lines, and shows an empty prompt. The text goes
+into no history, and `$?` is 130. An open menu closes first, and a selection is copied.
 
 Tab completes commands, names and `$NAME`. For a variable that looks like a secret, the name is shown
 without its value. A completer in a file named like the command is loaded at the first Tab behind that

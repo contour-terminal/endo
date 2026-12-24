@@ -1080,11 +1080,34 @@ core::tui::InputFieldAction PromptComponent::handleMouseEvent(core::tui::MouseEv
     return _inputField.handleMouse(mouse.type, clampedLine, graphemeIndex, mouse.modifiers);
 }
 
+bool PromptComponent::givesUp(core::tui::InputEvent const& event) const
+{
+    auto const* const key = std::get_if<core::tui::KeyEvent>(&event);
+    if (key == nullptr || key->codepoint != 'c'
+        || core::tui::withoutLockKeys(key->modifiers) != core::tui::Modifier::Ctrl)
+        return false;
+    // The field copies the selection with it. Without one it is free, unless the user has bound it.
+    return !_inputField.hasSelection()
+           && _inputField.keyBindings().lookup(*key) == core::tui::EditAction::Copy;
+}
+
 PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent const& event)
 {
     // Mouse events are handled by onEvent/handleMouseEvent, not here.
     if (std::holds_alternative<core::tui::MouseEvent>(event))
         return Action::None;
+
+    // Ctrl+C first closes what is open, as Escape does, and then gives up the line.
+    if (givesUp(event))
+    {
+        if (_commandPalette.visible() || _fuzzyFileFinder.visible() || _completionPopup.visible())
+            return processInput(core::tui::KeyEvent { .key = core::tui::KeyCode::Escape,
+                                                      .modifiers = core::tui::Modifier::None });
+        _inputField.clearGhostText();
+        resetHistoryCycling();
+        _exitHintVisible = false;
+        return Action::Abort;
+    }
 
     // Handle command palette events first (takes priority over everything)
     if (_commandPalette.visible())
