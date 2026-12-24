@@ -3,7 +3,7 @@
 # description: Unary neg expr
 # mode: check
 
-uses console
+uses none
 
 let a = 5
 

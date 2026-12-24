@@ -3,6 +3,6 @@
 # description: Function with parenthesized body
 # mode: check
 
-uses console
+uses none
 
 let compute (x: bigint) (y: bigint) = (x + y) * 2

@@ -1224,7 +1224,7 @@ TEST_CASE("PromptLines.functions_with_words")
 TEST_CASE("PromptLines.init_file")
 {
     auto prompt = RealPrompt {};
-    CHECK(prompt.runFile("uses process, state, env, console\n"
+    CHECK(prompt.runFile("uses env, state, console\n"
                          "let private word = \"hello\"\n"
                          "let ll ...args = & echo ll ...args\n"
                          "let greet name = $\"{word} {name}\"\n"
@@ -1249,16 +1249,18 @@ TEST_CASE("PromptLines.init_file_runs_others")
     auto const write = [&](std::string_view name, std::string_view text) {
         std::ofstream { folder / name, std::ios::binary } << text;
     };
-    write("one.endo", "let one = 1\n& . \"two.endo\"\n& echo one\n");
-    write("two.endo", "let two = 2\n& echo two\n");
+    write("one.endo", "uses process, state, console\nlet one = 1\n& . \"two.endo\"\n& echo one\n");
+    write("two.endo", "uses console\nlet two = 2\n& echo two\n");
     // Each file runs at the line that asks for it, and what follows sees its names.
-    CHECK(prompt.runFile("& echo first\n& source \"one.endo\"\n& echo (one + two)\n")
+    CHECK(prompt.runFile(
+              "uses process, state, console\n& echo first\n& source \"one.endo\"\n& echo (one + two)\n")
           == "0 first\ntwo\none\n3\n");
     CHECK(prompt.run("println (one + two)") == "0 3\n");
 
     // The base first, and the own settings behind it.
-    write("base.endo", "let export WORD = \"base\"\nlet ll ...args = & echo base ...args\n");
-    CHECK(prompt.runFile("let private mine = \"own\"\n"
+    write("base.endo", "uses env, state\nlet export WORD = \"base\"\nlet ll ...args = & echo base ...args\n");
+    CHECK(prompt.runFile("uses process, env, state\n"
+                         "let private mine = \"own\"\n"
                          "& source \"base.endo\"\n"
                          "let export WORD = mine\n"
                          "let ll ...args = & echo (mine) ...args\n")
@@ -1267,8 +1269,9 @@ TEST_CASE("PromptLines.init_file_runs_others")
     CHECK(prompt.run("mine").starts_with("127 "));
 
     // A failure ends the file, and one in a sourced file does too.
-    write("failing.endo", "& echo before\n& false\n& echo never\n");
-    auto const failed = prompt.runFile("& source \"failing.endo\"\nlet behind = 1\n& echo never\n");
+    write("failing.endo", "uses console, process\n& echo before\n& false\n& echo never\n");
+    auto const failed = prompt.runFile(
+        "uses process, state, console\n& source \"failing.endo\"\nlet behind = 1\n& echo never\n");
     CAPTURE(failed);
     CHECK_FALSE(failed.starts_with("0 "));
     CHECK(failed.contains(" before\n"));
@@ -1304,7 +1307,7 @@ TEST_CASE("PromptLines.source_of_another_shell")
     auto prompt = RealPrompt {};
     auto const& folder = prompt.around.directory;
     REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
-    std::ofstream { folder / "two.endo", std::ios::binary } << "& echo two\n";
+    std::ofstream { folder / "two.endo", std::ios::binary } << "uses console\n& echo two\n";
     // What only the run shows gets the same message as a written name, and no file is looked for.
     constexpr auto Message = std::string_view { "runs a file of Endo, whose name ends with '.endo'" };
     CHECK(prompt.run("source nowhere.sh").contains(Message));
@@ -1370,7 +1373,7 @@ TEST_CASE("PromptLines.names_of_session_files")
     CHECK(prompt.runFile("let hello ...a = & echo config ...a\n", SessionFile::DirectoryConfig, layer)
           == "0 ");
     CHECK(prompt.run("hello .a") == "0 config .a\n");
-    CHECK(prompt.runFile("let next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
+    CHECK(prompt.runFile("uses process\nlet next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
               .starts_with("127 "));
     CHECK(prompt.run("println (next 1)") == "0 2\n");
 }
@@ -1543,7 +1546,8 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         // Variables of the environment.
         { .config = Config,
           .files = { { .path = "p/.local-env.endo",
-                       .text = "import Tools\n"
+                       .text = "uses env, state\n"
+                               "import Tools\n"
                                "let export OWN = \"a\"\n"
                                "module M =\n"
                                "    let export INNER = \"b\"\n"

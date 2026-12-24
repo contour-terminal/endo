@@ -3,7 +3,7 @@
 # description: Wildcard pattern always matches
 # mode: check
 
-uses console
+uses none
 
 let r =
     match 42 with

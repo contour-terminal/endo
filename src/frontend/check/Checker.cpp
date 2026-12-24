@@ -160,6 +160,8 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
         imports.needs.push_back(module.interface.get());
         if (module.readable == Readable::Yes)
             imports.exports.emplace(name, module.interface);
+        else
+            imports.readable = Readable::No;
         imports.faulty.insert(module.faulty.begin(), module.faulty.end());
     }
     return imports;
@@ -167,9 +169,12 @@ Checker::Imports Checker::importsOf(ModuleImports const& names, std::vector<Prog
 
 EffectStep Checker::effectStepFor(EffectPlace place, Imports const& imports) const
 {
-    return { .checks = _effects,
-             .place = place,
-             .modules = imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty };
+    auto const stateOfModules = [&] {
+        if (imports.readable == Readable::No)
+            return ImportedModules::Unreadable;
+        return imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty;
+    };
+    return { .checks = _effects, .place = place, .modules = stateOfModules() };
 }
 
 Checker::ProgramModule Checker::checkModule(ImportedModule& module,

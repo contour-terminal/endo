@@ -3,5 +3,7 @@
 # description: Stmt while basic
 # mode: check
 
+uses diverge
+
 while false do
     ()

@@ -20,8 +20,8 @@ enum class EffectChecks : uint8_t
     On,
 };
 
-/// Task 11 of plan 1.2 turns this on, and a later change removes it.
-inline constexpr auto DefaultEffectChecks = EffectChecks::Off;
+/// What everything but a test uses. A later change removes it.
+inline constexpr auto DefaultEffectChecks = EffectChecks::On;
 
 /// What a file has to declare. A module, whatever its place, has pure top-level code, and what it exports
 /// declares its effects.
@@ -40,7 +40,8 @@ enum class EffectPlace : uint8_t
 enum class ImportedModules : uint8_t
 {
     Right,
-    Faulty, ///< What they declare can be wrong, so nothing is said about effects that seem to be unused.
+    Faulty,     ///< What they declare can be wrong, so nothing is said about effects that seem to be unused.
+    Unreadable, ///< One is no text at all, so nothing is known about what it offers, nor about who uses it.
 };
 
 /// Reports what a file and its functions do without saying so.

@@ -44,13 +44,10 @@ println (average [])
 ```text
 ok: 1 file, no errors
 not verified: 2 places still need a proof
-not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
 The first line means that names and types are right, except for the types in `requires`, `where` and the like. The
-others are about what `endo check` cannot tell yet: that the division cannot go wrong, that the `uses` line is
-complete, and that a recursive function ends. The last line is there for every program, also for one without a `uses`
-line. [Checking files](check.md) explains each line.
+second one is about what `endo check` cannot tell yet: that the division cannot go wrong. [Checking files](check.md) explains each line.
 
 ## An Error
 
@@ -95,10 +92,11 @@ proposal.
 | a `match` covers every case | checked; a missing case is an error |
 | a `result` is not ignored | checked; an ignored one is an error |
 | whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
-| `uses`, and whether loops and recursion end | not checked; a missing `uses` is not reported either |
+| [effects](effects.md): a file says what it does | checked; a missing one is an error |
+| loops and recursion end | checked, or the program says `uses diverge`. If only a number shows it, the place is listed, since nothing has proven it yet |
 | `requires`, `ensures`, `where` and other [contracts](type-system.md#types-with-a-condition) | read; only the names in them are checked. A program that has one cannot run before they are checked |
 
-It is planned that `endo check` proves the last three kinds, or rejects the program. Nothing is proven today.
+It is planned that `endo check` proves what is left open here, or rejects the program. Nothing is proven today.
 
 ## The Prompt
 

@@ -3,7 +3,7 @@
 # description: Multiple let bindings in sequence
 # mode: check
 
-uses console
+uses none
 
 let x = 1
 

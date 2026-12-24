@@ -6,6 +6,6 @@
 # expect: clip: terminal did not confirm the copy in time
 # mode: check
 
-uses console, process
+uses console
 
 & clip text 2>&1

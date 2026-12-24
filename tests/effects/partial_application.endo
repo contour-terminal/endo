@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A partial application has the effects of the whole function
+# expect: a: 1
+# expect: a: 2
+# mode: check
+
+uses console
+
+let say (prefix: str) (n: i64): unit
+    uses console
+  = println $"{prefix}: {n}"
+
+let sayA = say "a"
+
+[1; 2] |> each sayA

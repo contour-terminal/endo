@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The effects of a function that is passed on count where it is called
+# expect: 1
+# expect: 2
+# expect: 11
+# expect:
+# mode: check
+
+uses console
+
+let twice (f: i64 -> unit): unit =
+    f 1
+    f 2
+
+let quiet (f: i64 -> i64 uses none): i64 = f 1
+
+twice println
+println (quiet (fun n -> n + 10))

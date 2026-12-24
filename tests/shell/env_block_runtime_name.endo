@@ -6,7 +6,7 @@
 # mode: check
 # only-on: posix
 
-uses console
+uses console, process, state
 
 let export CMD = "echo"
 

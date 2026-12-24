@@ -8,6 +8,6 @@
 # aux-file: tree/a.txt
 alpha
 # main-file:
-uses console, process, fs.read, fs.write
+uses console, fs.write
 
 & rm -rv tree

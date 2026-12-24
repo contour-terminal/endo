@@ -3,7 +3,7 @@
 Demonstrates Endo's built-in `fetch` function for downloading files from the internet, combined with the `?` operator for error propagation.
 
 ```endo
-uses console, net, fs.write
+uses console, net, fs.write, random
 
 // fetch downloads a URL to a file in the current working directory. Ok contains the local filename.
 // The operator ? ends the script with the message if the download fails.

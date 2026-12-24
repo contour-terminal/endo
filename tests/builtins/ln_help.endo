@@ -4,6 +4,6 @@
 # expect-nonempty
 # mode: check
 
-uses console, process
+uses console, fs.write
 
 & ln --help

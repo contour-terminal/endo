@@ -359,6 +359,7 @@ if(ENDO_TESTING)
         check/ClosestName_test.cpp
         check/CommandBraces_test.cpp
         check/CommandWords_test.cpp
+        check/EffectCorpus_test.cpp
         check/EffectGraph_test.cpp
         check/EffectInference_test.cpp
         check/EffectRules_test.cpp
@@ -439,6 +440,7 @@ if(ENDO_TESTING)
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
         ENDO_NATIVE_EFFECTS="${CMAKE_CURRENT_SOURCE_DIR}/testdata/native-effects.txt"
+        ENDO_EFFECT_EXCEPTIONS="${CMAKE_CURRENT_SOURCE_DIR}/testdata/effect-exceptions.txt"
         ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
         ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests"

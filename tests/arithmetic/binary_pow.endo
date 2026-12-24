@@ -3,6 +3,6 @@
 # description: Binary pow
 # mode: check
 
-uses console
+uses none
 
 let x = 2 ** 10

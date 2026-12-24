@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A uses line that lacks an effect
+# expect-error: this script uses fs.read, since it calls 'File.readAll' in line 9
+# mode: check
+
+uses console
+
+println (File.readAll "a" ?| "")

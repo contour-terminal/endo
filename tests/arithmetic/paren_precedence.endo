@@ -3,6 +3,6 @@
 # description: (1 + 2) * 3 = 9 vs 1 + 2 * 3 = 7
 # mode: check
 
-uses console
+uses none
 
 let x = (1 + 2) * 3

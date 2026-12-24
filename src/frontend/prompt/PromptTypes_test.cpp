@@ -377,7 +377,8 @@ TEST_CASE("PromptTypes: an opened module of an earlier line", "[frontend][prompt
 TEST_CASE("PromptTypes: a function of a module can change the names", "[frontend][prompt][types]")
 {
     auto test = TestFrontEnd { .folder = "/work" };
-    test.files.addFile("/work/Go.endo", "let go (): result<unit, Error> = & cd \"/work/project\"\n");
+    test.files.addFile("/work/Go.endo",
+                       "let go (): result<unit, Error> uses console, env, state = & cd \"/work/project\"\n");
     test.files.addFile("/work/project/Text.endo", "let inProject = 1\n");
     CHECK(test.run("import Go") == "1-10");
     CHECK(test.run("Go.go (); import Text; Text.inProject", { movedTo("/work/project") })
@@ -396,7 +397,7 @@ TEST_CASE("PromptTypes: looking at a line reads no module", "[frontend][prompt][
 TEST_CASE("PromptTypes: a function of a module in front of '&&'", "[frontend][prompt][types]")
 {
     auto test = TextFrontEnd {};
-    test.files.addFile("/work/Run.endo", "let go (): result<unit, Error> = & true\n");
+    test.files.addFile("/work/Run.endo", "let go (): result<unit, Error> uses process = & true\n");
     auto const line = std::string { "import Run; Run.go () && println \"done\"" };
     // Its type divides the line, and that is known only if the import counts when the line is read.
     CHECK(test.run(line) == "1-11, 13-22, 26-40");

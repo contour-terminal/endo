@@ -10,7 +10,7 @@ Completion.register: state
 Completion.text: none
 DateTime.fromEpoch: none
 DateTime.now: clock
-Env.set: env
+Env.set: env, state
 File.appendAll: fs.write
 File.close: fs.write
 File.delete: fs.write
