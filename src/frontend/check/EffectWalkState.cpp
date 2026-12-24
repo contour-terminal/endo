@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <optional>
+#include <ranges>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -27,9 +29,14 @@ namespace
 
 void EffectWalk::inBody(EffectNode body, std::function<ShapeId()> const& visit)
 {
-    _homes.push_back({ .body = body, .firstNode = _graph.nodeCount(), .cells = {} });
+    _homes.push_back({ .body = body, .firstNode = _graph.nodeCount(), .cells = {}, .held = {} });
     auto result = PlainShape;
-    within(body, [&] { result = visit(); });
+    within(body, [&] {
+        result = visit();
+        // After all that it does, which says more.
+        for (auto const& each: _homes.back().held)
+            keep(body, each);
+    });
     settle(result);
     _homes.pop_back();
 }
@@ -148,10 +155,161 @@ bool EffectWalk::isVariable(Target const& target) const
 }
 
 // }}}
+// {{{ What is kept
+
+std::optional<CauseKind> EffectWalk::refIn(std::optional<typedtree::TypeId> type)
+{
+    if (!type || !holdsRef(*type))
+        return std::nullopt;
+    return std::holds_alternative<typedtree::RefType>(_file.types[*type]) ? CauseKind::Ref : CauseKind::Keeps;
+}
+
+EffectWalk::Held EffectWalk::heldArgument(syntax::Expr const& argument, ShapeId shape)
+{
+    auto const type = typeOf(argument.id);
+    return { .shape = shape,
+             .ref = refIn(type),
+             .type = type,
+             .values = {},
+             .name = nameOf(argument),
+             .range = argument.range };
+}
+
+std::optional<EffectNode> EffectWalk::valuesOf(std::optional<typedtree::TypeId> type, std::size_t home)
+{
+    auto variables = type ? keptIn(*type) : Variables {};
+    if (variables.empty())
+        return std::nullopt;
+    auto& around = _homes[home - 1];
+    around.cells.push_back(CellId { _cells.size() });
+    _cells.push_back({ .uses = _graph.addNode(),
+                       .home = around.body,
+                       .firstNode = around.firstNode,
+                       .kind = CauseKind::Keeps,
+                       .name = {},
+                       .level = Level::Local,
+                       .variables = std::move(variables) });
+    return _cells.back().uses;
+}
+
+void EffectWalk::hold(syntax::NodeId node, Target const& target, Value value, SourceRange range)
+{
+    // A ref whose uses are all known is followed to them, see leavesHome().
+    if (cellOf(target))
+        return;
+    auto home = std::size_t { 1 };
+    SharedName* shared = nullptr;
+    auto name = std::string {};
+    if (auto const* const local = std::get_if<LocalRef>(&target))
+    {
+        auto const known = _locals.find(local->local);
+        if (known == _locals.end())
+            return;
+        home = known->second.home;
+        shared = &known->second;
+        name = known->second.name;
+    }
+    else if (auto const* const topLevel = std::get_if<TopLevelRef>(&target))
+    {
+        auto const& binding = _file.resolved.bindings[std::to_underlying(topLevel->binding)];
+        // Reading a property is a call.
+        if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
+            return;
+        name = binding.name;
+    }
+    else if (auto const* const import = std::get_if<ImportRef>(&target))
+    {
+        if (isProperty(*import))
+            return;
+        name = std::string { writtenName(import->name) };
+    }
+    else
+    {
+        // The others make a value, belong to a condition, or are functions of the language.
+        return;
+    }
+    if (home >= _homes.size())
+        return;
+    auto const isFunction = _shapes[value.shape].kind == ShapeKind::Function;
+    // A function that is defined outside of all others keeps nothing itself, so a use of it holds nothing.
+    // That it can reach a ref at the top level counts where it is called.
+    if (isFunction && !std::holds_alternative<LocalRef>(target) && value.passing == Passing::Next)
+        return;
+    // A function holds no ref by its type, and that of a member function is the type of the whole expression.
+    auto held = Held { .shape = value.shape,
+                       .ref = isFunction ? std::nullopt : refIn(typeOf(node)),
+                       .type = typeOf(node),
+                       .values = {},
+                       .name = std::move(name),
+                       .range = range };
+    if (shared != nullptr && !isFunction && !shared->values)
+        shared->values = valuesOf(held.type, home);
+    if (shared != nullptr)
+        held.values = shared->values;
+    if (value.shape == PlainShape && !held.ref && !held.values)
+        return;
+    for (auto& each: _homes | std::views::drop(home))
+        each.held.push_back(held);
+}
+
+void EffectWalk::keep(EffectNode keeper, Held const& held)
+{
+    auto const connect = [&](EffectNode from, CauseKind kind) {
+        _shapes.connect(
+            { .from = from,
+              .to = keeper,
+              .kind = EffectEdgeKind::Hold,
+              .place = _shapes.addPlace({ .range = held.range, .kind = kind, .name = held.name }) });
+    };
+    if (held.ref)
+        connect(_refHeld, *held.ref);
+    if (held.values)
+        connect(*held.values, CauseKind::Keeps);
+    // What it takes is given by others.
+    _shapes.forEachArrow(held.shape, ArrowPosition::Given, [&](EffectNode node, ArrowPosition position) {
+        if (position != ArrowPosition::Taken)
+            connect(node, CauseKind::Keeps);
+    });
+}
+
+EffectWalk::Value EffectWalk::withKept(Value result, std::span<Held const> arguments)
+{
+    if (_shapes[result.shape].kind != ShapeKind::Function)
+        return result;
+    auto kept = std::vector<Held> { arguments.begin(), arguments.end() };
+    for (auto& each: kept)
+        each.values = valuesOf(each.type, _homes.size());
+    std::erase_if(kept,
+                  [](Held const& each) { return !each.ref && !each.values && each.shape == PlainShape; });
+    if (kept.empty())
+        return result;
+    // The arrows of the function itself belong to all its uses, so this one gets its own.
+    auto parameters = std::vector<std::pair<ShapeId, EffectNode>> {};
+    auto rest = result.shape;
+    while (_shapes[rest].kind == ShapeKind::Function)
+    {
+        auto const arrow = _graph.addNode();
+        _shapes.connect({ .from = _shapes[rest].arrow, .to = arrow });
+        for (auto const& each: kept)
+            keep(arrow, each);
+        parameters.emplace_back(_shapes.part(rest, 0), arrow);
+        rest = _shapes.part(rest, 1);
+    }
+    for (auto const& [parameter, arrow]: parameters | std::views::reverse)
+        rest = _shapes.make(ShapeKind::Function, { parameter, rest }, arrow);
+    return { .shape = rest, .passing = result.passing };
+}
+
+// }}}
 // {{{ What is shared
 
 void EffectWalk::share(CellId cell)
 {
+    if (auto const& known = cellAt(cell); known.kind == CauseKind::Keeps)
+    {
+        limit(_kept, known.variables);
+        return;
+    }
     _graph.add(cellAt(cell).uses, { Effect::State });
 }
 

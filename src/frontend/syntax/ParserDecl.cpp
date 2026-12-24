@@ -463,8 +463,9 @@ Parser::Item Parser::parseCollectedType()
 Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
 {
     auto const ticks = TickScope { *this, TickMeaning::TypeName };
-    auto declaration =
-        TypeDecl { .name = std::move(name), .parameters = {}, .definition = {}, .condition = {} };
+    auto declaration = TypeDecl {
+        .name = std::move(name), .parameters = {}, .definition = {}, .condition = {}, .collected = {}
+    };
     if (at(Token::Less) && !isBoundary(peek()))
         declaration.parameters = parseTypeParameters();
     expect(Token::Equal, "after the name in", opening);

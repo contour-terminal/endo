@@ -44,7 +44,7 @@ Such a type is marked with `gc`, for "garbage collected":
 <!-- tests/types/gc_type.endo -->
 <!-- endo-no-check -->
 ```endo
-uses console
+uses console, state, gc
 
 gc type Node = { name: str; next: ref<option<Node>> }
 

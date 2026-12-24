@@ -191,6 +191,8 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         // Whose text is made cannot hold a ref. Values that can be compared hold none anyway.
         { .source = "let show (x: 'a) (y: 'b): str = toText y\n",
           .text = "\nval show<'b: refFree> : (x: 'a) -> (y: 'b) -> str\n" },
+        { .source = "let later x = fun () -> x\n",
+          .text = "\nval later<'a: crosses> : (x: 'a) -> unit -> 'a\n" },
         { .source = "let show (x: 'a) (y: 'a): str = if x == y then toText y else \"\"\n",
           .text = "\nval show<'a: comparable> : (x: 'a) -> (y: 'a) -> str\n" },
         { .source = "let Home with\n    get (): str\n        uses env\n      = env \"HOME\" ?| \"\"\n"
@@ -424,21 +426,21 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
     REQUIRE(file.typed.effects.has_value());
     file.typed.effects.reset();
     auto const text = signaturesOf(file, builtInLibrary().catalogue);
-    CHECK(
-        text
-        == std::format("{}\n"
-                       "# Whether the code that runs at the import ends waits for a proof.\n\n"
-                       "val f : (g: unit -> i64 uses process, state) -> (n: i64) -> i64 uses process, state\n"
-                       "#   its effects are not known\n"
-                       "#   whether it ends waits for a proof\n"
-                       "val two : i64\n"
-                       "#   its effects are not known\n"
-                       "#   whether it ends waits for a proof\n"
-                       "val Two : i64\n"
-                       "#   its effects are not known\n"
-                       "#   get\n"
-                       "#   whether it ends waits for a proof\n",
-                       SignatureHeader));
+    CHECK(text
+          == std::format("{}\n"
+                         "# Whether the code that runs at the import ends waits for a proof.\n\n"
+                         "val f : (g: unit -> i64 uses process, state, gc) -> (n: i64) -> i64 "
+                         "uses process, state, gc\n"
+                         "#   its effects are not known\n"
+                         "#   whether it ends waits for a proof\n"
+                         "val two : i64\n"
+                         "#   its effects are not known\n"
+                         "#   whether it ends waits for a proof\n"
+                         "val Two : i64\n"
+                         "#   its effects are not known\n"
+                         "#   get\n"
+                         "#   whether it ends waits for a proof\n",
+                         SignatureHeader));
     CHECK(canBeRead(text));
 }
 

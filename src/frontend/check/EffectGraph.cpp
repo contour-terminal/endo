@@ -15,6 +15,12 @@ namespace
     {
         return (std::to_underlying(count) & std::to_underlying(part)) != 0;
     }
+
+    /// @return Those of some effects that go over an edge.
+    [[nodiscard]] EffectSet over(EffectEdge const& edge, EffectSet effects)
+    {
+        return edge.kind == EffectEdgeKind::Hold ? effects - (effects - HeldEffects) : effects;
+    }
 } // namespace
 
 EffectNode EffectGraph::addNode()
@@ -72,11 +78,12 @@ void EffectGraph::pass(EffectEdgeId id)
     if (to.isFixed && next.kind != EffectEdgeKind::Grant)
         return;
     auto const isDeclared = includes(next.count, EffectCount::Declared);
-    auto const declared = isDeclared ? from.declared - to.value.declared : EffectSet {};
+    auto const declared = isDeclared ? over(next, from.declared) - to.value.declared : EffectSet {};
     auto const given = next.kind == EffectEdgeKind::Undeclared
                            ? from.real - typedtree::withImplied(from.declared)
                            : from.real;
-    auto const real = includes(next.count, EffectCount::Real) ? given - to.value.real : EffectSet {};
+    auto const real =
+        includes(next.count, EffectCount::Real) ? over(next, given) - to.value.real : EffectSet {};
     auto const added = (declared | real) - to.value.all();
     auto const passesUnknowns = isDeclared || next.count == EffectCount::RealAndUnknown;
     auto const areUnknownsMissing =
@@ -96,6 +103,16 @@ void EffectGraph::pass(EffectEdgeId id)
         to.value.unknowns = std::move(all);
     }
     wait(next.to);
+}
+
+EffectSet EffectGraph::declaredOver(EffectEdge const& edge) const
+{
+    return over(edge, value(edge.from).declared);
+}
+
+EffectSet EffectGraph::allOver(EffectEdge const& edge) const
+{
+    return over(edge, value(edge.from).all());
 }
 
 void EffectGraph::solve()

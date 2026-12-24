@@ -122,13 +122,15 @@ struct Analysed
 [[nodiscard]] inline std::string mismatchesOf(Analysed const& file)
 {
     constexpr auto Kinds = std::to_array<std::string_view>(
-        { "Argument", "Written", "Field", "Lazy", "Seq", "TooLarge", "Text" });
+        { "Argument", "Written", "Field", "Lazy", "Seq", "Condition", "TooLarge", "Text", "Kept" });
     auto text = std::string {};
     for (auto const& each: file.effects.mismatches)
         text += each.kind == EffectMismatch::Kind::Text
-                    ? std::format("{}:{} Text taker {}{}\n",
+                        || (each.kind == EffectMismatch::Kind::Kept && each.given.empty())
+                    ? std::format("{}:{} {} taker {}{}\n",
                                   each.range.line,
                                   each.range.column,
+                                  Kinds.at(std::to_underlying(each.kind)),
                                   each.taker,
                                   each.what.empty() ? "" : " what " + each.what)
                     : std::format("{}:{} {} given {} allowed {}{}{}{}\n",

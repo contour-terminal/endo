@@ -143,10 +143,14 @@ namespace
                 interface.types.emplace(prefix + type->name.name, std::move(described));
             }
             else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+            {
                 addTypes(statementsOf(*module), std::format("{}{}.", prefix, module->name.name), interface);
+            }
             else if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))
+            {
                 for (auto const& name: lost->names)
                     interface.lostNames.push_back(prefix + name);
+            }
     }
 } // namespace
 

@@ -178,7 +178,8 @@ val average : (xs: list<i64>) -> option<i64>
   value that holds a function, whose type has no names, they count at each arrow.
 - Behind the name are the limits of type variables. `ordered` and `comparable` mean that values are compared,
   `functionFree` that the type holds no function, and `refFree` that it holds no `ref`, since the function makes a text
-  of the value. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
+  of the value. `crosses` means that the function keeps the value for later, so the type can neither hold a `ref` nor be
+  a function that uses one. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
 - A line `#   …` belongs to the entry above it and says what its type cannot:
 
     | Line | Meaning |

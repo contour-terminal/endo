@@ -130,7 +130,7 @@
   "Effects": {
     "prefix": "uses",
     "body": [
-      "uses ${1|console,fs.read,fs.write,net,process,env,clock,random,state,diverge|}"
+      "uses ${1|console,fs.read,fs.write,net,process,env,clock,random,state,diverge,gc|}"
     ],
     "description": "Declare effects"
   },
