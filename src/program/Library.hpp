@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <runtime/SharedModule.hpp>
 
@@ -35,6 +36,12 @@ class LibraryModules
     /// @return The module, or why there is none. That is a defect of endo.
     [[nodiscard]] virtual std::expected<LibraryModule, std::string> find(std::string_view name) = 0;
 };
+
+/// @param library Has the modules.
+/// @return All modules of the library, each behind those it uses itself; or why one is missing, which is a
+/// defect
+///         of endo.
+[[nodiscard]] std::expected<std::vector<LibraryModule>, std::string> wholeLibrary(LibraryModules& library);
 
 /// Compiles a module of the library when it is asked for the first time, and keeps it.
 class LibraryCompiler final: public LibraryModules

@@ -1087,7 +1087,68 @@ DebugAccess Session::debugAccess() const
              .text = runtime.function("debugged_text").value(),
              .fields = runtime.function("debugged_fields").value(),
              .countdown = runtime.global("countdown").value(),
-             .askEverywhere = runtime.global("ask_everywhere").value() };
+             .askEverywhere = runtime.global("ask_everywhere").value(),
+             .beginLook = runtime.function("begin_look").value(),
+             .endLook = runtime.function("end_look").value() };
+}
+
+std::expected<api::Instance, std::string> Session::instantiateBeside(SharedModule const& module)
+{
+    auto& state = *_state;
+    auto const& loaded = module.loaded(executionEngine(state.kind), state.debugCode);
+    if (!loaded)
+        return std::unexpected { api::describe(loaded.error()) };
+    auto const number = state.records.size();
+    auto const imports = state.link(*loaded, number);
+    if (!imports)
+        return std::unexpected { imports.error() };
+    auto const& compiled = module.compiled();
+    state.records.push_back({ .file = compiled.file,
+                              .session = {},
+                              .marks = compiled.marks,
+                              .commands = compiled.commands,
+                              .tables = compiled.tables });
+    return state.store->instantiateByPosition(*loaded, *imports)
+        .transform_error([&](api::InstantiateError const& error) {
+            return std::holds_alternative<api::CallError>(error) ? std::string { "out of memory" }
+                                                                 : describeRefusal(*loaded, error);
+        });
+}
+
+std::string Session::reasonOf(api::CallError const& error) const
+{
+    constexpr auto TooLong = std::string_view { "it takes too long" };
+    auto const& state = *_state;
+    if (state.hostSide->interrupts.reason() != Interrupts::Reason::None)
+        return std::string { TooLong };
+    if (auto const* const trap = std::get_if<api::Trap>(&error.detail))
+        return trap->code == api::TrapCode::StepLimitExceeded ? std::string { TooLong } : describeTrap(*trap);
+    auto const* const thrown = std::get_if<api::UncaughtException>(&error.detail);
+    if (thrown == nullptr)
+        return state.hostSide->complaint.empty() ? "Isoline cannot run it" : state.hostSide->complaint;
+    if (thrown->tag == state.runtime->tag("cancelled").value().address())
+        return std::string { TooLong };
+    if (thrown->tag != state.runtime->tag("failure").value().address() || thrown->payload.size() != 2)
+        return "it ended without a value";
+    auto const number = [&](std::size_t index) {
+        auto const* const value = std::get_if<api::I32>(&thrown->payload[index]);
+        return value != nullptr ? static_cast<int32_t>(value->bits) : -1;
+    };
+    if (auto const check = describeRuntimeCheck(number(0), number(1)))
+        return std::format("check failed: {}", *check);
+    auto const* const mark = findMark(state.records, number(0), number(1));
+    return mark != nullptr ? std::format("check failed: {}", inWords(mark->kind)) : "a check failed";
+}
+
+void Session::undisturbed(std::chrono::milliseconds limit, std::function<void()> const& look)
+{
+    auto& side = *_state->hostSide;
+    auto const interrupts = side.interrupts;
+    auto complaint = std::exchange(side.complaint, {});
+    side.interrupts.startProgram(limit);
+    look();
+    side.interrupts = interrupts;
+    side.complaint = std::move(complaint);
 }
 
 api::OwnedRoot const* Session::completer(std::string_view command) const

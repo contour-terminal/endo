@@ -279,6 +279,13 @@
   ;; 1 while a cleanup is running, and after it for as long as an exception is under way: a press is then no
   ;; longer one that came before all cleanup. 0 while the program runs normally.
   (global $cleanup_started (mut i32) (i32.const 0))
+  ;; 1 while a debugger evaluates something in the paused program: see `begin_look`.
+  (global $looking (mut i32) (i32.const 0))
+  ;; What `begin_look` has set aside.
+  (global $kept_countdown (mut i32) (i32.const 0))
+  (global $kept_cleaning (mut i32) (i32.const 0))
+  (global $kept_stop_later (mut i32) (i32.const 0))
+  (global $kept_cleanup_started (mut i32) (i32.const 0))
   ;; 1 while a value that the prompt shows is turned into text: a DateTime is then in the reader's time.
   (global $for_reader (mut i32) (i32.const 0))
 
@@ -1448,6 +1455,25 @@
   ;; that the program can see. A value can be large: the debugger puts its parts together itself, and stops
   ;; when it has enough.
 
+  ;; Surround a call of code without effects, however that ends: also by a trap, which skips the ends of its
+  ;; cleanups. The program finds everything here as it was, and the code runs as at the start of a program.
+  (func (export "begin_look")
+    (global.set $kept_countdown (global.get $countdown))
+    (global.set $kept_cleaning (global.get $cleaning))
+    (global.set $kept_stop_later (global.get $stop_later))
+    (global.set $kept_cleanup_started (global.get $cleanup_started))
+    (global.set $countdown (global.get $interval))
+    (global.set $cleaning (i32.const 0))
+    (global.set $stop_later (i32.const 0))
+    (global.set $cleanup_started (i32.const 0))
+    (global.set $looking (i32.const 1)))
+  (func (export "end_look")
+    (global.set $countdown (global.get $kept_countdown))
+    (global.set $cleaning (global.get $kept_cleaning))
+    (global.set $stop_later (global.get $kept_stop_later))
+    (global.set $cleanup_started (global.get $kept_cleanup_started))
+    (global.set $looking (i32.const 0)))
+
   ;; What a value is, a DebuggedKind.
   (func (export "debugged_kind") (param $value eqref) (result i32)
     (if (ref.is_null (local.get $value)) (then (return (i32.const 0))))
@@ -2124,6 +2150,13 @@
     (local $body (ref $function)) (local $exception exnref)
     (block $known
       (local.set $body (br_on_null $known (struct.get $lazy $body (local.get $lazy))))
+      ;; Whoever only looks leaves it as it is: the program computes it itself, and may be doing so now.
+      (if (global.get $looking)
+        (then
+          (return
+            (call_ref $code_0
+              (local.get $body)
+              (ref.cast (ref $code_0) (struct.get $function $code (local.get $body)))))))
       (if (i32.eq (struct.get $lazy $computed_in (local.get $lazy)) (global.get $era))
         ;; RuntimeCheck LazyNeedsItself
         (then (throw $failure (i32.const -1) (i32.const 0))))

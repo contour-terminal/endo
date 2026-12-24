@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <expected>
+#include <string>
+#include <string_view>
 
 #include <codegen/CompiledModule.hpp>
 #include <typedtree/Tree.hpp>
@@ -32,6 +34,29 @@ enum class InterruptChecks : uint8_t
     typedtree::Tree const& tree,
     typedtree::ProofTable const& proofs,
     InterruptChecks interrupts = InterruptChecks::InLongRuns);
+
+/// The name that compileQuestion() exports the function as. No name in the source has a `#`.
+inline constexpr auto QuestionName = std::string_view { "#question" };
+
+/// @param binding A top-level value.
+/// @return What compileQuestion() exports it as.
+[[nodiscard]] std::string questionValueName(typedtree::BindingId binding);
+
+/// A module of which a debugger calls one function while the program is paused.
+struct Question
+{
+    CompiledModule module;   ///< The module. Nobody runs its `main`.
+    std::string runtimeType; ///< Of what the function returns, as DebugVariable::runtimeType.
+    bool hasResult = false;  ///< Whether it returns a value; else it is a `unit`.
+};
+
+/// Compiles a tree so that a debugger can call a function of it, and set the top-level values that the
+/// function uses. The function takes its parameters that are no `unit` one after the other.
+/// @param tree The tree.
+/// @param function A top-level function.
+/// @return The module; or why the tree cannot be compiled.
+[[nodiscard]] std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tree,
+                                                                    typedtree::BindingId function);
 
 /// Compiles a file of the library that is written in Endo, for programs that use its functions.
 /// @param tree The tree of the file.
