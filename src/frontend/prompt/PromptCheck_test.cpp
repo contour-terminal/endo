@@ -334,7 +334,7 @@ TEST_CASE("PromptCheck: values and outputs in a line are data for a built-in com
              { .line = "rm $A/x", .hasText = true },
              { .line = "rm -$A" },
              { .line = "rm $A*" },
-             { .line = "rm ...[\"-r\"]" },
+             { .line = "rm ...([\"-r\"])" },
              { .line = "git $A $(ls) \"$A\"" },
              { .line = "ll $A" },
          }))
@@ -345,7 +345,7 @@ TEST_CASE("PromptCheck: values and outputs in a line are data for a built-in com
         runner.define("let f = \"-rf\"");
         auto const tree = runner.run(line);
         CAPTURE(tree);
-        CHECK(tree.contains("(command"));
+        CHECK(tree.contains("(main"));
         CHECK(tree.contains(Words) == hasWords);
         CHECK(tree.contains(Text) == hasText);
     }

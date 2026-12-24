@@ -309,7 +309,6 @@ typedtree::CommandArgument Lowerer::forBuiltinCommand(Operand const& operand, st
         auto const type = _tree.expr(argument.value).type;
         argument.value = callBuiltin(function, {}, { argument.value }, type, operand.range, Position::Inner);
     };
-    if (operand.slot + 1 != 0) return argument; // RED
     switch (operand.kind)
     {
         case syntax::ArgumentKind::Word:

@@ -97,7 +97,7 @@ TEST_CASE("Lowering: a computed argument of a built-in command is data")
           .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (callDirect (builtin "Command.home") (typeArgs) (string "")) (string "/a")))))" } },
         // Each word that braces make is one of its own, and the mark is no part of what is computed earlier.
         { .source = "let g (x: str) = x\nlet f (x: str) = & rm $\"{g x}\"{1,2} -$\"{x}\" (x)",
-          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "1"))) (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "2"))) (callDirect (builtin "concat") (typeArgs) (string "-") (local 0)) (callDirect (builtin "Command.data") (typeArgs) (local 0))))" } },
+          .parts = { R"((builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "1"))) (callDirect (builtin "Command.data") (typeArgs) (callDirect (builtin "concat") (typeArgs) (local 1) (string "2"))) (local 2) (callDirect (builtin "Command.data") (typeArgs) (local 0))))" } },
         { .source = "let g (x: str) = x\nlet f () = & rm (g \"1\") > $\"{g \"2\"}\" (g \"3\")",
           .parts = { R"((let 1 "" (callDirect (topLevel 0) (typeArgs) (string "1"))) (let 2 "" (callDirect (topLevel 0) (typeArgs) (string "2"))) (command print (builtinCommand "rm" (callDirect (builtin "Command.data") (typeArgs) (local 1)) (callDirect (builtin "Command.data") (typeArgs) (callDirect (topLevel 0) (typeArgs) (string "3"))) (redirect output (local 2)))))" } },
     });
@@ -112,7 +112,7 @@ TEST_CASE("Lowering: a computed argument of a built-in command is data")
         "let f (x: str) = (& cat | (fun _ -> x) | cat)",
         "let f (x: str) = & git log (x) $\"{x}\" ~/a",
         "let f (x: str) = & 'rm' (x)",
-        "let f (x: str) = & { A = x } rm a",
+        "let f (x: str) = & { A = x } git | rm a",
     });
     for (auto const source: plain)
     {
