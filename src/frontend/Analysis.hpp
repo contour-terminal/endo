@@ -96,6 +96,17 @@ struct NameAt
     std::optional<syntax::NodeId> node; ///< The expression, pattern or type that is this name, if one is.
 };
 
+/// What is known about what a symbol does.
+struct SymbolFacts
+{
+    /// What it declares, or else what it was found to do. The entries of ValueEffects::type belong to its
+    /// type as defined, for a field to that of the field alone. For a property a missing `get` or `set` is
+    /// one that it does not have. Nothing if they are not known, which must not be taken for none.
+    std::optional<ValueEffects> effects;
+    Answer conditions {};    ///< See ModuleValue::conditions; for a local that is no function, of its type.
+    Answer waitsForProof {}; ///< See ModuleValue::waitsForProof.
+};
+
 /// The result of Analyzer::analyze(). It can be moved, and pointers into it stay valid then.
 class Analysis
 {
@@ -163,15 +174,12 @@ class Analysis
     ///         and if it is not known.
     [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& symbol) const;
 
-    /// @return Whether effects were checked. Without that, effectsOf() knows none, and that says nothing.
+    /// @return Whether effects were checked. Without that, factsOf() knows nothing.
     [[nodiscard]] EffectChecks effectChecks() const noexcept;
 
     /// @param symbol A symbol of this analysis.
-    /// @return Its effects: what it declares, or else what it was found to do. The entries of
-    ///         ValueEffects::type belong to its type as defined, for a field to that of the field alone. For
-    ///         a property a missing `get` or `set` is one that it does not have. Nothing for a type or
-    ///         module, and if they are not known, which must not be taken for none.
-    [[nodiscard]] std::optional<ValueEffects> effectsOf(Symbol const& symbol) const;
+    /// @return What it does; nothing is known for a type or module.
+    [[nodiscard]] SymbolFacts factsOf(Symbol const& symbol) const;
 
   private:
     friend Analysis analysisOf(ExaminedFile examined, std::filesystem::path path, Catalogue const& catalogue);

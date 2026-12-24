@@ -173,6 +173,7 @@ class EffectWalk
         syntax::NodeId pattern {};                ///< Its key in EffectsOfFile::bodies.
         EffectNode node {};                       ///< Its set.
         std::optional<syntax::NodeId> definition; ///< The definition at the top level around it.
+        std::optional<syntax::NodeId> owner;      ///< The one that numbers its type variables, see _owner.
     };
 
     // }}}

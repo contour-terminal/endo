@@ -24,18 +24,19 @@ namespace
 ///         it is there.
 [[nodiscard]] std::string hoverOf(std::string_view text,
                                   std::vector<FileEntry> const& files = {},
-                                  EffectChecks effects = EffectChecks::Off)
+                                  EffectChecks effects = EffectChecks::Off,
+                                  std::string const& path = "/p/t.endo")
 {
     auto workspace = Workspace { files, effects };
     auto const [source, position] = marked(text);
-    auto const hover = hoverAt(workspace.analyzer().analyze("/p/t.endo", source), position);
+    auto const hover = hoverAt(workspace.analyzer().analyze(path, source), position);
     if (!hover)
         return "nothing";
     auto result = hover->signature;
     for (auto const& effect: hover->effects)
         result += "\nuses " + effect;
-    if (!hover->remark.empty())
-        result += "\n" + hover->remark;
+    for (auto const& remark: hover->remarks)
+        result += "\n" + remark;
     if (!hover->text.empty())
         result += "\n" + hover->text;
     return result;
@@ -190,6 +191,79 @@ TEST_CASE("Hover: the effects of fields, cases and properties", "[ide][hover][ef
           == "let mut n : i64\n    get uses state");
 }
 
+TEST_CASE("Hover: the halves of a property", "[ide][hover][effects]")
+{
+    auto const ofShell = [](std::string_view source) {
+        return hoverOf(source, {}, EffectChecks::On, "/p/init.endo");
+    };
+    CHECK(ofShell("uses state\n\nignore Prompt.spa^cing")
+          == "property spacing : i64\n    get uses state\n    set uses state");
+    CHECK(ofShell("uses state\n\nignore Shell.isInter^active")
+          == "property isInteractive : bool\n    get uses state");
+    // Any function can be given to it.
+    CHECK(ofShell("uses state\n\nPrompt.indi^cator <- (fun () -> \"> \")")
+          == "property indicator: unit -> str\n    set uses state\neffects not known");
+
+    constexpr auto Level =
+        std::string_view { "let Level\n    with get (): i64 = 1\n    and set (v: i64): unit\n"
+                           "        uses console\n      = println v\n" };
+    CHECK(checkedHoverOf(std::string { Level } + "Lev^el <- 2")
+          == "property Level : i64\n    get\n    set uses console");
+    CHECK(checkedHoverOf("uses console\n\nimport Tools\nTools.Lev^el <- 2",
+                         { { .path = "/p/Tools.endo", .content = std::string { Level } } })
+          == "property Level : i64\n    get\n    set uses console");
+    // It can only be written.
+    CHECK(checkedHoverOf("uses console\n\nlet out with set (v: i64) = println v\nou^t <- 2")
+          == "property out : i64\n    set uses console");
+}
+
+TEST_CASE("Hover: a local function that makes a text", "[ide][hover][effects]")
+{
+    CHECK(checkedHoverOf("let f () =\n    let show x = $\"{x}\"\n    sho^w 1 + show \"a\"\nignore (f ())")
+          == "show<'a: refFree> : (x: 'a) -> str");
+    // Through another one, and beside a variable of the function around it.
+    CHECK(checkedHoverOf("let f () =\n    let show x = $\"{x}\"\n    let twice x = show x + show x\n"
+                         "    twi^ce 1 + twice \"a\"\nignore (f ())")
+          == "twice<'a: refFree> : (x: 'a) -> str");
+    CHECK(
+        checkedHoverOf("let f () =\n    let same x = x\n    ignore (same \"a\")\n    sam^e 1\nignore (f ())")
+        == "same : (x: 'a) -> 'a");
+    CHECK(checkedHoverOf("let f a =\n    let show x = ($\"{x}\", a)\n    ignore (sho^w 1)\n    show \"a\"\n"
+                         "ignore (f 1)")
+          == "show<'b: refFree> : (x: 'b) -> (str, 'a)");
+    // After an error, nobody has looked.
+    CHECK(checkedHoverOf("let f () =\n    let show x = $\"{x}\"\n    sho^w 1\nlet wrong: i64 = \"a\"")
+              .contains("\neffects not known"));
+}
+
+TEST_CASE("Hover: what a signature says besides the type", "[ide][hover][effects]")
+{
+    constexpr auto Half = std::string_view { "let half (n: i64): i64\n    requires n > 0\n  = n / 2\n" };
+    constexpr auto Remark = std::string_view { "\nhas conditions that are not shown here" };
+    CHECK(checkedHoverOf(std::string { Half } + "ignore (ha^lf 2)")
+          == std::string { "let half : (n: i64) -> i64" }.append(Remark));
+    CHECK(checkedHoverOf("import Tools\nignore (Tools.ha^lf 2)",
+                         { { .path = "/p/Tools.endo", .content = std::string { Half } } })
+          == std::string { "let half : (n: i64) -> i64" }.append(Remark));
+    CHECK(
+        checkedHoverOf("let f () =\n    let half (n: i64 where self > 0) = n / 2\n    ha^lf 2\nignore (f ())")
+        == std::string { "half : (n: i64) -> i64" }.append(Remark));
+    CHECK(checkedHoverOf("let f (n: i64 where self > 0) = n^\nignore (f 1)")
+          == std::string { "n : i64" }.append(Remark));
+
+    constexpr auto Count =
+        std::string_view { "let rec count (n: i64): i64 = if n <= 0 then 0 else count (n - 1)\n" };
+    CHECK(checkedHoverOf(std::string { Count } + "ignore (cou^nt 2)")
+          == "let rec count : (n: i64) -> i64\nwhether it ends waits for a proof");
+    // The code around a local function has such a loop, so nobody knows whether it runs it.
+    CHECK(checkedHoverOf(std::string { Count }
+                         + "let f () =\n    let g (n: i64) = count n\n    g^ 1\nignore (f ())")
+          == "g : (n: i64) -> i64\nwhether it ends is not known");
+    CHECK(checkedHoverOf(std::string { Count }
+                         + "let f () =\n    let g (n: i64) = n\n    g^ 1\nignore (f (), count 1)")
+          == "g : (n: i64) -> i64");
+}
+
 TEST_CASE("Hover: the effects of names of other files", "[ide][hover][effects]")
 {
     auto const tools = [](std::string_view content) {
@@ -208,10 +282,13 @@ TEST_CASE("Hover: effects that are not known are not passed over", "[ide][hover]
           == "let f: i64 -> i64\neffects not known");
     CHECK(checkedHoverOf(
               std::string { "let f^ (x: i64): unit\n    uses console\n  = println x" }.append(Broken))
-          == "let f: i64 -> unit\nuses console");
+          == "let f: i64 -> unit\nuses console\nwhether it ends is not known");
     CHECK(checkedHoverOf(std::string { "let x^ = 1" }.append(Broken)) == "let x : i64");
-    CHECK(toMarkdown(
-              { .range = {}, .signature = "f", .effects = {}, .text = "One.", .remark = "effects not known" })
+    CHECK(toMarkdown({ .range = {},
+                       .signature = "f",
+                       .effects = {},
+                       .text = "One.",
+                       .remarks = { "effects not known" } })
           == "```endo\nf\n```\n\neffects not known\n\nOne.");
 }
 

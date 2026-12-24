@@ -97,6 +97,9 @@ struct BodyEffects
     /// Whether it also has the effects of a function that it is given: one of its own parameters, or of the
     /// function around it.
     bool hasOthers = false;
+    /// Its own type variables that cannot stand for a type that holds a ref, see EffectScheme::shown: indices
+    /// in Generics::variables, ascending.
+    std::vector<uint32_t> shown {};
 };
 
 /// A function that is given where its effects are not allowed.

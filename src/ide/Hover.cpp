@@ -10,6 +10,7 @@
 
 #include <frontend/Utf8.hpp>
 #include <frontend/check/EffectScheme.hpp>
+#include <frontend/check/OpenFacts.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <ide/Documentation.hpp>
 #include <ide/Hover.hpp>
@@ -24,6 +25,8 @@ namespace
 {
     /// Nothing at all would read as if there were none.
     constexpr auto EffectsNotKnown = std::string_view { "effects not known" };
+    constexpr auto ConditionsNotKnown = std::string_view { "conditions not known" };
+    constexpr auto EndingNotKnown = std::string_view { "whether it ends is not known" };
 
     /// @return The words of the `let` around a definition in the file, as `let mut`.
     [[nodiscard]] std::string letOf(Analysis const& analysis, Symbol const& symbol)
@@ -62,7 +65,7 @@ namespace
     {
         std::string text;                 ///< See Hover::signature.
         std::vector<std::string> effects; ///< See Hover::effects.
-        std::string remark;               ///< See Hover::remark.
+        std::vector<std::string> remarks; ///< See Hover::remarks.
     };
 
     /// @return What stands in front of a name in its signature.
@@ -83,15 +86,40 @@ namespace
         return {};
     }
 
-    /// @return A line for each half of a property that does something, and for reading a variable.
-    [[nodiscard]] std::string accessorsOf(ValueEffects const& effects)
+    /// @return A line for each half of a property, and one for reading a variable, with what that does.
+    [[nodiscard]] std::string accessorsOf(Symbol const& symbol, ValueEffects const& effects)
     {
         auto text = std::string {};
         for (auto const& [word, half]:
              { std::pair { "get", &effects.get }, std::pair { "set", &effects.set } })
+        {
             if (*half && !(*half)->own.empty())
                 text += std::format("\n    {} uses {}", word, typedtree::toString((*half)->own));
+            else if (*half && symbol.kind == SymbolKind::Property)
+                text += std::format("\n    {}", word);
+        }
         return text;
+    }
+
+    /// Whether to say that nobody knows whether something ends.
+    enum class OpenEnding : uint8_t
+    {
+        Unsaid, ///< It is said already, or it runs nothing.
+        Said,
+    };
+
+    /// @return What a type with effects does not say.
+    [[nodiscard]] std::vector<std::string> remarksOf(SymbolFacts const& facts, OpenEnding ending)
+    {
+        auto remarks = std::vector<std::string> {};
+        auto const add = [&](Answer answer, std::string_view yes, std::string_view notKnown) {
+            if (mayBe(answer))
+                remarks.emplace_back(answer == Answer::Yes ? yes : notKnown);
+        };
+        add(facts.conditions, HiddenConditions, ConditionsNotKnown);
+        if (ending == OpenEnding::Said || facts.waitsForProof == Answer::Yes)
+            add(facts.waitsForProof, EndingWaits, EndingNotKnown);
+        return remarks;
     }
 
     /// Writes a signature with the effects, which were checked.
@@ -104,23 +132,29 @@ namespace
                                         std::optional<Scheme> const& type,
                                         Documentation const& documentation)
     {
-        auto const effects = analysis.effectsOf(symbol);
+        auto const facts = analysis.factsOf(symbol);
+        auto const& effects = facts.effects;
         auto const arrows = type ? countArrows(type->types, type->type) : 0;
         auto const isKnown = type && effects && effects->type.arrows.size() == arrows;
-        auto const accessors = effects ? accessorsOf(*effects) : std::string {};
+        auto const accessors = effects ? accessorsOf(symbol, *effects) : std::string {};
         // A value without a function in it can have none.
-        if (isKnown || (type && arrows == 0 && symbol.kind != SymbolKind::Property))
+        auto const isPlain = type && arrows == 0 && symbol.kind != SymbolKind::Property;
+        if (isKnown || isPlain)
         {
             auto const inType =
                 isKnown ? effects->type : EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
             return { .text = front + declarationOf(name, *type, inType, documentation.parameters) + accessors,
                      .effects = {},
-                     .remark = {} };
+                     .remarks = remarksOf(facts, isPlain ? OpenEnding::Unsaid : OpenEnding::Said) };
         }
-        // What is declared counts for callers, whatever the body does.
+        // What is declared counts for callers, whatever the body does. An ending is one of the effects.
+        auto const isDeclared = !documentation.effects.empty();
+        auto remarks = remarksOf(facts, isDeclared ? OpenEnding::Said : OpenEnding::Unsaid);
+        if (!isDeclared)
+            remarks.emplace(remarks.begin(), EffectsNotKnown);
         return { .text = front + name + (type ? ": " + toString(*type) : "") + accessors,
                  .effects = documentation.effects,
-                 .remark = documentation.effects.empty() ? std::string { EffectsNotKnown } : std::string {} };
+                 .remarks = std::move(remarks) };
     }
 
     [[nodiscard]] Signature signatureOf(Analysis const& analysis,
@@ -133,7 +167,7 @@ namespace
             return { .text =
                          documentation.declaration.empty() ? front + symbol.name : documentation.declaration,
                      .effects = documentation.effects,
-                     .remark = {} };
+                     .remarks = {} };
         auto type = analysis.typeOf(symbol);
         if (type && symbol.kind == SymbolKind::Field)
             type = resultOf(*std::move(type));
@@ -149,7 +183,7 @@ namespace
             return withEffects(analysis, symbol, front, full, type, documentation);
         return { .text = front + full + (type ? ": " + toString(*type) : ""),
                  .effects = documentation.effects,
-                 .remark = {} };
+                 .remarks = {} };
     }
 
     /// @return Whether a place is in a comment, or in a string or word of a command, where nothing has the
@@ -231,7 +265,7 @@ std::optional<Hover> hoverAt(Analysis const& analysis, SourcePosition position)
                    .signature = std::move(signature.text),
                    .effects = std::move(signature.effects),
                    .text = std::move(documentation.text),
-                   .remark = std::move(signature.remark) };
+                   .remarks = std::move(signature.remarks) };
 }
 
 std::string toMarkdown(Hover const& hover)
@@ -246,8 +280,7 @@ std::string toMarkdown(Hover const& hover)
             effects += std::format("{}`{}`", effects.empty() ? "" : ", ", effect);
         parts.push_back("Uses " + effects);
     }
-    if (!hover.remark.empty())
-        parts.push_back(hover.remark);
+    parts.append_range(hover.remarks);
     if (!hover.text.empty())
     {
         auto text = std::string {};

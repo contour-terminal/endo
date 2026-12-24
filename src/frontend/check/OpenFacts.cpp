@@ -60,6 +60,14 @@ namespace
                                    [&](typedtree::TypeId part) { return canHoldFunction(types, part); });
     }
 
+    /// @return Whether a function has a condition, in whichever way it is defined.
+    [[nodiscard]] bool isConditioned(syntax::Binding const& binding)
+    {
+        auto const* const lambda = wholeLambdaOf(binding);
+        return hasOwnConditions(binding)
+               || (lambda != nullptr && (haveCondition(lambda->parameters) || isLimited(lambda->type)));
+    }
+
     /// Looks at the code of one definition.
     class BodyWalk: public RuleWalk
     {
@@ -272,11 +280,10 @@ namespace
         {
             if (waits(_file.endings.functions, definition))
                 _waiting.insert(name);
-            auto const* const lambda = wholeLambdaOf(binding);
-            if (hasOwnConditions(binding)
-                || (lambda != nullptr && (haveCondition(lambda->parameters) || isLimited(lambda->type))))
+            if (isConditioned(binding))
                 _conditioned.insert(name);
 
+            auto const* const lambda = wholeLambdaOf(binding);
             auto const& code = lambda == nullptr ? *binding.body : *lambda->body;
             auto walk = BodyWalk { _file, _imported };
             walk.visit(code);
@@ -306,6 +313,56 @@ namespace
 OpenFactsOfFile openFactsOf(TypedFile const& file, ModuleExports const& imported)
 {
     return FactFinder { file, imported }.run();
+}
+
+OpenFacts openFactsOfLocal(TypedFile const& file,
+                           ModuleExports const& imported,
+                           OpenFactsOfFile const& facts,
+                           syntax::Binding const& local,
+                           syntax::Binding const* around)
+{
+    auto const factsOf = [&](std::string const& name) {
+        auto const known = facts.names.find(name);
+        return known == facts.names.end() ? OpenFacts {} : known->second;
+    };
+    auto const noOrOpen = [](bool isOpen) {
+        return isOpen ? Answer::NotKnown : Answer::No;
+    };
+    auto waiting = facts.importWaits;
+    auto isOpen = true;
+    if (around != nullptr)
+    {
+        auto const binding =
+            std::ranges::find(file.resolved.bindings, around->target->id, &ResolvedBinding::node);
+        waiting =
+            binding == file.resolved.bindings.end() ? Answer::NotKnown : factsOf(binding->name).waitsForProof;
+        // It can only give out what the code around it has.
+        auto walk = BodyWalk { file, imported };
+        walk.visit(*around->body);
+        isOpen =
+            walk.hasFunctionWithConditions || std::ranges::any_of(walk.given, [&](std::string const& each) {
+                return mayBe(factsOf(each).conditions);
+            });
+    }
+    auto const* const lambda = wholeLambdaOf(local);
+    auto const type = file.typeOf.find((lambda == nullptr ? local.body : lambda->body)->id);
+    isOpen = isOpen && (type == file.typeOf.end() || canHoldFunction(file.types, type->second));
+    return { .conditions = isConditioned(local) ? Answer::Yes : noOrOpen(isOpen),
+             .isOfOthers = noOrOpen(isOpen),
+             .waitsForProof = noOrOpen(mayBe(waiting)) };
+}
+
+std::string nameOf(syntax::Parameter const& parameter)
+{
+    auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node);
+    return name == nullptr ? std::string {} : name->name;
+}
+
+std::vector<std::string> parameterNamesOf(syntax::Binding const& binding)
+{
+    auto const* const lambda = binding.type ? nullptr : wholeLambdaOf(binding);
+    return (lambda == nullptr ? binding.parameters : lambda->parameters) | std::views::transform(nameOf)
+           | std::ranges::to<std::vector>();
 }
 
 } // namespace endo::frontend

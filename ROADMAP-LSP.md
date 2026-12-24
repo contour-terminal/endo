@@ -109,6 +109,7 @@ These need `EffectChecks::On`, which is not the default yet; until then nothing 
 
 - [x] `textDocument/hover`: the effects of functions, fields, cases and properties, as `uses fs.read`; where they are
       not known, as after an error, it says `effects not known`
+- [x] `textDocument/hover`: says that there are conditions that it does not show, and that an ending waits for a proof
 - [x] `textDocument/codeAction`: one quick fix for each diagnostic with a certain correction, the same that
       `endo check --fix` writes
 - [ ] The effects of a parameter that takes any function, and of local functions that call one

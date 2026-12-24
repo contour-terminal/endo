@@ -83,7 +83,8 @@ EffectsOfFile EffectWalk::run() &&
             known->second.push_back(EffectEdgeId { index });
     for (auto const& body: _bodies)
         _result.bodies.insert_or_assign(body.pattern, effectsOf(body, edgesTo.at(body.node)));
-    _result.main = effectsOf({ .pattern = {}, .node = main, .definition = {} }, edgesTo.at(main));
+    _result.main =
+        effectsOf({ .pattern = {}, .node = main, .definition = {}, .owner = {} }, edgesTo.at(main));
     _result.mismatches = mismatches();
     _result.notKnown = _shapes.unknownPlaces();
     return std::move(_result);
@@ -455,7 +456,8 @@ EffectWalk::Head EffectWalk::headOf(syntax::Binding const& binding, syntax::Let 
     _sharedArrows.emplace(head.arrow, head.pattern);
     _bodies.push_back({ .pattern = head.pattern,
                         .node = head.body,
-                        .definition = isTopLevel ? std::optional { head.pattern } : _definition });
+                        .definition = isTopLevel ? std::optional { head.pattern } : _definition,
+                        .owner = _owner });
     return head;
 }
 
@@ -820,6 +822,10 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
         .causes = {},
         .hasOthers = !value.unknowns.empty(),
     };
+    auto const variables = variablesOf(body.pattern);
+    for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(variables.size())))
+        if (_shown.contains({ body.owner, variables[index] }))
+            result.shown.push_back(index);
     auto sorted = std::vector<EffectEdgeId> { edges.begin(), edges.end() };
     // A reader sees a call, but not what the end of a block does.
     auto const placeOf = [&](EffectEdgeId edge) {

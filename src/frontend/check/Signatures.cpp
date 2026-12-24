@@ -34,9 +34,6 @@ namespace
     /// What a line starts with that says something about the entry above it.
     constexpr auto RemarkStart = std::string_view { "#   " };
 
-    /// Says that a name has more conditions than those that are written below it.
-    constexpr auto HiddenConditions = std::string_view { "has conditions that are not shown here" };
-
     /// Joins the entries of a file.
     class SignatureWriter
     {
@@ -149,7 +146,7 @@ namespace
                     if (isHidden(path, binding.target->id))
                         continue;
                     addComment(_values, line);
-                    addDefinition(path, parametersOf(binding));
+                    addDefinition(path, parameterNamesOf(binding));
                     addReading(path);
                     addConditions(path, binding);
                     addEnding(path);
@@ -209,7 +206,7 @@ namespace
         void addEnding(std::string const& path)
         {
             if (mayBe(_facts.names.at(path).waitsForProof))
-                addRemark("whether it ends waits for a proof");
+                addRemark(EndingWaits);
         }
 
         /// Writes a name with its type, and says so if something about it is not known.
@@ -483,23 +480,6 @@ namespace
 
         // }}}
         // {{{ Definitions
-
-        /// @return The names of the parameters, an empty one for a pattern; none for a value,
-        ///         and for a `fun` with a type in front: then that one counts, and it has no names.
-        [[nodiscard]] static std::vector<std::string> parametersOf(syntax::Binding const& binding)
-        {
-            auto const* const lambda = binding.type ? nullptr : wholeLambdaOf(binding);
-            auto names = std::vector<std::string> {};
-            for (auto const& parameter: lambda == nullptr ? binding.parameters : lambda->parameters)
-                names.push_back(nameOf(parameter));
-            return names;
-        }
-
-        [[nodiscard]] static std::string nameOf(syntax::Parameter const& parameter)
-        {
-            auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node);
-            return name == nullptr ? std::string {} : name->name;
-        }
 
         /// @return Whether a later definition has the same name, so that nobody can use this one.
         [[nodiscard]] bool isHidden(std::string const& path, syntax::NodeId node) const

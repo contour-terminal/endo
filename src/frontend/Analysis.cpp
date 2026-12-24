@@ -426,10 +426,10 @@ EffectChecks Analysis::effectChecks() const noexcept
     return _data->file.examined.effects;
 }
 
-std::optional<ValueEffects> Analysis::effectsOf(Symbol const& symbol) const
+SymbolFacts Analysis::factsOf(Symbol const& symbol) const
 {
-    return effectChecks() == EffectChecks::On ? effectsOfSymbol(*this, _data->catalogue, symbol)
-                                              : std::nullopt;
+    return effectChecks() == EffectChecks::On ? factsOfSymbol(*this, _data->catalogue, symbol)
+                                              : SymbolFacts {};
 }
 
 Analyzer::Analyzer(Catalogue const& catalogue, ModuleSource& modules, EffectChecks effects):

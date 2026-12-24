@@ -503,7 +503,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
     if (name)
     {
         _sharedArrows.emplace(body, name->first);
-        _bodies.push_back({ .pattern = name->first, .node = body, .definition = _definition });
+        _bodies.push_back(
+            { .pattern = name->first, .node = body, .definition = _definition, .owner = _owner });
     }
     auto shape = result;
     auto arrow = body;
@@ -531,7 +532,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Placeholde
     if (name)
     {
         _sharedArrows.emplace(body, name->first);
-        _bodies.push_back({ .pattern = name->first, .node = body, .definition = _definition });
+        _bodies.push_back(
+            { .pattern = name->first, .node = body, .definition = _definition, .owner = _owner });
     }
     return { .shape = _shapes.make(ShapeKind::Function, { parameter, result }, body) };
 }
