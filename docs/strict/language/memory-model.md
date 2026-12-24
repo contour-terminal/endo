@@ -101,18 +101,36 @@ there is a warning: `nobody is known to close 'file'`. A file that stays open is
 while it is in use loses data. The warning comes for
 
 - a value that is sometimes new and sometimes belongs to another name;
-- what a function gives that is a parameter or a field of a record, since nobody knows what it does;
+- what a function gives that is a parameter, a `let mut`, or a part of a record, list or tuple, since nobody knows
+  what it does;
+- a file that such a function in a record, list or tuple can give out;
+- a file next to code that may use it, as in `| Some (file, lines) -> lines` for a `seq` of its lines: they are read
+  after the arm;
 - a file that a function may leave out or give several times, such as `filter`, `head`, `xs[0]` and `replicate`;
 - a name for one of several files, as in `let manual k = if wanted then a else b`, if it is given on;
 - a file that a function which is passed on gives, as in `map (fun n -> (n, file)) [1; 2]`;
-- what an arm of a `try` takes out of an `Error`.
+- what an arm of a `try` takes out of an `Error`;
+- the files of a list that a `for` goes through, if one of the above holds for the list.
 
 There is also a warning for a new file that no name takes: `| Ok _ -> …`, a `_` behind arms that do not take the file,
 `ignore (File.open …)`, `(File.open …).isOk`, or one that is passed directly to a function other than `File.close`.
-Nothing in the program closes such a file, unless that function does.
+Nothing in the program closes such a file, unless that function does. `for r in map openLog folders do match r with …`
+has one, too: the arms only look at what belongs to `r`. Open each file inside of the loop instead.
 
 A `let use` closes its value in any case. If that belongs to a name outside of the function, such as `log` at the top
 level, there is a warning, since others can still use it.
+
+So a function that lends a file to another one closes it with `let use`:
+
+<!-- endo-no-check -->
+```endo
+let withFile (path: str) (work: FileHandle -> 'a): result<'a, str> =
+    let use file = (File.open path "r")?
+    Ok (work file)
+```
+
+There is no warning for this, nor if `File.close file` stands on each way through the body. But nobody checks what `work`
+gives back: `withFile path (fun file -> file)` gives a file that is closed.
 
 **`let manual`** says that the program closes the value itself, with `File.close`. `endo check` does not test
 whether it does. It counts these places in the line `manual resources`, so that they can be looked at.

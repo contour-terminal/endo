@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A file stays open while a function that something holds, or code next to it, can still use it
+# expect: Ok Some "one"
+# expect: Ok Some "two"
+# expect: Ok Some "one"
+# expect: Ok Some "one"
+# expect: Ok Some "one"
+# mode: check
+
+uses console, fs.read, fs.write, env
+
+type Source = { get: unit -> option<FileHandle> }
+
+let path = $"{Path.temporary_directory ()}/endo_test_file_closed_not_sure.txt"
+
+ignore (File.writeAll path "one\ntwo\n")
+
+let assigned (log: FileHandle): unit uses console, fs.read, fs.write =
+    let mut get: unit -> option<FileHandle> = fun () -> None
+    get <- (fun () -> Some log)
+    match get () with
+    | Some file -> println (File.readLine file)
+    | None -> ()
+    println (File.readLine log)
+
+let held (path: str): option<FileHandle> uses fs.read, fs.write =
+    match File.open path "r" with
+    | Ok file ->
+        let source = { get = fun () -> Some file }
+        source.get ()
+    | Error _ -> None
+
+let withLines (path: str): option<(FileHandle, seq<result<option<str>, str>>)> uses fs.read, fs.write =
+    match File.open path "r" with
+    | Ok file -> Some (file, seq { yield (File.readLine file) })
+    | Error _ -> None
+
+let lines (path: str): seq<result<option<str>, str>> uses fs.read, fs.write =
+    match withLines path with
+    | Some (_file, all) -> all
+    | None -> seq {}
+
+let withFile (path: str) (work: FileHandle -> 'a): result<'a, str> uses fs.read, fs.write =
+    let use file = (File.open path "r")?
+    Ok (work file)
+
+let run (): result<unit, str> uses console, fs.read, fs.write =
+    let use log = (File.open path "r")?
+    assigned log
+    Ok ()
+
+ignore (run ())
+match held path with
+| Some file -> println (File.readLine file)
+| None -> ()
+for line in lines path do println line
+match withFile path (fun file -> File.readLine file) with
+| Ok line -> println line
+| Error message -> println message
+ignore (File.delete path)
