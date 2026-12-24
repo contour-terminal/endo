@@ -243,12 +243,20 @@ namespace
             return nullptr;
         }
 
+        /// @return Whether a `uses` has the word `diverge`. That `process` implies it is about the programs
+        /// that
+        ///         run, and not about a loop or recursion of the function's own.
+        [[nodiscard]] static bool saysDiverge(std::optional<syntax::EffectList> const& uses)
+        {
+            return uses && effectsIn(*uses).contains(Effect::Diverge);
+        }
+
         /// Notes the function that has a loop or recursion which may never end, if it does not say so.
         void addEndless(BodyEffects const& body)
         {
             auto const* const repetition = repetitionIn(body);
             auto const* const owner = repetition == nullptr ? nullptr : ownerOf(repetition->range);
-            if (owner == nullptr || allowedBy(owner->binding->clauses.uses).contains(Effect::Diverge))
+            if (owner == nullptr || saysDiverge(owner->binding->clauses.uses))
                 return;
             auto const id = owner->binding->target->id;
             _endless.emplace(id, id);
@@ -459,6 +467,9 @@ namespace
                           : missingIn(*body, allowedBy(binding.clauses.uses)).contains(Effect::Diverge);
             if (isDivergeMissing)
                 missing = missing | EffectSet { Effect::Diverge };
+            // It has to be said, also if another effect implies it.
+            auto const ownDiverge =
+                isEndless && isDivergeMissing ? EffectSet { Effect::Diverge } : EffectSet {};
             auto const idle = definition.reach == Reach::Exported ? IdleEffects::Kept : _idle;
             declare({ .body = *body,
                       .uses = binding.clauses.uses,
@@ -473,7 +484,7 @@ namespace
                       .place = {},
                       .range = binding.target->range,
                       .definition = id,
-                      .missing = typedtree::shortest(missing) });
+                      .missing = typedtree::shortest(missing) | ownDiverge });
         }
 
         /// @return What a `let f = fun …` has to say in its type. Only a person writes that.
@@ -495,7 +506,11 @@ namespace
             }
             if (_place == EffectPlace::TypedLine || (_syntax.uses && hasUnknownName(*_syntax.uses)))
                 return;
-            auto const missing = typedtree::shortest(missingIn(main, allowedBy(_syntax.uses)));
+            auto const* const repetition = repetitionIn(main);
+            auto const isOwn =
+                repetition != nullptr && ownerOf(repetition->range) == nullptr && !saysDiverge(_syntax.uses);
+            auto const ownDiverge = isOwn ? EffectSet { Effect::Diverge } : EffectSet {};
+            auto const missing = typedtree::shortest(missingIn(main, allowedBy(_syntax.uses))) | ownDiverge;
             auto const reasons = reasonsFor(main.causes, missing);
             declare(
                 { .body = main,
@@ -556,10 +571,12 @@ namespace
                         && (!_mistakes.at(*mistake).canWiden
                             || (info.effect == Effect::Diverge && _endless.contains(*mistake))))
                         needed = needed - EffectSet { info.effect };
-            auto const isDeclared = allowedBy(declaration.uses).contains(Effect::Diverge);
+            auto const isOfOthers = body.effects.own.contains(Effect::Diverge)
+                                    && !mayRepeatForever(declaration) && !mistakeIn(body, Effect::Diverge);
             // As long as anything may never end without saying so, a declaration can be about that.
-            if ((declaration.missing.contains(Effect::Diverge) && !mayRepeatForever(declaration))
-                || (isDeclared && (body.effects.own.contains(Effect::Diverge) || !_endless.empty())))
+            if (isOfOthers
+                || (saysDiverge(declaration.uses)
+                    && (body.effects.own.contains(Effect::Diverge) || !_endless.empty())))
                 needed = needed | diverge;
             return needed;
         }
@@ -639,6 +656,17 @@ namespace
                    | std::ranges::to<std::vector>();
         }
 
+        /// @param uses A text that ends with a `uses` without `diverge`.
+        /// @return It with the word, also if another effect implies it.
+        [[nodiscard]] static std::string withDiverge(std::string uses)
+        {
+            constexpr auto None = std::string_view { "none" };
+            if (!uses.ends_with(None))
+                return uses + ", diverge";
+            uses.resize(uses.size() - None.size());
+            return uses + "diverge";
+        }
+
         [[nodiscard]] std::string hintFor(Declaration const& declaration,
                                           std::vector<EffectReason> const& reasons)
         {
@@ -654,7 +682,7 @@ namespace
                                    declaration.uses ? std::string_view {} : declaration.place,
                                    declaration.corrected(needed).text);
             auto const measure = measureAt(endless->cause.range);
-            auto const otherwise = declaration.corrected(needed | diverge).text;
+            auto const otherwise = withDiverge(declaration.corrected(needed - diverge).text);
             if (reasons.size() > 1)
                 return measure.empty() ? std::format("write: {}", otherwise)
                                        : std::format("write: {}, and: decreases {}",

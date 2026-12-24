@@ -1028,3 +1028,47 @@ TEST_CASE("EffectRules: messages about endings name what does not end", "[fronte
                 "    uses console, diverge = watch ()\n" },
           });
 }
+
+TEST_CASE("EffectRules: 'process' does not hide a loop of one's own", "[frontend][effects][fixes]")
+{
+    constexpr auto OfLoop =
+        std::string_view { "{} {} may never finish, since nothing shows that the loop in line {} "
+                           "ends | write 'decreases …' at the start of its body, or: uses "
+                           "process, diverge\n" };
+    constexpr auto Loop = std::string_view { "let mut i = 9\nwhile i > 5 do i <- i + 1\n& git status\n" };
+    auto const both =
+        std::string { "2:1 this script may never finish, since nothing shows that the loop in line 2 "
+                      "ends | write: uses process, diverge\n"
+                      "note 3:3 it also uses process, since it runs 'git' in line 3\n" };
+    auto const fixed = std::format("uses process\n\n{}", Loop);
+    check(Script,
+          {
+              { Loop, both, fixed },
+              { fixed, std::format(OfLoop, "1:1", "this script", 4), "" },
+              { std::format("uses process, diverge\n\n{}", Loop), "", "" },
+              // `process` goes, since nothing needs it, but nothing takes its place.
+              { "uses process\n\nprintln 1\nwhile true do ()\n",
+                "1:1 this script may never finish, since nothing shows that the loop in line 4 ends | write "
+                "'decreases …' at the start of its body, or: uses console, diverge\n",
+                "" },
+          });
+    check(Module,
+          {
+              { "let f (): unit\n    uses process\n  = while true do ()\nlet g (): unit\n    uses process\n  "
+                "= f ()\n",
+                std::format(OfLoop, "1:5", "'f'", 3),
+                "" },
+              { "let rec gcd (a: i64) (b: i64): i64\n    uses process\n  = if b == 0 then a else gcd b (a % "
+                "b)\n",
+                "1:9 'gcd' may never finish, since it calls itself in line 3 and nothing shows that this "
+                "ends | "
+                "write: decreases b, or: uses process, diverge\n",
+                "" },
+              // A program can run for ever as well, so who calls one has said enough.
+              { "let f (): unit\n    uses diverge\n  = while true do ()\nlet g (): unit\n    uses process\n  "
+                "= f ()\n",
+                "",
+                "" },
+              { "let f (xs: seq<i64>): unit\n    uses process\n  = for x in xs do ()\n", "", "" },
+          });
+}
