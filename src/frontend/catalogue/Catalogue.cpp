@@ -134,7 +134,7 @@ namespace
     }
 
     /// Reports the contracts and assertions in a part of a program and below it, since nothing checks them
-    /// yet.
+    /// yet. A `decreases` is allowed: it says why a function ends, and what the function does stays the same.
     class ContractFinder
     {
       public:
@@ -144,7 +144,8 @@ namespace
         void operator()(syntax::Clauses const& clauses) const
         {
             for (auto const& clause: clauses.conditions)
-                _diagnostics.error(clause.range, std::string { NoContracts });
+                if (clause.kind != syntax::ClauseKind::Decreases)
+                    _diagnostics.error(clause.range, std::string { NoContracts });
         }
 
         void operator()(syntax::Expr const& expr) const { syntax::forEachChild(expr, *this); }

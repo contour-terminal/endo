@@ -441,8 +441,9 @@ TEST_CASE("Endings: the functions of the library")
         for (auto const& entry: std::views::split(textOf(file, endings), std::string_view { ", " }))
             if (auto const text = std::string_view { entry }; !text.empty() && !text.ends_with(" Shown"))
                 others += std::format("{}\n", text);
-        CHECK_THAT(others,
-                   Equals(name == "Prelude.endo" ? "replicateOnto WaitsForProof\nmergeAll NotShown\n" : ""));
+        CHECK_THAT(
+            others,
+            Equals(name == "Prelude.endo" ? "replicateOnto WaitsForProof\nmergeAll WaitsForProof\n" : ""));
         CHECK(endings.functions.empty() == (name != "Prelude.endo"));
     }
 }

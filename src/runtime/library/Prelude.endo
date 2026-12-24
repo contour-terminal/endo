@@ -252,7 +252,9 @@ let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, '
     | first :: second :: rest -> mergePairs (mergeOnto [] first second :: taken) rest
 
 /// Merges sorted lists until one is left.
-let rec private mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)> =
+let rec private mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)>
+    decreases length runs
+  =
     match runs with
     | [] -> []
     | [only] -> only
