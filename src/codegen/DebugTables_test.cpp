@@ -116,39 +116,43 @@ TEST_CASE("DebugTables.variables")
     for (auto const& row: std::vector<Row> {
              // let countdown (start: i64): i64 =
              //     let mut n = start
-             { .function = "countdown", .place = { 5, 5 }, .shown = { "parameter start box_i64" } },
              { .function = "countdown",
-               .place = { 6, 5 },
+               .place = { .line = 5, .column = 5 },
+               .shown = { "parameter start box_i64" } },
+             { .function = "countdown",
+               .place = { .line = 6, .column = 5 },
                .shown = { "parameter start box_i64", "local n box_i64" } },
              { .function = "countdown",
-               .place = { 9, 5 },
+               .place = { .line = 9, .column = 5 },
                .shown = { "parameter start box_i64", "local n box_i64" } },
              // The variable of a loop, and that of the next one.
              { .function = "total",
-               .place = { 14, 9 },
+               .place = { .line = 14, .column = 9 },
                .shown = { "parameter numbers cell", "local sum ref", "local n box_i64" } },
              { .function = "total",
-               .place = { 17, 9 },
+               .place = { .line = 17, .column = 9 },
                .shown = { "parameter numbers cell", "local sum ref", "local i box_i64" } },
              { .function = "total",
-               .place = { 19, 5 },
+               .place = { .line = 19, .column = 5 },
                .shown = { "parameter numbers cell", "local sum ref" } },
              // fun n -> sum.value <- sum.value + n
              { .function = "total#lambda",
-               .place = { 18, 20 },
+               .place = { .line = 18, .column = 20 },
                .shown = { "parameter n box_i64", "captured sum ref" } },
              // lazy (n * n)
-             { .function = "later#lazy", .place = { 32, 39 }, .shown = { "captured n box_i64" } },
+             { .function = "later#lazy",
+               .place = { .line = 32, .column = 39 },
+               .shown = { "captured n box_i64" } },
              // let rec even … and odd …
              { .function = "even",
-               .place = { 35, 47 },
+               .place = { .line = 35, .column = 47 },
                .shown = { "parameter k box_i64", "captured odd function" } },
              { .function = "parity",
-               .place = { 37, 8 },
+               .place = { .line = 37, .column = 8 },
                .shown = { "parameter n box_i64", "local even function", "local odd function" } },
              // fun y -> fun z -> x + y + z
              { .function = "adder#lambda#lambda",
-               .place = { 42, 59 },
+               .place = { .line = 42, .column = 59 },
                .shown = { "parameter z box_i64", "captured x box_i64", "captured y box_i64" } },
          })
     {

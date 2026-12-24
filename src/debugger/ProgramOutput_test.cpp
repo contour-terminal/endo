@@ -22,9 +22,9 @@ TEST_CASE("TextDecoder.replaces_what_is_no_character")
                          "b\x80")
           == "a\uFFFDb\uFFFD");
     // The next character shows that the first will never be complete.
-    CHECK(decoder.decode("\xE2\x82") == "");
+    CHECK(decoder.decode("\xE2\x82").empty());
     CHECK(decoder.decode("x") == "\uFFFD\uFFFDx");
-    CHECK(decoder.decode("\xF0\x9F") == "");
+    CHECK(decoder.decode("\xF0\x9F").empty());
     CHECK(decoder.finish() == "\uFFFD");
     CHECK(decoder.finish().empty());
 }

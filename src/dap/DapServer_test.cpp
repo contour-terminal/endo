@@ -134,9 +134,9 @@ class Editor
         };
         if (auto const known = std::ranges::find_if(events, isIt); known != events.end())
         {
-            auto const found = *known;
+            auto body = known->value("body", json {});
             events.erase(events.begin(), std::next(known));
-            return found.value("body", json {});
+            return body;
         }
         return readUntil(isIt).value("body", json {});
     }
@@ -147,7 +147,8 @@ class Editor
     {
         REQUIRE(ask("initialize").at("success") == true);
         launch["program"] = File;
-        REQUIRE(ask("launch", std::move(launch)).at("success") == true);
+        auto const launched = ask("launch", std::move(launch));
+        REQUIRE(launched.at("success") == true);
         waitFor("initialized");
         if (!breakpoints.empty())
             std::ignore = setBreakpoints(breakpoints);

@@ -115,8 +115,12 @@ class ProgramOutput final: public runtime::Host
     /// Tells what is in the pipes now. Only with the lock.
     void drain() noexcept;
 
+    /// Starts the threads that read the pipes. Once, and not from the constructor: if one of them cannot be
+    /// started, the destructor ends the other.
+    void startPumps();
+
     /// Reads a pipe until the end of this object.
-    void pump(std::stop_token const& stop, Channel& channel) noexcept;
+    void pump(Channel& channel) noexcept;
 
     IDebugEvents* _events;                  ///< Never null.
     std::unique_ptr<platform::Pipe> _input; ///< Only its reader is open.
@@ -125,8 +129,9 @@ class ProgramOutput final: public runtime::Host
     std::atomic<uint32_t> _waiting = 0;     ///< How many wait for a Turn.
     bool _hasEnded = false;                 ///< Whether the end was told.
     std::atomic<Ending> _ending = Ending::NotAsked; ///< How the program is to end.
-    bool _isPressSeen = false;          ///< Whether the program has seen the press for Ending::WithCleanup.
-    std::array<std::jthread, 2> _pumps; ///< One for each channel; last, so that they end first.
+    bool _isPressSeen = false;         ///< Whether the program has seen the press for Ending::WithCleanup.
+    std::atomic<bool> _isOver = false; ///< Whether this object ends, and the threads with it.
+    std::array<std::thread, 2> _pumps; ///< One for each channel.
 };
 
 } // namespace endo::debugger

@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -90,7 +91,7 @@ namespace
     {
         auto const found = arguments.find(name);
         auto const count = found == arguments.end() || found->is_null() ? 0 : found->get<int64_t>();
-        return count <= 0 || count > All ? fallback : static_cast<uint32_t>(count);
+        return count <= 0 || std::cmp_greater(count, All) ? fallback : static_cast<uint32_t>(count);
     }
 } // namespace
 
@@ -164,12 +165,20 @@ void DapServer::answer(json const& message)
         message.at("command").get_to(request.command);
         auto const command = std::ranges::find(commands(), request.command, &Command::name);
         if (command == commands().end())
-            return _channel.refuse(request,
-                                   std::format("Endo's debugger does not support '{}'", request.command));
+        {
+            _channel.refuse(request, std::format("Endo's debugger does not support '{}'", request.command));
+            return;
+        }
         if (command->needs != Needs::Nothing && !_isInitialized)
-            return _channel.refuse(request, "'initialize' has to come first");
+        {
+            _channel.refuse(request, "'initialize' has to come first");
+            return;
+        }
         if (command->needs == Needs::Program && !_session)
-            return _channel.refuse(request, "no program was launched");
+        {
+            _channel.refuse(request, "no program was launched");
+            return;
+        }
         auto const found = message.find("arguments");
         (this->*command->handler)(request,
                                   found != message.end() && found->is_object() ? *found : json::object());
@@ -188,7 +197,10 @@ void DapServer::initialize(Request const& request, json const& arguments)
 {
     _client = arguments.get<InitializeArguments>();
     if (_client.pathFormat != "path")
-        return _channel.refuse(request, "Endo's debugger knows files only by their paths");
+    {
+        _channel.refuse(request, "Endo's debugger knows files only by their paths");
+        return;
+    }
     _isInitialized = true;
     // What is not named here is not supported.
     _channel.respond(request,
@@ -198,7 +210,10 @@ void DapServer::initialize(Request const& request, json const& arguments)
 void DapServer::launch(Request const& request, json const& arguments)
 {
     if (_session)
-        return _channel.refuse(request, "the program was launched already");
+    {
+        _channel.refuse(request, "the program was launched already");
+        return;
+    }
     auto const wanted = arguments.get<LaunchArguments>();
     _isDebugging = !wanted.noDebug;
     auto session =
@@ -209,8 +224,11 @@ void DapServer::launch(Request const& request, json const& arguments)
                                                                               : debugger::StopAtStart::No },
                           *this);
     if (!session)
-        return _channel.refuse(
-            request, session.error() | std::views::join_with('\n') | std::ranges::to<std::string>());
+    {
+        _channel.refuse(request,
+                        session.error() | std::views::join_with('\n') | std::ranges::to<std::string>());
+        return;
+    }
     _session = *std::move(session);
     _channel.respond(request);
     // Only now the lines are known that a breakpoint can be at.
@@ -226,7 +244,10 @@ void DapServer::configurationDone(Request const& request, json const& /*argument
 {
     _channel.answerFirst([&] {
         if (auto const started = _session->start(); !started)
-            return _channel.refuse(request, describe(started.error()));
+        {
+            _channel.refuse(request, describe(started.error()));
+            return;
+        }
         _channel.respond(request);
     });
 }
@@ -240,6 +261,7 @@ void DapServer::setBreakpoints(Request const& request, json const& arguments)
 std::vector<Breakpoint> DapServer::breakpointsFor(SetBreakpointsArguments const& wanted)
 {
     auto const firstLine = _client.linesStartAt1 ? 1 : 0;
+    auto const wishes = std::span { Wishes };
     auto answers = std::vector<Breakpoint> {};
     auto lines = std::vector<uint32_t> {};
     auto positions = std::vector<std::size_t> {}; // of the answers for them
@@ -247,13 +269,19 @@ std::vector<Breakpoint> DapServer::breakpointsFor(SetBreakpointsArguments const&
     {
         answers.push_back({ .id = 0, .verified = false, .line = breakpoint.line, .message = {} });
         auto const wish = std::ranges::find_if(
-            Wishes, [&](Wish const& it) { return !(breakpoint.*it.text).value_or("").empty(); });
+            wishes, [&](Wish const& it) { return !(breakpoint.*it.text).value_or("").empty(); });
         if (!_isDebugging)
+        {
             answers.back().message = "the program runs without the debugger";
-        else if (wish != Wishes.end())
+        }
+        else if (wish != wishes.end())
+        {
             answers.back().message = wish->refusal;
+        }
         else if (breakpoint.line < firstLine)
+        {
             answers.back().message = "there is no such line";
+        }
         else
         {
             lines.push_back(static_cast<uint32_t>(breakpoint.line - firstLine + 1));
@@ -290,10 +318,14 @@ void DapServer::setNoBreakpoints(Request const& request, json const& arguments)
 
 void DapServer::resume(Request const& request, json const& /*arguments*/)
 {
-    auto const command = std::ranges::find(ResumeCommands, request.command, &ResumeCommand::name);
+    auto const known = std::span { ResumeCommands };
+    auto const command = std::ranges::find(known, request.command, &ResumeCommand::name);
     _channel.answerFirst([&] {
         if (auto const resumed = _session->resume(command->kind); !resumed)
-            return _channel.refuse(request, describe(resumed.error()));
+        {
+            _channel.refuse(request, describe(resumed.error()));
+            return;
+        }
         _channel.respond(request,
                          command->kind == ResumeKind::Continue ? json { { "allThreadsContinued", true } }
                                                                : json {});
@@ -303,7 +335,10 @@ void DapServer::resume(Request const& request, json const& /*arguments*/)
 void DapServer::pause(Request const& request, json const& /*arguments*/)
 {
     if (!_isDebugging)
-        return _channel.refuse(request, "the program runs without the debugger");
+    {
+        _channel.refuse(request, "the program runs without the debugger");
+        return;
+    }
     _channel.answerFirst([&] {
         _session->pause();
         _channel.respond(request);
@@ -321,7 +356,10 @@ void DapServer::stackTrace(Request const& request, json const& arguments)
     auto const first = countIn(arguments, "startFrame", 0);
     auto const stack = _session->stack(first, countIn(arguments, "levels", All));
     if (!stack)
-        return _channel.refuse(request, describe(stack.error()));
+    {
+        _channel.refuse(request, describe(stack.error()));
+        return;
+    }
     auto frames = std::vector<StackFrame> {};
     for (auto const& [index, frame]: std::views::enumerate(stack->frames))
     {
@@ -345,10 +383,14 @@ void DapServer::stackTrace(Request const& request, json const& arguments)
 void DapServer::scopes(Request const& request, json const& arguments)
 {
     auto const id = arguments.at("frameId").get<int64_t>();
-    auto const found = id < 1 || id > All ? std::unexpected { debugger::Refusal::NoSuchFrame }
-                                          : _session->scopes(static_cast<uint32_t>(id - 1));
+    auto const found = id < 1 || std::cmp_greater(id, All)
+                           ? std::unexpected { debugger::Refusal::NoSuchFrame }
+                           : _session->scopes(static_cast<uint32_t>(id - 1));
     if (!found)
-        return _channel.refuse(request, describe(found.error()));
+    {
+        _channel.refuse(request, describe(found.error()));
+        return;
+    }
     _channel.respond(
         request, { { "scopes", *found | std::views::transform(scopeOf) | std::ranges::to<std::vector>() } });
 }
@@ -359,7 +401,10 @@ void DapServer::variables(Request const& request, json const& arguments)
     auto const found =
         _session->variables(group, countIn(arguments, "start", 0), countIn(arguments, "count", All));
     if (!found)
-        return _channel.refuse(request, describe(found.error()));
+    {
+        _channel.refuse(request, describe(found.error()));
+        return;
+    }
     auto shown = std::vector<Variable> {};
     for (auto const& variable: *found)
         shown.push_back({ .name = variable.name,

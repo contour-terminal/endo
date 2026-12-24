@@ -32,9 +32,8 @@ SharedModule::~SharedModule() = default;
 
 SharedModule::Loaded const& SharedModule::loadedFor(api::ExecutionEngine kind, api::DebugCode debugCode) const
 {
-    auto const& place = kind == api::ExecutionEngine::Compiled ? _native
-                        : debugCode == api::DebugCode::Emitted ? _debugged
-                                                               : _interpreted;
+    auto const& interpreted = debugCode == api::DebugCode::Emitted ? _debugged : _interpreted;
+    auto const& place = kind == api::ExecutionEngine::Compiled ? _native : interpreted;
     auto& loaded = *place;
     std::call_once(loaded.once, [&] {
         auto const& engine = sharedRuntime(kind, debugCode).engine;

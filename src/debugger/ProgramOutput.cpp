@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <functional>
 #include <ranges>
 #include <utility>
 
@@ -87,8 +86,10 @@ std::expected<std::unique_ptr<ProgramOutput>, std::string> ProgramOutput::create
         return std::unexpected { std::string { "cannot create pipes for the output of commands" } };
     // Whoever reads finds the end.
     (*input)->closeWriter();
-    return std::unique_ptr<ProgramOutput> { new ProgramOutput {
+    auto all = std::unique_ptr<ProgramOutput> { new ProgramOutput {
         events, *std::move(input), *std::move(output), *std::move(errors) } };
+    all->startPumps();
+    return all;
 }
 
 ProgramOutput::ProgramOutput(IDebugEvents& events,
@@ -98,13 +99,23 @@ ProgramOutput::ProgramOutput(IDebugEvents& events,
     _events { &events },
     _input { std::move(input) },
     _channels { Channel { .kind = OutputKind::Output, .pipe = std::move(output), .decoder = {} },
-                Channel { .kind = OutputKind::Errors, .pipe = std::move(errors), .decoder = {} } },
-    _pumps { std::jthread { std::bind_front(&ProgramOutput::pump, this), std::ref(_channels[0]) },
-             std::jthread { std::bind_front(&ProgramOutput::pump, this), std::ref(_channels[1]) } }
+                Channel { .kind = OutputKind::Errors, .pipe = std::move(errors), .decoder = {} } }
 {
 }
 
-ProgramOutput::~ProgramOutput() = default;
+void ProgramOutput::startPumps()
+{
+    for (auto const& [thread, channel]: std::views::zip(_pumps, _channels))
+        thread = std::thread { [this, &channel] { pump(channel); } };
+}
+
+ProgramOutput::~ProgramOutput()
+{
+    _isOver = true;
+    for (auto& thread: _pumps)
+        if (thread.joinable())
+            thread.join();
+}
 
 commands::StandardHandles ProgramOutput::streams() const noexcept
 {
@@ -177,23 +188,18 @@ void ProgramOutput::drain() noexcept
         // One that writes without end in the background does not hold up the others.
         for ([[maybe_unused]] auto const chunk: std::views::iota(0, MostChunks))
         {
-            if (platform::waitForInput(channel.pipe->reader(), std::chrono::milliseconds { 0 })
-                != platform::InputState::Ready)
+            auto const count = platform::readAvailable(channel.pipe->reader(), bytes);
+            if (count == 0)
                 break;
-            auto const count =
-                core::platform::platformRead(channel.pipe->reader(), bytes.data(), bytes.size());
-            if (count <= 0)
-                break;
-            auto const text =
-                channel.decoder.decode(std::string_view { bytes.data(), static_cast<std::size_t>(count) });
+            auto const text = channel.decoder.decode(std::string_view { bytes.data(), count });
             if (!text.empty() && !_hasEnded)
                 _events->onOutput(channel.kind, text);
         }
 }
 
-void ProgramOutput::pump(std::stop_token const& stop, Channel& channel) noexcept
+void ProgramOutput::pump(Channel& channel) noexcept
 {
-    while (!stop.stop_requested())
+    while (!_isOver)
         switch (platform::waitForInput(channel.pipe->reader(), LookInterval))
         {
             case platform::InputState::Waiting: break;

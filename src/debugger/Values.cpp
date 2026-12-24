@@ -224,7 +224,10 @@ namespace
             if (text.isFull())
                 return;
             if (depth == MaxDepth)
-                return text.append("…");
+            {
+                text.append("…");
+                return;
+            }
             auto const scope = api::RootScope { store() };
             auto const kind = kindOf(value);
             if (!kind || !writeKind(text, *kind, value, depth))
@@ -304,7 +307,8 @@ namespace
                 if (text.isFull())
                     return true;
             }
-            text.append(!isRecord ? ")" : fields->empty() ? "}" : " }");
+            auto const endOfRecord = std::string_view { fields->empty() ? "}" : " }" };
+            text.append(isRecord ? endOfRecord : ")");
             return true;
         }
 
