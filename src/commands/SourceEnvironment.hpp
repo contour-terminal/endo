@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <commands/Pipeline.hpp>
 
 namespace endo::commands
@@ -57,6 +58,6 @@ inline constexpr auto VariablesMark = std::string_view { "--- endo: variables 2f
 /// @param services What it needs.
 /// @return What the script wrote, or how it ended. If it fails, its variables count all the same, unless it
 ///         calls `exit`.
-[[nodiscard]] PipelineResult takeEnvironmentOf(std::span<std::string const> arguments, Services& services);
+[[nodiscard]] PipelineResult takeEnvironmentOf(std::span<CommandWord const> arguments, Services& services);
 
 } // namespace endo::commands

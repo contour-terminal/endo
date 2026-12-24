@@ -14,36 +14,37 @@ namespace
 
     /// Consumes the value for an option that requires one, returning the consumed string
     /// or an error describing the missing operand.
-    std::expected<std::string, std::string> takeValue(std::span<std::string const> args,
+    std::expected<std::string, std::string> takeValue(std::span<commands::CommandWord const> args,
                                                       size_t& i,
                                                       std::string_view flag)
     {
         if (i + 1 >= args.size())
             return std::unexpected(std::format("pgrep: option requires an argument -- '{}'", flag));
         ++i;
-        return args[i];
+        return args[i].text;
     }
 
 } // namespace
 
-std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<std::string const> args)
+std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<commands::CommandWord const> args)
 {
     auto opts = PgrepOptions {};
 
     for (size_t i = 0; i < args.size(); ++i)
     {
-        auto const& arg = args[i];
+        auto const& word = args[i];
+        auto const& arg = word.text;
 
-        if (arg == "-h" || arg == "--help")
+        if (word.is("-h") || word.is("--help"))
         {
             opts.showHelp = true;
             return opts;
         }
 
-        if (arg == "--")
+        if (word.isEndOfOptions())
         {
             if (i + 1 < args.size())
-                opts.pattern = args[i + 1];
+                opts.pattern = args[i + 1].text;
             if (i + 2 < args.size())
                 return std::unexpected(std::string("pgrep: too many arguments"));
             if (opts.pattern.empty())
@@ -51,48 +52,48 @@ std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<std::string co
             return opts;
         }
 
-        if (arg == "-f")
+        if (word.is("-f"))
         {
             opts.fullMatch = true;
             continue;
         }
-        if (arg == "-x")
+        if (word.is("-x"))
         {
             opts.exactMatch = true;
             continue;
         }
-        if (arg == "-i")
+        if (word.is("-i"))
         {
             opts.caseInsensitive = true;
             continue;
         }
-        if (arg == "-v")
+        if (word.is("-v"))
         {
             opts.invert = true;
             continue;
         }
-        if (arg == "-c")
+        if (word.is("-c"))
         {
             opts.countOnly = true;
             continue;
         }
-        if (arg == "-l")
+        if (word.is("-l"))
         {
             opts.listName = true;
             continue;
         }
-        if (arg == "-n")
+        if (word.is("-n"))
         {
             opts.newestOnly = true;
             continue;
         }
-        if (arg == "-o")
+        if (word.is("-o"))
         {
             opts.oldestOnly = true;
             continue;
         }
 
-        if (arg == "-u")
+        if (word.is("-u"))
         {
             auto val = takeValue(args, i, "u");
             if (!val.has_value())
@@ -103,7 +104,7 @@ std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<std::string co
             continue;
         }
 
-        if (arg == "-d")
+        if (word.is("-d"))
         {
             auto val = takeValue(args, i, "d");
             if (!val.has_value())
@@ -112,7 +113,7 @@ std::expected<PgrepOptions, std::string> parsePgrepArgs(std::span<std::string co
             continue;
         }
 
-        if (arg.starts_with('-') && arg.size() > 1)
+        if (word.isOption())
             return std::unexpected(std::format("pgrep: invalid option '{}'", arg));
 
         // First non-option positional is the pattern; any further positionals are an error.

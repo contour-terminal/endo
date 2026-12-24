@@ -165,7 +165,7 @@ class Services
                                  .stop = stop,
                                  .shell = shell,
                                  .variablesToChange = variablesToChange };
-        auto const exitCode = runCommand(*command, context, arguments);
+        auto const exitCode = runCommand(*command, context, endo::commands::writtenWords(arguments));
         return { exitCode, context.written };
     }
 

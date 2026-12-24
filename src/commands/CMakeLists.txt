@@ -6,6 +6,7 @@ add_library(endo-commands STATIC
     Cat.cpp
     CatRenderMode.hpp
     CommandError.hpp
+    CommandWord.hpp
     Commands.hpp
     Context.cpp
     Context.hpp

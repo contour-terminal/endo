@@ -23,6 +23,7 @@
 #include <utility>
 
 #include <commands/BuiltinProcess.hpp>
+#include <commands/CommandWord.hpp>
 #include <commands/Endings.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/JobPlan.hpp>
@@ -137,7 +138,7 @@ namespace
     struct PreparedStage
     {
         std::string name;                            ///< As it was written.
-        std::vector<std::string> arguments;          ///< Without the name; patterns are expanded.
+        std::vector<CommandWord> arguments;          ///< Without the name; patterns are expanded.
         CommandDescription const* command = nullptr; ///< Null for a program.
         std::filesystem::path program;               ///< The file of a program.
         Streams streams;                             ///< Where it reads and writes.
@@ -165,16 +166,16 @@ namespace
         return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
     }
 
-    /// Turns arguments into texts.
-    std::expected<std::vector<std::string>, Refusal> expandArguments(std::span<Argument const> arguments,
+    /// Turns arguments into words.
+    std::expected<std::vector<CommandWord>, Refusal> expandArguments(std::span<Argument const> arguments,
                                                                      Services& services)
     {
-        auto result = std::vector<std::string> {};
+        auto result = std::vector<CommandWord> {};
         for (auto const& argument: arguments)
         {
             if (argument.kind == ArgumentKind::Text)
             {
-                result.push_back(argument.text);
+                result.push_back(CommandWord { .text = argument.text });
                 continue;
             }
             auto const directory = currentDirectory(services.workingDirectory);
@@ -190,7 +191,9 @@ namespace
             if (!files)
                 return std::unexpected(
                     std::visit([](auto& reason) { return Refusal { std::move(reason) }; }, files.error()));
-            std::ranges::move(*files, std::back_inserter(result));
+            std::ranges::transform(*files, std::back_inserter(result), [](std::string& file) {
+                return CommandWord { .text = std::move(file) };
+            });
         }
         return result;
     }
@@ -216,7 +219,7 @@ namespace
             auto const& stage = pipeline.stages[index];
             if (hasZero(stage.name))
                 return refuse("cannot start a program whose name contains the code point 0");
-            if (std::ranges::any_of(stages[index].arguments, hasZero))
+            if (std::ranges::any_of(stages[index].arguments, hasZero, &CommandWord::text))
                 return refuse(
                     std::format("cannot start '{}': an argument contains the code point 0", stage.name));
             if (std::ranges::any_of(stage.redirects, hasZero, &Redirect::target))
@@ -280,7 +283,7 @@ namespace
         prepared.program = std::move(found.front());
         if (auto const text = core::pathToUtf8(prepared.program); platform::isEndoScript(text))
         {
-            prepared.arguments.insert(prepared.arguments.begin(), text);
+            prepared.arguments.insert(prepared.arguments.begin(), CommandWord { .text = text });
             prepared.program = services.endoProgram;
         }
         return {};
@@ -587,7 +590,7 @@ namespace
     {
         auto config = platform::SpawnConfig {};
         config.program = std::move(stage.program);
-        config.arguments = std::move(stage.arguments);
+        config.arguments = textsOf(stage.arguments);
         config.stdinFd = stage.streams.input->handle();
         config.stdoutFd = stage.streams.output->handle();
         config.stderrFd = stage.streams.errors->handle();
@@ -914,7 +917,7 @@ namespace
     {
         // The commands expect their name first.
         auto arguments = stage.arguments;
-        arguments.emplace(arguments.begin(), stage.name);
+        arguments.insert(arguments.begin(), CommandWord { .text = stage.name });
         // A command that runs a program passes each press on to it. It tells two of them apart by a no in
         // between.
         auto const runsProgram = stage.command->spawnsChild;
@@ -1119,7 +1122,7 @@ namespace
     {
         auto const isStopping = std::function<bool()> { [] { return false; } };
         auto arguments = stage.arguments;
-        arguments.emplace(arguments.begin(), stage.name);
+        arguments.insert(arguments.begin(), CommandWord { .text = stage.name });
         try
         {
             auto clipboard = services.makeClipboard();
@@ -1151,7 +1154,7 @@ namespace
             config.program = services.endoProgram;
             config.arguments = { std::string { BuiltinOption }, stage.name };
         }
-        std::ranges::move(stage.arguments, std::back_inserter(config.arguments));
+        config.arguments.append_range(textsOf(stage.arguments));
         return config;
     }
 
@@ -1163,7 +1166,7 @@ namespace
         {
             text += text.empty() ? stage.name : " | " + stage.name;
             for (auto const& argument: stage.arguments)
-                text += " " + argument;
+                text += " " + argument.text;
         }
         return text;
     }
@@ -1214,7 +1217,7 @@ namespace
     }
 
     /// Does the work of a command of the prompt that is the only stage and writes to the standard output.
-    PipelineResult runAlone(Stage const& stage, std::span<std::string const> arguments, Services& services)
+    PipelineResult runAlone(Stage const& stage, std::span<CommandWord const> arguments, Services& services)
     {
         auto const place = core::platform::isTerminal(services.standard.output) ? OutputPlace::Terminal
                                                                                 : OutputPlace::Elsewhere;

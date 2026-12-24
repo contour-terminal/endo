@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include <commands/CommandError.hpp>
+#include <commands/CommandWord.hpp>
 #include <commands/Pipeline.hpp>
 #include <commands/Table.hpp>
 
@@ -53,7 +54,7 @@ class PromptCommands
     /// @param place Where the result goes.
     /// @return What it prints, with its line ends; or what is wrong.
     [[nodiscard]] virtual std::expected<std::string, CommandError> run(PromptRequest request,
-                                                                       std::span<std::string const> arguments,
+                                                                       std::span<CommandWord const> arguments,
                                                                        OutputPlace place) = 0;
 
     /// Tells the terminal a variable, as `set-user-var` does. Does nothing without a terminal.
@@ -83,7 +84,7 @@ struct JobInfo;
 /// @param place Where the result goes.
 /// @return What it prints, or how it ended; `fg` and `wait` end as the job does.
 [[nodiscard]] PipelineResult runPromptCommand(std::string_view name,
-                                              std::span<std::string const> arguments,
+                                              std::span<CommandWord const> arguments,
                                               Services& services,
                                               OutputPlace place);
 

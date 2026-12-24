@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <commands/StopCheck.hpp>
 
 namespace endo::grep
@@ -143,7 +144,8 @@ using ErrorWriter = std::function<void(std::string_view)>;
 /// Parses grep command-line arguments into a GrepOptions struct.
 /// @param args Command arguments (excluding "grep" itself).
 /// @return Parsed options, or error message string.
-[[nodiscard]] std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<GrepOptions, std::string> parseGrepArgs(
+    std::span<commands::CommandWord const> args);
 
 /// Builds a compiled regex from the parsed grep options.
 /// @param opts Parsed grep options containing patterns and flags.

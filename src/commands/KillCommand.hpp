@@ -6,16 +6,18 @@
 #include <string>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
+
 namespace endo::kill_cmd
 {
 
 /// Options parsed from kill command-line arguments.
 struct KillOptions
 {
-    int signal = 15;                  ///< Signal to send (default SIGTERM)
-    bool listSignals = false;         ///< -l: list available signal names
-    bool showHelp = false;            ///< -h/--help: show help text
-    std::vector<std::string> targets; ///< PIDs or %job_ids
+    int signal = 15;                            ///< Signal to send (default SIGTERM)
+    bool listSignals = false;                   ///< -l: list available signal names
+    bool showHelp = false;                      ///< -h/--help: show help text
+    std::vector<commands::CommandWord> targets; ///< PIDs or %job_ids
 };
 
 /// Parses kill command-line arguments.
@@ -30,6 +32,7 @@ struct KillOptions
 ///
 /// @param args The arguments to parse (excluding the "kill" program name).
 /// @return Parsed options, or an error message.
-[[nodiscard]] std::expected<KillOptions, std::string> parseKillArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<KillOptions, std::string> parseKillArgs(
+    std::span<commands::CommandWord const> args);
 
 } // namespace endo::kill_cmd

@@ -291,7 +291,7 @@ namespace
     }
 } // namespace
 
-int runKill(Context& context, std::span<std::string const> arguments)
+int runKill(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = kill_cmd::parseKillArgs(arguments.subspan(1));
     if (!options)
@@ -312,7 +312,7 @@ int runKill(Context& context, std::span<std::string const> arguments)
 
     auto exitCode = 0;
     for (auto const& target: options->targets)
-        if (!signalTarget(context, target, options->signal))
+        if (!signalTarget(context, target.text, options->signal))
             exitCode = 1;
     return exitCode;
 }
@@ -323,7 +323,7 @@ int runKill(Context& context, std::span<std::string const> arguments)
 // `-f` matches the same text as without it, since not every system tells more of a command line.
 // ---------------------------------------------------------------------------
 
-int runPkill(Context& context, std::span<std::string const> arguments)
+int runPkill(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pkill_cmd::parsePkillArgs(arguments.subspan(1));
     if (!options)
@@ -375,7 +375,7 @@ int runPkill(Context& context, std::span<std::string const> arguments)
     return exitCode;
 }
 
-int runPgrep(Context& context, std::span<std::string const> arguments)
+int runPgrep(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pgrep_cmd::parsePgrepArgs(arguments.subspan(1));
     if (!options)
@@ -420,7 +420,7 @@ int runPgrep(Context& context, std::span<std::string const> arguments)
     return matches->empty() ? 1 : 0;
 }
 
-int runPidof(Context& context, std::span<std::string const> arguments)
+int runPidof(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = pidof_cmd::parsePidofArgs(arguments.subspan(1));
     if (!options)
@@ -612,7 +612,7 @@ namespace
     }
 } // namespace
 
-int runTimeout(Context& context, std::span<std::string const> arguments)
+int runTimeout(Context& context, std::span<CommandWord const> arguments)
 {
     auto options = timeout::parseTimeoutArgs(arguments.subspan(1));
     if (!options)

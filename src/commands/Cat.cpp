@@ -97,7 +97,7 @@ namespace
         std::optional<int> columns;         ///< Width of pictures.
         std::optional<int> rows;            ///< Height of pictures.
         int indent = DefaultMarkdownIndent; ///< Left margin of markdown.
-        std::vector<std::string> files;     ///< The files to output.
+        std::vector<CommandWord> files;     ///< The files to output.
 
         /// @return Whether an option asks for a view of the text that needs its lines.
         [[nodiscard]] bool needsLines() const noexcept
@@ -222,27 +222,27 @@ namespace
     {
       public:
         /// @param arguments The arguments after the command's name.
-        explicit CatArguments(std::span<std::string const> arguments) noexcept: _rest { arguments } {}
+        explicit CatArguments(std::span<CommandWord const> arguments) noexcept: _rest { arguments } {}
 
         /// @return The options, or what is wrong with them.
         [[nodiscard]] std::expected<CatOptions, std::string> parse()
         {
             while (!_rest.empty())
             {
-                auto const& argument = _rest.front();
-                _rest = _rest.subspan(1);
-                if (argument == "--")
+                auto const& word = takeNext(_rest);
+                auto const argument = std::string_view { word.text };
+                if (word.isEndOfOptions())
                 {
                     _options.files.insert(_options.files.end(), _rest.begin(), _rest.end());
                     break;
                 }
-                auto const recognized = argument.starts_with("--")
-                                            ? parseLong(argument)
-                                            : parseShort(std::string_view { argument });
+                auto recognized = std::expected<Recognized, std::string> { Recognized::No };
+                if (word.isOption())
+                    recognized = argument.starts_with("--") ? parseLong(argument) : parseShort(argument);
                 if (!recognized)
                     return std::unexpected(recognized.error());
                 if (*recognized == Recognized::No)
-                    _options.files.push_back(argument);
+                    _options.files.push_back(word);
             }
             // -b overrides -n
             if (_options.numberNonBlank)
@@ -274,8 +274,6 @@ namespace
 
         [[nodiscard]] std::expected<Recognized, std::string> parseShort(std::string_view argument)
         {
-            if (!argument.starts_with('-') || argument.size() < 2)
-                return Recognized::No;
             auto const switches = std::span { Switches };
             auto const values = std::span { ValueOptions };
             auto letters = argument.substr(1);
@@ -308,9 +306,7 @@ namespace
         {
             if (_rest.empty())
                 return std::unexpected(std::format("{} requires a value", name));
-            auto const& value = _rest.front();
-            _rest = _rest.subspan(1);
-            return apply(row, name, value);
+            return apply(row, name, takeNext(_rest).text);
         }
 
         [[nodiscard]] std::expected<Recognized, std::string> apply(ValueRow const& row,
@@ -323,7 +319,7 @@ namespace
                     [name](std::string const& error) { return std::format("{}: {}", name, error); });
         }
 
-        std::span<std::string const> _rest;
+        std::span<CommandWord const> _rest;
         CatOptions _options;
     };
 
@@ -503,7 +499,7 @@ namespace
     }
 } // namespace
 
-int runCat(Context& context, std::span<std::string const> arguments)
+int runCat(Context& context, std::span<CommandWord const> arguments)
 {
     auto parsed = CatArguments { arguments.subspan(1) }.parse();
     if (!parsed)
@@ -515,7 +511,7 @@ int runCat(Context& context, std::span<std::string const> arguments)
     if (options.help)
         return renderHelp(context, CatHelp);
     if (options.files.empty())
-        options.files.emplace_back("-");
+        options.files.push_back(CommandWord { .text = "-" });
 
     auto const outputIsTerminal = core::platform::isTerminal(context.output);
     auto printer = LinePrinter { context, options };
@@ -530,11 +526,12 @@ int runCat(Context& context, std::span<std::string const> arguments)
         allShown = false;
     };
 
-    for (auto const& file: options.files)
+    for (auto const& word: options.files)
     {
+        auto const& file = word.text;
         if (context.written != platform::WriteResult::Complete)
             break;
-        if (file == "-")
+        if (word.isStandardInput())
         {
             if (auto const exitCode = copy(context.lines()); exitCode != 0)
                 return exitCode;

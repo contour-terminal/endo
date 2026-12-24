@@ -14,13 +14,13 @@ namespace
     /// Tries to consume an option value from an --option=value or next arg.
     std::expected<std::string, std::string> consumeOptionValue(std::string_view name,
                                                                std::string_view equalsValue,
-                                                               std::span<std::string const> args,
+                                                               std::span<commands::CommandWord const> args,
                                                                size_t& i)
     {
         if (!equalsValue.empty())
             return std::string(equalsValue);
         if (i + 1 < args.size())
-            return std::string(args[++i]);
+            return args[++i].text;
         return std::unexpected(std::format("{} requires a value", name));
     }
 
@@ -85,7 +85,7 @@ std::expected<int, std::string> parseSignalSpec(std::string_view str)
     return std::unexpected(std::format("unknown signal: '{}'", str));
 }
 
-std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<std::string const> args)
+std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<commands::CommandWord const> args)
 {
     auto opts = TimeoutOptions {};
     auto durationSeen = false;
@@ -93,10 +93,11 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<std::strin
 
     for (auto i = size_t { 0 }; i < args.size(); ++i)
     {
-        auto const& arg = args[i];
+        auto const& word = args[i];
+        auto const& arg = word.text;
 
         // After --, everything is part of the command
-        if (optionsDone || (!arg.starts_with("-") && !durationSeen))
+        if (optionsDone || (!word.isOption() && !word.is("-") && !durationSeen))
         {
             if (!durationSeen)
             {
@@ -111,7 +112,7 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<std::strin
             continue;
         }
 
-        if (arg == "--")
+        if (word.isEndOfOptions())
         {
             optionsDone = true;
             continue;
@@ -153,19 +154,19 @@ std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<std::strin
                 return std::unexpected(dur.error());
             opts.killAfterSeconds = dur.value();
         }
-        else if (arg == "--preserve-status")
+        else if (word.is("--preserve-status"))
         {
             opts.preserveStatus = true;
         }
-        else if (arg == "--foreground")
+        else if (word.is("--foreground"))
         {
             opts.foreground = true;
         }
-        else if (arg == "-v" || arg == "--verbose")
+        else if (word.is("-v") || word.is("--verbose"))
         {
             opts.verbose = true;
         }
-        else if (arg == "-h" || arg == "--help")
+        else if (word.is("-h") || word.is("--help"))
         {
             opts.showHelp = true;
             return opts;

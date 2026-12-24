@@ -149,7 +149,7 @@ class NotingShell final: public commands::PromptCommands
   public:
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
         commands::PromptRequest request,
-        std::span<std::string const> /*arguments*/,
+        std::span<commands::CommandWord const> /*arguments*/,
         commands::OutputPlace /*place*/) override
     {
         ++requests;

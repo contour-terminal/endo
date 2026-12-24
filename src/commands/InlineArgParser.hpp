@@ -29,7 +29,7 @@ struct ParsedInlineArgs
     std::vector<std::pair<std::string_view, std::string>> flags;
 
     /// @brief Non-flag positional arguments.
-    std::vector<std::string> positionalArgs;
+    std::vector<CommandWord> positionalArgs;
 
     /// @brief Index into positionalArgs at which the `--` end-of-options marker appeared.
     ///
@@ -56,7 +56,7 @@ struct ParsedInlineArgs
 /// @param args The full argument array including command name at index 0.
 /// @param options The option definitions from the command descriptor.
 /// @return The parsed result; caller checks helpRequested first.
-[[nodiscard]] ParsedInlineArgs parseInlineArgs(std::span<std::string const> args,
+[[nodiscard]] ParsedInlineArgs parseInlineArgs(std::span<CommandWord const> args,
                                                std::span<InlineOptionDef const> options);
 
 /// @brief Finds the first word that a command does not know, by its row in the table.
@@ -64,7 +64,7 @@ struct ParsedInlineArgs
 /// @param words Its arguments, without its name.
 /// @return The word, or std::nullopt if it knows all of them. It can also be the value of an option.
 [[nodiscard]] std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
-                                                              std::span<std::string const> words);
+                                                              std::span<CommandWord const> words);
 
 /// @brief Reads a number that takes up all of @p text.
 /// @param text Its digits, with a `-` in front if it is negative.
@@ -89,23 +89,18 @@ struct ParsedInlineArgs
 /// @brief Takes the first of the remaining arguments.
 /// @param rest The remaining arguments, at least one.
 /// @return The argument. It is no longer in @p rest.
-[[nodiscard]] std::string_view takeNext(std::span<std::string const>& rest);
+[[nodiscard]] CommandWord const& takeNext(std::span<CommandWord const>& rest);
 
 /// @brief Tells whether an argument is made of short options, such as `-rn`.
 /// @param argument The argument.
 /// @return Whether it has at least one letter after a single dash.
-[[nodiscard]] bool isShortOptions(std::string_view argument) noexcept;
+[[nodiscard]] bool isShortOptions(CommandWord const& argument) noexcept;
 
 /// @brief Tells whether the program of the system is to run instead of a command, if there is one.
 /// @param command The command.
 /// @param words Its arguments, without its name.
 /// @return Whether it can take over and the command does not know all of the words.
-[[nodiscard]] bool wantsSystemProgram(CommandDescription const& command, std::span<std::string const> words);
-
-/// @brief Tells whether a word in front of `--` is an option, known or not. A dash alone is an operand.
-/// @param argument The word.
-/// @return Whether it begins with a dash and is longer than that.
-[[nodiscard]] bool isOption(std::string_view argument) noexcept;
+[[nodiscard]] bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord const> words);
 
 /// @brief What a command says about a word that it does not know, if a program of the system has its name.
 /// Many users mean the program then.
@@ -117,7 +112,7 @@ struct ParsedInlineArgs
 /// @brief Reads the arguments of a command that knows no option but `-h` and `--help`.
 /// @param arguments The command's name, then its arguments.
 /// @return Its operands, or std::nullopt if help is wanted.
-[[nodiscard]] std::optional<std::vector<std::string>> operandsUnlessHelp(
-    std::span<std::string const> arguments);
+[[nodiscard]] std::optional<std::vector<CommandWord>> operandsUnlessHelp(
+    std::span<CommandWord const> arguments);
 
 } // namespace endo::commands

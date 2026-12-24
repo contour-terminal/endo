@@ -274,9 +274,9 @@ std::optional<ScriptReport> readScriptReport(std::string text, VariableEnd end)
     return report;
 }
 
-PipelineResult takeEnvironmentOf(std::span<std::string const> arguments, Services& services)
+PipelineResult takeEnvironmentOf(std::span<CommandWord const> arguments, Services& services)
 {
-    auto const& name = arguments.front();
+    auto const& name = arguments.front().text;
     auto path = toSystemPath(name);
     if (path && path->is_relative())
     {
@@ -293,7 +293,7 @@ PipelineResult takeEnvironmentOf(std::span<std::string const> arguments, Service
 
     auto texts = std::vector<Argument> { { .text = fromSystemPath(*path) } };
     for (auto const& argument: arguments.subspan(1))
-        texts.push_back({ .text = argument });
+        texts.push_back({ .text = argument.text });
     auto result = runWrapper(*kind, texts, services);
     if (auto* const error = std::get_if<CommandError>(&result))
         return failure(error->code, error->message);

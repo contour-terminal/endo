@@ -18,14 +18,14 @@ namespace
 
     /// Consumes the value for an option that requires one, returning the consumed string
     /// or an error describing the missing operand.
-    std::expected<std::string, std::string> takeValue(std::span<std::string const> args,
+    std::expected<std::string, std::string> takeValue(std::span<commands::CommandWord const> args,
                                                       size_t& i,
                                                       std::string_view flag)
     {
         if (i + 1 >= args.size())
             return std::unexpected(std::format("pidof: option requires an argument -- '{}'", flag));
         ++i;
-        return args[i];
+        return args[i].text;
     }
 
     /// Parses a comma-separated PID list (e.g. "1234,5678").
@@ -73,46 +73,47 @@ namespace
 
 } // namespace
 
-std::expected<PidofOptions, std::string> parsePidofArgs(std::span<std::string const> args)
+std::expected<PidofOptions, std::string> parsePidofArgs(std::span<commands::CommandWord const> args)
 {
     auto opts = PidofOptions {};
 
     auto optionsEnded = false; // set once "--" is seen
     for (size_t i = 0; i < args.size(); ++i)
     {
-        auto const& arg = args[i];
+        auto const& word = args[i];
+        auto const& arg = word.text;
 
         if (!optionsEnded)
         {
-            if (arg == "-h" || arg == "--help")
+            if (word.is("-h") || word.is("--help"))
             {
                 opts.showHelp = true;
                 return opts;
             }
-            if (arg == "--")
+            if (word.isEndOfOptions())
             {
                 optionsEnded = true;
                 continue;
             }
-            if (arg == "-s")
+            if (word.is("-s"))
             {
                 opts.singleShot = true;
                 continue;
             }
-            if (arg == "-q")
+            if (word.is("-q"))
             {
                 opts.quiet = true;
                 continue;
             }
-            if (arg == "-S" || arg == "--separator" || arg == "-d")
+            if (word.is("-S") || word.is("--separator") || word.is("-d"))
             {
-                auto val = takeValue(args, i, arg == "-d" ? "d" : "S");
+                auto val = takeValue(args, i, word.is("-d") ? "d" : "S");
                 if (!val.has_value())
                     return std::unexpected(val.error());
                 opts.separator = *val;
                 continue;
             }
-            if (arg == "-o")
+            if (word.is("-o"))
             {
                 auto val = takeValue(args, i, "o");
                 if (!val.has_value())
@@ -123,7 +124,7 @@ std::expected<PidofOptions, std::string> parsePidofArgs(std::span<std::string co
                 opts.omitPids.insert(opts.omitPids.end(), pids->begin(), pids->end());
                 continue;
             }
-            if (arg.starts_with('-') && arg.size() > 1)
+            if (word.isOption())
                 return std::unexpected(std::format("pidof: invalid option '{}'", arg));
         }
 

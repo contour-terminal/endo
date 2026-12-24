@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
+
 namespace endo::timeout
 {
 
@@ -39,6 +41,7 @@ struct TimeoutOptions
 ///
 /// @param args The arguments to parse (excluding the "timeout" program name).
 /// @return Parsed options, or an error message.
-[[nodiscard]] std::expected<TimeoutOptions, std::string> parseTimeoutArgs(std::span<std::string const> args);
+[[nodiscard]] std::expected<TimeoutOptions, std::string> parseTimeoutArgs(
+    std::span<commands::CommandWord const> args);
 
 } // namespace endo::timeout

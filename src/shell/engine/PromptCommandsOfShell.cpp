@@ -59,9 +59,8 @@ namespace
     }
 } // namespace
 
-std::expected<std::string, CommandError> PromptCommandsOfShell::run(PromptRequest request,
-                                                                    std::span<std::string const> arguments,
-                                                                    OutputPlace place)
+std::expected<std::string, CommandError> PromptCommandsOfShell::run(
+    PromptRequest request, std::span<commands::CommandWord const> arguments, OutputPlace place)
 {
     switch (request)
     {
@@ -69,9 +68,9 @@ std::expected<std::string, CommandError> PromptCommandsOfShell::run(PromptReques
         case PromptRequest::Bind: return bind(arguments, place);
         case PromptRequest::DirectoryConfig:
             return _parts.directoryConfig
-                       ? _parts.directoryConfig(arguments)
+                       ? _parts.directoryConfig(commands::textsOf(arguments))
                        : Result { failure("dirconfig: there are no directory configs here", NotAvailable) };
-        case PromptRequest::Source: return _parts.sources.add(arguments.front());
+        case PromptRequest::Source: return _parts.sources.add(arguments.front().text);
     }
     return failure("there is no such command", NotAvailable);
 }
@@ -81,13 +80,14 @@ void PromptCommandsOfShell::setUserVariable(std::string_view name, std::string_v
     _parts.integration.setUserVar(name, value);
 }
 
-PromptCommandsOfShell::Result PromptCommandsOfShell::history(std::span<std::string const> arguments,
+PromptCommandsOfShell::Result PromptCommandsOfShell::history(std::span<commands::CommandWord const> arguments,
                                                              OutputPlace place)
 {
     if (arguments.empty())
         return lastLines(_parts.history.size(), place);
-    auto const& what = arguments.front();
-    if (what == "-h" || what == "--help")
+    auto const& word = arguments.front();
+    auto const& what = word.text;
+    if (word.is("-h") || word.is("--help"))
         return help(PromptHistoryHelp, place);
     if (what == "clear")
     {
@@ -104,27 +104,31 @@ PromptCommandsOfShell::Result PromptCommandsOfShell::history(std::span<std::stri
     return lastLines(static_cast<std::size_t>(*count), place);
 }
 
-PromptCommandsOfShell::Result PromptCommandsOfShell::searchHistory(std::span<std::string const> arguments,
-                                                                   OutputPlace place)
+PromptCommandsOfShell::Result PromptCommandsOfShell::searchHistory(
+    std::span<commands::CommandWord const> arguments, OutputPlace place)
 {
     // Options only stand in front of the pattern.
-    auto const pattern = std::ranges::find_if(
-        arguments, [](auto const& argument) { return argument != "--cwd" && argument != "--no-validate"; });
+    auto const pattern = std::ranges::find_if(arguments, [](auto const& argument) {
+        return !argument.is("--cwd") && !argument.is("--no-validate");
+    });
     if (pattern == arguments.end())
         return failure("history: search requires a pattern");
     auto const options = std::ranges::subrange { arguments.begin(), pattern };
-    auto const isLocal = std::ranges::contains(options, "--cwd");
+    auto const has = [&](std::string_view option) {
+        return std::ranges::any_of(options, [option](auto const& each) { return each.is(option); });
+    };
+    auto const isLocal = has("--cwd");
 
     auto const home = normalizedHomeDirectory(_parts.environment);
     auto const directory = commands::currentDirectory(_parts.workingDirectory);
     auto const& lines = _parts.history.richEntries();
     auto text = std::string {};
     for (auto const& match: _parts.history.searchFuzzy(
-             *pattern,
+             pattern->text,
              MostMatches,
              { .currentCwd = directory ? core::platform::normalizePath(*directory) : std::string {},
                .home = home,
-               .validateRequiredPaths = !std::ranges::contains(options, "--no-validate"),
+               .validateRequiredPaths = !has("--no-validate"),
                .fs = &_parts.files }))
     {
         if (isLocal)
@@ -165,26 +169,26 @@ bool PromptCommandsOfShell::hasColors(OutputPlace place) const
     return place == OutputPlace::Terminal && _parts.environment.get("NO_COLOR").value_or("").empty();
 }
 
-PromptCommandsOfShell::Result PromptCommandsOfShell::bind(std::span<std::string const> arguments,
+PromptCommandsOfShell::Result PromptCommandsOfShell::bind(std::span<commands::CommandWord const> arguments,
                                                           OutputPlace place)
 {
-    if (arguments.empty() || arguments.front() == "-l" || arguments.front() == "--list")
+    if (arguments.empty() || arguments.front().is("-l") || arguments.front().is("--list"))
         return listBindings(place);
     auto const& first = arguments.front();
-    if (first == "-h" || first == "--help")
+    if (first.is("-h") || first.is("--help"))
         return help(PromptBindHelp, place);
-    if (first == "--reset")
+    if (first.is("--reset"))
     {
         _parts.bindings = core::tui::KeyBindings::defaults();
         return std::string {};
     }
-    auto const isRemoving = first == "-r" || first == "--remove";
+    auto const isRemoving = first.is("-r") || first.is("--remove");
     if (arguments.size() < 2)
         return failure(isRemoving ? "bind: -r requires a key argument"
                                   : "bind: requires key and action arguments\n"
                                     "Usage: bind <key> <action>\n"
                                     "Run 'bind --help' for more information.");
-    auto const& key = isRemoving ? arguments[1] : first;
+    auto const& key = isRemoving ? arguments[1].text : first.text;
     auto const chord = core::tui::KeyChord::parse(key);
     if (!chord)
         return failure(std::format("bind: invalid key chord: {}", key));
@@ -193,10 +197,10 @@ PromptCommandsOfShell::Result PromptCommandsOfShell::bind(std::span<std::string 
         _parts.bindings.unbind(*chord);
         return std::string {};
     }
-    auto const action = core::tui::parseEditAction(arguments[1]);
+    auto const action = core::tui::parseEditAction(arguments[1].text);
     if (!action)
         return failure(std::format("bind: unknown action: {}\nRun 'bind --help' to see available actions.",
-                                   arguments[1]));
+                                   arguments[1].text));
     _parts.bindings.bind(*chord, *action);
     return std::string {};
 }

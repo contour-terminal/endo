@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 
+#include <commands/CommandWord.hpp>
 #include <commands/Context.hpp>
 
 namespace endo::commands
@@ -22,7 +23,7 @@ namespace endo::commands
 /// @param context What the command works with.
 /// @param arguments The command's name first, then its arguments.
 /// @return The exit code.
-using Command = int (*)(Context& context, std::span<std::string const> arguments);
+using Command = int (*)(Context& context, std::span<CommandWord const> arguments);
 
 /// An option of a command.
 struct InlineOptionDef
@@ -81,7 +82,7 @@ struct SystemProgram
 
     /// For a command with a parser of its own, which decides alone: whether it refuses these words, which
     /// come without the name. Null for all others.
-    bool (*refuses)(std::span<std::string const> words) = nullptr;
+    bool (*refuses)(std::span<CommandWord const> words) = nullptr;
 };
 
 /// All there is to know about a command.
@@ -122,7 +123,7 @@ struct CommandDescription
 /// @return The exit code; 130 if it was asked to end.
 [[nodiscard]] int runCommand(CommandDescription const& command,
                              Context& context,
-                             std::span<std::string const> arguments);
+                             std::span<CommandWord const> arguments);
 
 /// Generates markdown help text from a command's description.
 /// @param description The command.

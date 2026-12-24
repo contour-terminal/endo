@@ -62,13 +62,13 @@ std::vector<int64_t> pidsOf(std::vector<ProcessEntry> const& entries)
 
 TEST_CASE("parsePgrepArgs.missing_pattern", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(std::vector<std::string> {});
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(std::vector<std::string> {}));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePgrepArgs.defaults", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "foo" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "foo" })));
     REQUIRE(result.has_value());
     CHECK(result->pattern == "foo");
     CHECK(result->delimiter == "\n");
@@ -85,7 +85,8 @@ TEST_CASE("parsePgrepArgs.defaults", "[pgrep]")
 
 TEST_CASE("parsePgrepArgs.flags_combo", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "-f", "-x", "-i", "-v", "-c", "-l", "bar" }));
+    auto const result =
+        parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "-f", "-x", "-i", "-v", "-c", "-l", "bar" })));
     REQUIRE(result.has_value());
     CHECK(result->fullMatch);
     CHECK(result->exactMatch);
@@ -98,20 +99,20 @@ TEST_CASE("parsePgrepArgs.flags_combo", "[pgrep]")
 
 TEST_CASE("parsePgrepArgs.delimiter", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "-d", ",", "foo" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "-d", ",", "foo" })));
     REQUIRE(result.has_value());
     CHECK(result->delimiter == ",");
 }
 
 TEST_CASE("parsePgrepArgs.delimiter_missing_value", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "foo", "-d" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "foo", "-d" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePgrepArgs.user_filter", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "-u", "alice,bob", "foo" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "-u", "alice,bob", "foo" })));
     REQUIRE(result.has_value());
     REQUIRE(result->userFilter.size() == 2);
     CHECK(result->userFilter[0] == "alice");
@@ -120,19 +121,19 @@ TEST_CASE("parsePgrepArgs.user_filter", "[pgrep]")
 
 TEST_CASE("parsePgrepArgs.newest_and_oldest_mutually_exclusive", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "-n", "-o", "foo" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "-n", "-o", "foo" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePgrepArgs.unknown_option_rejected", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "-Z", "foo" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "-Z", "foo" })));
     REQUIRE_FALSE(result.has_value());
 }
 
 TEST_CASE("parsePgrepArgs.too_many_positionals", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "foo", "bar" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "foo", "bar" })));
     REQUIRE_FALSE(result.has_value());
 }
 
@@ -140,7 +141,7 @@ TEST_CASE("parsePgrepArgs.help", "[pgrep]")
 {
     for (auto const* const flag: { "-h", "--help" })
     {
-        auto const result = parsePgrepArgs(makeArgs({ flag }));
+        auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ flag })));
         REQUIRE(result.has_value());
         CHECK(result->showHelp);
     }
@@ -148,7 +149,7 @@ TEST_CASE("parsePgrepArgs.help", "[pgrep]")
 
 TEST_CASE("parsePgrepArgs.double_dash_pattern", "[pgrep]")
 {
-    auto const result = parsePgrepArgs(makeArgs({ "--", "-weird-pattern" }));
+    auto const result = parsePgrepArgs(endo::commands::writtenWords(makeArgs({ "--", "-weird-pattern" })));
     REQUIRE(result.has_value());
     CHECK(result->pattern == "-weird-pattern");
 }

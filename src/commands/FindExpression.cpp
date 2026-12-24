@@ -26,11 +26,9 @@ namespace
     }
 
     /// Checks if an argument looks like a find predicate or operator (starts with '-' or is '(' or '!').
-    bool isExpressionToken(std::string_view arg)
+    bool isExpressionToken(commands::CommandWord const& word)
     {
-        if (arg.empty())
-            return false;
-        return arg[0] == '-' || arg == "(" || arg == ")" || arg == "!";
+        return word.isOption() || word.is("-") || word.is("(") || word.is(")") || word.is("!");
     }
 
     /// Parses a size string like "+5M", "-100c", "1024k" into bytes and compare mode.
@@ -106,7 +104,7 @@ namespace
     class FindArgParser
     {
       public:
-        explicit FindArgParser(std::span<std::string const> args): _args(args) {}
+        explicit FindArgParser(std::span<commands::CommandWord const> args): _args(args) {}
 
         std::expected<std::pair<FindOptions, std::unique_ptr<Expr>>, std::string> parse()
         {
@@ -123,26 +121,30 @@ namespace
                 return std::unexpected(std::move(expr.error()));
 
             if (_pos < _args.size())
-                return std::unexpected(std::format("Unexpected argument: {}", _args[_pos]));
+                return std::unexpected(std::format("Unexpected argument: {}", _args[_pos].text));
 
             return std::pair { std::move(_options), std::move(expr.value()) };
         }
 
       private:
-        std::span<std::string const> _args;
+        std::span<commands::CommandWord const> _args;
         size_t _pos = 0;
         FindOptions _options;
 
         [[nodiscard]] bool atEnd() const { return _pos >= _args.size(); }
 
-        [[nodiscard]] std::string_view current() const { return _args[_pos]; }
+        /// @return The text of the word at hand.
+        [[nodiscard]] std::string_view current() const { return _args[_pos].text; }
+
+        /// @return The word at hand, which says whether it is one of the expression's own.
+        [[nodiscard]] commands::CommandWord const& word() const { return _args[_pos]; }
 
         void advance() { ++_pos; }
 
         /// Consume leading path arguments (anything before first predicate/operator token).
         void parsePaths()
         {
-            while (!atEnd() && !isExpressionToken(current()))
+            while (!atEnd() && !isExpressionToken(word()))
             {
                 _options.searchPaths.emplace_back(std::string(current()));
                 advance();
@@ -162,7 +164,7 @@ namespace
             // so we parse them here at the current position.
             while (!atEnd())
             {
-                if (current() == "-maxdepth")
+                if (word().is("-maxdepth"))
                 {
                     advance();
                     if (atEnd())
@@ -175,7 +177,7 @@ namespace
                     _options.maxDepth = val;
                     advance();
                 }
-                else if (current() == "-mindepth")
+                else if (word().is("-mindepth"))
                 {
                     advance();
                     if (atEnd())
@@ -206,7 +208,7 @@ namespace
             if (!left.has_value())
                 return left;
 
-            while (!atEnd() && (current() == "-o" || current() == "-or"))
+            while (!atEnd() && (word().is("-o") || word().is("-or")))
             {
                 advance(); // consume -o / -or
                 auto right = parseAndExpr();
@@ -227,7 +229,7 @@ namespace
             while (!atEnd())
             {
                 // Explicit AND
-                if (current() == "-a" || current() == "-and")
+                if (word().is("-a") || word().is("-and"))
                 {
                     advance(); // consume -a / -and
                     auto right = parseFactor();
@@ -238,7 +240,7 @@ namespace
                 }
 
                 // Implicit AND: next token is a predicate/operator (not -o, -or, or ))
-                if (current() != "-o" && current() != "-or" && current() != ")")
+                if (!word().is("-o") && !word().is("-or") && !word().is(")"))
                 {
                     auto right = parseFactor();
                     if (!right.has_value())
@@ -259,7 +261,7 @@ namespace
                 return std::unexpected("Expected expression, got end of arguments");
 
             // Negation
-            if (current() == "-not" || current() == "!")
+            if (word().is("-not") || word().is("!"))
             {
                 advance();
                 auto operand = parseFactor();
@@ -269,13 +271,13 @@ namespace
             }
 
             // Grouping
-            if (current() == "(")
+            if (word().is("("))
             {
                 advance(); // consume (
                 auto expr = parseExpression();
                 if (!expr.has_value())
                     return expr;
-                if (atEnd() || current() != ")")
+                if (atEnd() || !word().is(")"))
                     return std::unexpected("Missing closing ')'");
                 advance(); // consume )
                 return expr;
@@ -290,7 +292,9 @@ namespace
             if (atEnd())
                 return std::unexpected("Expected predicate, got end of arguments");
 
-            auto const token = current();
+            // What is written is a predicate; data never is one.
+            auto const token =
+                word().origin == commands::WordOrigin::Written ? current() : std::string_view {};
 
             // -name PATTERN
             if (token == "-name" || token == "-iname")
@@ -395,7 +399,7 @@ namespace
                 return std::make_unique<TrueExpr>();
             }
 
-            return std::unexpected(std::format("Unknown predicate: {}", token));
+            return std::unexpected(std::format("Unknown predicate: {}", current()));
         }
     };
 
@@ -482,7 +486,7 @@ bool NotExpr::evaluate(FindEntry const& entry) const
 // --- Parser entry point ---
 
 std::expected<std::pair<FindOptions, std::unique_ptr<Expr>>, std::string> parseFindArgs(
-    std::span<std::string const> args)
+    std::span<commands::CommandWord const> args)
 {
     return FindArgParser(args).parse();
 }

@@ -63,7 +63,7 @@ class PromptCommandsOfShell final: public commands::PromptCommands
 
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
         commands::PromptRequest request,
-        std::span<std::string const> arguments,
+        std::span<commands::CommandWord const> arguments,
         commands::OutputPlace place) override;
 
     void setUserVariable(std::string_view name, std::string_view value) override;
@@ -71,9 +71,11 @@ class PromptCommandsOfShell final: public commands::PromptCommands
   private:
     using Result = std::expected<std::string, commands::CommandError>;
 
-    [[nodiscard]] Result history(std::span<std::string const> arguments, commands::OutputPlace place);
-    [[nodiscard]] Result searchHistory(std::span<std::string const> arguments, commands::OutputPlace place);
-    [[nodiscard]] Result bind(std::span<std::string const> arguments, commands::OutputPlace place);
+    [[nodiscard]] Result history(std::span<commands::CommandWord const> arguments,
+                                 commands::OutputPlace place);
+    [[nodiscard]] Result searchHistory(std::span<commands::CommandWord const> arguments,
+                                       commands::OutputPlace place);
+    [[nodiscard]] Result bind(std::span<commands::CommandWord const> arguments, commands::OutputPlace place);
     [[nodiscard]] Result listBindings(commands::OutputPlace place) const;
     [[nodiscard]] Result help(std::string_view markdown, commands::OutputPlace place) const;
     [[nodiscard]] std::string lastLines(std::size_t count, commands::OutputPlace place) const;

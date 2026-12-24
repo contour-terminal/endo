@@ -202,7 +202,7 @@ namespace
     template <typename Options>
     [[nodiscard]] std::expected<std::vector<std::string>, int> parseSwitches(
         Context& context,
-        std::span<std::string const> arguments,
+        std::span<CommandWord const> arguments,
         std::span<Switch<Options> const> rows,
         Options& options,
         std::string_view help)
@@ -225,23 +225,24 @@ namespace
         auto rest = arguments.subspan(1);
         while (!rest.empty())
         {
-            auto const argument = takeNext(rest);
-            if (argument == "--")
+            auto const& argument = takeNext(rest);
+            if (argument.isEndOfOptions())
             {
-                operands.insert(operands.end(), rest.begin(), rest.end());
+                operands.append_range(textsOf(rest));
                 break;
             }
-            if (argument == "--help" || argument == "-h")
+            if (argument.is("--help") || argument.is("-h"))
                 return std::unexpected(renderHelp(context, help));
-            if (!isOption(argument))
+            if (!argument.isOption())
             {
-                operands.emplace_back(argument);
+                operands.push_back(argument.text);
                 continue;
             }
-            if (!(isShortOptions(argument) ? std::ranges::all_of(argument.substr(1), setLetter)
-                                           : setLong(argument)))
+            if (!(isShortOptions(argument)
+                      ? std::ranges::all_of(std::string_view { argument.text }.substr(1), setLetter)
+                      : setLong(argument.text)))
             {
-                context.error(unknownWordMessage(arguments.front(), argument));
+                context.error(unknownWordMessage(arguments.front().text, argument.text));
                 return std::unexpected(1);
             }
         }
@@ -499,7 +500,7 @@ namespace
     }
 } // namespace
 
-int runRm(Context& context, std::span<std::string const> arguments)
+int runRm(Context& context, std::span<CommandWord const> arguments)
 {
     auto options = RmOptions {};
     auto const paths = parseSwitches<RmOptions>(context, arguments, RmSwitches, options, RmHelp);
@@ -541,7 +542,7 @@ namespace
     };
 } // namespace
 
-int runMkdir(Context& context, std::span<std::string const> arguments)
+int runMkdir(Context& context, std::span<CommandWord const> arguments)
 {
     auto options = MkdirOptions {};
     auto const paths = parseSwitches<MkdirOptions>(context, arguments, MkdirSwitches, options, MkdirHelp);
@@ -720,7 +721,7 @@ namespace
     }
 } // namespace
 
-int runCp(Context& context, std::span<std::string const> arguments)
+int runCp(Context& context, std::span<CommandWord const> arguments)
 {
     auto options = CpOptions {};
     auto const paths = parseSwitches<CpOptions>(context, arguments, CpSwitches, options, CpHelp);
@@ -906,7 +907,7 @@ namespace
     }
 } // namespace
 
-int runMv(Context& context, std::span<std::string const> arguments)
+int runMv(Context& context, std::span<CommandWord const> arguments)
 {
     using Existing = MvOptions::Existing;
 
@@ -978,9 +979,10 @@ int runMv(Context& context, std::span<std::string const> arguments)
 // use the real file system.
 // ---------------------------------------------------------------------------
 
-int runRealpath(Context& context, std::span<std::string const> arguments)
+int runRealpath(Context& context, std::span<CommandWord const> arguments)
 {
-    auto const paths = operandsUnlessHelp(arguments);
+    auto const operands = operandsUnlessHelp(arguments);
+    auto const paths = operands.transform(textsOf);
     if (!paths)
         return renderHelp(context, RealpathHelp);
     if (paths->empty())
@@ -1007,33 +1009,33 @@ int runRealpath(Context& context, std::span<std::string const> arguments)
     return exitCode;
 }
 
-int runTouch(Context& context, std::span<std::string const> arguments)
+int runTouch(Context& context, std::span<CommandWord const> arguments)
 {
     auto createsFiles = true;
     auto files = std::vector<std::string> {};
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
-            files.insert(files.end(), rest.begin(), rest.end());
+            files.append_range(textsOf(rest));
             break;
         }
-        if (argument == "-h" || argument == "--help")
+        if (argument.is("-h") || argument.is("--help"))
             return renderHelp(context, TouchHelp);
-        if (argument == "-c" || argument == "--no-create")
+        if (argument.is("-c") || argument.is("--no-create"))
         {
             createsFiles = false;
         }
-        else if (isOption(argument))
+        else if (argument.isOption())
         {
-            context.error(unknownWordMessage("touch", argument));
+            context.error(unknownWordMessage("touch", argument.text));
             return 1;
         }
         else
         {
-            files.emplace_back(argument);
+            files.push_back(argument.text);
         }
     }
     if (files.empty())
@@ -1081,7 +1083,7 @@ namespace
     /// Reads the arguments of `ln`.
     /// @return The options, or what is wrong with them.
     [[nodiscard]] std::expected<LnOptions, std::string> parseLnArguments(
-        std::span<std::string const> arguments)
+        std::span<CommandWord const> arguments)
     {
         constexpr auto DirectoryOption = std::string_view { "--target-directory=" };
 
@@ -1089,35 +1091,35 @@ namespace
         auto rest = arguments.subspan(1);
         while (!rest.empty())
         {
-            auto const argument = takeNext(rest);
-            if (argument == "--")
+            auto const& argument = takeNext(rest);
+            if (argument.isEndOfOptions())
             {
-                options.operands.insert(options.operands.end(), rest.begin(), rest.end());
+                options.operands.append_range(textsOf(rest));
                 break;
             }
-            if (argument == "--help")
+            if (argument.is("--help"))
             {
                 options.help = true;
                 break;
             }
-            if (argument == "--no-dereference")
+            if (argument.is("--no-dereference"))
             {
                 options.noDereference = true;
                 continue;
             }
-            if (argument.starts_with(DirectoryOption))
+            if (argument.isOption() && argument.text.starts_with(DirectoryOption))
             {
-                options.directory = argument.substr(DirectoryOption.size());
+                options.directory = argument.text.substr(DirectoryOption.size());
                 continue;
             }
-            if (!isOption(argument))
+            if (!argument.isOption())
             {
-                options.operands.emplace_back(argument);
+                options.operands.push_back(argument.text);
                 continue;
             }
             if (!isShortOptions(argument))
-                return std::unexpected(unknownWordMessage("ln", argument));
-            for (auto const letter: argument.substr(1))
+                return std::unexpected(unknownWordMessage("ln", argument.text));
+            for (auto const letter: std::string_view { argument.text }.substr(1))
             {
                 switch (letter)
                 {
@@ -1128,9 +1130,9 @@ namespace
                     case 't':
                         if (rest.empty())
                             return std::unexpected("ln: option requires an argument -- 't'");
-                        options.directory = takeNext(rest);
+                        options.directory = takeNext(rest).text;
                         break;
-                    default: return std::unexpected(unknownWordMessage("ln", argument));
+                    default: return std::unexpected(unknownWordMessage("ln", argument.text));
                 }
             }
         }
@@ -1245,7 +1247,7 @@ namespace
     }
 } // namespace
 
-int runLn(Context& context, std::span<std::string const> arguments)
+int runLn(Context& context, std::span<CommandWord const> arguments)
 {
     namespace fs = std::filesystem;
 
@@ -1284,32 +1286,32 @@ int runLn(Context& context, std::span<std::string const> arguments)
 // mktemp
 // ---------------------------------------------------------------------------
 
-int runMktemp(Context& context, std::span<std::string const> arguments)
+int runMktemp(Context& context, std::span<CommandWord const> arguments)
 {
     auto createsDirectory = false;
     auto parent = std::filesystem::path {};
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--help")
+        auto const& argument = takeNext(rest);
+        if (argument.is("--help"))
             return renderHelp(context, MktempHelp);
-        if (argument == "-d")
+        if (argument.is("-d"))
         {
             createsDirectory = true;
         }
-        else if (argument == "-p")
+        else if (argument.is("-p"))
         {
             if (rest.empty())
             {
                 context.error("mktemp: -p requires an argument");
                 return 1;
             }
-            parent = takeNext(rest);
+            parent = takeNext(rest).text;
         }
         else
         {
-            context.error(unknownWordMessage("mktemp", argument));
+            context.error(unknownWordMessage("mktemp", argument.text));
             return 1;
         }
     }

@@ -55,7 +55,7 @@ namespace
     std::atomic<int> interrupts = 0;
 
     /// Runs a command with everything the system has.
-    int runNatively(CommandDescription const& command, std::span<std::string const> arguments)
+    int runNatively(CommandDescription const& command, std::span<CommandWord const> arguments)
     {
         auto const workingDirectory = core::platform::nativeWorkingDirectory();
         auto const environment = core::platform::nativeProcessEnvironment();
@@ -131,7 +131,7 @@ std::optional<int> runBuiltinProcess(std::span<char const* const> arguments)
     }
     try
     {
-        return runNatively(*command, texts);
+        return runNatively(*command, writtenWords(texts));
     }
     catch (std::exception const& error)
     {

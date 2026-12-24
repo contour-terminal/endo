@@ -15,6 +15,7 @@
 #include <utility>
 
 #include <commands/GrepCommand.hpp>
+#include <commands/InlineArgParser.hpp>
 
 namespace endo::grep
 {
@@ -116,7 +117,7 @@ namespace
 
 } // namespace
 
-std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string const> args)
+std::expected<GrepOptions, std::string> parseGrepArgs(std::span<commands::CommandWord const> args)
 {
     GrepOptions opts;
     bool doubleDash = false;
@@ -124,7 +125,8 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
 
     for (size_t i = 0; i < args.size(); ++i)
     {
-        auto const& arg = args[i];
+        auto const& word = args[i];
+        auto const& arg = word.text;
 
         // After --, everything is a pattern (first) or file
         if (doubleDash)
@@ -141,20 +143,20 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
-        if (arg == "--")
+        if (word.isEndOfOptions())
         {
             doubleDash = true;
             continue;
         }
 
-        if (arg == "--help")
+        if (word.is("--help"))
         {
             opts.showHelp = true;
             return opts;
         }
 
         // Long options with = syntax
-        if (arg.starts_with("--color=") || arg.starts_with("--colour="))
+        if (word.isOption() && (arg.starts_with("--color=") || arg.starts_with("--colour=")))
         {
             auto const value = extractLongOptValue(arg);
             if (value == "always")
@@ -168,37 +170,37 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
-        if (arg == "--color" || arg == "--colour")
+        if (word.is("--color") || word.is("--colour"))
         {
             opts.colorMode = ColorMode::Always;
             continue;
         }
 
-        if (arg.starts_with("--include="))
+        if (word.isOption() && arg.starts_with("--include="))
         {
             opts.includeGlobs.emplace_back(extractLongOptValue(arg));
             continue;
         }
 
-        if (arg.starts_with("--exclude="))
+        if (word.isOption() && arg.starts_with("--exclude="))
         {
             opts.excludeGlobs.emplace_back(extractLongOptValue(arg));
             continue;
         }
 
-        if (arg.starts_with("--exclude-dir="))
+        if (word.isOption() && arg.starts_with("--exclude-dir="))
         {
             opts.excludeDirs.emplace_back(extractLongOptValue(arg));
             continue;
         }
 
-        if (arg.starts_with("--regexp="))
+        if (word.isOption() && arg.starts_with("--regexp="))
         {
             opts.patterns.emplace_back(extractLongOptValue(arg));
             continue;
         }
 
-        if (arg.starts_with("--max-count="))
+        if (word.isOption() && arg.starts_with("--max-count="))
         {
             auto const value = extractLongOptValue(arg);
             auto const parsed = parseNumericArg(value, "--max-count");
@@ -208,19 +210,19 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
-        if (arg == "--recursive")
+        if (word.is("--recursive"))
         {
             opts.recursive = true;
             continue;
         }
 
-        if (arg == "--quiet" || arg == "--silent")
+        if (word.is("--quiet") || word.is("--silent"))
         {
             opts.quiet = true;
             continue;
         }
 
-        if (arg.starts_with("--after-context="))
+        if (word.isOption() && arg.starts_with("--after-context="))
         {
             auto const parsed = parseNumericArg(extractLongOptValue(arg), "--after-context");
             if (!parsed.has_value())
@@ -229,7 +231,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
-        if (arg.starts_with("--before-context="))
+        if (word.isOption() && arg.starts_with("--before-context="))
         {
             auto const parsed = parseNumericArg(extractLongOptValue(arg), "--before-context");
             if (!parsed.has_value())
@@ -238,7 +240,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
             continue;
         }
 
-        if (arg.starts_with("--context="))
+        if (word.isOption() && arg.starts_with("--context="))
         {
             auto const parsed = parseNumericArg(extractLongOptValue(arg), "--context");
             if (!parsed.has_value())
@@ -248,7 +250,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
         }
 
         // Short options (can be combined, e.g. -inr)
-        if (arg.starts_with("-") && arg.size() > 1 && arg[1] != '-')
+        if (commands::isShortOptions(word))
         {
             for (size_t j = 1; j < arg.size(); ++j)
             {
@@ -284,7 +286,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
                         {
                             if (i + 1 >= args.size())
                                 return std::unexpected("grep: option requires an argument -- 'e'");
-                            opts.patterns.push_back(args[++i]);
+                            opts.patterns.push_back(args[++i].text);
                         }
                         break;
                     }
@@ -299,7 +301,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
                         {
                             if (i + 1 >= args.size())
                                 return std::unexpected("grep: option requires an argument -- 'A'");
-                            numStr = args[++i];
+                            numStr = args[++i].text;
                         }
                         auto const parsed = parseNumericArg(numStr, "-A");
                         if (!parsed.has_value())
@@ -318,7 +320,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
                         {
                             if (i + 1 >= args.size())
                                 return std::unexpected("grep: option requires an argument -- 'B'");
-                            numStr = args[++i];
+                            numStr = args[++i].text;
                         }
                         auto const parsed = parseNumericArg(numStr, "-B");
                         if (!parsed.has_value())
@@ -337,7 +339,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
                         {
                             if (i + 1 >= args.size())
                                 return std::unexpected("grep: option requires an argument -- 'C'");
-                            numStr = args[++i];
+                            numStr = args[++i].text;
                         }
                         auto const parsed = parseNumericArg(numStr, "-C");
                         if (!parsed.has_value())
@@ -356,7 +358,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
                         {
                             if (i + 1 >= args.size())
                                 return std::unexpected("grep: option requires an argument -- 'm'");
-                            numStr = args[++i];
+                            numStr = args[++i].text;
                         }
                         auto const parsed = parseNumericArg(numStr, "-m");
                         if (!parsed.has_value())
@@ -371,7 +373,7 @@ std::expected<GrepOptions, std::string> parseGrepArgs(std::span<std::string cons
         }
 
         // As a pattern, it would search for something that nobody asked for.
-        if (arg.starts_with("--"))
+        if (word.isOption() && arg.starts_with("--"))
             return std::unexpected(std::format("grep: unrecognized option '{}'", arg));
 
         // Positional arguments: first is the pattern, rest are files
