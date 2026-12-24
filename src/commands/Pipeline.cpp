@@ -232,8 +232,11 @@ namespace
                                                  Services const& services)
     {
         auto const notFound = [&] {
-            return std::unexpected(
-                CommandError { .code = NotFound, .message = std::format("'{}' was not found", stage.name) });
+            return std::unexpected(CommandError {
+                .code = NotFound,
+                .message = std::format("'{}' was not found{}",
+                                       stage.name,
+                                       services.explainMissing ? services.explainMissing(stage.name) : "") });
         };
         if (stage.kind == StageKind::Builtin)
         {

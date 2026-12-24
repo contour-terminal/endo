@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
@@ -742,6 +743,8 @@ class Parser
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
     void warnOfFunction(ProgramStage const& stage);
+    [[nodiscard]] static BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept;
+    [[nodiscard]] std::string quotedExpansion(SourceRange const& word) const;
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void leaveCommand();

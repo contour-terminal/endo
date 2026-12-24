@@ -64,6 +64,34 @@ namespace
         return diagnostic.message == GotUnit || diagnostic.message.starts_with(GotResult);
     }
 
+    /// @return Whether a message is about a function behind a `|>` whose value ends like a command, where a
+    ///         bool is needed: `("a" |> println) && …`.
+    [[nodiscard]] bool endsLikeCommandInPipe(Diagnostic const& diagnostic) noexcept
+    {
+        constexpr auto Got = std::string_view { "-> bool, got " };
+        auto const message = std::string_view { diagnostic.message };
+        auto const position = message.find(Got);
+        if (!message.starts_with("expected ") || position == std::string_view::npos)
+            return false;
+        auto const actual = message.substr(position + Got.size());
+        return actual.ends_with("-> unit") || (actual.contains("-> result<") && actual.ends_with('>'));
+    }
+
+    /// @return The expression without the parentheses around it.
+    [[nodiscard]] syntax::Expr const* withoutParens(syntax::Expr const* expr)
+    {
+        while (auto const* const paren = std::get_if<syntax::Paren>(&expr->node))
+            expr = paren->inner.get();
+        return expr;
+    }
+
+    /// @return The expression as a `|>`; null if it is something else.
+    [[nodiscard]] syntax::Binary const* pipeIn(syntax::Expr const* expr)
+    {
+        auto const* const pipe = expr == nullptr ? nullptr : std::get_if<syntax::Binary>(&expr->node);
+        return pipe != nullptr && pipe->op == syntax::BinaryOp::Pipe ? pipe : nullptr;
+    }
+
     /// @return The expression as a `&&` or `||`; null if it is something else.
     [[nodiscard]] syntax::Binary const* conditionIn(syntax::Expr const* expr)
     {
@@ -82,10 +110,12 @@ namespace
         while (auto const* const both = conditionIn(first))
             first = both->left.get();
         // The message is about what stands in the parentheses.
-        while (auto const* const paren = std::get_if<syntax::Paren>(&first->node))
-            first = paren->inner.get();
+        first = withoutParens(first);
+        auto const* const pipe = pipeIn(first);
         auto const isAboutFirst = [&](Diagnostic const& diagnostic) {
-            return diagnostic.range == first->range && endsLikeCommand(diagnostic);
+            return (diagnostic.range == first->range && endsLikeCommand(diagnostic))
+                   || (pipe != nullptr && diagnostic.range == withoutParens(pipe->right.get())->range
+                       && endsLikeCommandInPipe(diagnostic));
         };
         return std::ranges::any_of(diagnostics, isAboutFirst) ? DividedByType::Yes : DividedByType::No;
     }
@@ -194,6 +224,65 @@ namespace
         return std::format("({}{}))? |> {}", front.starts_with('&') ? "" : "& ", front, next);
     }
 
+    /// Says of `"a" |> println && println "b"` how it is read: there, `&&` comes before `|>`.
+    void explainConditionInPipe(std::vector<Diagnostic>& diagnostics,
+                                TypedFile const& file,
+                                std::string_view source)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const pipe = pipeIn(expr);
+        auto const* innermost = pipe == nullptr ? nullptr : conditionIn(pipe->right.get());
+        if (innermost == nullptr)
+            return;
+        while (auto const* const inner = conditionIn(innermost->left.get()))
+            innermost = inner;
+        auto const& function = *innermost->left;
+        auto const isAboutFunction = [&](Diagnostic const& diagnostic) {
+            return diagnostic.message.starts_with("expected bool, got ")
+                   && (diagnostic.range == function.range
+                       || diagnostic.range == withoutParens(&function)->range);
+        };
+        auto const& operand = *pipe->right;
+        auto const value = textAt(source, pipe->left->range);
+        auto const whole = textAt(source, operand.range);
+        auto const called = textAt(source, function.range);
+        if (value.empty() || whole.empty() || !whole.starts_with(called)
+            || std::ranges::none_of(diagnostics, isAboutFunction))
+            return;
+        // They are about the types of the operand, which nobody means.
+        std::erase_if(diagnostics, [&](Diagnostic const& diagnostic) {
+            return diagnostic.message.starts_with("expected ")
+                   && startOf(diagnostic.range) >= startOf(operand.range);
+        });
+        diagnostics.insert(
+            diagnostics.begin(),
+            { .severity = Severity::Error,
+              .message = std::format("'{}' belongs to what stands behind the '|>' here: {} would go to {}",
+                                     innermost->op == syntax::BinaryOp::And ? "&&" : "||",
+                                     value,
+                                     whole),
+              .file = file.resolved.file.name,
+              .range = operand.range,
+              .hint = std::format("write ({} |> {}){}", value, called, whole.substr(called.size())) });
+    }
+
+    /// @param wrong What is wrong with an operand.
+    /// @return What to write instead of `exit $CODE`, since a variable is a text; empty if it is not that.
+    [[nodiscard]] std::string hintForExit(TypedFile const& file,
+                                          std::string_view source,
+                                          Diagnostic const& wrong)
+    {
+        auto const* const expr = expressionOf(file.resolved.file);
+        auto const* const call = expr == nullptr ? nullptr : std::get_if<syntax::Call>(&expr->node);
+        auto const* const callee =
+            call == nullptr ? nullptr : std::get_if<syntax::BuiltinName>(&call->callee->node);
+        auto const code = textAt(source, wrong.range);
+        if (callee == nullptr || callee->name != "exit" || !code.starts_with('$')
+            || call->arguments.front()->range != wrong.range)
+            return {};
+        return std::format("write exit (parseI64 {} ?| 1)", code);
+    }
+
     /// Replaces hints for files by those that fit to a line.
     void sharpen(std::vector<Diagnostic>& diagnostics, TypedFile const& file, std::string_view source)
     {
@@ -206,9 +295,21 @@ namespace
                 hint = hintForPassedValue(file, source, diagnostic.range);
             else if (diagnostic.message.starts_with(UnknownTypeMessage))
                 hint = hintForType(file, diagnostic);
+            else if (diagnostic.message == "expected i64, got str")
+                hint = hintForExit(file, source, diagnostic);
+            else if (auto const word = textAt(source, diagnostic.range);
+                     diagnostic.message.starts_with("'cd' takes one directory, not") && word.starts_with('$'))
+                hint = std::format("write cd \"{}\"", word);
             if (!hint.empty())
                 diagnostic.hint = std::move(hint);
         }
+        explainConditionInPipe(diagnostics, file, source);
+        // The tree of a `$NAME` has it twice.
+        auto const isSame = [](Diagnostic const& one, Diagnostic const& other) {
+            return one.range == other.range && one.message == other.message;
+        };
+        auto const same = std::ranges::unique(diagnostics, isSame);
+        diagnostics.erase(same.begin(), same.end());
     }
 
     /// Says of an unknown name that its definition failed.

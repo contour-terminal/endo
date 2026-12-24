@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 
@@ -215,6 +217,53 @@ TEST_CASE("PromptCommands: an address in front of '&'", "[frontend][prompt][comm
         CAPTURE(line);
         CHECK_FALSE(isMistake(shapeOfLine(line)));
     }
+}
+
+TEST_CASE("PromptCommands: one word is needed", "[frontend][prompt][commands]")
+{
+    for (auto const& [line, contains]: std::to_array<Mistake>({
+             { "cd $(pwd)", R"_(write cd "$(pwd)")_" },
+             { "& cd $(pwd)", R"_(write cd "$(pwd)")_" },
+             { "cd $HOME", R"(write cd "$HOME")" },
+             { "cd ...([\"a\"])", "& cd (dir)" },
+             { "ls $(pwd) |> length", R"_(write ls "$(pwd)" |> …)_" },
+             { "ls $HOME |> length", R"(write ls "$HOME" |> …)" },
+             { "ls a b |> length", "write (& ls a b)? |> …" },
+             { "exit $V", "write exit (parseI64 $V ?| 1)" },
+             { "exit $(echo 3)", "write exit (parseI64 $(echo 3) ?| 1)" },
+         }))
+    {
+        CAPTURE(line);
+        auto const shape = shapeOfLine(line);
+        CHECK_THAT(shape, ContainsSubstring(std::string { contains }));
+        CHECK(isMistake(shape));
+        CHECK(std::ranges::count(shape, '\n') == 1);
+    }
+    for (auto const* const line: { "cd \"$(pwd)\"",
+                                   "cd \"$HOME\"",
+                                   "ls \"$(pwd)\" |> length",
+                                   "exit (parseI64 $V ?| 1)",
+                                   "exit (parseI64 $(echo 3) ?| 1)" })
+    {
+        CAPTURE(line);
+        CHECK_FALSE(isMistake(shapeOfLine(line)));
+    }
+    auto prompt = PromptRunner {};
+    prompt.define("let ll (a: str) ...args = & echo (a) ...args");
+    CHECK_THAT(prompt.run("ll $(pwd) b"), ContainsSubstring(R"_(write "$(pwd)" for one text)_"));
+    CHECK_THAT(prompt.run("ll *.c b"), ContainsSubstring("put it in"));
+}
+
+TEST_CASE("PromptCommands: what acts on the shell gives nothing to a function",
+          "[frontend][prompt][commands]")
+{
+    for (auto const* const line:
+         { "source a.endo |> println", "cd / |> println", "unset A |> println", "& fg |> println" })
+    {
+        CAPTURE(line);
+        CHECK_THAT(shapeOfLine(line), ContainsSubstring("cannot give its output to a function"));
+    }
+    CHECK_FALSE(isMistake(shapeOfLine("jobs |> println")));
 }
 
 TEST_CASE("PromptCommands: what changes the shell does not run in '$(…)'", "[frontend][prompt][commands]")

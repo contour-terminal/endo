@@ -19,6 +19,7 @@
 
 #include <codegen/Compiler.hpp>
 #include <commands/PipeSupport.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
 #include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
@@ -38,6 +39,15 @@ namespace
 
     /// `$?` if nobody reads the output: that of a program that ended by `SIGPIPE`.
     constexpr auto NobodyReadsExitCode = 141;
+
+    /// See commands::Services::explainMissing. For functions of the user, the front end gives a warning.
+    std::string explainFunction(std::string_view name)
+    {
+        auto const* const function = frontend::Catalogue::builtIn().findFunction(name);
+        return function == nullptr || function->arity == 0
+                   ? std::string {}
+                   : std::format(", but it is a function: write | ({})", name);
+    }
 
     /// The outcome of what could not run, or not go on.
     Outcome abandoned(std::string reason)
@@ -277,6 +287,8 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     auto options = runtime::SessionOptions {};
     options.library = &surroundings.library;
     options.commands.emplace(surroundings.services);
+    if (!options.commands->explainMissing)
+        options.commands->explainMissing = explainFunction;
     options.properties = surroundings.properties;
     options.display = surroundings.display;
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {

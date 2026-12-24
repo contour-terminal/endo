@@ -487,8 +487,15 @@ Parser::Item Parser::parseBareCommand()
 Parser::Item Parser::finishCommand(SourceRange const& start, CommandExpr read)
 {
     auto const range = spanFrom(start);
+    auto const* const program = std::get_if<ProgramStage>(&read.stages.front());
+    auto const* const builtin = program == nullptr ? nullptr : builtinOf(*program);
+    if (at(Token::ForwardPipe) && builtin != nullptr && builtin->placement == CommandPlacement::OnlyStage)
+        fail(program->program.range,
+             std::format("'{}' acts on the shell itself, so it cannot give its output to a function",
+                         builtin->name),
+             "write it on a line of its own");
     auto command = make<Expr>(range, std::move(read));
-    if (!at(Token::ForwardPipe))
+    if (_failed || !at(Token::ForwardPipe))
         return itemOf(std::move(command));
     return itemOf(parseBehindValue(start, makeResultValue(range, std::move(command))));
 }
@@ -611,10 +618,27 @@ ExprPtr Parser::makeFixedArgument(CommandArgument argument, std::string const& n
     auto const range = argument.range;
     if (argument.kind != ArgumentKind::Splat && std::ranges::all_of(argument.parts, isPlain))
         return makeText(std::move(argument));
+    auto const quoted = quotedExpansion(range);
     fail(range,
          std::format("this can be none or several, but '{}' takes one argument here", name),
-         "put it in \"…\" for one text");
+         quoted.empty() ? std::string { "put it in \"…\" for one text" }
+                        : std::format("write {} for one text", quoted));
     return errorExpr();
+}
+
+/// @param word A word of a command.
+/// @return It in quotes if it is only a `$NAME` or `$(…)`, which can be none or several words, while with
+///         quotes it is exactly one; empty if it is something else.
+std::string Parser::quotedExpansion(SourceRange const& word) const
+{
+    auto const line = _cursor.restOfLine(word);
+    if (word.line != word.endLine || !line.starts_with('$'))
+        return {};
+    auto const behind = _cursor.restOfLine({ .line = word.endLine,
+                                             .column = word.endColumn,
+                                             .endLine = word.endLine,
+                                             .endColumn = word.endColumn });
+    return std::format("\"{}\"", shownCode(line.substr(0, line.size() - behind.size())));
 }
 
 /// Reads `ls`, `ls folder` or `ps`, which call the built-in function that gives a list. The start of a part
@@ -637,10 +661,14 @@ Parser::Item Parser::parseStructuredList()
         return itemOf(make<Expr>(range, std::move(command)));
     if (!isCall)
     {
+        auto const isOneWord = command.stages.size() == 1 && stage != nullptr && stage->redirects.empty()
+                               && stage->arguments.size() == 1 && list.takesFolder;
+        auto const quoted = isOneWord ? quotedExpansion(stage->arguments.front().range) : std::string {};
         fail(range,
              std::format("'{}' in front of '|>' takes one folder", list.name),
-             std::format("write (& {})? |> … for the text of the command",
-                         shownCode(stageOf(_cursor.restOfLine(start)))));
+             quoted.empty() ? std::format("write (& {})? |> … for the text of the command",
+                                          shownCode(stageOf(_cursor.restOfLine(start))))
+                            : std::format("write {} {} |> …", list.name, quoted));
         return itemOf(errorExpr());
     }
 
