@@ -69,6 +69,11 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The operator that a text starts with, if a blank or the end of the line follows it.
 [[nodiscard]] std::string_view operatorBeforeBlank(std::string_view text) noexcept;
 
+/// @param text The text of a line, up to its end.
+/// @return Whether a `\` at the end continues a command in the next line. In a path from a drive, such as
+///         `C:\Users\`, it does not.
+[[nodiscard]] bool isContinuedBelow(std::string_view text) noexcept;
+
 /// @param text The text of a line.
 /// @return Whether the line is a comment: `#`, or `//` with a blank behind it. In the words of a command,
 /// `//` is

@@ -61,7 +61,7 @@ class PromptRunner
                 return mistakes;
             if (parsed.parts.size() == 1)
                 return text;
-            source = syntax::sourceFrom(line, parsed.parts[1].range);
+            source = syntax::sourceFrom(source, parsed.parts[1].range, parsed.hereLines);
             joiner = parsed.parts[1].joiner;
         }
     }

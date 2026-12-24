@@ -627,6 +627,13 @@ void Prompt::resetKeyBindings()
         _promptComponent->inputField().setKeyBindings(core::tui::KeyBindings::defaults());
 }
 
+void Prompt::setKeyBindings(core::tui::KeyBindings bindings)
+{
+    initialize();
+    if (_promptComponent)
+        _promptComponent->inputField().setKeyBindings(std::move(bindings));
+}
+
 core::tui::KeyBindings const& Prompt::keyBindings() const
 {
     // Without a terminal, or before the first prompt, there is no component.
