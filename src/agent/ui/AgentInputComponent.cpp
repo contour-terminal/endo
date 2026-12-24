@@ -405,6 +405,13 @@ AgentInputComponent::Action AgentInputComponent::processInput(core::tui::InputEv
                 restoreFromEscapeHint();
             }
 
+            // Without a text, there is nothing to lose.
+            if (_inputField.text().empty() && _attachedImages.empty())
+            {
+                _inputField.clearGhostText();
+                return Action::Abort;
+            }
+
             // First press: save text, clear field, show hint.
             _lastEscapeTime = std::chrono::steady_clock::now();
             _escapeHintVisible = true;

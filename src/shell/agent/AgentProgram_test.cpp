@@ -79,6 +79,9 @@ class Places
     std::filesystem::path project = _folder.path() / "project";
 };
 
+/// For how long a question stands before it takes an answer, and more.
+constexpr auto Stands = 1s;
+
 /// Waits until a line of the agent has made a file.
 void waitFor(EndoOnTerminal& endo, std::filesystem::path const& file)
 {
@@ -131,4 +134,97 @@ TEST_CASE("AgentProgram.run_ends_with_ctrl_c", "[agent]")
     endo.type("\x03");
     CHECK(endo.exitCode() == 130);
     CHECK(server.requests().size() == 1);
+}
+
+TEST_CASE("AgentProgram.at_the_prompt", "[agent]")
+{
+    auto const server = ModelServer { {
+        ModelServer::runs("touch refused"),
+        ModelServer::says("first answer"),
+        ModelServer::runs("touch allowed"),
+        ModelServer::says("second answer"),
+        ModelServer::runs("touch begun; sleep 1000"),
+    } };
+    auto const places = Places { server };
+    auto endo = places.start({ "--no-profile" });
+    endo.expectText("project");
+    endo.type("#");
+    endo.expectText("openai_compat/played");
+
+    endo.type("one\r");
+    endo.expectText("Allow shell_execute");
+    endo.watch(Stands);
+    endo.type("\x1b[B\r"); // Down: "No"
+    endo.expectText("Refused");
+    endo.expectText("first answer");
+    CHECK_FALSE(std::filesystem::exists(places.project / "refused"));
+
+    endo.type("two\r");
+    endo.expectText("$ touch allowed");
+    endo.watch(Stands);
+    endo.type("\r");
+    endo.expectText("Allowed");
+    endo.expectText("second answer");
+    CHECK(std::filesystem::exists(places.project / "allowed"));
+
+    endo.type("three\r");
+    endo.expectText("$ touch begun");
+    endo.watch(Stands);
+    endo.type("\r");
+    waitFor(endo, places.project / "begun");
+    endo.type("\x1b");
+    endo.expectText("Cancelled.");
+
+    // Back in the shell.
+    endo.watch(Stands);
+    endo.type("\x1b");
+    endo.watch(Stands);
+    endo.type("echo ba'ck' > shell; exit 3\r");
+    CHECK(endo.exitCode() == 3);
+    CHECK(std::filesystem::exists(places.project / "shell"));
+    CHECK(server.requests().size() == 5);
+}
+
+TEST_CASE("AgentProgram.names_that_mean_something_else", "[agent]")
+{
+    auto const server = ModelServer { { ModelServer::runs("ls"),
+                                        ModelServer::says("first answer"),
+                                        ModelServer::runs("grep x shell"),
+                                        ModelServer::says("second answer"),
+                                        ModelServer::runs("grep x shell"),
+                                        ModelServer::says("third answer") } };
+    auto const places = Places { server };
+    std::ofstream { places.project / "shell" } << "x\n";
+    auto endo = places.start({ "--no-profile" });
+    endo.expectText("project");
+    // What the user defines is not there where the lines of the agent run, so nothing has to be asked.
+    endo.type("let ls () = & touch hidden\r");
+    endo.type("#");
+    endo.expectText("openai_compat/played");
+    endo.type("one\r");
+    endo.expectText("first answer");
+    CHECK_FALSE(std::filesystem::exists(places.project / "hidden"));
+    endo.type("two\r");
+    endo.expectText("second answer");
+    REQUIRE(server.requests().size() == 4);
+    endo.watch(Stands);
+    endo.type("\x1b");
+    endo.watch(Stands);
+
+    // With another PATH, `grep` can be another program.
+    endo.type("export PATH=\"/nowhere:$PATH\"\r");
+    endo.watch(Stands);
+    endo.type("#");
+    endo.watch(Stands);
+    endo.type("three\r");
+    endo.expectText("Allow shell_execute");
+    CHECK(server.requests().size() == 5);
+    endo.watch(Stands);
+    endo.type("\x1b");
+    endo.expectText("third answer");
+    endo.watch(Stands);
+    endo.type("\x1b");
+    endo.watch(Stands);
+    endo.type("exit\r");
+    CHECK(endo.exitCode() == 0);
 }

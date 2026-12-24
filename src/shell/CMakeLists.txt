@@ -207,11 +207,14 @@ if(ENDO_ENABLE_AGENT)
         agent/AgentContext.hpp agent/AgentContext.cpp
         agent/AgentRunCommand.hpp agent/AgentRunCommand.cpp
         agent/AgentTools.hpp agent/AgentTools.cpp
+        agent/AgentView.hpp agent/AgentView.cpp
         agent/CommandNames.hpp agent/CommandNames.cpp
+        agent/Conversations.hpp agent/Conversations.cpp
         agent/HeadlessAgent.hpp agent/HeadlessAgent.cpp
         agent/LineRunner.hpp agent/LineRunner.cpp
         agent/Models.hpp agent/Models.cpp
-        agent/PlainText.hpp)
+        agent/PlainText.hpp
+        agent/PromptAgent.hpp agent/PromptAgent.cpp)
 endif()
 
 add_subdirectory(engine)
@@ -225,7 +228,7 @@ target_sources(endo-shell PRIVATE
     engine/StrictLineLanguage.hpp engine/StrictLineLanguage.cpp
     engine/TerminalDisplay.hpp engine/TerminalDisplay.cpp
     engine/TerminalSurroundings.hpp engine/TerminalSurroundings.cpp
-    interactive/InputLine.hpp interactive/ShellSession.hpp
+    interactive/AgentMode.hpp interactive/InputLine.hpp interactive/ShellSession.hpp
     interactive/InteractiveCommand.hpp interactive/InteractiveCommand.cpp
     interactive/InteractiveShell.hpp interactive/InteractiveShell.cpp
     interactive/InterruptKey.hpp
@@ -375,6 +378,7 @@ if(ENDO_TESTING)
         add_executable(test-endo-agent-mode
             test_main.cpp
             agent/AgentContext_test.cpp
+            agent/AgentView_test.cpp
             agent/CommandNames_test.cpp
             agent/HeadlessAgent_test.cpp
             agent/LineRunner_test.cpp

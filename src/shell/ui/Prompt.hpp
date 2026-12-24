@@ -143,6 +143,10 @@ class Prompt
     /// @param source Returns lines to show above the prompt, without their ends; empty for none.
     void setNewsSource(std::function<std::vector<std::string>()> source);
 
+    /// @brief Says whether there is an agent to talk to. Before the terminal is initialized.
+    /// @param key What its key does. If it starts the mode, read() can end with Action::AgentMode.
+    void setAgentKey(PromptComponent::AgentKey key) noexcept { _agentKey = key; }
+
     /// @brief Sets the prompt string displayed before user input.
     /// @param promptStr The prompt string.
     void setPrompt(std::string_view promptStr);
@@ -310,9 +314,10 @@ class Prompt
     PromptComponent::Action _lastAction = PromptComponent::Action::None; ///< Action from last read() call.
     bool _terminalGone = false;            ///< The terminal's input ended; see terminalGone().
     bool _displayDrewCurrentState = false; ///< True when display() already drew the current state.
-    std::chrono::milliseconds _longestWait { 60'000 };     ///< See setLongestWait().
-    std::function<bool()> _hasHungUp;                      ///< See setHangUpQuestion().
-    std::function<std::vector<std::string>()> _newsSource; ///< See setNewsSource().
+    std::chrono::milliseconds _longestWait { 60'000 };                     ///< See setLongestWait().
+    std::function<bool()> _hasHungUp;                                      ///< See setHangUpQuestion().
+    std::function<std::vector<std::string>()> _newsSource;                 ///< See setNewsSource().
+    PromptComponent::AgentKey _agentKey = PromptComponent::AgentKey::None; ///< See setAgentKey().
     std::function<void()> _onIdle; ///< Invoked on each idle wake during read() (see setOnIdle).
 
     /// Dynamic-field resolver cached before `_promptComponent` is created (the Shell

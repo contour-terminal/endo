@@ -170,6 +170,9 @@ int runShell(ParsedArgs const& parsed)
     auto const options = endo::interactive::ShellOptions {
         .profile = parsed.noProfile ? endo::interactive::Profile::LeftOut : endo::interactive::Profile::Used,
         .moduleFolders = folders,
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+        .agentTrace = parsed.agentTracePath,
+#endif
     };
     if (parsed.readsLines)
         return endo::engine::runLines(folders);
@@ -451,11 +454,6 @@ int main(int argc, char const* argv[])
         { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
           .message = "compiling to WebAssembly is gone for now, see "
                      "https://github.com/contour-terminal/endo/issues/206" },
-#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-        { .isGiven = parsed.agentTracePath.has_value(),
-          .message =
-              "--agent-trace has nothing to trace, since the agent at the prompt is not available yet" },
-#endif
         { .isGiven = parsed.checkOnly, .message = "--check is replaced by: endo check FILE" },
         { .isGiven = parsed.unusedDetection,
           .message = "--unused-detection is replaced by: endo check FILE" },

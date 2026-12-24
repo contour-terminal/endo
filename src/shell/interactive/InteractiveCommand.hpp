@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ struct ShellOptions
 {
     Profile profile = Profile::Used;
     std::vector<std::filesystem::path> moduleFolders; ///< For modules that every line can use.
+    /// Where to note what the agent at the prompt does, if there is one: a file, or empty for one in the
+    /// folder for that.
+    std::optional<std::string> agentTrace = std::nullopt;
 };
 
 /// Runs the interactive shell on Isoline on the terminal of this process.
