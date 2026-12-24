@@ -39,7 +39,7 @@ struct Expected
 [[nodiscard]] CatalogueFunction native(std::string_view type)
 {
     // Any function can say what it keeps, and one that takes another one has to. A list is no function.
-    auto const isFunction = type.contains("->") && !type.starts_with("list<(");
+    auto const isFunction = type.contains("->") && !(type.starts_with("list<(") && type.ends_with(")>"));
     return load("N.endoi", std::format("val f : {}{}", type, isFunction ? " keeps nothing" : ""));
 }
 
