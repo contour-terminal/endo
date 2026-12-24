@@ -440,8 +440,9 @@ let loadConfig (path: str): result<Config, Error>
 - `private` functions and functions in a script or session file may leave effects to inference; the inferred
   effects still count for their callers. A script declares the effects of its top-level code,
   including everything it calls, in a `uses` line before its first statement.
-- `process` implies every other effect, including `diverge`, because a program can do anything
-  and may never finish.
+- `process` implies every other effect except `state`, and so also `diverge`: a program outside can do anything and
+  may never finish, but it cannot reach the refs and properties of this one. What runs a program and changes shared
+  data declares `uses process, state`.
 - `state` covers reading or writing a `ref` the function did not create itself, any top-level
   `let mut`, and shell properties such as the prompt preset. A `ref` that never leaves the function that
   created it is local, also when a lambda inside uses it. So is a script's top-level `let mut` that only

@@ -26,7 +26,7 @@ The new errors stay off behind one constant until the programs in the repository
 | D4 | Callers count the effects that a function **declares**, if it has a `uses` line or is exported. **What is declared comes from the head alone**, also for the library: its set, and the numbers of all parameters that have no `uses` of their own. An exported *value* that holds functions with effects states them in its type; until it does, importers count the inferred ones | One missing word gives one error, not one for each caller. Both catalogues know the library's effects without a look at a body |
 | D5 | A **missing or incomplete `uses` line** is an error with the complete line to paste. `endo check --fix` writes it, and the editor offers it. `endo format` never changes effects; the conversion of old files ends with a run of `--fix`. Typed lines declare nothing. When the prompt loads `init.endo` or a sourced file, it is a warning and the file still runs | Safety that is not in the way: a shell must start after an update |
 | D6 | A declared effect that nothing uses is a warning in scripts, session files and private functions, never for an exported function | Less permission is better, but an interface may promise more than it needs today |
-| D7 | `process` in a set hides all others: `uses process, net` is accepted, and suggestions write `uses process` | The spec: `process` implies every other effect |
+| D7 | `process` implies every other effect **except `state`**: `uses process, net` is accepted, suggestions write `uses process`, and `uses process, state` needs both words | A program outside can do anything, but it cannot reach the refs and properties of this one (R153; the spec is corrected) |
 | D8 | **Completers need no new type.** `Completion.register` keeps its type; its function is a parameter without `uses`, so the effects count for the file that registers it, as in `uses process, state`. There is no limited set for completers | Six of the nine shipped completers have such lines already. A limit such as "no net" guarantees nothing beside `process` |
 | D9 | A `ref` is **local** if it is bound by `let r = ref …` and only mentioned as `r.value` and `r <- …`, also in lambdas and local functions, as long as these stay inside: as soon as one that uses it reaches anything else, it counts as `state`. Every other `ref` has `state`, where it is made and where it is used | Short to explain. It can ask for `state` where a finer analysis would not; it never forgets one |
 | D10 | A module may have a top-level `let mut`, or `let r = ref <pure value>`. Everything else in its top-level code must be pure and end | It runs once, so "two equal calls give two cells" does not apply |
@@ -119,8 +119,8 @@ New source files go into the `CMakeLists.txt` of their folder; whoever merges se
   struct EffectInfo { Effect effect {}; std::string_view name; };
   inline constexpr std::array<EffectInfo, 10> EffectInfos; // in the order of the Global Constraints
   [[nodiscard]] std::optional<Effect> effectNamed(std::string_view name) noexcept;
-  [[nodiscard]] EffectSet withImplied(EffectSet effects) noexcept;   // with Process: all
-  [[nodiscard]] EffectSet shortest(EffectSet effects) noexcept;      // with Process: only that
+  [[nodiscard]] EffectSet withImplied(EffectSet effects) noexcept;   // with Process: all but State
+  [[nodiscard]] EffectSet shortest(EffectSet effects) noexcept;      // with Process: only that, and State
   [[nodiscard]] std::string toString(EffectSet effects);             // "console, fs.read"; "none"
   ```
 
@@ -185,7 +185,8 @@ runs at a start, and nothing is embedded.
 
 - [ ] **Step 1: Write failing tests.**
   - `Effects_test.cpp`: names both ways for all ten; `effectNamed("fs")` is nothing; `withImplied({Process})` has all
-    ten; `shortest({Process, Net})` is `{Process}`; `toString({FsRead, Console})` is `console, fs.read`.
+    but `State`; `shortest({Process, Net})` is `{Process}`, `shortest({Process, Net, State})` is `{Process, State}`;
+    `toString({FsRead, Console})` is `console, fs.read`.
   - `EffectScheme_test.cpp`, from `val` lines through `Catalogue::load`:
 
     | `val` | `arrows` (own; ofParameters) |
@@ -209,18 +210,23 @@ runs at a start, and nothing is embedded.
     |---|---|
     | none | `basename` `dirname` `echo` `exit` `tr` |
     | `console` | `clip` `read` `set-user-var` |
-    | `fs.read` | `cat` `cut` `find` `grep` `head` `history` `ls` `realpath` `sort` `tail` `uniq` `wc` |
+    | `fs.read` | `cat` `cut` `grep` `head` `ls` `realpath` `sort` `uniq` `wc` |
+    | `fs.read, clock` | `find`, whose `-mtime` compares with now |
+    | `fs.read, diverge` | `tail`, whose `-f` runs until it is stopped |
+    | `fs.read, env` | `which` |
+    | `fs.read, fs.write, env` | `history` |
     | `fs.write` | `ln` `mkdir` `tee` `touch` |
+    | `fs.write, env, random` | `mktemp` |
     | `console, fs.write` | `rm`, which can ask on the terminal |
     | `console, fs.read, fs.write` | `cp` `mv`, the same |
-    | `env, fs.write` | `mktemp` |
+    | `process` | `kill` `pkill` `timeout` |
+    | `process, state` | `.` `bg` `dirconfig` `fg` `jobs` `source` `source-env` `wait`, which change the session |
     | `env` | `cd` `export` `hostname` `nproc` `pgrep` `pidof` `ps` `pwd` `set` `uname` `unset` `whoami` |
-    | `fs.read, env` | `which` |
-    | `process` | `.` `bg` `fg` `jobs` `kill` `pkill` `source` `source-env` `timeout` `wait` |
     | `clock` | `cal` `date` `sleep` |
-    | `state` | `bind` `dirconfig` |
+    | `state` | `bind` |
 
-    That a command *prints* is not in the table: Task 4b adds `console` where the pipeline prints.
+    `fetch` in `Natives.endoi` gets `random` too, since it can make up the name of a file. That a command *prints* is
+    not in the table: Task 4b adds `console` where the pipeline prints.
 - [ ] **Step 2: Run tests `test-endo-typedtree` and `test-endo-frontend`.** Expected: do not build.
 - [ ] **Step 3: Implement.** `Catalogue.cpp:46` loses its own list of names. `BuiltinCommand::effects` has no default,
   so that a row without it does not compile (warnings are errors). In `Natives.endoi`, say in the head comment that
@@ -335,7 +341,7 @@ state.
   | 53 | `match last hs with \| Some h -> look h`, `hs: list<FileHandle>` | right, no warning, nothing is closed |
   | review | `match Option.map (fun p -> File.open p "r") path with \| Some (Ok h) -> look h \| _ -> 0` | the warning `nothing closes 'h' if it is a new value` |
   | 48 | `match h with \| y -> Some y` | right, and `h` counts as given on |
-  | 48 | `Some (h, h)` | right, given on once |
+  | 48 | `Some (h, h)`; `(h, h)`; `[h; h]` | error `'h' is given out twice`, hint `a value has one owner: give it out once` |
   | 48 | `Some (same h)` | right, given on |
   | 48 | `Some (wrap h)`, with `wrap: FileHandle -> FileHandle` | warning `'h' is closed at the end of this arm, and 'wrap' may give it out` |
   | 48 | `let use f = (File.open p "r")?`, then `match f with \| y -> Ok y` | error `'f' is closed at the end of this block` |
@@ -411,9 +417,9 @@ state.
   `struct ValueEffects { EffectScheme type; LatentEffects get; LatentEffects set; }`; `TypePart` and `ConversionParts`
   get `EffectScheme effects` for their (base) types. Nothing fills them before Task 6; a missing one counts as no
   effects. `EffectWalk` (EffectWalk.hpp) has the walk; Tasks 4b and 4c each own one source file of it,
-  `EffectWalkCommand.cpp` and `EffectWalkState.cpp`. Here these have stand-ins that never lose anything: a command,
-  reading or writing a property and `let use` have the effect `process`, a use of a `ref` or of a top-level `let mut`
-  has `state`.
+  `EffectWalkCommand.cpp` and `EffectWalkState.cpp`. Here these have stand-ins that never lose anything: a command and
+  `let use` have the effect `process`, reading or writing a property has `process, state`, a use of a `ref` or of a
+  top-level `let mut` has `state`.
 
 **The algorithm.**
 1. A *shape* is a type of the file with one node of the graph for each `->`. A node has a set of effects, of
@@ -474,7 +480,7 @@ state.
   | `let id x = x`, `(id (fun () -> println 1)) ()` | `m: console` |
   | `[["a"]] \|> map (map println)`; `["a"] \|> each (fun s -> println s)` | `m: console` each |
   | `(trim >> println) "a"`; `(println _) "a"` | `m: console` each |
-  | `let later (u: str) = fun () -> fetch u`, `ignore (later "a")` | `m: none`; with `(later "a") ()`: `fs.write, net` |
+  | `let later (u: str) = fun () -> fetch u`, `ignore (later "a")` | `m: none`; with `(later "a") ()`: `fs.write, net, random` |
   | `let compose f g = fun x -> g (f x)` | arrow 3 has parameters 0 and 1, no mismatch; `(compose trim println) "a"`: `console` |
   | `type H = { run: i64 -> unit uses console }`, `let go (h: H) = h.run 1` | `go`: `console` |
   | `type Handler = str -> unit uses net`, `let go (h: Handler) = h "a"` | `go`: `net` |
@@ -483,8 +489,8 @@ state.
   | the same, but the inner call is `go (fun y -> println y) rest` | `console` and parameter 0 |
   | `let log (prefix: str) ...parts = println (join " " (prefix :: parts))`, `log "a"`; `log "a" "b"` | `m: console` each |
   | `time (fun () -> println 1)` | `m: console, clock` |
-  | script: `let run f`, `uses console`, `= …` with `println "x"` and `f ()`; `run (fun () -> ignore (fetch "a"))` | `m: console, fs.write, net` |
-  | script: `let mk (u: str)`, `uses none`, `= fun () -> fetch u`; `(mk "a") ()` | `m: fs.write, net`; `mk "a"` alone `none` |
+  | script: `let run f`, `uses console`, `= …` with `println "x"` and `f ()`; `run (fun () -> ignore (fetch "a"))` | `m: console, fs.write, net, random` |
+  | script: `let mk (u: str)`, `uses none`, `= fun () -> fetch u`; `(mk "a") ()` | `m: fs.write, net, random`; `mk "a"` alone `none` |
   | `let mk () = fun f -> f ()`; `(mk ()) (fun () -> println 1)` | `mk`: arrow 2 has parameter 1; `m: console` |
   | `let runAll = each (fun g -> g ())`; `runAll [(fun () -> println 1)]` | `m: console` |
   | `let mk2 () = fun f -> lazy (f ())` | mismatch `Lazy`, `what` = `f` |
@@ -530,7 +536,7 @@ state.
   | init.endo: `Prompt.layout <- …`; a prompt function that calls `File.exists` | `state`; `fs.read, state` |
   | a property of the file with `get` and `set`, read and written | the effects of the one that is used |
   | `Completion.register "a" (fun _ _ -> …)` with `& git branch`, as in `data/strict/completers/cmake.endo` | `m: process, state` |
-  | `let finish (h: FileHandle): unit = (let use same = h; ())` | `fs.write`, cause `Finishes` |
+  | `let finish (h: FileHandle): unit = (let use same = h; ())` | `fs.write`, cause `Finishes`. That it closes what the caller owns is known and no error here: it can be forbidden only when parameters say who owns them, which comes with the design for ownership |
 - [ ] **Step 2: Run the test case.** Expected: FAIL, `process` for all commands.
 - [ ] **Step 3: Implement.** Which built-in commands read the terminal as a first stage without `<` is one table: `tr`
   and `tee` always; `cat` `cut` `head` `sort` `tail` `uniq` `wc` unless the last word is no option and the word before
@@ -753,10 +759,10 @@ no words anywhere, except in a written type (D3).
 
   | Situation | Message | Hint |
   |---|---|---|
-  | module: `let load (u: str): result<str, str> = fetch u` in line 7 | `'load' uses fs.write and net, since it calls 'fetch' in line 7` | `write: uses fs.write, net` |
-  | the same with `uses net` | `'load' uses fs.write, since it calls 'fetch' in line 7` | `write: uses fs.write, net` |
+  | module: `let load (u: str): result<str, str> = fetch u` in line 7 | `'load' uses fs.write, net and random, since it calls 'fetch' in line 7` | `write: uses fs.write, net, random` |
+  | the same with `uses net` | `'load' uses fs.write and random, since it calls 'fetch' in line 7` | `write: uses net, fs.write, random` |
   | two causes | the first as above; a note for each further one: `it also uses console, since it calls 'println' in line 9` | one hint with all |
-  | through a private `get` | `'load' uses net, since it calls 'get' in line 9`, then the note `'get' uses net, since it calls 'fetch' in line 3`; at most four notes | |
+  | through a private `get` | `'load' uses fs.write, net and random, since it calls 'get' in line 9`, then the note `'get' uses them, since it calls 'fetch' in line 3`; at most four notes | |
   | script without the line | `the top-level code uses console, since it calls 'println' in line 2` | `write before the first statement: uses console` |
   | module: `println "a"` or `let home = env "HOME"` at the top level | `the top-level code of a module must be pure, but it uses env, since it calls 'env' in line 1` | `move it into a function` |
   | recursion that is not shown to end | `'f' may never finish, since it calls itself in line 3 and nothing shows that this ends` | `write 'decreases …' with what gets smaller, or: uses diverge` |
@@ -782,9 +788,9 @@ no words anywhere, except in a written type (D3).
   `uses the ref 'total'`, `uses the variable 'n'`, `goes through a seq`, each with `in line N`: one table by
   `CauseKind`.
 
-  Right, without a word: D7's `uses process, net`; `uses none`; a script that is pure and has no line; `map`-like
-  exported functions; every program in the tables of Tasks 4a to 4c that has no mismatch, once with the line that
-  `applyFixes` writes.
+  Right, without a word: D7's `uses process, net` (but a script with `uses process` that also writes a shared ref gets
+  the error for `state`); `uses none`; a script that is pure and has no line; `map`-like exported functions; every
+  program in the tables of Tasks 4a to 4c that has no mismatch, once with the line that `applyFixes` writes.
 
   One mistake: a module where thirty exported functions call one exported function that lacks `uses net` gives **one**
   error. A script that calls `h "a"` for the `h` in `Tools.handlers` has `console` also while `Tools` is wrong. With a
@@ -886,7 +892,7 @@ their tests; `docs/internals/prompt.md`
   | Input | Expected |
   |---|---|
   | `println 1` | runs; `effects` is `console` |
-  | `let load u = fetch u`, then in the next line `load "a"` | no message; `fs.write, net` for the second part, none for the first |
+  | `let load u = fetch u`, then in the next line `load "a"` | no message; `fs.write, net, random` for the second part, none for the first |
   | `git status \| (lines)` | `process` |
   | `rm a.txt`; `cd ..`; `$X` in a word | `console, fs.write`; `console, env`; with `env` |
   | `let f (u: str): unit uses net = println u` | the error of Task 6 |
@@ -1033,9 +1039,9 @@ engine's session on the tests in `src/program`, `src/shell/engine` and `src/endo
 
 - [ ] **Step 1: Write `effects.md`:** the table of effects with an example each; what a script, a module, a function
   and a typed line declare; functions as parameters, returned and stored; `ref`; what ends by itself (the table of
-  Task 5a, in words) and what to write otherwise; completers; what `uses process` means, honestly: everything. Remove
-  what is said there about effects and endings that are not checked yet (`functions.md`, `control-flow.md`,
-  `check.md`).
+  Task 5a, in words) and what to write otherwise; completers; what `uses process` means, honestly: everything but the
+  `state` of this program. Remove what is said there about effects and endings that are not checked yet
+  (`functions.md`, `control-flow.md`, `check.md`).
 - [ ] **Step 2: Run everything:** `ctest --preset clang-debug`, the same with `clang-debug-agent`, a build with
   sanitizers, clang-tidy as CI does. Expected: the baseline of the main line plus the new tests.
 - [ ] **Step 3: Time:** `endo check` over `tests-strict` and the start of `endo -c 'println 1'`, Release, each against
@@ -1061,9 +1067,9 @@ one golden file, `src/frontend/check/{LowererTop.cpp,LowererFunction.cpp,Lowerin
 
 - [ ] **Step 1: Write the document,** version 5 for every kind of tree: the clause; that `main` has everything the
   file does when it runs, with what it calls, and in a module what its top-level code does, apart from its functions;
-  that the set is the one that was inferred, and that `process` implies all others; that a consumer may ignore the
-  clause; that types do not carry effects, and why (D17). Versions 3 and 4 can still be read. Send it to the engine's
-  session and wait for its agreement.
+  that the set is the one that was inferred, and that `process` implies all others but `state`; that a consumer may
+  ignore the clause; that types do not carry effects, and why (D17). Versions 3 and 4 can still be read. Send it to
+  the engine's session and wait for its agreement.
 - [ ] **Step 2: Write failing tests:** the text form both ways; `(effects "disk")` gives `unknown effect 'disk'`; a
   parameter number that does not exist; every golden tree of version 4 reads as before; the tree of `println (inc 41)`
   has `(effects "console")` in `main` and `(effects)` in `inc`; a typed line's tree has the set of
