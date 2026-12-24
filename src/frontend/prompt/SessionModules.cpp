@@ -189,6 +189,34 @@ namespace
         return importer;
     }
 
+    /// @return Whether a path is a folder or lies below it.
+    [[nodiscard]] bool isIn(std::filesystem::path const& folder, std::filesystem::path const& path)
+    {
+        return std::ranges::mismatch(folder, path).in1 == folder.end();
+    }
+
+    /// @param file A session file as it was given; it can be a link.
+    /// @param moduleFolders The module folders.
+    /// @return The folders whose modules come with the file, whatever way leads to them.
+    [[nodiscard]] std::vector<std::filesystem::path> projectOf(
+        std::filesystem::path const& file,
+        std::vector<std::filesystem::path> const& moduleFolders,
+        ModuleSource const& source)
+    {
+        auto folders =
+            std::vector { source.canonical(file.parent_path()), source.canonical(file).parent_path() };
+        // Something that was cloned into a module folder is one thing, also if the file is deep in it.
+        for (auto const& each: moduleFolders)
+        {
+            auto const moduleFolder = source.canonical(each);
+            for (auto& folder: folders)
+                if (auto const [end, next] = std::ranges::mismatch(moduleFolder, folder);
+                    end == moduleFolder.end() && next != folder.end())
+                    folder = moduleFolder / *next;
+        }
+        return folders;
+    }
+
     /// @param graph The modules that a file imports.
     /// @param lines Its import lines.
     /// @return For each module the first line that leads to it.
@@ -374,8 +402,10 @@ void SessionModules::noteChanges(ImportedModule const& module, SourceRange const
 /// Fills Loaded::files and Loaded::imports.
 /// @param needs What the file imports.
 /// @param modules Those that were loaded for it. Of a kept one, the imports are not among them.
+/// @param project See projectOf().
 void SessionModules::addFiles(std::vector<Need> const& needs,
                               std::span<Module const> modules,
+                              std::span<std::filesystem::path const> project,
                               Loaded& loaded) const
 {
     auto const find = [&](std::filesystem::path const& path) -> Module const& {
@@ -391,7 +421,10 @@ void SessionModules::addFiles(std::vector<Need> const& needs,
         auto own = std::vector<NeededImport> {};
         for (auto const& need: imports)
         {
-            auto const owner = ownerOf(need.place, importer);
+            auto const isInProject = std::ranges::any_of(project, [&](auto const& folder) {
+                return isIn(folder, need.path) || isIn(folder, need.found);
+            });
+            auto const owner = isInProject ? Owner::Project : ownerOf(need.place, importer);
             if (owner == Owner::Project)
                 own.push_back({ .name = need.writtenName, .found = need.found, .path = need.path });
             if (seen.emplace(need.path, owner).second)
@@ -497,7 +530,10 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
     }
 
     loaded.imported = exportsOf(graph.imports);
-    addFiles(needsOf(source.canonical(path), graph.imports, graph, source), modules, loaded);
+    addFiles(needsOf(source.canonical(path), graph.imports, graph, source),
+             modules,
+             isTyped ? std::vector<std::filesystem::path> {} : projectOf(place, _folders, source),
+             loaded);
     loaded.read = source.takeRead();
     for (auto const& line: lines)
     {

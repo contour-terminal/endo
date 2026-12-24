@@ -189,6 +189,62 @@ TEST_CASE("Session files: a name with a mistake is no program", "[frontend][prom
     CHECK(test.run("deploy .git --now").contains("its definition had a mistake"));
 }
 
+namespace
+{
+
+/// @return A file in which each `mark` has the number of its line behind it.
+std::string withMarks(std::string_view source)
+{
+    auto result = std::string {};
+    auto line = 1;
+    while (!source.empty())
+    {
+        constexpr auto Mark = std::string_view { "mark" };
+        auto const isMark = source.starts_with(Mark);
+        auto const length = isMark ? Mark.size() : std::size_t { 1 };
+        line += source.front() == '\n' ? 1 : 0;
+        result += source.substr(0, length);
+        if (isMark)
+            result += std::to_string(line);
+        source.remove_prefix(length);
+    }
+    return result;
+}
+
+/// "Runs" an init.endo, and checks that each line has either run or is named as left out, once. A line with
+/// nothing but blanks or a comment can be named, but does not have to.
+/// @param source The file. A line that runs defines or prints `ok`, `free` or the word `mark` with its
+/// number.
+/// @return What TestFiles::runFile() gives.
+std::string checkEveryLine(TestFiles& test, std::string const& source)
+{
+    auto const lineCount = static_cast<std::size_t>(std::ranges::count(source, '\n'));
+    auto named = std::vector<int>(lineCount + 2, 0);
+    auto const input = test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
+    for (auto const& [range, reason]: input.leftOut())
+        for (auto const line: std::views::iota(range.line, range.endLine + 1))
+            ++named.at(line);
+    auto const result = test.runFile(source);
+    CAPTURE(test.messages);
+    CHECK(named.back() == 0);
+    for (auto const& [index, part]: source | std::views::split('\n') | std::views::enumerate)
+    {
+        auto const text = std::string_view { part };
+        auto const line = static_cast<std::size_t>(index) + 1;
+        auto const start = text.find_first_not_of(" \t\r");
+        if (start == std::string_view::npos || text.substr(start).starts_with('#'))
+            continue;
+        auto const marks = { std::format("mark{}", line), std::string { "free" }, std::string { "ok" } };
+        auto const isRun = std::ranges::any_of(
+            marks, [&](std::string const& mark) { return text.contains(mark) && test.runs(mark); });
+        CAPTURE(line);
+        CHECK(named.at(line) == (isRun ? 0 : 1));
+    }
+    return result;
+}
+
+} // namespace
+
 TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][files]")
 {
     /// What stands in front of the marks, and what does not run.
@@ -203,36 +259,82 @@ TEST_CASE("Session files: lines of an open text never run", "[frontend][prompt][
              Row { "& cat <<'END'\n& echo mark\nEND\nlet ok = 1\n", "1-3 faulty" },
              Row { "cat <<EOF\n& echo mark\nEOF\nlet ok = 1\n", "1-3 faulty" },
              Row { "let ok = 1\nlet a = nowhere <<EOF\n& echo mark\nEOF\n", "2-4 faulty" },
-             // The text is no part of the statement, so the `)?` behind it is named on its own.
-             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-3 faulty, 4-4 faulty" },
+             Row { "let a = (& cat <<EOF\n& echo mark\nEOF\n)?\nlet ok = 1\n", "1-4 faulty" },
              Row { "if true; then\n& echo mark\nfi\nlet ok = 1\n", "1-3 faulty" },
              Row { "try\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-3 faulty" },
              Row { "try\n& echo mark\nfinally ()\nlet ok = 1\n", "1-3 faulty" },
+             Row { "try\n& a\nfinally\n& echo mark\n& echo mark\nlet ok = 1\n", "1-5 faulty" },
+             Row { "& nowhere (1 +) &&\n& echo a\n& echo mark\n\n& echo free\nlet ok = 1\n", "1-3 faulty" },
+             Row { "& nowhere (1 +); function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
+             Row { "function foo\nif true\n& echo (a)\nend\n& echo mark\nend\nlet ok = 1\n", "1-6 faulty" },
+             Row { "function foo\nif true\n& a\nend\n\n& echo mark\nend\nlet ok = 1\n", "1-7 faulty" },
+             Row { "function foo\nif true\n& a\nelse if true\n& b\nend\nend\nlet ok = 1\n", "1-7 faulty" },
              Row { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
              Row { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
              Row { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
              Row { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-3 faulty" },
+             // Lines that belong to no statement, since they are indented.
+             Row { "let a = [\n  & echo mark\n  & echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\n  & echo mark\n  # note\n\n  & echo mark\n  & echo mark\nlet ok = 1\n",
+                   "1-6 faulty" },
+             Row { "let ok = 1\nlet a = [\n  & echo mark\n  & echo mark\n", "2-4 faulty" },
+             Row { "let a = [\n  & echo mark\n  & echo mark\n]\n& echo free\nlet ok = 1\n", "1-4 faulty" },
+             // Braces in a word do not end the body of a function, nor does an 'if' keep it from ending.
+             Row { "function foo\n& echo {a}\n& echo mark\nend\n& echo free\nlet ok = 1\n", "1-4 faulty" },
+             Row { "function foo\n{\nif a; then\n& echo mark\nfi\n}\n& echo free\nlet ok = 1\n",
+                   "1-6 faulty" },
+             Row { "function foo {\n& echo (mark\n& echo mark\n}\n& echo free\nlet ok = 1\n", "1-4 faulty" },
+             Row { "& cat <<EOF\n& echo mark\nEOF\n& echo free\nlet ok = 1\n", "1-3 faulty" },
+             Row { "for x in a; do\n& echo mark\ndone\n& echo free\nlet ok = 1\n", "1-3 faulty" },
              // A command can be an element of what is open, a definition cannot.
              Row { "let a = [\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
              Row { "nowhere (1,\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
              Row { "& nowhere (1 +) &&\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+             Row { "& nowhere (1 +) |\n& echo mark\nlet ok = 1\n", "1-2 faulty" },
+             Row { "let a = [\n& echo mark\n& echo mark\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "let a = [|\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = (\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = {\n& echo mark\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\n& echo mark;\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\n& echo mark &\n& echo mark\nlet ok = 1\n", "1-3 faulty" },
+             Row { "let a = [\r\n& echo mark\r\n& echo mark\r\nlet ok = 1\r\n", "1-3 faulty" },
+             // A block that goes on behind the `do` or `then`, and brackets in a body.
+             Row { "for x in a; do & echo mark\n& echo mark\ndone\nlet ok = 1\n", "1-3 faulty" },
+             Row { "function foo\n& echo (mark)\n& echo mark\nend\nlet ok = 1\n", "1-4 faulty" },
+             // An empty line does not end the body of a function or loop.
+             Row { "function foo\n& echo mark\n\n& echo mark\nend\nlet ok = 1\n", "1-5 faulty" },
+             Row { "function foo {\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-5 faulty" },
+             Row { "function foo\n{\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-6 faulty" },
+             Row { "for x in a; do\n& echo mark\n\n& echo mark\ndone\nlet ok = 1\n", "1-5 faulty" },
+             // Nor does a definition in a body behind another mistake.
+             Row { "function foo {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-4 faulty, 5-5 faulty" },
+             Row { "function foo\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-5 faulty, 6-6 faulty" },
+             Row { "foo () {\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-4 faulty, 5-5 faulty" },
+             Row { "foo()\n{\n& nowhere (1 +)\nlet z = 1\n& echo mark\n}\nlet ok = 1\n",
+                   "1-5 faulty, 6-6 faulty" },
+             Row { "try\n& echo mark\n\n& echo mark\nwith _ -> ()\nlet ok = 1\n", "1-5 faulty" },
+             Row { "try\n& echo mark\nwith _ ->\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "try\n& echo mark\nfinally\n& echo mark\nlet ok = 1\n", "1-4 faulty" },
+             Row { "try\n& echo mark\nwith\n| _ -> & echo mark\nfinally\n& echo mark\nlet ok = 1\n",
+                   "1-6 faulty" },
          })
     {
-        CAPTURE(source);
+        auto const marked = withMarks(source);
+        CAPTURE(marked);
         auto test = TestFiles {};
-        auto const result = test.runFile(std::string { source });
-        CAPTURE(test.messages);
-        CHECK(result == leftOut);
-        CHECK_FALSE(test.runs("mark"));
+        CHECK(checkEveryLine(test, marked) == leftOut);
         CHECK(test.typeOf("ok") == "i64");
+        CHECK(test.typeOf("mark").empty());
+        // Only what is `free` is a command that runs.
+        CHECK_FALSE(test.runs("mark"));
     }
 
     // Without its end, it goes up to the end of the file.
     auto test = TestFiles {};
-    CHECK(test.runFile("let ok = 1\n& cat <<EOF\n& echo mark\nlet a = 1\n") == "2-4 faulty");
-    CHECK_FALSE(test.runs("mark"));
-    CHECK(test.typeOf("a").empty());
-    CHECK(test.typeOf("ok") == "i64");
+    CHECK(checkEveryLine(test, "let ok = 1\n& cat <<EOF\n& echo mark3\nlet mark4 = 1\n") == "2-4 faulty");
 }
 
 TEST_CASE("Session files: only init.endo runs in part", "[frontend][prompt][files]")
@@ -248,6 +350,22 @@ TEST_CASE("Session files: only init.endo runs in part", "[frontend][prompt][file
         }
     CHECK(test.runFile("let ok = 1\n", SessionFile::Sourced).empty());
     CHECK(test.typeOf("ok") == "i64");
+}
+
+TEST_CASE("Session files: only a completer cannot change the shell", "[frontend][prompt][files]")
+{
+    // Tab runs it, while the user types a line.
+    auto const source = std::string { "uses state\nPrompt.layout <- Prompt.Layout.TwoLine\n" };
+    for (auto const kind: { SessionFile::Init, SessionFile::Sourced, SessionFile::DirectoryConfig })
+    {
+        auto test = TestFiles {};
+        auto const result = test.runFile(source, kind);
+        CAPTURE(test.messages);
+        CHECK(result.empty());
+    }
+    auto test = TestFiles {};
+    CHECK(test.runFile(source, SessionFile::Completer).starts_with("nothing runs: "));
+    CHECK_FALSE(test.messages.empty());
 }
 
 TEST_CASE("Session files: what counts after a failure", "[frontend][prompt][files]")
@@ -405,7 +523,8 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         return names ? std::string {} : names.error();
     };
     CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
-    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Wrong\n")
+          == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
 
@@ -648,6 +767,25 @@ TEST_CASE("Session files: an empty line ends what is open", "[frontend][prompt][
     CHECK(test.runs("free"));
 }
 
+TEST_CASE("Session files: a '&' that is first on its line starts a command", "[frontend][prompt][files]")
+{
+    auto test = TestFiles {};
+    CHECK(test.runFile("& echo one\n& echo two\r\n& echo three\n").empty());
+    CHECK(test.messages.empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    CHECK(test.runFile("let a = [\n  (& echo one);\n  (& echo two)\n]\n& echo three\n").empty());
+    CHECK((test.runs("one") && test.runs("two") && test.runs("three")));
+    // An empty line ends a loop with a command behind its `do`.
+    CHECK(test.runFile("for x in a; do & echo mark\n\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runs("free"));
+    // Below a definition with a mistake that leaves nothing open, too.
+    CHECK(test.runFile("let a =\nlet ok = 1\n& echo free\n") == "1-1 faulty");
+    CHECK(test.typeOf("ok") == "i64");
+    CHECK(test.runs("free"));
+    CHECK(test.runFile("let a = nowhere\n& echo free\n") == "1-1 faulty");
+    CHECK(test.runs("free"));
+}
+
 TEST_CASE("Session files: one line says what did not run", "[frontend][prompt][files]")
 {
     auto test = TestFiles {};
@@ -686,22 +824,7 @@ TEST_CASE("Session files: every line runs, or is named as left out", "[frontend]
                                            : std::format("let mark{} = {}\n", line, line);
             CAPTURE(source);
             auto test = TestFiles {};
-            auto const leftOut =
-                test.frontEnd.readFile(source, "/a/init.endo", SessionFile::Init, Layer::Prompt);
-            auto named = std::vector<int>(12, 0);
-            for (auto const& [range, reason]: leftOut.leftOut())
-                for (auto const line: std::views::iota(range.line, range.endLine + 1))
-                    ++named.at(line);
-            std::ignore = test.runFile(source);
-            CAPTURE(test.messages);
-            CHECK(named[9] + named[10] == 0);
-            for (auto const line: std::views::iota(1, 9))
-            {
-                CAPTURE(line);
-                auto const hasMark = line != at && line != at + 3;
-                auto const isRun = hasMark && test.runs(std::format("mark{}", line));
-                CHECK(named.at(static_cast<std::size_t>(line)) == (isRun ? 0 : 1));
-            }
+            std::ignore = checkEveryLine(test, source);
         }
 }
 

@@ -256,6 +256,14 @@ TEST_CASE("PromptLine: a line that begins with '&'", "[frontend][prompt][line]")
         CHECK(print(read.line.parts[0].file) == outcome(text));
     }
     CHECK_THAT(readText("let f () =\n  & make &\n  & make").messages, ContainsSubstring("in the background"));
+    // First on its line, a `&` starts a command, whatever is open.
+    for (auto const* const text: { "let a = [\n& make\n& make\n]", "let a = (\n  & make\n  & make\n)" })
+    {
+        CAPTURE(text);
+        auto const messages = readText(text).messages;
+        CHECK_THAT(messages, ContainsSubstring("starts another command"));
+        CHECK_THAT(messages, !ContainsSubstring("in the background"));
+    }
 }
 
 TEST_CASE("PromptLine: values behind '&&' and '||' from left to right", "[frontend][prompt][line]")

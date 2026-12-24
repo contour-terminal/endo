@@ -299,6 +299,63 @@ TEST_CASE("Engine.layers")
     CHECK(prompt.around.output.take() == "close config-3\nclose prompt-2\nclose prompt\n");
 }
 
+TEST_CASE("Engine.changed_variables")
+{
+    auto prompt = Prompt {};
+    auto& variables = prompt.around.system.variables;
+    auto lines = 0;
+    auto const run = [&](std::string const& statements, Layer layer) {
+        return prompt.run(sessionTree({ .name = std::format("line-{}", ++lines),
+                                        .uses = R"((builtin "Env.set" (type 9) (arity 2) (generics)))",
+                                        .statements = statements }),
+                          {},
+                          layer);
+    };
+    auto const set = [&](std::string_view value, Layer layer) {
+        CHECK(run(setVariable("PATH", value), layer) == "completed 0 ");
+    };
+    auto const path = [&] {
+        return variables.get("PATH").value_or("(none)");
+    };
+    constexpr auto Outer = Layer { 1 };
+    constexpr auto Inner = Layer { 2 };
+    REQUIRE(variables.set("PATH", "user"));
+
+    // Also if the config sets it twice.
+    set("config", Outer);
+    set("config again", Outer);
+    CHECK(prompt.engine.leave(Outer).empty());
+    CHECK(path() == "user");
+    CHECK(run(setVariable("PATH", "config") + runProgram("exit 2"), Outer).starts_with("failed "));
+    CHECK(path() == "user");
+
+    // What the user sets or removes meanwhile stays, also below what the config sets then.
+    set("config", Outer);
+    set("newer", Layer::Prompt);
+    CHECK(prompt.engine.leave(Outer).empty());
+    CHECK(path() == "newer");
+    set("config", Outer);
+    REQUIRE(variables.unset("PATH"));
+    CHECK(prompt.engine.leave(Outer).empty());
+    CHECK(path() == "(none)");
+    set("config", Outer);
+    set("user", Layer::Prompt);
+    set("config", Outer);
+    CHECK(prompt.engine.leave(Outer).empty());
+    CHECK(path() == "user");
+
+    // Layers can close in either order.
+    set("outer", Outer);
+    set("inner", Inner);
+    CHECK(prompt.engine.leave(Inner).empty());
+    CHECK(path() == "outer");
+    set("inner", Inner);
+    CHECK(prompt.engine.leave(Outer).empty());
+    CHECK(path() == "inner");
+    CHECK(prompt.engine.leave(Inner).empty());
+    CHECK(path() == "user");
+}
+
 TEST_CASE("Engine.failures_while_a_failed_config_is_left")
 {
     auto prompt = Prompt {};
@@ -697,8 +754,9 @@ TEST_CASE("Engine.newer_variables_than_those_of_modules")
                           layer);
     };
     REQUIRE(variables.set("FOLDERS", "old"));
-    auto const common =
-        moduleTree("Common", setVariable("FOLDERS", "module:old") + setVariable("HOST", "here"));
+    auto const common = moduleTree("Common",
+                                   setVariable("FOLDERS", "module:old") + setVariable("HOST", "here")
+                                       + setVariable("PORT", "1"));
     CHECK(enter("Common", { &common, 1 }, Config) == "completed 0 ");
     CHECK(prompt.engine.leave(Config).empty());
     REQUIRE(variables.set("FOLDERS", "new:module:old"));
@@ -710,8 +768,11 @@ TEST_CASE("Engine.newer_variables_than_those_of_modules")
     REQUIRE(variables.set("HOST", "elsewhere"));
     CHECK(enter("Common", {}, Layer { 2 }) == "completed 0 ");
     CHECK(variables.get("HOST") == "elsewhere");
+    // That is the user's now, and nobody takes it back.
     CHECK(prompt.engine.leaveAll().empty());
-    CHECK_FALSE(variables.get("HOST"));
+    CHECK(variables.get("HOST") == "elsewhere");
+
+    CHECK_FALSE(variables.get("PORT"));
 
     std::ignore = prompt.around.output.take();
     auto const db = treeOf(R"((tree 3 "Db.endo" module
@@ -719,15 +780,15 @@ TEST_CASE("Engine.newer_variables_than_those_of_modules")
   (uses (module "Common") (builtin "env" (type 3) (arity 1) (generics))
     (builtin "println" (type 5) (arity 1) (generics ())))
   (main (notChecked) (cleanup) (callDirect (builtin "println") 0 @1:1-1:9 (typeArgs 2)
-    (callDirect (builtin "env") 2 @1:1-1:9 (typeArgs) (string "HOST" 1 @1:1-1:9))))))");
+    (callDirect (builtin "env") 2 @1:1-1:9 (typeArgs) (string "PORT" 1 @1:1-1:9))))))");
     CHECK(enter("Db", { &db, 1 }, Config) == "completed 0 ");
-    CHECK(prompt.around.output.take() == "Some \"here\"\nconfig\n");
+    CHECK(prompt.around.output.take() == "Some \"1\"\nconfig\n");
 
     // What the user has unset stays so, when the config is left and entered again.
-    REQUIRE(variables.unset("HOST"));
+    REQUIRE(variables.unset("PORT"));
     CHECK(prompt.engine.leave(Config).empty());
     CHECK(enter("Common", {}, Config) == "completed 0 ");
-    CHECK_FALSE(variables.get("HOST"));
+    CHECK_FALSE(variables.get("PORT"));
 }
 
 TEST_CASE("Engine.variables_of_modules_for_a_typed_line")

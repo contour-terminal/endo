@@ -358,3 +358,65 @@ TEST_CASE("PromptFeed: a name with a '", "[frontend][prompt][feed]")
         CHECK(input.diagnostics().front().message == "names cannot have a '");
     }
 }
+
+TEST_CASE("PromptFeed: no marked command of a refused text runs", "[frontend][prompt][feed]")
+{
+    // Each `mark` is in a command that must not run.
+    for (std::string const text: {
+             "let a = [\n& echo mark\n& echo mark",
+             "let a = [\n& echo mark\n& echo mark\n& echo mark",
+             "let a = [|\n& echo mark\n& echo mark",
+             "let a = (\n& echo mark\n& echo mark",
+             "let a = ) {\n& echo mark\n& echo mark\n}",
+             "let a = [\n& echo mark;\n& echo mark",
+             "let a = [\n& echo mark &\n& echo mark",
+             "let a = [\n  & echo mark\n  & echo mark",
+             "let a = [\r\n& echo mark\r\n& echo mark\r",
+             "& nowhere (1 +) &&\n& echo mark",
+             "& nowhere (1 +) |\n& echo mark",
+             "function foo\n& echo mark\n& echo mark\nend",
+             "function foo\n& echo mark\n\n& echo mark\nend",
+             "function foo\n& echo (mark)\n& echo mark\nend",
+             "function foo {\n& echo mark\n\n& echo mark\n}",
+             "function foo\n{\n& echo mark\n\n& echo mark\n}",
+             "try\n& echo mark\n& echo mark\nwith _ -> ()",
+             "try\n& echo mark\n\n& echo mark\nwith _ -> ()",
+             "try\n& echo mark\nwith _ ->\n& echo mark",
+             "try\n& echo mark\nfinally\n& echo mark",
+             "try\n& echo mark\nwith\n| _ -> & echo mark\nfinally\n& echo mark",
+             "try\n! echo\nfinally\n& echo mark",
+             "try\n! echo\nwith _ ->\n& echo mark",
+         })
+    {
+        CAPTURE(text);
+        auto const isMark = [](std::string const& each) {
+            return each.contains("mark") && !each.starts_with("faulty: ")
+                   && !each.starts_with("incomplete: ");
+        };
+        auto const texts = textsOf(text + "\n\necho end");
+        CAPTURE(texts);
+        CHECK(std::ranges::none_of(texts, isMark));
+        CHECK(texts.back() == "echo end");
+
+        auto files = core::platform::testing::InMemoryFileSystem {};
+        auto frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+        auto line = frontEnd.readLine(text, "/");
+        CHECK((line.status() == InputStatus::Faulty || line.status() == InputStatus::Incomplete));
+        CHECK_FALSE(line.next(PartEnd::Succeeded, "/").value().has_value());
+    }
+}
+
+TEST_CASE("PromptFeed: '&' in front of a command and behind one", "[frontend][prompt][feed]")
+{
+    for (std::string const text: { "sleep 5 &\n& echo x",
+                                   "sleep 5 &\n  & echo x",
+                                   "& sleep 5 &\n& echo x\n& echo y",
+                                   "a & b\na & & b" })
+    {
+        CAPTURE(text);
+        CHECK(textsOf(text) == (text | std::views::split('\n') | std::ranges::to<Texts>()));
+    }
+    // Between the elements of a list, a `;` is needed also here.
+    std::string const list = "let a = [\n  (& echo x);\n  (& echo y)\n]";
+    CHECK(textsOf(list + "\necho end") == Texts { list, "echo end" });
+}

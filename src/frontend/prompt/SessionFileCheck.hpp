@@ -39,8 +39,7 @@ struct CheckedSessionFile
 /// @param file A session file that was checked.
 /// @param catalogue The built-in functions and types.
 /// @return The names that it brings to the prompt, in the order of its text: those that it defines, without
-///         private ones, and what it imports and opens. Behind them the variables of the environment that its
-///         modules set.
+///         private ones, and what it imports and opens.
 [[nodiscard]] std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue);
 
 /// Checks a session file. It sees neither the names of the prompt nor those of other session files.

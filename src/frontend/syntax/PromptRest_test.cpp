@@ -83,6 +83,29 @@ TEST_CASE("PromptRest: what is open at the end", "[frontend][prompt][rest]")
     }
 }
 
+TEST_CASE("PromptRest: what a text ends in", "[frontend][prompt][rest]")
+{
+    CHECK(endOfRest("let a = [\n& b\n& c") == RestEnd::InBracket);
+    CHECK(endOfRest("let a = [\n& b\n") == RestEnd::Closed); // an empty line
+    CHECK(endOfRest("f (a {\n\nb") == RestEnd::InBody);
+    CHECK(endOfRest("f (a) {\n\nb") == RestEnd::InBody);
+    CHECK(endOfRest("let f () = {\n\nb") == RestEnd::InBody);
+    CHECK(endOfRest("f () {\n\nb") == RestEnd::InText);
+    CHECK(endOfRest("f ()\n{\n\nb") == RestEnd::InText);
+    CHECK(endOfRest("function f {\n\nb") == RestEnd::InText);
+    CHECK(endOfRest("f () {\nb (c\n}") == RestEnd::Closed); // what is inside ends, too
+    CHECK(endOfRest("& a &&") == RestEnd::BehindOperator);
+    CHECK(endOfRest("try\n& a\nfinally") == RestEnd::BehindOperator);
+    CHECK(endOfRest("& cat <<X") == RestEnd::InText);
+    CHECK(endOfRest("f (a \"b") == RestEnd::InText);
+    CHECK(endOfRest("for x in a; do & b (c") == RestEnd::InText);
+    CHECK(endOfRest("function f\n{\n& a (b)\n}\n\n& c") == RestEnd::Closed);
+    CHECK(endOfRest("function f\n& a {b}\n& c") == RestEnd::InText);
+    CHECK(endOfRest("function f\nif a\n& b\nend\n& c") == RestEnd::InText);
+    CHECK(endOfRest("function f\nif a\n& b\nend\nend\n& c") == RestEnd::Closed);
+    CHECK(endOfRest("function f\n& a (b)\n\n& c") == RestEnd::InText);
+}
+
 TEST_CASE("PromptRest: what is complete", "[frontend][prompt][rest]")
 {
     for (std::string_view const text: {

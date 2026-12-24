@@ -62,7 +62,7 @@ The loop needs this from the engine:
 Besides the signatures, this is agreed:
 
 - The generator hands `Prompt.set` and `Prompt.get` the concrete type. For a union it is the number of the case from 0, in the order of `Natives.endoi`. A test of each side pins this order; a new case comes last.
-- **Trust in a config.** The shell calls `resolveConfig(path)`, once for each decision and once each time it enters the folder. The `PromptConfig` that this gives has read the config and all its modules, and reads nothing again: `files()` is what the decision covers, `definedNames()` are the names to show, and `read(layer)` is what runs. So `dirconfig allow` shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over `files()`. The hash covers all members of each `NeededFile`: the paths, the text and the imports, which say what file each import line leads to. (two links that swap their targets leave the files the same, but not the names) If the hash differs later, the shell asks again. The list holds every module that is found next to the config or next to such a module, also if the config lies below a module folder; if the config is a link, this means next to the real file or next to the link. Left out are only the modules that an import finds through a module folder, and their neighbours. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
+- **Trust in a config.** The shell calls `resolveConfig(path)`, once for each decision and once each time it enters the folder. The `PromptConfig` that this gives has read the config and all its modules, and reads nothing again: `files()` is what the decision covers, `definedNames()` are the names to show, and `read(layer)` is what runs. So `dirconfig allow` shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over `files()`. The hash covers all members of each `NeededFile`: the paths, the text and the imports, which say what file each import line leads to. (two links that swap their targets leave the files the same, but not the names) If the hash differs later, the shell asks again. The list holds every module that is found next to the config or next to such a module, also if the config lies below a module folder; if the config is a link, this means next to the real file or next to the link. Left out are only the modules that an import finds through a module folder, and their neighbours. But whatever lies at or below the folder of the config belongs to it, however it was found (R154); for a config somewhere in a folder that was put into a module folder, that is the whole folder. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
 - The shell gives `endo -c` its `args` and its exit code: `42` shows 42; `false` ends with 1, `exit 3` with 3, `false; true` with 0, a mistake with 1.
 
 ## Decisions
@@ -265,11 +265,14 @@ Messages in files that promise something of the first table "at the prompt" lose
 - **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in, nor does what an earlier `open` brings if a later `open` does not run. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
-  can be its lines. So are the lines below a `try` or `function foo`, and a `{ … }` right below, as below `foo ()`. Without an end, that is the rest of the file. Behind an open bracket, or behind
-  `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
-  is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
+  can be its lines. So are the lines below a `try` or `function foo`, also between the braces of `foo () { … }` and
+  behind an empty line. Without an end, that is the rest of the file. Behind an open bracket, or behind `&&` or `|` at
+  the end of a line, commands and values do not run up to the next definition or empty line. A `{` at the end of a line
+  holds them back behind an empty line, too. Each line is named once as left out, or runs, unless it is empty or a
+  comment; a line that the parser skips belongs to the statement above it. A first message says how many statements of
+  `init.endo` did not run, and where.
 - **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
-  hide a command, too; and the variables that `let export` sets in the modules it runs, those of the user included. A
+  hide a command, too; and the variables that `let export` sets. A
   config with a mistake has no names, but an error that says why it does not run.
 
 ### D8. Strict and lenient

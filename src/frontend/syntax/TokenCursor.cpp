@@ -979,7 +979,7 @@ TokenCursor::Position TokenCursor::endOfWord(Position position, WordPosition pla
     while (position.offset < text.size())
     {
         auto const rest = text.substr(position.offset);
-        if (isEscaping && rest.starts_with(LineContinuation))
+        if (isEscaping && rest.starts_with(LineContinuation) && !isDriveValue(text.substr(begin)))
         {
             position = { .offset = position.offset + LineContinuation.size(),
                          .line = position.line + 1,

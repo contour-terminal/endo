@@ -1255,6 +1255,26 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
                      { "lib/Cloned/Near.endo", "let a = 1\n" } },
           .target = {},
           .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // It imports itself through the module folder.
+        { .config = "lib/Cloned/.local-env.endo",
+          .files = { { "lib/Cloned/.local-env.endo", "import Cloned.Tools\nimport Mine\n" },
+                     { "lib/Cloned/Tools.endo", "import Cloned.Near\nlet ls = Cloned.Near.a\n" },
+                     { "lib/Cloned/Near.endo", "let a = 1\n" },
+                     { "lib/Mine.endo", "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Near.endo", "lib/Cloned/Tools.endo" } },
+        // The same from a folder of the clone, and by way of a module of the user.
+        { .config = "lib/Cloned/sub/.local-env.endo",
+          .files = { { "lib/Cloned/sub/.local-env.endo", "import Mine\n" },
+                     { "lib/Mine.endo", "import Cloned.Tools\nlet b = Cloned.Tools.ls\n" },
+                     { "lib/Cloned/Tools.endo", "let ls = 1\n" } },
+          .target = {},
+          .modules = { "lib/Cloned/Tools.endo" } },
+        // A module folder below the config.
+        { .config = ".local-env.endo",
+          .files = { { ".local-env.endo", "import Mine\n" }, { "lib/Mine.endo", "let b = 1\n" } },
+          .target = {},
+          .modules = { "lib/Mine.endo" } },
         // Mistakes.
         { .config = Config,
           .files = { { "p/.local-env.endo", "let x = 1\nlet y: i64 = \"a\"\n" } },
@@ -1449,6 +1469,18 @@ TEST_CASE("PromptLines.no_text_runs_line_by_line_or_pasted")
         typed.lines.refuseIncomplete(joined(lines));
     CAPTURE(typed.messages.all);
     CHECK(marks(typed.around.output.take()).empty());
+}
+
+// The `\` at the end of a path from a drive separates folders, pasted as line by line, so it joins no line.
+TEST_CASE("PromptLines.a_backslash_behind_a_path_from_a_drive_joins_no_line")
+{
+    auto const lines = std::array { std::string { "export X=C:\\dir\\" }, std::string { "echo \"$X\"" } };
+    auto typed = TypedLines {};
+    typed.type(lines);
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    std::ignore = typed.lines.runLine(joined(lines));
+    CHECK(typed.around.output.take() == "C:\\dir\\\n");
+    CHECK(typed.messages.all.empty());
 }
 
 // Composition that is right is never refused, however it is written.

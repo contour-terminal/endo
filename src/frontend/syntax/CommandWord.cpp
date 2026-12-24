@@ -367,6 +367,13 @@ bool startsEscape(std::string_view text) noexcept
     return character == '\t' || (isPrintable && !isLetter(character) && !isDigit(character));
 }
 
+bool isDriveValue(std::string_view word) noexcept
+{
+    auto const equal = word.find('=');
+    return equal != std::string_view::npos && isVariableName(word.substr(0, equal))
+           && isWindowsPath(word.substr(equal + 1));
+}
+
 bool hasEscapes(std::string_view text, WordPosition position, Dialect dialect) noexcept
 {
     return dialect == Dialect::Prompt && !(position == WordPosition::Start && isDrivePath(text));
