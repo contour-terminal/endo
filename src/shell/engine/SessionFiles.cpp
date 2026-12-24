@@ -747,7 +747,7 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
                                 inQuotes(config),
                                 link,
                                 WhatItCanDo,
-                                describe(config, *names));
+                                describe(config, texts->files().front().imports, *names));
         if (consent == Consent::Asked)
         {
             auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
@@ -839,7 +839,25 @@ SessionFiles::Answer SessionFiles::reload()
     return std::string {};
 }
 
+bool SessionFiles::hidesModule(std::string_view name, std::span<frontend::NeededImport const> imports) const
+{
+    return std::ranges::any_of(imports, [&](frontend::NeededImport const& import) {
+        if (import.name != name && !import.name.starts_with(std::format("{}.", name)))
+            return false;
+        // `Tools.Text` is the file `Tools/Text.endo`, and brings the name `Tools`.
+        auto path = std::filesystem::path {};
+        for (auto const part: import.name | std::views::split('.'))
+            path /= commands::toSystemPath(std::string_view { part }).value_or(std::filesystem::path {});
+        path += ".endo";
+        return std::ranges::any_of(_places.moduleFolders, [&](std::filesystem::path const& folder) {
+            auto const other = folder / path;
+            return _parts.files.exists(other) && _parts.files.weaklyCanonical(other) != import.path;
+        });
+    });
+}
+
 std::string SessionFiles::describe(std::filesystem::path const& config,
+                                   std::span<frontend::NeededImport const> imports,
                                    std::span<frontend::DefinedName const> names) const
 {
     if (names.empty())
@@ -860,6 +878,8 @@ std::string SessionFiles::describe(std::filesystem::path const& config,
             text += line + '\n';
         else if (row.canHideCommand && _parts.isTaken(name))
             text += line + "   <- hides the command or function of this name\n";
+        else if (kind == frontend::DefinedKind::Module && hidesModule(name, imports))
+            text += line + "   <- hides the module of this name\n";
         else if (_parts.isDefined(name, ownLayer))
             text += line + "   <- hides what this name means now\n";
         else

@@ -353,6 +353,8 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
         return std::unexpected { std::move(engine.error()) };
     state->engine.emplace(*std::move(engine));
     state->functions.emplace(*state->engine, state->messages);
+    auto places = parts.places;
+    places.moduleFolders = parts.moduleFolders;
     state->sessionFiles.emplace(
         engine::SessionFiles::Parts {
             .engine = *state->engine,
@@ -379,7 +381,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                         self->tty->writeToStderr("endo: init.endo is still running; Ctrl-C ends it\n");
                 },
         },
-        parts.places);
+        std::move(places));
     state->lines.emplace(*state->engine,
                          *state->trees,
                          parts.workingDirectory,

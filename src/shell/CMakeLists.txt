@@ -12,6 +12,8 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/EndoVersion.hpp.in
 # What today's shell and the one on Isoline share. Nothing here knows CoreVM.
 add_library(endo-shell-common STATIC
     Error.hpp
+    ModuleFolders.hpp
+    ModuleFolders.cpp
     TTY.hpp
     TTY.cpp
     ShellIntegrationSequences.hpp
@@ -593,6 +595,8 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
 if(ENDO_ISOLINE_SHELL)
     install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/completers/
             DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/completers)
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/stdlib/
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/strict/stdlib)
 endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/stdlib/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/stdlib)
