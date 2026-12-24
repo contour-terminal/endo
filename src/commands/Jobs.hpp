@@ -56,7 +56,8 @@ class JobTerminal
     /// @param group The process group of the job.
     virtual void giveTo(core::platform::ProcessId group) = 0;
 
-    /// Gives the terminal back to the process group of endo.
+    /// Gives the terminal back to the process group of endo, and makes it blocking again if a job has
+    /// changed that. A stopped job that goes on later finds it blocking.
     virtual void takeBack() = 0;
 
     /// @return The current settings, or null if the system does not tell.

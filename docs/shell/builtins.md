@@ -1043,6 +1043,10 @@ fg [job_id]
 **Description:** Resumes a stopped or background job in the foreground and waits for it to
 complete. If no job ID is given, uses the current job (marked with `+` in `jobs` output).
 
+On Linux and macOS, a program that has made the terminal non-blocking (`O_NONBLOCK`) and was then stopped
+finds it blocking when it goes on, since Endo undoes that whenever a job in the foreground ends or stops.
+A program that needs it has to set it again, as on `SIGCONT`.
+
 **Examples:**
 
 ```endo-prompt
