@@ -26,6 +26,7 @@
 #include <frontend/check/Library.hpp>
 #include <frontend/check/LinkedFileSystem_testing.hpp>
 #include <frontend/check/NotLowered.hpp>
+#include <frontend/check/Signatures.hpp>
 #include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -105,10 +106,15 @@ class Workspace
 }
 
 /// @return Each entry with its place, as `2:5 requires`.
-[[nodiscard]] std::vector<std::string> placesOf(std::vector<NotChecked> const& entries)
+[[nodiscard]] std::vector<std::string> placesOf(std::vector<Waiting> const& entries)
 {
-    return entries | std::views::transform([](NotChecked const& entry) {
-               return std::format("{}:{} {}", entry.range.line, entry.range.column, entry.what);
+    return entries | std::views::transform([](Waiting const& entry) {
+               return std::format("{}:{} {}{}{}",
+                                  entry.range.line,
+                                  entry.range.column,
+                                  entry.word,
+                                  entry.name.empty() ? "" : " ",
+                                  entry.name);
            })
            | std::ranges::to<std::vector>();
 }
@@ -387,7 +393,7 @@ TEST_CASE("Checker: a file that is no UTF-8")
 
     // Nothing is listed from such a text, whatever it looks like.
     auto const withClause = resultOf("let f (n: i64): i64\n    requires n > 0\n  = n\n" + bytes);
-    CHECK(withClause.notChecked.empty());
+    CHECK(withClause.waiting.empty());
     CHECK(withClause.manualResources.empty());
 }
 
@@ -509,6 +515,10 @@ TEST_CASE("Checker: a '.endoi' beside a module is a warning at the import")
     CHECK(
         summaryOf(results)
         == "/a.endo tree\n  1: 'Lib.endoi' is not read, and not compared with the module\n/Lib.endo tree\n");
+
+    // One that the command has written belongs there.
+    workspace.write("/Lib.endoi", std::format("{}\n\nval f : (n: i64) -> i64\n", SignatureHeader));
+    CHECK(summaryOf(workspace.check("/a.endo")) == "/a.endo tree\n/Lib.endo tree\n");
 }
 
 TEST_CASE("Checker: a warning does not prevent the tree")
@@ -536,32 +546,59 @@ TEST_CASE("Checker: what is not checked is listed with its place")
     for (auto const& diagnostic: result.diagnostics)
         UNSCOPED_INFO(diagnostic.range.line << ": " << diagnostic.message);
     CHECK(result.diagnostics.empty());
-    CHECK(placesOf(result.notChecked)
-          == std::vector<std::string> { "1:1 uses",
-                                        "2:23 where",
-                                        "3:24 where",
-                                        "3:39 uses",
-                                        "4:5 requires",
-                                        "5:5 ensures",
-                                        "7:5 assert",
-                                        "8:5 assume",
-                                        "10:25 uses" });
+    CHECK(placesOf(result.waiting)
+          == std::vector<std::string> {
+              "2:23 where", "3:24 where", "4:5 requires", "5:5 ensures", "7:5 assert", "8:5 assume" });
     CHECK(result.tree);
 }
 
-TEST_CASE("Checker: a module with statements")
+TEST_CASE("Checker: what waits for a proof once it is known what ends")
 {
-    auto const source = std::string { "let f (n: i64): i64 = n\nprintln \"a\"\nlet x = 1\n" };
-    CHECK(placesOf(resultOf(source, "/Lib.endo").notChecked)
-          == std::vector<std::string> { "2:1 module top level" });
-    CHECK(resultOf(source).notChecked.empty());
+    auto const source = std::string { "uses console, process\n"
+                                      "let mut n = 9\n"
+                                      "while n > 0 do\n"
+                                      "    n <- n - 1\n"
+                                      "let rec down (n: i64): i64\n"
+                                      "    requires n >= 0\n"
+                                      "    decreases n\n"
+                                      "  = if n > 0 then down (n / 2) else 0\n"
+                                      "println (down 9)\n"
+                                      "let rec forever (n: i64): i64\n"
+                                      "    uses diverge\n"
+                                      "  = forever n\n"
+                                      "let private _go () = forever 1\n" };
+    auto files = InMemoryFileSystem {};
+    auto loader = FileModuleSource { files, {} };
+    auto const with = [&](EffectChecks effects) {
+        return Checker { builtInLibrary().catalogue, loader, effects }.check(source, "/a.endo").front();
+    };
+    auto const on = with(EffectChecks::On);
+    CHECK(placesOf(on.waiting)
+          == std::vector<std::string> { "3:1 loop", "5:9 recursion down", "6:5 requires" });
+    auto const isDeclared = [](EffectUse const& use) {
+        return std::format("{}:{} {}{}",
+                           use.range.line,
+                           use.range.column,
+                           toString(typedtree::EffectSet { use.effect }),
+                           use.origin == EffectOrigin::Declared ? " declared" : "");
+    };
+    CHECK((on.unlimitedEffects | std::views::transform(isDeclared) | std::ranges::to<std::vector>())
+          == std::vector<std::string> {
+              "1:1 process declared", "11:5 diverge declared", "12:5 diverge", "13:22 diverge" });
+
+    // Nobody has looked for loops, so the measure is what is left to say.
+    auto const off = with(EffectChecks::Off);
+    CHECK(placesOf(off.waiting) == std::vector<std::string> { "6:5 requires", "7:5 decreases" });
+    CHECK((off.unlimitedEffects | std::views::transform(isDeclared) | std::ranges::to<std::vector>())
+          == std::vector<std::string> { "1:1 process declared", "11:5 diverge declared" });
 }
 
 TEST_CASE("Checker: a command has a tree and is not listed as not checked")
 {
     auto const result = resultOf("& git status\nprintln \"a\"\n");
     CHECK(result.isCorrect());
-    CHECK(result.notChecked.empty());
+    CHECK(result.waiting.empty());
+    CHECK(result.notSupported.empty());
     CHECK(result.tree);
 }
 
@@ -571,10 +608,9 @@ TEST_CASE("Checker: a file that needs what is not supported yet has no tree and 
     CHECK(result.diagnostics.empty());
     CHECK(result.isCorrect());
     CHECK(!result.tree);
-    REQUIRE(result.notChecked.size() == 1);
-    CHECK(result.notChecked.front().kind == NotCheckedKind::NotSupported);
-    CHECK(result.notChecked.front().what.starts_with(NotLoweredPrefix));
-    CHECK(result.notChecked.front().range.line == 2);
+    REQUIRE(result.notSupported.size() == 1);
+    CHECK(result.notSupported.front().what.starts_with(NotLoweredPrefix));
+    CHECK(result.notSupported.front().range.line == 2);
 }
 
 TEST_CASE("Checker: resources that the program closes itself")
@@ -964,15 +1000,15 @@ TEST_CASE("Checker: every program of the corpus")
         for (auto const& statement: file.statements)
             counter.count(*statement);
         auto listed = std::map<std::string, std::size_t> {};
-        for (auto const& entry: result.notChecked)
-            ++listed[entry.what];
-        CHECK(listed["uses"] == counter.uses);
+        for (auto const& entry: result.waiting)
+            ++listed[entry.word];
+        CHECK(!listed.contains("uses"));
         CHECK(listed["requires"] + listed["ensures"] + listed["invariant"] + listed["decreases"]
               == counter.clauses);
         CHECK(listed["where"] == counter.conditions);
         CHECK(listed["assert"] + listed["assume"] == counter.claims);
         CHECK(!listed.contains("command"));
-        CHECK(std::ranges::is_sorted(result.notChecked, {}, &NotChecked::range));
+        CHECK(std::ranges::is_sorted(result.waiting, {}, &Waiting::range));
         total.uses += counter.uses;
         total.clauses += counter.clauses;
         total.commands += counter.commands;
@@ -991,11 +1027,7 @@ TEST_CASE("Checker: every program of the corpus")
                     return left.kind == right.kind && left.range == right.range;
                 }));
         }
-        auto const isReason = [](NotChecked const& entry) {
-            return entry.kind == NotCheckedKind::NotSupported;
-        };
-        CHECK((result.tree != nullptr)
-              == (result.isCorrect() && std::ranges::none_of(result.notChecked, isReason)));
+        CHECK((result.tree != nullptr) == (result.isCorrect() && result.notSupported.empty()));
     }
     CHECK(trees > 140);
     CHECK(total.uses > 0);

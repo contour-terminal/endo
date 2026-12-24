@@ -177,7 +177,9 @@ struct LoadedModule
     /// The file as it was found, with links; its own imports are looked for from here. Empty: the same as
     /// `path`.
     std::filesystem::path location;
-    std::string interfaceFile; ///< The name of a `.endoi` beside it, which nothing reads; empty if none.
+    /// The name of a `.endoi` beside it that `endo check --signatures` has not written, and that nothing
+    /// reads; empty if there is none.
+    std::string interfaceFile;
 };
 
 /// Why a module could not be loaded.

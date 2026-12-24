@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,4 +59,22 @@ TEST_CASE("Fixes keep what belongs to the whole text", "[frontend][fixes]")
     CHECK(applyFixes("\uFEFFf ()", line) == "\uFEFFuses net\n\nf ()");
     // Columns count characters.
     CHECK(applyFixes("äöü", std::vector { withFix({ change(3, 4, "u") }) }) == "äöu");
+}
+
+TEST_CASE("Fixes know where the rest of the text went", "[frontend][fixes]")
+{
+    auto const corrected =
+        correctText("abcdef", std::vector { withFix({ change(1, 1, "__"), change(3, 5, "X") }) });
+    CHECK(corrected.text == "__abXef");
+    auto const moved = [&](std::size_t offset) {
+        return movedOffset(corrected.parts, offset);
+    };
+    CHECK(moved(0) == 2);
+    CHECK(moved(1) == 3);
+    // What is replaced is where the new part starts.
+    CHECK(moved(2) == 4);
+    CHECK(moved(3) == 4);
+    CHECK(moved(4) == 5);
+    CHECK(moved(6) == 7);
+    CHECK(movedOffset({}, 3) == 3);
 }

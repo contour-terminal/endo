@@ -55,7 +55,7 @@ namespace
     }
 } // namespace
 
-std::string applyFixes(std::string_view source, std::span<Diagnostic const> diagnostics)
+CorrectedText correctText(std::string_view source, std::span<Diagnostic const> diagnostics)
 {
     auto const lines = SourceLines { std::string { source } };
     auto const lineBreak = lineBreakOf(source);
@@ -73,16 +73,36 @@ std::string applyFixes(std::string_view source, std::span<Diagnostic const> diag
             changes.insert(own.begin(), own.end());
     }
 
-    auto result = std::string {};
+    auto result = CorrectedText {};
     auto done = std::size_t { 0 };
     for (auto const& [place, text]: changes)
     {
-        result += source.substr(done, place.first - done);
-        result += text;
+        result.text += source.substr(done, place.first - done);
+        result.text += text;
+        result.parts.push_back({ .begin = place.first, .end = place.second, .length = text.size() });
         done = place.second;
     }
-    result += source.substr(done);
+    result.text += source.substr(done);
     return result;
+}
+
+std::string applyFixes(std::string_view source, std::span<Diagnostic const> diagnostics)
+{
+    return correctText(source, diagnostics).text;
+}
+
+std::size_t movedOffset(std::span<ReplacedPart const> parts, std::size_t offset)
+{
+    auto added = std::size_t { 0 };
+    auto removed = std::size_t { 0 };
+    for (auto const& part: parts)
+    {
+        if (part.end > offset)
+            return std::min(part.begin, offset) + added - removed;
+        added += part.length;
+        removed += part.end - part.begin;
+    }
+    return offset + added - removed;
 }
 
 } // namespace endo::frontend

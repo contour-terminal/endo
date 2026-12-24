@@ -14,6 +14,7 @@
 
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Modules.hpp>
+#include <frontend/check/Signatures.hpp>
 #include <frontend/syntax/Table.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <libunicode/normalization.h>
@@ -153,8 +154,10 @@ std::expected<LoadedModule, ImportError> FileModuleSource::load(std::string_view
                 .hint = {} } };
         auto interfaceFile = location;
         interfaceFile.replace_extension(InterfaceExtension);
-        auto interfaceName =
-            _fs.isRegularFile(interfaceFile) ? core::pathToUtf8(interfaceFile.filename()) : std::string {};
+        // One that `endo check --signatures` has written is meant to be there.
+        auto const isForeign = _fs.isRegularFile(interfaceFile)
+                               && !hasSignatureHeader(_fs.readFile(interfaceFile).value_or(std::string {}));
+        auto interfaceName = isForeign ? core::pathToUtf8(interfaceFile.filename()) : std::string {};
         return LoadedModule { .name = std::string { moduleName },
                               .path = canonical(location),
                               .place = base.place,

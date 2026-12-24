@@ -123,3 +123,29 @@ TEST_CASE("FormatCommand: a read-only file is not written", "[format][command]")
     CHECK(format(files, { "/work/a.endo" }) == 1);
     CHECK(files.readFile("/work/a.endo").value_or("") == "let   x = 1\n");
 }
+
+TEST_CASE("FormatCommand: a link that leads out of a folder is not followed", "[format][command]")
+{
+    auto const root = core::testing::ScopedTempDir { "endo-format-command-test" };
+    auto const project = root.path() / "project";
+    REQUIRE(native().createDirectories(project).has_value());
+    REQUIRE(native().createDirectories(root.path() / "other").has_value());
+    auto const outside = root.path() / "other" / "x.endo";
+    REQUIRE(native().writeFile(outside, "let   x = 1\n"));
+    REQUIRE(native().writeFile(project / "a.endo", "let   x = 1\n"));
+    // Hidden folders are formatted too.
+    REQUIRE(native().createDirectories(project / ".hidden").has_value());
+    REQUIRE(native().writeFile(project / ".hidden" / "b.endo", "let   x = 1\n"));
+    auto error = std::error_code {};
+    fs::create_symlink(outside, project / "link.endo", error);
+    if (error)
+        SKIP("this system does not let the user make links");
+
+    CHECK(format(native(), { "--recursive", project.string() }) == 0);
+    CHECK(native().readFile(project / "a.endo").value_or("") == FormattedLine);
+    CHECK(native().readFile(project / ".hidden" / "b.endo").value_or("") == FormattedLine);
+    CHECK(native().readFile(outside).value_or("") == "let   x = 1\n");
+
+    CHECK(format(native(), { (project / "link.endo").string() }) == 0);
+    CHECK(native().readFile(outside).value_or("") == FormattedLine);
+}

@@ -10,6 +10,7 @@
 #include <span>
 #include <variant>
 
+#include <frontend/DocComment.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -24,28 +25,17 @@ using namespace frontend;
 
 namespace
 {
-    constexpr auto Blanks = std::string_view { " \t" };
-
     /// @return The text of the `///` lines directly above a line.
     [[nodiscard]] std::string textAbove(SourceLines const& lines, uint32_t line)
     {
-        constexpr auto Mark = std::string_view { "///" };
-        auto found = std::vector<std::string_view> {};
-        while (line > 1)
+        auto result = std::string {};
+        for (auto text: docCommentAbove(lines, line))
         {
-            --line;
-            auto text = lines.line(line);
-            text.remove_prefix(std::min(text.find_first_not_of(Blanks), text.size()));
-            if (!text.starts_with(Mark))
-                break;
-            text.remove_prefix(Mark.size());
+            text.remove_prefix(DocCommentMark.size());
             if (text.starts_with(' '))
                 text.remove_prefix(1);
-            found.push_back(text);
-        }
-        auto result = std::string {};
-        for (auto const text: found | std::views::reverse)
             result.append(result.empty() ? "" : "\n").append(text);
+        }
         return result;
     }
 

@@ -209,6 +209,16 @@ add_library(endo-shell STATIC
     # Check of programs in the strict language
     CheckCommand.hpp
     CheckCommand.cpp
+    CheckFixes.hpp
+    CheckFixes.cpp
+    CheckSignatures.hpp
+    CheckSignatures.cpp
+
+    # Used by both
+    ReplaceFile.hpp
+    ReplaceFile.cpp
+    SourceFolder.hpp
+    SourceFolder.cpp
 
     # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
     CompileCommand.hpp
@@ -340,6 +350,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Shell_test.cpp
         CheckCommand_test.cpp
+        CheckFixes_test.cpp
         FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp

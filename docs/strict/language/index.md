@@ -50,7 +50,6 @@ println (average [])
 ```text
 ok: 1 file, no errors
 not verified: 2 places still need a proof
-not checked yet: 1 clause
 not checked yet in any file: effects (uses), whether loops and recursion end
 ```
 
