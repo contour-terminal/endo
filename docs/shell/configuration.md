@@ -465,6 +465,8 @@ In `init.endo` and in a directory config, use the functions. They give a `result
 <!-- strict: stand-in -->
 <!-- endo-no-check -->
 ```endo
+uses state
+
 (Shell.bind "ctrl+y" "yank")?   // bind a key to an action
 (Shell.unbind "ctrl+z")?        // remove a binding
 (Shell.resetBindings ())?       // back to the defaults

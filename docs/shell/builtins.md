@@ -1205,7 +1205,8 @@ bind --help
 See [Configuration: Key Bindings](configuration.md#key-bindings) for the full list of default
 bindings.
 
-In `init.endo`, functions do the same as `bind KEY ACTION`, `bind -r KEY` and `bind --reset`:
+In `init.endo`, functions do the same as `bind KEY ACTION`, `bind -r KEY` and `bind --reset`. The file needs
+`uses state` at its start for them:
 
 ```endo-prompt
 (Shell.bind "ctrl+y" "yank")?
