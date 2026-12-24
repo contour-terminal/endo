@@ -7,6 +7,8 @@
 #include <span>
 #include <string_view>
 
+#include <typedtree/Effects.hpp>
+
 namespace endo::frontend
 {
 
@@ -22,68 +24,78 @@ struct BuiltinCommand
 {
     std::string_view name; ///< The name.
     CommandUse use {};     ///< Where it can be used.
+    /// What it can do with any of its options. That it writes its result to where the pipeline goes is not in
+    /// here, nor that it reads its input or reports an error.
+    typedtree::EffectSet effects;
 };
 
 /// The built-in commands, sorted by name. The shell has the implementations; a test there compares its table
 /// with this one.
-inline constexpr auto BuiltinCommands = std::to_array<BuiltinCommand>({
-    { .name = ".", .use = CommandUse::PromptOnly },
-    { .name = "basename", .use = CommandUse::Files },
-    { .name = "bg", .use = CommandUse::PromptOnly },
-    { .name = "bind", .use = CommandUse::PromptOnly },
-    { .name = "cal", .use = CommandUse::Files },
-    { .name = "cat", .use = CommandUse::Files },
-    { .name = "cd", .use = CommandUse::Files },
-    { .name = "clip", .use = CommandUse::Files },
-    { .name = "cp", .use = CommandUse::Files },
-    { .name = "cut", .use = CommandUse::Files },
-    { .name = "date", .use = CommandUse::Files },
-    { .name = "dirconfig", .use = CommandUse::PromptOnly },
-    { .name = "dirname", .use = CommandUse::Files },
-    { .name = "echo", .use = CommandUse::Files },
-    { .name = "exit", .use = CommandUse::PromptOnly },
-    { .name = "export", .use = CommandUse::PromptOnly },
-    { .name = "fg", .use = CommandUse::PromptOnly },
-    { .name = "find", .use = CommandUse::Files },
-    { .name = "grep", .use = CommandUse::Files },
-    { .name = "head", .use = CommandUse::Files },
-    { .name = "history", .use = CommandUse::PromptOnly },
-    { .name = "hostname", .use = CommandUse::Files },
-    { .name = "jobs", .use = CommandUse::PromptOnly },
-    { .name = "kill", .use = CommandUse::Files },
-    { .name = "ln", .use = CommandUse::Files },
-    { .name = "ls", .use = CommandUse::Files },
-    { .name = "mkdir", .use = CommandUse::Files },
-    { .name = "mktemp", .use = CommandUse::Files },
-    { .name = "mv", .use = CommandUse::Files },
-    { .name = "nproc", .use = CommandUse::Files },
-    { .name = "pgrep", .use = CommandUse::Files },
-    { .name = "pidof", .use = CommandUse::Files },
-    { .name = "pkill", .use = CommandUse::Files },
-    { .name = "ps", .use = CommandUse::Files },
-    { .name = "pwd", .use = CommandUse::Files },
-    { .name = "read", .use = CommandUse::Files },
-    { .name = "realpath", .use = CommandUse::Files },
-    { .name = "rm", .use = CommandUse::Files },
-    { .name = "set", .use = CommandUse::PromptOnly },
-    { .name = "set-user-var", .use = CommandUse::Files },
-    { .name = "sleep", .use = CommandUse::Files },
-    { .name = "sort", .use = CommandUse::Files },
-    { .name = "source", .use = CommandUse::PromptOnly },
-    { .name = "source-env", .use = CommandUse::PromptOnly },
-    { .name = "tail", .use = CommandUse::Files },
-    { .name = "tee", .use = CommandUse::Files },
-    { .name = "timeout", .use = CommandUse::Files },
-    { .name = "touch", .use = CommandUse::Files },
-    { .name = "tr", .use = CommandUse::Files },
-    { .name = "uname", .use = CommandUse::Files },
-    { .name = "uniq", .use = CommandUse::Files },
-    { .name = "unset", .use = CommandUse::PromptOnly },
-    { .name = "wait", .use = CommandUse::PromptOnly },
-    { .name = "wc", .use = CommandUse::Files },
-    { .name = "which", .use = CommandUse::Files },
-    { .name = "whoami", .use = CommandUse::Files },
-});
+///
+/// Some effects that a name does not tell: `rm -i` and `mv -i` ask on the terminal, `tail -f` never ends,
+/// `find -mtime` compares with the time, `mktemp` makes up a name, `history clear` empties the file, and
+/// `dirconfig` runs the files that it allows.
+inline constexpr auto BuiltinCommands = [] {
+    using enum typedtree::Effect;
+    return std::to_array<BuiltinCommand>({
+        { .name = ".", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "basename", .use = CommandUse::Files, .effects = {} },
+        { .name = "bg", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "bind", .use = CommandUse::PromptOnly, .effects = { State } },
+        { .name = "cal", .use = CommandUse::Files, .effects = { Clock } },
+        { .name = "cat", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "cd", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "clip", .use = CommandUse::Files, .effects = { Console } },
+        { .name = "cp", .use = CommandUse::Files, .effects = { FsRead, FsWrite } },
+        { .name = "cut", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "date", .use = CommandUse::Files, .effects = { Clock } },
+        { .name = "dirconfig", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "dirname", .use = CommandUse::Files, .effects = {} },
+        { .name = "echo", .use = CommandUse::Files, .effects = {} },
+        { .name = "exit", .use = CommandUse::PromptOnly, .effects = {} },
+        { .name = "export", .use = CommandUse::PromptOnly, .effects = { Env } },
+        { .name = "fg", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "find", .use = CommandUse::Files, .effects = { FsRead, Clock } },
+        { .name = "grep", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "head", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "history", .use = CommandUse::PromptOnly, .effects = { FsRead, FsWrite, Env } },
+        { .name = "hostname", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "jobs", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "kill", .use = CommandUse::Files, .effects = { Process } },
+        { .name = "ln", .use = CommandUse::Files, .effects = { FsWrite } },
+        { .name = "ls", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "mkdir", .use = CommandUse::Files, .effects = { FsWrite } },
+        { .name = "mktemp", .use = CommandUse::Files, .effects = { FsWrite, Env, Random } },
+        { .name = "mv", .use = CommandUse::Files, .effects = { Console, FsRead, FsWrite } },
+        { .name = "nproc", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "pgrep", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "pidof", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "pkill", .use = CommandUse::Files, .effects = { Process } },
+        { .name = "ps", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "pwd", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "read", .use = CommandUse::Files, .effects = { Console } },
+        { .name = "realpath", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "rm", .use = CommandUse::Files, .effects = { Console, FsWrite } },
+        { .name = "set", .use = CommandUse::PromptOnly, .effects = { Env } },
+        { .name = "set-user-var", .use = CommandUse::Files, .effects = { Console } },
+        { .name = "sleep", .use = CommandUse::Files, .effects = { Clock } },
+        { .name = "sort", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "source", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "source-env", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "tail", .use = CommandUse::Files, .effects = { FsRead, Diverge } },
+        { .name = "tee", .use = CommandUse::Files, .effects = { FsWrite } },
+        { .name = "timeout", .use = CommandUse::Files, .effects = { Process } },
+        { .name = "touch", .use = CommandUse::Files, .effects = { FsWrite } },
+        { .name = "tr", .use = CommandUse::Files, .effects = {} },
+        { .name = "uname", .use = CommandUse::Files, .effects = { Env } },
+        { .name = "uniq", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "unset", .use = CommandUse::PromptOnly, .effects = { Env } },
+        { .name = "wait", .use = CommandUse::PromptOnly, .effects = { Process } },
+        { .name = "wc", .use = CommandUse::Files, .effects = { FsRead } },
+        { .name = "which", .use = CommandUse::Files, .effects = { FsRead, Env } },
+        { .name = "whoami", .use = CommandUse::Files, .effects = { Env } },
+    });
+}();
 static_assert(std::ranges::is_sorted(BuiltinCommands, {}, &BuiltinCommand::name));
 
 /// Programs in daily use that have the name of a function of the library, sorted. At the start of a line,

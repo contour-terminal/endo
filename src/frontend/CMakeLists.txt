@@ -40,6 +40,9 @@ add_library(endo-frontend-objects OBJECT
     check/CommandWords.cpp
     check/DeclaredTypes.hpp
     check/DeclaredTypes.cpp
+    check/EffectScheme.hpp
+    check/EffectScheme.cpp
+    check/Endings.hpp
     check/Exhaustiveness.hpp
     check/Exhaustiveness.cpp
     check/FileKind.hpp
@@ -274,6 +277,7 @@ if(ENDO_TESTING)
         check/ClosestName_test.cpp
         check/CommandBraces_test.cpp
         check/CommandWords_test.cpp
+        check/EffectScheme_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
@@ -325,6 +329,7 @@ if(ENDO_TESTING)
     )
     target_link_libraries(test-endo-frontend endo-frontend core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-frontend PRIVATE
+        ENDO_NATIVE_EFFECTS="${CMAKE_CURRENT_SOURCE_DIR}/testdata/native-effects.txt"
         ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
         ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict"
