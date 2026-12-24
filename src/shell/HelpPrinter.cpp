@@ -313,6 +313,8 @@ void printHelp()
 
     // Agent Commands
     h.header("AGENT COMMANDS");
+    h.subcommand("agent run [OPTIONS] PROMPT",
+                 "Let the agent work on one prompt; what needs a question is refused");
     h.subcommand("agent login [PROVIDER]", "Authenticate (claude, openai, gemini)");
     h.subcommand("agent status", "Show configured providers and active selection");
     h.subcommand("agent logout [PROVIDER]", "Remove stored credentials");

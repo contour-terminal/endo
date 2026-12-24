@@ -39,6 +39,7 @@
 #include "interactive/InteractiveCommand.hpp"
 #include <format/StrictFormatter.hpp>
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+    #include "agent/AgentRunCommand.hpp"
     #include <agent/auth/LoginCommand.hpp>
     #include <agent/providers/local/ModelsCommand.hpp>
     #include <agent/tracing/TraceReplay.hpp>
@@ -376,7 +377,7 @@ int main(int argc, char const* argv[])
         if (args.size() < 3)
         {
             std::print(stderr, "Usage: {} agent <command>\n", programName);
-            std::print(stderr, "Available commands: login, status, logout, models, trace\n");
+            std::print(stderr, "Available commands: run, login, status, logout, models, trace\n");
             return EXIT_FAILURE;
         }
         auto const subcommand = std::string_view(args[2]);
@@ -397,14 +398,9 @@ int main(int argc, char const* argv[])
         if (subcommand == "models")
             return endo::agent::local::runModelsCommand(args.subspan(3));
         if (subcommand == "run")
-        {
-            std::print(
-                stderr,
-                "endo agent run: not available with the new language yet; nor is the agent at the prompt\n");
-            return EXIT_FAILURE;
-        }
+            return endo::agentmode::runAgentRunCommand(args.subspan(3));
         std::print(stderr, "Unknown agent command: {}\n", subcommand);
-        std::print(stderr, "Available commands: login, status, logout, models, trace\n");
+        std::print(stderr, "Available commands: run, login, status, logout, models, trace\n");
         return EXIT_FAILURE;
 #else
         std::print(stderr, "endo: agent features are not available in this build\n");
