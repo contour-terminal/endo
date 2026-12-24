@@ -34,15 +34,24 @@ enum class DiagnosticCause : uint8_t
     NotSupported, ///< The file is right, but the front end cannot handle it yet.
 };
 
+/// A change of a text.
+struct TextEdit
+{
+    SourceRange range; ///< What is replaced; an empty range inserts.
+    std::string text;  ///< What stands there afterwards. Its line breaks are `\n`.
+    bool operator==(TextEdit const&) const = default;
+};
+
 /// One message about one place in a source file.
 struct Diagnostic
 {
-    Severity severity {};     ///< How much it weighs.
-    std::string message;      ///< What is wrong.
-    std::string file;         ///< The name of the file.
-    SourceRange range;        ///< The place in the file.
-    std::string hint;         ///< How to fix it; empty if there is no suggestion.
-    DiagnosticCause cause {}; ///< Whose fault it is.
+    Severity severity {};      ///< How much it weighs.
+    std::string message;       ///< What is wrong.
+    std::string file;          ///< The name of the file.
+    SourceRange range;         ///< The place in the file.
+    std::string hint;          ///< How to fix it; empty if there is no suggestion.
+    DiagnosticCause cause {};  ///< Whose fault it is.
+    std::vector<TextEdit> fix; ///< What corrects it for certain; empty if nothing does.
 };
 
 /// Collects the diagnostics of one file, in the order in which they are reported.
@@ -73,6 +82,9 @@ class Diagnostics
     /// @param range The place in the file.
     /// @param message The information.
     void note(SourceRange range, std::string message);
+
+    /// Reports something as it is, but for this file.
+    void add(Diagnostic diagnostic);
 
     /// @return Whether an error has been reported.
     [[nodiscard]] bool hasErrors() const noexcept;

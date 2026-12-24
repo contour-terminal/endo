@@ -9,6 +9,8 @@ add_library(endo-frontend-objects OBJECT
     AnalysisNames.cpp
     Diagnostic.hpp
     Diagnostic.cpp
+    Fixes.hpp
+    Fixes.cpp
     KeptModules.hpp
     KeptModules.cpp
     SourcePosition.hpp
@@ -286,6 +288,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Analysis_test.cpp
         Diagnostic_test.cpp
+        Fixes_test.cpp
         KeptModules_test.cpp
         LexerOptions_test.cpp
         SourcePosition_test.cpp
