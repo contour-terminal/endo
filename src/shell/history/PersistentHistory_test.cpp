@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "PersistentHistory.hpp"
 #include "RequiredPaths.hpp"
@@ -427,6 +430,84 @@ TEST_CASE("PersistentHistory.atomic_flush_uses_tmp", "[history]")
     CHECK(!fixture.fs.exists(filePath.string() + ".tmp"));
     // The actual file should exist
     CHECK(fixture.fs.exists(filePath));
+}
+
+TEST_CASE("PersistentHistory.shells_that_run_at_once_keep_each_others_lines", "[history]")
+{
+    auto fixture = HistoryFixture {};
+    auto const filePath = fixture.dir / "history.yml";
+    auto const succeed = [](endo::PersistentHistory& history, std::string line) {
+        history.add(std::move(line));
+        history.markLastResult(0);
+    };
+    succeed(fixture.history, "ls");
+    succeed(fixture.history, "make");
+
+    auto first = endo::PersistentHistory { fixture.fs };
+    first.setFilePath(filePath);
+    first.load();
+    auto second = endo::PersistentHistory { fixture.fs };
+    second.setFilePath(filePath);
+    second.load();
+
+    auto const stored = [&] {
+        auto history = endo::PersistentHistory { fixture.fs };
+        history.setFilePath(filePath);
+        history.load();
+        return history.entries();
+    };
+
+    succeed(first, "ls");
+    succeed(first, "from the first");
+    succeed(second, "from the second");
+
+    SECTION("a line of one does not undo those of the other")
+    {
+        CHECK(stored() == std::vector { "make"s, "ls"s, "from the first"s, "from the second"s });
+    }
+
+    SECTION("both count the runs of a line")
+    {
+        succeed(second, "ls");
+        auto history = endo::PersistentHistory { fixture.fs };
+        history.setFilePath(filePath);
+        history.load();
+        CHECK(history.richEntries().back().command == "ls");
+        CHECK(history.richEntries().back().executionCount == 3);
+    }
+
+    SECTION("what one has taken out does not come back")
+    {
+        first.add("make");
+        first.markLastResult(1);
+        succeed(second, "pwd");
+        CHECK(stored() == std::vector { "ls"s, "from the first"s, "from the second"s, "pwd"s });
+
+        first.clear();
+        succeed(second, "date");
+        CHECK(stored() == std::vector { "date"s });
+    }
+}
+
+TEST_CASE("PersistentHistory.the_file_stays_within_maxSize", "[history]")
+{
+    auto fixture = HistoryFixture {};
+    auto const filePath = fixture.dir / "history.yml";
+    auto first = endo::PersistentHistory { fixture.fs, 2 };
+    first.setFilePath(filePath);
+    auto second = endo::PersistentHistory { fixture.fs, 2 };
+    second.setFilePath(filePath);
+
+    for (auto const* line: { "a", "b" })
+    {
+        first.add(line);
+        first.markLastResult(0);
+    }
+    second.add("c");
+    second.markLastResult(0);
+
+    second.load();
+    CHECK(second.entries() == std::vector { "b"s, "c"s });
 }
 
 // ---------------------------------------------------------------------------
