@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A recursion through map over the parts of a value ends
+# expect: 6
+# mode: check
+
+uses console
+
+type Tree =
+    | Leaf of i64
+    | Node of list<Tree>
+
+let rec total (tree: Tree): i64
+    uses none
+  =
+    match tree with
+    | Leaf n -> n
+    | Node parts -> parts |> map total |> sum
+
+println (total (Node [Leaf 1; Node [Leaf 2; Leaf 3]]))

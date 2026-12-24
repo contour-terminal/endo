@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: process stands for every other effect but state
+# expect: a
+# expect: true
+# mode: check
+
+uses process
+
+ignore (File.writeAll "file" "a")
+println (File.readAll "file" ?| "")
+println (env "HOME").isSome

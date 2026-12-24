@@ -1280,7 +1280,7 @@ TEST_CASE("PromptLines.names_of_session_files")
     CHECK(prompt.runFile("let hello ...a = & echo config ...a\n", SessionFile::DirectoryConfig, layer)
           == "0 ");
     CHECK(prompt.run("hello .a") == "0 config .a\n");
-    CHECK(prompt.runFile("let next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
+    CHECK(prompt.runFile("uses process\nlet next = \"text\"\n& false\n", SessionFile::DirectoryConfig, layer)
               .starts_with("127 "));
     CHECK(prompt.run("println (next 1)") == "0 2\n");
 }
@@ -1453,7 +1453,8 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         // Variables of the environment.
         { .config = Config,
           .files = { { .path = "p/.local-env.endo",
-                       .text = "import Tools\n"
+                       .text = "uses env, state\n"
+                               "import Tools\n"
                                "let export OWN = \"a\"\n"
                                "module M =\n"
                                "    let export INNER = \"b\"\n"

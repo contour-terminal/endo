@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A pattern reads the names of files
+# expect-error: this script uses fs.read, since it reads the names of files in line 9
+# mode: check
+
+uses console
+
+& echo *.txt

@@ -274,9 +274,9 @@ TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
     // `let export` is one thing for people. A value that was there is replaced, and the config's own is not
     // taken for the user's.
     REQUIRE(fixture.around.system.variables.setAndExport("EDITOR", "mine").has_value());
-    fixture.write(
-        "d/.local-env.endo",
-        "let export EDITOR = \"d\"\nlet export NEW = \"d\"\nlet export ls = \"d\"\nlet build x = x + 1\n");
+    fixture.write("d/.local-env.endo",
+                  "uses env, state\nlet export EDITOR = \"d\"\nlet export NEW = \"d\"\nlet export ls = "
+                  "\"d\"\nlet build x = x + 1\n");
     for (auto const* const state: { "not active", "active" })
     {
         CAPTURE(state);

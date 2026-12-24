@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: process is no excuse for a loop that counts the wrong way
+# expect-error: this script may never finish, since nothing shows that the loop in line 10 ends
+# mode: check
+
+uses process
+
+let mut n = 1
+while n > 0 do
+    & git status
+    n <- n + 1
