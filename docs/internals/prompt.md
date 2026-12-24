@@ -282,9 +282,12 @@ Messages in files that promise something of the first table "at the prompt" lose
   that runs a faulty one stops there, as it only runs as a whole; for its `init.endo` it is the faulty one then. All places are those in the whole file.
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
-  can be its lines. So are the lines below a `try` or `function foo`, and a `{ … }` right below, as below `foo ()`. Without an end, that is the rest of the file. Behind an open bracket, or behind
-  `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
-  is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
+  can be its lines. So are the lines below a `try` or `function foo`, also between the braces of `foo () { … }` and
+  behind an empty line. Without an end, that is the rest of the file. Behind an open bracket, or behind `&&` or `|` at
+  the end of a line, commands and values do not run up to the next definition or empty line. A `{` at the end of a line
+  holds them back behind an empty line, too. Each line is named once as left out, or runs, unless it is empty or a
+  comment; a line that the parser skips belongs to the statement above it. A first message says how many statements of
+  `init.endo` did not run, and where.
 - **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
   hide a command, too; and the variables that `let export` sets. A
   config with a mistake has no names, but an error that says why it does not run.

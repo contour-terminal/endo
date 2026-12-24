@@ -85,7 +85,7 @@ namespace
     });
 
     /// The words that have an `end` in fish, besides `function`. Elsewhere they mean something else, so they
-    /// count only in such a function.
+    /// count only in such a function, and not between braces.
     constexpr auto WordsWithEnd =
         std::to_array<std::string_view>({ "begin", "for", "if", "switch", "while" });
 
@@ -109,19 +109,22 @@ namespace
         explicit RestReader(std::string_view text) noexcept: _text { text } {}
 
         /// Reads the whole text.
-        /// @return Whether something is open at its end.
-        [[nodiscard]] bool read()
+        /// @return What is open at its end.
+        [[nodiscard]] RestEnd read()
         {
             while (_position < _text.size())
                 if (!readNext())
-                    return true;
+                    return RestEnd::InText;
             if (!_documents.empty())
-                return failDocument(_documents.front());
+            {
+                failDocument(_documents.front());
+                return RestEnd::InText;
+            }
             if (_open.empty())
-                return isBehindOperator();
+                return isBehindOperator() ? RestEnd::BehindOperator : RestEnd::Closed;
             _unclosed.reset(); // What an empty line has ended matters less.
             noteOpen(_open.front());
-            return true;
+            return std::ranges::max(_open, {}, &Open::end).end;
         }
 
         /// @return What has no end, once the text is read.
@@ -137,6 +140,7 @@ namespace
             /// Whether it is the last word of its line, as in `for x in a; do`. Then its body follows, which
             /// can have empty lines.
             bool hasBody = false;
+            RestEnd end = RestEnd::InText; ///< What a text ends in if this is open.
         };
 
         /// What stands in front of the current place, if a part can start there.
@@ -147,6 +151,19 @@ namespace
             Semicolon,
             Other,
         };
+
+        /// Looks at what stands in front of a `{`, which starts no value of Endo behind such a head.
+        /// @return Whether that is the head of a function of another shell, such as `f ()` or `function f`.
+        /// @param start Where the current place is in its line.
+        [[nodiscard]] bool isBehindShellFunction(PartStart start) const noexcept
+        {
+            if (start == PartStart::Line && !_open.empty() && _open.back().open == "function")
+                return true;
+            auto const front = _text.substr(0, _end);
+            auto const head = withoutBlanks(front.substr(front.rfind('\n') + 1));
+            auto const name = simpleName(head);
+            return name == "function" || (!name.empty() && withoutBlanks(head.substr(name.size())) == "()");
+        }
 
         /// Reads one word, sign, string or comment.
         /// @return Whether it ends in the text.
@@ -296,21 +313,26 @@ namespace
             return rest.empty() || rest.starts_with('#');
         }
 
-        /// Whether there was something to close.
-        enum class Closed : uint8_t
-        {
-            No,
-            Yes,
-        };
-
         /// Takes out the last thing that ends like this.
-        Closed close(std::string_view end)
+        void close(std::string_view end)
         {
             auto const last = std::ranges::find(_open | std::views::reverse, end, &Open::close);
-            if (last == _open.rend())
-                return Closed::No;
-            _open.erase(std::next(last).base());
-            return Closed::Yes;
+            if (last != _open.rend())
+                _open.erase(std::next(last).base());
+        }
+
+        /// Takes out the last bracket that ends like this. If it is the body of a function of another shell,
+        /// the function ends with it, and so does all that is open inside. Braces in a word, as in `echo
+        /// {a,b}`, end nothing else.
+        void closeBracket(std::string_view end)
+        {
+            auto const last = std::ranges::find(_open | std::views::reverse, end, &Open::close);
+            if (last == _open.rend() || last->end != RestEnd::InText)
+                return close(end);
+            auto body = std::next(last).base();
+            if (body != _open.begin() && std::prev(body)->open == "function")
+                --body;
+            _open.erase(body, _open.end());
         }
 
         /// @return How long what stands here is; nothing if its end is missing.
@@ -330,18 +352,20 @@ namespace
             if (auto const* const pair = findRow(Brackets, rest.substr(0, 1), &BracketPair::open))
             {
                 // `f() {`
+                auto const isBrace = pair->open == "{";
+                auto const hasBody = isBrace && isLineEnd(rest.substr(1));
                 _open.push_back({ .open = pair->open,
                                   .close = pair->close,
                                   .place = _position,
-                                  .hasBody = pair->open == "{" && isLineEnd(rest.substr(1)) });
+                                  .hasBody = hasBody,
+                                  .end = isBrace && isBehindShellFunction(start) ? RestEnd::InText
+                                         : hasBody                               ? RestEnd::InBody
+                                                                                 : RestEnd::InBracket });
                 return startPart(PartStart::Other, 1);
             }
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
             {
-                // The `{` can stand below the name of the function.
-                if (close(rest.substr(0, 1)) == Closed::Yes && rest.front() == '}' && !_open.empty()
-                    && _open.back().open == "function")
-                    _open.pop_back();
+                closeBracket(rest.substr(0, 1));
                 return 1;
             }
             switch (rest.front())
@@ -380,9 +404,7 @@ namespace
 
         [[nodiscard]] bool isInBracket() const noexcept
         {
-            return std::ranges::any_of(_open, [](Open const& each) {
-                return findRow(Brackets, each.open, &BracketPair::open) != nullptr;
-            });
+            return std::ranges::any_of(_open, [](Open const& each) { return each.end != RestEnd::InText; });
         }
 
         void readFirstWord(std::string_view rest, std::string_view word, PartStart start)
@@ -398,7 +420,8 @@ namespace
                 _start = PartStart::Other;
             auto const isStart = start == PartStart::Line || start == PartStart::Semicolon;
             if (isStart && std::ranges::contains(WordsWithEnd, word)
-                && std::ranges::contains(_open, "function", &Open::open))
+                && std::ranges::contains(_open, "function", &Open::open)
+                && !std::ranges::contains(_open, "}", &Open::close))
                 _open.push_back({ .open = word, .close = "end", .place = _position, .hasBody = true });
             auto const* const row = findRow(ShellWords, word, &ShellWord::word);
             if (row == nullptr)
@@ -641,6 +664,11 @@ namespace
 } // namespace
 
 bool isOpenAtEnd(std::string_view source)
+{
+    return endOfRest(source) != RestEnd::Closed;
+}
+
+RestEnd endOfRest(std::string_view source)
 {
     return RestReader { source }.read();
 }

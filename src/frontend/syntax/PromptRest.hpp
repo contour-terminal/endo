@@ -20,6 +20,21 @@ namespace endo::frontend::syntax
 /// @return Whether something is open at its end.
 [[nodiscard]] bool isOpenAtEnd(std::string_view source);
 
+/// What is open at the end of a text.
+enum class RestEnd : uint8_t
+{
+    Closed,         ///< Nothing.
+    BehindOperator, ///< An operator such as `&&` or a word such as `then`, which needs something behind it.
+    InBracket,      ///< A bracket. An empty line ends it.
+    InBody, ///< A `{` at the end of its line, not of a function of another shell. An empty line does not end
+            ///< it.
+    InText, ///< A here-document, a string, a comment, a `\` at the end or a block of another shell.
+};
+
+/// @param source The same text as for isOpenAtEnd(). A line break at its end counts as an empty line.
+/// @return What is open at its end. If there are several things, the one that comes last in RestEnd.
+[[nodiscard]] RestEnd endOfRest(std::string_view source);
+
 /// Something in a text that has a start, but no end.
 struct Unclosed
 {
