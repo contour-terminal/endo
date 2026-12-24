@@ -47,6 +47,9 @@ TEST_CASE("natives.Paths.join")
                        .second = "\\b",
                        .expected = R"(\\server\share\b)" },
              JoinRow { .style = PathStyle::Windows, .first = "C:", .second = "b", .expected = "C:b" },
+             // Patterns: `a\*.txt` would be the name `a*.txt`.
+             JoinRow { .style = PathStyle::Windows, .first = "a", .second = "*.txt", .expected = "a/*.txt" },
+             JoinRow { .style = PathStyle::Windows, .first = "a\\", .second = "?", .expected = "a/?" },
          })
     {
         INFO(first << " and " << second);
