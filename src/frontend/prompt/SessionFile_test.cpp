@@ -1666,6 +1666,18 @@ TEST_CASE("Session files: an effect that does not exist, in a type", "[frontend]
         }
     }
 
+    // What is certain is asked for, and not what may have been meant.
+    auto plain = TestFiles { { .checks = EffectChecks::On } };
+    for (auto const* const source:
+         { "let g (h: unit -> unit uses consle) = h ()\nprintln 1\ng (fun () -> println 2)\n",
+           "let f () uses consle = println 1\nprintln 1\nf ()\n" })
+    {
+        CAPTURE(source);
+        CHECK(plain.runFile(source).empty());
+        REQUIRE(plain.hints.size() == 2);
+        CHECK(plain.hints.back() == "write before the first statement: uses console");
+    }
+
     // Beside it, a limit that is right still counts.
     auto test = TestFiles { { .checks = EffectChecks::On } };
     CHECK(test.runFile(std::string { Base }).empty());

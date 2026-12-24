@@ -246,7 +246,10 @@ namespace
                 return each.diagnostic.severity == Severity::Error;
             };
             auto const isAllKnown = std::ranges::none_of(_found, isError) && _effects.mismatches.empty()
-                                    && _effects.notKnown.empty() && _modules == ImportedModules::Right;
+                                    && _effects.notKnown.empty() && _modules == ImportedModules::Right
+                                    && std::ranges::none_of(_places.lists(), [](auto const* list) {
+                                           return hasUnknownName(*list);
+                                       });
             return isAllKnown ? IdleEffects::Removed : IdleEffects::Kept;
         }
 
@@ -602,6 +605,17 @@ namespace
             // The one of its own is added below, if it has to be.
             auto needed =
                 body.effects.own.contains(Effect::Diverge) ? body.complete - diverge : body.complete;
+            // What may only have been meant is not asked for, see UnknownNames::AnyEffect.
+            auto const isGuess = [&](Effect effect) {
+                auto const mistake = mistakeIn(body, effect);
+                auto const* const uses =
+                    mistake ? &_definitions.at(*mistake)->binding->clauses.uses : nullptr;
+                return isLoaded() && (uses == nullptr || (*uses && hasUnknownName(**uses)));
+            };
+            for (auto const& info: typedtree::EffectInfos)
+                if (needed.contains(info.effect) && !body.effects.own.contains(info.effect)
+                    && isGuess(info.effect))
+                    needed = needed - EffectSet { info.effect };
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect))
                     if (auto const mistake = mistakeIn(body, info.effect);
