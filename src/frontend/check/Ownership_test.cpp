@@ -1018,6 +1018,16 @@ TEST_CASE("Ownership: a function that keeps nothing leaves a value to its arm")
                     "    Ok ()\n",
           .text = "",
           .arms = "" },
+        { .source = "let f (p: str) (readers: list<(FileHandle -> 'a)>): list<'a> =\n"
+                    "    match make p with\n"
+                    "    | Ok h ->\n"
+                    "        match readers |> map (fun read -> read h) with\n"
+                    "        | all ->\n"
+                    "            File.close h\n"
+                    "            all\n"
+                    "    | Error _ -> []\n",
+          .text = "",
+          .arms = "" },
         // A field of a parameter is a function of the caller, too.
         { .source = "type Reader<'a> = { read: FileHandle -> 'a }\n"
                     "let f (p: str) (reader: Reader<'a>): option<'a> =\n"

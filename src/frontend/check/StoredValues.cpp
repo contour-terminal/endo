@@ -48,17 +48,17 @@ namespace
 
 Stays ValueSources::staysAfter(syntax::Expr const& expr, std::span<LocalId const> locals)
 {
-    auto const& flow = flowIn(expr);
-    auto const stored = storedIn(flow);
+    auto const stored = storedIn(flowIn(expr));
     auto result = Stays::Never;
     for (auto const local: locals)
     {
         auto const known = stored.find(nameOf(local));
         if (known == stored.end())
             continue;
+        // Also the parameter of a function in the expression, as in `map (fun read -> read file) readers`.
         auto const isByCaller =
             !known->second.isSure && std::ranges::all_of(known->second.lentTo, [&](Name function) {
-                return _parameters.contains(function) && !flow.defined.contains(function);
+                return _parameters.contains(function);
             });
         if (!isByCaller)
             return Stays::Possibly;
