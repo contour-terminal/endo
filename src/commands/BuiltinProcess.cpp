@@ -8,7 +8,6 @@
 #include <core/tui/TerminalChannel.hpp>
 
 #include <atomic>
-#include <charconv>
 #include <csignal>
 #include <exception>
 #include <format>
@@ -23,6 +22,7 @@
 #include <commands/BuiltinProcess.hpp>
 #include <commands/Context.hpp>
 #include <commands/Endings.hpp>
+#include <commands/InlineArgParser.hpp>
 #include <commands/NativeTerminal.hpp>
 #include <commands/Table.hpp>
 #include <platform/Process.hpp>
@@ -127,12 +127,11 @@ namespace
             auto const isSplit = entry.ends_with(SplitSign);
             if (isSplit)
                 entry.remove_suffix(1);
-            auto position = std::size_t { 0 };
-            auto const* const end = entry.data() + entry.size();
-            auto const [rest, error] = std::from_chars(entry.data(), end, position);
-            if (error != std::errc {} || rest != end || position == 0 || position >= words.size())
+            auto const position = parseNumber(entry);
+            if (!position || *position <= 0 || std::cmp_greater_equal(*position, words.size()))
                 return false;
-            words[position].origin = isSplit ? WordOrigin::Split : WordOrigin::Data;
+            words[static_cast<std::size_t>(*position)].origin =
+                isSplit ? WordOrigin::Split : WordOrigin::Data;
         }
         return true;
     }
