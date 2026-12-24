@@ -2,11 +2,14 @@
 #
 # description: ? inside try-finally on Ok value: unwraps successfully, finally still runs.
 # expect: fin42
+# mode: check
 
-let inner x = Ok 42
+uses console
+
+let inner x: result<i64, str> = Ok 42
 
 let outer x =
-    try (inner x)?
+    try Ok ((inner x)?)
     finally print "fin"
 
 let r =

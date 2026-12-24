@@ -2,6 +2,9 @@
 #
 # description: Block scope basic
 # expect: 15
+# mode: check
+
+uses console
 
 let r =
     { let x = 10; x + 5 }

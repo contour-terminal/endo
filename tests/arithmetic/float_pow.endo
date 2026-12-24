@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Float pow
-# expect: 8
+# expect: 8.0
+# mode: check
+
+uses console
 
 print (2.0 ** 3.0)

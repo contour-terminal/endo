@@ -2,6 +2,9 @@
 #
 # description: Multi-expression then branch with let bindings
 # expect: 7
+# mode: check
+
+uses console
 
 let r =
     if true then

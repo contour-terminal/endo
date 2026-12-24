@@ -35,7 +35,7 @@ A file can define a function of the same name, which then hides the built-in one
 
 ## Texts
 
-<!-- tests-strict/docs/text_functions.endo -->
+<!-- tests/docs/text_functions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -225,7 +225,7 @@ Mostly, a [command](command-execution.md) is the shorter way to run a program.
 
 ## JSON
 
-<!-- tests-strict/docs/json.endo -->
+<!-- tests/docs/json.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

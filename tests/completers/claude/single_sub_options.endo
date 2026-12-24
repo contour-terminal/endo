@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: options after single subcommand
-# source-file: data/completers/claude.endo
 # expect: --help
 # expect: -h
 # expect: --version
@@ -32,5 +31,9 @@
 # expect: --yes
 # expect: -y
 # expect:
+# source-file: data/strict/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["auth"] "-" |> each println
+uses console
+
+claude_complete ["auth"] "-" |> each (println _.text)

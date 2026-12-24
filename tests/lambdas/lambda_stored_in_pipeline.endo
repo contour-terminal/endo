@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Store lambda in variable, use in pipeline
-# mode: ir-only
+# mode: check
 
-let double = _ * 2
+uses console
+
+let double: bigint -> bigint = _ * 2
 
 let result = 5 |> double

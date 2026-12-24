@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Size display with fractional value
-# expect: 1.5 KB
-# mode: check
-
-uses console
-
-print (Size.fromBytes 1536)

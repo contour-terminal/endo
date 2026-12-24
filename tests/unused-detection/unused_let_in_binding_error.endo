@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Unused let-in binding inside function produces an error
-# mode: ir-only
-# unused-detection: true
-# expect-error: is defined but never used
+# description: A name in a function that nothing uses is a warning
+# expect: 1
+# expect-warning: 'y' is never used
+# mode: check
 
-let f (x: int): int = let y = 5 in x
+uses console
+
+let f (x: i64): i64 = let y = 5 in x
 
 print (f 1)

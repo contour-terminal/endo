@@ -2,8 +2,11 @@
 #
 # description: Multi-line getter body with let bindings
 # expect: 20
+# mode: check
 
-let mut _x = 10
+uses console
+
+let mut _x: bigint = 10
 
 let Double with get () = 
     let v = _x

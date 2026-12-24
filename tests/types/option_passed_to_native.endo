@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Passing Option directly to native call should produce a type error
-# expect-error: must be unwrapped first
+# expect-error: expected str, got option<str>
+# mode: check
 
-let cdr = cd (env "HOME") + "/repo"
+let found = File.exists (env "HOME" + "/repo")

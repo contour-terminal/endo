@@ -3,6 +3,7 @@
 # description: Lambda assigned to variable persists
 # expect: 42
 # session-separator: ---
+# mode: prompt
 
 let inc = _ + 1
 

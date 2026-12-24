@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Lambda with two parameters
-# mode: ir-only
+# description: Lambda with two annotated parameters, stored in a variable
+# expect: 7
+# mode: check
 
-let add = fun x y -> x + y
+uses console
+
+let add = fun (x: bigint) (y: bigint) -> x + y
+
+print (add 3 4)

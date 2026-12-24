@@ -20,7 +20,7 @@ and `try`. `ignore (f x)` drops one on purpose. A few ways to lose one are
 
 ## Passing an Error On
 
-<!-- tests-strict/docs/passing_errors_on.endo -->
+<!-- tests/docs/passing_errors_on.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -52,7 +52,7 @@ it back.
 
 ## Missing Values
 
-<!-- tests-strict/docs/chaining_options.endo -->
+<!-- tests/docs/chaining_options.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -81,7 +81,7 @@ println (parseI64 "x" ?| 0, person.isSome)
 
 ## Handling an Error
 
-<!-- tests-strict/docs/try_with.endo -->
+<!-- tests/docs/try_with.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -124,7 +124,7 @@ stand in one `try`; put one `try` into another.
 An error can be of any type. A text is enough if it is only shown. A union is better if the caller should tell the
 reasons apart:
 
-<!-- tests-strict/docs/own_errors.endo -->
+<!-- tests/docs/own_errors.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

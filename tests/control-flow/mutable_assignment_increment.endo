@@ -2,6 +2,9 @@
 #
 # description: Mutable assignment increment
 # expect: 1
+# mode: check
+
+uses console
 
 let mut counter = 0
 

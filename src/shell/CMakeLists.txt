@@ -361,8 +361,8 @@ if(ENDO_TESTING)
     set(_engine_tests
         "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
         "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
-        "engine-source|tests-strict/arithmetic/exec_arith_div.endo|0|^5$|read"
-        "engine-mistake|tests-strict/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
+        "engine-source|tests/arithmetic/exec_arith_div.endo|0|^5$|read"
+        "engine-mistake|tests/errors/wrong_argument_type.endo|1|wrong_argument_type.endo:13:6: expected u8|read"
         "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
         "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
         "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
@@ -428,14 +428,6 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
-        # Every old test has a twin in the strict language, or a reason why not.
-        add_test(
-            NAME check-converted-tests
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-converted-tests.py
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        )
-        set_tests_properties(check-converted-tests PROPERTIES TIMEOUT 60)
-
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)

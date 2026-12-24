@@ -3,6 +3,7 @@
 # description: Session value binding float
 # expect: 3.14
 # session-separator: ---
+# mode: prompt
 
 let pi = 3.14
 

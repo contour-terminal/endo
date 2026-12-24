@@ -2,6 +2,9 @@
 #
 # description: TimeSpan value in let binding
 # expect: 2m
+# mode: check
+
+uses console
 
 let t = 2min
 

@@ -2,6 +2,9 @@
 #
 # description: List forall partial
 # expect: true
+# mode: check
+
+uses console
 
 let allPositive = forall (_ > 0)
 

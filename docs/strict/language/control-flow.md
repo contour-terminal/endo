@@ -7,7 +7,7 @@ description: if, for, while, break and continue in files.
 
 ## `if`
 
-<!-- tests-strict/docs/branches.endo -->
+<!-- tests/docs/branches.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -44,7 +44,7 @@ For a choice between several forms of a value, use [`match`](pattern-matching.md
 
 ## `for`
 
-<!-- tests-strict/docs/loops.endo -->
+<!-- tests/docs/loops.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -80,7 +80,7 @@ for (name, age) in [("Ann", 30); ("Bob", 12)] do println $"{name} is {age}"
 
 ## `while`
 
-<!-- tests-strict/docs/while_loop.endo -->
+<!-- tests/docs/while_loop.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

@@ -2,7 +2,10 @@
 #
 # description: Unit parameter with return type
 # expect: 42
+# mode: check
 
-let f (): int = 42
+uses console
+
+let f (): i64 = 42
 
 print (f ())

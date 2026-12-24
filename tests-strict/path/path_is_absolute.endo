@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Path.isAbsolute is false for a relative path
-# expect: false
-# mode: check
-
-uses console
-
-println (Path.isAbsolute "relative/path")

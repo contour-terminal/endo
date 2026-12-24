@@ -2,5 +2,8 @@
 #
 # description: Hex literal
 # expect: 255
+# mode: check
+
+uses console
 
 print 0xFF

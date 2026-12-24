@@ -2,5 +2,8 @@
 #
 # description: String contains true
 # expect: true
+# mode: check
+
+uses console
 
 print (contains "world" "hello world")

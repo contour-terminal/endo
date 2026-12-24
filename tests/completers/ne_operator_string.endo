@@ -2,6 +2,9 @@
 #
 # description: F# style <> operator with string comparison
 # expect: not-empty
+# mode: check
+
+uses console
 
 let s = "hello"
 

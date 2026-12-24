@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: passing a splat into the cd builtin is rejected at compile time
-# expect-error: builtin 'cd' does not accept a splat
+# expect-error: 'cd' takes one directory, not a list
+# mode: check
 
-let cdr ...args = & cd /tmp ...args
+uses console, process
+
+let cdr (args: list<str>) = & cd /tmp ...args

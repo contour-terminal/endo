@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: pgrep without a pattern exits 2
-# expect-exit: 2
-# mode: check
-
-uses console, process
-
-& pgrep

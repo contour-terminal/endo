@@ -2,5 +2,8 @@
 #
 # description: Negative step but start < end — should be empty
 # expect: []
+# mode: check
+
+uses console
 
 print [1..-1..5]

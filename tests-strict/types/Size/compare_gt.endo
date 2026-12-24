@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Size greater-than comparison
-# expect: true
-# mode: check
-
-uses console
-
-print (1GB > 1MB)

@@ -2,6 +2,9 @@
 #
 # description: List drop partial
 # expect: [3; 4; 5]
+# mode: check
+
+uses console
 
 let skipFirst2 = drop 2
 

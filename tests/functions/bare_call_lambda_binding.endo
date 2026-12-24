@@ -2,6 +2,9 @@
 #
 # description: Bare call lambda binding
 # expect: 99
+# mode: check
+
+uses console
 
 let f = print _
 

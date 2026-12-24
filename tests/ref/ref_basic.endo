@@ -3,6 +3,9 @@
 # description: Basic ref cell creation and dereference via .value
 # expect: 42
 # expect:
+# mode: check
+
+uses console
 
 let r = ref 42
 

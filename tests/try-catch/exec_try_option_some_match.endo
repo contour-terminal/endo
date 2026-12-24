@@ -2,8 +2,11 @@
 #
 # description: Pattern match on ?-returning function with Some value
 # expect: 42
+# mode: check
 
-let f x = x?
+uses console
+
+let f (x: option<i64>) = Some (x?)
 
 let r =
     match (f (Some 42)) with

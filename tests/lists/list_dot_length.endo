@@ -2,6 +2,9 @@
 #
 # description: List dot length
 # expect: 3
+# mode: check
+
+uses console
 
 let xs = [1; 2; 3]
 

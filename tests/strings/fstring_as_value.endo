@@ -2,6 +2,9 @@
 #
 # description: Fstring as value
 # expect: hello
+# mode: check
+
+uses console
 
 let s = $"hello"
 

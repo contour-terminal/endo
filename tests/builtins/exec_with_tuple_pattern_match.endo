@@ -5,9 +5,13 @@
 # mock-which: cat=/bin/cat
 # expect: hello
 # expect: 
+# mode: check
+# only-on: posix
+
+uses console, process, fs.read, env
 
 match (which "echo", which "cat") with
-| (Some f, Some l) -> exec f "hello"
-| (Some f, None) -> exec f "hello"
-| (None, Some l) -> exec l
+| (Some f, Some l) -> (exec f ["hello"])?
+| (Some f, None) -> (exec f ["hello"])?
+| (None, Some l) -> (exec l [])?
 | (None, None) -> println "none"

@@ -5,5 +5,8 @@
 # expect: 2
 # expect: 3
 # expect: 
+# mode: check
+
+uses console
 
 [1; 2; 3] |> each println |> ignore

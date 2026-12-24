@@ -2,5 +2,10 @@
 #
 # description: List isEmpty pipeline
 # expect: true
+# mode: check
 
-print ([] |> isEmpty)
+uses console
+
+let empty: list<i64> = []
+
+print (empty |> isEmpty)

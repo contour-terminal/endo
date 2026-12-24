@@ -4,6 +4,9 @@
 # expect: a
 # expect: b
 # expect: 
+# mode: check
+
+uses console
 
 println "a"
 println "b"

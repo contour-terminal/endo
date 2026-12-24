@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Wildcard pattern always matches
-# mode: ir-only
+# mode: check
+
+uses console
 
 let r =
     match 42 with

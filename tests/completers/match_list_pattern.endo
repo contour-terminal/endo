@@ -2,6 +2,9 @@
 #
 # description: match with integer list pattern
 # expect: yes
+# mode: check
+
+uses console
 
 let args = [1; 2]
 

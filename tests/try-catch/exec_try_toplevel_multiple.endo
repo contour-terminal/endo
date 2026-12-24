@@ -2,6 +2,9 @@
 #
 # description: Multiple top-level ? operators in sequence
 # expect: 30
+# mode: check
+
+uses console
 
 let a = (Some 10)?
 

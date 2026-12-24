@@ -2,7 +2,10 @@
 #
 # description: Lambda return type annotation with float
 # expect: 3.14
+# mode: check
 
-let f = fun (x: float) : float -> x
+uses console
+
+let f = fun (x: f64) : f64 -> x
 
 print (f 3.14)

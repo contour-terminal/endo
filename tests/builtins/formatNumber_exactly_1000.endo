@@ -2,5 +2,8 @@
 #
 # description: FormatNumber exactly 1000
 # expect: 1,000
+# mode: check
+
+uses console
 
 print (formatNumber "," 1000)

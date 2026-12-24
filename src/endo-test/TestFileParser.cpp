@@ -184,7 +184,7 @@ std::optional<TestFile> TestFileParser::parse(std::filesystem::path const& fileP
                 auto modeStr = *val;
                 if (modeStr == "prompt")
                     result.mode = TestMode::Prompt;
-                else if (modeStr != "check" && modeStr != "isoline") // The files of tests-strict say `check`.
+                else if (modeStr != "check" && modeStr != "isoline") // The files of tests say `check`.
                     result.unknownMode = std::string(modeStr);
                 continue;
             }

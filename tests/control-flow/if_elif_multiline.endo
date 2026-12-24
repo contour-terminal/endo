@@ -2,6 +2,9 @@
 #
 # description: Multi-line elif branches
 # expect: teenager
+# mode: check
+
+uses console
 
 let category age =
     if age < 13 then

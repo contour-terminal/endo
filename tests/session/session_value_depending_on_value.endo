@@ -3,6 +3,7 @@
 # description: Session value depending on value
 # expect: 43
 # session-separator: ---
+# mode: prompt
 
 let x = 42
 

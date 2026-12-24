@@ -72,10 +72,10 @@ the declarations. A mistake in the library, or a function whose limits are not k
 
 ## Tests
 
-`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests-strict/`:
+`endo-test` runs a file with `# mode: check` or `# mode: isoline` on Isoline, so this runs the programs of `tests/`:
 
 ```bash
-endo-test --dir tests-strict
+endo-test --dir tests
 ```
 
 A program that cannot be compiled yet is skipped, never passed, and has to be listed in the `skipped.txt` of its folder.

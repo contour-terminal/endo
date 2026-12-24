@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: TimeSpan comparison less-than
-# expect: true
-# mode: check
-
-uses console
-
-print (1s < 1min)

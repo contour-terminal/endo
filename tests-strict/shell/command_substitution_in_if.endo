@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Command substitution in if condition
-# expect: ok
-# mode: prompt
-
-if $(echo "yes") == "yes" then print "ok"
-else print "no"

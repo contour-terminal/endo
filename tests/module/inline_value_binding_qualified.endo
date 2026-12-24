@@ -1,5 +1,9 @@
 # description: Access value binding via qualified name
 # expect: 3
+# mode: check
+
+uses console
+
 module Constants =
     let pi = 3
     let e = 2

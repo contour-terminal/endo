@@ -2,10 +2,13 @@
 #
 # description: Nested closure: inner lambda captures from outer lambda's scope
 # expect: 16
+# mode: check
 
-let a = 1
+uses console
 
-let f = fun x -> (x + _ + a)
+let a: bigint = 1
+
+let f = fun (x: bigint) -> (x + _ + a)
 
 let g = f 10
 

@@ -13,7 +13,7 @@ Texts, numbers, lists, tuples, records and unions never change. So it makes no d
 same value or two equal ones. Only a [`let mut` and a `ref`](variables-and-bindings.md#names-that-change) can
 change, and only a `ref` can be shared:
 
-<!-- tests-strict/docs/shared_cells.endo -->
+<!-- tests/docs/shared_cells.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -40,7 +40,7 @@ println account
 
 `File.open` gives a `FileHandle`, which has to be closed. In most programs, that happens by itself:
 
-<!-- tests-strict/docs/open_files.endo -->
+<!-- tests/docs/open_files.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console, env, fs.read, fs.write

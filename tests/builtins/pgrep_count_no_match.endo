@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: pgrep -c prints 0 and exits 1 when no process matches
-# mode: shell
 # expect: 0
 # expect-exit: 1
+# mode: check
 
-pgrep -c no-such-program-xyzzy-12345
+uses console, process
+
+& pgrep -c no-such-program-xyzzy-12345

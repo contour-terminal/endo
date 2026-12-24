@@ -2,6 +2,9 @@
 #
 # description: Match bare tuple constructor
 # expect: 3
+# mode: check
+
+uses console
 
 let r =
     match (Some 1, Some 2) with

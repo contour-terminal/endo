@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find the process with pid 42, print its command
-# mode: structured
 # expect: firefox
+# mock-system: structured
+# mode: check
 
-match ps |> find (_.pid == 42) with
+uses console, env
+
+match ps () |> find (_.pid == 42) with
 | Some p -> print p.command
 | None -> print "none"

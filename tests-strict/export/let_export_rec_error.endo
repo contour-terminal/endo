@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: let export rec is disallowed
-# expect-parse-error: functions cannot be exported to the environment
-# mode: check
-
-uses env
-
-let export rec f x = x + 1; ignore (f 1)

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Field access on multi-field variant
+# description: Second field that several cases share
 # expect: 20
+# mode: check
+
+uses console
 
 type Shape =
-    | Rect of w: int * h: int
-    | Point
+    | Rect of w: i64 * h: i64
+    | Box of w: i64 * h: i64 * depth: i64
 
 let r = Rect (10, 20)
 

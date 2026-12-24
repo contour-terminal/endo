@@ -2,6 +2,9 @@
 #
 # description: Extract numeric element from mixed tuple via pattern matching
 # expect: 42
+# mode: check
+
+uses console
 
 let t = (42, "hello")
 

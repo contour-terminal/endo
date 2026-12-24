@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: empty completions for unknown context
-# source-file: data/completers/gh.endo
 # expect-exit: 0
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["pr"; "create"; "x"] "" |> each println
+uses console
+
+gh_complete ["pr"; "create"; "x"] "" |> each (println _.text)

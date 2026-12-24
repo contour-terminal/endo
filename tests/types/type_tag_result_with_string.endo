@@ -3,5 +3,10 @@
 # description: Type tag result with string
 # expect: Ok "success"
 # expect: 
+# mode: check
 
-println (Ok "success")
+uses console
+
+let r: result<str, str> = Ok "success"
+
+println r

@@ -7,7 +7,7 @@ description: Names for values, names that change, cells, destructuring, properti
 
 ## Names for Values
 
-<!-- tests-strict/docs/bindings.endo -->
+<!-- tests/docs/bindings.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -38,7 +38,7 @@ println (width, let half = width / 2 in half + 1)
 
 ## Names That Change
 
-<!-- tests-strict/docs/mutable.endo -->
+<!-- tests/docs/mutable.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -78,7 +78,7 @@ println total.value
 
 ## Taking Values Apart
 
-<!-- tests-strict/docs/destructuring.endo -->
+<!-- tests/docs/destructuring.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -124,7 +124,7 @@ warnings are left out.
 
 A property looks like a name, and runs a function each time it is read or written.
 
-<!-- tests-strict/docs/property.endo -->
+<!-- tests/docs/property.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

@@ -2,6 +2,9 @@
 #
 # description: Find maximum element in a list
 # expect: 9
+# mode: check
+
+uses console
 
 let rec maxAcc acc xs =
     match xs with

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Non tail rec list sum
-# expect: 15
+# description: Sum of a list whose recursive call is not in tail position
+# expect: Some 15
+# mode: check
 
-let rec sum xs =
+uses console
+
+let rec sum (xs: list<i64>): option<i64> =
     match xs with
-    | [] -> 0
-    | h :: t -> h + (sum t)
+    | [] -> Some 0
+    | h :: t -> checkedAdd h (sum t)?
 
 print (sum [1; 2; 3; 4; 5])

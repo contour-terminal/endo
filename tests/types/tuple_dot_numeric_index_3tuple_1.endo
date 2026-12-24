@@ -2,6 +2,9 @@
 #
 # description: Tuple dot numeric index 3tuple
 # expect: 10
+# mode: check
+
+uses console
 
 let t = (10, 20, 30)
 

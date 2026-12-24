@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Nested Option - tests ORELEASE at scope exit
-# mode: check
-
-let x = Some (Some 42)

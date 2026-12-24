@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Boolean literal patterns in match
-# mode: ir-only
+# mode: check
+
+uses console
 
 let r =
     match true with

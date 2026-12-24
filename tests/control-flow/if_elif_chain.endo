@@ -2,6 +2,9 @@
 #
 # description: elif chain with multiple branches
 # expect: B
+# mode: check
+
+uses console
 
 let grade x =
     if x >= 90 then

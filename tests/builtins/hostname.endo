@@ -2,5 +2,8 @@
 #
 # description: hostname prints machine hostname
 # expect-nonempty
+# mode: check
 
-hostname
+uses console, process
+
+& hostname

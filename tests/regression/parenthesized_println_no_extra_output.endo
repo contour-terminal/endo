@@ -3,5 +3,8 @@
 # description: Parenthesized println no extra output
 # expect: hi
 # expect: 
+# mode: check
+
+uses console
 
 (println "hi")

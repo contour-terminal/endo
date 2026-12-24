@@ -2,8 +2,11 @@
 #
 # description: Record field access second field
 # expect: 20
+# mode: check
 
-type Point = { x: int; y: int }
+uses console
+
+type Point = { x: i64; y: i64 }
 
 let p = { x = 10; y = 20 }
 

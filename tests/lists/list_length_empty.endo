@@ -2,5 +2,10 @@
 #
 # description: List length empty
 # expect: 0
+# mode: check
 
-print (length [])
+uses console
+
+let empty: list<i64> = []
+
+print (length empty)

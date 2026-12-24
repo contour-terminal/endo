@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Tuple type annotation on let binding
-# mode: ir-only
+# expect: (1, 2)
+# mode: check
 
-let p: (int, int) = (1, 2)
+uses console
+
+let p: (i64, i64) = (1, 2)
 
 print p

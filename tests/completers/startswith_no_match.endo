@@ -2,5 +2,8 @@
 #
 # description: startsWith with data-last convention, no match
 # expect: false
+# mode: check
+
+uses console
 
 print (startsWith "-" "run")

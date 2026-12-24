@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: List filter empty
-# expect: []
-# mode: check
-
-uses console
-
-print (filter (_ > 0) [])

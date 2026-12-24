@@ -2,8 +2,11 @@
 #
 # description: String field via pattern matching
 # expect: Charlie
+# mode: check
 
-type Person = { name: string; age: int }
+uses console
+
+type Person = { name: str; age: i64 }
 
 let p = { name = "Charlie"; age = 35 }
 

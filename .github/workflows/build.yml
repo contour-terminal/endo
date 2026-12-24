@@ -90,13 +90,7 @@ jobs:
 
     - name: Check endo formatting
       if: runner.os == 'Linux'
-      run: |
-        find . -name '*.endo' -not -path './tmp/*' -not -path './build/*' \
-          -not -path './src/typedtree/testdata/*' \
-          -not -path './tests-strict/*' -not -path './data/strict/*' \
-          -not -path './src/runtime/library/*' \
-          -not -path './scripts/speed/*' \
-          | xargs ${{ matrix.build_dir }}/src/shell/endo format --check
+      run: python3 scripts/check-endo-format.py --endo-path ${{ matrix.build_dir }}/src/shell/endo
       timeout-minutes: 2
 
     - name: Test

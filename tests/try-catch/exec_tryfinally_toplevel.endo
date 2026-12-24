@@ -2,6 +2,9 @@
 #
 # description: try-finally at top level (no function context)
 # expect: cleanup42
+# mode: check
+
+uses console
 
 let r =
     try 42

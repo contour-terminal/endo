@@ -2,5 +2,10 @@
 #
 # description: List map single
 # expect: [15]
+# mode: check
 
-print (map (_ + 10) [5])
+uses console
+
+let numbers: list<bigint> = [5]
+
+print (map (_ + 10) numbers)

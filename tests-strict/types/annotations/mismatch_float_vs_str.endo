@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Should fail IR generation
-# expect-error: expected f64, got str
-# mode: check
-
-let x: f64 = "hello"

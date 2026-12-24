@@ -2,5 +2,8 @@
 #
 # description: realpath --help shows usage
 # expect-nonempty
+# mode: check
 
-realpath --help
+uses console, process
+
+& realpath --help

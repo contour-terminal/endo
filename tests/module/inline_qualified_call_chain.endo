@@ -1,11 +1,15 @@
 # description: Chained qualified calls from different modules
 # expect: 26
+# mode: check
+
+uses console
+
 module Math =
-    let square (x: int): int = x * x
+    let square (x: bigint): bigint = x * x
 
 
 module Utils =
-    let inc (x: int): int = x + 1
+    let inc (x: bigint): bigint = x + 1
 
 
 print (Utils.inc (Math.square 5))

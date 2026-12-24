@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Define in prompt 1, use in prompt 2 and 3
-# expect: 49
+# expect: 1649
 # session-separator: ---
+# mode: prompt
 
 let square x = x * x
 

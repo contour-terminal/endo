@@ -2,6 +2,9 @@
 #
 # description: Stmt if then else
 # expect: 0
+# mode: check
+
+uses console
 
 if false then print 1
 else print 0

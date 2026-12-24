@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Char range basic
-# expect: ["a"; "b"; "c"; "d"; "e"]
-# mode: check
-
-uses console
-
-print ['a'..'e']

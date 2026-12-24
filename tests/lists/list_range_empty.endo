@@ -2,5 +2,8 @@
 #
 # description: List range empty
 # expect: []
+# mode: check
+
+uses console
 
 print [5..3]

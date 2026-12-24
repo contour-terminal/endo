@@ -2,5 +2,8 @@
 #
 # description: 0444 = 292 — read-only
 # expect: false
+# mode: check
 
-print (isWritable 292)
+uses console
+
+print (isWritable (FileMode.fromBits 292))

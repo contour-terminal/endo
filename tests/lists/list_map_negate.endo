@@ -2,5 +2,10 @@
 #
 # description: List map negate
 # expect: [-1; -2; -3]
+# mode: check
 
-print (map (0 - _) [1; 2; 3])
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print (map (0 - _) numbers)

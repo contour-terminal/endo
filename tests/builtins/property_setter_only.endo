@@ -2,6 +2,9 @@
 #
 # description: Write-only property
 # expect: 99
+# mode: check
+
+uses console
 
 let mut _log = 0
 let Logger with set (v) = _log <- v

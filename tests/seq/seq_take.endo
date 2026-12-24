@@ -3,6 +3,9 @@
 # description: Take from seq
 # expect: [1; 2; 3]
 # expect:
+# mode: check
+
+uses console, diverge
 
 let s = seq {
     yield 1
@@ -12,4 +15,4 @@ let s = seq {
     yield 5
 }
 
-s |> take 3 |> println
+s |> Seq.take 3 |> println

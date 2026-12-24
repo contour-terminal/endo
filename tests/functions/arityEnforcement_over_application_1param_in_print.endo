@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Over-application inside print wrapper must fail
-# expect-error: expects 1 argument, got 2
+# expect-error: this argument is too much: the function takes 1
+# mode: check
 
-let f (x: int): int = x + 1
+uses console
+
+let f (x: i64): i64 = x + 1
 
 print (f 3 4)

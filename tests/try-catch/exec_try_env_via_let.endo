@@ -3,6 +3,9 @@
 # description: Multi-step: bind env result to variable, then unwrap with ?
 # mock-env: HOME=/home/test
 # expect: /home/test
+# mode: check
+
+uses console
 
 let opt = env "HOME"
 

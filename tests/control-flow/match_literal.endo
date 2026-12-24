@@ -3,6 +3,9 @@
 # description: Match on integer literals
 # expect: ten
 # expect:
+# mode: check
+
+uses console
 
 let x = 10
 

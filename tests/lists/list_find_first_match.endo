@@ -2,6 +2,9 @@
 #
 # description: List find first match
 # expect: 2
+# mode: check
+
+uses console
 
 match find (_ % 2 == 0) [1; 2; 4; 6] with
 | Some v -> print v

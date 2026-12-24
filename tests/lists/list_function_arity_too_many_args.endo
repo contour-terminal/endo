@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Function taking one list arg, called with two args
-# expect-error: expects 1 argument, got 2
+# expect-error: this argument is too much: the function takes 1
+# mode: check
 
 let f xs =
     match xs with

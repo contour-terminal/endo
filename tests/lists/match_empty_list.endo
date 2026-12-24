@@ -2,8 +2,11 @@
 #
 # description: Match empty list
 # expect: empty
+# mode: check
 
-let x = []
+uses console
+
+let x: list<i64> = []
 
 let r =
     match x with

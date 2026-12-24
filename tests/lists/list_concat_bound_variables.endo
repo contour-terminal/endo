@@ -2,6 +2,9 @@
 #
 # description: List concat bound variables
 # expect: [1; 2; 3; 4]
+# mode: check
+
+uses console
 
 let a = [1; 2]
 

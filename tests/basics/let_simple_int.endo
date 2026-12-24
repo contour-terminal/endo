@@ -3,6 +3,9 @@
 # description: Simple integer let binding
 # expect: 42
 # expect:
+# mode: check
+
+uses console
 
 let x = 42
 

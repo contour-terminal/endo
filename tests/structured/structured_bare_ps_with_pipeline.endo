@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: ps with pipeline should route through F# path (mock PIDs: 1, 42, 100)
-# mode: structured
 # expect: [1; 42; 100]
+# mock-system: structured
+# mode: check
 
-let r = ps |> map (_.pid)
+uses console, env
+
+let r = ps () |> map (_.pid)
 
 print r

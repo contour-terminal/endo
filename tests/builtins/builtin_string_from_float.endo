@@ -2,5 +2,8 @@
 #
 # description: Builtin string from float
 # expect: 3.14
+# mode: check
 
-print (string 3.14)
+uses console
+
+print (toText 3.14)

@@ -2,10 +2,12 @@
 #
 # description: ? inside let-in expression
 # expect: 12
+# mode: check
 
-let inc x = Some (x + 1)
+uses console
 
-let f x = let v = (inc x)? in v * 2
+let inc (x: bigint) = Some (x + 1)
+let f x = Some (let v = (inc x)? in v * 2)
 
 let r =
     match (f 5) with

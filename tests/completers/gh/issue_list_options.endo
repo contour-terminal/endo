@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: issue list options
-# source-file: data/completers/gh.endo
 # expect: --state
 # expect: --label
 # expect: --assignee
@@ -12,5 +11,9 @@
 # expect: --json
 # expect: --web
 # expect:
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["issue"; "list"] "-" |> each println
+uses console
+
+gh_complete ["issue"; "list"] "-" |> each (println _.text)

@@ -7,7 +7,7 @@ description: The match expression and its patterns.
 
 `match` compares a value with patterns, from top to bottom, and takes the first arm that fits.
 
-<!-- tests-strict/docs/patterns.endo -->
+<!-- tests/docs/patterns.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -74,7 +74,7 @@ When a case is added to a union, every `match` that forgets it becomes an error.
 - There are no patterns for ranges such as `1..5`. Use a condition: `n when n >= 1 && n <= 5`.
 - There is no short form `function | …`. Write `fun x -> match x with …`.
 
-<!-- tests-strict/docs/patterns_inside.endo -->
+<!-- tests/docs/patterns_inside.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

@@ -3,7 +3,10 @@
 # description: Simple pipeline operator
 # expect: 10
 # expect:
+# mode: check
 
-let double x = x * 2
+uses console
+
+let double (x: bigint) = x * 2
 
 5 |> double |> println

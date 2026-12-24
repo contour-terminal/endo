@@ -2,6 +2,9 @@
 #
 # description: Override precedence: (2 + 3) * 4 = 20
 # expect: 20
+# mode: check
+
+uses console
 
 let x = (2 + 3) * 4
 

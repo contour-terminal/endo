@@ -1,5 +1,9 @@
 # description: Computed value evaluated once and loaded on each access
 # expect: 10
+# mode: check
+
+uses console
+
 module Config =
     let value = 2 + 3
 

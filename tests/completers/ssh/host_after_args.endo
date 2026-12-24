@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: SSH completer: host completion after prior args
-# session-separator: ---
-# source-file: data/completers/ssh.endo
 # expect: server1
 # expect: server2
 # expect: gateway
 # expect:
+# source-file: data/strict/completers/ssh.endo
+# mock-env: HOME=.
+# mode: check
+# aux-file: .ssh/config
+Host server1
+Host server2
+Host gateway
+# main-file:
 
-let ssh_hosts _ = ["server1"; "server2"; "gateway"]
+uses console
 
-# ---
-let _ = ssh_complete ["host"] "" |> each println
+ssh_complete ["host"] "" |> each (println _.text)

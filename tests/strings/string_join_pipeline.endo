@@ -2,6 +2,9 @@
 #
 # description: String join pipeline
 # expect: a-b-c
+# mode: check
+
+uses console
 
 let r = ["a"; "b"; "c"] |> join "-"
 

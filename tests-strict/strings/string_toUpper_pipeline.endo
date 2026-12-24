@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: String toUpper pipeline
-# expect: HELLO
-# mode: check
-
-uses console
-
-print ("hello" |> toUpper)

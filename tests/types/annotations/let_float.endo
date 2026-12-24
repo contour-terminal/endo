@@ -2,7 +2,10 @@
 #
 # description: TypeAnnotation let float
 # expect: 3.14
+# mode: check
 
-let f: float = 3.14
+uses console
+
+let f: f64 = 3.14
 
 print f

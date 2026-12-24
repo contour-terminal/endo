@@ -3,9 +3,12 @@
 # description: Closure capturing from enclosing scope
 # expect: 15
 # expect:
+# mode: check
 
-let x = 10
+uses console
 
-let addx (y: int) = x + y
+let x: bigint = 10
+
+let addx (y: bigint) = x + y
 
 println (addx 5)

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: drop first file, map to names
-# mode: structured
-# expect: [hello.txt; script.sh]
+# expect: ["hello.txt"; "script.sh"]
+# mock-system: structured
+# mode: check
 
-print (ls |> drop 1 |> map (_.name))
+uses console, fs.read
+
+print ((ls ".")? |> drop 1 |> map (_.name))

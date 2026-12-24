@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: effort level completions
-# source-file: data/completers/claude.endo
 # expect: low
 # expect: medium
 # expect: high
 # expect: auto
 # expect:
+# source-file: data/strict/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["--effort"] "" |> each println
+uses console
+
+claude_complete ["--effort"] "" |> each (println _.text)

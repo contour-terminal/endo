@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Pipeline to unit function is fine
-# expect: 123
-# mode: check
-
-uses console
-
-[1; 2; 3] |> each print

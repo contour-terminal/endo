@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A statement-level command's environment value that is itself a command captures its output
-# mode: shell
 # expect: <unset>
 # expect: end
+# mode: check
 
-& { H = (& "$ENDO_TEST_PRINTENV" ENDO_SURELY_UNSET_VAR) } "$ENDO_TEST_PRINTENV" H
+uses console, env, process
+
+let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
+
+& { H = (& $"{printenv}" ENDO_SURELY_UNSET_VAR)? } $"{printenv}" H
 println "end"

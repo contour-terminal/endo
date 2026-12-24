@@ -2,6 +2,9 @@
 #
 # description: rand 1 10 should always produce a value in [1, 10]; test via match guard
 # expect: 1
+# mode: check
+
+uses console, random
 
 let x = rand 1 10
 

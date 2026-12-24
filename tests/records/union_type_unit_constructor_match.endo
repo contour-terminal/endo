@@ -2,10 +2,13 @@
 #
 # description: Unit constructor matches correctly, no payload extraction
 # expect: 0
+# mode: check
+
+uses console
 
 type Option2 =
     | Nothing
-    | Just of int
+    | Just of i64
 
 let x = Nothing
 

@@ -2,10 +2,14 @@
 #
 # description: Iterates through all 3 elements
 # expect: 60
+# mode: check
 
-let mut sum = 0
+uses console
 
-for (x, _) in [(10, 0); (20, 0); (30, 0)] do
+let pairs: list<(bigint, i64)> = [(10, 0); (20, 0); (30, 0)]
+let mut sum: bigint = 0
+
+for (x, _) in pairs do
     sum <- sum + x
 
 print sum

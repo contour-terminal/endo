@@ -2,6 +2,9 @@
 #
 # description: Builtin not false
 # expect: true
+# mode: check
+
+uses console
 
 let x = not false
 

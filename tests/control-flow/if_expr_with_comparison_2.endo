@@ -2,5 +2,8 @@
 #
 # description: If expr with comparison
 # expect: 7
+# mode: check
+
+uses console
 
 print (7)

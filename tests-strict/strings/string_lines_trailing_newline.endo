@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: lines strips trailing empty element from trailing newline
-# expect: 2
-# mode: check
-
-uses console
-
-print (lines "a\nb\n" |> length)

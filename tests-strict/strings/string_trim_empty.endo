@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: String trim empty
-# mode: check
-
-uses console
-
-print (trim "   ")

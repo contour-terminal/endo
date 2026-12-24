@@ -2,6 +2,9 @@
 #
 # description: Match nonempty vs empty
 # expect: 1
+# mode: check
+
+uses console
 
 let x = [1]
 

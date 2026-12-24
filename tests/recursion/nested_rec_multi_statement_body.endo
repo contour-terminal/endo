@@ -3,8 +3,11 @@
 # description: Multi-statement function body with println followed by computation
 # expect: start
 # expect: 42
+# mode: check
 
-let f (n: int) =
+uses console
+
+let f (n: i64) =
     println "start"
     print n
 

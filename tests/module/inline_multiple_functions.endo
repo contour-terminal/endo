@@ -1,8 +1,12 @@
 # description: Multiple functions in inline module
 # expect: 16
+# mode: check
+
+uses console
+
 module Math =
-    let square (x: int): int = x * x
-    let cube (x: int): int = x * x * x
+    let square (x: bigint): bigint = x * x
+    let cube (x: bigint): bigint = x * x * x
 
 
 print (Math.square 4)

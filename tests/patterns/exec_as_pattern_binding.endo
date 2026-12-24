@@ -2,6 +2,9 @@
 #
 # description: As pattern: bind the entire value while also matching
 # expect: 42
+# mode: check
+
+uses console
 
 let x = 42
 

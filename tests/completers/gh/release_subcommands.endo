@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: release subcommands
-# source-file: data/completers/gh.endo
 # expect: create
 # expect: delete
 # expect: delete-asset
@@ -11,5 +10,9 @@
 # expect: upload
 # expect: view
 # expect:
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["release"] "" |> each println
+uses console
+
+gh_complete ["release"] "" |> each (println _.text)

@@ -2,6 +2,9 @@
 #
 # description: If expr true
 # expect: 1
+# mode: check
+
+uses console
 
 let x =
     if true then 1

@@ -22,7 +22,7 @@ overview](../shell/index.md). Completers are described under [Completions](../sh
 
 A script runs from top to bottom.
 
-<!-- tests-strict/docs/script_arguments.endo -->
+<!-- tests/docs/script_arguments.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -128,7 +128,7 @@ missing module is an error that lists the files that were tried.
 `open` makes the names of a module usable without its name in front. `open M with (a, b)` does so for some names
 only. The module must be imported or defined before.
 
-<!-- tests-strict/docs/inline_modules.endo -->
+<!-- tests/docs/inline_modules.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

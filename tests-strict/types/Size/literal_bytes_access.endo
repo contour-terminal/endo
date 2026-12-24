@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Access bytes field on Size literal
-# expect: 1048576
-# mode: check
-
-uses console
-
-print 1MB.bytes

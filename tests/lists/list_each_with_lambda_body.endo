@@ -5,5 +5,10 @@
 # expect: 40
 # expect: 60
 # expect: 
+# mode: check
 
-[10; 20; 30] |> each (fun x -> println (x * 2)) |> ignore
+uses console
+
+let numbers: list<bigint> = [10; 20; 30]
+
+numbers |> each (fun x -> println (x * 2)) |> ignore

@@ -2,6 +2,11 @@
 #
 # description: Result error
 # expect: Error 99
-# expect: 
+# expect:
+# mode: check
 
-Error 99
+uses console
+
+let failure: result<str, i64> = Error 99
+
+println failure

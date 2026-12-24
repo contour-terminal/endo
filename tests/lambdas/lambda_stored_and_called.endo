@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Store lambda in variable, then call it
-# mode: ir-only
+# mode: check
 
-let f = _ * 2
+uses console
+
+let f: bigint -> bigint = _ * 2
 
 let result = f 5

@@ -2,5 +2,8 @@
 #
 # description: whoami prints current username
 # expect-nonempty
+# mode: check
 
-whoami
+uses console, process
+
+& whoami

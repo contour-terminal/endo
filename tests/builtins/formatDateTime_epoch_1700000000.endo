@@ -2,5 +2,8 @@
 #
 # description: 1700000000 = 2023-11-14 22:13:20 UTC
 # expect: 2023-11-14 22:13:20
+# mode: check
+
+uses console
 
 print (formatDateTime 1700000000)

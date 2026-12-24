@@ -2,7 +2,10 @@
 #
 # description: Lambda return type annotation with int
 # expect: 6
+# mode: check
 
-let f = fun (x: int) : int -> x + 1
+uses console
+
+let f = fun (x: bigint) : bigint -> x + 1
 
 print (f 5)

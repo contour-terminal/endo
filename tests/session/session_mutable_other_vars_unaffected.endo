@@ -3,6 +3,7 @@
 # description: Mutating one variable does not affect another
 # expect: 2
 # session-separator: ---
+# mode: prompt
 
 let mut x = 1
 

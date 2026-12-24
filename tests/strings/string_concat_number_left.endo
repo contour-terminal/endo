@@ -2,7 +2,10 @@
 #
 # description: String concat number left
 # expect: 42 items
+# mode: check
 
-let s = 42 + " items"
+uses console
+
+let s = $"{42} items"
 
 print s

@@ -1,6 +1,7 @@
-# description: String.grapheme_length returns grapheme cluster count
-# module-path: STDLIB
+# description: grapheme_length returns grapheme cluster count
 # expect: 4
+# mode: check
 
-import String
-print (String.grapheme_length "café")
+uses console
+
+print (grapheme_length "café")

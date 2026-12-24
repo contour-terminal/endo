@@ -2,6 +2,9 @@
 #
 # description: String dot bytes property returns byte list
 # expect: 2
+# mode: check
+
+uses console
 
 let s = "hi"
 

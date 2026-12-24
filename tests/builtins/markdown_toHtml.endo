@@ -3,6 +3,9 @@
 # description: Markdown.toHtml converts heading to HTML
 # expect: <h1>Hello</h1>
 # expect:
+# mode: check
+
+uses console
 
 let md = markdown "# Hello"
 

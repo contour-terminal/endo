@@ -2,5 +2,8 @@
 #
 # description: 0755 = 493 — has execute bits
 # expect: true
+# mode: check
 
-print (isExecutable 493)
+uses console
+
+print (isExecutable (FileMode.fromBits 493))

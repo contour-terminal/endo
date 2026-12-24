@@ -2,6 +2,9 @@
 #
 # description: DateTime in let binding with field access
 # expect: 2023
+# mode: check
+
+uses console
 
 let d = DateTime.fromEpoch 1700000000
 

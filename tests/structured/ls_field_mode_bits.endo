@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Access raw bits through FileInfo.mode.bits
-# mode: structured
 # expect: [493; 420; 493]
+# mock-system: structured
+# mode: check
 
-let modes = ls |> map (_.mode.bits)
+uses console, fs.read
+
+let modes = (ls ".")? |> map (_.mode.bits)
 
 print modes

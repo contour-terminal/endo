@@ -2,9 +2,12 @@
 #
 # description: Partial application followed by exact application must succeed
 # expect: 7
+# mode: check
 
-let add x y = x + y
+uses console
 
-let f = add 3
+let add (x: bigint) (y: bigint): bigint = x + y
+
+let f: bigint -> bigint = add 3
 
 print (f 4)

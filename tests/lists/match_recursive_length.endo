@@ -2,6 +2,9 @@
 #
 # description: Use accumulator style since non-tail recursion (1 + len t) is not supported
 # expect: 3
+# mode: check
+
+uses console
 
 let rec lenAcc acc xs =
     match xs with

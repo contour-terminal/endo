@@ -2,6 +2,9 @@
 #
 # description: ConsExpr in tail call arguments — previously a known limitation.
 # expect: [3; 2; 1]
+# mode: check
+
+uses console
 
 let rec revAcc acc xs =
     match xs with

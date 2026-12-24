@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Size literal with float megabytes
-# expect: 1.5 MB
-# mode: check
-
-uses console
-
-print 1536KB

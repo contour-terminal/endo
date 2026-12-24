@@ -1,8 +1,11 @@
 # description: Repeated open does not crash or duplicate entries
-# session-separator: ---
 # expect: 16
+# mode: check
+
+uses console
+
 module Math =
-    let square (x: int): int = x * x
+    let square (x: bigint): bigint = x * x
 
 
 open Math

@@ -2,6 +2,9 @@
 #
 # description: try-finally used inside a match arm body
 # expect: arm1100
+# mode: check
+
+uses console
 
 let f x =
     match x with

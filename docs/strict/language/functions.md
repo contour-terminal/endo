@@ -7,7 +7,7 @@ description: Definitions, parameters, functions as values, placeholders, recursi
 
 ## Definitions
 
-<!-- tests-strict/docs/functions.endo -->
+<!-- tests/docs/functions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -52,7 +52,7 @@ whether they hold; see [What is checked](index.md#what-is-checked).
 
 ## Functions as Values
 
-<!-- tests-strict/docs/function_values.endo -->
+<!-- tests/docs/function_values.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -105,7 +105,7 @@ The form `time { … }` of today does not exist any more.
 
 ## Placeholders
 
-<!-- tests-strict/docs/placeholders.endo -->
+<!-- tests/docs/placeholders.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -130,7 +130,7 @@ println (square 3.0)
 
 ## Recursion
 
-<!-- tests-strict/docs/recursion.endo -->
+<!-- tests/docs/recursion.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -195,7 +195,7 @@ println $"[{joined ", "}]"
 
 ## Behind a Dot
 
-<!-- tests-strict/docs/dot_calls.endo -->
+<!-- tests/docs/dot_calls.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

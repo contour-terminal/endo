@@ -2,5 +2,8 @@
 #
 # description: List forall true
 # expect: true
+# mode: check
+
+uses console
 
 print (forall (_ > 0) [1; 2; 3])

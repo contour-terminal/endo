@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: head of filtered list (size < 300) — first match is hello.txt (size=42)
-# mode: structured
 # expect: hello.txt
+# mock-system: structured
+# mode: check
 
-match ls |> filter (_.size < 300) |> head with
+uses console, fs.read
+
+match (ls ".")? |> filter (_.size < 300B) |> head with
 | Some f -> print f.name
 | None -> print "none"

@@ -368,7 +368,7 @@ if(ENDO_TESTING)
     target_compile_definitions(test-endo-frontend PRIVATE
         ENDO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
         ENDO_PROMPT_LINES="${CMAKE_CURRENT_SOURCE_DIR}/testdata/prompt-lines.txt"
-        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests-strict"
+        ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests"
         ENDO_TYPED_TREES_DIR="${CMAKE_SOURCE_DIR}/src/typedtree/testdata")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
     enable_sanitizers(test-endo-frontend)

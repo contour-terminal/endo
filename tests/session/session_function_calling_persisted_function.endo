@@ -3,6 +3,7 @@
 # description: Define helper function, then define function using it
 # expect: 12
 # session-separator: ---
+# mode: prompt
 
 let double x = x * 2
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Using Option directly in + should produce a type error
-# expect-error: must be unwrapped first
+# expect-error: expected str, got option<str>
+# mode: check
 
 let r = (env "HOME") + "/.local/bin"

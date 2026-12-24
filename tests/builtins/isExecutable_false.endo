@@ -2,5 +2,8 @@
 #
 # description: 0644 = 420 — no execute bits
 # expect: false
+# mode: check
 
-print (isExecutable 420)
+uses console
+
+print (isExecutable (FileMode.fromBits 420))

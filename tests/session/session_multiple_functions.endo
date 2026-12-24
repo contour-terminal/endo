@@ -3,6 +3,7 @@
 # description: Define two functions across prompts, use both
 # expect: 17
 # session-separator: ---
+# mode: prompt
 
 let add x y = x + y
 

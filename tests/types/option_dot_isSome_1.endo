@@ -2,6 +2,9 @@
 #
 # description: Option dot isSome
 # expect: true
+# mode: check
+
+uses console
 
 let x = Some 42
 

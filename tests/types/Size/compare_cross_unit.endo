@@ -2,5 +2,8 @@
 #
 # description: Cross-unit Size comparison
 # expect: true
+# mode: check
+
+uses console
 
 print (1MB == Size.fromKB 1024)

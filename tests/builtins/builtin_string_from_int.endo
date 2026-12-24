@@ -2,5 +2,8 @@
 #
 # description: Builtin string from int
 # expect: 42
+# mode: check
 
-print (string 42)
+uses console
+
+print (toText 42)

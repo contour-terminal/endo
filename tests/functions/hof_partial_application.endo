@@ -2,8 +2,11 @@
 #
 # description: Partial application of HOF
 # expect: 10
+# mode: check
 
-let double x = x * 2
+uses console
+
+let double (x: bigint) = x * 2
 
 let apply f x = f x
 

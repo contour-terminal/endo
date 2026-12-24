@@ -2,5 +2,7 @@
 #
 # description: Top-level ? on None exits with code 1
 # expect-exit: 1
+# mode: check
 
-let x = None?
+let missing: option<i64> = None
+let x = missing?

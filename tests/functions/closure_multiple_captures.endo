@@ -3,11 +3,14 @@
 # description: Closure capturing multiple variables
 # expect: 20
 # expect:
+# mode: check
+
+uses console
 
 let a = 3
 
 let b = 7
 
-let f (x: int) = a + b + x
+let f (x: bigint) = bigint a + bigint b + x
 
 println (f 10)

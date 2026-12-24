@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Chained lambdas in pipeline
-# mode: check
-
-uses console
-
-let result: bigint = 5 |> (_ * 2) |> (_ + 1)

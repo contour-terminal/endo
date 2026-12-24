@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Placeholder ps filter map command
-# mode: structured
-# expect: [firefox; vim]
+# expect: ["firefox"; "vim"]
+# mock-system: structured
+# mode: check
 
-let cmds = ps |> filter (_.pid > 10) |> map _.command
+uses console, env
+
+let cmds = ps () |> filter (_.pid > 10) |> map _.command
 
 print cmds

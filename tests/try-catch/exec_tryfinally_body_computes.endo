@@ -2,8 +2,11 @@
 #
 # description: Finally with a body that does computation, cleanup just prints
 # expect: fin41
+# mode: check
 
-let f x =
+uses console
+
+let f (x: bigint) =
     try x * 2 + 1
     finally print "fin"
 

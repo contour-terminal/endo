@@ -2,7 +2,10 @@
 #
 # description: _ + 1 (no parens) desugars to fun __x -> __x + 1
 # expect: 42
+# mode: check
 
-let incr = _ + 1
+uses console
+
+let incr: bigint -> bigint = _ + 1
 
 print (incr 41)

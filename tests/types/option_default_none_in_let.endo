@@ -2,6 +2,9 @@
 #
 # description: ?| with None in a let binding
 # expect: 42
+# mode: check
+
+uses console
 
 let x = None ?| 42
 

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GLab completer: empty completions for unknown context
-# source-file: data/completers/glab.endo
 # expect-exit: 0
+# source-file: data/strict/completers/glab.endo
+# mode: check
 
-let _ = glab_complete ["mr"; "create"; "x"] "" |> each println
+uses console
+
+glab_complete ["mr"; "create"; "x"] "" |> each (println _.text)

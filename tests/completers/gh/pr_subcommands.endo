@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: pr subcommands
-# source-file: data/completers/gh.endo
 # expect: checkout
 # expect: checks
 # expect: close
@@ -17,5 +16,9 @@
 # expect: status
 # expect: view
 # expect:
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["pr"] "" |> each println
+uses console
+
+gh_complete ["pr"] "" |> each (println _.text)

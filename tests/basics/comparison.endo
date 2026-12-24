@@ -6,6 +6,9 @@
 # expect: true
 # expect: true
 # expect:
+# mode: check
+
+uses console
 
 println (5 == 5)
 println (5 != 3)

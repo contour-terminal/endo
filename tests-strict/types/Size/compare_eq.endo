@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Size equality comparison
-# expect: true
-# mode: check
-
-uses console
-
-print (1KB == Size.fromBytes 1024)

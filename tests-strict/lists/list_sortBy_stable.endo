@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: stable_sort preserves relative order for equal keys
-# expect: [3; 6; 1; 4; 5; 2]
-# mode: check
-
-uses console
-
-print (sortBy (_ % 3) [5; 3; 1; 4; 2; 6])

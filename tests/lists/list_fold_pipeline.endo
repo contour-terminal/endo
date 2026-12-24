@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: List fold pipeline
-# expect: 15
+# description: fold in a pipeline, with a result of another type than the elements
+# expect: (((start 1) 2) 3)
+# expect: 9.0
+# expect: ["first"; "a"; "b"; "c"]
+# expect:
+# mode: check
 
-print ([1; 2; 3; 4; 5] |> fold 0 (fun acc x -> acc + x))
+uses console
+
+let show (text: str) (number: i64): str = $"({text} {number})"
+
+println ([1; 2; 3] |> fold "start" show)
+println ([1.5; 2.5] |> map (_ * 2.0) |> fold 1.0 (fun sum x -> sum + x))
+println ([["a"]; ["b"; "c"]] |> fold ["first"] (fun all words -> all @ words))

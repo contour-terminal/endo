@@ -2,6 +2,9 @@
 #
 # description: Multi-line match expression with arms on separate lines
 # expect: 123
+# mode: check
+
+uses console
 
 let grade score =
     match score with

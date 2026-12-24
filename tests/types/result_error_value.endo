@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Error with identifier
-# mode: ir-only
+# mode: check
 
 let code = 404
 
-let x = Error code
+let x: result<str, i64> = Error code
+
+ignore x

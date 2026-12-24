@@ -2,8 +2,11 @@
 #
 # description: Non-tail recursive call (h + (sum t)) — works via UCALL function compilation.
 # expect: 3
+# mode: check
 
-let rec sum xs =
+uses console
+
+let rec sum (xs: list<bigint>): bigint =
     match xs with
     | [] -> 0
     | h :: t -> h + (sum t)

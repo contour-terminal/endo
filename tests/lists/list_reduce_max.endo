@@ -2,6 +2,9 @@
 #
 # description: List reduce max
 # expect: 9
+# mode: check
+
+uses console
 
 let r = reduce (fun a b ->
     if a > b then a

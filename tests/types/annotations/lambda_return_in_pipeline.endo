@@ -2,5 +2,8 @@
 #
 # description: Lambda return type annotation in pipeline
 # expect: 6
+# mode: check
 
-print (5 |> fun (n: int) : int -> n + 1)
+uses console
+
+print (5 |> fun (n: bigint) : bigint -> n + 1)

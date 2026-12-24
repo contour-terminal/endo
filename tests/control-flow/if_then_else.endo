@@ -3,6 +3,9 @@
 # description: If-then-else expression
 # expect: positive
 # expect:
+# mode: check
+
+uses console
 
 let x = 5
 

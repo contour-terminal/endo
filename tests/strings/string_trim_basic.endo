@@ -2,5 +2,8 @@
 #
 # description: String trim basic
 # expect: hello
+# mode: check
+
+uses console
 
 print (trim "  hello  ")

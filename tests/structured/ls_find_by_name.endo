@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find the file named "hello.txt", print its size
-# mode: structured
 # expect: 42 B
+# mock-system: structured
+# mode: check
 
-match ls |> find (_.name == "hello.txt") with
+uses console, fs.read
+
+match (ls ".")? |> find (_.name == "hello.txt") with
 | Some f -> print f.size
 | None -> print "none"

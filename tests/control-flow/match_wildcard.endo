@@ -3,6 +3,9 @@
 # description: Match with wildcard pattern
 # expect: 100
 # expect:
+# mode: check
+
+uses console
 
 let r =
     match 42 with

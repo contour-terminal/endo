@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: String join empty
+# mode: check
+
+uses console
 
 print (join "," [])

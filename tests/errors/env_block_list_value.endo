@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: An environment block rejects a list value, also when it comes from a function
-# expect-error: Environment variable 'L' requires a scalar type
-# expect-error: join
+# expect-error: the value of a variable must be a text, a truth value or a number, got list<i64>
+# mode: check
 
 let items () = [1; 2]
 let v = & { L = items () } printenv L

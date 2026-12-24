@@ -33,17 +33,13 @@ if(ENDO_TESTING)
     # For tests with `# needs-endo`.
     target_compile_definitions(endo-test PRIVATE ENDO_TEST_ENDO_PATH="$<TARGET_FILE:endo-bin>")
     add_dependencies(endo-test endo-bin)
-    add_test(NAME endo-test COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests")
-    add_test(NAME endo-examples COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/examples")
     # The programs in the strict language, on Isoline. Those that it cannot compile yet are skipped.
     # In parts, since in a debug build with the sanitizers they take ten minutes of processor time.
     set(_strict_parts 8)
     foreach(_part RANGE 1 ${_strict_parts})
-        add_test(NAME endo-test-strict-${_part}
-            COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests-strict" --shard ${_part}/${_strict_parts})
+        add_test(NAME endo-test-${_part}
+            COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests" --shard ${_part}/${_strict_parts})
     endforeach()
-    add_test(NAME check-endo-formatting COMMAND $<TARGET_FILE:endo-bin> format --check --recursive "${CMAKE_SOURCE_DIR}/tests")
-    set_tests_properties(check-endo-formatting PROPERTIES TIMEOUT 60)
     enable_sanitizers(endo-test)
 
     # endo-test itself: which outcome a program in the strict language gives.

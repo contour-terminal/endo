@@ -3,8 +3,11 @@
 # description: Result type Ok and Error matching
 # expect: 42
 # expect:
+# mode: check
 
-let r = Ok 42
+uses console
+
+let r: result<i64, str> = Ok 42
 
 let x =
     match r with

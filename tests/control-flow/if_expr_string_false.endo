@@ -2,6 +2,9 @@
 #
 # description: If expr string false
 # expect: World
+# mode: check
+
+uses console
 
 print (if false then "Hello"
 else "World")

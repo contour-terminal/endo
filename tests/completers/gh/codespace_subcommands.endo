@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: codespace subcommands
-# source-file: data/completers/gh.endo
 # expect: code
 # expect: cp
 # expect: create
@@ -16,5 +15,9 @@
 # expect: stop
 # expect: view
 # expect:
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete ["codespace"] "" |> each println
+uses console
+
+gh_complete ["codespace"] "" |> each (println _.text)

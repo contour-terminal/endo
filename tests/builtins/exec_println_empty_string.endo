@@ -3,5 +3,8 @@
 # description: Exec println empty string
 # expect: 
 # expect: 
+# mode: check
+
+uses console
 
 println ""

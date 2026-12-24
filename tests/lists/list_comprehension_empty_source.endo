@@ -2,5 +2,8 @@
 #
 # description: List comprehension empty source
 # expect: []
+# mode: check
+
+uses console
 
 print [for x in [] -> x * 2]

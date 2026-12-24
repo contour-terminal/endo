@@ -2,5 +2,10 @@
 #
 # description: List util take then map
 # expect: [10; 20; 30]
+# mode: check
 
-print ([1; 2; 3; 4; 5] |> take 3 |> map (_ * 10))
+uses console
+
+let numbers: list<bigint> = [1; 2; 3; 4; 5]
+
+print (numbers |> take 3 |> map (_ * 10))

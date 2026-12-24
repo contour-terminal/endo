@@ -1,1 +1,0 @@
-pipeline_variable_to_function_multi_prompt: prompt

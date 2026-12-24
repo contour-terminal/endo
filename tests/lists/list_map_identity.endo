@@ -2,5 +2,8 @@
 #
 # description: List map identity
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 print (map (_) [1; 2; 3])

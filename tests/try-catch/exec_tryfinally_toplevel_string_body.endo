@@ -2,6 +2,9 @@
 #
 # description: Top-level try-finally with string body
 # expect: hello world
+# mode: check
+
+uses console
 
 let r =
     try "world"

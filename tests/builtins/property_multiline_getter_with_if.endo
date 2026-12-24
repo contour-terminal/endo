@@ -2,8 +2,11 @@
 #
 # description: Multi-line getter with if-then-else conditional
 # expect: 7
+# mode: check
 
-let mut _x = 0
+uses console
+
+let mut _x: bigint = 0
 
 let Abs with get () = 
     if _x >= 0 then _x

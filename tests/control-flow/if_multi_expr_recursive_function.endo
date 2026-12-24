@@ -2,8 +2,11 @@
 #
 # description: Recursive function with multi-expression branches (calc-1x1 pattern)
 # expect: 42
+# mode: check
 
-let rec go (n: int) =
+uses console
+
+let rec go (n: i64) =
     if n <= 0 then
         let result = 42
         result

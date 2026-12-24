@@ -2,9 +2,12 @@
 #
 # description: Pretty printing shows just the constructor name for unit variants
 # expect: Point
+# mode: check
+
+uses console
 
 type Shape =
-    | Circle of int
+    | Circle of i64
     | Point
 
 let p = Point

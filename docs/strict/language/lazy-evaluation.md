@@ -9,7 +9,7 @@ Normally a value is computed where it is defined. There are two exceptions: `laz
 
 ## Lazy Values
 
-<!-- tests-strict/docs/lazy_values.endo -->
+<!-- tests/docs/lazy_values.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -46,7 +46,7 @@ when it runs.
 
 A sequence gives its elements one after another, each when it is asked for. So it can be without an end.
 
-<!-- tests-strict/docs/sequences.endo -->
+<!-- tests/docs/sequences.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console, diverge

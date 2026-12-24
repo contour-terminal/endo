@@ -2,5 +2,8 @@
 #
 # description: date prints current date/time
 # expect-nonempty
+# mode: check
 
-date
+uses console, process
+
+& date

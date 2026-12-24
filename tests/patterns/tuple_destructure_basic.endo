@@ -2,6 +2,9 @@
 #
 # description: Tuple destructure basic
 # expect: 1020
+# mode: check
+
+uses console
 
 let (x, y) = (10, 20)
 

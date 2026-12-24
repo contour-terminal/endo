@@ -5,6 +5,9 @@
 # expect: 20
 # expect: 30
 # expect:
+# mode: check
+
+uses console, diverge
 
 let s = seq {
     yield 10
@@ -12,4 +15,4 @@ let s = seq {
     yield 30
 }
 
-s |> each println
+s |> Seq.each println

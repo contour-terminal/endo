@@ -2,5 +2,8 @@
 #
 # description: Builtin string from bool
 # expect: true
+# mode: check
 
-print (string true)
+uses console
+
+print (toText true)

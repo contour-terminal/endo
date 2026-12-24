@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Float in function
-# expect: 7
+# expect: 7.0
+# mode: check
+
+uses console
 
 let double x = x * 2.0
 

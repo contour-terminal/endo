@@ -2,11 +2,14 @@
 #
 # description: Typed HOF with indirect call — closure argument capturing a variable
 # expect: 15
+# mode: check
 
-let factor = 3
+uses console
 
-let multiply (x: int) = x * factor
+let factor: bigint = 3
 
-let apply (f: int -> int) (x: int) = f x
+let multiply (x: bigint) = x * factor
+
+let apply (f: bigint -> bigint) (x: bigint) = f x
 
 print (apply multiply 5)

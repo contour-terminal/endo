@@ -2,5 +2,8 @@
 #
 # description: Size less-than comparison
 # expect: true
+# mode: check
+
+uses console
 
 print (1KB < 1MB)

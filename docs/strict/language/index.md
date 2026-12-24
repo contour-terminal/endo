@@ -19,7 +19,7 @@ only the faulty statements.
 
 ## A First Program
 
-<!-- tests-strict/docs/average.endo -->
+<!-- tests/docs/average.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -63,7 +63,7 @@ line. [Checking files](check.md) explains each line.
 
 This program forgets a case:
 
-<!-- tests-strict/docs/missing_case.endo -->
+<!-- tests/docs/missing_case.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

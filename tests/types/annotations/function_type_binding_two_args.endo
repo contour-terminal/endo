@@ -2,7 +2,10 @@
 #
 # description: Function type annotation with two arguments
 # expect: 7
+# mode: check
 
-let f: int -> int -> int = fun x y -> x + y
+uses console
+
+let f: bigint -> bigint -> bigint = fun x y -> x + y
 
 print (f 3 4)

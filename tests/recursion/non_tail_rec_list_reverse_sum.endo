@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Non-tail recursive list reversal-style sum: processes list in reverse order
-# expect: 15
+# description: Sum of a list that adds the last element first
+# expect: Some 15
+# mode: check
 
-let rec rsum xs =
+uses console
+
+let rec rsum (xs: list<i64>): option<i64> =
     match xs with
-    | [] -> 0
-    | h :: t -> (rsum t) + h
+    | [] -> Some 0
+    | h :: t -> checkedAdd (rsum t)? h
 
 print (rsum [1; 2; 3; 4; 5])

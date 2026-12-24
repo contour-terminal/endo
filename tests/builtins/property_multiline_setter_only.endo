@@ -2,10 +2,13 @@
 #
 # description: Write-only property with multi-line setter body
 # expect: 510
+# mode: check
 
-let mut _a = 0
+uses console
 
-let mut _b = 0
+let mut _a: bigint = 0
+
+let mut _b: bigint = 0
 
 let SetBoth with set (v) = 
     _a <- v

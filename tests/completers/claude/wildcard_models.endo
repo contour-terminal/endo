@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: model completions with preceding subcommand
-# source-file: data/completers/claude.endo
 # expect: opus
 # expect: sonnet
 # expect: haiku
@@ -9,5 +8,9 @@
 # expect: claude-sonnet-4-6
 # expect: claude-haiku-4-5-20251001
 # expect:
+# source-file: data/strict/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["mcp"; "--model"] "" |> each println
+uses console
+
+claude_complete ["mcp"; "--model"] "" |> each (println _.text)

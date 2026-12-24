@@ -32,7 +32,7 @@ The names `int`, `float` and `string` do not exist. `endo check` names the repla
 
 ## Numbers
 
-<!-- tests-strict/docs/numbers.endo -->
+<!-- tests/docs/numbers.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -102,7 +102,7 @@ Or a function says what is meant, as in the next section.
 Numbers of different types do not mix. `whole + 0.5` with an `i64` is an error,
 `the two sides have different types: i64 and f64`. Conversions are written out:
 
-<!-- tests-strict/docs/conversions.endo -->
+<!-- tests/docs/conversions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -147,7 +147,7 @@ one, the value is rounded.
 
 ## Comparison
 
-<!-- tests-strict/docs/comparison.endo -->
+<!-- tests/docs/comparison.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -194,7 +194,7 @@ println 'as written: {name} $x'
 
 ## Sizes and Times
 
-<!-- tests-strict/docs/sizes_and_times.endo -->
+<!-- tests/docs/sizes_and_times.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -252,7 +252,7 @@ println (age, name)
 
 ## Records
 
-<!-- tests-strict/docs/records.endo -->
+<!-- tests/docs/records.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -281,7 +281,7 @@ println (describe alice)
 
 ## Unions
 
-<!-- tests-strict/docs/unions.endo -->
+<!-- tests/docs/unions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -317,7 +317,7 @@ println tom.name
 `option<'a>` stands for a value that may be missing, `result<'a, 'e>` for an operation that may fail. There is no
 null, and a function that can fail says so in its type.
 
-<!-- tests-strict/docs/options_and_results.endo -->
+<!-- tests/docs/options_and_results.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -359,7 +359,7 @@ Commands and some functions fail with the built-in record `Error`, which has the
 
 ## Type Parameters
 
-<!-- tests-strict/docs/type_parameters.endo -->
+<!-- tests/docs/type_parameters.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -387,7 +387,7 @@ println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
 
 `T where condition` is a type with fewer values. `self` is the value.
 
-<!-- tests-strict/docs/conditions.endo -->
+<!-- tests/docs/conditions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

@@ -3,6 +3,7 @@
 # description: Define tail-recursive function in first prompt, call it in second prompt
 # expect: 120
 # session-separator: ---
+# mode: prompt
 
 let rec factorial n acc =
     match n with

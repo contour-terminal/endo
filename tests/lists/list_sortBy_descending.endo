@@ -2,5 +2,8 @@
 #
 # description: List sortBy descending
 # expect: [3; 2; 1]
+# mode: check
+
+uses console
 
 print (sortBy (0 - _) [3; 1; 2])

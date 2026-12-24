@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A .endo script running as one stage of a chain is not refused and does not receive the block
-# mode: shell
-# expect: <unset>
 # expect: 1
+# expect: <unset>
+# mode: prompt
+# needs-endo:
+
 # aux-file: tool.endo
-& "$ENDO_TEST_PRINTENV" A
+uses console, env
+
+println ((env "A") |> Option.defaultValue "<unset>")
 # main-file:
 & { A = "1" } ./tool.endo && "$ENDO_TEST_PRINTENV" A

@@ -2,5 +2,8 @@
 #
 # description: 0000 → "---------"
 # expect: ---------
+# mode: check
 
-print (formatMode 0)
+uses console
+
+print (formatMode (FileMode.fromBits 0))

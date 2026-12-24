@@ -2,7 +2,10 @@
 #
 # description: List hof fold with if
 # expect: 9
+# mode: check
 
-print (fold 0 (fun acc x ->
+uses console
+
+print (fold 0 (fun (acc: bigint) x ->
     if x > 3 then acc + x
     else acc) [1; 2; 3; 4; 5])

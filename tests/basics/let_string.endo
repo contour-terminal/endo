@@ -3,6 +3,9 @@
 # description: Simple string let binding
 # expect: hello
 # expect:
+# mode: check
+
+uses console
 
 let x = "hello"
 

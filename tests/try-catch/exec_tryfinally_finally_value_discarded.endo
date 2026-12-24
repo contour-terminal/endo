@@ -2,9 +2,12 @@
 #
 # description: The finally expression's own value is discarded — result is always the body's value
 # expect: 10
+# mode: check
+
+uses console
 
 let f x =
     try 10
-    finally 999
+    finally ignore 999
 
 print (f 0)

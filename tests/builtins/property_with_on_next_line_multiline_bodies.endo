@@ -2,6 +2,9 @@
 #
 # description: 'with' on next line combined with multi-line accessor bodies
 # expect: 55
+# mode: check
+
+uses console
 
 let mut _x = 0
 

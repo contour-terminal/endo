@@ -2,9 +2,12 @@
 #
 # description: Named fields parse correctly and match still works
 # expect: 42
+# mode: check
+
+uses console
 
 type Shape =
-    | Circle of radius: int
+    | Circle of radius: i64
     | Point
 
 let s = Circle 42

@@ -10,7 +10,7 @@ functions give new lists. There are no arrays, maps or sets.
 
 ## Lists
 
-<!-- tests-strict/docs/lists.endo -->
+<!-- tests/docs/lists.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -45,7 +45,7 @@ Lists are taken apart with [patterns](pattern-matching.md#patterns) such as `[]`
 
 ## Ranges
 
-<!-- tests-strict/docs/ranges.endo -->
+<!-- tests/docs/ranges.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -66,7 +66,7 @@ println ['a'..'d']
 
 ## Comprehensions
 
-<!-- tests-strict/docs/comprehensions.endo -->
+<!-- tests/docs/comprehensions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -94,7 +94,7 @@ println (numbers ["1"; "2"], numbers ["1"; "x"])
 
 ## Functions
 
-<!-- tests-strict/docs/list_functions.endo -->
+<!-- tests/docs/list_functions.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -147,7 +147,7 @@ println (["pear"; "fig"; "plum"] |> groupBy byte_length)
 
 ## Tuples
 
-<!-- tests-strict/docs/tuples.endo -->
+<!-- tests/docs/tuples.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

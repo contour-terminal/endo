@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: subcommands with no args
-# source-file: data/completers/claude.endo
 # expect: mcp
 # expect: auth
 # expect: doctor
@@ -10,5 +9,9 @@
 # expect: setup-token
 # expect: update
 # expect:
+# source-file: data/strict/completers/claude.endo
+# mode: check
 
-let _ = claude_complete [] "" |> each println
+uses console
+
+claude_complete [] "" |> each (println _.text)

@@ -2,10 +2,13 @@
 #
 # description: Compose forward
 # expect: 11
+# mode: check
 
-let double x = x * 2
+uses console
 
-let inc x = x + 1
+let double (x: bigint) = x * 2
+
+let inc (x: bigint) = x + 1
 
 let f = double >> inc
 

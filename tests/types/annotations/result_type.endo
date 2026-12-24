@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: TypeAnnotation result type
-# mode: ir-only
+# expect: Ok 42
+# mode: check
 
-let x: result<int, string> = Ok 42
+uses console
+
+let x: result<i64, str> = Ok 42
 
 print x

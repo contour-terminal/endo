@@ -3,5 +3,8 @@
 # description: Type tag option with string
 # expect: Some "hello"
 # expect: 
+# mode: check
+
+uses console
 
 println (Some "hello")

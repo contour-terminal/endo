@@ -4,6 +4,9 @@
 # expect: Bold text
 # expect: <p><strong>Bold</strong> text</p>
 # expect:
+# mode: check
+
+uses console
 
 let md = markdown "**Bold** text"
 

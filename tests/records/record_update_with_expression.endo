@@ -2,8 +2,11 @@
 #
 # description: Record update using an expression involving the original record
 # expect: 11
+# mode: check
 
-type Counter = { value: int }
+uses console
+
+type Counter = { value: i64 }
 
 let c = { value = 10 }
 

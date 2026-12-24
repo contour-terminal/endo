@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Binary comparison ne
-# mode: ir-only
+# mode: check
+
+uses console
 
 let x = 5 != 3

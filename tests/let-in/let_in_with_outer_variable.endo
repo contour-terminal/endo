@@ -2,6 +2,9 @@
 #
 # description: Let-in body can access outer scope
 # expect: 15
+# mode: check
+
+uses console
 
 let y = 10
 

@@ -2,5 +2,8 @@
 #
 # description: TimeSpan literal with float ms whole number
 # expect: 1ms
+# mode: check
+
+uses console
 
 print 1ms

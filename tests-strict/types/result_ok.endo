@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Create Ok value
-# mode: check
-
-let r: result<i64, str> = Ok 100
-
-ignore r

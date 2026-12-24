@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: clip --help shows usage
-# mode: shell
 # expect-nonempty
+# mode: check
 
-clip --help
+uses console, process
+
+& clip --help

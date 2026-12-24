@@ -2,6 +2,9 @@
 #
 # description: F# style <> (not-equal) operator
 # expect: different
+# mode: check
+
+uses console
 
 let a = 1
 

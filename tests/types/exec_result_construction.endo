@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Verify Result construction executes without error
+# mode: check
 
-let a = Ok 100
+let a: result<i64, str> = Ok 100
 
-let b = Error 404
+let b: result<str, i64> = Error 404
+
+ignore a
+ignore b

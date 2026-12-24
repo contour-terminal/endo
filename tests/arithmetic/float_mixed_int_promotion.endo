@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: Float mixed int promotion
+# description: A whole number is converted explicitly before it is added to a float
 # expect: 3.5
+# mode: check
 
-print (1 + 2.5)
+uses console
+
+let n = 1
+
+print (f64 n + 2.5)

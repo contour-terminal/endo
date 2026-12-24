@@ -2,6 +2,9 @@
 #
 # description: List find partial
 # expect: 4
+# mode: check
+
+uses console
 
 let findBig = find (_ > 3)
 

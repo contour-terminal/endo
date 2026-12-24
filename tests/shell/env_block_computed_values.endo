@@ -1,36 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Environment values computed by function calls work in tail position of functions and lambdas
-# mode: shell
 # expect: a!
 # expect: b!
 # expect: c!
 # expect: 6
 # expect: 0
 # expect: 24
+# mode: check
+
+uses console, env, process
+
+let printenv = (env "ENDO_TEST_PRINTENV") |> Option.defaultValue "printenv"
 
 let f x = x + "!"
-let run n = & { A = f n } "$ENDO_TEST_PRINTENV" A
-let runParen n = & { A = (f n) } "$ENDO_TEST_PRINTENV" A
-let g = fun n -> & { A = f n } "$ENDO_TEST_PRINTENV" A
+let run n = (& { A = f n } $"{printenv}" A)
+let runParen n = (& { A = (f n) } $"{printenv}" A)
+let g = fun n -> (& { A = f n } $"{printenv}" A)
 
-println (run "a")
-println (runParen "b")
-println (g "c")
+println (run "a")?
+println (runParen "b")?
+println (g "c")?
 
 let rec fact n =
     if n <= 1 then 1
     else n * fact (n - 1)
 
 let runFact n =
-    & { N = (if n > 1 then fact n
-    else 0) } "$ENDO_TEST_PRINTENV" N
+    (& { N = (if n > 1 then fact n
+    else 0) } $"{printenv}" N)
 
-println (runFact 3)
-println (runFact 1)
+println (runFact 3)?
+println (runFact 1)?
 
 let rec countdown n =
-    if n == 0 then ""
-    else & { N = fact n } "$ENDO_TEST_PRINTENV" N
+    if n == 0 then Ok ""
+    else (& { N = fact n } $"{printenv}" N)
 
-println (countdown 4)
+println (countdown 4)?

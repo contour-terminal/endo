@@ -2,5 +2,8 @@
 #
 # description: List each pipeline
 # expect: 123
+# mode: check
+
+uses console
 
 [1; 2; 3] |> each (print _) |> ignore

@@ -2,5 +2,8 @@
 #
 # description: List distinct basic
 # expect: [1; 2; 3]
+# mode: check
+
+uses console
 
 print (distinct [1; 2; 3; 2; 1])

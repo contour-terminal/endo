@@ -2,5 +2,8 @@
 #
 # description: Nested ?| — inner None falls back, then result used as default for outer
 # expect: 5
+# mode: check
+
+uses console
 
 print (None ?| (Some 5 ?| 0))

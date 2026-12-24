@@ -2,7 +2,10 @@
 #
 # description: Option dot isNone
 # expect: true
+# mode: check
 
-let x = None
+uses console
+
+let x: option<i64> = None
 
 print x.isNone

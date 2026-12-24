@@ -2,6 +2,9 @@
 #
 # description: Match bare tuple 3 elements
 # expect: 6
+# mode: check
+
+uses console
 
 let r =
     match (1, 2, 3) with

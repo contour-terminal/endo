@@ -2,6 +2,9 @@
 #
 # description: String split head
 # expect: a
+# mode: check
+
+uses console
 
 let parts = split "," "a,b,c"
 

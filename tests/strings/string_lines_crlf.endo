@@ -2,5 +2,8 @@
 #
 # description: lines handles CRLF line endings
 # expect: 3
+# mode: check
+
+uses console
 
 print (lines "a\r\nb\r\nc" |> length)

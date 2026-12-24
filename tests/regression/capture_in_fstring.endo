@@ -6,7 +6,9 @@
 #   captured the binding and loaded it from another function's frame slot at runtime
 #   (out-of-bounds LOAD -> crash).
 # expect: inner sees hello
-# mode: shell
+# mode: check
+
+uses console
 
 let cfg = "hello"
 

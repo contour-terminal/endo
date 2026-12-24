@@ -2,6 +2,9 @@
 #
 # description: Multi-expression branches with side-effectful expressions (print)
 # expect: 12
+# mode: check
+
+uses console
 
 if true then
     print 1

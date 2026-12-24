@@ -2,8 +2,11 @@
 #
 # description: Body uses function argument, finally runs, argument-derived result preserved
 # expect: ok42
+# mode: check
 
-let f x =
+uses console
+
+let f (x: bigint) =
     try x + 10
     finally print "ok"
 

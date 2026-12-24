@@ -1,7 +1,13 @@
 # description: Basic .endo script execution via ./script.endo
-# mode: shell
 # expect: hello from script
+# mode: check
+# needs-endo:
+
 # aux-file: hello.endo
-echo hello from script
+uses process
+
+& echo hello from script
 # main-file:
-./hello.endo
+uses process
+
+& ./hello.endo

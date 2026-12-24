@@ -2,5 +2,10 @@
 #
 # description: List comprehension filter and transform
 # expect: [30; 40; 50]
+# mode: check
 
-print [for x in [1; 2; 3; 4; 5] when x > 2 -> x * 10]
+uses console
+
+let numbers: list<bigint> = [1; 2; 3; 4; 5]
+
+print [for x in numbers when x > 2 -> x * 10]

@@ -33,7 +33,7 @@ if(ENDO_TESTING)
         StrictFormatter_test.cpp
     )
     target_link_libraries(test-endo-format endo-format endo-frontend core::testing Catch2::Catch2)
-    target_compile_definitions(test-endo-format PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests-strict")
+    target_compile_definitions(test-endo-format PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests")
     add_test(NAME test-endo-format COMMAND test-endo-format)
     enable_sanitizers(test-endo-format)
     enable_clang_tidy(test-endo-format)

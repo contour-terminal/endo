@@ -52,7 +52,7 @@ From the strongest to the weakest:
 | 13 | `\|>` | from the left |
 | 14 | `<-` | |
 
-<!-- tests-strict/docs/precedence.endo -->
+<!-- tests/docs/precedence.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -90,7 +90,7 @@ println (Some 1 ?| 4 + 10, (Some 1 ?| 4) + 10)
 
 ## The Pipe `|>`
 
-<!-- tests-strict/docs/pipelines.endo -->
+<!-- tests/docs/pipelines.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

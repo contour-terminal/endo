@@ -1,11 +1,12 @@
-# description: String.trim removes leading/trailing whitespace
-# module-path: STDLIB
+# description: trim removes leading/trailing whitespace
 # expect: hello
 # expect:
 # expect: no-space
 # expect:
+# mode: check
 
-import String
-println (String.trim "  hello  ")
-println (String.trim "")
-println (String.trim "no-space")
+uses console
+
+println (trim "  hello  ")
+println (trim "")
+println (trim "no-space")

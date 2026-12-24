@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Comment hash
-# expect: 42
-# mode: check
-
-uses console
-
-print 42 # ignored

@@ -2,6 +2,9 @@
 #
 # description: Error propagates through nested try-finally: both finally blocks run
 # expect: io7
+# mode: check
+
+uses console
 
 let fail x = Error 7
 

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: cal rejects months outside 1-12 with exit code 1
-# expect-exit: 1
-# mode: check
-
-uses console, process
-
-& cal 13 2026

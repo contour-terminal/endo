@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: GH completer: global options
-# source-file: data/completers/gh.endo
 # expect: --help
 # expect: --version
 # expect: -R
 # expect: --repo
 # expect:
+# source-file: data/strict/completers/gh.endo
+# mode: check
 
-let _ = gh_complete [] "-" |> each println
+uses console
+
+gh_complete [] "-" |> each (println _.text)

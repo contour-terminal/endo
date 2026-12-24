@@ -489,7 +489,7 @@ TEST_CASE("Lowering: long files and long lists")
     }
 }
 
-/// Writes the tree of every program of tests-strict/ that has one, with what it prints, into the folder that
+/// Writes the tree of every program of tests/ that has one, with what it prints, into the folder that
 /// the environment variable ENDO_WRITE_TREES_TO names. Put into tests-trees/, test-endo-codegen runs them.
 TEST_CASE("Lowering: write the trees of the corpus", "[.][write-trees]")
 {

@@ -2,5 +2,8 @@
 #
 # description: String repeat commutative
 # expect: ababab
+# mode: check
 
-print (3 * "ab")
+uses console
+
+print (repeat 3 "ab")

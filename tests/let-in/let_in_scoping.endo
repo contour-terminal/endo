@@ -2,6 +2,9 @@
 #
 # description: Variable in let-in should not leak to outer scope
 # expect: 6
+# mode: check
+
+uses console
 
 let x = 100
 

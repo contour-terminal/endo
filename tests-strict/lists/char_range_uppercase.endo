@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Char range uppercase
-# expect: ["A"; "B"; "C"; "D"; "E"]
-# mode: check
-
-uses console
-
-print ['A'..'E']

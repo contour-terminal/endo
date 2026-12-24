@@ -2,7 +2,10 @@
 #
 # description: DateTime.now hour is in valid range
 # expect: true
+# mode: check
 
-let d = DateTime.now
+uses console, clock
+
+let d = DateTime.now ()
 
 print (d.hour >= 0 && d.hour <= 23)

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Claude completer: plugin subcommands
-# source-file: data/completers/claude.endo
 # expect: install
 # expect: list
 # expect: enable
@@ -10,5 +9,9 @@
 # expect: update
 # expect: info
 # expect:
+# source-file: data/strict/completers/claude.endo
+# mode: check
 
-let _ = claude_complete ["plugin"] "" |> each println
+uses console
+
+claude_complete ["plugin"] "" |> each (println _.text)

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: find a process with pid > 1000 — should be None
-# mode: structured
 # expect: none
+# mock-system: structured
+# mode: check
 
-match ps |> find (_.pid > 1000) with
+uses console, env
+
+match ps () |> find (_.pid > 1000) with
 | Some p -> print p.pid
 | None -> print "none"

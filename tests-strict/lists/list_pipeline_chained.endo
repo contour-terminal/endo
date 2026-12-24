@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: [1;2;3] |> tail |> length → 2
-# expect: 2
-# mode: check
-
-uses console
-
-print ([1; 2; 3] |> tail |> length)

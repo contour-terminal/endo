@@ -28,7 +28,7 @@ it, see [Comments](command-execution.md#comments).
 
 ## Literals
 
-<!-- tests-strict/docs/literals.endo -->
+<!-- tests/docs/literals.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

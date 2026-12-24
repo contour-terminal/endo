@@ -2,11 +2,14 @@
 #
 # description: Verify left-to-right execution order: 5 |> f |> g |> h
 # expect: 60
+# mode: check
 
-let f (x: int) = x * 2
+uses console
 
-let g (x: int) = x + 10
+let f (x: bigint) = x * 2
 
-let h (x: int) = x * 3
+let g (x: bigint) = x + 10
+
+let h (x: bigint) = x * 3
 
 print (5 |> f |> g |> h)

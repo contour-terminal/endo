@@ -11,7 +11,7 @@ command does under [Built-in Commands](../shell/builtins.md).
 
 ## Printing and Capturing
 
-<!-- tests-strict/docs/printing_and_capturing.endo -->
+<!-- tests/docs/printing_and_capturing.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -70,7 +70,7 @@ A name in quotes, a path, or a computed text always means an external program: `
 
 ## Arguments
 
-<!-- tests-strict/docs/arguments.endo -->
+<!-- tests/docs/arguments.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -141,7 +141,7 @@ run at the same time, except that a [function](#functions-as-stages) divides the
 
 ### Functions as Stages
 
-<!-- tests-strict/docs/function_stages.endo -->
+<!-- tests/docs/function_stages.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
@@ -229,7 +229,7 @@ stands:
 | on a line of its own in `try` | goes to the `with` |
 | in parentheses, as a value, or as the last line of a function | is part of the `result` |
 
-<!-- tests-strict/docs/command_failure.endo -->
+<!-- tests/docs/command_failure.endo -->
 <!-- endo-no-check -->
 ```endo
 uses process, console
@@ -271,7 +271,7 @@ are looked at.
 
 Some programs use the exit code as an answer. `grep` gives 1 if it finds nothing:
 
-<!-- tests-strict/docs/exit_code_as_answer.endo -->
+<!-- tests/docs/exit_code_as_answer.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

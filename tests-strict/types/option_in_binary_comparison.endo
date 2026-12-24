@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: Using Option directly in == should produce a type error
-# expect-error: different types: option<str> and str
-# mode: check
-
-let r = (env "HOME") == "foo"

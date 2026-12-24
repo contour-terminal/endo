@@ -2,5 +2,8 @@
 #
 # description: List fold single
 # expect: 7
+# mode: check
 
-print (fold 0 (fun acc x -> acc + x) [7])
+uses console
+
+print (fold 0 (fun (acc: bigint) x -> acc + x) [7])

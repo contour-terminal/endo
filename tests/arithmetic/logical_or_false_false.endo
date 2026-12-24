@@ -2,6 +2,9 @@
 #
 # description: Logical or false false
 # expect: false
+# mode: check
+
+uses console
 
 let x = false || false
 

@@ -3,6 +3,9 @@
 # description: Seq with pipeline operations
 # expect: [2; 4; 6]
 # expect:
+# mode: check
+
+uses console, diverge
 
 let s = seq {
     yield 1
@@ -10,4 +13,4 @@ let s = seq {
     yield 3
 }
 
-s |> toList |> map (_ * 2) |> println
+s |> Seq.toList |> map (_ * 2) |> println

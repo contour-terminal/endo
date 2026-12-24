@@ -2,5 +2,10 @@
 #
 # description: List map basic
 # expect: [2; 4; 6]
+# mode: check
 
-print (map (_ * 2) [1; 2; 3])
+uses console
+
+let numbers: list<bigint> = [1; 2; 3]
+
+print (map (_ * 2) numbers)

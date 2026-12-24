@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: contains finds substring in string
-# expect: true
-# mode: check
-
-uses console
-
-print (contains "*" "host*")

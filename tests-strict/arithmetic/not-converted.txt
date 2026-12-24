@@ -1,1 +1,0 @@
-binary_comparison_string_vs_bool: compares a string with a boolean, which is a type error now

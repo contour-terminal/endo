@@ -3,5 +3,8 @@
 # description: Type tag nested string list
 # expect: [["a"; "b"]; ["c"]]
 # expect: 
+# mode: check
+
+uses console
 
 println [["a", "b"], ["c"]]

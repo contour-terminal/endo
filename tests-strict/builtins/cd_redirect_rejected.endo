@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# description: I/O redirection on cd is rejected at compile time
-# expect-error: 'cd' reads and prints nothing, so it cannot have a redirect
-# mode: check
-
-uses console, process
-
-& cd /tmp > /tmp/out.txt
