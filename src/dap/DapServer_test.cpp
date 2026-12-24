@@ -16,6 +16,7 @@
 #include <streambuf>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <dap/DapServer.hpp>
