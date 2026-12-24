@@ -39,7 +39,7 @@ inline constexpr auto RefusedSamples = std::to_array<RefusedLines>({
     RefusedLines { "foo ()\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
     RefusedLines { "function foo\n& echo mark\nend\nlet ok = 1\n", "1-3 faulty" },
     RefusedLines { "function foo\n{\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty" },
-    RefusedLines { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-3 faulty" },
+    RefusedLines { "function foo {\n& echo mark\n}\nlet ok = 1\n", "1-2 faulty, 3-3 faulty" },
     // Lines that belong to no statement, since they are indented.
     RefusedLines { "let a = [\n  & echo mark\n  & echo mark\nlet ok = 1\n", "1-3 faulty" },
     RefusedLines { "let a = [\n  & echo mark\n  # note\n\n  & echo mark\n  & echo mark\nlet ok = 1\n",
@@ -70,7 +70,7 @@ inline constexpr auto RefusedSamples = std::to_array<RefusedLines>({
     RefusedLines { "function foo\n& echo (mark)\n& echo mark\nend\nlet ok = 1\n", "1-4 faulty" },
     // An empty line does not end the body of a function or loop.
     RefusedLines { "function foo\n& echo mark\n\n& echo mark\nend\nlet ok = 1\n", "1-5 faulty" },
-    RefusedLines { "function foo {\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-5 faulty" },
+    RefusedLines { "function foo {\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-4 faulty, 5-5 faulty" },
     RefusedLines { "function foo\n{\n& echo mark\n\n& echo mark\n}\nlet ok = 1\n", "1-6 faulty" },
     RefusedLines { "for x in a; do\n& echo mark\n\n& echo mark\ndone\nlet ok = 1\n", "1-5 faulty" },
     // Nor does a definition in a body behind another mistake.
