@@ -9,7 +9,9 @@
 #include <format>
 #include <iterator>
 #include <ranges>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <commands/PromptCommands.hpp>
 #include <commands/SystemText.hpp>
@@ -417,8 +419,33 @@ void SessionFiles::leave(PromptLines& lines, Config const& config)
         return;
     // Its closing functions run here.
     auto const refused = SourceRefused { _parts.requests };
-    lines.show(_parts.engine.leave(*config.layer));
+    keepingFolder(config, [&] { lines.show(_parts.engine.leave(*config.layer)); });
     _parts.engine.release(_parts.trees.closeLayer(*config.layer));
+}
+
+void SessionFiles::keepingFolder(Config const& config, std::function<void()> const& run)
+{
+    constexpr auto Names = std::array { "OLDPWD", "PWD" };
+    auto const before = commands::currentDirectory(_parts.directory);
+    auto const values = Names
+                        | std::views::transform([&](auto const* name) { return _parts.variables.get(name); })
+                        | std::ranges::to<std::vector>();
+    run();
+    // Without a folder there is none to go back to.
+    if (!before || commands::currentDirectory(_parts.directory) == before)
+        return;
+    if (auto const changed = _parts.directory.changeDirectory(*before); !changed)
+    {
+        say(std::format("endo: {} changed the folder, and there is no way back to {}: {}",
+                        inQuotes(config.path),
+                        inQuotes(*before),
+                        toString(changed.error())));
+        return;
+    }
+    for (auto const& [name, value]: std::views::zip(Names, values))
+        std::ignore = value ? _parts.variables.setAndExport(name, *value) : _parts.variables.unset(name);
+    say(std::format(
+        "endo: {} changed the folder; you are in {} again", inQuotes(config.path), inQuotes(*before)));
 }
 
 struct SessionFiles::TrustText
@@ -494,10 +521,11 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
         say(std::format("endo: {} has mistakes, so nothing of it runs", inQuotes(config.path)));
         return std::nullopt;
     }
-    auto const result = [&] {
+    auto result = PromptLines::Result {};
+    keepingFolder(config, [&] {
         auto const refused = SourceRefused { _parts.requests };
-        return lines.runRead(*input, source);
-    }();
+        result = lines.runRead(*input, source);
+    });
     if (result.end == PartEnd::Succeeded)
     {
         config.layer = layer;
@@ -505,8 +533,8 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     }
     // The engine has closed what it had opened.
     forget();
-    if (result.end == PartEnd::Failed)
-        say(std::format("endo: {}; nothing that it has set stays",
+    if (!result.shellExit)
+        say(std::format("endo: {}, so nothing of it is active; 'dirconfig reload' tries again",
                         result.stop ? describeStop(inQuotes(config.path), *result.stop)
                                     : inQuotes(config.path) + " did not run to its end"));
     return result;

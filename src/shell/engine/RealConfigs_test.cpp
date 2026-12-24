@@ -72,6 +72,7 @@ struct Fixture
                              .trust = trust,
                              .files = files,
                              .directory = around.system.directory,
+                             .variables = around.system.variables,
                              .requests = around.requests,
                              .messages = messages,
                              .isTaken = [](std::string_view name) { return name == "ls"; },

@@ -837,6 +837,27 @@ TEST_CASE("PromptComponent.marks_multiline_input", "[prompt]")
           });
 }
 
+TEST_CASE("PromptComponent.no_refresh_without_a_line_of_modules", "[prompt]")
+{
+    auto coreVm = CoreVmLineLanguage {};
+    auto comp = PromptComponent { coreVm };
+    auto const useLayout = [&](PromptLayoutKind layout) {
+        auto config = comp.promptConfig();
+        config.layout = layout;
+        comp.setPromptConfig(std::move(config));
+    };
+    useLayout(PromptLayoutKind::TwoLine);
+    // With the focus, all modules are due.
+    comp.setTerminalFocused(false);
+    comp.setTerminalFocused(true);
+    CHECK(comp.moduleRefreshTimeoutMs() == 0);
+    // Nothing draws them now, so waiting for no time at all would never end.
+    useLayout(PromptLayoutKind::SingleLine);
+    CHECK(comp.moduleRefreshTimeoutMs() == -1);
+    useLayout(PromptLayoutKind::TwoLine);
+    CHECK(comp.moduleRefreshTimeoutMs() == 0);
+}
+
 TEST_CASE("PromptComponent.marks_right_prompt", "[prompt]")
 {
     auto coreVm = CoreVmLineLanguage {};

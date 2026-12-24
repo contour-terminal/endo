@@ -103,6 +103,7 @@ TEST_CASE("ShippedCompleters")
                                     .trust = trust,
                                     .files = files,
                                     .directory = around.system.directory,
+                                    .variables = around.system.variables,
                                     .requests = around.requests,
                                     .messages = messages,
                                     .isTaken = [](std::string_view) { return false; },
