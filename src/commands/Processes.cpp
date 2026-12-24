@@ -14,6 +14,7 @@
 #include <thread>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <commands/Commands.hpp>
 #include <commands/InlineArgParser.hpp>
@@ -251,43 +252,53 @@ namespace
 
 namespace
 {
-    /// Sends a signal to what one operand of `kill` names: a process, or a job such as `%1`.
-    /// @return Whether it was sent. If not, that is reported.
-    [[nodiscard]] bool signalTarget(Context& context, std::string_view target, int signal)
+    /// Whom an operand of `kill` names. Whether there is such a one shows when a signal is sent.
+    struct KillTarget
     {
-        auto const isJob = target.starts_with('%');
-        auto const number = parseNumber(isJob ? target.substr(1) : target);
-        if (!isJob)
+        std::string_view name; ///< As it was written.
+        int number = 0;        ///< Of a process, or of a group of them if it is negative; or of a job.
+        bool isJob = false;    ///< Whether it is a job, such as `%1`.
+    };
+
+    /// @return Whom an operand of `kill` names, or what is wrong with it.
+    [[nodiscard]] std::expected<KillTarget, std::string> readTarget(CommandWord const& operand)
+    {
+        auto const name = std::string_view { operand.text };
+        // A negative number is a group of processes, which only a written word names.
+        if (operand.origin != WordOrigin::Written && name.starts_with('-'))
+            return std::unexpected(std::format("kill: '{}' is no process", name));
+
+        auto const isJob = name.starts_with('%');
+        auto const number = parseNumber(isJob ? name.substr(1) : name);
+        if (isJob && (!number || *number <= 0))
+            return std::unexpected(std::format("kill: {}: invalid job specification", name));
+        if (!number)
+            return std::unexpected(std::format("kill: {}: invalid process id", name));
+        return KillTarget { .name = name, .number = *number, .isJob = isJob };
+    }
+
+    /// Sends a signal to a process or a job.
+    /// @return Nothing, or why it was not sent.
+    [[nodiscard]] std::expected<void, std::string> signalTarget(Context& context,
+                                                                KillTarget const& target,
+                                                                int signal)
+    {
+        if (!target.isJob)
         {
-            if (!number)
-                context.error(std::format("kill: {}: invalid process id", target));
-            else if (!context.processes.sendSignal(static_cast<ProcessId>(*number), signal))
-                context.error(std::format("kill: ({}) - No such process", *number));
-            else
-                return true;
-            return false;
+            if (!context.processes.sendSignal(static_cast<ProcessId>(target.number), signal))
+                return std::unexpected(std::format("kill: ({}) - No such process", target.number));
+            return {};
         }
 
-        if (!number || *number <= 0)
-        {
-            context.error(std::format("kill: {}: invalid job specification", target));
-            return false;
-        }
-        auto const group = context.shell != nullptr ? context.shell->jobGroup(*number) : std::nullopt;
+        auto const group = context.shell != nullptr ? context.shell->jobGroup(target.number) : std::nullopt;
         if (!group)
-        {
-            context.error(std::format("kill: {}: no such job", target));
-            return false;
-        }
+            return std::unexpected(std::format("kill: {}: no such job", target.name));
         if (auto const sent = context.processes.sendSignal(groupOf(*group), signal); !sent)
-        {
-            context.error(std::format("kill: {}: {}", target, toString(sent.error())));
-            return false;
-        }
+            return std::unexpected(std::format("kill: {}: {}", target.name, toString(sent.error())));
         // A stopped job would get these only once it goes on. One that runs does not mind.
         if (signal == SIGTERM || signal == SIGHUP)
             std::ignore = context.processes.sendSignal(groupOf(*group), SIGCONT);
-        return true;
+        return {};
     }
 } // namespace
 
@@ -310,17 +321,31 @@ int runKill(Context& context, std::span<CommandWord const> arguments)
         return 0;
     }
 
+    // Nobody gets a signal if one of the words is wrong: that word may have been meant as another signal.
     auto exitCode = 0;
-    for (auto const& target: options->targets)
+    auto targets = std::vector<KillTarget> {};
+    for (auto const& operand: options->targets)
     {
-        // A negative number is a group of processes, which only a written word names.
-        if (target.origin != WordOrigin::Written && target.text.starts_with('-'))
+        if (auto const target = readTarget(operand))
         {
-            context.error(std::format("kill: '{}' is no process", target.text));
+            targets.push_back(*target);
+        }
+        else
+        {
+            context.error(target.error());
             exitCode = 1;
         }
-        else if (!signalTarget(context, target.text, options->signal))
+    }
+    if (exitCode != 0)
+        return exitCode;
+
+    for (auto const& target: targets)
+    {
+        if (auto const sent = signalTarget(context, target, options->signal); !sent)
+        {
+            context.error(sent.error());
             exitCode = 1;
+        }
     }
     return exitCode;
 }

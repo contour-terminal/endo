@@ -153,15 +153,47 @@ TEST_CASE("data words: kill takes no signal and no process group from a value", 
     auto const refused = runWords(services, std::vector { written("kill"), data("-9"), data("12") });
     CHECK(refused.exitCode == 1);
     CHECK(refused.errors.starts_with("kill: '-9' is no process\n"));
-    // The other operand is a process all the same, and it gets the signal that is sent without an option.
-    REQUIRE(services.processes.sentSignals().size() == 1);
-    CHECK(services.processes.sentSignals().front().first == 12);
-    CHECK(services.processes.sentSignals().front().second == 15);
+    // Whoever wrote this meant another signal, so the other operand gets none either.
+    CHECK(services.processes.sentSignals().empty());
 
     CHECK(runWords(services, std::vector { written("kill"), written("-s"), data("KILL"), data("13") })
           == Outcome {});
-    REQUIRE(services.processes.sentSignals().size() == 2);
+    REQUIRE(services.processes.sentSignals().size() == 1);
+    CHECK(services.processes.sentSignals().back().first == 13);
     CHECK(services.processes.sentSignals().back().second == 9);
+}
+
+TEST_CASE("kill: sends nothing if one of its words is wrong", "[commands]")
+{
+    struct Row
+    {
+        CommandWord wrong;
+        std::string_view message;
+    };
+
+    for (auto const& [wrong, message]: {
+             Row { .wrong = data("-9"), .message = "kill: '-9' is no process\n" },
+             Row { .wrong = written("abc"), .message = "kill: abc: invalid process id\n" },
+             Row { .wrong = data(""), .message = "kill: : invalid process id\n" },
+             Row { .wrong = written("%x"), .message = "kill: %x: invalid job specification\n" },
+             Row { .wrong = data("%0"), .message = "kill: %0: invalid job specification\n" },
+         })
+    {
+        CAPTURE(wrong.text);
+        auto services = Services {};
+        // Also behind an operand that is right.
+        auto const outcome = runWords(services, std::vector { written("kill"), written("12"), wrong });
+        CHECK(outcome.exitCode == 1);
+        CHECK(outcome.errors.starts_with(message));
+        CHECK(services.processes.sentSignals().empty());
+    }
+
+    // Each wrong word is named.
+    auto services = Services {};
+    CHECK(
+        runWords(services, std::vector { written("kill"), written("a"), written("12"), written("b") })
+        == Outcome { .exitCode = 1, .errors = "kill: a: invalid process id\nkill: b: invalid process id\n" });
+    CHECK(services.processes.sentSignals().empty());
 }
 
 TEST_CASE("data words: cd takes `-` for a directory", "[commands]")
