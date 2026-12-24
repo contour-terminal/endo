@@ -202,7 +202,8 @@ On Windows, the results have `\` where the sample shows `/`.
 | `time f` | how long `f ()` takes |
 
 `uses clock` for `DateTime.now`, `sleep` and `time`. Literals such as `10MB` and `90s` are shorter, see [Sizes and
-times](type-system.md#sizes-and-times). A `DateTime` is in UTC and has the fields `year`, `month`, `day`, `hour`,
+times](type-system.md#sizes-and-times). The text of a `DateTime` is in UTC, without a mark that says so; only what
+the prompt shows on a terminal is [local time](../prompt.md). A `DateTime` is in UTC and has the fields `year`, `month`, `day`, `hour`,
 `minute`, `second` and `epoch`.
 
 ## Programs and the System

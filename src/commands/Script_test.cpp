@@ -257,10 +257,26 @@ TEST_CASE("read has help and refuses options", "[commands]")
 }
 
 #if defined(_WIN32)
-TEST_CASE("The home directory is USERPROFILE on Windows", "[commands]")
+TEST_CASE("The home directory is HOME, else USERPROFILE, on Windows", "[commands]")
 {
-    auto const environment =
+    auto const& system = endo::platform::nativeSystemInformation();
+    auto environment =
         core::platform::testing::TestProcessEnvironment { { { "USERPROFILE", R"(C:\Users\me)" } } };
-    CHECK(endo::platform::nativeSystemInformation().homeDirectory({}, environment) == R"(C:\Users\me)");
+    CHECK(system.homeDirectory({}, environment) == R"(C:\Users\me)");
+    REQUIRE(environment.set("HOME", R"(D:\me)"));
+    CHECK(system.homeDirectory({}, environment) == R"(D:\me)");
+}
+
+TEST_CASE("The home directory of another user is beside the profile on Windows", "[commands]")
+{
+    auto const users = core::testing::ScopedTempDir { "endo_users" };
+    std::filesystem::create_directory(users / "me");
+    std::filesystem::create_directory(users / "other");
+    auto const environment =
+        core::platform::testing::TestProcessEnvironment { { { "HOME", R"(D:\me)" },
+                                                            { "USERPROFILE", (users / "me").string() } } };
+    auto const& system = endo::platform::nativeSystemInformation();
+    CHECK(system.homeDirectory("other", environment) == (users / "other").string());
+    CHECK_FALSE(system.homeDirectory("nobody", environment));
 }
 #endif

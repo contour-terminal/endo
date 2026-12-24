@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/tui/Cell.hpp>
 #include <core/tui/TerminalOutput.hpp>
 
 #include <chrono>
@@ -63,6 +64,18 @@ struct PromptSegment
     /// a URI are rendered as one OSC 8 link, so a module may split its text freely (the path
     /// module's text is re-split per grapheme when a gradient applies) without fragmenting it.
     std::string hyperlink;
+
+    /// @param other Another segment.
+    /// @return Whether the two are drawn alike.
+    [[nodiscard]] bool operator==(PromptSegment const& other) const
+    {
+        // core::tui compares styles only as a part of two cells.
+        auto one = core::tui::Cell {};
+        auto two = core::tui::Cell {};
+        one.style = style;
+        two.style = other.style;
+        return text == other.text && hyperlink == other.hyperlink && one == two;
+    }
 };
 
 /// @brief A sequence of styled segments forming a prompt section.

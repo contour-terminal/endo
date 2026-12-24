@@ -1240,3 +1240,54 @@ TEST_CASE("CoreVmLineLanguage.inserted_tells_where_the_word_ends", "[prompt][lan
     CHECK(line.text == "cat \"my file\" b");
     CHECK(line.cursor == std::string_view { "cat \"my file\"" }.size());
 }
+
+TEST_CASE("PromptComponent.a_waiting_prompt_changes_only_with_its_clock", "[prompt]")
+{
+    // What is drawn while nothing is typed: every `true` is a frame that the terminal gets.
+    struct Row
+    {
+        std::vector<std::string> right; ///< The modules on the right of the line above the input.
+        int width = 0;
+        int framesPerSecond = 0;
+    };
+
+    for (auto const& [right, width, framesPerSecond]: {
+             Row { .right = {}, .width = 80, .framesPerSecond = 0 },
+             Row { .right = { "clock" }, .width = 80, .framesPerSecond = 1 },
+             Row { .right = { "clock" }, .width = 8, .framesPerSecond = 0 }, // No room for it.
+         })
+    {
+        CAPTURE(right.size(), width);
+        auto coreVm = CoreVmLineLanguage {};
+        auto comp = PromptComponent { coreVm };
+        auto config = comp.promptConfig();
+        config.layout = PromptLayoutKind::TwoLine;
+        config.infoLineModules = {};
+        config.rightPromptModules = right;
+        comp.setPromptConfig(std::move(config));
+        comp.setPromptContext(PromptContext {});
+
+        auto buffer = core::tui::Buffer(8, width);
+        auto canvas = core::tui::Canvas(buffer,
+                                        core::tui::Rect { .x = 0, .y = 0, .width = width, .height = 8 },
+                                        core::tui::currentTheme());
+        comp.render(canvas);
+        CHECK_FALSE(comp.updateWhileWaiting());
+
+        std::this_thread::sleep_for(std::chrono::milliseconds { 1100 }); // The clock shows seconds.
+        auto frames = 0;
+        for (auto wake = 0; wake < 3; ++wake)
+            if (comp.updateWhileWaiting())
+            {
+                ++frames;
+                comp.render(canvas);
+            }
+        CHECK(frames == framesPerSecond);
+
+        // What has changed for another reason is drawn once.
+        comp.markStale();
+        CHECK(comp.updateWhileWaiting());
+        comp.render(canvas);
+        CHECK_FALSE(comp.updateWhileWaiting());
+    }
+}

@@ -56,6 +56,10 @@ program of that name instead: `clean build` is then an error, and `& clean build
 `import Name` reads the module `Name.endo` from your module folders, then from the current folder, and
 tells you the path when it takes it from the current folder.
 
+A time that the prompt shows on a terminal, as in the table of `ls`, is in your local time. The same value
+in `println`, in `$"{…}"`, in `formatDateTime`, and in what goes to a file or a program, is in UTC:
+`ls` may show `14:00` where `println f.mtime` writes `12:00`.
+
 ## Words of a command
 
 | You write | The command gets |
