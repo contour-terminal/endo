@@ -32,7 +32,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::CommandExp
         last = PlainShape;
         if (auto const* const function = std::get_if<syntax::FunctionStage>(&stage))
         {
-            last = pass(walk(*function->function), { PlainShape, function->range }, *function->function).shape;
+            last =
+                pass(walk(*function->function), { PlainShape, function->range }, *function->function).shape;
             continue;
         }
         auto const& program = std::get<syntax::ProgramStage>(stage);

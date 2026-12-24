@@ -61,8 +61,8 @@ struct Shape
     std::vector<ShapeId> parts;     ///< Its parts.
 };
 
-/// Who decides which function is at a place of the type of a definition. The parameter of a parameter is up to
-/// the definition again. The values are bits.
+/// Who decides which function is at a place of the type of a definition. The parameter of a parameter is up
+/// to the definition again. The values are bits.
 enum class ArrowPosition : uint8_t
 {
     Given = 0b01, ///< The definition gives it.
@@ -83,9 +83,10 @@ struct EffectLimit
 /// What an edge of the graph stands for.
 struct EffectPlace
 {
-    SourceRange range;             ///< Where.
-    std::optional<CauseKind> kind; ///< What has the effects; nothing if a function only goes from place to place.
-    std::string name;              ///< See EffectCause.
+    SourceRange range; ///< Where.
+    std::optional<CauseKind>
+        kind;         ///< What has the effects; nothing if a function only goes from place to place.
+    std::string name; ///< See EffectCause.
 };
 
 /// The effects at one arrow of a definition.
@@ -102,8 +103,8 @@ struct EffectType
 {
     typedtree::TypeTable const* types {}; ///< Has the type.
     typedtree::TypeId type {};            ///< The type.
-    std::vector<ArrowEffects> arrows;     ///< Its entries, in the order of EffectScheme. A missing one is empty.
-    bool isMixed = false;                 ///< Whether the first entry stands for all.
+    std::vector<ArrowEffects> arrows; ///< Its entries, in the order of EffectScheme. A missing one is empty.
+    bool isMixed = false;             ///< Whether the first entry stands for all.
 };
 
 /// Whose effects are not known.
@@ -168,7 +169,9 @@ class EffectShapes
     /// @param whole The shape of a value.
     /// @param name The name of a field.
     /// @return The shapes of the field, in a union one for each case that has it.
-    [[nodiscard]] std::vector<ShapeId> field(typedtree::NamedType const& type, ShapeId whole, std::string_view name);
+    [[nodiscard]] std::vector<ShapeId> field(typedtree::NamedType const& type,
+                                             ShapeId whole,
+                                             std::string_view name);
 
     /// @param type A case of a union that the file or a module declares.
     /// @param whole The shape of a value.
@@ -187,7 +190,8 @@ class EffectShapes
 
     /// @param replacements What type variables stand for, by their numbers.
     /// @return A shape with the same sets, but without these variables.
-    [[nodiscard]] ShapeId substitute(ShapeId shape, std::unordered_map<uint32_t, ShapeId> const& replacements);
+    [[nodiscard]] ShapeId substitute(ShapeId shape,
+                                     std::unordered_map<uint32_t, ShapeId> const& replacements);
 
     // }}}
     // {{{ Sets
@@ -229,8 +233,8 @@ class EffectShapes
     /// Gives the number of a parameter to all arrows in it that a caller provides.
     void openParameter(ShapeId parameter, syntax::NodeId definition, uint32_t index);
 
-    /// Does the same for the parameters in the type of the result. One that ends up where only some effects are
-    /// allowed gets that limit.
+    /// Does the same for the parameters in the type of the result. One that ends up where only some effects
+    /// are allowed gets that limit.
     /// @param count The number of parameters of the definition.
     void openResult(ShapeId result, syntax::NodeId definition, uint32_t count);
 
@@ -260,9 +264,9 @@ class EffectShapes
     /// What decides how a type is handled.
     struct Measure
     {
-        uint32_t weight = 0;    ///< The number of arrows and variables in it.
-        uint32_t height = 0;    ///< The number of levels.
-        bool hasBases = false;  ///< Whether a named type in it may stand for another type.
+        uint32_t weight = 0;   ///< The number of arrows and variables in it.
+        uint32_t height = 0;   ///< The number of levels.
+        bool hasBases = false; ///< Whether a named type in it may stand for another type.
     };
 
     /// The effects written in a declaration.
@@ -277,10 +281,12 @@ class EffectShapes
     class Reader;
 
     [[nodiscard]] Measure measure(typedtree::TypeTable const& types, typedtree::TypeId type) const;
+
     [[nodiscard]] static bool isPlain(Measure const& measure)
     {
         return measure.weight == 0 && !measure.hasBases;
     }
+
     [[nodiscard]] static bool isTooLarge(Measure const& measure);
     [[nodiscard]] ShapeId variable(uint32_t number);
     [[nodiscard]] ShapeId mixed(typedtree::EffectSet declared, typedtree::EffectSet real);
@@ -308,7 +314,8 @@ class EffectShapes
     std::unordered_map<EffectNode, std::string> _parameterNames;
     std::unordered_map<EffectNode, syntax::NodeId> _usedDefinitions;
     std::map<std::string, syntax::TypeDecl const*, std::less<>> _ownTypes;
-    std::map<std::string_view, ModuleInterface const*> _modules; ///< Also those that only other modules import.
+    std::map<std::string_view, ModuleInterface const*>
+        _modules; ///< Also those that only other modules import.
     /// What measure() found, by the table and the number of the type. The tables outlive this object.
     mutable std::unordered_map<typedtree::TypeTable const*, std::vector<Measure>> _measures;
 };
@@ -316,7 +323,7 @@ class EffectShapes
 /// @return The arguments of a type that stand for types, and not for values.
 /// @param parts What the type is made of.
 /// @param arguments All of them.
-[[nodiscard]] std::vector<syntax::TypeExpr const*> typeArgumentsOf(TypeParts const* parts,
-                                                                   std::span<syntax::TypePtr const> arguments);
+[[nodiscard]] std::vector<syntax::TypeExpr const*> typeArgumentsOf(
+    TypeParts const* parts, std::span<syntax::TypePtr const> arguments);
 
 } // namespace endo::frontend

@@ -73,13 +73,13 @@ struct EffectMismatch
         Seq,      ///< It is called in a `seq`.
     };
 
-    Kind kind {};                       ///< Where it is given.
-    SourceRange range;                  ///< The function, or in a `lazy` or `seq` the call.
-    typedtree::EffectSet given;         ///< Its effects. Empty if `what` is the reason.
-    typedtree::EffectSet allowed;       ///< Those that it may have.
-    std::string taker;                  ///< The function that takes it, or the field.
-    std::string what;                   ///< The parameter whose effects are not known, or the local ref; else empty.
-    std::string helper;                 ///< A local function whose uses share their effects, if that is the reason.
+    Kind kind {};                 ///< Where it is given.
+    SourceRange range;            ///< The function, or in a `lazy` or `seq` the call.
+    typedtree::EffectSet given;   ///< Its effects. Empty if `what` is the reason.
+    typedtree::EffectSet allowed; ///< Those that it may have.
+    std::string taker;            ///< The function that takes it, or the field.
+    std::string what;   ///< The parameter whose effects are not known, or the local ref; else empty.
+    std::string helper; ///< A local function whose uses share their effects, if that is the reason.
     std::optional<SourceRange> written; ///< The FunctionType in this file that would have to change.
 };
 

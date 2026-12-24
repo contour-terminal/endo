@@ -22,8 +22,8 @@ enum class EffectNode : uint32_t
 {
 };
 
-/// Something whose effects are not known: a parameter of a definition. What it stands for is up to the user of
-/// the graph.
+/// Something whose effects are not known: a parameter of a definition. What it stands for is up to the user
+/// of the graph.
 enum class EffectUnknown : uint32_t
 {
 };
@@ -51,11 +51,11 @@ enum class EffectEdgeKind : uint8_t
 /// `from` is contained in `to`.
 struct EffectEdge
 {
-    EffectNode from {};                       ///< The smaller set.
-    EffectNode to {};                         ///< The larger set.
-    EffectEdgeKind kind {};                   ///< Why it is so.
-    EffectCount count { EffectCount::Both };  ///< Which effects it is about.
-    uint32_t place {};                        ///< What the user of the graph knows about it.
+    EffectNode from {};                      ///< The smaller set.
+    EffectNode to {};                        ///< The larger set.
+    EffectEdgeKind kind {};                  ///< Why it is so.
+    EffectCount count { EffectCount::Both }; ///< Which effects it is about.
+    uint32_t place {};                       ///< What the user of the graph knows about it.
 };
 
 /// What a set contains.
@@ -99,7 +99,8 @@ class EffectGraph
     /// @return What a set contains, as of the last solve().
     [[nodiscard]] EffectValue const& value(EffectNode node) const { return at(node).value; }
 
-    /// @return The edge that brought an effect into a set first, on one of the shortest ways; nothing if add()
+    /// @return The edge that brought an effect into a set first, on one of the shortest ways; nothing if
+    /// add()
     ///         has put it there.
     [[nodiscard]] std::optional<EffectEdgeId> firstEdge(EffectNode node, typedtree::Effect effect) const;
 
@@ -126,7 +127,9 @@ class EffectGraph
     };
 
     [[nodiscard]] Node const& at(EffectNode node) const { return _nodes[std::to_underlying(node)]; }
+
     [[nodiscard]] Node& at(EffectNode node) { return _nodes[std::to_underlying(node)]; }
+
     void wait(EffectNode node);
     void pass(EffectEdgeId id);
 

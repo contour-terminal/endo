@@ -23,9 +23,9 @@ namespace
     /// The type of a name that is a part of the language.
     struct LanguageScheme
     {
-        std::string_view name; ///< The name.
-        std::size_t variables; ///< The number of its type variables.
-        LimitSet limits;       ///< The limits of each variable.
+        std::string_view name;        ///< The name.
+        std::size_t variables;        ///< The number of its type variables.
+        LimitSet limits;              ///< The limits of each variable.
         typedtree::EffectSet effects; ///< What its use, or its call, does.
         MakeType make;                ///< Makes the type.
     };

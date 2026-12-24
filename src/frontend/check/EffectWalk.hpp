@@ -24,8 +24,8 @@
 namespace endo::frontend
 {
 
-/// Goes over a file once, in the order of the source, and builds the graph of its effects. A definition at the
-/// top level is solved before what follows, and each use of it gets sets of its own.
+/// Goes over a file once, in the order of the source, and builds the graph of its effects. A definition at
+/// the top level is solved before what follows, and each use of it gets sets of its own.
 ///
 /// Each kind of node has a function here. One without does not compile, so that none is forgotten.
 class EffectWalk
@@ -49,8 +49,8 @@ class EffectWalk
     /// Which arrows the next argument passes.
     enum class Passing : uint8_t
     {
-        /// All up to the first result that is no function. The value can be any function, and the first call may
-        /// do something already.
+        /// All up to the first result that is no function. The value can be any function, and the first call
+        /// may do something already.
         All,
         Next,    ///< Only the next one: the function is known.
         Counted, ///< None that has not been counted.
@@ -59,8 +59,8 @@ class EffectWalk
     /// The value of an expression.
     struct Value
     {
-        ShapeId shape { PlainShape };       ///< Its type.
-        Passing passing { Passing::All };   ///< What calling it does.
+        ShapeId shape { PlainShape };     ///< Its type.
+        Passing passing { Passing::All }; ///< What calling it does.
     };
 
     /// Whether something is a function by its definition.
@@ -109,22 +109,23 @@ class EffectWalk
     /// A function while its group is being looked at.
     struct Head
     {
-        syntax::NodeId pattern {};             ///< Its NamePattern.
-        std::string name;                      ///< Its name.
-        std::vector<ShapeId> parameters;       ///< The shapes of its parameters.
-        ShapeId result { PlainShape };         ///< That of the result.
-        bool isResultKnown = false;            ///< Whether `result` is there before the body is looked at.
-        EffectNode body { NoEffects };         ///< What its body does.
-        EffectNode arrow { NoEffects };        ///< What callers count.
+        syntax::NodeId pattern {};              ///< Its NamePattern.
+        std::string name;                       ///< Its name.
+        std::vector<ShapeId> parameters;        ///< The shapes of its parameters.
+        ShapeId result { PlainShape };          ///< That of the result.
+        bool isResultKnown = false;             ///< Whether `result` is there before the body is looked at.
+        EffectNode body { NoEffects };          ///< What its body does.
+        EffectNode arrow { NoEffects };         ///< What callers count.
         std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
-        std::optional<Locals> locals;          ///< Its own locals, if it is at the top level.
-        ShapeId shape { PlainShape };          ///< Its type, once it is finished.
+        std::optional<Locals> locals;           ///< Its own locals, if it is at the top level.
+        ShapeId shape { PlainShape };           ///< Its type, once it is finished.
     };
 
     /// What a function or `try` can be left with before its end.
     struct Exit
     {
-        std::vector<std::pair<ShapeId, SourceRange>> values; ///< Options and results; only their errors count.
+        std::vector<std::pair<ShapeId, SourceRange>>
+            values; ///< Options and results; only their errors count.
     };
 
     /// A body whose effects are asked for.
@@ -190,7 +191,8 @@ class EffectWalk
     template <typename Node>
         requires std::same_as<Node, syntax::TypeDecl> || std::same_as<Node, syntax::ImportStmt>
                  || std::same_as<Node, syntax::OpenStmt> || std::same_as<Node, syntax::Break>
-                 || std::same_as<Node, syntax::Continue> || std::same_as<Node, syntax::ErrorStmt>
+                 || std::same_as<Node, syntax::Continue>
+                 || std::same_as<Node, syntax::ErrorStmt>
                  // Conditions have no types yet, and they must be pure.
                  || std::same_as<Node, syntax::Assert> || std::same_as<Node, syntax::Assume>
     void visit(syntax::Stmt const& /*statement*/, Node const& /*node*/, Level /*level*/)
@@ -211,7 +213,8 @@ class EffectWalk
     [[nodiscard]] Value walk(syntax::Expr const& expr);
     void walkIfAny(syntax::ExprPtr const& expr);
 
-    /// @return The shape of the elements of what a `for` or generator runs over. Going through a `seq` may not end.
+    /// @return The shape of the elements of what a `for` or generator runs over. Going through a `seq` may
+    /// not end.
     [[nodiscard]] ShapeId elementsOf(syntax::Expr const& source);
 
     template <typename Node>
@@ -292,7 +295,9 @@ class EffectWalk
 
     /// @param type The type of the property.
     /// @return Its value. What a function in it does is not known.
-    [[nodiscard]] Value readProperty(std::string name, std::optional<typedtree::TypeId> type, SourceRange range);
+    [[nodiscard]] Value readProperty(std::string name,
+                                     std::optional<typedtree::TypeId> type,
+                                     SourceRange range);
     void writeProperty(std::string name, ShapeId value, SourceRange range);
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
@@ -327,9 +332,9 @@ class EffectWalk
 
     EffectNode _here { NoEffects }; ///< What the code that is being looked at does.
     Locals _locals;
-    std::vector<std::optional<KnownName>> _topLevel;                 ///< By BindingId.
+    std::vector<std::optional<KnownName>> _topLevel;             ///< By BindingId.
     std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
-    std::vector<bool> _isVariable;                                   ///< The `let mut` at the top level, by BindingId.
+    std::vector<bool> _isVariable; ///< The `let mut` at the top level, by BindingId.
     std::map<std::string, KnownName, std::less<>> _builtins;
     std::map<ImportRef, std::optional<KnownName>> _imports;
     std::vector<ShapeId> _placeholders; ///< The parameters of the functions with `_` around the code.
@@ -338,11 +343,12 @@ class EffectWalk
     std::map<std::string_view, ShapeId> const* _alternatives = nullptr; ///< The names of an OrPattern.
     std::optional<syntax::NodeId> _definition; ///< The definition at the top level around the code.
     std::optional<std::pair<syntax::NodeId, std::string>> _lambdaName; ///< The name of the next lambda.
-    std::vector<std::pair<syntax::Pattern const*, ShapeId>> _names; ///< Names at the top level to finish.
+    std::vector<std::pair<syntax::Pattern const*, ShapeId>> _names;    ///< Names at the top level to finish.
 
     std::vector<Body> _bodies;
     std::unordered_map<EffectNode, syntax::NodeId> _sharedArrows; ///< The definitions with these sets.
-    std::unordered_map<EffectNode, std::string> _helperParameters; ///< Arrows in parameters of local functions.
+    std::unordered_map<EffectNode, std::string>
+        _helperParameters; ///< Arrows in parameters of local functions.
     EffectsOfFile _result;
 };
 

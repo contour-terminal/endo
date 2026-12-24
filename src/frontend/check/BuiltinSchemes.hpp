@@ -21,7 +21,8 @@ namespace endo::frontend
 /// @return Whether the type meets it.
 [[nodiscard]] bool builtinTypeMeets(Catalogue const& catalogue, TypeName const& type, TypeLimit limit);
 
-/// @param name A name that is a part of the language: `ref`, `force`, `args`, or one of the cases `Some`, `None`,
+/// @param name A name that is a part of the language: `ref`, `force`, `args`, or one of the cases `Some`,
+/// `None`,
 ///             `Ok` and `Error`.
 /// @return What its use or call does; nothing for any other name.
 [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name);

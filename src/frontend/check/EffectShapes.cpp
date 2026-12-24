@@ -458,8 +458,8 @@ class EffectShapes::InstanceBuilder
     std::string_view _taker;
     std::optional<syntax::NodeId> _definition;
     Cursor<ArrowEffects> _entries;
-    std::optional<uint32_t> _parameter;                 ///< The parameter that is being built.
-    std::vector<std::vector<EffectNode>> _sources;      ///< For each parameter the arrows with its number.
+    std::optional<uint32_t> _parameter;                  ///< The parameter that is being built.
+    std::vector<std::vector<EffectNode>> _sources;       ///< For each parameter the arrows with its number.
     std::vector<std::pair<EffectNode, uint32_t>> _added; ///< Whose effects are to be added where.
 };
 
@@ -574,9 +574,10 @@ std::vector<ShapeId> EffectShapes::partShapes(std::span<TypePart const> parts,
         auto const& [record, field] = std::get<typedtree::FunctionType>(each.type->types[each.type->type]);
         auto const* const named = std::get_if<typedtree::NamedType>(&each.type->types[record]);
         auto const count = named == nullptr ? std::size_t { 0 } : named->arguments.size();
-        auto const arguments = std::views::iota(std::size_t { 0 }, count)
-                               | std::views::transform([&](std::size_t argument) { return part(whole, argument); })
-                               | std::ranges::to<std::vector>();
+        auto const arguments =
+            std::views::iota(std::size_t { 0 }, count)
+            | std::views::transform([&](std::size_t argument) { return part(whole, argument); })
+            | std::ranges::to<std::vector>();
         shapes.push_back(limitedShape(*each.type,
                                       arrows,
                                       arguments,
@@ -612,7 +613,8 @@ std::vector<ShapeId> EffectShapes::field(typedtree::NamedType const& type,
     }
     else if (auto const* const cases = std::get_if<std::vector<CaseParts>>(&parts->definition))
     {
-        auto const* const choice = own == nullptr ? nullptr : std::get_if<syntax::UnionDecl>(&own->definition);
+        auto const* const choice =
+            own == nullptr ? nullptr : std::get_if<syntax::UnionDecl>(&own->definition);
         for (auto const index: std::views::iota(std::size_t { 0 }, cases->size()))
             add((*cases)[index].parts,
                 choice == nullptr || index >= choice->cases.size() ? nullptr : &choice->cases[index].parts);
@@ -647,7 +649,8 @@ std::optional<ShapeId> EffectShapes::base(TypeName const& name,
                                           EffectLimit const& limit)
 {
     auto const* const parts = partsOf(name);
-    auto const* const conversion = parts == nullptr ? nullptr : std::get_if<ConversionParts>(&parts->definition);
+    auto const* const conversion =
+        parts == nullptr ? nullptr : std::get_if<ConversionParts>(&parts->definition);
     if (conversion == nullptr || !conversion->base)
         return std::nullopt;
     auto arrows = DeclaredArrows { .effects = conversion->effects.arrows, .ranges = {} };
@@ -697,8 +700,10 @@ ShapeId EffectShapes::written(syntax::TypeExpr const& written,
         {
             auto const* const arrow =
                 rest ? std::get_if<typedtree::FunctionType>(&_file.types[*rest]) : nullptr;
-            parameters.push_back(this->written(
-                *parameter.type, arrow == nullptr ? std::nullopt : std::optional { arrow->parameter }, limit));
+            parameters.push_back(
+                this->written(*parameter.type,
+                              arrow == nullptr ? std::nullopt : std::optional { arrow->parameter },
+                              limit));
             rest = arrow == nullptr ? std::nullopt : std::optional { arrow->result };
         }
         auto const isOpen = unwritten == Unwritten::AnyEffects && !function->uses;

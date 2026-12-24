@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/check/EffectInference.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
@@ -38,7 +39,8 @@ struct Analysed
     auto const visit = [&](this auto const& self, auto const& node) -> void {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Stmt>)
             if (std::holds_alternative<syntax::While>(node.node))
-                endings.loops.emplace(node.id, EndingOf { .ending = Ending::NotShown, .range = node.range, .measure = {} });
+                endings.loops.emplace(
+                    node.id, EndingOf { .ending = Ending::NotShown, .range = node.range, .measure = {} });
         syntax::forEachChild(node, self);
     };
     for (auto const& statement: file.statements)
@@ -54,8 +56,7 @@ struct Analysed
     INFO(source);
     INFO(messages(file.diagnostics));
     CHECK(file.diagnostics.empty());
-    auto effects =
-        inferEffects(file.file, loopsIn(file.file.resolved.file), Catalogue::builtIn(), imported);
+    auto effects = inferEffects(file.file, loopsIn(file.file.resolved.file), Catalogue::builtIn(), imported);
     return { .source = std::move(file), .effects = std::move(effects) };
 }
 
@@ -192,7 +193,8 @@ TEST_CASE("EffectInference: effects go through patterns", "[frontend][effects]")
     checkMain({
         { "match [(fun () -> println 1)] with\n| g :: _ -> g ()\n| [] -> ()\n", "console" },
         { "match [(fun () -> println 1)] with\n| [g] -> g ()\n| _ -> ()\n", "console" },
-        { "match [(fun () -> println 1)] with\n| _ :: gs -> each (fun g -> g ()) gs\n| [] -> ()\n", "console" },
+        { "match [(fun () -> println 1)] with\n| _ :: gs -> each (fun g -> g ()) gs\n| [] -> ()\n",
+          "console" },
         { "match Some (fun () -> println 1) with\n| Some g -> g ()\n| None -> ()\n", "console" },
         { "let r: result<i64, (unit -> unit uses console)> = Error (fun () -> println 1)\n"
           "match r with\n| Error g -> g ()\n| Ok _ -> ()\n",
@@ -222,6 +224,54 @@ TEST_CASE("EffectInference: effects go through patterns", "[frontend][effects]")
     });
 }
 
+TEST_CASE("EffectInference: effects survive rare ways", "[frontend][effects]")
+{
+    checkMain({
+        // A local function that is generic, with two types.
+        { "let f () =\n    let same x = x\n    ignore (same 1)\n    (same (fun () -> println 1)) ()\nf ()\n",
+          "console" },
+        { "let f () =\n    let run g x = g x\n    run ignore \"a\"\n    run println 1\nf ()\n", "console" },
+        { "type U =\n    | A of (unit -> unit uses console)\n    | B of (unit -> unit uses net)\n"
+          "let f (u: U) =\n    match u with\n    | A g | B g -> g ()\nf (B (fun () -> ()))\n",
+          "console, net" },
+        { "let f (r: result<i64, (unit -> unit uses console)>) = Ok (r?)\n"
+          "match f (Ok 1) with\n| Error g -> g ()\n| Ok _ -> ()\n",
+          "console" },
+        { "type H = { run: i64 -> unit uses console; id: i64 }\n"
+          "let h = { run = ignore; id = 1 }\nlet i = { h with run = println }\ni.run 1\n",
+          "console" },
+        { "let rec f = fun (n: i64) -> if n == 0 then println n else f (n - 1)\nf 3\n", "console" },
+        { "let add a b =\n    println a\n    a + b\nlet p = add 1\n", "none" },
+        { "let add a b =\n    println a\n    a + b\nlet p = add 1\nignore (p 2)\n", "console" },
+        { "let say = println\nsay 1\n", "console" },
+        { "let f () =\n    let m = map\n    m println [1]\nignore (f ())\n", "console" },
+        { "module M =\n    let f () = println 1\nM.f ()\n", "console" },
+        { "let f () =\n    let rec go n = if n == 0 then stop () else go (n - 1)\n    and stop () = println "
+          "1\n"
+          "    go 3\nf ()\n",
+          "console" },
+        // A local group in a function of a group at the top level.
+        { "let rec f (n: i64): unit =\n    let rec go (m: i64): unit = if m == 0 then g n else go (m - 1)\n  "
+          "  go n\n"
+          "and g (n: i64): unit = if n == 0 then println n else f (n - 1)\nf 1\n",
+          "console" },
+        { "let mk () =\n    let g = fun f -> f ()\n    g (fun () -> println 1)\n    g\n(mk ()) (fun () -> "
+          "())\n",
+          "console" },
+        { "let r = try\n            Some (fun () -> println 1)\n        with\n        | _ -> fun () -> ()\nr "
+          "()\n",
+          "console" },
+        { "let f (o: option<(unit -> unit)>) =\n    match o with\n    | Some g -> g ()\n    | None -> ()\n"
+          "f None\n",
+          "none" },
+    });
+    // The limit of a function that is one of two results reaches the caller.
+    auto const either =
+        analysed("let mk c = if c then (fun (f: unit -> unit uses net) -> f ()) else (fun f -> f ())\n"
+                 "(mk true) (fun () -> println 1)\n");
+    CHECK(mismatchesOf(either) == "2:11 Argument given console allowed net taker mk\n");
+}
+
 TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][effects]")
 {
     /// A source and the effects at the arrows of its definition `f`.
@@ -230,6 +280,7 @@ TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][
         std::string_view source;
         std::string_view arrows;
     };
+
     auto const rows = std::vector<Row> {
         { "let f () = println 1\n", "console" },
         { "let f g x = g x\n", "none; + 0; + 0" },
@@ -240,7 +291,8 @@ TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][
         { "type H = { run: i64 -> unit uses console }\nlet f (h: H) = h.run 1\n", "console" },
         { "type Handler = (str -> unit uses net) where true\nlet f (h: Handler) = h \"a\"\n", "net" },
         { "let f (g: unit -> unit uses net) = g ()\n", "net; net" },
-        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n        f g rest\n",
+        { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n        f g "
+          "rest\n",
           "none; + 0; + 0" },
         { "let rec f g xs =\n    match xs with\n    | [] -> ()\n    | x :: rest ->\n        g x\n"
           "        f (fun y -> println y) rest\n",
@@ -252,9 +304,11 @@ TEST_CASE("EffectInference: the types of definitions have effects", "[frontend][
         { "let f g = g\n", "none" },
         { "let f (g: unit -> unit) = g\n", "none; + 0; + 0" },
         { "let f (g: (str -> unit uses console) -> unit) = g println\n", "+ 0; + 0; console" },
-        { "let f () =\n    let mut act = fun () -> ()\n    act <- (fun () -> println 1)\n    act ()\n", "console" },
+        { "let f () =\n    let mut act = fun () -> ()\n    act <- (fun () -> println 1)\n    act ()\n",
+          "console" },
         // `break` in front of the head is no matter: the numbers of two functions in a group stay apart.
-        { "let rec f g n = if n == 0 then () else h g (n - 1)\nand h k n =\n    k ()\n    f (fun () -> println 1) n\n",
+        { "let rec f g n = if n == 0 then () else h g (n - 1)\nand h k n =\n    k ()\n    f (fun () -> "
+          "println 1) n\n",
           "none; + 0; console + 0" },
         { "let f (s: seq<i64>) =\n    for x in s do ()\n", "diverge" },
         { "let f (s: seq<i64>) = Seq.take 3 s\n", "diverge" },
@@ -283,6 +337,7 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
         std::string_view source;
         std::string_view mismatches;
     };
+
     auto const rows = std::vector<Row> {
         { "let run (f: unit -> unit uses net) = f ()\nrun (fun () -> println 1)\n",
           "2:5 Argument given console allowed net taker run\n" },
@@ -306,7 +361,8 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
           "1:56 Seq given none allowed diverge what f\n" },
         { "let mapSeq (f: 'a -> 'b uses none) (s: seq<'a>) = seq { for x in s do yield (f x) }\n", "" },
         { "let x = seq { while true do yield 1 }\n", "" },
-        { "let f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper (fun () -> ()))\n",
+        { "let f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy (helper (fun () "
+          "-> ()))\n",
           "4:11 Lazy given console allowed none helper helper\n" },
         { "type Handler = (str -> unit) where true\nlet h = Handler println\n",
           "2:17 Argument given console allowed none taker Handler\n" },
@@ -342,9 +398,8 @@ TEST_CASE("EffectInference: callers count what a function declares", "[frontend]
     CHECK(toString(idle.effects.main.complete) == "none");
 
     // An exported function without `uses`: the mistake is there, and not at each caller.
-    auto const exported = analysed("let f (): unit = println 1\nlet private g () = f ()\n",
-                                   {},
-                                   endo::typedtree::FileKind::Module);
+    auto const exported = analysed(
+        "let f (): unit = println 1\nlet private g () = f ()\n", {}, endo::typedtree::FileKind::Module);
     auto const& body = exported.effects.bodies.at(nodeOf(exported, "f"));
     CHECK(textOf(body.effects) == "console");
     auto const& caller = exported.effects.bodies.at(nodeOf(exported, "g"));
@@ -355,9 +410,8 @@ TEST_CASE("EffectInference: callers count what a function declares", "[frontend]
 
 TEST_CASE("EffectInference: the value of a module is no call", "[frontend][effects]")
 {
-    auto const file = analysed("let p: str -> unit uses console = (println _)\n",
-                               {},
-                               endo::typedtree::FileKind::Module);
+    auto const file =
+        analysed("let p: str -> unit uses console = (println _)\n", {}, endo::typedtree::FileKind::Module);
     CHECK(mainOf(file) == "none");
     CHECK(arrowsOf(file, "p") == "console");
     CHECK(mismatchesOf(file).empty());
@@ -498,4 +552,58 @@ TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]"
         auto const shorter = std::max(timeFor(half), Shortest);
         CHECK(timeFor(2 * half) < MaxGrowth * shorter);
     }
+}
+
+TEST_CASE("EffectInference: what the code of the library does is what it declares", "[frontend][effects]")
+{
+    for (auto const& [name, file]: builtInLibrary().files)
+    {
+        INFO(name);
+        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        CHECK(mismatchesOf({ .source = {}, .effects = effects }).empty());
+        for (auto const& binding: file.resolved.bindings)
+        {
+            auto const body = effects.bodies.find(binding.node);
+            auto const* const known =
+                builtInLibrary().catalogue.findFunction(libraryNameOf(name, binding.name));
+            if (body == effects.bodies.end() || known == nullptr || known->arity == 0)
+                continue;
+            INFO(binding.name);
+            auto const declared = effectsAtArgument(known->type, known->effects, known->arity);
+            auto const& real = body->second.effects;
+            CHECK(real.own.isSubsetOf(declared.own));
+            CHECK(std::ranges::includes(declared.ofParameters, real.ofParameters));
+        }
+    }
+}
+
+TEST_CASE("EffectInference: the programs of the repository lose no effect", "[frontend][effects]")
+{
+    auto count = 0;
+    for (auto const& program: syntax::testing::corpus(ENDO_STRICT_TESTS_DIR))
+    {
+        INFO(program.name);
+        auto const file = inferred(program.source);
+        if (!file.diagnostics.empty())
+            continue;
+        ++count;
+        auto const effects = inferEffects(file.file, {}, Catalogue::builtIn(), {});
+        // What a program mentions, it mostly does. This finds an effect that gets lost on a way of which no
+        // other test thinks.
+        auto mentioned = endo::typedtree::EffectSet {};
+        auto const add = [&](Target const& target) {
+            auto const* const builtin = std::get_if<BuiltinRef>(&target);
+            auto const* const function =
+                builtin == nullptr ? nullptr : Catalogue::builtIn().findFunction(builtin->name);
+            if (function != nullptr)
+                for (auto const& arrow: function->effects.arrows)
+                    mentioned = mentioned | arrow.own;
+        };
+        for (auto const& [node, target]: file.file.resolved.targets)
+            add(target);
+        for (auto const& [node, member]: file.file.members)
+            add(member.function);
+        CHECK(toString(mentioned - withImplied(effects.main.complete)) == "none");
+    }
+    CHECK(count > 1000);
 }

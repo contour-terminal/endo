@@ -27,9 +27,10 @@ namespace
     [[nodiscard]] std::vector<ArrowEffects> arrowsFrom(EffectScheme const& scheme)
     {
         return scheme.arrows | std::views::transform([](LatentEffects const& each) {
-                   return ArrowEffects {
-                       .declared = each.own, .real = each.own, .ofParameters = each.ofParameters, .written = {}
-                   };
+                   return ArrowEffects { .declared = each.own,
+                                         .real = each.own,
+                                         .ofParameters = each.ofParameters,
+                                         .written = {} };
                })
                | std::ranges::to<std::vector>();
     }
@@ -87,32 +88,32 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::Placeh
 
 EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, SourceRange range)
 {
-    return std::visit(
-        Overloaded {
-            [&](LocalRef const& ref) {
-                auto const known = _locals.find(ref.local);
-                return known == _locals.end() ? Value {} : useShared(node, known->second);
-            },
-            [&](TopLevelRef const& ref) {
-                auto const index = std::to_underlying(ref.binding);
-                auto const& binding = _file.resolved.bindings[index];
-                if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
-                    return readProperty(binding.name, typeOf(node), range);
-                if (auto const shared = _group.find(ref.binding); shared != _group.end())
-                    return useShared(node, shared->second);
-                if (isVariable(target))
-                    useVariable(binding.name, range);
-                return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name) : Value {};
-            },
-            [&](ImportRef const& ref) { return useImport(node, ref, range); },
-            [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
-            [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
-            [&](CaseRef const& ref) { return useCase(node, ref); },
-            [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
-            // It belongs to a condition.
-            [&](ConditionRef const& /*ref*/) { return Value {}; },
-        },
-        target);
+    return std::visit(Overloaded {
+                          [&](LocalRef const& ref) {
+                              auto const known = _locals.find(ref.local);
+                              return known == _locals.end() ? Value {} : useShared(node, known->second);
+                          },
+                          [&](TopLevelRef const& ref) {
+                              auto const index = std::to_underlying(ref.binding);
+                              auto const& binding = _file.resolved.bindings[index];
+                              if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
+                                  return readProperty(binding.name, typeOf(node), range);
+                              if (auto const shared = _group.find(ref.binding); shared != _group.end())
+                                  return useShared(node, shared->second);
+                              if (isVariable(target))
+                                  useVariable(binding.name, range);
+                              return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name)
+                                                      : Value {};
+                          },
+                          [&](ImportRef const& ref) { return useImport(node, ref, range); },
+                          [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
+                          [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
+                          [&](CaseRef const& ref) { return useCase(node, ref); },
+                          [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
+                          // It belongs to a condition.
+                          [&](ConditionRef const& /*ref*/) { return Value {}; },
+                      },
+                      target);
 }
 
 EffectWalk::Value EffectWalk::useShared(syntax::NodeId node, SharedName const& name)
@@ -279,11 +280,10 @@ EffectWalk::Value EffectWalk::useConversion(syntax::NodeId node, TypeRef const& 
             shapes.push_back(number != nullptr && number->index < variables.size() ? variables[number->index]
                                                                                    : PlainShape);
         }
-    auto const base = _shapes
-                          .base(name,
-                                shapes,
-                                { .kind = EffectMismatch::Kind::Argument, .allowed = {}, .taker = type.name })
-                          .value_or(PlainShape);
+    auto const base =
+        _shapes
+            .base(name, shapes, { .kind = EffectMismatch::Kind::Argument, .allowed = {}, .taker = type.name })
+            .value_or(PlainShape);
     auto const whole = result == ShapeKind::Option ? _shapes.make(ShapeKind::Option, { base }) : base;
     return { .shape = _shapes.make(ShapeKind::Function, { base, whole }), .passing = Passing::Next };
 }
@@ -460,9 +460,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Placeholde
     auto const body = _graph.addNode();
     auto result = PlainShape;
     _placeholders.push_back(parameter);
-    within(body, [&] {
-        result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
-    });
+    within(body,
+           [&] { result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); }); });
     _placeholders.pop_back();
     if (name)
     {
@@ -488,7 +487,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Seq const&
 {
     auto const* const type = typeAt(expr.id);
     auto const* const sequence = type == nullptr ? nullptr : std::get_if<typedtree::SeqType>(type);
-    auto const element = _shapes.fresh(sequence == nullptr ? std::nullopt : std::optional { sequence->element });
+    auto const element =
+        _shapes.fresh(sequence == nullptr ? std::nullopt : std::optional { sequence->element });
     auto const body = _shapes.limited({ .kind = EffectMismatch::Kind::Seq,
                                         .allowed = { typedtree::Effect::Diverge },
                                         .taker = {},
