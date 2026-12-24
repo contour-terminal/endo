@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -53,6 +54,10 @@ class ShellProperties
     /// @param name The name of a property.
     /// @return Its value; nothing if there is no such property.
     [[nodiscard]] virtual std::optional<PropertyValue> get(std::string_view name) noexcept = 0;
+
+    /// @return The names of the properties that are put back when a directory config is left. One that
+    ///         changes others stands in front of them. The names outlive this object.
+    [[nodiscard]] virtual std::span<std::string_view const> names() const noexcept { return {}; }
 };
 
 } // namespace endo::runtime
