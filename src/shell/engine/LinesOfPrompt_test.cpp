@@ -108,6 +108,57 @@ TEST_CASE("LinesOfPrompt.export")
     CHECK(prompt("export A=; echo \"[$A]\"") == "[]\n");
 }
 
+TEST_CASE("LinesOfPrompt.export_computes_all_values_first")
+{
+    auto prompt = Prompt {};
+    CHECK(prompt(R"(export A=1 B=$(echo (env "A" ?| "none")); echo $A $B)") == "1 none\n");
+    CHECK(prompt(R"(export A=2 B=$(echo (env "A" ?| "none")) C=3; echo $A $B $C)") == "2 1 3\n");
+    // If one of them fails, none is set.
+    std::ignore = prompt("export A=new B=$(endo-test-program exit 3) C=new");
+    CHECK(prompt.last.exitCode == 3);
+    CHECK(prompt("echo $A $B $C") == "2 1 3\n");
+    std::ignore = prompt("export A=$(endo-test-program exit 3) B=new");
+    CHECK(prompt("echo $A $B $C") == "2 1 3\n");
+    // Names of the user stay what they are.
+    CHECK(prompt("let value1 = \"mine\"").empty());
+    CHECK(prompt("export A=x B=$(echo (value1)); echo $B; println value1") == "mine\nmine\n");
+}
+
+TEST_CASE("LinesOfPrompt.functions_behind_a_pipe")
+{
+    auto prompt = Prompt {};
+    // There is no such program, but a function of the library.
+    CHECK(prompt("echo a | toUpper") == "'toUpper' was not found, but it is a function: write | (toUpper)\n");
+    CHECK(prompt.last.exitCode == 127);
+    CHECK(prompt("echo a | nosuch") == "'nosuch' was not found\n");
+    CHECK(prompt("echo a | (toUpper)") == "A\n");
+    // A program of this name runs, with a warning only for a function of the user.
+    CHECK(prompt("echo a | endo-test-program") == "\n");
+    CHECK(prompt("let wc (s: str) = s").empty());
+    CHECK_THAT(prompt("echo a | wc -l"), ContainsSubstring("'wc' is a function, but this runs the program"));
+    CHECK(prompt("(\"a\" |> println) && println \"b\"") == "a\nb\n");
+    CHECK(prompt("(\"nosuch\" |> File.readAll) && println \"b\"").contains("b\n") == false);
+}
+
+TEST_CASE("LinesOfPrompt.nothing_runs_that_is_not_meant")
+{
+    auto prompt = Prompt {};
+    CHECK(prompt("let log a b = println $\"{a}{b}\"").empty());
+    CHECK(prompt("export V=1").empty());
+    for (auto const* const line: { "echo a; log \"x\" & echo b",
+                                   "echo a; endo-test-program http://x/?a=1&echo b",
+                                   "echo a; echo $(cd / && echo b)",
+                                   "echo a; echo $(unset V)" })
+    {
+        CAPTURE(line);
+        auto const text = prompt(line);
+        CHECK_FALSE(text.starts_with("a\n"));
+        CHECK(prompt.last.exitCode == 1);
+        CHECK(prompt.around.jobs.list().empty());
+    }
+    CHECK(prompt("echo $V") == "1\n");
+}
+
 TEST_CASE("LinesOfPrompt.unset")
 {
     auto prompt = Prompt {};

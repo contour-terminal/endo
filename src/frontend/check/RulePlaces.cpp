@@ -125,11 +125,21 @@ namespace
                 around(), [](Surrounding each) { return std::ranges::contains(std::span { NoExit }, each); });
         }
 
+        /// @return What is around the place that a command for top-level code cannot stand in; empty if
+        ///         nothing is.
+        [[nodiscard]] std::string_view borderOfTopLevel() const
+        {
+            if (isInFunction())
+                return "a function";
+            return std::ranges::contains(around(), Surrounding::Module) ? "a module" : std::string_view {};
+        }
+
         /// Reports a command of the prompt that is only for top-level code.
         void checkScope(syntax::CommandExpr const& node)
         {
             // In a file, all commands of the prompt have been reported.
-            if (_input.part == nullptr || !isInFunction())
+            auto const border = borderOfTopLevel();
+            if (_input.part == nullptr || border.empty())
                 return;
             for (auto const& stage: node.stages)
             {
@@ -137,7 +147,7 @@ namespace
                 auto const* const builtin = program == nullptr ? nullptr : builtinCommandOf(*program);
                 if (builtin != nullptr && builtin->scope != CommandScope::Everywhere)
                     _reports.error(program->program.range,
-                                   std::format("'{}' cannot run in a function", builtin->name),
+                                   std::format("'{}' cannot run in {}", builtin->name, border),
                                    builtin->scope == CommandScope::TopLevel
                                        ? "write 'import' to use the definitions of another file"
                                        : "write it on a line of its own");

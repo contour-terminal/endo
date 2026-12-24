@@ -214,11 +214,20 @@ TEST_CASE("PromptAlias: a program behind '|' with the name of a function", "[fro
                  "the program, write '&' in front of the command");
     }
     for (auto const* const line:
-         { "& echo a | sort", "echo a | wc", "echo sort | f", "echo a | 'sort'", "sort a" })
+         { "& echo a | sort", "echo a | wc", "echo sort | cat", "echo a | 'sort'", "sort a" })
     {
         CAPTURE(line);
         CHECK_FALSE(prompt.read(line).contains("->"));
     }
+    CHECK(prompt.read("echo a | f") == "'f' is a function, but this runs the program 'f' -> write | (f)");
+    CHECK(prompt.read("echo a | f b | wc")
+          == "'f' is a function, but this runs the program 'f' -> write | (f …)");
+    CHECK(Prompt { "let now2 () = 3\n" }.read("echo a | now2")
+          == "'now2' is a function, but this runs the program 'now2' -> it reads no input; if you mean the "
+             "program, write '&' in front of the command");
+    // Those of the library have names that programs have, too.
+    CHECK_FALSE(prompt.read("echo a | head").contains("->"));
+    CHECK_FALSE(prompt.read("echo a | toUpper").contains("->"));
 }
 
 TEST_CASE("PromptAlias: a name of the user comes before a command", "[frontend][prompt][alias]")

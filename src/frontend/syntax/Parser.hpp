@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Natives.hpp>
@@ -662,6 +663,9 @@ class Parser
     void checkPathInComment();
     [[nodiscard]] LinePart parsePart(Joiner joiner);
     void placeInBackground(Item& item, Joiner joiner);
+    void failBackgroundValue();
+    [[nodiscard]] bool isBehindValueOfPart() const noexcept;
+    void checkAddress(SourceRange const& word);
     [[nodiscard]] Item parseBareValue();
     [[nodiscard]] Item parseBareCommand();
     [[nodiscard]] Item finishCommand(SourceRange const& start, CommandExpr read);
@@ -724,6 +728,7 @@ class Parser
 
     void checkSubstitutionEnd();
     void checkSubstitutedFunction();
+    [[nodiscard]] bool failShellCommand(SyntaxToken const& program);
     void checkVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeVariable(std::string_view name, SourceRange const& range);
     [[nodiscard]] ExprPtr makeBuiltinCall(std::string_view function,
@@ -749,6 +754,8 @@ class Parser
     [[nodiscard]] ExprPtr parseCommand();
     [[nodiscard]] CommandExpr readCommand();
     void warnOfFunction(ProgramStage const& stage);
+    [[nodiscard]] static BuiltinCommand const* builtinOf(ProgramStage const& stage) noexcept;
+    [[nodiscard]] std::string quotedExpansion(SourceRange const& word) const;
     [[nodiscard]] CommandExpr readStages(CommandExpr command, std::string_view opener);
     void returnToCommand();
     void leaveCommand();
