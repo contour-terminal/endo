@@ -652,6 +652,18 @@ std::vector<NativeFunction> systemFunctions()
 
 namespace
 {
+    /// `Command.data`: what it gets. The code of a `command` knows from the call that the value was computed.
+    string commandData(Text text)
+    {
+        return string { text };
+    }
+
+    /// `Command.dataWords`: the same for a list.
+    vector<string> commandDataWords(Texts words)
+    {
+        return { words.begin(), words.end() };
+    }
+
     /// `Prompt.words`: what stands between blanks, tabs and line breaks.
     vector<string> splitWords(Text text)
     {
@@ -779,6 +791,8 @@ namespace
 std::vector<NativeFunction> promptNatives()
 {
     return {
+        native("Command.data", commandData),
+        native("Command.dataWords", commandDataWords),
         native("Prompt.words", splitWords),
         native("Prompt.expand", expandPattern),
         native("Shell.bind", bindKey),

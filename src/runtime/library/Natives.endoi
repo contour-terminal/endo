@@ -137,6 +137,12 @@ val Command.quote : str -> str
 /// never the empty text.
 val Command.home : str -> str uses env
 
+/// The argument itself. `endo` calls it for a computed argument of a built-in command, which is then never an option.
+val Command.data : str -> str
+
+/// The list itself. The same for the words that the prompt has divided `$(…)` and `$NAME` into.
+val Command.dataWords : list<str> -> list<str>
+
 /// The text with a line feed at its end. Unchanged if it is empty or already ends with one.
 val Command.endLine : str -> str
 
