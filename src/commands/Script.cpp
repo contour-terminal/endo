@@ -44,15 +44,15 @@ namespace
 
     /// Reads the arguments of a command without options, except for help.
     /// @return The operands, or nothing for help; or the first option, which it does not know.
-    [[nodiscard]] std::expected<std::optional<std::vector<std::string>>, std::string> parseOperands(
-        std::span<std::string const> arguments)
+    [[nodiscard]] std::expected<std::optional<std::vector<CommandWord>>, std::string> parseOperands(
+        std::span<CommandWord const> arguments)
     {
-        auto const options = arguments.subspan(1) | std::views::take_while([](std::string const& argument) {
-                                 return argument != "--";
+        auto const options = arguments.subspan(1) | std::views::take_while([](CommandWord const& argument) {
+                                 return !argument.isEndOfOptions();
                              });
         for (auto const& argument: options)
-            if (argument.starts_with('-') && argument.size() > 1 && argument != "-h" && argument != "--help")
-                return std::unexpected(argument);
+            if (argument.isOption() && !argument.is("-h") && !argument.is("--help"))
+                return std::unexpected(argument.text);
         return operandsUnlessHelp(arguments);
     }
 } // namespace
@@ -61,7 +61,7 @@ namespace
 // ls
 // ---------------------------------------------------------------------------
 
-int runLs(Context& context, std::span<std::string const> arguments)
+int runLs(Context& context, std::span<CommandWord const> arguments)
 {
     auto operands = parseOperands(arguments);
     if (!operands)
@@ -72,7 +72,7 @@ int runLs(Context& context, std::span<std::string const> arguments)
     if (!*operands)
         return showHelp(context, "ls");
     if ((*operands)->empty())
-        (*operands)->emplace_back(".");
+        (*operands)->push_back(CommandWord { .text = "." });
 
     // With several operands, a name alone would not say which directory it is from.
     auto const showsDirectory = (*operands)->size() > 1;
@@ -81,8 +81,9 @@ int runLs(Context& context, std::span<std::string const> arguments)
         context.error(std::format("ls: {}", message));
         exitCode = 1;
     };
-    for (auto const& path: **operands)
+    for (auto const& word: **operands)
     {
+        auto const& path = word.text;
         if (context.stop())
             return StoppedExitCode;
         auto output = std::string {};
@@ -147,14 +148,14 @@ namespace
     }
 } // namespace
 
-int runPs(Context& context, std::span<std::string const> arguments)
+int runPs(Context& context, std::span<CommandWord const> arguments)
 {
     auto const operands = parseOperands(arguments);
     if (operands && !*operands)
         return showHelp(context, "ps");
     if (!operands || !(*operands)->empty())
     {
-        context.error(unknownWordMessage("ps", operands ? (*operands)->front() : operands.error()));
+        context.error(unknownWordMessage("ps", operands ? (*operands)->front().text : operands.error()));
         return 1;
     }
 
@@ -208,17 +209,16 @@ namespace
                                                         "| `1` | One or more programs were not found |\n" };
 } // namespace
 
-int runWhich(Context& context, std::span<std::string const> arguments)
+int runWhich(Context& context, std::span<CommandWord const> arguments)
 {
     auto const parsed = parseInlineArgs(arguments, findCommand("which")->options);
     auto const& names = parsed.positionalArgs;
     // The parser takes an option that it does not know for an operand.
     auto const beforeMarker = names | std::views::take(parsed.endOfOptionsAt.value_or(names.size()));
-    auto const unknown =
-        std::ranges::find_if(beforeMarker, [](std::string const& name) { return name.starts_with('-'); });
+    auto const unknown = std::ranges::find_if(beforeMarker, &CommandWord::isOption);
     if (unknown != beforeMarker.end())
     {
-        context.error(unknownWordMessage("which", *unknown));
+        context.error(unknownWordMessage("which", unknown->text));
         return 1;
     }
     if (parsed.helpRequested || names.empty())
@@ -229,8 +229,9 @@ int runWhich(Context& context, std::span<std::string const> arguments)
         context.error("which: --read-alias: aliases not yet implemented");
 
     auto exitCode = 0;
-    for (auto const& name: names)
+    for (auto const& word: names)
     {
+        auto const& name = word.text;
         auto output = std::string {};
         if (auto const first = platform::findProgram(context.environment, context.files, name))
         {
@@ -261,7 +262,7 @@ int runWhich(Context& context, std::span<std::string const> arguments)
 // read
 // ---------------------------------------------------------------------------
 
-int runRead(Context& context, std::span<std::string const> arguments)
+int runRead(Context& context, std::span<CommandWord const> arguments)
 {
     auto const operands = parseOperands(arguments);
     if (!operands)
@@ -275,7 +276,7 @@ int runRead(Context& context, std::span<std::string const> arguments)
     {
         context.error(
             std::format("read: cannot set '{}': it passes the line on instead, as in `let line = (& read)?`",
-                        (*operands)->front()));
+                        (*operands)->front().text));
         return 1;
     }
 
@@ -360,7 +361,7 @@ namespace
     };
 } // namespace
 
-int runCd(Context& context, std::span<std::string const> arguments)
+int runCd(Context& context, std::span<CommandWord const> arguments)
 {
     auto const fail = [&context](std::string_view reason) {
         context.error(std::format("cd: {}", reason));
@@ -386,7 +387,7 @@ int runCd(Context& context, std::span<std::string const> arguments)
             return fail("HOME not set");
         target = *home;
     }
-    else if (target = (*operands)->front(); target == "-")
+    else if (target = (*operands)->front().text; (*operands)->front().isStandardInput())
     {
         target = variables.get("OLDPWD").value_or("");
         if (target.empty())

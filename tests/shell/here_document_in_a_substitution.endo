@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A here-document inside of $(…), as in git commit -m
+# expect: it's "done"
+# mode: prompt
+
+echo "$(cat <<'EOF'
+it's "done"
+EOF
+)"

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A here-document in front of a pipe
+# expect: a
+# expect: b
+# mode: prompt
+
+cat <<EOF | cat
+a
+b
+EOF

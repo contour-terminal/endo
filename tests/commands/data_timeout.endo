@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A value is no option either to a command of the system that timeout runs in place of a built-in one
+# expect: exit 2: rm: '-rf' comes from a value, so it cannot be passed to the rm of the system, which would take it as an option; write './-rf' if it is a file, or ...(["-rf"]) if it is meant as an option
+# expect: true true
+# expect: exit 2: rm: '-rf' comes from a value, so it cannot be passed to the rm of the system, which would take it as an option; write './-rf' if it is a file, or ...(["-rf"]) if it is meant as an option
+# expect: true true
+# expect: --oneline
+# expect: -- --oneline
+# expect: removed
+# expect: true false
+# mode: check
+# only-on: posix
+
+uses console, process, fs.read, fs.write
+
+let show (result: result<str, Error>) =
+    match result with
+    | Ok _ -> println "removed"
+    | Error e -> println $"exit {e.code}: {e.message}"
+
+let left () = println $"{File.exists "-rf"} {File.exists "d/file"}"
+
+& mkdir d
+ignore (File.writeAll "d/file" "")
+ignore (File.writeAll "-rf" "")
+
+let run (option: str) =
+    show (& timeout 20 rm (option) d)
+    left ()
+    // Also not under the name of a command that is a value.
+    let command = "rm"
+    show (& timeout 20 (command) $"{option}" d)
+    left ()
+
+run "-rf"
+// A program from outside gets every value as it is, and each written '--', too.
+let option = "--oneline"
+& timeout 20 /bin/echo (option)
+& timeout 20 /bin/echo -- (option)
+// Whoever writes an option means it.
+show (& timeout 20 rm -r d)
+left ()

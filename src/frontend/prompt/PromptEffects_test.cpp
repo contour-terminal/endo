@@ -77,6 +77,18 @@ TEST_CASE("PromptEffects: forms that only the prompt has", "[frontend][prompt][e
              { .line = "let x = (& echo a)", .effects = "none" },
              { .line = "let x = (& echo a >&2)", .effects = "console" },
              { .line = "let x = (& echo a 2>&1)", .effects = "none" },
+             // The words of a `$NAME` or `$(command)` are names, but there may be none.
+             { .line = "let x = (& cat $(ls) a.txt)", .effects = "fs.read" },
+             { .line = "let x = (& cat $f a.txt)", .effects = "fs.read, env" },
+             { .line = "let x = (& cat $(ls))", .effects = "console, fs.read" },
+             { .line = "let x = (& cat a.txt $(ls))", .effects = "fs.read" },
+             { .line = "let x = (& cat - $(ls) a.txt)", .effects = "console, fs.read" },
+             { .line = "let x = (& cat ...([\"a\"]) $(ls) a.txt)", .effects = "console, fs.read" },
+             { .line = "let x = (& cat -- $(ls) a.txt)", .effects = "fs.read" },
+             { .line = "let x = (& head -n $(echo 5) a.txt)", .effects = "console, fs.read" },
+             { .line = "let x = (& head -n $(echo 5) a.txt b.txt)", .effects = "fs.read" },
+             { .line = "let x = (& head -n 5 $(echo a) a.txt)", .effects = "fs.read" },
+             { .line = "let x = (& grep $(echo a) a.txt)", .effects = "console, fs.read" },
              // A job belongs to the session.
              { .line = "sleep 5 &", .effects = "console, process, clock, state" },
              { .line = "make &", .effects = "process, state" },

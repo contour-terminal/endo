@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <commands/CommandError.hpp>
+#include <commands/CommandWord.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 
 /// @file SessionFiles.hpp
@@ -125,7 +126,7 @@ class SessionFiles final: public PartFollower
     /// @param arguments Its arguments, without its name.
     /// @return What it prints, with line ends; or what is wrong.
     [[nodiscard]] std::expected<std::string, commands::CommandError> runDirconfig(
-        std::span<std::string const> arguments);
+        std::span<commands::CommandWord const> arguments);
 
   private:
     using Answer = std::expected<std::string, commands::CommandError>;

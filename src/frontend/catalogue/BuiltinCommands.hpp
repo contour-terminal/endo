@@ -49,6 +49,7 @@ struct BuiltinCommand
     /// What it can do with any of its options. That it writes its result to where the pipeline goes is not in
     /// here, nor that it reads its input or reports an error.
     typedtree::EffectSet effects;
+    bool runsProgram = false; ///< Whether it runs a program, whose name and arguments stand behind its own.
 };
 
 /// The built-in commands, sorted by name. The shell has the implementations; a test there compares its table
@@ -151,7 +152,7 @@ inline constexpr auto BuiltinCommands = [] {
           .effects = { Process, State } },
         { .name = "tail", .use = CommandUse::Files, .effects = { FsRead, Diverge } },
         { .name = "tee", .use = CommandUse::Files, .effects = { FsWrite } },
-        { .name = "timeout", .use = CommandUse::Files, .effects = { Process } },
+        { .name = "timeout", .use = CommandUse::Files, .effects = { Process }, .runsProgram = true },
         { .name = "touch", .use = CommandUse::Files, .effects = { FsWrite } },
         { .name = "tr", .use = CommandUse::Files, .effects = {} },
         { .name = "uname", .use = CommandUse::Files, .effects = { Env } },

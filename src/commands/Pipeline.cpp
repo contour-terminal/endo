@@ -23,6 +23,7 @@
 #include <utility>
 
 #include <commands/BuiltinProcess.hpp>
+#include <commands/CommandWord.hpp>
 #include <commands/Endings.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/JobPlan.hpp>
@@ -137,7 +138,7 @@ namespace
     struct PreparedStage
     {
         std::string name;                            ///< As it was written.
-        std::vector<std::string> arguments;          ///< Without the name; patterns are expanded.
+        std::vector<CommandWord> arguments;          ///< Without the name; patterns are expanded.
         CommandDescription const* command = nullptr; ///< Null for a program.
         std::filesystem::path program;               ///< The file of a program.
         Streams streams;                             ///< Where it reads and writes.
@@ -165,16 +166,45 @@ namespace
         return press == Interrupt::Abandon ? Refusal { Abandoned {} } : Refusal { Stopped {} };
     }
 
-    /// Turns arguments into texts.
-    std::expected<std::vector<std::string>, Refusal> expandArguments(std::span<Argument const> arguments,
+    /// What is said if the program of the system must not get a word.
+    std::string whyNotPassedOn(std::string_view name, WordNotPassedOn const& refused)
+    {
+        auto const start = std::format(
+            "{0}: '{1}' comes from a value, so it cannot be passed to the {0} of the system, which would ",
+            name,
+            refused.word->text);
+        if (!refused.would.empty())
+            return start + std::string { refused.would };
+        return start
+               + std::format(
+                   "take it as an option; write './{}' if it is a file, or {} if it is meant as an option",
+                   refused.word->text,
+                   refused.word->howToPassAsOption());
+    }
+
+    /// Where a word comes from that stands for itself.
+    WordOrigin originOf(ArgumentKind kind)
+    {
+        switch (kind)
+        {
+            case ArgumentKind::Data: return WordOrigin::Data;
+            case ArgumentKind::Split: return WordOrigin::Split;
+            case ArgumentKind::Text:
+            case ArgumentKind::Pattern: break;
+        }
+        return WordOrigin::Written;
+    }
+
+    /// Turns arguments into words.
+    std::expected<std::vector<CommandWord>, Refusal> expandArguments(std::span<Argument const> arguments,
                                                                      Services& services)
     {
-        auto result = std::vector<std::string> {};
+        auto result = std::vector<CommandWord> {};
         for (auto const& argument: arguments)
         {
-            if (argument.kind == ArgumentKind::Text)
+            if (argument.kind != ArgumentKind::Pattern)
             {
-                result.push_back(argument.text);
+                result.push_back(CommandWord { .text = argument.text, .origin = originOf(argument.kind) });
                 continue;
             }
             auto const directory = currentDirectory(services.workingDirectory);
@@ -190,7 +220,9 @@ namespace
             if (!files)
                 return std::unexpected(
                     std::visit([](auto& reason) { return Refusal { std::move(reason) }; }, files.error()));
-            std::ranges::move(*files, std::back_inserter(result));
+            std::ranges::transform(*files, std::back_inserter(result), [](std::string& file) {
+                return CommandWord { .text = std::move(file) };
+            });
         }
         return result;
     }
@@ -216,13 +248,34 @@ namespace
             auto const& stage = pipeline.stages[index];
             if (hasZero(stage.name))
                 return refuse("cannot start a program whose name contains the code point 0");
-            if (std::ranges::any_of(stages[index].arguments, hasZero))
+            if (std::ranges::any_of(stages[index].arguments, hasZero, &CommandWord::text))
                 return refuse(
                     std::format("cannot start '{}': an argument contains the code point 0", stage.name));
             if (std::ranges::any_of(stage.redirects, hasZero, &Redirect::target))
                 return refuse("cannot open a file whose name contains the code point 0");
         }
         return std::nullopt;
+    }
+
+    constexpr auto WrongUsage = std::int64_t { 2 };
+
+    /// A program from outside gets each word as it is. But if a command such as `timeout` runs the program of
+    /// the system in place of a built-in command, no value may become an option that is none without it.
+    /// @param command The command that runs a program.
+    /// @param arguments Its arguments.
+    /// @return What is said if that program must not get one of them.
+    std::optional<std::string> whyNotRunBy(CommandDescription const& command,
+                                           std::span<CommandWord const> arguments)
+    {
+        if (command.programOf == nullptr)
+            return std::nullopt;
+        auto const words = command.programOf(arguments);
+        auto const* const replaced = words.empty() ? nullptr : findCommand(words.front().text);
+        if (replaced == nullptr)
+            return std::nullopt;
+        return findWordNotPassedOn(*replaced, std::span { words }.subspan(1))
+            .transform(
+                [&](WordNotPassedOn const& refused) { return whyNotPassedOn(replaced->name, refused); });
     }
 
     /// Finds what runs a stage, and completes its arguments.
@@ -255,9 +308,16 @@ namespace
             // what it does not know.
             if (wantsSystemProgram(*prepared.command, prepared.arguments))
                 found = programs();
+            // Nothing has run yet, also not for a job.
+            if (!found.empty())
+                if (auto const refused = findWordNotPassedOn(*prepared.command, prepared.arguments))
+                    return std::unexpected(
+                        CommandError { .code = WrongUsage, .message = whyNotPassedOn(stage.name, *refused) });
         }
         if (stage.kind == StageKind::Builtin && found.empty())
         {
+            if (auto refused = whyNotRunBy(*prepared.command, prepared.arguments))
+                return std::unexpected(CommandError { .code = WrongUsage, .message = std::move(*refused) });
             if (prepared.command->changesProcess && placement == Placement::Background)
                 return std::unexpected(
                     CommandError { .code = NotStarted,
@@ -280,7 +340,7 @@ namespace
         prepared.program = std::move(found.front());
         if (auto const text = core::pathToUtf8(prepared.program); platform::isEndoScript(text))
         {
-            prepared.arguments.insert(prepared.arguments.begin(), text);
+            prepared.arguments.insert(prepared.arguments.begin(), CommandWord { .text = text });
             prepared.program = services.endoProgram;
         }
         return {};
@@ -587,7 +647,7 @@ namespace
     {
         auto config = platform::SpawnConfig {};
         config.program = std::move(stage.program);
-        config.arguments = std::move(stage.arguments);
+        config.arguments = textsOf(stage.arguments);
         config.stdinFd = stage.streams.input->handle();
         config.stdoutFd = stage.streams.output->handle();
         config.stderrFd = stage.streams.errors->handle();
@@ -914,7 +974,7 @@ namespace
     {
         // The commands expect their name first.
         auto arguments = stage.arguments;
-        arguments.emplace(arguments.begin(), stage.name);
+        arguments.insert(arguments.begin(), CommandWord { .text = stage.name });
         // A command that runs a program passes each press on to it. It tells two of them apart by a no in
         // between.
         auto const runsProgram = stage.command->spawnsChild;
@@ -1119,7 +1179,7 @@ namespace
     {
         auto const isStopping = std::function<bool()> { [] { return false; } };
         auto arguments = stage.arguments;
-        arguments.emplace(arguments.begin(), stage.name);
+        arguments.insert(arguments.begin(), CommandWord { .text = stage.name });
         try
         {
             auto clipboard = services.makeClipboard();
@@ -1149,9 +1209,10 @@ namespace
         else
         {
             config.program = services.endoProgram;
-            config.arguments = { std::string { BuiltinOption }, stage.name };
+            // Only the words themselves can be passed, so where the data ones are goes with the option.
+            config.arguments = { builtinOption(stage.arguments), stage.name };
         }
-        std::ranges::move(stage.arguments, std::back_inserter(config.arguments));
+        config.arguments.append_range(textsOf(stage.arguments));
         return config;
     }
 
@@ -1163,7 +1224,7 @@ namespace
         {
             text += text.empty() ? stage.name : " | " + stage.name;
             for (auto const& argument: stage.arguments)
-                text += " " + argument;
+                text += " " + argument.text;
         }
         return text;
     }
@@ -1214,7 +1275,7 @@ namespace
     }
 
     /// Does the work of a command of the prompt that is the only stage and writes to the standard output.
-    PipelineResult runAlone(Stage const& stage, std::span<std::string const> arguments, Services& services)
+    PipelineResult runAlone(Stage const& stage, std::span<CommandWord const> arguments, Services& services)
     {
         auto const place = core::platform::isTerminal(services.standard.output) ? OutputPlace::Terminal
                                                                                 : OutputPlace::Elsewhere;

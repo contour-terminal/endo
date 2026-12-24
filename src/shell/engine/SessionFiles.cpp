@@ -629,7 +629,7 @@ std::span<SessionFiles::Subcommand const> SessionFiles::subcommands()
     return All;
 }
 
-SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arguments)
+SessionFiles::Answer SessionFiles::runDirconfig(std::span<commands::CommandWord const> arguments)
 {
     auto const names = [] {
         return subcommands() | std::views::transform(&Subcommand::name) | std::views::join_with('|')
@@ -640,8 +640,9 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
         return mistake("dirconfig: this works only in a line that you type");
     if (arguments.empty())
         return mistake(std::format("usage: dirconfig <{}> [path]", names()));
-    auto const& name = arguments.front();
-    if (name == "-h" || name == "--help")
+    auto const& first = arguments.front();
+    auto const& name = first.text;
+    if (first.is("-h") || first.is("--help"))
     {
         auto help = std::format("usage: dirconfig <{}> [path]\n\n", names());
         for (auto const& subcommand: subcommands())
@@ -657,20 +658,24 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
     if (subcommand == subcommands().end())
         return mistake(
             std::format("dirconfig: unknown subcommand '{}' (use: {})", frontend::printable(name), names()));
-    auto rest = arguments.subspan(1) | std::ranges::to<std::vector>();
+    auto rest = arguments | std::views::drop(1) | std::ranges::to<std::vector>();
+    // Only who writes `--yes` agrees with it, not a value.
+    auto const isYes = [](commands::CommandWord const& word) {
+        return word.is("--yes");
+    };
     auto const consent =
-        subcommand->takesYes && std::erase(rest, "--yes") != 0 ? Consent::Given : Consent::Asked;
-    if (auto const option =
-            std::ranges::find_if(rest, [](std::string const& argument) { return argument.starts_with('-'); });
+        subcommand->takesYes && std::erase_if(rest, isYes) != 0 ? Consent::Given : Consent::Asked;
+    if (auto const option = std::ranges::find_if(rest, &commands::CommandWord::isOption);
         option != rest.end())
         return mistake(std::format(
-            "dirconfig {}: unknown option '{}'", subcommand->name, shown(std::string_view { *option })));
+            "dirconfig {}: unknown option '{}'", subcommand->name, shown(std::string_view { option->text })));
     if (rest.size() > (subcommand->takesPath ? 1U : 0U))
         return mistake(std::format("dirconfig {}: too many arguments", subcommand->name));
     if (!subcommand->takesPath)
         return subcommand->run(*this, {}, consent);
-    return configOf(rest).and_then(
-        [&](std::filesystem::path const& config) { return subcommand->run(*this, config, consent); });
+    return configOf(commands::textsOf(rest)).and_then([&](std::filesystem::path const& config) {
+        return subcommand->run(*this, config, consent);
+    });
 }
 
 std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(

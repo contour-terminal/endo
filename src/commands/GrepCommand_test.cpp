@@ -23,7 +23,7 @@ using namespace endo::grep;
 TEST_CASE("grep.parse.basic_pattern", "[grep]")
 {
     std::vector<std::string> args = { "hello" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->patterns.size() == 1);
     CHECK(result->patterns[0] == "hello");
@@ -33,7 +33,7 @@ TEST_CASE("grep.parse.basic_pattern", "[grep]")
 TEST_CASE("grep.parse.multiple_e_patterns", "[grep]")
 {
     std::vector<std::string> args = { "-e", "pat1", "-e", "pat2" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->patterns.size() == 2);
     CHECK(result->patterns[0] == "pat1");
@@ -43,7 +43,7 @@ TEST_CASE("grep.parse.multiple_e_patterns", "[grep]")
 TEST_CASE("grep.parse.combined_short_flags", "[grep]")
 {
     std::vector<std::string> args = { "-inr", "pattern" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->ignoreCase);
     CHECK(result->lineNumbers);
@@ -54,7 +54,7 @@ TEST_CASE("grep.parse.combined_short_flags", "[grep]")
 TEST_CASE("grep.parse.fixed_strings", "[grep]")
 {
     std::vector<std::string> args = { "-F", "a.b" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->fixedStrings);
 }
@@ -64,7 +64,7 @@ TEST_CASE("grep.parse.context_flags", "[grep]")
     SECTION("-A")
     {
         std::vector<std::string> args = { "-A", "3", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->afterContext == 3);
     }
@@ -72,7 +72,7 @@ TEST_CASE("grep.parse.context_flags", "[grep]")
     SECTION("-B")
     {
         std::vector<std::string> args = { "-B", "2", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->beforeContext == 2);
     }
@@ -80,7 +80,7 @@ TEST_CASE("grep.parse.context_flags", "[grep]")
     SECTION("-C")
     {
         std::vector<std::string> args = { "-C", "5", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->bothContext == 5);
         CHECK(result->effectiveAfterContext() == 5);
@@ -93,7 +93,7 @@ TEST_CASE("grep.parse.max_count", "[grep]")
     SECTION("-m")
     {
         std::vector<std::string> args = { "-m", "10", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->maxCount == 10);
     }
@@ -101,7 +101,7 @@ TEST_CASE("grep.parse.max_count", "[grep]")
     SECTION("--max-count=")
     {
         std::vector<std::string> args = { "--max-count=5", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->maxCount == 5);
     }
@@ -110,7 +110,7 @@ TEST_CASE("grep.parse.max_count", "[grep]")
 TEST_CASE("grep.parse.include_exclude", "[grep]")
 {
     std::vector<std::string> args = { "--include=*.cpp", "--exclude=*.o", "--exclude-dir=build", "pattern" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->includeGlobs.size() == 1);
     CHECK(result->includeGlobs[0] == "*.cpp");
@@ -125,7 +125,7 @@ TEST_CASE("grep.parse.color_modes", "[grep]")
     SECTION("always")
     {
         std::vector<std::string> args = { "--color=always", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->colorMode == ColorMode::Always);
     }
@@ -133,7 +133,7 @@ TEST_CASE("grep.parse.color_modes", "[grep]")
     SECTION("never")
     {
         std::vector<std::string> args = { "--color=never", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->colorMode == ColorMode::Never);
     }
@@ -141,7 +141,7 @@ TEST_CASE("grep.parse.color_modes", "[grep]")
     SECTION("auto")
     {
         std::vector<std::string> args = { "--color=auto", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->colorMode == ColorMode::Auto);
     }
@@ -150,7 +150,7 @@ TEST_CASE("grep.parse.color_modes", "[grep]")
 TEST_CASE("grep.parse.double_dash", "[grep]")
 {
     std::vector<std::string> args = { "--", "-pattern" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->patterns.size() == 1);
     CHECK(result->patterns[0] == "-pattern");
@@ -159,7 +159,7 @@ TEST_CASE("grep.parse.double_dash", "[grep]")
 TEST_CASE("grep.parse.long_equals_syntax", "[grep]")
 {
     std::vector<std::string> args = { "--regexp=PATTERN" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->patterns.size() == 1);
     CHECK(result->patterns[0] == "PATTERN");
@@ -168,7 +168,7 @@ TEST_CASE("grep.parse.long_equals_syntax", "[grep]")
 TEST_CASE("grep.parse.error_missing_pattern", "[grep]")
 {
     std::vector<std::string> args = {};
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     CHECK_FALSE(result.has_value());
     CHECK(result.error().find("no pattern") != std::string::npos);
 }
@@ -176,21 +176,21 @@ TEST_CASE("grep.parse.error_missing_pattern", "[grep]")
 TEST_CASE("grep.parse.error_invalid_num", "[grep]")
 {
     std::vector<std::string> args = { "-A", "foo", "pattern" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     CHECK_FALSE(result.has_value());
 }
 
 TEST_CASE("grep.parse.error_missing_arg", "[grep]")
 {
     std::vector<std::string> args = { "-e" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     CHECK_FALSE(result.has_value());
 }
 
 TEST_CASE("grep.parse.files_after_pattern", "[grep]")
 {
     std::vector<std::string> args = { "pattern", "file1", "file2" };
-    auto result = parseGrepArgs(args);
+    auto result = parseGrepArgs(endo::commands::writtenWords(args));
     REQUIRE(result.has_value());
     CHECK(result->patterns[0] == "pattern");
     CHECK(result->files.size() == 2);
@@ -203,7 +203,7 @@ TEST_CASE("grep.parse.word_and_line_regexp", "[grep]")
     SECTION("-w")
     {
         std::vector<std::string> args = { "-w", "foo" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->wordRegexp);
     }
@@ -211,7 +211,7 @@ TEST_CASE("grep.parse.word_and_line_regexp", "[grep]")
     SECTION("-x")
     {
         std::vector<std::string> args = { "-x", "foo" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->lineRegexp);
     }
@@ -222,7 +222,7 @@ TEST_CASE("grep.parse.quiet_silent", "[grep]")
     SECTION("-q")
     {
         std::vector<std::string> args = { "-q", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->quiet);
     }
@@ -230,7 +230,7 @@ TEST_CASE("grep.parse.quiet_silent", "[grep]")
     SECTION("--quiet")
     {
         std::vector<std::string> args = { "--quiet", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->quiet);
     }
@@ -238,7 +238,7 @@ TEST_CASE("grep.parse.quiet_silent", "[grep]")
     SECTION("--silent")
     {
         std::vector<std::string> args = { "--silent", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->quiet);
     }
@@ -249,7 +249,7 @@ TEST_CASE("grep.parse.filename_modes", "[grep]")
     SECTION("-H")
     {
         std::vector<std::string> args = { "-H", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->filenameMode == FilenameMode::Always);
     }
@@ -257,7 +257,7 @@ TEST_CASE("grep.parse.filename_modes", "[grep]")
     SECTION("-h")
     {
         std::vector<std::string> args = { "-h", "pattern" };
-        auto result = parseGrepArgs(args);
+        auto result = parseGrepArgs(endo::commands::writtenWords(args));
         REQUIRE(result.has_value());
         CHECK(result->filenameMode == FilenameMode::Never);
     }

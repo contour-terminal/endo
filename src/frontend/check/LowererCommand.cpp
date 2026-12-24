@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -38,8 +37,9 @@ struct Lowerer::Pipeline
 /// Something that is computed before a command starts. It becomes one argument or, by braces, several.
 struct Lowerer::Operand
 {
-    SourceRange range;                             ///< Where it stands.
-    std::optional<ExpandedWords> words;            ///< For a word: what it stands for.
+    SourceRange range;                                       ///< Where it stands.
+    syntax::ArgumentKind kind = syntax::ArgumentKind::Value; ///< What it is in the source.
+    std::optional<ExpandedWords> words;                      ///< For a word: what it stands for.
     std::vector<ExprId> computed;                  ///< The values of the computed parts of the words.
     std::vector<typedtree::CommandArgument> parts; ///< What it becomes, one or more.
     std::size_t slot = 0; ///< The place of its first part among those of all operands.
@@ -239,11 +239,11 @@ ExprId Lowerer::textOf(syntax::Expr const& expr)
 
 Lowerer::Operand Lowerer::operandOf(syntax::CommandArgument const& argument)
 {
-    auto operand = Operand { .range = argument.range, .words = {}, .computed = {}, .parts = {} };
+    auto operand =
+        Operand { .range = argument.range, .kind = argument.kind, .words = {}, .computed = {}, .parts = {} };
     if (argument.kind != syntax::ArgumentKind::Word)
     {
-        auto const isList = argument.kind == syntax::ArgumentKind::Splat;
-        auto const value = isList ? lower(*argument.value) : textOf(*argument.value);
+        auto const value = argument.isList() ? lower(*argument.value) : textOf(*argument.value);
         operand.parts.push_back({ .value = value, .pattern = {} });
         return operand;
     }
@@ -300,6 +300,26 @@ void Lowerer::assemble(Operand& operand)
             isPattern ? std::optional { typedtree::CommandPattern { operand.range } } : std::nullopt;
         operand.parts.push_back({ .value = *value, .pattern = pattern });
     }
+}
+
+typedtree::CommandArgument Lowerer::forBuiltinCommand(Operand const& operand, std::size_t index)
+{
+    auto argument = operand.parts[index];
+    auto const mark = [&](CalledFunction function) {
+        auto const type = _tree.expr(argument.value).type;
+        argument.value = callBuiltin(function, {}, { argument.value }, type, operand.range, Position::Inner);
+    };
+    switch (operand.kind)
+    {
+        case syntax::ArgumentKind::Word:
+            if (isData(operand.words->words[index]))
+                mark("Command.data");
+            break;
+        case syntax::ArgumentKind::Value: mark("Command.data"); break;
+        case syntax::ArgumentKind::Words: mark("Command.dataWords"); break;
+        case syntax::ArgumentKind::Splat: break;
+    }
+    return argument;
 }
 
 void Lowerer::arrange(CommandPlan& plan, std::vector<ExprId>& before)
@@ -441,8 +461,14 @@ ExprId Lowerer::command(Pipeline& pipeline,
             if (!std::ranges::contains(_tree.usedCommands(), name))
                 _tree.useCommand(std::string { name });
         }
-        for (auto const argument: planned.arguments)
-            std::ranges::copy(operands[argument].parts, std::back_inserter(stage.arguments));
+        // The marks are the last thing, so that no value that is computed earlier takes one along.
+        for (auto const number: planned.arguments)
+        {
+            auto const& operand = operands[number];
+            for (auto const index: std::views::iota(std::size_t { 0 }, operand.parts.size()))
+                stage.arguments.push_back(planned.program ? operand.parts[index]
+                                                          : forBuiltinCommand(operand, index));
+        }
         for (auto const& [redirect, operand]: planned.targets)
         {
             auto const& row = *syntax::findRow(RedirectRows, redirect->kind, &RedirectRow::source);
@@ -487,7 +513,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::WordList const& node, Po
     for (auto const& [word, operand]: std::views::zip(node.words, plan.operands))
         for (auto const& part: operand.parts)
         {
-            auto const isList = word.kind == syntax::ArgumentKind::Splat;
+            auto const isList = word.isList();
             if (!isList && !part.pattern)
             {
                 single.push_back(part.value);

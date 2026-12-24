@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <array>
 #include <format>
 #include <iterator>
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptStart.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/PromptWords.hpp>
+#include <frontend/syntax/ShellText.hpp>
+#include <frontend/syntax/Table.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -64,6 +69,269 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    /// @return How many bytes a `$(…)` takes that closes in its line; nothing otherwise.
+    [[nodiscard]] std::optional<std::size_t> substitutionLength(std::string_view text)
+    {
+        auto depth = std::size_t { 0 };
+        auto quote = '\0';
+        for (auto position = std::size_t { 1 }; position < text.size(); ++position)
+        {
+            auto const character = text[position];
+            if (character == '\\' && quote != '\'')
+                ++position;
+            else if (quote != '\0')
+                quote = character == quote ? '\0' : quote;
+            else if (character == '"' || character == '\'')
+                quote = character;
+            else if (character == '(')
+                ++depth;
+            else if (character == ')' && --depth == 0)
+                return position + 1;
+        }
+        return std::nullopt;
+    }
+
+    constexpr auto RestBelowHint =
+        std::string_view { "write the rest in a line of its own below the end word" };
+
+    /// What separates one command from the next.
+    struct HereSeparator
+    {
+        std::string_view text;
+        std::string_view openHint; ///< What to do if no command follows; empty if none has to.
+    };
+
+    // Below the end word it would be too late: a typed line runs as soon as that comes.
+    constexpr auto HereSeparators = std::to_array<HereSeparator>({
+        { .text = "&&",
+          .openHint = "write a command behind it, in front of the text, as in cat <<EOF && echo done" },
+        { .text = "||",
+          .openHint = "write a command behind it, in front of the text, as in cat <<EOF || echo failed" },
+        { .text = "|",
+          .openHint = "write a command behind it, in front of the text, as in cat <<EOF | tr a-z A-Z" },
+        { .text = ";", .openHint = {} },
+        { .text = "&", .openHint = {} },
+    });
+
+    /// Walks over the rest of the line of a `<<WORD`.
+    class BehindHereWord
+    {
+      public:
+        BehindHereWord(std::string_view rest, WordScope const& scope) noexcept:
+            _rest { rest }, _scope { scope }
+        {
+        }
+
+        /// @return What must not stand there.
+        [[nodiscard]] std::optional<HereMistake> mistake()
+        {
+            while (_position < _rest.size() && !_mistake)
+                readNext();
+            if (!_mistake && !_openHint.empty())
+                fail("the command behind it, which would stand below the text", _openHint);
+            return _mistake;
+        }
+
+      private:
+        void fail(std::string_view what, std::string_view hint = RestBelowHint) noexcept
+        {
+            _mistake = HereMistake { .what = what, .hint = hint };
+        }
+
+        /// @return What to do about something that is no command: another one can have to stand there.
+        [[nodiscard]] std::string_view hintHere() const noexcept
+        {
+            return _openHint.empty() ? RestBelowHint : _openHint;
+        }
+
+        /// Fails because of a quote that nothing closes. In `// it's`, a comment was meant.
+        void failOpenString() noexcept
+        {
+            if (_slashesHint)
+                fail("a comment", *_slashesHint);
+            else
+                fail("a string that goes on below");
+        }
+
+        void readNext()
+        {
+            auto const rest = _rest.substr(_position);
+            auto const character = rest.front();
+            auto const isBehindBlank = _position == 0 || Blanks.contains(_rest[_position - 1]);
+            if (Blanks.contains(character) || character == '\r')
+            {
+                ++_position;
+            }
+            else if ((character == '#' && (isBehindBlank || _isAtStart)) || rest.starts_with("(*"))
+            {
+                fail("a comment", hintHere());
+            }
+            else if (rest.starts_with("|>"))
+            {
+                fail("'|>'",
+                     "keep the output first: let text = $(cat <<EOF, with the ')' below the end word, and "
+                     "then "
+                     "text |> println");
+            }
+            else if (rest.starts_with("<<<"))
+            {
+                _position += 3;
+            }
+            else if (rest.starts_with("<<"))
+            {
+                _position += readHereOperator(rest).length;
+            }
+            else if (rest.starts_with("&>") || character == '<' || character == '>')
+            {
+                readRedirect(rest);
+            }
+            else if (auto const* const separator = findRowIf(HereSeparators, [&](HereSeparator const& each) {
+                         return rest.starts_with(each.text);
+                     }))
+            {
+                _position += separator->text.size();
+                _openHint = separator->openHint;
+                _isAtStart = true;
+            }
+            else
+            {
+                readWord(rest);
+            }
+        }
+
+        void readRedirect(std::string_view rest) noexcept
+        {
+            auto const length = rest.find_first_not_of("<>&");
+            _position += std::min(length, rest.size());
+        }
+
+        void readWord(std::string_view rest)
+        {
+            auto const character = rest.front();
+            if (_isAtStart)
+            {
+                auto const kind = classifyStart(rest, _scope).kind;
+                auto const isCommand = kind == StartKind::Command || kind == StartKind::Truth
+                                       || kind == StartKind::Export || kind == StartKind::Variables
+                                       || kind == StartKind::Exit;
+                if (!isCommand)
+                {
+                    fail("a definition or an expression", hintHere());
+                    return;
+                }
+            }
+            if (character == '/' && startsLineComment(rest) && !_slashesHint)
+                _slashesHint = hintHere();
+            _isAtStart = false;
+            _openHint = {};
+            if (character == '\\')
+            {
+                if (rest.size() == 1 || rest == "\\\r")
+                    fail("a '\\' at the end",
+                         "write the rest on this line, in front of the text, as in cat <<EOF -n");
+                _position += 2;
+            }
+            else if (character == '"')
+            {
+                auto const length = quotedLength(rest.substr(1));
+                if (!length)
+                    failOpenString();
+                _position += length.value_or(0) + 2;
+            }
+            else if (character == '\'')
+            {
+                auto const end = rest.find('\'', 1);
+                if (end == std::string_view::npos)
+                    failOpenString();
+                _position += end == std::string_view::npos ? rest.size() : end + 1;
+            }
+            else if (rest.starts_with("$("))
+            {
+                auto const length = substitutionLength(rest);
+                if (!length)
+                    fail("a '$(…)' that goes on below");
+                else if (rest.substr(0, *length).contains("<<"))
+                    fail("a '<<' inside of '$(…)'");
+                _position += length.value_or(rest.size());
+            }
+            else if (character == '(' || character == ')')
+            {
+                fail("parentheses");
+            }
+            else
+            {
+                auto const length = rest.find_first_of(" \t\r\\\"'|&;<>()$");
+                _position += std::max(std::min(length, rest.size()), std::size_t { 1 });
+            }
+        }
+
+        std::string_view _rest;
+        WordScope const& _scope;
+        std::size_t _position = 0;
+        std::optional<HereMistake> _mistake;
+        std::string_view _openHint;                   ///< If a command has to follow, what to do without one.
+        std::optional<std::string_view> _slashesHint; ///< Behind a `//`, what to do if it starts a comment.
+        bool _isAtStart = false;                      ///< Whether a command starts here.
+    };
+} // namespace
+
+std::optional<HereMistake> whatCannotFollowHereWord(std::string_view rest, WordScope const& scope)
+{
+    return BehindHereWord { rest, scope }.mistake();
+}
+
+namespace
+{
+    /// The tokens of a bracket.
+    struct BracketTokens
+    {
+        Token open;
+        Token close;
+    };
+
+    constexpr auto Brackets = std::to_array<BracketTokens>({
+        { .open = Token::RndOpen, .close = Token::RndClose },
+        { .open = Token::DollarRndOpen, .close = Token::RndClose },
+        { .open = Token::BracketOpen, .close = Token::BracketClose },
+        { .open = Token::BraceOpen, .close = Token::BraceClose },
+        // The hole of a `$"…"`.
+        { .open = Token::FStringExprStart, .close = Token::FStringExprEnd },
+    });
+
+    /// @param tokens All tokens up to a place that is read without a mistake.
+    /// @return Whether a bracket, `$(` or hole is open behind them; also if they do not fit together, since
+    ///         then nobody knows.
+    [[nodiscard]] bool isInBrackets(std::span<LineToken const> tokens)
+    {
+        auto closers = std::vector<Token> {};
+        for (auto const& token: tokens)
+        {
+            if (auto const* const opened = findRow(Brackets, token.kind, &BracketTokens::open))
+                closers.push_back(opened->close);
+            else if (findRow(Brackets, token.kind, &BracketTokens::close) == nullptr)
+                continue;
+            else if (closers.empty() || closers.back() != token.kind)
+                return true;
+            else
+                closers.pop_back();
+        }
+        return !closers.empty();
+    }
+
+    /// @param behind What follows a `<<WORD` in brackets on its line, without the blanks around it.
+    /// @return What to do about it.
+    [[nodiscard]] std::string hintInBrackets(std::string_view behind)
+    {
+        if (std::string_view { ")]}" }.contains(behind.front()))
+            return "close the bracket in a line below the end word";
+        if (behind == "\\")
+            return "leave the '\\' out, and write the rest below the end word";
+        return std::format("write '{}' in a line below the end word", shownCode(behind));
+    }
+} // namespace
+
 bool takesTextWhenRefused(HereOperator const& operation, WordScope const& scope)
 {
     return operation.delimiter
@@ -80,8 +348,25 @@ namespace
         Joined,   ///< As other shells: behind a `\`, the line goes on.
     };
 
+    /// The raw text does not tell what is a comment, except for a `#` behind a blank in the first line with
+    /// only plain words in front of it: nothing can be open there.
+    /// @param line The first line of a source.
+    /// @return The line without such a comment.
+    [[nodiscard]] std::string_view withoutPlainComment(std::string_view line) noexcept
+    {
+        auto const found = line.find_first_of("#\"'`\\$()[]{}");
+        if (found == std::string_view::npos || line[found] != '#')
+            return line;
+        auto const front = line.substr(0, found);
+        auto const words = withoutBlanksBehind(front);
+        // In `<< #`, the `#` is the end word.
+        auto const isBehindOperator = words.ends_with('<') || words.ends_with("<<-");
+        return words.size() == front.size() || isBehindOperator ? line : front;
+    }
+
     [[nodiscard]] bool isHereTextOpenBy(OperatorLine kind, std::string_view source, WordScope const& scope)
     {
+        auto isFirst = true;
         while (!source.empty())
         {
             auto joined = std::string {};
@@ -98,6 +383,8 @@ namespace
                 joined.pop_back();
             }
             auto line = std::string_view { joined };
+            if (std::exchange(isFirst, false))
+                line = withoutPlainComment(line);
             auto delimiters = std::vector<HereDelimiter> {};
             for (auto at = line.find("<<"); at != std::string_view::npos; at = line.find("<<"))
             {
@@ -401,6 +688,11 @@ ExprPtr Parser::parseHereDocument(TabHandling tabs)
     }
     auto const& delimiter = found->first;
     auto const range = peek().range;
+    // Looked at now, since reading on moves the source.
+    auto const behind =
+        std::string { withoutBlanksBehind(withoutBlanks(_cursor.restOfLine(range).substr(found->second))) };
+    auto const mistake = whatCannotFollowHereWord(_cursor.restOfLine(range).substr(found->second), *_scope);
+    auto const mustEndLine = !behind.empty() && isInBrackets(_taken);
     if (at(Token::DblQuoteStart))
     {
         if (!_cursor.takeQuoted(ReadMode::Command))
@@ -427,6 +719,15 @@ ExprPtr Parser::parseHereDocument(TabHandling tabs)
     readFirst();
     if constexpr (HereDocuments == HereDocumentSupport::Refused)
         refuseHereDocument(range);
+    // The line is incomplete up to the end word all the same, so that its text never runs.
+    if (mustEndLine)
+        fail(range,
+             "inside of brackets and '$(…)', '<<' and its word are the last thing on their line",
+             hintInBrackets(behind));
+    else if (mistake)
+        fail(range,
+             std::format("only more of the command line can follow '<<' and its word, not {}", mistake->what),
+             std::string { mistake->hint });
     // For showing the line, the text is a string: a `#` in it starts no comment.
     if (!raw->text.empty())
         _taken.push_back({ .kind = Token::String, .range = raw->range, .isHereText = true });

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: <<- removes tabs, and a word in quotes can have blanks
+# expect: tabbed
+# expect: spaced
+# mode: prompt
+
+cat <<-EOF
+	tabbed
+	EOF
+cat <<"END OF IT"
+spaced
+END OF IT

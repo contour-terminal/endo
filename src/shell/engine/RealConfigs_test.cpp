@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
@@ -110,7 +111,8 @@ struct Fixture
     /// Allows the config of a folder.
     void allow(std::string const& folder)
     {
-        auto const output = session.runDirconfig({ { "allow", (home / folder).string() } });
+        auto const output = session.runDirconfig(std::vector<endo::commands::CommandWord> {
+            { .text = "allow" }, { .text = (home / folder).string() } });
         CAPTURE((output ? *output : output.error().message));
         REQUIRE(output.has_value());
     }
@@ -210,7 +212,8 @@ TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
     fixture.allow("a");
     CHECK(fixture.enter("a").empty());
     auto const runDirconfig = [&](std::string const& command) {
-        auto const output = fixture.session.runDirconfig({ { command } });
+        auto const output =
+            fixture.session.runDirconfig(std::vector<endo::commands::CommandWord> { { .text = command } });
         return output ? *output : output.error().message;
     };
     CHECK_FALSE(runDirconfig("status").contains("on the disk"));
@@ -234,14 +237,16 @@ TEST_CASE("RealConfigs.a_mistake_comes_with_its_repair")
 {
     auto fixture = Fixture {};
     fixture.write("a/.local-env.endo", "export MODE=dev\n");
-    auto const answer = fixture.session.runDirconfig({ { "allow", (fixture.home / "a").string() } });
+    auto const answer = fixture.session.runDirconfig(std::vector<endo::commands::CommandWord> {
+        { .text = "allow" }, { .text = (fixture.home / "a").string() } });
     REQUIRE_FALSE(answer.has_value());
     CHECK(answer.error().message.contains("'export' is not available in files"));
     CHECK(answer.error().message.contains("fix: write let export MODE = \"dev\""));
 
     // It repeats code of whoever has made the project, but nothing that steers the terminal.
     fixture.write("b/.local-env.endo", "export A='\x1b[2J\x07'\n");
-    auto const trap = fixture.session.runDirconfig({ { "allow", (fixture.home / "b").string() } });
+    auto const trap = fixture.session.runDirconfig(std::vector<endo::commands::CommandWord> {
+        { .text = "allow" }, { .text = (fixture.home / "b").string() } });
     REQUIRE_FALSE(trap.has_value());
     CHECK(trap.error().message.contains("fix: write let export A = '\uFFFD[2J\uFFFD'"));
     CHECK(trap.error().message.find_first_of("\x1b\x07") == std::string::npos);

@@ -614,6 +614,17 @@ TEST_CASE("Library.values_cross")
                       return p.of("Completion.text", { p.of("Completion.entry", { p.text("a") }) });
                   },
               .expected = "a" },
+            // The marks for the arguments of a command change nothing.
+            { .build = [](Program& p) { return p.of("Command.data", { p.text("-rf ä") }); },
+              .expected = "-rf ä" },
+            { .build =
+                  [](Program& p) {
+                      return p.of("Command.dataWords",
+                                  { p.listOf(p.str, { p.text("-r"), p.text(""), p.text("--") }) });
+                  },
+              .expected = R"(["-r"; ""; "--"])" },
+            { .build = [](Program& p) { return p.of("Command.dataWords", { p.listOf(p.str, {}) }); },
+              .expected = "[]" },
         });
 }
 

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A here-document has no place in an expression
+# expect-error: starts a here-document
+# expect-exit: 1
+# mode: prompt
+
+let f () = cat <<EOF
+echo ran
+EOF

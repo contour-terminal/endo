@@ -298,6 +298,11 @@ NameMatch NameTable::find(std::string_view name, std::span<NameKind const> kinds
     return {};
 }
 
+bool isForPrograms(CatalogueFunction const& function) noexcept
+{
+    return function.visibility != syntax::Visibility::Private && !typedtree::isPromptBuiltin(function.name);
+}
+
 NameTable namesOf(Catalogue const& catalogue)
 {
     auto names = NameTable { {}, std::format("{}:", BuiltinModule) };
@@ -306,13 +311,8 @@ NameTable namesOf(Catalogue const& catalogue)
     };
     for (auto const name: LanguageValues)
         names.add(name, builtin(name));
-    for (auto const& function: catalogue.functions())
+    for (auto const& function: catalogue.functions() | std::views::filter(isForPrograms))
     {
-        if (function.visibility == syntax::Visibility::Private)
-            continue;
-        // No program can write these names.
-        if (typedtree::isPromptBuiltin(function.name))
-            continue;
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));
     }

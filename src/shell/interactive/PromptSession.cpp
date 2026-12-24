@@ -42,6 +42,7 @@
 #include <tuple>
 #include <utility>
 
+#include <commands/CommandWord.hpp>
 #include <commands/Jobs.hpp>
 #include <commands/NativeTerminal.hpp>
 #include <commands/Pipeline.hpp>
@@ -183,7 +184,7 @@ struct PromptSession::State
             .language = core::tui::detectLanguageFromPath("line.endo", &services.highlighters),
             .display = &display,
             .directoryConfig =
-                [this](std::span<std::string const> arguments) {
+                [this](std::span<commands::CommandWord const> arguments) {
                     return sessionFiles->runDirconfig(arguments);
                 },
         } },

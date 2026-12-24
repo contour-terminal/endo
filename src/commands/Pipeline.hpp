@@ -45,6 +45,8 @@ enum class ArgumentKind : std::uint8_t
 {
     Text,    ///< Exactly itself, also if it is empty.
     Pattern, ///< One argument for each file that matches, see expand().
+    Data,    ///< Itself, from a value that the program computed, see WordOrigin::Data.
+    Split,   ///< Itself, out of a list that was divided, see WordOrigin::Split.
 };
 
 /// An argument as it was written.

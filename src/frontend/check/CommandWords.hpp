@@ -45,6 +45,12 @@ struct ExpandedWord
     std::vector<Fragment> fragments; ///< Its parts, no two texts next to each other; none for an empty text.
 };
 
+/// @param word An argument that a word becomes.
+/// @return Whether it is a text that starts with something computed. To a built-in command, such a text is
+///         data: never an option, a `--`, or a `-` for the standard input (decision R158). A pattern is none,
+///         since what it matches never looks like an option.
+[[nodiscard]] bool isData(ExpandedWord const& word) noexcept;
+
 /// The arguments that a word becomes.
 struct ExpandedWords
 {

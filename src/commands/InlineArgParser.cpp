@@ -58,24 +58,25 @@ namespace
 
 } // namespace
 
-ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<InlineOptionDef const> options)
+ParsedInlineArgs parseInlineArgs(std::span<CommandWord const> args, std::span<InlineOptionDef const> options)
 {
     ParsedInlineArgs result;
     bool endOfOptions = false;
 
     for (size_t i = 1; i < args.size(); ++i)
     {
-        auto const arg = std::string_view(args[i]);
+        auto const& word = args[i];
+        auto const arg = std::string_view { word.text };
 
         // After --, everything is positional
         if (endOfOptions)
         {
-            result.positionalArgs.emplace_back(arg);
+            result.positionalArgs.push_back(word);
             continue;
         }
 
         // End-of-options marker
-        if (arg == "--")
+        if (word.isEndOfOptions())
         {
             endOfOptions = true;
             result.endOfOptionsAt = result.positionalArgs.size();
@@ -83,14 +84,14 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
         }
 
         // Help flags (always recognized)
-        if (arg == "-h" || arg == "--help")
+        if (word.is("-h") || word.is("--help"))
         {
             result.helpRequested = true;
             return result;
         }
 
         // Long flags: --flag or --flag=value
-        if (arg.starts_with("--") && arg.size() > 2)
+        if (word.isOption() && arg.starts_with("--") && arg.size() > 2)
         {
             auto const eqPos = arg.find('=');
             auto const flagName = (eqPos != std::string_view::npos) ? arg.substr(0, eqPos) : arg;
@@ -105,7 +106,7 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
                     }
                     else if (i + 1 < args.size())
                     {
-                        result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
+                        result.flags.emplace_back(canonicalFlag(*opt), args[++i].text);
                     }
                     // else: missing value, treat as positional
                 }
@@ -116,12 +117,12 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
                 continue;
             }
             // Unknown long flag — treat as positional
-            result.positionalArgs.emplace_back(arg);
+            result.positionalArgs.push_back(word);
             continue;
         }
 
         // Short flags: -x or combined -rfv
-        if (arg.starts_with("-") && arg.size() > 1 && arg[1] != '-')
+        if (isShortOptions(word))
         {
             // Two-pass: validate all chars first, then add flags
             // This prevents partial recording when e.g. -rx has valid -r but invalid -x
@@ -159,7 +160,7 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
                         if (idx + 1 < arg.size())
                             result.flags.emplace_back(canonicalFlag(*opt), std::string(arg.substr(idx + 1)));
                         else if (i + 1 < args.size())
-                            result.flags.emplace_back(canonicalFlag(*opt), std::string(args[++i]));
+                            result.flags.emplace_back(canonicalFlag(*opt), args[++i].text);
                     }
                     else
                     {
@@ -170,12 +171,12 @@ ParsedInlineArgs parseInlineArgs(std::span<std::string const> args, std::span<In
             }
 
             // Unknown short flag — treat whole arg as positional
-            result.positionalArgs.emplace_back(arg);
+            result.positionalArgs.push_back(word);
             continue;
         }
 
         // Plain positional argument
-        result.positionalArgs.emplace_back(arg);
+        result.positionalArgs.push_back(word);
     }
 
     return result;
@@ -198,7 +199,7 @@ namespace
     {
         auto const knowsValues = valueInWord == SystemProgram::ValueInWord::Known;
         auto const* option = static_cast<InlineOptionDef const*>(nullptr);
-        if (isShortOptions(word))
+        if (word[1] != '-')
         {
             for (auto const letter: word.substr(1))
             {
@@ -223,32 +224,35 @@ namespace
 } // namespace
 
 std::optional<std::string_view> findUnknownWord(CommandDescription const& command,
-                                                std::span<std::string const> words)
+                                                std::span<CommandWord const> words)
 {
-    auto const& [operands, shortHelp, valueInWord, refuses] = command.systemProgram.value();
+    auto const& program = command.systemProgram.value();
+    auto const operands = program.operands;
+    auto const shortHelp = program.shortHelp;
+    auto const valueInWord = program.valueInWord;
     while (!words.empty())
     {
-        auto const word = takeNext(words);
-        if (word == "--")
+        auto const& word = takeNext(words);
+        if (word.isEndOfOptions())
             return operands == SystemProgram::Operands::None && !words.empty()
-                       ? std::optional { std::string_view { words.front() } }
+                       ? std::optional { std::string_view { words.front().text } }
                        : std::nullopt;
-        if (word == "--help" || (word == "-h" && shortHelp == SystemProgram::ShortHelp::Known))
+        if (word.is("--help") || (word.is("-h") && shortHelp == SystemProgram::ShortHelp::Known))
             continue;
-        if (!isOption(word))
+        if (!word.isOption())
         {
             if (operands == SystemProgram::Operands::None)
-                return word;
+                return std::string_view { word.text };
             if (operands == SystemProgram::Operands::BehindFirst)
                 return std::nullopt;
             continue;
         }
-        auto const option = readOption(word, command.options, valueInWord);
+        auto const option = readOption(word.text, command.options, valueInWord);
         if (!option)
-            return word;
+            return std::string_view { word.text };
         if (option->valueOf == nullptr || words.empty())
             continue;
-        if (auto const value = takeNext(words);
+        if (auto const value = std::string_view { takeNext(words).text };
             option->valueOf->knowsValue != nullptr && !option->valueOf->knowsValue(value))
             return value;
     }
@@ -291,30 +295,62 @@ std::optional<std::time_t> parseEpoch(std::string_view text) noexcept
     return static_cast<std::time_t>(seconds);
 }
 
-std::string_view takeNext(std::span<std::string const>& rest)
+CommandWord const& takeNext(std::span<CommandWord const>& rest)
 {
-    auto const next = std::string_view { rest.front() };
+    auto const& next = rest.front();
     rest = rest.subspan(1);
     return next;
 }
 
-bool isShortOptions(std::string_view argument) noexcept
+bool isShortOptions(CommandWord const& argument) noexcept
 {
-    return argument.starts_with('-') && argument.size() > 1 && argument[1] != '-';
+    return argument.isOption() && argument.text[1] != '-';
 }
 
-bool wantsSystemProgram(CommandDescription const& command, std::span<std::string const> words)
+namespace
+{
+    /// Whether @p program would read @p word, which comes from a value, as anything but a text.
+    bool isReadAsSyntax(SystemProgram const& program, CommandWord const& word)
+    {
+        if (word.origin == WordOrigin::Written || word.text.empty())
+            return false;
+        return program.plainWords == SystemProgram::PlainWords::Options
+               || program.dataBeginnings.contains(word.text.front())
+               || (word.text.size() == 1 && program.dataSigns.contains(word.text.front()));
+    }
+} // namespace
+
+std::optional<WordNotPassedOn> findWordNotPassedOn(CommandDescription const& command,
+                                                   std::span<CommandWord const> words)
+{
+    auto const program = command.systemProgram.value_or(SystemProgram {});
+    auto isValue = false; // Whether an option in front takes the next word.
+    for (auto const& word: words)
+    {
+        if (isReadAsSyntax(program, word))
+            return WordNotPassedOn { .word = &word, .would = {} };
+        if (!program.operandsWould.empty() && !isValue && word.origin != WordOrigin::Written)
+            return WordNotPassedOn { .word = &word, .would = program.operandsWould };
+        auto const option = !isValue && word.isOption()
+                                ? readOption(word.text, command.options, program.valueInWord)
+                                : std::nullopt;
+        isValue = option && option->valueOf != nullptr;
+    }
+    return std::nullopt;
+}
+
+bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord const> words)
 {
     if (!command.systemProgram)
         return false;
+    // Such a word is no option to the command, so it asks about its words with a plain one in its place.
+    auto asked = std::vector<CommandWord> { words.begin(), words.end() };
+    for (auto& word: asked)
+        if (isReadAsSyntax(*command.systemProgram, word))
+            word.text = "x";
     if (command.systemProgram->refuses != nullptr)
-        return command.systemProgram->refuses(words);
-    return findUnknownWord(command, words).has_value();
-}
-
-bool isOption(std::string_view argument) noexcept
-{
-    return argument.starts_with('-') && argument.size() > 1;
+        return command.systemProgram->refuses(asked);
+    return findUnknownWord(command, asked).has_value();
 }
 
 std::string unknownWordMessage(std::string_view command, std::string_view word)
@@ -325,21 +361,21 @@ std::string unknownWordMessage(std::string_view command, std::string_view word)
                        word);
 }
 
-std::optional<std::vector<std::string>> operandsUnlessHelp(std::span<std::string const> arguments)
+std::optional<std::vector<CommandWord>> operandsUnlessHelp(std::span<CommandWord const> arguments)
 {
-    auto operands = std::vector<std::string> {};
+    auto operands = std::vector<CommandWord> {};
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             operands.insert(operands.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "--help" || argument == "-h")
+        if (argument.is("--help") || argument.is("-h"))
             return std::nullopt;
-        operands.emplace_back(argument);
+        operands.push_back(argument);
     }
     return operands;
 }

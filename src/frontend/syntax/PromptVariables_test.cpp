@@ -117,14 +117,14 @@ TEST_CASE("PromptVariables: a variable in a longer word is one argument", "[fron
 TEST_CASE("PromptVariables: what an argument alone gives", "[frontend][prompt][words]")
 {
     constexpr auto Variable = std::string_view {
-        R"((splat (if (== (?| (call env "A") "") "") (list) (list (?| (call env "A") "")))))"
+        R"((split (if (== (?| (call env "A") "") "") (list) (list (?| (call env "A") "")))))"
     };
 
     CHECK(replacedBreaks(typed("ls $A")) == std::format("(command (run ls {}))", Variable));
     CHECK(replacedBreaks(typed("ls ${A} b")) == std::format("(command (run ls {} b))", Variable));
     CHECK(replacedBreaks(typed("a | b $A>f")) == std::format("(command (run a) (run b {} (> f)))", Variable));
     CHECK(replacedBreaks(typed("kill $(pidof x)"))
-          == "(command (run kill (splat (call Prompt.words (? (command (run pidof x)))))))");
+          == "(command (run kill (split (call Prompt.words (? (command (run pidof x)))))))");
     CHECK(replacedBreaks(typed("echo $?"))
           == "(command (run echo (word (expansion (interpolate Prompt.lastExitCode)))))");
 }

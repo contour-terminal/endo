@@ -32,6 +32,7 @@
 #endif
 
 #include <commands/CommandError.hpp>
+#include <commands/CommandWord.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -39,6 +40,8 @@
 using namespace endo::engine;
 using namespace endo::engine::testing;
 namespace frontend = endo::frontend;
+using endo::commands::CommandWord;
+using endo::commands::WordOrigin;
 using frontend::InputStatus;
 using frontend::Layer;
 using frontend::PartEnd;
@@ -422,7 +425,13 @@ struct Fixture
     /// @return What the command prints, or its message.
     std::string dirconfig(Texts const& arguments)
     {
-        auto const output = session.runDirconfig(arguments);
+        return dirconfigWithWords(endo::commands::writtenWords(arguments));
+    }
+
+    /// The same for words of which not all are written.
+    std::string dirconfigWithWords(std::vector<CommandWord> const& words)
+    {
+        auto const output = session.runDirconfig(words);
         return output ? *output : output.error().message;
     }
 
@@ -1000,6 +1009,40 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     CHECK(fixture.dirconfig({ "deny", "--yes" }) == "dirconfig deny: unknown option '--yes'");
 }
 
+TEST_CASE("SessionFiles.a_value_agrees_to_no_config")
+{
+    auto fixture = Fixture {};
+    CHECK(fixture.session.start(fixture.lines) == std::nullopt);
+    fixture.write("home/a/.local-env.endo", "print a");
+    CHECK(fixture.run("cd a").empty());
+    fixture.answer = "n";
+    auto const word = [](std::string_view text) {
+        return CommandWord { .text = std::string { text } };
+    };
+    for (auto const origin: { WordOrigin::Data, WordOrigin::Split })
+    {
+        // It is the name of a folder, which is not there.
+        auto const yes = CommandWord { .text = "--yes", .origin = origin };
+        CHECK(fixture.dirconfigWithWords(std::vector { word("allow"), yes })
+                  .starts_with("endo: config file not found: "));
+        CHECK(fixture.dirconfigWithWords(std::vector { word("allow"), yes, word(".") })
+              == "dirconfig allow: too many arguments");
+        CHECK(fixture.trust.list().value().empty());
+
+        auto const help = CommandWord { .text = "--help", .origin = origin };
+        CHECK(fixture.dirconfigWithWords(std::vector { help })
+                  .starts_with("dirconfig: unknown subcommand '--help'"));
+    }
+    CHECK(fixture.asked.empty());
+
+    // A folder of that name can be allowed, and it is asked for.
+    fixture.write("home/a/--yes/.local-env.endo", "print b");
+    std::ignore = fixture.dirconfigWithWords(
+        std::vector { word("allow"), CommandWord { .text = "--yes", .origin = WordOrigin::Data } });
+    CHECK(fixture.asked.contains("Trust it"));
+    CHECK(fixture.trust.list().value().empty());
+}
+
 TEST_CASE("SessionFiles.no_name_that_matters_is_cut")
 {
     // A project can put any number of harmless names in front of the others.
@@ -1030,7 +1073,8 @@ TEST_CASE("SessionFiles.revoke")
           == std::format("endo: revoked trust for '{}'\n", config));
     CHECK(fixture.trust.list().value().empty());
     CHECK(fixture.dirconfig({ "revoke", folder.string() }) == none);
-    CHECK(fixture.session.runDirconfig(Texts { "revoke", config }).error().code == 1);
+    CHECK(fixture.session.runDirconfig(endo::commands::writtenWords(Texts { "revoke", config })).error().code
+          == 1);
 
     fixture.write("home/other.endo", "print other");
     CHECK(fixture.dirconfig({ "allow", (fixture.home / "other.endo").string() })
@@ -1151,7 +1195,7 @@ TEST_CASE("SessionFiles.without_directory_configs")
     // Nobody can agree to a config that would run in another shell.
     for (auto const* const name: { "allow", "deny", "revoke", "list", "status", "reload" })
     {
-        auto const result = without.runDirconfig(std::vector { std::string { name } });
+        auto const result = without.runDirconfig(std::vector { CommandWord { .text = name } });
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().message == "dirconfig: this shell runs no directory configs");
     }

@@ -81,7 +81,7 @@ namespace
 
         /// Appends the elements of the next one, a `list<str>`, to @p arguments.
         [[nodiscard]] std::expected<void, OperandError> appendTexts(
-            std::vector<commands::Argument>& arguments)
+            std::vector<commands::Argument>& arguments, commands::ArgumentKind kind)
         {
             auto const list = next();
             if (!list)
@@ -97,7 +97,7 @@ namespace
                     field(cell->ref(), CellHead).and_then([&](api::Ref const& head) { return textOf(head); });
                 if (!text)
                     return std::unexpected { text.error() };
-                arguments.push_back({ .text = *std::move(text) });
+                arguments.push_back({ .text = *std::move(text), .kind = kind });
                 auto const tail = field(cell->ref(), CellTail);
                 if (!tail)
                     return std::unexpected { tail.error() };
@@ -162,6 +162,20 @@ namespace
         std::unreachable();
     }
 
+    /// What the texts of an argument of this form stand for.
+    commands::ArgumentKind argumentKind(codegen::ArgumentForm form)
+    {
+        switch (form)
+        {
+            case codegen::ArgumentForm::Text:
+            case codegen::ArgumentForm::Texts: return commands::ArgumentKind::Text;
+            case codegen::ArgumentForm::Pattern: return commands::ArgumentKind::Pattern;
+            case codegen::ArgumentForm::Data: return commands::ArgumentKind::Data;
+            case codegen::ArgumentForm::DataTexts: return commands::ArgumentKind::Split;
+        }
+        std::unreachable();
+    }
+
     /// Puts together a stage.
     std::expected<commands::Stage, OperandError> stageOf(codegen::StageDescription const& description,
                                                          Operands& operands)
@@ -175,19 +189,16 @@ namespace
 
         for (auto const form: description.arguments)
         {
-            if (form == codegen::ArgumentForm::Texts)
+            if (form == codegen::ArgumentForm::Texts || form == codegen::ArgumentForm::DataTexts)
             {
-                if (auto appended = operands.appendTexts(stage.arguments); !appended)
+                if (auto appended = operands.appendTexts(stage.arguments, argumentKind(form)); !appended)
                     return std::unexpected { appended.error() };
                 continue;
             }
             auto text = operands.text();
             if (!text)
                 return std::unexpected { text.error() };
-            stage.arguments.push_back({ .text = *std::move(text),
-                                        .kind = form == codegen::ArgumentForm::Pattern
-                                                    ? commands::ArgumentKind::Pattern
-                                                    : commands::ArgumentKind::Text });
+            stage.arguments.push_back({ .text = *std::move(text), .kind = argumentKind(form) });
         }
 
         for (auto const kind: description.redirects)

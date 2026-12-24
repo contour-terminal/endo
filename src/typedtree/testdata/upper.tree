@@ -12,6 +12,7 @@
     (record "builtin" "Error" 0
       (field "code" 6)
       (field "message" 0))
+    (builtin "Command.data" (type 7) (arity 1) (generics))
     (builtin "Command.endLine" (type 7) (arity 1) (generics))
     (builtin "toUpper" (type 7) (arity 1) (generics))
     (command "cat")
@@ -20,7 +21,8 @@
     (match 3 @1:25-1:56
       (command capture 5 @1:25-1:37
         (builtinCommand "cat" @1:27-1:37
-          (local 0 0 @1:32-1:36)))
+          (callDirect (builtin "Command.data") 0 @1:31-1:37 (typeArgs)
+            (local 0 0 @1:32-1:36))))
       (arm
         (case "Ok" 5 @1:25-1:56
           (bind 1 "" 0 @1:25-1:56))

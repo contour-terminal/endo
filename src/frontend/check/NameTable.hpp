@@ -223,6 +223,11 @@ struct NamePlace
 /// @return What other files can know about it.
 [[nodiscard]] ModuleType describe(syntax::TypeDecl const& declaration);
 
+/// @param function A function or value of the library.
+/// @return Whether a program can name it. All others are only for calls that the lowering makes, or the
+///         checker of the prompt.
+[[nodiscard]] bool isForPrograms(CatalogueFunction const& function) noexcept;
+
 /// @param catalogue The built-in functions and types.
 /// @return Their names, and those that are part of the language.
 [[nodiscard]] NameTable namesOf(Catalogue const& catalogue);

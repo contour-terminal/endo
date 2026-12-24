@@ -9,6 +9,7 @@
 #include <utility>
 #include <variant>
 
+#include <frontend/check/NameTable.hpp>
 #include <ide/Members.hpp>
 
 namespace endo::ide
@@ -348,7 +349,7 @@ std::vector<Member> membersOfValue(Analysis const& analysis, Catalogue const& ca
             addFunction(symbol.name, *function, {});
     }
     constexpr auto OptionPath = std::string_view { "Option." };
-    for (auto const& function: catalogue.functions())
+    for (auto const& function: catalogue.functions() | std::views::filter(isForPrograms))
     {
         auto const isOfOption = owner == PartOwner::Option && function.name.starts_with(OptionPath);
         if (function.arity == 0 || (function.name.contains('.') && !isOfOption))
@@ -400,7 +401,7 @@ std::vector<Member> membersOfModule(Analysis const& analysis,
                            .kind = MemberKind::Module,
                            .type = {},
                            .builtin = {} });
-    for (auto const& function: catalogue.functions())
+    for (auto const& function: catalogue.functions() | std::views::filter(isForPrograms))
         if (function.name.starts_with(prefix))
             if (auto const name = nameIn(list, prefix, function.name))
                 list.add({ .name = std::string { *name },

@@ -149,7 +149,7 @@ class NotingShell final: public commands::PromptCommands
   public:
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
         commands::PromptRequest request,
-        std::span<std::string const> /*arguments*/,
+        std::span<commands::CommandWord const> /*arguments*/,
         commands::OutputPlace /*place*/) override
     {
         ++requests;
@@ -1373,6 +1373,51 @@ TEST_CASE("Trees.functions_of_the_front_end_that_run_commands")
         CHECK(machine.host.output == output);
         CHECK(machine.host.errors == errors);
     }
+}
+
+TEST_CASE("Trees.a_computed_argument_of_a_built_in_command_is_no_option")
+{
+    auto const setup = GENERATE(from_range(Setups));
+    INFO(setup.name);
+    auto program = Program {};
+    program.tree.useCommand("echo");
+    auto const ran = program.result(program.unit, program.error());
+    auto const marked = [&](std::string const& name, TypeId type) {
+        return program.use(name, program.fun({ type }, type), 1, {});
+    };
+    auto const data = [&](std::string const& text) {
+        return program.callOf(marked("Command.data", program.str), program.str, { program.text(text) });
+    };
+    auto const dataWords = [&](std::vector<std::string> const& texts) {
+        auto const list = program.list(program.str);
+        auto words = std::vector<ExprId> {};
+        for (auto const& text: texts)
+            words.push_back(program.text(text));
+        return program.callOf(
+            marked("Command.dataWords", list), list, { program.node(ListExpr {}, list, std::move(words)) });
+    };
+    auto const echo = [&](std::vector<ExprId> const& arguments) {
+        auto stage = CommandStage {
+            .runs = BuiltinCommand { "echo" }, .range = Program::Range, .arguments = {}, .redirects = {}
+        };
+        for (auto const argument: arguments)
+            stage.arguments.push_back({ .value = argument, .pattern = {} });
+        return program.node(
+            CommandExpr { .mode = CommandMode::Print, .variables = {}, .input = {}, .stages = { stage } },
+            ran);
+    };
+    // As a written word, `-n` would take the line break away.
+    program.statements = { program.block({ program.let(0, echo({ data("-n"), program.text("x") })),
+                                           program.let(1, echo({ dataWords({ "-n", "y" }) })),
+                                           program.let(2, echo({ program.text("-n"), data("z") })),
+                                           program.node(UnitExpr {}, program.unit) }) };
+    auto const module = compiled(program);
+    auto& machine = machineFor(setup);
+    machine.reset();
+    auto const ended = machine.runWithCommands(module);
+    REQUIRE(ended.has_value());
+    CHECK(describe(*ended) == "completed");
+    CHECK(machine.host.output == "-n x\n-n y\nz");
 }
 
 namespace

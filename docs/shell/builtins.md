@@ -864,7 +864,8 @@ kill -l
 
 **Description:** Sends a signal to one or more processes by PID, or to background jobs by
 job ID. The default signal is `SIGTERM` (15). Use `%N` to refer to job number N from the
-job table (see `jobs`).
+job table (see `jobs`). If one of the words cannot name a process or job, such as `abc` or a
+computed `-9`, no signal is sent at all.
 
 **Options:**
 

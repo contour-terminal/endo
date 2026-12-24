@@ -22,6 +22,8 @@ Endo has a new language, and files for older versions need changes.
 **Shell**
 
 - A line is checked as a whole before anything of it runs
+- Here-documents (`<<EOF`) work at the prompt. The text starts in the next line, so the line of `<<EOF` can only go on
+  with more of the command line
 - Ctrl+C at the prompt gives up the line, also one over several lines
 - `exit` and Ctrl+D warn once if a job is stopped
 - What is typed while a command runs is there at the next prompt
@@ -37,7 +39,7 @@ Endo has a new language, and files for older versions need changes.
 **Not available for now**
 
 - Compiling to WebAssembly files (`endo -o`), and tables from the output of external commands
-- Here-documents (`<<`) and process substitution (`<(…)`, `>(…)`)
+- Process substitution (`<(…)`, `>(…)`)
 - In editors: everything but error messages, hover, completion, go to definition and formatting
 - The AI agent at the prompt
 - The playground on the website

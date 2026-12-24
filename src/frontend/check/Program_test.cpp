@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -124,7 +125,18 @@ TEST_CASE("Program: every program of the corpus", "[frontend][corpus]")
         expected.append_range(syntax::testing::valuesOf(program, "# expect-follow-on-error:"));
         if (expected.empty())
         {
-            CHECK_THAT(text, Equals(""));
+            // It has no warnings but those that it is about.
+            CAPTURE(text);
+            auto const warnings = syntax::testing::valuesOf(program, "# expect-warning:");
+            for (auto const line: std::views::split(std::string_view { text }, '\n'))
+            {
+                auto const message = std::string_view { line };
+                CHECK_FALSE(message.starts_with("error: "));
+                if (message.starts_with("warning: "))
+                    CHECK(std::ranges::any_of(
+                        warnings, [&](std::string const& warning) { return message.contains(warning); }));
+            }
+            CHECK((text.empty() || !warnings.empty()));
             ++correct;
         }
         else

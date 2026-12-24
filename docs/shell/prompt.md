@@ -141,8 +141,35 @@ A name that Endo does not know, such as a misspelled command, can come with a "d
 
 ## Here-strings and here-documents
 
-`cmd <<< "text"` gives `text` and a line break to the input of `cmd`. Here-documents (`<<`) are
-refused: they come with the next version.
+`cmd <<< "text"` gives `text` and a line break to the input of `cmd`.
+
+A here-document gives several lines to the input of a command:
+
+```endo-prompt
+cat <<EOF > greeting.txt
+Hello, $USER.
+EOF
+```
+
+- The text starts in the next line and ends at the first line that is only the word behind `<<`.
+- `$NAME`, `${NAME}`, `$?` and `$(…)` are replaced in it. With the word in quotes, as in `<<'EOF'`, the
+  text stays as it is.
+- `<<-EOF` removes the tabs at the start of the lines.
+- Behind `<<EOF`, its line can only go on with more of the command line: words, redirections, `|`,
+  `&&`, `||`, `;`, `&` and further `<<`. What starts there ends there too: a string, a `$(…)`, and
+  the command behind `|`, `&&` or `||`. There is no comment, no `\` at the end, no definition and no
+  expression.
+- Inside of brackets or `$(…)`, `<<EOF` is the last thing on its line:
+
+```endo-prompt
+git commit -m "$(cat <<'EOF'
+Fix the parser
+EOF
+)"
+```
+
+A line that breaks one of these rules is refused as a whole, and none of its text runs as a command.
+Here-documents exist at the prompt and in `endo -c`, not in files.
 
 ## Environment, exit and jobs
 
@@ -231,7 +258,7 @@ it; see [Directory Configurations](configuration.md#directory-configurations).
 | `if …; then … fi`, `for … do … done` | `if … then`, `for x in xs do`, with indented blocks |
 | `alias ll='ls -l'` | `let ll ...args = & ls -l ...args` |
 | `set X Y` | `export X=Y`; there are no shell options |
-| `cat <<EOF` | not yet; `<<<` or a file |
+| `cat <<EOF # note` | the comment on a line of its own |
 | `source setup.sh` | `source-env setup.sh`; `source` reads Endo files only |
 | `import shot.png` runs ImageMagick | `& import shot.png`; `import` always reads a module |
 

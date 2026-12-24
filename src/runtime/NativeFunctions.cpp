@@ -450,6 +450,11 @@ std::vector<NativeFunction> pureFunctions()
     using namespace natives;
     // In the order of the catalogue.
     return {
+        // They only mark what a command gets, so whoever does not look for the mark has the value itself.
+        native(
+            "Command.data", +[](Text text) { return string { text }; }),
+        native(
+            "Command.dataWords", +[](Texts texts) { return vector<string> { texts }; }),
         native("trim", trim),
         native("toLower", toLower),
         native("toUpper", toUpper),

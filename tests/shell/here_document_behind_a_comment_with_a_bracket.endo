@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A bracket in a comment is not open at a here-document
+# expect: ECHO RAN
+# mode: prompt
+
+let f () =
+    // see (a
+    & cat <<EOF | tr a-z A-Z
+echo ran
+EOF
+
+f ()

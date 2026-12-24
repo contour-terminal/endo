@@ -97,6 +97,8 @@ struct Context
     /// ends.
     [[nodiscard]] bool write(std::string_view text);
 
+    bool wroteError = false; ///< Whether error() was called.
+
     /// Writes a message and a line break to the standard error.
     /// @param message The message without the line break.
     void error(std::string_view message);

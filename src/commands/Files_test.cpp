@@ -572,3 +572,35 @@ TEST_CASE("find -empty does not follow links", "[commands]")
     CHECK_FALSE(found.output.contains("to-directory"));
     CHECK_FALSE(found.output.contains("to-file"));
 }
+
+TEST_CASE("A command that reports a file that is not there ends with a code other than 0", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/there" });
+    for (auto const& words: std::vector<Arguments> {
+             { "cat", "/missing" },
+             { "cat", "/there", "/missing" },
+             { "cp", "/missing", "/to" },
+             { "cut", "-c", "1", "/missing" },
+             { "find", "/missing" },
+             { "find", "/there", "/missing" },
+             { "find", "/missing", "/there" },
+             { "grep", "x", "/missing" },
+             { "head", "/missing" },
+             { "ls", "/missing" },
+             { "mv", "/missing", "/to" },
+             { "rm", "/missing" },
+             { "sort", "/missing" },
+             { "tail", "/missing" },
+             { "uniq", "/missing" },
+             { "wc", "/missing" },
+         })
+    {
+        CAPTURE(words);
+        auto const result = runWith(services, words);
+        CHECK(result.errors.contains("/missing"));
+        CHECK(result.exitCode != 0);
+    }
+    // What is there is found all the same.
+    CHECK(runWith(services, { "find", "/missing", "/there" }).output == "/there\n");
+}

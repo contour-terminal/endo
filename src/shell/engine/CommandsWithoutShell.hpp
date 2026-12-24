@@ -24,11 +24,11 @@ class CommandsWithoutShell final: public commands::PromptCommands
 
     [[nodiscard]] std::expected<std::string, commands::CommandError> run(
         commands::PromptRequest request,
-        std::span<std::string const> arguments,
+        std::span<commands::CommandWord const> arguments,
         commands::OutputPlace /*place*/) override
     {
         if (request == commands::PromptRequest::Source)
-            return _requests->add(arguments.front());
+            return _requests->add(arguments.front().text);
         return std::unexpected { commands::CommandError {
             .code = EXIT_FAILURE, .message = "this command needs the interactive shell" } };
     }

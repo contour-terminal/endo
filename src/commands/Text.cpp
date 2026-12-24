@@ -120,11 +120,11 @@ namespace
     /// @return The exit code: 1 if a file could not be read, which is reported.
     [[nodiscard]] int visitLinesOfFiles(Context& context,
                                         std::string_view command,
-                                        std::vector<std::string> files,
+                                        std::vector<CommandWord> files,
                                         std::invocable<std::string_view> auto const& visit)
     {
         if (files.empty())
-            files.emplace_back("-");
+            files.push_back(CommandWord { .text = "-" });
 
         auto const report = [&](std::string_view file, std::string_view reason) {
             context.error(std::format("{}: {}: {}", command, file, reason));
@@ -132,9 +132,10 @@ namespace
         // Check all first, so that errors come before any output. They cannot stay open meanwhile, since so
         // many may be named.
         auto exitCode = 0;
-        for (auto const& file: files)
+        for (auto const& word: files)
         {
-            if (file == "-")
+            auto const& file = word.text;
+            if (word.isStandardInput())
                 continue;
             if (auto const reason = InputFile::whyUnreadable(context, file))
             {
@@ -145,10 +146,11 @@ namespace
         if (exitCode != 0)
             return exitCode;
 
-        for (auto const& file: files)
+        for (auto const& word: files)
         {
+            auto const& file = word.text;
             auto opened = std::unique_ptr<InputFile> {};
-            if (file != "-")
+            if (!word.isStandardInput())
             {
                 auto result = InputFile::open(context, file);
                 if (!result)
@@ -440,7 +442,7 @@ namespace
     }
 } // namespace
 
-int runEcho(Context& context, std::span<std::string const> arguments)
+int runEcho(Context& context, std::span<CommandWord const> arguments)
 {
     if (!operandsUnlessHelp(arguments))
         return renderHelp(context, EchoHelp);
@@ -450,8 +452,8 @@ int runEcho(Context& context, std::span<std::string const> arguments)
     auto words = arguments.subspan(1);
     while (!words.empty())
     {
-        auto const argument = std::string_view { words.front() };
-        if (argument == "--")
+        auto const& argument = words.front();
+        if (argument.isEndOfOptions())
         {
             words = words.subspan(1);
             break;
@@ -459,7 +461,7 @@ int runEcho(Context& context, std::span<std::string const> arguments)
         if (!isShortOptions(argument))
             break;
         // Options before an unknown one count, although the argument is text then.
-        auto const options = argument.substr(1);
+        auto const options = std::string_view { argument.text }.substr(1);
         auto const known = options.substr(0, options.find_first_not_of("ne"));
         suppressNewline = suppressNewline || known.contains('n');
         interpretEscapes = interpretEscapes || known.contains('e');
@@ -473,7 +475,7 @@ int runEcho(Context& context, std::span<std::string const> arguments)
     {
         if (&word != &words.front())
             output += ' ';
-        output += word;
+        output += word.text;
     }
     if (interpretEscapes)
         output = processEscapeSequences(output);
@@ -487,7 +489,7 @@ int runEcho(Context& context, std::span<std::string const> arguments)
 // basename, dirname
 // ---------------------------------------------------------------------------
 
-int runBasename(Context& context, std::span<std::string const> arguments)
+int runBasename(Context& context, std::span<CommandWord const> arguments)
 {
     auto const operands = operandsUnlessHelp(arguments);
     if (!operands)
@@ -498,12 +500,12 @@ int runBasename(Context& context, std::span<std::string const> arguments)
         return 1;
     }
 
-    auto name = std::filesystem::path(operands->front()).filename().string();
+    auto name = std::filesystem::path(operands->front().text).filename().string();
     if (name.empty())
         name = "/";
     if (operands->size() >= 2)
     {
-        auto const& suffix = (*operands)[1];
+        auto const& suffix = (*operands)[1].text;
         if (name.size() > suffix.size() && name.ends_with(suffix))
             name.resize(name.size() - suffix.size());
     }
@@ -511,7 +513,7 @@ int runBasename(Context& context, std::span<std::string const> arguments)
     return 0;
 }
 
-int runDirname(Context& context, std::span<std::string const> arguments)
+int runDirname(Context& context, std::span<CommandWord const> arguments)
 {
     auto const operands = operandsUnlessHelp(arguments);
     if (!operands)
@@ -522,7 +524,7 @@ int runDirname(Context& context, std::span<std::string const> arguments)
         return 1;
     }
 
-    auto parent = core::platform::normalizePath(std::filesystem::path(operands->front()).parent_path());
+    auto parent = core::platform::normalizePath(std::filesystem::path(operands->front().text).parent_path());
     if (parent.empty())
         parent = ".";
     std::ignore = writeLine(context, parent);
@@ -541,53 +543,53 @@ namespace
         bool help = false;              ///< Show help.
         bool follow = false;            ///< `-f`, only for `tail`.
         std::size_t count = 10;         ///< `-n`.
-        std::vector<std::string> files; ///< The files to read.
+        std::vector<CommandWord> files; ///< The files to read.
     };
 
     /// Reads the arguments of `head` and `tail`.
     /// @return The options, or nothing if there was an error, which is reported.
     [[nodiscard]] std::optional<LineCountOptions> parseLineCountOptions(
-        Context& context, std::span<std::string const> arguments, bool acceptsFollow)
+        Context& context, std::span<CommandWord const> arguments, bool acceptsFollow)
     {
         auto result = LineCountOptions {};
         auto const& command = arguments.front();
         auto rest = arguments.subspan(1);
         while (!rest.empty())
         {
-            auto const argument = takeNext(rest);
-            if (argument == "--")
+            auto const& argument = takeNext(rest);
+            if (argument.isEndOfOptions())
             {
                 result.files.insert(result.files.end(), rest.begin(), rest.end());
                 break;
             }
-            if (argument == "-h" || argument == "--help")
+            if (argument.is("-h") || argument.is("--help"))
             {
                 result.help = true;
                 break;
             }
-            if (argument == "-n")
+            if (argument.is("-n"))
             {
                 if (rest.empty())
                 {
-                    context.error(std::format("{}: option requires an argument -- 'n'", command));
+                    context.error(std::format("{}: option requires an argument -- 'n'", command.text));
                     return std::nullopt;
                 }
-                auto const text = takeNext(rest);
+                auto const& text = takeNext(rest).text;
                 auto const count = parseLineCount(text);
                 if (!count)
                 {
-                    context.error(std::format("{}: invalid number of lines: '{}'", command, text));
+                    context.error(std::format("{}: invalid number of lines: '{}'", command.text, text));
                     return std::nullopt;
                 }
                 result.count = *count;
             }
-            else if (acceptsFollow && argument == "-f")
+            else if (acceptsFollow && argument.is("-f"))
             {
                 result.follow = true;
             }
             else
             {
-                result.files.emplace_back(argument);
+                result.files.push_back(argument);
             }
         }
         return result;
@@ -648,7 +650,7 @@ namespace
     }
 } // namespace
 
-int runHead(Context& context, std::span<std::string const> arguments)
+int runHead(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = parseLineCountOptions(context, arguments, false);
     if (!options)
@@ -665,7 +667,7 @@ int runHead(Context& context, std::span<std::string const> arguments)
     });
 }
 
-int runTail(Context& context, std::span<std::string const> arguments)
+int runTail(Context& context, std::span<CommandWord const> arguments)
 {
     auto const options = parseLineCountOptions(context, arguments, true);
     if (!options)
@@ -673,7 +675,7 @@ int runTail(Context& context, std::span<std::string const> arguments)
     if (options->help)
         return renderHelp(context, TailHelp);
     if (options->follow && !options->files.empty())
-        return followFile(context, options->files.back(), options->count);
+        return followFile(context, options->files.back().text, options->count);
 
     auto last = LastLines { options->count };
     if (auto const exitCode = visitLinesOfFiles(context, "tail", options->files, std::ref(last));
@@ -720,30 +722,30 @@ namespace
     }
 } // namespace
 
-int runWc(Context& context, std::span<std::string const> arguments)
+int runWc(Context& context, std::span<CommandWord const> arguments)
 {
     auto showLines = false;
     auto showWords = false;
     auto showCharacters = false;
-    auto files = std::vector<std::string> {};
+    auto files = std::vector<CommandWord> {};
 
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             files.insert(files.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, WcHelp);
         if (!isShortOptions(argument))
         {
-            files.emplace_back(argument);
+            files.push_back(argument);
             continue;
         }
-        for (auto const option: argument.substr(1))
+        for (auto const option: std::string_view { argument.text }.substr(1))
         {
             switch (option)
             {
@@ -817,31 +819,31 @@ namespace
     }
 } // namespace
 
-int runSort(Context& context, std::span<std::string const> arguments)
+int runSort(Context& context, std::span<CommandWord const> arguments)
 {
     auto reverse = false;
     auto numeric = false;
     auto unique = false;
     auto keyField = 0; // 0 = whole line
-    auto files = std::vector<std::string> {};
+    auto files = std::vector<CommandWord> {};
 
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             files.insert(files.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, SortHelp);
         if (!isShortOptions(argument))
         {
-            files.emplace_back(argument);
+            files.push_back(argument);
             continue;
         }
-        for (auto const option: argument.substr(1))
+        for (auto const option: std::string_view { argument.text }.substr(1))
         {
             switch (option)
             {
@@ -854,7 +856,7 @@ int runSort(Context& context, std::span<std::string const> arguments)
                         context.error("sort: option requires an argument -- 'k'");
                         return 1;
                     }
-                    auto const text = takeNext(rest);
+                    auto const& text = takeNext(rest).text;
                     auto const key = parseSortKey(text);
                     if (!key)
                     {
@@ -905,30 +907,30 @@ int runSort(Context& context, std::span<std::string const> arguments)
 // uniq
 // ---------------------------------------------------------------------------
 
-int runUniq(Context& context, std::span<std::string const> arguments)
+int runUniq(Context& context, std::span<CommandWord const> arguments)
 {
     auto showCount = false;
     auto duplicatesOnly = false;
     auto ignoreCase = false;
-    auto files = std::vector<std::string> {};
+    auto files = std::vector<CommandWord> {};
 
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             files.insert(files.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, UniqHelp);
         if (!isShortOptions(argument))
         {
-            files.emplace_back(argument);
+            files.push_back(argument);
             continue;
         }
-        for (auto const option: argument.substr(1))
+        for (auto const option: std::string_view { argument.text }.substr(1))
         {
             switch (option)
             {
@@ -1056,12 +1058,12 @@ namespace
     }
 } // namespace
 
-int runCut(Context& context, std::span<std::string const> arguments)
+int runCut(Context& context, std::span<CommandWord const> arguments)
 {
     auto delimiter = std::string_view {};
     auto fields = std::string_view {};
     auto characters = std::string_view {};
-    auto files = std::vector<std::string> {};
+    auto files = std::vector<CommandWord> {};
 
     using ValueOption = std::pair<std::string_view, std::string_view*>;
     auto const valueOptionRows =
@@ -1071,26 +1073,29 @@ int runCut(Context& context, std::span<std::string const> arguments)
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             files.insert(files.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, CutHelp);
-        auto const option = std::ranges::find(valueOptions, argument, &ValueOption::first);
+        auto const option = argument.isOption()
+                                ? std::ranges::find(valueOptions, argument.text, &ValueOption::first)
+                                : valueOptions.end();
         if (option == valueOptions.end())
         {
-            files.emplace_back(argument);
+            files.push_back(argument);
             continue;
         }
         if (rest.empty())
         {
-            context.error(std::format("cut: option requires an argument -- '{}'", argument.substr(1)));
+            context.error(std::format("cut: option requires an argument -- '{}'",
+                                      std::string_view { argument.text }.substr(1)));
             return 1;
         }
-        *option->second = takeNext(rest);
+        *option->second = takeNext(rest).text;
     }
 
     if (fields.empty() && characters.empty())
@@ -1139,7 +1144,7 @@ namespace
     }
 } // namespace
 
-int runTr(Context& context, std::span<std::string const> arguments)
+int runTr(Context& context, std::span<CommandWord const> arguments)
 {
     auto deletes = false;
     auto squeezes = false;
@@ -1147,17 +1152,17 @@ int runTr(Context& context, std::span<std::string const> arguments)
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = std::string_view { rest.front() };
-        if (argument == "--")
+        auto const& argument = rest.front();
+        if (argument.isEndOfOptions())
         {
             rest = rest.subspan(1);
             break;
         }
-        if (argument == "--help")
+        if (argument.is("--help"))
             return renderHelp(context, TrHelp);
         if (!isShortOptions(argument))
             break;
-        for (auto const option: argument.substr(1))
+        for (auto const option: std::string_view { argument.text }.substr(1))
         {
             switch (option)
             {
@@ -1169,8 +1174,8 @@ int runTr(Context& context, std::span<std::string const> arguments)
         rest = rest.subspan(1);
     }
 
-    auto const from = expandRanges(rest.empty() ? std::string_view {} : takeNext(rest));
-    auto const to = expandRanges(rest.empty() ? std::string_view {} : takeNext(rest));
+    auto const from = expandRanges(rest.empty() ? std::string_view {} : takeNext(rest).text);
+    auto const to = expandRanges(rest.empty() ? std::string_view {} : takeNext(rest).text);
     if (from.empty())
     {
         context.error("tr: missing operand");
@@ -1295,40 +1300,41 @@ namespace
     };
 } // namespace
 
-int runTee(Context& context, std::span<std::string const> arguments)
+int runTee(Context& context, std::span<CommandWord const> arguments)
 {
     auto mode = core::platform::WriteMode::Truncate;
-    auto files = std::vector<std::string> {};
+    auto files = std::vector<CommandWord> {};
 
     auto rest = arguments.subspan(1);
     while (!rest.empty())
     {
-        auto const argument = takeNext(rest);
-        if (argument == "--")
+        auto const& argument = takeNext(rest);
+        if (argument.isEndOfOptions())
         {
             files.insert(files.end(), rest.begin(), rest.end());
             break;
         }
-        if (argument == "-h" || argument == "--help")
+        if (argument.is("-h") || argument.is("--help"))
             return renderHelp(context, TeeHelp);
-        if (argument == "-a" || argument == "--append")
+        if (argument.is("-a") || argument.is("--append"))
         {
             mode = core::platform::WriteMode::Append;
         }
-        else if (isOption(argument))
+        else if (argument.isOption())
         {
-            context.error(unknownWordMessage("tee", argument));
+            context.error(unknownWordMessage("tee", argument.text));
             return 1;
         }
         else
         {
-            files.emplace_back(argument);
+            files.push_back(argument);
         }
     }
 
     auto targets = std::vector<CopyTarget> {};
-    for (auto const& file: files)
+    for (auto const& word: files)
     {
+        auto const& file = word.text;
         auto target = CopyTarget::open(context, file, mode);
         if (!target)
         {

@@ -99,8 +99,7 @@ namespace
         };
         auto const isExpansion =
             argument.parts.size() == 1 && argument.parts.front().kind == WordPartKind::Expansion;
-        return argument.kind != ArgumentKind::Splat && !isExpansion
-               && std::ranges::all_of(argument.parts, isPlain);
+        return !argument.isList() && !isExpansion && std::ranges::all_of(argument.parts, isPlain);
     }
 
     /// @return Whether an operand of `ls` is a text that the function takes as the name of one folder.
@@ -623,7 +622,7 @@ ExprPtr Parser::makeFixedArgument(CommandArgument argument, std::string const& n
     };
     auto const range = argument.range;
     makeOneWord(argument, name);
-    if (argument.kind != ArgumentKind::Splat && std::ranges::all_of(argument.parts, isPlain))
+    if (!argument.isList() && std::ranges::all_of(argument.parts, isPlain))
         return makeText(std::move(argument));
     auto const quoted = quotedExpansion(range);
     fail(range,
