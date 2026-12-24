@@ -1090,8 +1090,10 @@ namespace
             auto const right = evaluate(expr.children.at(1));
             if (!isWhole(expr.type))
             {
-                for (auto const mark:
-                     { MarkKind::DivisionByZero, MarkKind::NegativeExponent, MarkKind::Overflow })
+                for (auto const mark: { MarkKind::DivisionByZero,
+                                        MarkKind::NegativeExponent,
+                                        MarkKind::Overflow,
+                                        MarkKind::NotANumber })
                     ask(expr, mark, std::nullopt);
                 return unknown(expr.type);
             }
@@ -1743,7 +1745,12 @@ namespace
                 if (auto const value = (this->*meaning)(expr, arguments))
                     return *value;
             for (auto const mark: expr.marks)
-                ask(expr, tree().mark(mark).kind, std::nullopt);
+            {
+                auto const kind = tree().mark(mark).kind;
+                // A whole number always is one, also as the result of a function for all kinds.
+                auto const isSure = kind == MarkKind::NotANumber && isWhole(expr.type);
+                ask(expr, kind, isSure ? std::optional { terms().truth(true) } : std::nullopt);
+            }
             return unknown(expr.type);
         }
 

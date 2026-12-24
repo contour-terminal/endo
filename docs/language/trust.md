@@ -18,8 +18,8 @@ No check is better than what it rests on. This page says what that is, and where
 ## What Is Checked While It Runs
 
 What is not proven before is checked at its place, and a wrong one stops the program there: whole numbers that get too
-large, divisions, indices, conversions, `requires`, `ensures`, `invariant`, `assert` and `assume`. Only floating point
-numbers go on: they can become `inf` or [`nan`](type-system.md).
+large, divisions, indices, conversions, floating point results that are no number, `requires`, `ensures`, `invariant`,
+`assert` and `assume`. Only a floating point number that gets too large goes on, as `inf`.
 
 ## What Is Trusted
 

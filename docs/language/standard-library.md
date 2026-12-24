@@ -86,7 +86,7 @@ println (parseF64 "2.5", formatNumber "," 1234567)
 | `saturatingAdd`, `saturatingSub`, `saturatingMul`, `saturatingDiv`, `saturatingNeg`, `saturatingPow` | the nearest number that fits |
 | `shiftLeft n by`, `shiftRight n by` | moves the bits. `shiftRight` keeps the sign. The program stops if `by` is negative, or not smaller than the number of bits |
 | `abs n` | the number without its sign. For the smallest number of a type such as `i64`, the program stops, since the result does not fit |
-| `max a b`, `min a b` | the larger or smaller of two values that [have an order](type-system.md#comparison), also texts, sizes and times. `nan` counts as the largest, as in `sort` |
+| `max a b`, `min a b` | the larger or smaller of two values that [have an order](type-system.md#comparison), also texts, sizes and times. |
 | `rand low high` | a random number, both ends included. Not for secrets |
 
 The `checked…`, `wrapping…`, `saturating…` and `shift…` functions work on whole numbers of any fixed size. At a
