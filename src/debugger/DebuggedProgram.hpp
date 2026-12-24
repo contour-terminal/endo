@@ -28,15 +28,18 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <debugger/DebugSession.hpp>
 #include <debugger/DebuggedModules.hpp>
 #include <debugger/ProgramOutput.hpp>
+#include <debugger/Values.hpp>
 #include <isoline/debug/Debugger.hpp>
 #include <platform/Process.hpp>
 #include <program/Program.hpp>
 #include <program/System.hpp>
+#include <runtime/DebugAccess.hpp>
 
 namespace endo::debugger
 {
@@ -122,6 +125,16 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
         std::vector<isoline::debug::BreakpointId> set; ///< Those of the debugger.
     };
 
+    /// The variables of a frame.
+    struct FrameVariables
+    {
+        uint32_t frame = 0; ///< The frame, by its place in PausedGuest::frames().
+        ScopeKind kind {};  ///< Which of them.
+    };
+
+    /// What a VariablesId stands for.
+    using VariablesGroup = std::variant<FrameVariables, ValueWithParts>;
+
     /// What to do on the program's thread while it is stopped.
     using Task = std::function<void(isoline::debug::PausedGuest&)>;
 
@@ -148,6 +161,19 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// The frames that have source, the innermost first, by their place among all.
     [[nodiscard]] std::vector<uint32_t> shownFrames(isoline::debug::PausedGuest const& guest) const;
 
+    /// Reads variables. On the program's thread, as the next two.
+    /// @return All of a frame, or the parts @p first and following of a value.
+    [[nodiscard]] std::vector<ShownValue> read(isoline::debug::PausedGuest& guest,
+                                               VariablesGroup const& group,
+                                               uint32_t first,
+                                               uint32_t count) const;
+
+    /// @return What to ask for a group with, until the program goes on.
+    [[nodiscard]] VariablesId remember(VariablesGroup group);
+
+    /// Ends every VariablesId. The program can go on only then, since the groups hold its values.
+    void forgetVariables();
+
     DebugSurroundings _surroundings;
     LaunchOptions _options;
     program::Program _program;
@@ -167,7 +193,10 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
 
     std::map<std::pair<std::filesystem::path, uint32_t>, uint32_t> _ids; ///< Of all breakpoints ever set.
     std::map<std::pair<std::size_t, uint32_t>, UserBreakpoint> _set;     ///< What the debugger has.
-    Goal _goal; ///< Used on the program's thread only.
+    Goal _goal;                                  ///< Used on the program's thread only, as the next three.
+    std::optional<runtime::DebugAccess> _access; ///< There while the program runs.
+    std::vector<VariablesGroup> _groups;         ///< What the user can ask for at this stop.
+    uint32_t _firstGroup = 1;                    ///< The VariablesId of the first one; never used again.
 
     isoline::debug::Debugger _debugger; ///< Outlives the thread, whose session uses it.
     std::jthread _thread;

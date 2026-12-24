@@ -407,6 +407,92 @@ TEST_CASE("Debugger.shows_who_called")
     CHECK(debugged.go(ResumeKind::StepOut) == 12);
 }
 
+namespace
+{
+/// The variables of a frame as `name = text`, those of each scope behind its name.
+std::vector<std::string> variablesOf(IDebugSession& session, uint32_t frame)
+{
+    auto const scopes = session.scopes(frame);
+    REQUIRE(scopes.has_value());
+    auto shown = std::vector<std::string> {};
+    for (auto const& scope: *scopes)
+    {
+        shown.emplace_back(scope.kind == ScopeKind::Locals ? "locals" : "top level");
+        auto const variables = session.variables(scope.variables, 0, 100);
+        REQUIRE(variables.has_value());
+        for (auto const& variable: *variables)
+            shown.push_back(std::format("{} = {}", variable.name, variable.text));
+    }
+    return shown;
+}
+
+constexpr auto WithVariables = std::string_view { R"(uses console
+
+let inner (n: i64): i64 =
+    let doubled = n * 2
+    doubled + 1
+
+let outer (names: list<str>): i64 =
+    let n = inner 5
+    n
+
+let first = 1
+let result = outer ["a"; "b"; "c"]
+println result
+)" };
+} // namespace
+
+TEST_CASE("Debugger.shows_the_variables_of_each_frame")
+{
+    using Shown = std::vector<std::string>;
+    auto debugged = Debugged { std::string { WithVariables } };
+    debugged.breakAt({ 5, 13 });
+    REQUIRE(debugged.session().start().has_value());
+    REQUIRE(debugged.events().nextStop());
+
+    CHECK(variablesOf(debugged.session(), 0)
+          == Shown { "locals", "n = 5", "doubled = 10", "top level", "first = 1" });
+    // The caller has no `n` yet.
+    CHECK(variablesOf(debugged.session(), 1)
+          == Shown { "locals", R"(names = ["a"; "b"; "c"])", "top level", "first = 1" });
+    CHECK(variablesOf(debugged.session(), 2) == Shown { "top level", "first = 1" });
+
+    CHECK(debugged.go(ResumeKind::Continue) == 13);
+    CHECK(variablesOf(debugged.session(), 0) == Shown { "top level", "first = 1", "result = 11" });
+}
+
+TEST_CASE("Debugger.variables_end_when_the_program_goes_on")
+{
+    auto debugged = Debugged { std::string { WithVariables } };
+    auto& session = debugged.session();
+    debugged.breakAt({ 5 });
+    REQUIRE(session.start().has_value());
+    REQUIRE(debugged.events().nextStop());
+
+    auto const locals = session.scopes(1).value().front().variables;
+    auto const names = session.variables(locals, 0, 1).value().front().parts;
+    REQUIRE(names != VariablesId::None);
+    auto const page = session.variables(names, 1, 1).value();
+    REQUIRE(page.size() == 1);
+    CHECK(page.front().name == "[1]");
+    CHECK(page.front().type == "str");
+    CHECK(page.front().text == R"("b")");
+    CHECK(page.front().parts == VariablesId::None);
+    CHECK(session.variables(locals, 1, 5).value().empty());
+    CHECK(session.variables(VariablesId::None, 0, 1).error() == Refusal::NoSuchVariables);
+
+    CHECK(debugged.go(ResumeKind::StepOut) == 8);
+    // New ones have other numbers, so that nobody gets another value than the one asked for.
+    REQUIRE(session.scopes(0).has_value());
+    CHECK(session.variables(locals, 0, 1).error() == Refusal::NoSuchVariables);
+    CHECK(session.variables(names, 0, 1).error() == Refusal::NoSuchVariables);
+
+    REQUIRE(session.resume(ResumeKind::Continue).has_value());
+    CHECK_FALSE(debugged.events().nextStop());
+    CHECK(session.variables(names, 0, 1).error() == Refusal::NotStopped);
+    CHECK(debugged.events().end() == ProgramEnd {});
+}
+
 TEST_CASE("Debugger.a_deep_recursion_runs_as_without_a_debugger")
 {
     auto debugged = Debugged { "uses console\n"

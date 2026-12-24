@@ -217,23 +217,48 @@ std::expected<StackPage, Refusal> DebuggedProgram::stack(uint32_t first, uint32_
 
 std::expected<std::vector<Scope>, Refusal> DebuggedProgram::scopes(uint32_t frame)
 {
-    auto isKnown = false;
-    return perform([&](debug::PausedGuest& guest) { isKnown = frame < shownFrames(guest).size(); })
-        .and_then([&]() -> std::expected<std::vector<Scope>, Refusal> {
-            if (!isKnown)
-                return std::unexpected { Refusal::NoSuchFrame };
-            return std::vector<Scope> {};
-        });
+    auto result = std::expected<std::vector<Scope>, Refusal> {};
+    return perform([&](debug::PausedGuest& guest) {
+               auto const shown = shownFrames(guest);
+               if (frame >= shown.size())
+               {
+                   result = std::unexpected { Refusal::NoSuchFrame };
+                   return;
+               }
+               for (auto const kind: { ScopeKind::Locals, ScopeKind::TopLevel })
+               {
+                   auto const group =
+                       VariablesGroup { FrameVariables { .frame = shown[frame], .kind = kind } };
+                   // Editors open the first scope, so an empty one would hide the other.
+                   if (!read(guest, group, 0, 1).empty())
+                       result->push_back({ .kind = kind, .variables = remember(group) });
+               }
+           })
+        .and_then([&] { return std::move(result); });
 }
 
-std::expected<std::vector<Variable>, Refusal> DebuggedProgram::variables(VariablesId /*group*/,
-                                                                         uint32_t /*first*/,
-                                                                         uint32_t /*count*/)
+std::expected<std::vector<Variable>, Refusal> DebuggedProgram::variables(VariablesId group,
+                                                                         uint32_t first,
+                                                                         uint32_t count)
 {
-    return perform([](debug::PausedGuest&) {})
-        .and_then([]() -> std::expected<std::vector<Variable>, Refusal> {
-            return std::unexpected { Refusal::NoSuchVariables };
-        });
+    auto result = std::expected<std::vector<Variable>, Refusal> {};
+    return perform([&](debug::PausedGuest& guest) {
+               auto const number = std::to_underlying(group);
+               if (number < _firstGroup || number - _firstGroup >= _groups.size())
+               {
+                   result = std::unexpected { Refusal::NoSuchVariables };
+                   return;
+               }
+               // A copy, since each part that has parts itself is remembered, too.
+               auto const wanted = _groups[number - _firstGroup];
+               for (auto& value: read(guest, wanted, first, count))
+                   result->push_back(
+                       { .name = std::move(value.name),
+                         .type = std::move(value.type),
+                         .text = std::move(value.text),
+                         .parts = value.parts ? remember(*std::move(value.parts)) : VariablesId::None });
+           })
+        .and_then([&] { return std::move(result); });
 }
 
 // ---- DebuggedProgram: on the program's thread
@@ -256,6 +281,7 @@ void DebuggedProgram::run() noexcept
     auto const file = frontend::pathForMessage(_modules.sources().back().file);
     auto const ending =
         system.createSession(*_output, nullptr, nullptr, &_debugger).and_then([&](runtime::Session session) {
+            _access = session.debugAccess();
             return program::run(session, std::move(_program));
         });
     {
@@ -351,6 +377,7 @@ debug::Resume DebuggedProgram::show(debug::PausedGuest& guest, Stop const& stop)
         }
         break;
     }
+    forgetVariables();
     _phase = Phase::Running;
     applyBreakpoints();
     if (_isEndWanted)
@@ -400,6 +427,51 @@ std::vector<uint32_t> DebuggedProgram::shownFrames(debug::PausedGuest const& gue
            | std::views::filter(
                [&](uint32_t index) { return _modules.sourceOf(guest, frames[index]) != nullptr; })
            | std::ranges::to<std::vector>();
+}
+
+std::vector<ShownValue> DebuggedProgram::read(debug::PausedGuest& guest,
+                                              VariablesGroup const& group,
+                                              uint32_t first,
+                                              uint32_t count) const
+{
+    auto values = Values { guest, *_access };
+    if (auto const* const value = std::get_if<ValueWithParts>(&group))
+        return values.parts(*value, first, count);
+
+    auto const [index, kind] = std::get<FrameVariables>(group);
+    auto const& frame = guest.frames()[index];
+    auto const& source = *_modules.sourceOf(guest, frame);
+    auto const& tables = source.shared->compiled().debug;
+    auto const placeOf = [&](debug::FrameInfo const& which) {
+        auto const range = source.lines.rangeAt(which.location).value_or(typedtree::SourceRange {});
+        return codegen::SourcePlace { .line = range.line, .column = range.column };
+    };
+    auto const all = [&] {
+        if (kind == ScopeKind::Locals)
+            return values.variables(index, tables, placeOf(frame));
+        // The top-level statements run as long as one of the callers is their function.
+        auto const main = std::ranges::find_if(guest.frames(), [&](debug::FrameInfo const& each) {
+            return each.instance == frame.instance && each.location.function == tables.main;
+        });
+        return values.topLevelValues(frame.instance,
+                                     tables,
+                                     main != guest.frames().end() ? std::optional { placeOf(*main) }
+                                                                  : std::nullopt);
+    }();
+    return all | std::views::drop(first) | std::views::take(count) | std::views::as_rvalue
+           | std::ranges::to<std::vector>();
+}
+
+VariablesId DebuggedProgram::remember(VariablesGroup group)
+{
+    _groups.push_back(std::move(group));
+    return static_cast<VariablesId>(_firstGroup + static_cast<uint32_t>(_groups.size()) - 1);
+}
+
+void DebuggedProgram::forgetVariables()
+{
+    _firstGroup += static_cast<uint32_t>(_groups.size());
+    _groups.clear();
 }
 
 } // namespace endo::debugger
