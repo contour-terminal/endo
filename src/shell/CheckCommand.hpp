@@ -10,6 +10,8 @@
 #include <span>
 #include <vector>
 
+#include <frontend/check/EffectRules.hpp>
+
 namespace endo::check
 {
 
@@ -33,6 +35,8 @@ struct CheckSettings
     /// Folders in which modules are looked for, behind those of `--module-path`. They need not exist.
     std::vector<std::filesystem::path> modulePaths;
     ErrorStyle errorStyle {}; ///< How errors are printed.
+    /// Whether effects and endings are checked. With `--fix` they always are.
+    frontend::EffectChecks effects = frontend::DefaultEffectChecks;
 };
 
 /// @param environment Read for `HOME`, which has the user's modules, and for `NO_COLOR`.
@@ -40,20 +44,22 @@ struct CheckSettings
 /// @return The settings for the command as the user runs it.
 [[nodiscard]] CheckSettings checkSettingsFor(core::Environment const& environment, ErrorTarget target);
 
-/// Runs the `endo check` subcommand: checks programs in the strict language. It reads files only, and never
-/// runs a program.
+/// Runs the `endo check` subcommand: checks programs in the strict language. It never runs a
+/// program. Only with `--fix` it writes, and then only to the files that were asked for.
 ///
 /// The name hides a script `check` in the current folder; `endo ./check` runs that.
 ///
 /// Errors go to `err` and a summary to `out`. With `--json` and `--tree`, `out` gets only what they ask for.
+/// With `--fix`, the files are corrected first, and what is left in them is reported.
 /// @param args The arguments behind `endo check`: files, folders and options.
 /// @param fs The file system.
 /// @param out The standard output.
 /// @param err The standard error stream.
 /// @param settings What the command takes from its surroundings.
 /// @return 0 without errors; 1 with errors in a program, among them an imported module that cannot be read,
-///         and if there is no tree for `--tree`; 2 for wrong usage, a file or folder among the arguments that
-///         cannot be read, or output that cannot be written.
+///         if there is no tree for `--tree`, and if `--fix` leaves a file as it is since its corrections
+///         would not do; 2 for wrong usage, a file or folder among the arguments that cannot be read or, with
+///         `--fix`, written, or output that cannot be written.
 [[nodiscard]] int runCheckCommand(std::span<char const* const> args,
                                   core::platform::FileSystem const& fs,
                                   std::ostream& out,

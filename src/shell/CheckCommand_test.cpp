@@ -11,8 +11,11 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <expected>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <ostream>
 #include <ranges>
 #include <sstream>
@@ -24,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/AliasingFileSystem_testing.hpp>
 #include <nlohmann/json.hpp>
 
 using namespace endo::check;
@@ -75,7 +79,7 @@ constexpr auto TypesUnknown = std::string_view {
 /// The line for one file with an error that hides everything.
 constexpr auto AllUnknown =
     std::string_view { "not counted because of errors in 1 file: places to prove, kinds not "
-                       "supported yet, clauses, manual resources\n" };
+                       "supported yet, what waits for a proof, manual resources\n" };
 
 /// @param lines All but the last line of a summary.
 /// @return The summary with the line that each one ends with.
@@ -123,7 +127,7 @@ TEST_CASE("CheckCommand: the summary of a correct file")
     CHECK(outcome.out
           == complete("ok: 1 file, no errors\n"
                       "not verified: 4 places still need a proof\n"
-                      "not checked yet: 1 clause\n"
+                      "waiting for a proof: 1 clause\n"
                       "manual resources: 1\n"));
     CHECK(outcome.status == 0);
 }
@@ -241,7 +245,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
         == complete("ok: 1 file, no errors\n"
                     "not verified: number unknown, 1 file has no tree yet\n"
                     "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
-                    "not checked yet: 1 clause\n"));
+                    "waiting for a proof: 1 clause\n"));
     CHECK(outcome.status == 0);
 
     // The places that need a proof are known only for a file that has a tree.
@@ -251,7 +255,7 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
         == complete("ok: 2 files, no errors\n"
                     "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
                     "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
-                    "not checked yet: 2 clauses\n"
+                    "waiting for a proof: 2 clauses\n"
                     "manual resources: 1\n"));
 }
 
@@ -296,7 +300,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
     CHECK(outcome.out == complete(std::format("failed: 1 file, 1 error\n{}", AllUnknown)));
 
     auto const parsed = nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }).out);
-    for (auto const* const key: { "dutiesKnown", "kindsNotSupportedKnown", "notCheckedKnown", "manualKnown" })
+    for (auto const* const key: { "dutiesKnown", "kindsNotSupportedKnown", "waitingKnown", "manualKnown" })
         CHECK(parsed.at("files").at(0).at(key) == false);
 
     // What can be parsed in another file is counted.
@@ -305,7 +309,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
           == complete("failed: 2 files, 1 error\n"
                       "not verified: at least 4 places still need a proof, errors in 1 file\n"
                       "not supported yet: unknown, errors in 1 file\n"
-                      "not checked yet: at least 1 clause, errors in 1 file\n"
+                      "waiting for a proof: at least 1 clause, errors in 1 file\n"
                       "manual resources: at least 1, errors in 1 file\n"));
 
     // Only what has the same reason shares a line.
@@ -313,7 +317,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
     CHECK(run(files, { "/p" }).out
           == complete("failed: 2 files, 2 errors\n"
                       "not counted because of errors in 2 files: places to prove, kinds not supported yet\n"
-                      "not counted because of errors in 1 file: clauses, manual resources\n"));
+                      "not counted because of errors in 1 file: what waits for a proof, manual resources\n"));
     files.addFile("/p/b.endo", NotSupported);
     CHECK(
         run(files, { "/p" }).out
@@ -322,7 +326,7 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
             "not verified: number unknown, errors in 1 file, 1 file has no tree yet\n"
             "not supported yet: 'try' in front of the name of a type; there may be more inside them, errors "
             "in 1 file\n"
-            "not checked yet: at least 1 clause, errors in 1 file\n"
+            "waiting for a proof: at least 1 clause, errors in 1 file\n"
             "manual resources: number unknown, errors in 1 file\n"));
 }
 
@@ -366,7 +370,7 @@ TEST_CASE("CheckCommand: an imported module that is not there or cannot be read"
     CHECK(run(files, { "/p/a.endo", "/q" })
               .out.contains(
                   "\nnot counted because of errors in 2 files: places to prove, kinds not supported yet, "
-                  "clauses, manual resources\n"));
+                  "what waits for a proof, manual resources\n"));
     CHECK(nlohmann::json::parse(run(files, { "/q", "--json" }).out).at("modulesKnown") == false);
 
     // It is counted by the file that imports it, which need not be one that was asked for.
@@ -407,6 +411,8 @@ TEST_CASE("CheckCommand: wrong usage")
           "'--module-path' needs a value, but '--json' looks like an option" },
         { { "--module-path=--json", "/p/a.endo" },
           "'--module-path' needs a value, but '--json' looks like an option" },
+        { { "/p/a.endo", "--fix", "--json" }, "'--fix' and '--json' exclude each other" },
+        { { "/p/a.endo", "--tree", "--fix" }, "'--fix' and '--tree' exclude each other" },
         { { "/p/a.endo", "--tree", "--json" }, "'--json' and '--tree' exclude each other" },
         { { "/p/a.endo", "/p/b.endo", "--tree" }, "'--tree' needs exactly one file" },
         { { "/p", "--tree" }, "'--tree' needs exactly one file" },
@@ -422,6 +428,7 @@ TEST_CASE("CheckCommand: help")
     auto const outcome = run(InMemoryFileSystem {}, { GENERATE("--help", "-h") });
     CHECK(outcome.out.starts_with("Usage: endo check [OPTIONS] FILE...\n"));
     for (auto const* const option: { "--module-path=DIR",
+                                     "--fix",
                                      "--json",
                                      "--tree",
                                      "-h, --help",
@@ -486,7 +493,7 @@ TEST_CASE("CheckCommand: a script and a link to it that is a module")
     auto const root = core::testing::ScopedTempDir { "endo_check_roles" };
     auto const script = (root.path() / "a.endo").generic_string();
     auto const module = (root.path() / "Alias.endo").generic_string();
-    // As a module, the file has an entry for its last line and an error for the missing type.
+    // As a module, the second one has an error for the missing type.
     auto const* const source =
         GENERATE("println \"a\"\n", "let half x = x / 2.0\nlet y = half 4.0\nprintln y\n");
     REQUIRE(files.writeFile(script, source).has_value());
@@ -497,7 +504,6 @@ TEST_CASE("CheckCommand: a script and a link to it that is a module")
 
     auto const forwards = run(files, { script.c_str(), module.c_str() });
     auto const backwards = run(files, { module.c_str(), script.c_str() });
-    CHECK(forwards.out.contains("not checked yet: 1 clause\n"));
     CHECK(forwards.out == backwards.out);
     CHECK(forwards.status == backwards.status);
 
@@ -594,14 +600,14 @@ TEST_CASE("CheckCommand: JSON")
     CHECK(correct.at("kindsNotSupported").empty());
     CHECK(correct.at("kindsNotSupportedKnown") == true);
     CHECK(report.at("modulesKnown") == true);
-    REQUIRE(correct.at("notChecked").size() == 1);
-    CHECK(correct.at("notChecked").at(0).at("what") == "requires");
-    CHECK(correct.at("notChecked").at(0).at("line") == 2);
+    REQUIRE(correct.at("waiting").size() == 1);
+    CHECK(correct.at("waiting").at(0).at("what") == "requires");
+    CHECK(correct.at("waiting").at(0).at("line") == 2);
 
     auto const& faulty = reports.at(1);
     CHECK(faulty.at("dutiesKnown") == false);
     CHECK(faulty.at("kindsNotSupportedKnown") == false);
-    CHECK(faulty.at("notCheckedKnown") == true);
+    CHECK(faulty.at("waitingKnown") == true);
     CHECK(faulty.at("manualKnown") == true);
     REQUIRE(faulty.at("diagnostics").size() == 1);
     auto const& diagnostic = faulty.at("diagnostics").at(0);
@@ -620,7 +626,7 @@ TEST_CASE("CheckCommand: JSON")
     CHECK(command.at("kindsNotSupported").at(0).at("firstPlace").at("line") == 1);
     // Something else that is not supported can be inside of it.
     CHECK(command.at("kindsNotSupportedKnown") == false);
-    CHECK(command.at("notChecked").size() == 1);
+    CHECK(command.at("waiting").size() == 1);
 }
 
 TEST_CASE("CheckCommand: JSON of a file that is no UTF-8")
@@ -658,6 +664,348 @@ TEST_CASE("CheckCommand: the tree")
                                   "a type\n  --> /p/c.endo:1:"));
     CHECK(command.out.empty());
     CHECK(command.status == 1);
+}
+
+namespace
+{
+
+/// The settings of a run that checks effects.
+[[nodiscard]] CheckSettings withEffects()
+{
+    return { .modulePaths = {}, .errorStyle = {}, .effects = endo::frontend::EffectChecks::On };
+}
+
+/// @return What a file has.
+[[nodiscard]] std::string textOf(core::platform::FileSystem const& files, std::filesystem::path const& path)
+{
+    return files.readFile(path).value_or("<cannot be read>");
+}
+
+/// A function that needs `uses console`, without and with it.
+constexpr auto Say = std::string_view { "let say (s: str): unit = println s\n" };
+constexpr auto SaidSay = std::string_view { "let say (s: str): unit\n    uses console = println s\n" };
+
+/// A file system in which something else can happen to a file while it is replaced.
+class DisturbedFiles final: public endo::frontend::testing::AliasingFileSystem
+{
+  public:
+    explicit DisturbedFiles(std::initializer_list<core::platform::testing::FileEntry> files):
+        AliasingFileSystem { files }
+    {
+    }
+
+    Path unwritable;                  ///< Nothing can be put in the place of this file.
+    mutable Path changesAfterReading; ///< This file gets another text once it was read.
+
+    [[nodiscard]] Result<void> rename(Path const& from, Path const& to) const override
+    {
+        if (to == unwritable)
+            return std::unexpected { std::string { "no space left on device" } };
+        return AliasingFileSystem::rename(from, to);
+    }
+
+    [[nodiscard]] Result<std::string> readFile(Path const& path) const override
+    {
+        auto text = AliasingFileSystem::readFile(path);
+        if (path == changesAfterReading)
+        {
+            changesAfterReading.clear();
+            REQUIRE(writeFile(path, "println \"new\"\n").has_value());
+        }
+        return text;
+    }
+
+  private:
+    [[nodiscard]] Path stored(Path const& path) const override { return path; }
+};
+
+} // namespace
+
+TEST_CASE("CheckCommand: effects have one line for each question")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/average.endo",
+                  "uses console\n\n"
+                  "let average (xs: list<i64>): option<i64> =\n"
+                  "    match xs with\n"
+                  "    | [] -> None\n"
+                  "    | _ ->\n"
+                  "        match checkedSum xs with\n"
+                  "        | Some total -> Some (total / length xs)\n"
+                  "        | None -> None\n\n"
+                  "println (average [10; 20; 60])\n");
+    CHECK(run(files, { "/p/average.endo" }, withEffects()).out
+          == "ok: 1 file, no errors\n"
+             "not verified: 2 places still need a proof\n");
+
+    files.addFile("/p/count.endo",
+                  "uses console\n"
+                  "let mut n = 3\n"
+                  "\n"
+                  "while n > 0 do\n"
+                  "    n <- n - 1\n"
+                  "let private half (n: i64): i64\n"
+                  "    requires n > 0\n"
+                  "  = n\n"
+                  "let rec fib (n: i64): i64\n"
+                  "    decreases n\n"
+                  "  = if n < 2 then n else fib (n - 1) + fib (n - 2)\n"
+                  "println (fib (half 9))\n");
+    auto const outcome = run(files, { "/p/count.endo" }, withEffects());
+    CHECK(outcome.err.empty());
+    CHECK(outcome.out.ends_with("waiting for a proof: 1 clause, 2 loops or recursions\n"
+                                "  /p/count.endo:4:1: whether this loop ends\n"
+                                "  /p/count.endo:9:9: whether 'fib' ends\n"));
+    auto const report = nlohmann::json::parse(run(files, { "/p/count.endo", "--json" }, withEffects()).out);
+    CHECK(!report.contains("notCheckedInAnyFile"));
+    auto const& file = report.at("files").at(0);
+    CHECK(file.at("effects") == nlohmann::json { "console" });
+    CHECK(file.at("effectsKnown") == true);
+    CHECK(file.at("waitingKnown") == true);
+    REQUIRE(file.at("waiting").size() == 3);
+    CHECK(file.at("waiting").at(0).at("what") == "loop");
+    CHECK(file.at("waiting").at(1).at("what") == "requires");
+    CHECK(file.at("waiting").at(2).at("what") == "recursion");
+    CHECK(file.at("waiting").at(2).at("name") == "fib");
+}
+
+TEST_CASE("CheckCommand: files that may do anything or never finish")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "uses process\n& git status\n");
+    files.addFile("/p/b.endo", "uses process\n& git log\n");
+    files.addFile("/p/c.endo", "uses diverge\nlet mut n = 1\nwhile true do\n    n <- 2\n");
+    auto const outcome = run(files, { "/p" }, withEffects());
+    CHECK(outcome.out.contains(
+        "\nmay do anything: 2 files use process\nmay never finish: 1 file uses diverge\n"));
+    auto const report = nlohmann::json::parse(run(files, { "/p", "--json" }, withEffects()).out);
+    auto const& uses = report.at("files").at(0).at("unlimitedEffects");
+    REQUIRE(uses.size() == 2);
+    CHECK(uses.at(0).at("effect") == "process");
+    CHECK(uses.at(0).at("declared") == true);
+    CHECK(uses.at(0).at("line") == 1);
+    CHECK(uses.at(1).at("declared") == false);
+    CHECK(uses.at(1).at("line") == 2);
+
+    // Without the checks, there is only the line that says so.
+    CHECK(run(files, { "/p/a.endo" }).out == complete("ok: 1 file, no errors\n"));
+}
+
+TEST_CASE("CheckCommand: effects that are not known are not none")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", WithTypeError);
+    files.addFile("/p/b.endo", "ignore 1\n");
+    auto const reports = nlohmann::json::parse(run(files, { "/p", "--json" }, withEffects()).out).at("files");
+    CHECK(reports.at(0).at("effects").is_null());
+    CHECK(reports.at(0).at("effectsKnown") == false);
+    CHECK(reports.at(1).at("effects") == nlohmann::json::array());
+    CHECK(reports.at(1).at("effectsKnown") == true);
+    CHECK(run(files, { "/p/a.endo" }, withEffects())
+              .out.contains(", what may do anything, what may never finish\n"));
+    // The same if nobody has looked.
+    auto const off = nlohmann::json::parse(run(files, { "/p/b.endo", "--json" }).out).at("files").at(0);
+    CHECK(off.at("effects").is_null());
+    CHECK(off.at("effectsKnown") == false);
+}
+
+TEST_CASE("CheckCommand: JSON has the corrections")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "println 1\n");
+    auto const report = nlohmann::json::parse(run(files, { "/p/a.endo", "--json" }, withEffects()).out);
+    auto const& fix = report.at("files").at(0).at("diagnostics").at(0).at("fix");
+    REQUIRE(fix.size() == 1);
+    CHECK(fix.at(0).at("text") == "uses console\n\n");
+    CHECK(fix.at(0).at("line") == 1);
+}
+
+TEST_CASE("CheckCommand: --fix writes what is missing, once")
+{
+    auto const [path, before, after] = GENERATE(table<std::string, std::string, std::string>({
+        { "/p/a.endo", "println 1\n", "uses console\n\nprintln 1\n" },
+        { "/p/a.endo",
+          "#!/usr/bin/env endo\r\n# About.\r\n\r\n# Says it.\r\nprintln 1",
+          "#!/usr/bin/env endo\r\n# About.\r\n\r\nuses console\r\n\r\n# Says it.\r\nprintln 1" },
+        { "/p/a.endo", "\uFEFFprintln 1\n", "\uFEFFuses console\n\nprintln 1\n" },
+        { "/p/a.endo", "uses console, net\nprintln 1\n", "uses console\nprintln 1\n" },
+        { "/p/A.endo",
+          "let a (s: str): unit = println s\nlet b (s: str): unit = a s\nlet c (s: str): unit = b s\n",
+          "let a (s: str): unit\n    uses console = println s\nlet b (s: str): unit\n    uses console = a s\n"
+          "let c (s: str): unit\n    uses console = b s\n" },
+        // The type of the parameter is corrected first, and then the function that calls it does more.
+        { "/p/A.endo",
+          "let run (f: unit -> unit uses net): unit\n    uses net\n  = f ()\n"
+          "let go (): unit\n    uses net, console\n  = run (fun () -> println 1)\n",
+          "let run (f: unit -> unit uses net, console): unit\n    uses net, console\n  = f ()\n"
+          "let go (): unit\n    uses net, console\n  = run (fun () -> println 1)\n" },
+    }));
+    CAPTURE(before);
+    auto files = InMemoryFileSystem {};
+    files.addFile(path, before);
+    auto const outcome = run(files, { "--fix", path.c_str() });
+    CHECK(textOf(files, path) == after);
+    CHECK(outcome.err == "");
+    CHECK(outcome.out.starts_with(std::format("corrected: {}\nok: 1 file, no errors\n", path)));
+    CHECK(outcome.status == 0);
+
+    auto const again = run(files, { "--fix", path.c_str() });
+    CHECK(textOf(files, path) == after);
+    CHECK(again.out.starts_with("ok: 1 file, no errors\n"));
+}
+
+TEST_CASE("CheckCommand: --fix corrects a module before what imports it, in any order")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/main.endo", "import Tools\nimport More\nTools.say \"a\"\nMore.shout \"b\"\n");
+    files.addFile("/p/More.endo", "import Tools\nlet shout (s: str): unit = Tools.say s\n");
+    files.addFile("/p/Tools.endo", std::string { Say });
+    auto const args = GENERATE(std::vector { "--fix", "/p/main.endo", "/p/More.endo", "/p/Tools.endo" },
+                               std::vector { "--fix", "/p/Tools.endo", "/p/More.endo", "/p/main.endo" },
+                               std::vector { "--fix", "/p", "/p/main.endo" });
+    auto const outcome = run(files, args);
+    CHECK(textOf(files, "/p/Tools.endo") == SaidSay);
+    CHECK(textOf(files, "/p/More.endo")
+          == "import Tools\nlet shout (s: str): unit\n    uses console = Tools.say s\n");
+    CHECK(textOf(files, "/p/main.endo")
+          == "uses console\n\nimport Tools\nimport More\nTools.say \"a\"\nMore.shout \"b\"\n");
+    CHECK(outcome.out.starts_with(
+        "corrected: /p/Tools.endo\ncorrected: /p/More.endo\ncorrected: /p/main.endo\nok: "));
+    CHECK(outcome.err == "");
+    CHECK(outcome.status == 0);
+    CHECK(run(files, args).out.starts_with("ok: "));
+}
+
+TEST_CASE("CheckCommand: --fix names a module that is only imported")
+{
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/main.endo", "import Tools\nTools.say \"a\"\nprintln 1\n");
+    files.addFile("/lib/Tools.endo", std::string { Say });
+    auto const outcome = run(files, { "--fix", "/p/main.endo", "--module-path=/lib" });
+    CHECK(textOf(files, "/lib/Tools.endo") == Say);
+    CHECK(textOf(files, "/p/main.endo") == "uses console\n\nimport Tools\nTools.say \"a\"\nprintln 1\n");
+    CHECK(outcome.out.starts_with("corrected: /p/main.endo\n"
+                                  "not corrected, since it is only imported: /lib/Tools.endo\n"
+                                  "failed: 1 file, 1 error\n"));
+    CHECK(outcome.status == 1);
+}
+
+TEST_CASE("CheckCommand: --fix leaves alone what it cannot make better")
+{
+    auto files = InMemoryFileSystem {};
+    auto const [path, source, message] = GENERATE(table<std::string, std::string, std::string>({
+        // Not a correction of effects: that waits until the types are right.
+        { "/p/A.endo", "let say (s: str): unit = println s\nlet x: i64 = \"a\"\n", "" },
+        // With the type corrected, the 'lazy' would call something that is not pure.
+        { "/p/a.endo",
+          "uses console\n\nlet later (f: unit -> i64 uses none): lazy<i64> = lazy (f ())\n"
+          "let loud () =\n    println 1\n    2\nprintln (force (later loud))\n",
+          "error: this file is not corrected: then it would have another error: a 'lazy' has to be pure, but "
+          "this uses console\n  --> /p/a.endo\n" },
+        { "/p/a.endo",
+          "uses net, // why\n    console\n\nprintln 1\n",
+          "error: this file is not corrected: a comment stands in what the correction replaces\n  --> "
+          "/p/a.endo\n" },
+    }));
+    CAPTURE(source);
+    files.addFile(path, source);
+    auto const outcome = run(files, { "--fix", path.c_str() });
+    CHECK(textOf(files, path) == source);
+    CHECK(outcome.err.contains(message));
+    CHECK(!outcome.out.contains("corrected: "));
+    CHECK(outcome.status == 1);
+}
+
+TEST_CASE("CheckCommand: --fix and files that cannot be written")
+{
+    constexpr auto Main = std::string_view { "import Tools\nTools.say \"a\"\n" };
+    auto files = DisturbedFiles { { .path = "/p/Tools.endo", .content = std::string { Say } },
+                                  { .path = "/p/main.endo", .content = std::string { Main } },
+                                  { .path = "/p/other.endo", .content = "println 1\n" } };
+    SECTION("nothing can take its place")
+    {
+        files.unwritable = "/p/Tools.endo";
+        auto const outcome = run(files, { "--fix", "/p" });
+        CHECK(outcome.status == 2);
+        CHECK(outcome.err.starts_with(
+            "error: this file cannot be written: no space left on device\n  --> /p/Tools.endo\n"));
+        CHECK(textOf(files, "/p/Tools.endo") == Say);
+        // The others are done, for the module as it is.
+        CHECK(outcome.out.starts_with("corrected: /p/other.endo\nfailed: 3 files, "));
+        CHECK(textOf(files, "/p/other.endo") == "uses console\n\nprintln 1\n");
+        CHECK(files.listDirectory("/p").value().size() == 3);
+    }
+    SECTION("another program changes it")
+    {
+        files.changesAfterReading = "/p/other.endo";
+        auto const outcome = run(files, { "--fix", "/p/other.endo" });
+        CHECK(outcome.status == 2);
+        CHECK(outcome.err.contains("another program has changed it meanwhile"));
+        CHECK(textOf(files, "/p/other.endo") == "println \"new\"\n");
+    }
+}
+
+TEST_CASE("CheckCommand: --fix on real files")
+{
+    auto const& files = core::platform::NativeFileSystem::instance();
+    auto const root = core::testing::ScopedTempDir { "endo_check_fix" };
+    auto const pathOf = [&](std::string_view name) {
+        return (root.path() / name).generic_string();
+    };
+    auto const tools = pathOf("Tools.endo");
+    auto const main = pathOf("main.endo");
+    auto const other = pathOf("other.endo");
+    auto const right = pathOf("right.endo");
+    constexpr auto Main = std::string_view { "import Tools\nTools.say \"a\"\n" };
+    REQUIRE(files.writeFile(tools, Say).has_value());
+    REQUIRE(files.writeFile(main, Main).has_value());
+    REQUIRE(files.writeFile(other, "println 1\n").has_value());
+    REQUIRE(files.writeFile(right, "uses console\nprintln 1\n").has_value());
+    auto const folder = root.path().generic_string();
+    auto const entries = [&] {
+        return files.listDirectory(root.path()).value().size();
+    };
+
+    SECTION("a file that is right is not touched")
+    {
+        auto const past = std::filesystem::last_write_time(right) - std::chrono::hours { 1 };
+        std::filesystem::last_write_time(right, past);
+        auto const outcome = run(files, { "--fix", folder.c_str() });
+        CHECK(outcome.status == 0);
+        CHECK(!outcome.out.contains("right.endo"));
+        CHECK((std::filesystem::last_write_time(right) == past));
+        CHECK(textOf(files, main) == std::format("uses console\n\n{}", Main));
+    }
+    SECTION("a link stays one, and the file keeps its permissions")
+    {
+        auto const link = pathOf("link.endo");
+        auto error = std::error_code {};
+        std::filesystem::create_symlink(other, link, error);
+        if (error)
+            SKIP("this system does not let the user make links");
+        auto const permissions = files.permissions(other).value() | std::filesystem::perms::owner_exec;
+        REQUIRE(files.setPermissions(other, permissions).has_value());
+        CHECK(run(files, { "--fix", link.c_str(), other.c_str() }).status == 0);
+        CHECK(std::filesystem::is_symlink(link));
+        CHECK(textOf(files, other) == "uses console\n\nprintln 1\n");
+        CHECK(files.permissions(other).value() == permissions);
+        CHECK(entries() == 5);
+    }
+    SECTION("a file that is a module under another name")
+    {
+        auto error = std::error_code {};
+        std::filesystem::create_symlink(other, pathOf("Alias.endo"), error);
+        if (error)
+            SKIP("this system does not let the user make links");
+        auto const outcome = run(files, { "--fix", folder.c_str() });
+        CHECK(outcome.status == 1);
+        CHECK(outcome.err.contains("it is a module under one name"));
+        CHECK(textOf(files, other) == "println 1\n");
+        CHECK(textOf(files, tools) == SaidSay);
+    }
+    if (!std::filesystem::exists(root.path() / "Alias.endo")
+        && !std::filesystem::exists(root.path() / "link.endo"))
+        CHECK(entries() == 4);
 }
 
 TEST_CASE("CheckCommand: colors")

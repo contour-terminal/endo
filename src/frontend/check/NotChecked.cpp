@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
-#include <optional>
 #include <span>
 #include <string_view>
-#include <type_traits>
+#include <unordered_map>
 #include <utility>
 
+#include <frontend/check/EffectPlaces.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/RuleWalk.hpp>
 
@@ -37,25 +37,8 @@ namespace
         return row == rows.end() ? std::string_view { "clause" } : row->word;
     }
 
-    /// Whether a type is one of several.
-    template <typename Type, typename... Types>
-    concept OneOf = (std::is_same_v<Type, Types> || ...);
-
-    /// A statement that has a place at the top level of a module, is listed for itself, or is an error.
-    template <typename Node>
-    concept FitsInModule = OneOf<Node,
-                                 syntax::Let,
-                                 syntax::PropertyDecl,
-                                 syntax::TypeDecl,
-                                 syntax::ModuleDecl,
-                                 syntax::ImportStmt,
-                                 syntax::OpenStmt,
-                                 syntax::Assert,
-                                 syntax::Assume,
-                                 syntax::ErrorStmt>;
-
-    /// Collects what nothing checks.
-    class NotCheckedWalk: public RuleWalk
+    /// Collects the clauses.
+    class ClauseWalk: public RuleWalk
     {
       public:
         void found(syntax::Stmt const& /*whole*/, syntax::Let const& node)
@@ -90,36 +73,63 @@ namespace
                 add(node.condition->range, "where");
         }
 
-        void found(syntax::TypeExpr const& /*whole*/, syntax::FunctionType const& node) { add(node.uses); }
-
-        void add(std::optional<syntax::EffectList> const& effects)
-        {
-            if (effects)
-                add(effects->range, "uses");
-        }
-
-        void add(SourceRange range, std::string_view what)
-        {
-            _entries.push_back({ .range = range, .what = std::string { what } });
-        }
-
         /// @return What was found, in the order of the places. Can be called once.
-        [[nodiscard]] std::vector<NotChecked> take()
+        [[nodiscard]] std::vector<Waiting> take()
         {
-            std::ranges::stable_sort(_entries, {}, &NotChecked::range);
+            std::ranges::stable_sort(_entries, {}, &Waiting::range);
             return std::move(_entries);
         }
 
       private:
         void add(syntax::Clauses const& clauses)
         {
-            add(clauses.uses);
             for (auto const& clause: clauses.conditions)
                 add(clause.range, wordOf(clause.kind));
         }
 
-        std::vector<NotChecked> _entries;
+        void add(SourceRange range, std::string_view word)
+        {
+            _entries.push_back(
+                { .kind = WaitingKind::Clause, .word = std::string { word }, .name = {}, .range = range });
+        }
+
+        std::vector<Waiting> _entries;
     };
+
+    /// Collects each loop that waits for a proof.
+    class LoopWalk: public RuleWalk
+    {
+      public:
+        /// @param endings What ends; must outlive this object.
+        /// @param entries Receives the loops; must outlive this object.
+        LoopWalk(Endings const& endings, std::vector<Waiting>& entries):
+            _endings { endings }, _entries { entries }
+        {
+        }
+
+        void found(syntax::Stmt const& whole, syntax::While const& /*node*/)
+        {
+            if (waits(_endings.loops, whole.id))
+                _entries.push_back(
+                    { .kind = WaitingKind::Ending, .word = "loop", .name = {}, .range = whole.range });
+        }
+
+        /// @return Whether something waits for a proof.
+        [[nodiscard]] static bool waits(std::unordered_map<syntax::NodeId, EndingOf> const& endings,
+                                        syntax::NodeId node)
+        {
+            auto const known = endings.find(node);
+            return known != endings.end() && known->second.ending == Ending::WaitsForProof;
+        }
+
+      private:
+        Endings const& _endings;
+        std::vector<Waiting>& _entries;
+    };
+
+    /// The effects that set no limit to what a program does.
+    constexpr auto UnlimitedEffects =
+        std::to_array<typedtree::Effect>({ typedtree::Effect::Process, typedtree::Effect::Diverge });
 
     /// Collects each `let manual`.
     class ManualWalk: public RuleWalk
@@ -139,20 +149,67 @@ namespace
     };
 } // namespace
 
-std::vector<NotChecked> findNotChecked(syntax::File const& file, typedtree::FileKind kind)
+std::vector<Waiting> findClauses(syntax::File const& file)
 {
-    auto walk = NotCheckedWalk {};
-    walk.add(file.uses);
-    if (kind == typedtree::FileKind::Module)
-        for (auto const& statement: file.statements)
-            std::visit(
-                [&]<typename Node>(Node const& /*node*/) {
-                    if constexpr (!FitsInModule<Node>)
-                        walk.add(statement->range, ModuleTopLevel);
-                },
-                statement->node);
+    auto walk = ClauseWalk {};
     walk.visitAll(file);
     return walk.take();
+}
+
+std::vector<Waiting> findWaiting(syntax::File const& file, typedtree::FileKind kind, Endings const& endings)
+{
+    auto entries = findClauses(file);
+    std::erase_if(entries,
+                  [](Waiting const& each) { return each.word == wordOf(syntax::ClauseKind::Decreases); });
+    auto loops = LoopWalk { endings, entries };
+    loops.visitAll(file);
+    auto const places = EffectPlaces { file, kind };
+    for (auto const& function: places.definitions())
+    {
+        auto const& target = *function.binding->target;
+        if (LoopWalk::waits(endings.functions, target.id))
+            entries.push_back({ .kind = WaitingKind::Ending,
+                                .word = "recursion",
+                                .name = function.name,
+                                .range = target.range });
+    }
+    std::ranges::stable_sort(entries, {}, &Waiting::range);
+    return entries;
+}
+
+std::vector<EffectUse> findUnlimitedEffects(syntax::File const& file,
+                                            typedtree::FileKind kind,
+                                            EffectsOfFile const& effects)
+{
+    auto uses = std::vector<EffectUse> {};
+    auto const add = [&](SourceRange const& range, typedtree::Effect effect, EffectOrigin origin) {
+        if (std::ranges::contains(UnlimitedEffects, effect))
+            uses.push_back({ .range = range, .effect = effect, .origin = origin });
+    };
+    auto const addDeclared = [&](syntax::EffectList const& list) {
+        for (auto const& each: list.effects)
+            if (auto const effect = typedtree::effectNamed(each.name))
+                add(list.range, *effect, EffectOrigin::Declared);
+    };
+    auto const addFound = [&](BodyEffects const& body) {
+        for (auto const& cause: body.causes)
+            add(cause.range, cause.effect, EffectOrigin::Found);
+    };
+
+    if (file.uses)
+        addDeclared(*file.uses);
+    auto const places = EffectPlaces { file, kind };
+    for (auto const* const list: places.lists())
+        addDeclared(*list);
+    addFound(effects.main);
+    for (auto const& [_, body]: effects.bodies)
+        addFound(body);
+
+    // A function and the one around it can have the same cause.
+    std::ranges::sort(uses);
+    auto const repeated = std::ranges::unique(uses);
+    uses.erase(repeated.begin(), repeated.end());
+    return uses;
 }
 
 std::vector<SourceRange> findManualResources(syntax::File const& file)

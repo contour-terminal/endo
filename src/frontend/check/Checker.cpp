@@ -85,10 +85,12 @@ namespace
                  .source = std::move(source),
                  .tree = {},
                  .diagnostics = {},
-                 .notChecked = {},
+                 .waiting = {},
+                 .notSupported = {},
                  .manualResources = {},
                  .faultyModules = {},
-                 .effects = {} };
+                 .effects = {},
+                 .unlimitedEffects = {} };
     }
 } // namespace
 
@@ -265,15 +267,17 @@ void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports
     // What such a file seems to contain is not worth listing either, see runSteps().
     if (findWrongByte(result.source))
         return;
-    result.notChecked = findNotChecked(file.resolved.file, file.resolved.kind);
+    auto const& source = file.resolved.file;
     if (file.effects)
     {
         auto const& main = file.effects->main;
         result.effects = main.effects.own | main.complete;
-        // The top-level code of a module has been checked then.
-        std::erase_if(result.notChecked, [](NotChecked const& each) { return each.what == ModuleTopLevel; });
+        result.waiting = findWaiting(source, file.resolved.kind, file.endings);
+        result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, *file.effects);
     }
-    result.manualResources = findManualResources(file.resolved.file);
+    else
+        result.waiting = findClauses(source);
+    result.manualResources = findManualResources(source);
     if (!result.isCorrect())
         return;
 
@@ -282,13 +286,11 @@ void Checker::complete(CheckResult& result, TypedFile const& file, ModuleExports
     for (auto const& diagnostic: diagnostics.all())
     {
         if (diagnostic.cause == DiagnosticCause::NotSupported)
-            result.notChecked.push_back({ .range = diagnostic.range,
-                                          .what = diagnostic.message,
-                                          .kind = NotCheckedKind::NotSupported });
+            result.notSupported.push_back({ .what = diagnostic.message, .range = diagnostic.range });
         else
             result.diagnostics.push_back(diagnostic);
     }
-    std::ranges::stable_sort(result.notChecked, {}, &NotChecked::range);
+    std::ranges::stable_sort(result.notSupported, {}, &NotSupported::range);
     if (tree && !haveErrors(result.diagnostics))
         result.tree = std::make_shared<typedtree::Tree const>(*std::move(tree));
 }

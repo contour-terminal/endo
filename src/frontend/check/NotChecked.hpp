@@ -3,45 +3,86 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/check/FileEffects.hpp>
 #include <frontend/syntax/Syntax.hpp>
+#include <typedtree/Effects.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
 {
 
-/// What is missing at a place.
-enum class NotCheckedKind : uint8_t
+/// Why something waits for a proof.
+enum class WaitingKind : uint8_t
 {
-    Unverified,   ///< Nothing checks what is written there. The file can have a tree all the same.
-    NotSupported, ///< It has no form in the tree yet, so the file has no tree.
+    Clause, ///< A condition that is only read so far.
+    Ending, ///< Something that repeats and has a measure, which only a proof can confirm.
 };
 
-/// NotChecked::what for a statement at the top level of a module.
-inline constexpr auto ModuleTopLevel = std::string_view { "module top level" };
-
-/// A place that the front end reads but does not check yet.
-struct NotChecked
+/// Something that a proof has to show, or that is only read so far.
+struct Waiting
 {
-    SourceRange range; ///< The place; for a `where` that of its condition.
-    /// What stands there: the word of a clause, as `requires` or `uses`, or `where`, `assert`, `assume`,
-    /// `module top level`, or a text that starts with NotLoweredPrefix.
-    std::string what;
-    NotCheckedKind kind {}; ///< What is missing.
+    WaitingKind kind {}; ///< Why it waits.
+    /// The word of a clause, as `requires` or `where`, `assert` or `assume`; `loop` or `recursion`.
+    std::string word;
+    std::string name;  ///< For a recursion the function; else empty.
+    SourceRange range; ///< The place; for a `where` that of its condition, for a recursion that of the name.
 
-    bool operator==(NotChecked const&) const = default;
+    bool operator==(Waiting const&) const = default;
 };
 
-/// Lists every clause, list of effects, `where`, `assert` and `assume` of a file, and the statements at the
-/// top level of a module that are no definitions. A command is no entry, as it states nothing that could be
-/// checked.
+/// Something that has no form in the tree yet, so that the file has no tree.
+struct NotSupported
+{
+    std::string what;  ///< What it is; starts with NotLoweredPrefix.
+    SourceRange range; ///< Its first place in the file.
+
+    bool operator==(NotSupported const&) const = default;
+};
+
+/// How it is known that something has an effect.
+enum class EffectOrigin : uint8_t
+{
+    Declared, ///< A `uses` names it.
+    Found,    ///< The code does it.
+};
+
+/// A place where a file has an effect.
+struct EffectUse
+{
+    SourceRange range;           ///< The `uses`, or what has the effect, such as a call.
+    typedtree::Effect effect {}; ///< The effect.
+    EffectOrigin origin {};      ///< How it is known.
+
+    auto operator<=>(EffectUse const&) const = default;
+};
+
+/// Lists every clause except `uses`, and every `where`, `assert` and `assume` of a file.
 /// @param file The file. It can have errors.
-/// @param kind What kind of file it is.
 /// @return The places in their order.
-[[nodiscard]] std::vector<NotChecked> findNotChecked(syntax::File const& file, typedtree::FileKind kind);
+[[nodiscard]] std::vector<Waiting> findClauses(syntax::File const& file);
+
+/// Lists all that waits for a proof if it is known what ends: every clause except `uses` and `decreases`, and
+/// each loop and function whose measure nobody has confirmed. A `decreases` belongs to one of these.
+/// @param file The file.
+/// @param kind What kind of file it is.
+/// @param endings What ends in it.
+/// @return The places in their order.
+[[nodiscard]] std::vector<Waiting> findWaiting(syntax::File const& file,
+                                               typedtree::FileKind kind,
+                                               Endings const& endings);
+
+/// Lists where a file declares or has one of the effects that set no limit: `process`, which may do anything,
+/// and `diverge`, which may never finish.
+/// @param file The file.
+/// @param kind What kind of file it is.
+/// @param effects Its effects.
+/// @return The places in their order.
+[[nodiscard]] std::vector<EffectUse> findUnlimitedEffects(syntax::File const& file,
+                                                          typedtree::FileKind kind,
+                                                          EffectsOfFile const& effects);
 
 /// @param file The file. It can have errors.
 /// @return Every `let manual` with all that belongs to it, in their order.

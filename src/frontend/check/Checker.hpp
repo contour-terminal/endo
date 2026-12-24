@@ -34,11 +34,14 @@ struct CheckResult
     std::string module;
     std::string source; ///< Its text, for formatDiagnostic().
     /// Its tree. Absent if the file or a module that it needs has an error, and if the file uses something
-    /// that is not supported yet: then `notChecked` has an entry that says what.
+    /// that is not supported yet: then `notSupported` has an entry that says what.
     /// The results of several calls can share it.
     std::shared_ptr<typedtree::Tree const> tree;
-    std::vector<Diagnostic> diagnostics;      ///< Everything that was found in it.
-    std::vector<NotChecked> notChecked;       ///< What nothing checks yet, in the order of the places.
+    std::vector<Diagnostic> diagnostics; ///< Everything that was found in it.
+    /// What waits for a proof or is only read, in the order of the places. Without `effects`, nobody has
+    /// looked for loops and recursions, and a `decreases` counts as a clause.
+    std::vector<Waiting> waiting;
+    std::vector<NotSupported> notSupported;   ///< Why there is no tree, in the order of the places.
     std::vector<SourceRange> manualResources; ///< Every `let manual`.
     /// The names of the modules with errors that it needs, directly or not, in alphabetical order. Their
     /// errors are in the results for them.
@@ -46,6 +49,9 @@ struct CheckResult
     /// What its top-level code does, with all that it calls. Nothing if that is not known: effects are not
     /// checked, or there is an error in types.
     std::optional<typedtree::EffectSet> effects;
+    /// Where it declares or has `process` or `diverge`, in the order of the places. Empty if `effects` has
+    /// nothing.
+    std::vector<EffectUse> unlimitedEffects;
 
     /// @return Whether the file and all modules that it needs have no errors.
     [[nodiscard]] bool isCorrect() const;
@@ -196,7 +202,7 @@ class Checker
                         Imports const& imports,
                         Diagnostics& diagnostics) const;
 
-    /// Fills in the result for a file: what is not checked, and the tree or the reason why there is none.
+    /// Fills in the result for a file: what waits for a proof, and the tree or the reason why there is none.
     /// @param result Has the names, the diagnostics and the faulty modules.
     void complete(CheckResult& result, TypedFile const& file, ModuleExports const& imported) const;
 

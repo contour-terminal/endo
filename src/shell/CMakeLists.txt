@@ -209,6 +209,8 @@ add_library(endo-shell STATIC
     # Check of programs in the strict language
     CheckCommand.hpp
     CheckCommand.cpp
+    CheckFixes.hpp
+    CheckFixes.cpp
 
     # Used by both
     ReplaceFile.hpp
