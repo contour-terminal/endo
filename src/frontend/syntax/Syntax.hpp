@@ -1015,7 +1015,7 @@ struct TypeDecl
     ExprPtr condition; ///< What holds for each value, called `self`; null if not written, except in an alias.
     Lifting lifting {}; ///< Where the condition is.
     /// The `gc` in front of it: its values can reach themselves, so a collector frees them.
-    std::optional<SourceRange> collected {};
+    std::optional<SourceRange> collected;
 
     static constexpr auto Children =
         std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
