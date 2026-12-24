@@ -269,11 +269,33 @@ struct PromptSession::State
         return texts;
     }
 
+    /// Warns of the jobs that are stopped, such as an editor with a text that is not saved.
+    /// @param hasWarned Whether the user has just been warned, so that they mean it.
+    /// @return Whether the shell can end.
+    Leaving askToLeave(bool hasWarned)
+    {
+        if (hasWarned || use != Use::Typed || engine::hasHungUp())
+            return Leaving::Allowed;
+        auto text = std::string {};
+        for (auto const& job: jobs.list())
+            if (job.state == commands::JobState::Stopped)
+                text += commands::describeJob(job) + '\n';
+        if (text.empty())
+            return Leaving::Allowed;
+        messages.show("there are stopped jobs:\n" + text
+                      + "'fg' goes on with one. To leave and end them, repeat 'exit' or Ctrl-D.");
+        std::ignore = host.flush();
+        hasWarnedOfJobs = true;
+        return Leaving::Refused;
+    }
+
     /// Runs a line and sets shellExit.
     /// @return `$?`.
     int run(std::string const& line)
     {
         std::ignore = jobs.takeSignaledEnd();
+        // If the line does something else, the warning is long ago.
+        auto const hasWarned = std::exchange(hasWarnedOfJobs, false);
         auto const result = lines->runLine(line);
         auto const isIncomplete = result.status == frontend::InputStatus::Incomplete;
         fitness = isIncomplete || result.status == frontend::InputStatus::Faulty ? LineFitness::Refused
@@ -282,6 +304,12 @@ struct PromptSession::State
             lines->refuseIncomplete(line);
         std::ignore = host.flush();
         shellExit = result.shellExit;
+        if (shellExit && askToLeave(hasWarned) == Leaving::Refused)
+        {
+            shellExit.reset();
+            engine->setLastExitCode(EXIT_FAILURE);
+            return EXIT_FAILURE;
+        }
         if (isIncomplete)
             return EXIT_FAILURE;
         return result.status == frontend::InputStatus::Empty ? lastExitCode : result.exitCode;
@@ -344,6 +372,7 @@ struct PromptSession::State
     std::optional<engine::PromptLines> lines;           ///< Set by create().
     int lastExitCode = 0;
     std::optional<int> shellExit;           ///< See LineResult::shellExit.
+    bool hasWarnedOfJobs = false;           ///< Whether askToLeave() has refused, and no line has run since.
     LineFitness fitness = LineFitness::Fit; ///< Of the last line.
     std::string folder;                     ///< The working directory when it was last known.
 };
@@ -474,6 +503,13 @@ void PromptSession::expectLine()
 void PromptSession::interruptLine()
 {
     _state->setExitCode(commands::StoppedExitCode);
+}
+
+Leaving PromptSession::askToLeave()
+{
+    return _state->guarded(Leaving::Allowed, [this] {
+        return _state->askToLeave(std::exchange(_state->hasWarnedOfJobs, false));
+    });
 }
 
 LineResult PromptSession::run(std::string const& line)

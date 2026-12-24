@@ -108,6 +108,10 @@ class Prompt
     /// @brief Returns whether the prompt is ready to accept input.
     [[nodiscard]] bool ready() const;
 
+    /// @brief Makes the prompt ready again after Ctrl+D, if the shell does not end. Does nothing if there is
+    /// no terminal any more.
+    void continueAfterEof();
+
     /// @brief Reads a line of input from the user, driven by the coroutine runtime.
     ///
     /// Suspends on the runtime's input awaitable until the user submits (Enter) or

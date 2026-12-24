@@ -313,6 +313,54 @@ def check_jobs(endo: str, home: str) -> None:
     shell.hang_up()
 
 
+def check_leaving(endo: str, home: str) -> None:
+    """Whoever leaves although a job is stopped is told so once. A second time right behind it ends the shell."""
+    waiting = b"sh -c 'echo $$ > number; echo ready; read line'"
+    warning = b"there are stopped jobs"
+    for way in ("exit", "Ctrl-D", "first exit, then Ctrl-D", "a job in the background"):
+        shell = Shell(endo, home)
+        shell.read_until(PROMPT)
+
+        def leave(key: str) -> None:
+            if key == "exit":
+                shell.send(b"exit 7\r")
+                return
+            # The first press only asks. The second has to come within a second.
+            shell.send(b"\x04")
+            time.sleep(0.1)
+            shell.send(b"\x04")
+
+        if way == "a job in the background":
+            shell.send(b"sleep 20 &\r")
+            shell.read_until(FINISHED)
+            shell.read_until(PROMPT)
+            leave("exit")
+            expect(way, (shell.has_ended(), warning in shell.output), ("exit 7", False))
+            shell.hang_up()
+            continue
+
+        shell.send(waiting + b"\r")
+        shell.read_until(b"\\ready\r\n")
+        shell.send(b"\x1a")
+        shell.read_until(FINISHED + b"148")
+        shell.read_until(PROMPT)
+        first, second = ("exit", "Ctrl-D") if way.startswith("first") else (way, way)
+        leave(first)
+        shell.read_until(warning)
+        expect(f"{way}: the job in the message", b"read line" in shell.read_until(PROMPT), True)
+        # What comes between makes it the first time again.
+        shell.send(b"echo $?\r")
+        shown = shell.read_until(FINISHED)
+        expect(f"{way}: $?", b"\\1\r\n" in shown, first == "exit")
+        shell.read_until(PROMPT)
+        leave(first)
+        shell.read_until(warning)
+        shell.read_until(PROMPT)
+        leave(second)
+        expect(f"{way}: the second time", shell.has_ended(), "exit 7" if second == "exit" else "exit 0")
+        shell.hang_up()
+
+
 def check_init(endo: str, home: str) -> None:
     """init.endo runs at the start, with a module from the user's folder. What is wrong in it is told, and the
     rest of it counts. A line can import from that folder too."""
@@ -588,6 +636,7 @@ def main() -> int:
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
+            check_leaving(endo, home)
             check_blocks(endo, home)
             check_refused(endo, home)
             check_deleted_folder(endo, home)

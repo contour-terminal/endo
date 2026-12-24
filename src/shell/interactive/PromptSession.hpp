@@ -77,6 +77,7 @@ class PromptSession final: public ShellSession
     [[nodiscard]] std::vector<std::string> takeNews() override;
     void expectLine() override;
     void interruptLine() override;
+    [[nodiscard]] Leaving askToLeave() override;
     [[nodiscard]] LineResult run(std::string const& line) override;
     PromptConfig setColorScheme(core::tui::ColorScheme scheme) override;
     [[nodiscard]] TerminalState terminal() const override;

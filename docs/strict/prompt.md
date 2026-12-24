@@ -159,7 +159,10 @@ wait
 ```
 
 Ctrl+Z stops the command in the front; `fg` or `bg` goes on with it. Ctrl+C counts from the moment you
-press Enter, also while Endo is still checking the line. Closing the terminal window ends background
+press Enter, also while Endo is still checking the line.
+
+If a job is stopped, `exit` and Ctrl+D do not leave the shell the first time, but name the stopped jobs. A
+second time right after that leaves and ends them. Jobs that run in the background do not hold you up. Closing the terminal window ends background
 jobs too. `a && b &` is an error.
 
 ## Aliases

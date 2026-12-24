@@ -59,6 +59,12 @@ bool Prompt::ready() const
     return !_aborted;
 }
 
+void Prompt::continueAfterEof()
+{
+    if (_initialized && !_terminalGone)
+        _aborted = false;
+}
+
 void Prompt::initialize()
 {
     if (_initialized)

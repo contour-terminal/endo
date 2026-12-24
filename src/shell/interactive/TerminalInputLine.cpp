@@ -74,6 +74,7 @@ void TerminalInputLine::takeTerminal()
     // Those from before are not meant for the prompt, see onSigtstp().
     SignalHandler::processSignalFd();
     SignalHandler::processPendingSignals();
+    _prompt.continueAfterEof();
     _prompt.resume();
     _hasTerminal = true;
 }
