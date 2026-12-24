@@ -280,7 +280,7 @@ TEST_CASE("StrictLineLanguage: behind a dot", "[strict-line]")
     {
         std::string_view line;        ///< With `^` at the cursor.
         std::string_view offered;     ///< A candidate; empty if only the next one matters.
-        std::string_view description; ///< Its type; empty for fields of Endo's records, which show none yet.
+        std::string_view description; ///< Its type.
         std::string_view other;       ///< What is not offered.
     };
 
@@ -296,19 +296,22 @@ TEST_CASE("StrictLineLanguage: behind a dot", "[strict-line]")
           .other = "map" },
         { .line = "let a = Option.zzz^", .offered = "", .description = "", .other = "map" },
         // Of what comes from the left, only its own fields.
-        { .line = "ls |> map _.^", .offered = "isDir", .description = "", .other = "pid" },
-        { .line = "ls src |> map _.^", .offered = "isDir", .description = "", .other = "pid" },
-        { .line = "ps |> filter _.^", .offered = "pid", .description = "", .other = "isDir" },
-        { .line = "ps |> filter _.pp^", .offered = "ppid", .description = "", .other = "user" },
+        { .line = "ls |> map _.^", .offered = "isDir", .description = "bool", .other = "pid" },
+        { .line = "ls src |> map _.^", .offered = "isDir", .description = "bool", .other = "pid" },
+        { .line = "ps |> filter _.^", .offered = "pid", .description = "i64", .other = "isDir" },
+        { .line = "ps |> filter _.pp^", .offered = "ppid", .description = "i64", .other = "user" },
         { .line = "ls |> filter (_.isDir) |> map _.^",
           .offered = "mtime",
-          .description = "",
+          .description = "DateTime",
           .other = "pid" },
         // A field of a field, and of what a function returns.
-        { .line = "ls |> map _.mode.^", .offered = "bits", .description = "", .other = "year" },
-        { .line = "ls |> map _.mtime.^", .offered = "year", .description = "", .other = "bits" },
-        { .line = "let a = (DateTime.now ()).^", .offered = "year", .description = "", .other = "pid" },
-        { .line = "let a = (DateTime.now ()).mi^", .offered = "minute", .description = "", .other = "year" },
+        { .line = "ls |> map _.mode.^", .offered = "bits", .description = "i64", .other = "year" },
+        { .line = "ls |> map _.mtime.^", .offered = "year", .description = "i64", .other = "bits" },
+        { .line = "let a = (DateTime.now ()).^", .offered = "year", .description = "i64", .other = "pid" },
+        { .line = "let a = (DateTime.now ()).mi^",
+          .offered = "minute",
+          .description = "i64",
+          .other = "year" },
         // Without a type there is nothing to offer: not the fields of all records.
         { .line = "let a = nothing.^", .offered = "", .description = "", .other = "isDir" },
         { .line = "someprogram |> map _.^", .offered = "", .description = "", .other = "isDir" },
@@ -321,8 +324,7 @@ TEST_CASE("StrictLineLanguage: behind a dot", "[strict-line]")
         return;
     auto const offered = std::ranges::find(found, row.offered, &CompletionItem::text);
     REQUIRE(offered != found.end());
-    if (!row.description.empty())
-        CHECK(offered->description == row.description);
+    CHECK(offered->description == row.description);
 }
 
 TEST_CASE("StrictLineLanguage: words of a command", "[strict-line]")
