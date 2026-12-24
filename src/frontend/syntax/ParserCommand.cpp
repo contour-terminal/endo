@@ -268,7 +268,9 @@ CommandExpr Parser::readStages(CommandExpr command, std::string_view opener)
         take();
         continueLine();
         if (at(Token::RndOpen) && !isBoundary(peek()))
+        {
             command.stages.emplace_back(parseFunctionStage());
+        }
         else
         {
             auto stage = parseProgramStage("|");

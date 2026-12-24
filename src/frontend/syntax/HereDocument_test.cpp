@@ -100,7 +100,7 @@ TEST_CASE("A here-document is the input of its command", "[frontend][prompt][her
     if (endo::frontend::testing::hasNoHereDocuments())
         return;
     CHECK(inputOf("cat <<EOF\none\ntwo\nEOF") == "one\ntwo\n");
-    CHECK(inputOf("cat <<EOF\nEOF") == "");
+    CHECK(inputOf("cat <<EOF\nEOF").empty());
     CHECK(inputOf("cat <<'EOF'\na $HOME `b` \\c\nEOF") == "a $HOME `b` \\c\n");
     CHECK(inputOf("cat <<\"EOF\"\na $HOME\nEOF") == "a $HOME\n");
     CHECK(inputOf("cat <<EOF\none \\\ntwo \\$x\nEOF") == "one two $x\n");
