@@ -18,6 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -501,7 +502,9 @@ TEST_CASE("ProcessManager.signalGroup", "[platform][process]")
     // To kill(), -1 stands for everybody, 0 for the group of endo, and 5 for one process.
     CHECK_FALSE(signalled(1));
     CHECK_FALSE(signalled(0));
-    CHECK_FALSE(signalled(-5));
+    // On Windows, no process has a negative number: this would be a large one.
+    if constexpr (std::is_signed_v<core::platform::ProcessId>)
+        CHECK_FALSE(signalled(-5));
     CHECK(manager.sentSignals().empty());
 
     CHECK(signalled(2));
