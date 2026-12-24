@@ -1,6 +1,6 @@
-# Tests in the strict language
+# Tests
 
-A first set of programs in the strict language, most of them converted from `tests/`, `examples/` and
+Programs of Endo, most of the first ones converted from `tests/`, `examples/` and
 `data/completers/`. The rules are in the
 [design](../docs/superpowers/specs/2026-12-22-strict-verified-language-design.md), section "The language".
 How values are printed is in [the typed tree](../docs/internals/typed-tree.md), section "Meaning".
@@ -72,8 +72,8 @@ From `arithmetic`, `basics`, `let-in`, `match`, `patterns`, `records`, `recursio
 |---|---|
 | `arithmetic/binary_comparison_string_vs_bool` | compares a string with a boolean, which is a type error now |
 | `patterns/match_bare_tuple_with_which` | runs programs, and needs a mock of `which` |
-| `ref/ref_pattern_error` | expects an error for matching a `ref` with `_`; the strict language has no such rule |
-| `ref/ref_value_assign_error` | expects a syntax error for `r.value <- 42`, which the strict parser reads |
+| `ref/ref_pattern_error` | expects an error for matching a `ref` with `_`; the language has no such rule now |
+| `ref/ref_value_assign_error` | expects a syntax error for `r.value <- 42`, which the parser reads now |
 
 Files in mode `ir-only` in these folders were not converted. They check today's code generator, and most have a
 counterpart that runs.
@@ -97,8 +97,8 @@ Not converted from these folders:
 - `let passthrough`, which is removed;
 - calls without `()`, definitions across prompts, and data from `ps` in mode `structured`, which belong to the prompt
   or to the machine; `lambdas/placeholder_field_access` uses a list of records instead;
-- tests that expect an error; `errors/` has new programs for the errors of the strict checker instead;
-- tests of the difference between inlined and compiled functions, which the strict language does not have.
+- tests that expect an error; `errors/` has new programs for the errors of the checker instead;
+- tests of the difference between inlined and compiled functions, which the language does not have now.
 
 From `examples/` and `data/completers/`, every file was converted. In them:
 

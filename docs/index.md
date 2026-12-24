@@ -24,6 +24,11 @@ A cross-platform shell with F#-inspired functional programming.
     Endo is under active development. The language, builtins, and APIs may change.
     Feedback and contributions are very welcome!
 
+!!! note "Missing for a while"
+    Since version 0.3.0, which has a new language, tables from the output of commands such as `docker ps`,
+    the debugger and compiling to WebAssembly are not available yet. What else changes is on the
+    page [Moving to the New Language](migration.md).
+
 ## What Is Endo?
 
 Endo is an interactive shell and scripting language that combines familiar command-line
@@ -44,20 +49,20 @@ Linux, macOS, and Windows.
     ---
 
     Run commands, redirect output, glob files, chain with `&&` and `||`. Everyday shell
-    usage works the way you'd expect.
+    usage works the way you'd expect at the prompt.
 
 -   :material-pipe: **Structured Pipelines**
 
     ---
 
-    Pipelines pass typed records between stages, so data stays intact from source to sink.
+    Pipelines pass typed values between functions, so data stays intact from source to sink.
 
 -   :material-laptop: **Cross-Platform**
 
     ---
 
-    Runs natively on Linux, macOS, and Windows from the same source — scripts are portable
-    without compatibility layers.
+    Runs on Linux, macOS, and Windows without a compatibility layer. A script that starts
+    other programs needs them on each of these systems.
 
 -   :material-tab: **Context-Aware Completions**
 
@@ -79,82 +84,88 @@ Linux, macOS, and Windows.
 
 ## A Quick Taste
 
-**Basic usage:**
+**At the prompt:**
 
-```endo
+```endo-prompt
 # It's still a shell -- run anything
 ls -la
 git status && echo "All clean"
 
-# F#-style bindings and string interpolation
+# Bindings and string interpolation
 let name = "world"
 println $"Hello, {name}!"
-```
 
-**Shell commands in functional pipelines:**
-
-<!-- endo-no-check -->
-```endo
 # Structured builtins return typed records — no text parsing needed
-ps |> filter (_.command |> contains "endo") |> length
+ps |> filter (fun p -> contains "endo" p.command) |> length
 |> fun n -> println $"Found {n} endo processes"
-
-# git log returns structured commit data
-git log |> take 5 |> each (fun c -> println c.message)
 ```
 
 **Functional data processing:**
 
-<!-- endo-no-check -->
 ```endo
-# Placeholder lambdas keep pipelines concise
-[10; 25; 3; 42; 7] |> filter (_ > 10) |> map (_ * 2)   # [50; 84]
+uses console
 
-# Curried functions and partial application
-let add x y = x + y
+// Placeholder lambdas keep pipelines concise
+println ([10; 25; 3; 42; 7] |> filter (_ > 10) |> map (fun (x: bigint) -> x * 2))
+# => [50; 84]
+
+// Curried functions and partial application
+let add (x: bigint) (y: bigint) = x + y
 let add10 = add 10
-[1; 2; 3] |> map add10              # [11; 12; 13]
+println ([1; 2; 3] |> map add10)
+# => [11; 12; 13]
 
-# Function composition
-let double = _ * 2
-let inc = _ + 1
+// Function composition
+let double: bigint -> bigint = _ * 2
+let inc: bigint -> bigint = _ + 1
 let doubleThenInc = double >> inc
-print (doubleThenInc 5)              # 11
+println (doubleThenInc 5)
+# => 11
 ```
 
-**Pattern matching at your prompt:**
+**Pattern matching:**
 
 ```endo
-# Option types for safe value handling
-match (env "EDITOR") with
-| Some editor -> print $"Using {editor}"
-| None        -> print "No editor set"
+uses console, env
 
-# Result types for explicit error handling
-let safeDiv x y =
+// Option types for safe value handling
+match (env "EDITOR") with
+| Some editor -> println $"Using {editor}"
+| None        -> println "No editor set"
+
+// Result types for explicit error handling
+let safeDiv (x: bigint) (y: bigint) =
     if y == 0 then Error "division by zero"
     else Ok (x / y)
 
 match safeDiv 10 0 with
-| Ok n    -> print $"Result: {n}"
-| Error e -> print $"Failed: {e}"
+| Ok n    -> println $"Result: {n}"
+| Error e -> println $"Failed: {e}"
 ```
 
 **Lists, ranges, and comprehensions:**
 
 ```endo
-# Ranges and comprehensions
+uses console
+
+// Ranges and comprehensions
 let squares = [for x in [1..10] -> x * x]
 let evens = [for x in [1..20] when x % 2 == 0 -> x]
+println evens
+# => [2; 4; 6; 8; 10; 12; 14; 16; 18; 20]
 
-# Recursive processing with pattern matching
-let rec sum acc lst =
+// Recursive processing with pattern matching
+let rec sum (acc: bigint) (lst: list<bigint>): bigint =
     match lst with
     | [] -> acc
     | head :: tail -> sum (acc + head) tail
 
-print (sum 0 [1; 2; 3; 4; 5])       # 15
+println (sum 0 [1; 2; 3; 4; 5])
+# => 15
 ```
+
+`bigint` numbers have no limits. Arithmetic on `i64` has to stay in range: see
+[Number Types](language/index.md).
 
 ---
 

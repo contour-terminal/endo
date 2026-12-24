@@ -1,206 +1,108 @@
+---
+title: Lexical Elements
+description: Lines and indentation, comments, names, reserved words, numbers and texts.
+---
+
 # Lexical Elements
 
-### 2.1 Keywords
+A file is text in UTF-8.
 
-```
-let       mut       fun       type      match     with
-when      if        then      else      elif      end
-for       in        do        while     try       finally
-return    break     continue  export    true      false
-Ok        Error     Some      None      rec       and
-of        as        global    lazy
-```
+## Lines and Indentation
 
-### 2.2 Reserved Operators
+- A statement ends at the end of its line. It goes on in the next line if that one is indented more, or if a
+  parenthesis, bracket or brace is still open.
+- What belongs to a function, branch, arm or loop is indented, and all its statements start in the same column.
+- Several statements on one line are separated by `;`.
+- Indentation uses spaces. A tab is an error.
+- `{ …; … }` is a block on one line: `{ let q = 3; q + 1 }`.
 
-```
-|>        |         ->        <-        =>        ::
-&&        ||        ==        !=        <=        >=
-<         >         +         -         *         /        %
-**        >>        <<        @         #         ?        !
-```
+## Comments
 
-### 2.3 Delimiters
+| Form | Reaches |
+|---|---|
+| `# text`, `// text` | to the end of the line |
+| `(* text *)` | to its end, also over several lines, and with others inside |
 
-```
-( )       [ ]       { }       ;         ,         .
-```
+A first line such as `#!/usr/bin/env endo` is a comment as well. On the line of a command, `//` needs a space behind
+it, see [Comments](command-execution.md#comments).
 
-### 2.4 Comments
+## Literals
 
-```endo
-# Single line comment (shell style)
-// Single line comment (C style)
-(*
-   Multi-line comment
-   F# style
-*)
-```
-
-> **Note:** `//` starts a C-style comment wherever it appears, including at the start
-> of a command word. A UNC path written with a leading `//` (e.g.
-> `//server/share/tool.exe`) is therefore consumed as a comment unless it is quoted.
-> Quote such paths in command position: `& "//server/share/tool.exe"`. See
-> [Command Execution → Quoting the Program Path](command-execution.md#quoting-the-program-path).
-
-#### Formatter directives
-
-`endo format` recognizes two directive comments that disable and re-enable
-reformatting for a region of source, analogous to `// clang-format off` / `on`.
-A `# endo format off` comment suppresses formatting until a matching
-`# endo format on` comment; everything in between is reproduced **verbatim**,
-preserving the original spacing and line breaks. This is useful for source whose
-exact layout matters — for example a deliberately multi-line pipeline that the
-formatter would otherwise collapse onto a single line.
-
+<!-- tests/docs/literals.endo -->
 <!-- endo-no-check -->
 ```endo
-# endo format off
-5 |>
-inc |>
-double |>
-println
-# endo format on
+uses console
+
+println (42, 0xff, 0b101, 0o17)
+# => (42, 255, 5, 15)
+
+println (2.0, 1.5e-3, 1e3)
+# => (2.0, 0.0015, 1000.0)
+
+println (10MB, 90s, 1.5h)
+# => (10 MB, 1m 30s, 1h 30m)
+
+println "a \"quoted\" word, \u{e9} and \$5"
+# => a "quoted" word, é and $5
+
+println 'as written: \n $x {y}'
+# => as written: \n $x {y}
+
+println $"{1 + 2} and {{braces}}"
+# => 3 and {braces}
+
+(* a comment (* inside of another *) goes on *) println "code" // the rest of the line is a comment
+# => code
 ```
 
-Rules:
+### Numbers
 
-- The directives must be standalone shell-style (`#`) comments. The marker text
-  is matched after stripping the leading `#` and surrounding whitespace.
-- An `off` with no matching `on` preserves everything to the end of the file.
-- A nested `off` inside an already-open region is ignored (the first `off`
-  wins until the next `on`); a stray `on` with no preceding `off` has no effect.
+- `42`, hexadecimal `0xff`, octal `0o17`, binary `0b101`.
+- `2.0` and `1.5e-3` are floating point numbers. There is a digit on both sides of the point; `5.` and `.5` are
+  errors.
+- There is no separator between digits, and no letter that gives the type, such as `5u8`. Write `u8 5`, or
+  `let x: u8 = 5`.
+- Which type a number gets is described under [Numbers](type-system.md#numbers).
 
-### 2.5 String Literals
+### Sizes and Times
 
-<!-- endo-no-check -->
-```endo
-# Double-quoted strings (with interpolation)
-"Hello, $name"
-"Value: ${expression}"
-"Command output: $(whoami)"
-"Arithmetic: $((1 + 2))"
+A number with one of the units `B`, `KB`, `MB`, `GB`, `TB`, `ms`, `s`, `min` and `h` directly behind it is a [size
+or a time](type-system.md#sizes-and-times).
 
-# Single-quoted strings (literal, no interpolation)
-'No $interpolation here'
-'Literal backslash: \'
+### Texts
 
-# Escape sequences in double-quoted strings
-"\n"      # Newline
-"\t"      # Tab
-"\\"      # Backslash
-"\$"      # Literal dollar sign
-"\""      # Literal double quote
+| Form | Meaning |
+|---|---|
+| `"…"` | with escapes |
+| `'…'` | exactly as written, also a `\` |
+| `$"…"` | with escapes, and with values in `{…}`. `{{` and `}}` are braces |
 
-# F#-style interpolated strings (expression holes with {expr})
-$"Hello, {name}"
-$"Sum is {3 + 4}"
-$"a={a}, b={b}"
-$"result: {f 5}"
-$"val: {if x > 0 then "positive" else "negative"}"
+The escapes are `\"`, `\\`, `\n`, `\t`, `\r`, `\$`, and `\u{…}` with the hexadecimal number of a character. Any
+other `\` is an error. A text can go over several lines, and then has the line breaks in it.
 
-# Escaped braces in F#-style interpolated strings
-$"{{literal braces}}"   # produces: {literal braces}
-```
+A `$` in front of a letter from A to Z, `_`, a digit or one of `{ ( * @ # $ ? !` is an error in `"…"`, because no
+value is put in: see [Texts](type-system.md#texts).
 
-### 2.6 Numeric Literals
+## Names
 
-```endo
-# Integers
-42
--17
-0xFF        # Hexadecimal
-0o755       # Octal
-0b1010      # Binary
+- A name starts with a letter or `_`, and goes on with letters, digits and `_`. Letters of all languages count. A
+  `-` belongs to the name if a letter from A to Z, large or small, follows.
+- So `a-b` is one name, while `n-1` is `n - 1`. Write `a - b` for the difference of two names; the error proposes
+  that.
+- Types, cases of unions and modules start with a capital letter, other names usually with a small one. In a
+  pattern, a word with a capital letter is always a case.
+- `_` alone is a [placeholder](functions.md#placeholders), or a part of a pattern that is not needed.
 
-# Floating point
-3.14
--0.5
-1e10
-2.5e-3
-```
+### Reserved Words
 
-### 2.7 Size Literals
+`and`, `as`, `break`, `continue`, `do`, `elif`, `else`, `export`, `false`, `finally`, `for`, `fun`, `if`, `in`,
+`lazy`, `let`, `manual`, `match`, `mut`, `of`, `private`, `rec`, `ref`, `return`, `seq`, `then`, `true`, `try`,
+`type`, `unreachable`, `use`, `when`, `while`, `with`, `yield`
 
-Size literals represent byte counts and produce a `Size` value.
-They are formed by an integer or float followed by a unit suffix:
+None of them can be the name of something. These have a meaning only in certain places, and can be names elsewhere:
+`assert`, `assume`, `because`, `decreases`, `ensures`, `invariant`, `requires`, `result`, `self`, `uses`, `where`.
+To avoid confusion, choose other names.
 
-```endo
-42B         # 42 bytes
-1KB         # 1 kilobyte  (1024 bytes)
-5MB         # 5 megabytes (5 * 1024^2 bytes)
-2GB         # 2 gigabytes (2 * 1024^3 bytes)
-1TB         # 1 terabyte  (1 * 1024^4 bytes)
-```
+## Operators
 
-Float values are supported for all units except `B` (which requires whole numbers):
-
-```endo
-3.5KB       # 3584 bytes (3.5 * 1024)
-1.5MB       # 1572864 bytes (1.5 * 1024^2)
-1.0B        # 1 byte (whole float OK)
-```
-
-Size values display in the most appropriate unit (e.g., `1536` bytes displays as `1.5 KB`).
-The raw byte count is accessible via the `.bytes` field:
-
-```endo
-let s = 10MB
-print s           # 10 MB
-print s.bytes     # 10485760
-```
-
-Size values support comparison operators:
-
-<!-- endo-no-check -->
-```endo
-1KB < 1MB       # true
-1KB == Size.fromBytes 1024  # true
-```
-
-### 2.8 TimeSpan Literals
-
-TimeSpan literals represent durations and produce a `TimeSpan` value.
-They are formed by an integer or float followed by a unit suffix:
-
-```endo
-100ms       # 100 milliseconds
-5s          # 5 seconds (5000 ms)
-2min        # 2 minutes (120000 ms)
-1h          # 1 hour (3600000 ms)
-```
-
-Float values are supported for all units except `ms` (which requires whole numbers):
-
-```endo
-1.5h        # 1h 30m (5400000 ms)
-2.5s        # 2s 500ms (2500 ms)
-1.0ms       # 1ms (whole float OK)
-```
-
-The raw millisecond count is accessible via the `.milliseconds` field:
-
-```endo
-let t = 5s
-print t               # 5s
-print t.milliseconds  # 5000
-```
-
-TimeSpan values support comparison operators:
-
-<!-- endo-no-check -->
-```endo
-1s < 1min   # true
-```
-
-### 2.9 Line Endings and Statement Termination
-
-A newline normally ends the current statement. Within shell commands and
-pipelines, however, a newline can be absorbed as whitespace when the surrounding
-context implies continuation: a trailing or leading `|`, `|>`, `&&`, `||`, or
-an indented line following the command's program name. See
-[Multi-line Commands](command-execution.md#106-multi-line-commands) for the
-full rules.
-
----
-**See also:** [Type System](type-system.md) | [Grammar](grammar.md) | [Philosophy & Goals](index.md)
+See [Operators and pipelines](operators-and-pipelines.md).

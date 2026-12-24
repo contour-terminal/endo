@@ -1,4 +1,4 @@
-# Every word and form of the strict language, once. It is a sample for highlighting
+# Every word and form of the language, once. It is a sample for highlighting
 # (check_highlighting.py), not a test: it is never run.
 // A comment of the other kind.
 (* A block comment (* nested *). *)

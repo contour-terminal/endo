@@ -5,7 +5,7 @@ description: The command endo check, its options, its output and its exit status
 
 # Checking Files
 
-`endo check` checks files in the strict language without running them.
+`endo check` checks files of Endo without running them.
 
 ```bash
 endo check build.endo            # one file
@@ -15,10 +15,6 @@ endo check --json tools          # one JSON object for other programs
 
 In a folder, hidden folders and those named `build` or `node_modules` are left out. Modules that a file imports are
 checked too.
-
-!!! note
-
-    The older `endo --check FILE` checks a file in the language that `endo FILE` runs today, not in this one.
 
 ## Options
 

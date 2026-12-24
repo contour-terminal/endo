@@ -5,6 +5,9 @@ description: Configure the Endo AI agent -- init.endo properties, API key manage
 
 # Agent Configuration
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 The AI agent is configured through two mechanisms:
 
 1. **`init.endo`** -- primary configuration via builtin properties (provider, model, limits, MCP servers, web search).

@@ -37,9 +37,6 @@ theme:
   icon:
     repo: fontawesome/brands/github
 
-# The pages in the strict language are not published yet; the switch removes this line.
-exclude_docs: strict/
-
 markdown_extensions:
   - admonition
   - pymdownx.highlight:
@@ -87,9 +84,11 @@ nav:
     - Modules & Imports: language/modules-and-imports.md
     - Interoperability: language/interoperability.md
     - Standard Library: language/standard-library.md
-    - Implementation Notes: language/implementation-notes.md
     - Memory Model: language/memory-model.md
+    - Lazy Evaluation: language/lazy-evaluation.md
     - Grammar: language/grammar.md
+    - Checking Files: language/check.md
+    - Formatting: format.md
   - Examples:
     - Overview: examples/index.md
     - Basics: examples/basics.md
@@ -111,16 +110,14 @@ nav:
     - Modules: examples/modules.md
   - Shell:
     - Overview: shell/index.md
+    - The Prompt: shell/prompt.md
     - Configuration: shell/configuration.md
     - Shell Integration: shell/shell-integration.md
     - Builtins: shell/builtins.md
+    - Platform Differences: shell/platform-differences.md
     - Completions: shell/completions.md
     - Structured Output: shell/structured-output.md
     - WebAssembly Compilation: shell/wasm-compilation.md
-  - Debugging:
-    - Overview: debugging/index.md
-    - Neovim (nvim-dap): debugging/neovim.md
-    - VS Code: debugging/vscode.md
   - AI Agent:
     - Overview: agent/index.md
     - Configuration: agent/configuration.md
@@ -130,7 +127,6 @@ nav:
     - Overview: roadmap/index.md
     - Language Features: roadmap/language-features.md
     - Structured Data: roadmap/structured-data.md
-    - WebAssembly: roadmap/wasm.md
   - FAQ: FAQ.md
   - Comparisons: comparisons.md
   - Releases: releases.md

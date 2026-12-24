@@ -1,18 +1,17 @@
 ---
 title: Formatting
-description: What `endo format` does with files of the strict language.
+description: What `endo format` does with files of Endo.
 ---
 
 # Formatting
 
-`endo format` rewrites `.endo` files in one style. Until the move to the strict language, the
-formatter of that language is asked for by name, in builds that have it:
+`endo format` rewrites `.endo` files in one style:
 
 ```bash
-endo format --engine=isoline script.endo            # rewrite the file
-endo format --engine=isoline --check script.endo    # exit 1 if it would change
-endo format --engine=isoline --stdout script.endo   # print the result
-endo format --engine=isoline --recursive src        # every .endo file below a folder
+endo format script.endo            # rewrite the file
+endo format --check script.endo    # exit 1 if it would change
+endo format --stdout script.endo   # print the result
+endo format --recursive src        # every .endo file below a folder
 ```
 
 ## What it keeps
@@ -89,5 +88,5 @@ indentWidth: 4                # spaces for each level
 useSpaces: true               # false: one tab for each level
 maxLineWidth: 100             # the width to stay within
 trailingNewline: true         # end the file with a line break
-blankLinesBetweenTopLevel: 1  # used by the formatter of today's language only
+blankLinesBetweenTopLevel: 1  # has no effect
 ```

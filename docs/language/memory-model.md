@@ -1,160 +1,128 @@
-# Memory Model
+---
+title: Memory and Open Files
+description: Cells that are shared, files that must be closed, let use and let manual.
+---
 
-Endo uses a hybrid memory management strategy: **deterministic reference counting** for most heap objects, with a backup **mark-and-sweep garbage collector** for cycle detection when mutable references are introduced.
+# Memory and Open Files
 
-## Value Types
+Memory is given back by itself. What a program has to know is which values can change, and which must be closed.
 
-Primitive values — `int`, `float`, `bool`, and `unit` — live directly on the VM stack as 64-bit slots. They require no heap allocation and have zero overhead for creation or destruction.
+## What Can Change
 
-| Type    | Representation                          |
-|---------|-----------------------------------------|
-| `int`   | 64-bit signed integer                   |
-| `float` | 64-bit double via `std::bit_cast`       |
-| `bool`  | 64-bit integer (0 = false, 1 = true)    |
-| `unit`  | 64-bit integer (0)                      |
-| `str`   | Pointer to arena-allocated `CoreString` |
+Texts, numbers, lists, tuples, records and unions never change. So it makes no difference whether two names have the
+same value or two equal ones. Only a [`let mut` and a `ref`](variables-and-bindings.md#names-that-change) can
+change, and only a `ref` can be shared:
 
-## Heap Objects
+<!-- tests/docs/shared_cells.endo -->
+<!-- endo-no-check -->
+```endo
+uses console
 
-Compound values — lists, tuples, options, results, records, and discriminated unions — are represented as `TypedObject` instances allocated on the heap. Each object has:
+type Account = { owner: str; balance: ref<i64> }
 
-- A **type descriptor** pointer (identifies the type, slot count, variant info)
-- A **reference count** (for deterministic lifetime management)
-- A **variant tag** (for sum types like Option, Result)
-- **Slots** (an array of 64-bit values holding fields/elements)
+let account = { owner = "Ann"; balance = ref 10 }
+let same = account
+let copy = { account with balance = ref account.balance.value }
 
-```
-┌──────────────────────────────────┐
-│ TypedObject                      │
-├──────────────────────────────────┤
-│ type: TypeDescriptor*    (8 B)   │
-│ refCount: atomic<uint32> (4 B)   │
-│ tag: uint8_t             (1 B)   │
-│ padding: uint8_t[3]      (3 B)   │
-│ slots[0..N]: uint64_t    (8 B ea)│
-└──────────────────────────────────┘
+same.balance <- 25
+
+println (account.balance.value, copy.balance.value)
+# => (25, 10)
+
+println account
+# => { owner = "Ann"; balance = ref 25 }
 ```
 
-Objects are allocated via `Runner::allocObject()` and tracked in the runner's object pool.
+- A `let mut` belongs to one name. Another name for its value keeps that value.
+- A `ref` is a cell. Whoever has it sees each change, also through a record or a list that it is in.
 
-## Reference Counting
+## Files That Must Be Closed
 
-Endo uses **scope-based reference counting** with two VM opcodes:
+`File.open` gives a `FileHandle`, which has to be closed. In most programs, that happens by itself:
 
-- **`ORETAIN`** — increments the reference count of an object
-- **`ORELEASE`** — decrements the reference count; frees the object when it reaches zero
+<!-- tests/docs/open_files.endo -->
+<!-- endo-no-check -->
+```endo
+uses console, env, fs.read, fs.write
 
-The IR generator automatically inserts retain/release pairs at scope boundaries. When a `let` binding goes out of scope, its object (if any) is released. This provides **deterministic destruction** in LIFO order — resources are freed as soon as they become unreachable, without waiting for a GC cycle.
+let path = Path.join (Path.temporary_directory ()) "endo-docs-open-files.txt"
 
-### Scope-Based Release
+let writeSample (): result<unit, str> = File.writeAll path "first\nsecond\n"
 
-```fsharp
-let x = Some 42       // ORETAIN on the Option object
-let y = [1; 2; 3]     // ORETAIN on the List object
-// ... use x and y ...
-// scope exit: ORELEASE y, then ORELEASE x (LIFO order)
+let firstLine (): result<option<str>, str> =
+    let use file = (File.open path "r")?
+    File.readLine file
+
+println (writeSample ())
+# => Ok ()
+
+println (firstLine ())
+# => Ok Some "first"
+
+match File.open path "r" with
+| Ok file -> println (File.readLine file)
+| Error message -> println message
+# => Ok Some "first"
+
+println (File.delete path, File.exists path)
+# => (Ok (), false)
 ```
 
-### Implementation Details
+**`let use`** closes its value at the end of the block, in whatever way the block ends: normally, through `?`, by a
+failed check, by `exit` or by Ctrl-C. Several are closed in the reverse order. Nothing is closed by the program if
+memory or stack runs out, or if the process is killed.
 
-- **Recursive child release**: When an object's reference count reaches zero, `releaseAndFree()` uses an iterative worklist to recursively release all child object pointers before freeing the parent.
-- **Object pool**: `ObjectPool` provides O(1) allocation and deallocation via size-class slabs with intrusive free lists, replacing the previous linear-scan approach.
-- **String arena**: Strings are allocated in an arena that is freed in bulk when the runner is destroyed, rather than individually reference-counted.
+**An arm** of a `match` or `try` closes what it takes out of a new value, such as the `file` in `| Ok file -> …`,
+unless it gives it on, see [below](#giving-a-file-on). If the value belongs to another name, that name stays
+responsible.
 
-## Scoped Resource Management
+`endo check` reports a name that holds an open file and is bound with neither `let use` nor `let manual`:
 
-The `let use` binding provides deterministic resource cleanup tied to scope exit:
-
-```fsharp
-let use fd = File.open "data.txt" "r"
-let content = File.readAll fd
-// fd is automatically closed when scope exits
+```text
+error: this value must be closed
+  --> log.endo:2:9
+  |     let file = (File.open path "r")?
+            ^^^^
+  fix: write 'let use', or 'let manual' if something else closes it
 ```
 
-This works through the type system:
+- A function can give back a file that it does not name, or that it binds with `let manual`. The caller is then
+  responsible for it.
+- An open file cannot be put into a `ref`, and a name cannot hold a `result` or record with one inside. Take it out
+  with `match` or `?`.
+- Using a file that is closed already is an `Error` when the program runs, not when it is checked.
 
-1. Types with a `disposeCallbackName` (e.g., `FileHandle` has `"file_close"`) are **disposable**.
-2. Binding a disposable type with plain `let` is a compile-time error — you must use `let use` or `let manual`.
-3. At scope exit, `let use` bindings invoke their dispose callback in LIFO order, before the normal `ORELEASE`.
+There is a warning for a new file that no name takes: `| Ok _ -> …`, `ignore (File.open …)`, `(File.open …).isOk`,
+or one that is passed directly to a function other than `File.close`. Nothing in the program closes such a file,
+unless that function does. If a value is sometimes new and sometimes belongs to another name, an arm does not close
+it, and there is a warning too.
 
-The `let manual` escape hatch opts out of automatic disposal for cases where the caller manages the resource lifetime explicitly.
+**`let manual`** says that the program closes the value itself, with `File.close`. `endo check` does not test
+whether it does. It counts these places in the line `manual resources`, so that they can be looked at.
 
-## Strings
+### Giving a File On
 
-Strings (`CoreString`) are currently allocated in an arena managed by the runner. All strings created during execution persist until the runner is destroyed. This is simple and avoids use-after-free, but means string memory is not reclaimed during long-running sessions.
+An arm does not close a file that its body gives on. The caller is then responsible for it:
 
-**Current and planned improvements:**
-
-- O(1) string pointer validation via `std::unordered_set` (implemented)
-- Per-string reference counting or integration with the GC (planned)
-
-## Cycle Collection
-
-### Why Cycles Matter
-
-With only immutable data, reference counting is sufficient — no cycles can form. A value can point to older values, but never back to itself or to something that points to it.
-
-However, **mutable references** (`ref<T>`, planned for Phase 13) break this invariant:
-
-```fsharp
-// Hypothetical cycle (requires ref cells):
-let a = ref None
-let b = ref (Some a)
-a <- Some b   // a → b → a — cycle!
+<!-- endo-no-check -->
+```endo
+let openLog (folder: str): result<FileHandle, str> =
+    match File.open (Path.join folder "log.txt") "r" with
+    | Ok file -> Ok file
+    | Error message -> Error $"no log: {message}"
 ```
 
-Without a cycle collector, the objects in a cycle would never reach a reference count of zero, causing a memory leak.
+- This has to hold for every way through the body. In `if wanted then Some file else None`, the file is given on
+  only sometimes, which is an error. Write `File.close file` in front of the `None`.
+- While the arm still has the file, nothing may leave the body early, such as `?`, `exit` or a command on a line of
+  its own. That is an error too. Take apart with `match` what could leave with `?`.
+- The value of a `let use` is always closed at the end of its block, so giving it out is an error. Write
+  `let manual` if the caller is to close it.
+- Code that runs later cannot use a file that is closed by then: giving out a `fun`, `seq` or `lazy` that uses it is
+  an error. Read what is needed into a list first, or give the file out too.
 
-### Mark-and-Sweep Design
+`endo check` does not follow a file everywhere. It does not notice if a closed file is given out under another name,
+or by a function that was called with it.
 
-Endo's cycle collector uses a **mark-and-sweep** algorithm:
-
-1. **Root enumeration**: Walk the VM stack and global variables, identifying all directly reachable objects.
-2. **Mark phase**: Starting from roots, traverse object slots iteratively (worklist-based, no C++ recursion) and mark each reachable object.
-3. **Sweep phase**: Iterate all objects in the pool; free any unmarked objects.
-
-The collector is triggered by allocation count thresholds, configurable via `RuntimeConfig`:
-
-| Setting            | Description                              | Default |
-|--------------------|------------------------------------------|---------|
-| `gcEnabled`        | Whether the cycle collector is active    | `true`  |
-| `gcThreshold`      | Allocation count before triggering GC    | 10000   |
-| `gcMemoryThreshold` | Byte threshold before triggering GC     | 10 MB   |
-
-Since Endo is immutable by default, cycles can **only** arise through `ref<T>` mutation. The collector is a safety net, not the primary memory management strategy.
-
-### Write Barriers
-
-When a mutable slot is written (`<-` on a `ref<T>`), a **write barrier** records the modified object as a potential cycle root. This allows the collector to focus its work on the subset of objects that could participate in cycles, rather than scanning all live objects.
-
-## Ref Cells (Planned)
-
-Ref cells introduce controlled mutability into Endo's otherwise immutable data model:
-
-| Syntax          | Meaning                                  |
-|-----------------|------------------------------------------|
-| `ref expr`      | Create a new mutable reference cell      |
-| `!expr`         | Dereference (read the current value)     |
-| `expr <- expr`  | Mutate (write a new value)               |
-
-```fsharp
-let counter = ref 0
-counter <- !counter + 1
-print !counter   // 1
-```
-
-Ref cells are the **only** source of mutability for heap objects. This design keeps the language predominantly functional while providing an escape hatch for stateful algorithms.
-
-!!! note
-    Ref cells cannot be destructured in pattern matching. To match on the contained value, dereference first: `match !r with | ...`.
-
-## Summary
-
-| Aspect              | Current                                          | Planned                           |
-|---------------------|--------------------------------------------------|-----------------------------------|
-| Stack values        | Zero-cost, no allocation                         | —                                 |
-| Heap objects        | Scope-based RC + object pool + recursive release | —                                 |
-| Strings             | Arena (bulk free) + O(1) pointer validation      | Per-string RC                     |
-| Cycle collection    | Mark-and-sweep (triggered when suspects exist)   | —                                 |
-| Resource cleanup    | `let use` with dispose callbacks                 | —                                 |
-| Mutable references  | Not available                                    | `ref<T>` with write barriers      |
+For reading or writing a whole file at once, `File.readAll`, `File.writeAll` and `File.appendAll` need none of this.
+See [Files](standard-library.md#files).

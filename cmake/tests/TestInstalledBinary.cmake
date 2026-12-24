@@ -4,8 +4,7 @@
 # throwaway prefix and runs `endo --version` there, so that the dynamic loader
 # has to resolve every shared library from the executable's own RPATH.
 #
-# This is what catches a dependency living outside the loader's search path
-# (binaryen on Fedora, for instance): the build-tree binary starts fine because
+# This is what catches a dependency living outside the loader's search path: the build-tree binary starts fine because
 # CMake gives it an automatic RPATH, while the installed one dies with
 # "error while loading shared libraries" -- a failure no other test sees.
 #

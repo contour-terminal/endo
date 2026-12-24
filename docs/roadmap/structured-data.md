@@ -5,6 +5,9 @@ description: Roadmap for structured data and system interaction in Endo.
 
 # Structured Data Roadmap
 
+!!! note
+    This page describes the old language, which endo does not run any more.
+
 This document outlines the roadmap for implementing first-class support for structured data
 and system interaction within the Endo shell. It builds upon the F# syntax extensions,
 particularly records and union types.
@@ -25,10 +28,10 @@ ps |> filter (_.command == "endo") |> map _.pid
 
 ## Phase 6.1: Core Infrastructure -- Complete
 
-### CoreVM Support for Records and Unions
+### Support for Records and Unions
 
-Discriminated unions and record types are fully implemented in the CoreVM, supporting
-efficient creation, manipulation, and reference counting.
+Discriminated unions and record types were implemented in CoreVM, the virtual machine of the
+old language, with efficient creation, manipulation, and reference counting.
 
 ### Structured Command Interface
 

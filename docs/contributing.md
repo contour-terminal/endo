@@ -216,11 +216,10 @@ your idea is already planned. When proposing a new feature:
 
 ```
 src/
-  endo-language/     # Core language library (lexer, parser, AST, IR)
+  lexer/ frontend/   # The language: tokens, parser, names, types, rules
+  codegen/ runtime/  # Compiles to WebAssembly, and runs it with Isoline
   endo-test/         # .endo test runner (standalone, no Catch2)
   shell/             # Shell runtime (builtins, job control, prompt)
-  tui/               # Terminal UI library (input, rendering, widgets)
-  CoreVM/            # Stack-based bytecode virtual machine
 tests/               # .endo test files (language behavior tests)
 ```
 

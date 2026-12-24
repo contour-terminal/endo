@@ -1,10 +1,10 @@
 # The runtime on Isoline
 
-[Isoline](https://github.com/contour-terminal/isoline) runs all programs of Endo. `endo FILE ARGUMENTS` reads a program in the strict language, checks it, compiles it, runs it and ends with its exit code. Errors go to
+[Isoline](https://github.com/contour-terminal/isoline) runs all programs of Endo. `endo FILE ARGUMENTS` reads a program, checks it, compiles it, runs it and ends with its exit code. Errors go to
 standard error, one in each line, as `file:line:column: message`. A file whose name ends with `.tree` has a
 [typed tree](typed-tree.md) in its text form instead.
 
-Not every program in the strict language can be compiled yet. Such a program does not run; the message says which part of
+Not every program can be compiled yet. Such a program does not run; the message says which part of
 the language is "not supported yet". `src/program` joins the steps: `compile()` makes a program of a source file and the
 modules it imports, and `run()` runs it in a session.
 
@@ -95,7 +95,7 @@ Some directives mean something else here, or are only here:
 | `# source-file: PATH` | The test continues this file, as one program. Their `uses` lines are joined. |
 | `# expect-warning: TEXT` | A warning that the checker has to give. With `-v`, endo-test shows those that a test does not expect. |
 | `# expect-follow-on-error: TEXT` | As `# expect-error:`, for one that only follows from another error. |
-| `# expect-expr: EXPR` | In the strict language, for example `(parseI64 _ ?\| 0) > 0`. |
+| `# expect-expr: EXPR` | For example `(parseI64 _ ?\| 0) > 0`. |
 
 ## What it costs
 
