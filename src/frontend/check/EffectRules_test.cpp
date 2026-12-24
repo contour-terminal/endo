@@ -864,8 +864,8 @@ TEST_CASE("EffectRules: a circle is one mistake", "[frontend][effects]")
               "note 2:5 'pong' calls itself through the others too\n",
               "" },
             { "let rec ping (n: i64): i64\n    uses diverge = pong n\nand pong (n: i64): i64 = ping n\n",
-              "3:5 'pong' may never finish, since it calls itself in line 3 and nothing shows that this ends "
-              "| write 'decreases …' with what gets smaller, or: uses diverge\n",
+              "3:5 'pong' may never finish, since it calls 'ping', which leads back to it, in line 3 and "
+              "nothing shows that this ends | write 'decreases …' with what gets smaller, or: uses diverge\n",
               "" },
         });
 }
@@ -970,4 +970,61 @@ TEST_CASE("EffectRules: reading what another file can change", "[frontend][effec
     auto const get = resultsOf("import Tools\nlet get (): i64 = Tools.n\n", Module, modules).front();
     CHECK(reportsOf(get.diagnostics)
           == "2:5 'get' uses state, since it uses the variable 'n' in line 2 | write: uses state\n");
+}
+
+TEST_CASE("EffectRules: a loop belongs to the function whose body has it", "[frontend][effects]")
+{
+    constexpr auto Given =
+        std::string_view { "let f (): (unit -> unit uses diverge) =\n"
+                           "    let g: unit -> unit uses diverge = fun () -> while true do ()\n"
+                           "    g\n" };
+    check(Module, { { Given, "", "" } });
+    check(Script, { { Given, "", "" } });
+    // Who calls it may never finish.
+    check(
+        Module,
+        { { "let f (): unit =\n    let g: unit -> unit uses diverge = fun () -> while true do ()\n    g ()\n",
+            "1:5 'f' may never finish, since it calls 'g' in line 3, and nothing shows that 'g' ends | "
+            "write: uses diverge\n",
+            "let f (): unit\n    uses diverge\n  =\n    let g: unit -> unit uses diverge = fun () -> while "
+            "true "
+            "do ()\n    g ()\n" } });
+}
+
+TEST_CASE("EffectRules: a typed line may run for ever", "[frontend][effects]")
+{
+    for (auto const* const line:
+         { "let rec f x = f x\n",
+           "let rec gcd a b = if b == 0 then a else gcd b (a % b)\nignore (gcd 1 2)\n",
+           "let f () = while true do ()\nlet g () = f ()\ng ()\n",
+           "let rec f (n: i64): i64 = g n\nand g (n: i64): i64 = f n\n" })
+    {
+        INFO(line);
+        auto const result = resultsOf(line, "").front();
+        CHECK(reportsOf(result.diagnostics).empty());
+    }
+    CHECK(resultsOf("while true do ()\n", "").front().effects == EffectSet { Effect::Diverge });
+    // What is written has to be right.
+    CHECK(reportsOf(resultsOf("let f ()\n    uses none\n  = while true do ()\n", "").front().diagnostics)
+              .starts_with("1:5 'f' may never finish"));
+}
+
+TEST_CASE("EffectRules: messages about endings name what does not end", "[frontend][effects]")
+{
+    check(Module,
+          {
+              { "let f (xs: seq<i64>): list<i64> = Seq.toList xs\n",
+                "1:5 'f' may never finish, since it goes through a seq with 'Seq.toList' in line 1, and "
+                "nothing "
+                "shows that the seq ends | write: uses diverge\n",
+                "let f (xs: seq<i64>): list<i64>\n    uses diverge = Seq.toList xs\n" },
+              { "let watch (): unit\n    uses console, diverge\n  = while true do println 1\n"
+                "let f (): unit = watch ()\n",
+                "4:5 'f' uses console and diverge, since it calls 'watch' in line 4 | write: uses console, "
+                "diverge\n"
+                "note 4:18 diverge: it may never finish\n"
+                "note 3:5 'watch' may never finish, since nothing shows that the loop in line 3 ends\n",
+                "let watch (): unit\n    uses console, diverge\n  = while true do println 1\nlet f (): unit\n"
+                "    uses console, diverge = watch ()\n" },
+          });
 }

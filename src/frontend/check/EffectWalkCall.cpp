@@ -488,7 +488,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
     inBody(body, [&] {
         result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
         if (name)
-            countRecursion(name->first, name->second, expr.range);
+            countRecursion(name->first, expr.range);
         return result;
     });
     if (node.type)

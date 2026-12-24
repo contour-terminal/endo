@@ -82,13 +82,20 @@ namespace
                     continue;
                 }
                 auto const ending = inCircle.find(circles[index]);
-                _endings.functions.emplace(function.name,
-                                           ending == inCircle.end()
-                                               ? endingOf(function, calls[index])
-                                               : EndingOf { .ending = ending->second,
-                                                            .range = calls[index].front()->range,
-                                                            .measure = {},
-                                                            .circle = first.at(circles[index]) });
+                // Which other function leads back says more than a call of itself.
+                auto const isOther = [&](RecursiveCall const* call) {
+                    return call->callee != index;
+                };
+                auto const other = std::ranges::find_if(calls[index], isOther);
+                auto const& deciding = other == calls[index].end() ? *calls[index].front() : **other;
+                _endings.functions.emplace(
+                    function.name,
+                    ending == inCircle.end() ? endingOf(function, calls[index])
+                                             : EndingOf { .ending = ending->second,
+                                                          .range = deciding.range,
+                                                          .measure = {},
+                                                          .circle = first.at(circles[index]),
+                                                          .callee = _found.functions[deciding.callee].name });
                 if (function.measure && !changes(*function.measure, changing))
                     reportMeasure(*function.measure, "one call");
             }

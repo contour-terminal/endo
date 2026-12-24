@@ -37,6 +37,8 @@ struct EndingOf
     /// If several functions call each other, the first of them in the file, at its NamePattern. Those with
     /// the same one end together or not at all.
     std::optional<syntax::NodeId> circle {};
+    /// Then also the one that is called at `range`.
+    std::optional<syntax::NodeId> callee {};
 };
 
 /// What repeats in a file.
@@ -65,8 +67,8 @@ enum class CauseKind : uint8_t
     Ref,       ///< The use of a `ref`.
     Variable,  ///< The use of a `let mut` at the top level.
     Loop,      ///< A `while` that may not end.
-    Sequence,  ///< Going through a `seq`, which may not end.
-    Recursion, ///< A function that calls itself and may not end.
+    Sequence,  ///< Going through a `seq`, which may not end. The name is that of the function that does it.
+    Recursion, ///< A function that calls itself and may not end. The name is that of the one between, if any.
 };
 
 /// Why a body has an effect.
