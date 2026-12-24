@@ -158,7 +158,21 @@ TEST_CASE("Endings: a function that can get anything is not known to end")
         { "let rec walk (t: 'a) (kids: list<'a>): unit =\n"
           "    let inner (f: 'a -> unit) (xs: list<'a>) = f t\n    inner (fun c -> walk c []) kids",
           "walk NotShown" },
+        // Every argument that can give an `'a` counts, and all have to be parts of one parameter.
+        { "let give (g: 'a -> unit) (x: 'a) (xs: list<'a>): unit = g x\n"
+          "let rec f (t: Tree): unit = give f t t.items",
+          "f NotShown" },
+        { "let both (g: 'a -> unit) (x: list<'a>) (xs: list<'a>): unit = each g x\n"
+          "let rec f (t: Tree) (u: Tree): unit = both (fun c -> f c u) u.items t.items",
+          "f NotShown" },
+        { "let give (g: 'a -> unit) (xs: list<'a>) (x: 'a): unit = g x\n"
+          "let rec f (t: Tree): unit =\n    let h = give f t.items\n    h t",
+          "f NotShown" },
+        // A `seq` computes its elements.
+        { "type T = { kids: seq<T> }\nlet rec f (t: T): unit =\n    for c in t.kids do f c", "f NotShown" },
         // One alternative gives a part, the other one everything.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs, xs with\n    | (ys, []) | (_ :: ys, _) -> f ys",
+          "f NotShown" },
         { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | (_ :: ys) | ys -> f ys",
           "f NotShown" },
     }));
@@ -180,6 +194,14 @@ TEST_CASE("Endings: a function that can get anything is not known to end")
           "walk NotShown" },
         { "let rec f (xs: list<i64>): i64 =\n    let mut ys = xs\n    match ys with\n    | [] -> 0\n"
           "    | _ :: t ->\n        ys <- t\n        f ys",
+          "f NotShown" },
+        // What a variable was at first says nothing.
+        { "let rec f (xs: list<i64>): i64 =\n    match xs with\n    | [] -> 0\n    | _ :: r ->\n"
+          "        let mut ys = r\n        ys <- xs\n        f ys",
+          "f NotShown" },
+        // A part of another parameter.
+        { "let rec f (a: list<i64>) (b: list<i64>): i64 =\n    match a with\n    | [] -> 0\n"
+          "    | _ :: r -> f b r",
           "f NotShown" },
         // The argument changes its place, so nothing gets smaller.
         { "let rec f (a: list<i64>) (b: list<i64>): i64 = if isEmpty a then 0 else f b a", "f NotShown" },
@@ -256,6 +278,11 @@ TEST_CASE("Endings: a function that counts away from its bound does not end")
         { "let rec f (n: i64) (b: bool): i64 =\n    match b with\n    | _ when n <= 0 -> 0\n"
           "    | true -> f (n - 1) b\n    | false -> 0",
           "f WaitsForProof" },
+        // Both limits allow both directions, but together they never end.
+        { "let rec f (n: i64) (b: bool): i64 =\n    if n == 5 then 0 elif b then f (n - 1) false else f (n + "
+          "1) "
+          "true",
+          "f NotShown" },
         // The condition does not decide about the call.
         { "let rec f (n: i64): i64 =\n    if n > 0 then println n\n    f (n - 1)", "f NotShown" },
         // Numbers without a sign are never below 0, and no number is above the largest one.
