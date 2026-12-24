@@ -187,7 +187,9 @@ namespace
                 list = std::format("(& {} | (lines))?", command);
         }
         else if (isPlain && words.find_first_of("*?[") != std::string_view::npos)
+        {
             list = std::format("(& ls -d {} | (lines))?", words);
+        }
         else if (isPlain)
         {
             for (auto const word: words | std::views::split(' '))
