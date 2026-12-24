@@ -497,6 +497,9 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
                                 subcommand.text);
         return help + std::format("\nWithout a path: {} in the working directory.\n", DirectoryConfigName);
     }
+    // Where no config runs, nobody can agree to one either.
+    if (!_places.home)
+        return mistake("dirconfig: this shell runs no directory configs");
     auto const subcommand = std::ranges::find(subcommands(), name, &Subcommand::name);
     if (subcommand == subcommands().end())
         return mistake(

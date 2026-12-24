@@ -39,7 +39,8 @@ struct SessionPlaces
     std::optional<std::filesystem::path> initFile; ///< `init.endo`; nothing if it is not wanted.
     /// The folders of completers. Of two files with the same name, that in the earlier folder runs.
     std::vector<std::filesystem::path> completerFolders;
-    /// The last folder in which configs are looked for on the way up; without it there are none.
+    /// The last folder in which configs are looked for on the way up; without it there are none, and
+    /// `dirconfig` refuses to work.
     std::optional<std::filesystem::path> home;
 };
 

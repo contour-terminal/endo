@@ -830,3 +830,31 @@ TEST_CASE("SessionFiles.ctrl_c")
     fixture.allowed("home/a", "print a");
     CHECK(fixture.run("print x") == "x\na\nb\n");
 }
+
+TEST_CASE("SessionFiles.without_directory_configs")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, answer, asked, session, lines] =
+        fixture;
+    fixture.allowed("home", "print never");
+    auto without =
+        SessionFiles { { .engine = engine,
+                         .trees = trees,
+                         .trust = trust,
+                         .files = files,
+                         .directory = around.system.directory,
+                         .requests = around.requests,
+                         .messages = messages,
+                         .isTaken = [](std::string_view) { return false; },
+                         .ask = [](std::string_view) { return std::optional<std::string> { "y" }; } },
+                       {} };
+    CHECK_FALSE(without.start(lines).has_value());
+    CHECK(around.output.take().empty());
+    // Nobody can agree to a config that would run in another shell.
+    for (auto const* const name: { "allow", "deny", "revoke", "list", "reload" })
+    {
+        auto const result = without.runDirconfig(std::vector { std::string { name } });
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().message == "dirconfig: this shell runs no directory configs");
+    }
+}
