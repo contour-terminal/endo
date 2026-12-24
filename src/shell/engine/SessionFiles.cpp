@@ -327,70 +327,70 @@ void SessionFiles::leave(PromptLines& lines, Config const& config)
     _parts.engine.release(_parts.trees.closeLayer(*config.layer));
 }
 
-std::optional<std::string> SessionFiles::allowedText(std::filesystem::path const& config,
-                                                     ConfigHash& hash,
-                                                     Mention mention)
+struct SessionFiles::TrustText
+{
+    Trust trust;
+    std::string_view text;
+};
+
+std::expected<SessionFiles::Judged, std::string> SessionFiles::judge(
+    std::filesystem::path const& config) const
 {
     auto const entry = _parts.trust.find(config);
     if (!entry)
+        return std::unexpected { std::format(
+            "{} does not run, since it is not known whether you trust it: {}",
+            shown(config),
+            frontend::printable(entry.error())) };
+    if (!*entry)
+        return Judged { .trust = Trust::Undecided, .config = nullptr };
+    auto texts = _parts.trees.resolveConfig(config);
+    if (!texts)
+        return std::unexpected { std::format(
+            "warning: cannot read {}: {}", shown(config), frontend::printable(texts.error())) };
+    auto const isAllowed = (*entry)->decision == TrustDecision::Allowed;
+    auto const isSame = hashOf(config.parent_path(), (*texts)->files()) == (*entry)->hash;
+    auto const trust = isSame ? (isAllowed ? Trust::Allowed : Trust::Denied)
+                              : (isAllowed ? Trust::Changed : Trust::Undecided);
+    return Judged { .trust = trust, .config = *std::move(texts) };
+}
+
+std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::path const& config,
+                                                            Mention mention)
+{
+    auto judged = judge(config);
+    if (!judged)
     {
-        say(std::format("endo: {} does not run, since it is not known whether you trust it: {}",
-                        shown(config),
-                        frontend::printable(entry.error())));
-        return std::nullopt;
+        say("endo: " + judged.error());
+        return nullptr;
     }
-    if (*entry)
+    if (judged->trust == Trust::Allowed)
+        return std::move(judged->config);
+    if (judged->trust == Trust::Changed || (judged->trust == Trust::Undecided && mention == Mention::Yes))
     {
-        auto files = _parts.trees.configFiles(config);
-        if (!files || files->empty())
-        {
-            say(std::format("endo: warning: cannot read {}{}",
-                            shown(config),
-                            files ? "" : std::format(": {}", frontend::printable(files.error()))));
-            return std::nullopt;
-        }
-        hash = (*entry)->hash;
-        if (hashOf(config.parent_path(), *files) == hash)
-        {
-            if ((*entry)->decision == TrustDecision::Denied)
-                return std::nullopt;
-            return std::move(files->front().text);
-        }
-    }
-    if (mention == Mention::Yes || *entry)
-    {
-        auto const hasChanged = *entry && (*entry)->decision == TrustDecision::Allowed;
         say(std::format("endo: directory config {}: {}",
-                        hasChanged ? "has changed since you trusted it" : "found but not trusted",
+                        judged->trust == Trust::Changed ? "has changed since you trusted it"
+                                                        : "found but not trusted",
                         shown(config)));
         say(std::format("endo: {}", WhatIsNotChecked));
         say(std::format("endo: {}", howToAllow(config)));
     }
-    return std::nullopt;
+    return nullptr;
 }
 
 std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Config& config, Mention mention)
 {
-    auto hash = ConfigHash {};
-    auto const text = allowedText(config.path, hash, mention);
-    if (!text)
+    auto const texts = allowedConfig(config.path, mention);
+    if (!texts)
         return std::nullopt;
 
     auto const layer = _parts.trees.openLayer();
     auto const forget = [&] {
         _parts.engine.release(_parts.trees.closeLayer(layer));
     };
-    auto const input = lines.readFile(*text, config.path, SessionFile::DirectoryConfig, layer);
-    // Its modules may have changed since allowedText(). From here on they cannot: next() gives out these
-    // texts.
-    if (canRun(input->status()) && hashOf(config.path.parent_path(), input->neededFiles()) != hash)
-    {
-        forget();
-        say(std::format("endo: {} has changed while it was read, so it does not run", shown(config.path)));
-        return std::nullopt;
-    }
-    auto const source =
-        frontend::PromptSource { .file = frontend::pathForMessage(config.path), .text = *text };
+    auto const input = texts->read(layer);
+    auto const source = frontend::PromptSource { .file = frontend::pathForMessage(config.path),
+                                                 .text = texts->files().front().text };
     // One that was allowed can get a mistake later, if a module in the shell's own folders has changed.
     if (input->status() == frontend::InputStatus::Faulty
         || input->status() == frontend::InputStatus::Incomplete)
@@ -464,6 +464,14 @@ std::span<SessionFiles::Subcommand const> SessionFiles::subcommands()
                      .run = [](SessionFiles& self,
                                std::filesystem::path const& /*config*/,
                                Consent /*consent*/) { return self.list(); } },
+        Subcommand { .name = "status",
+                     .arguments = "",
+                     .text = "Tell which directory configs count here, and whether they are active",
+                     .takesPath = false,
+                     .takesYes = false,
+                     .run = [](SessionFiles& self,
+                               std::filesystem::path const& /*config*/,
+                               Consent /*consent*/) { return self.status(); } },
         Subcommand { .name = "reload",
                      .arguments = "",
                      .text = "Leave all directory configs and run them again",
@@ -497,6 +505,9 @@ SessionFiles::Answer SessionFiles::runDirconfig(std::span<std::string const> arg
                                 subcommand.text);
         return help + std::format("\nWithout a path: {} in the working directory.\n", DirectoryConfigName);
     }
+    // Where no config runs, nobody can agree to one either.
+    if (!_places.home)
+        return mistake("dirconfig: this shell runs no directory configs");
     auto const subcommand = std::ranges::find(subcommands(), name, &Subcommand::name);
     if (subcommand == subcommands().end())
         return mistake(
@@ -547,24 +558,24 @@ std::expected<std::filesystem::path, CommandError> SessionFiles::configOf(
     return configPath(_parts.files, path);
 }
 
-std::expected<std::vector<frontend::NeededFile>, CommandError> SessionFiles::filesOf(
+std::expected<std::unique_ptr<ResolvedConfig>, CommandError> SessionFiles::resolved(
     std::filesystem::path const& config) const
 {
     if (!_parts.files.isRegularFile(config))
         return mistake(std::format("endo: config file not found: {}", shown(config)));
-    auto files = _parts.trees.configFiles(config);
-    if (!files || files->empty())
-        return mistake(std::format("endo: error reading {}{}",
-                                   shown(config),
-                                   files ? "" : std::format(": {}", frontend::printable(files.error()))));
-    return *std::move(files);
+    return _parts.trees.resolveConfig(config).transform_error([&](std::string const& reason) {
+        return CommandError { .code = EXIT_FAILURE,
+                              .message = std::format(
+                                  "endo: error reading {}: {}", shown(config), frontend::printable(reason)) };
+    });
 }
 
 std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path const& config,
-                                                       std::span<frontend::NeededFile const> files,
+                                                       ResolvedConfig const& texts,
                                                        TrustDecision decision)
 {
-    return _parts.trust.keep(config, { .hash = hashOf(config.parent_path(), files), .decision = decision })
+    return _parts.trust
+        .keep(config, { .hash = hashOf(config.parent_path(), texts.files()), .decision = decision })
         .transform([&] { _redecided.push_back({ .path = config, .mention = Mention::Yes }); })
         .transform_error([](std::string const& reason) {
             return CommandError { .code = EXIT_FAILURE,
@@ -575,9 +586,8 @@ std::expected<void, CommandError> SessionFiles::decide(std::filesystem::path con
 
 SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Consent consent)
 {
-    return filesOf(config).and_then([&](auto const& files) -> Answer {
-        // The names are those of exactly the texts that are trusted.
-        auto const names = _parts.trees.definedNames(files);
+    return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
+        auto const names = texts->definedNames();
         if (!names)
             return mistake(std::format("endo: {} cannot be trusted, as it does not run: {}",
                                        shown(config),
@@ -594,7 +604,7 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
                 return mistake(std::format("endo: nothing has changed for {}", shown(config)));
             text.clear();
         }
-        return decide(config, files, TrustDecision::Allowed).transform([&] {
+        return decide(config, *texts, TrustDecision::Allowed).transform([&] {
             return std::format("{}endo: trusted {}\n", text, shown(config));
         });
     });
@@ -602,8 +612,10 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
 
 SessionFiles::Answer SessionFiles::deny(std::filesystem::path const& config)
 {
-    return filesOf(config)
-        .and_then([&](auto const& files) { return decide(config, files, TrustDecision::Denied); })
+    return resolved(config)
+        .and_then([&](std::unique_ptr<ResolvedConfig> const& texts) {
+            return decide(config, *texts, TrustDecision::Denied);
+        })
         .transform([&] { return std::format("endo: denied {}\n", shown(config)); });
 }
 
@@ -632,6 +644,32 @@ SessionFiles::Answer SessionFiles::list() const
         text += std::format("{} [{}]\n",
                             shown(std::string_view { config }),
                             decision == TrustDecision::Allowed ? "allowed" : "denied");
+    return text;
+}
+
+SessionFiles::Answer SessionFiles::status() const
+{
+    static constexpr auto Texts = std::array {
+        TrustText { .trust = Trust::Undecided, .text = "not trusted" },
+        TrustText { .trust = Trust::Denied, .text = "denied" },
+        TrustText { .trust = Trust::Changed, .text = "changed since you trusted it" },
+        TrustText { .trust = Trust::Allowed, .text = "allowed" },
+    };
+    if (_configs.empty())
+        return "There is no directory config here.\n";
+    auto text = std::string {};
+    for (auto const& [path, layer]: _configs)
+    {
+        auto const judged = judge(path);
+        auto const state = judged.transform([](Judged const& known) {
+            return std::string { std::ranges::find(Texts, known.trust, &TrustText::trust)->text };
+        });
+        // What runs is what was there when the directory was entered.
+        text += std::format(
+            "{} [{}] {}\n", shown(path), state ? *state : "unknown", layer ? "is active" : "is not active");
+        if (!state)
+            text += std::format("  {}\n", state.error());
+    }
     return text;
 }
 

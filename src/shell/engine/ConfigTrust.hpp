@@ -31,7 +31,7 @@ enum class TrustDecision : uint8_t
 using ConfigHash = core::Sha256::Digest;
 
 /// @param folder The folder of the config, as in configPath().
-/// @param files What frontend::PromptInput::neededFiles() gives, in this order.
+/// @param files What ResolvedConfig::files() gives, in this order.
 /// @return A hash of the paths, relative to the folder, and of the texts. The length of each is part of it,
 /// so
 ///         that no text can move from one file into another.

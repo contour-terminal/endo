@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/PromptLines.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <format>
 #include <tuple>
@@ -37,7 +39,8 @@ namespace
             return _input.leftOut();
         }
 
-        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override
+        /// @return See frontend::PromptInput::neededFiles().
+        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const
         {
             return _input.neededFiles();
         }
@@ -50,6 +53,74 @@ namespace
 
       private:
         frontend::PromptInput _input;
+    };
+
+    /// Stands for a config that is not the one that was resolved.
+    class ChangedInput final: public InputTrees
+    {
+      public:
+        explicit ChangedInput(std::filesystem::path const& path):
+            _diagnostics { frontend::Diagnostic { .message = "it has changed while it was read",
+                                                  .file = frontend::pathForMessage(path),
+                                                  .range = {},
+                                                  .hint = {} } }
+        {
+        }
+
+        [[nodiscard]] InputStatus status() const override { return InputStatus::Faulty; }
+
+        [[nodiscard]] std::span<frontend::Diagnostic const> diagnostics() const override
+        {
+            return _diagnostics;
+        }
+
+        [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
+
+        [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
+        next(PartEnd /*previous*/, std::filesystem::path const& /*folder*/) override
+        {
+            return std::nullopt;
+        }
+
+      private:
+        std::array<frontend::Diagnostic, 1> _diagnostics;
+    };
+
+    /// See treesOf(). The front end reads the modules a second time in readFile(), so this compares them.
+    class FrontEndConfig final: public ResolvedConfig
+    {
+      public:
+        /// @param frontEnd The front end; must outlive this object.
+        /// @param files The config and its modules, at least one.
+        FrontEndConfig(frontend::PromptFrontEnd& frontEnd, std::vector<frontend::NeededFile> files):
+            _frontEnd { &frontEnd }, _files { std::move(files) }
+        {
+        }
+
+        [[nodiscard]] std::span<frontend::NeededFile const> files() const override { return _files; }
+
+        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames()
+            const override
+        {
+            return _frontEnd->definedNames(_files);
+        }
+
+        [[nodiscard]] std::unique_ptr<InputTrees> read(frontend::Layer layer) const override
+        {
+            auto const& [path, text] = _files.front();
+            auto input = std::make_unique<FrontEndInput>(
+                _frontEnd->readFile(text, path, frontend::SessionFile::DirectoryConfig, layer));
+            auto const isSame = [](frontend::NeededFile const& one, frontend::NeededFile const& other) {
+                return one.path == other.path && one.text == other.text;
+            };
+            if (canRun(input->status()) && !std::ranges::equal(input->neededFiles(), _files, isSame))
+                return std::make_unique<ChangedInput>(path);
+            return input;
+        }
+
+      private:
+        frontend::PromptFrontEnd* _frontEnd; ///< Never null.
+        std::vector<frontend::NeededFile> _files;
     };
 
     /// See treesOf().
@@ -92,16 +163,16 @@ namespace
             return _frontEnd->closeLayer(layer);
         }
 
-        [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
-            std::filesystem::path const& path) const override
+        [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, std::string> resolveConfig(
+            std::filesystem::path const& path) override
         {
-            return _frontEnd->configFiles(path);
-        }
-
-        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-            std::span<frontend::NeededFile const> files) const override
-        {
-            return _frontEnd->definedNames(files);
+            return _frontEnd->configFiles(path).and_then(
+                [&](std::vector<frontend::NeededFile> files)
+                    -> std::expected<std::unique_ptr<ResolvedConfig>, std::string> {
+                    if (files.empty())
+                        return std::unexpected { std::string { "it has no text" } };
+                    return std::make_unique<FrontEndConfig>(*_frontEnd, std::move(files));
+                });
         }
 
       private:
