@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A computed argument of kill is a process, never a signal; behind -s it is the signal
+# expect-warning: '-9' is passed to 'kill' as a name
 # expect: exit 1
 # expect: kill: '-9' is no process
 # expect: no signal

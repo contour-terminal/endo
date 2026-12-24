@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Whatever way a value takes to a command, it is a name; only '...' passes options along
+# expect-warning: '-rf' is passed to 'rm' as a name
+# expect-warning: keep' is passed to 'rm' as a name
 # expect: a field: false true true
 # expect: a result of a function: false true true
 # expect: a chain: false true true

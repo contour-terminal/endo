@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: cd, mkdir and ls take a computed argument for a name, and say why it was no option
+# expect-warning: '--help' is passed to 'mkdir' as a name
+# expect-warning: '-l' is passed to 'ls' as a name
 # expect: true
 # expect: true
 # expect: cd: 1

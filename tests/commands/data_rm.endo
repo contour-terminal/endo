@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: A computed argument of rm is the name of a file, also if it looks like an option
+# expect-warning: '-rf' is passed to 'rm' as a name
 # expect: false true
 # expect: false true
 # expect: false true

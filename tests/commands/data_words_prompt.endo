@@ -21,6 +21,7 @@
 # expect: -n
 # expect: here
 # expect: dirconfig: this shell runs no directory configs
+# expect-exit: 1
 # mode: prompt
 # needs-endo:
 
