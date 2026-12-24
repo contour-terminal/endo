@@ -74,8 +74,7 @@ hide a `ref`. Functions do hide what they hold:
 
 <!-- endo-no-check -->
 ```endo
-gc type Cell = { again: ref<option<lazy<i64>>> }
-let r = ref None
+let r: ref<option<lazy<i64>>> = ref None
 let hidden = lazy (snd (r, 1))      // holds r; its type is only lazy<i64>
 r <- Some hidden                    // r -> hidden -> r, and no type is recursive
 ```
@@ -89,7 +88,7 @@ Two rules close this. The first exists; the second is new and also carries the t
 
 A detour through a generic function must not lose this: `let hide x = lazy (snd (x, 1))` has the type `'a -> lazy<i64>`,
 and `hide r` would hide `r` again. So at a call whose `'a` contains a `ref`, each function *written in the result type* of
-the signature gets `state`, and a `lazy` or `seq` written there is an error. A function that comes out *as* an `'a`, as
+the signature, or in a parameter lent for changing, gets `state`, and a `lazy` or `seq` written there is an error. A function that comes out *as* an `'a`, as
 from `fst`, is one that the caller had before, so nothing changes. A `ref` that stays local (D9) keeps its exception.
 
 ### The rule for the mark
@@ -245,3 +244,172 @@ if isGood then Transaction.commit t
 Transaction.log t
 // error: 't' may be handed over here already
 ```
+
+## Level 3: `gc`
+
+A `gc` type is used like any other. Its values are counted too, and a collector finds the circles that counting leaves
+behind. It runs only when a value of a `gc` type is *made*, never in between.
+
+**The promise not to use it** is an effect: making a value of a `gc` type has the effect `gc`. An exported function or
+a script without `gc` in its `uses` line therefore never runs the collector, by the rules of 1.2 and without a new mark.
+`process` implies all effects of today, but not `gc`, `threads` and `shared` below: a started program cannot run *our*
+collector. The effect does not make a function impure for contracts; changing a `ref` does, through `state`.
+
+### Which collector
+
+The brief assumes Isoline's. Reading its documentation shows a problem: WebAssembly's collected objects have no
+finalizers ("the standard has none"), and linear memory cannot hold a reference to one.
+
+| | Isoline's collector for `gc` types | A collector of our own for `gc` types, in linear memory |
+|---|---|---|
+| A `Node` with a `str` in it | when the `Node` dies, nobody lowers the count of the `str`: a leak, or every text is copied | works |
+| A `list<Node>` | needs a second kind of list, and all generic code twice | works |
+| Finding what is in use | exact, by the engine | not needed: it takes counts away along the edges and looks at what reaches zero ("trial deletion", Bacon and Rajan) |
+| Speed for programs full of circles | better | worse, by how much is not known |
+| Native code | needs the collector there too | the same code |
+
+**Recommended: our own.** It is small, because each type needs a function "visit the parts" for freeing anyway, and it
+looks only at objects that can lie on a circle: one bit in the header, set when a `gc` value is made, and passed on to
+whatever holds such an object. The language does not depend on this choice, except that with Isoline's collector a `gc`
+type could hold neither texts nor lists without a copy. Open question 1.
+
+## How the levels meet
+
+| Holder → content | Level 1 | `own` | `gc` |
+|---|---|---|---|
+| Level 1 (list, record, …) | counted | the holder is owned itself; a declared type must say so | counted; the holder can now be on a circle |
+| `ref`, `lazy`, `seq` | counted; no function in a `ref` | error | `ref`: fine; the others: error, since a `gc` value holds a `ref` |
+| `own` (record, `Buffer`) | counted; released with the owner | belongs to it, finished with it, last field first | counted |
+| `gc` | counted | error: nobody knows when it ends | the normal case |
+
+A `match` on level 1 or `gc` gives counted names that can be kept. On an owned name it lends the parts, unless an arm
+gives one on. On a new owned value the arm is the owner.
+
+## Threads
+
+### Starting and waiting
+
+**Recommended: calls that start threads and return when all have ended.** There is no thread that outlives its call, and
+at first no handle for one:
+
+<!-- endo-no-check -->
+```endo
+uses console, fs.read, net, threads, shared 0
+
+let sizes = files |> Thread.map (fun path -> File.readAll path |> Result.map byte_length)
+
+let (users, orders) = Thread.both (fun () -> loadUsers ()) (fun () -> loadOrders ())
+
+let served = Lock.make 0
+Thread.serve 8 (fun () -> accept listener) (fun (connection: own Connection) ->
+    answer connection
+    Lock.change served (fun n -> n <- n + 1))
+```
+
+- `Thread.serve count next handle` calls `next` in the calling thread until it gives `None`, and hands each value to one of
+  `count` threads. This is what a server needs.
+- Since the call waits, the borrow rules need no addition: a thread may *read* what the caller owns, such as a large
+  table, as any lambda may.
+- What this cannot say: start something here and await it in another function. `Thread.scope` with handles can follow.
+  It needs one more rule: what a thread borrows stays lent until the *scope* ends, not until `start` returns.
+- Results come back in the order of the input, whatever the order of the work.
+- Starting threads has the effect `threads`. Background jobs at the prompt are processes, and have nothing to do with it.
+
+### What may cross
+
+A type variable or function parameter in a signature can have the limit `crosses`, beside today's `comparable`:
+`map<'a: crosses, 'b: crosses> : (f: 'a -> 'b crosses) -> list<'a> -> list<'b> uses threads`. For a user's own
+function it is inferred, and written if the function is exported.
+
+| Value | Crosses? |
+|---|---|
+| Level 1 without a `ref` | yes, shared without a copy |
+| `ref`, `gc`, and whatever contains one | no; the hint names `Lock`, or a copy of its content |
+| A function | yes, if its type has no `state`. "Holding counts as using" makes this visible |
+| `lazy` | yes. Two threads may compute it at once; the first result stays. The body is pure, so nobody can tell |
+| Owned | handed over: yes. Lent for reading: yes, if its parts cross. Lent for changing: no |
+| `FileHandle` and other handles of the system | handed over only: reading moves a position that the type does not show |
+| `Lock`, `Atomic` | yes, that is their purpose |
+
+**Why no data race can be written.** Two threads can reach the same memory only through immutable values, through owned
+values that are lent for reading (which nobody can change meanwhile), or through a `Lock` or `Atomic`. A thread's function
+cannot have `state`, so it reaches no outer `ref`, top-level `let mut` or property of the shell; a `ref` that it makes
+itself is fine. A local `ref` of the function around it counts as `state` here.
+
+<!-- endo-no-check -->
+```endo
+let count = ref 0
+files |> Thread.each (fun file -> count <- count.value + 1)
+// error: 'count' is a ref, and a thread cannot use one from outside
+//   fix: use 'Lock.make 0', or give the numbers back with Thread.map and add them
+```
+
+Two traps are in the runtime rather than in the types. Both have to be tests:
+
+- **Counts.** Before a value crosses, it and all it holds are marked as shared, and from then on counted with atomic
+  operations. Lean and Koka do this. It takes time in proportion to the value, once. It is needed for lending too: a
+  thread that takes a `str` out of a lent `Buffer<str>` changes the count of that `str`. A `Buffer<f64>` has nothing to mark.
+- **Later additions.** Whatever is put into a `Lock` must be marked at that moment. Otherwise an unmarked value becomes
+  reachable from two threads that count it without atomic operations.
+
+`Atomic` exists for whole numbers and `bool`, with sequentially consistent operations only. Weaker orders are a source
+of mistakes that no rule here finds.
+
+### A mistake in a thread
+
+- An `Error` is a value: `Thread.map` gives a `list<result<…>>`, and an unused `result` is an error already.
+- A failed check stops the program, as everywhere (the spec). The other threads are told to stop, as by Ctrl-C, their
+  cleanup runs, and the message names the place. So one failed check in a handler ends a server.
+- `Lock.change` that is stopped in the middle leaves the lock *broken*: nobody sees half a change. Whoever wants it
+  then, which can only be cleanup code, gets an error that is printed, as for other errors in cleanup.
+
+### Locks, and no circle of waiting threads
+
+A `Lock` can only be used through a function that gets its content: `Lock.read`, `Lock.change`. There is no guard to
+forget. Its content cannot contain a function, `lazy`, `seq` or a `ref`, nor, by the rule for `gc`, lead back to the same
+lock: with a function in it, a circle could hide, and `gc` does not cross. An owned value in a lock is finished when its
+last user is gone.
+
+**Levels.** A lock has a number, its level, which is 0 if nothing is said. Who holds a lock can only take one with a
+*higher* level. Functions say what they take: `uses shared 10` means "takes locks, none below 10", `uses shared` only
+touches atomics. This is D18's limit beside an effect, inferred and proposed by `--fix` like the others.
+
+<!-- endo-no-check -->
+```endo
+let stock = Lock.at 10 emptyStock           // : Lock<Stock, 10>
+let journal = Lock.at 20 emptyJournal
+
+let sell (item: str): unit
+    uses shared 10
+  = Lock.change stock (fun s ->
+        remove (change s) item
+        Lock.change journal (fun j -> append (change j) item))      // 20 > 10: fine
+
+Lock.read journal (fun j -> sell (last j))
+// error: 'sell' takes locks from level 10, and 'journal' with level 20 is held here
+
+Lock.change stock (fun a -> Lock.change stock (fun b -> …))
+// error: level 10 is not above 10. The same lock twice would wait for itself
+```
+
+While a lock is held, three things are refused: `threads`, `diverge` (and so `process`), and calling a function whose
+effects are not stated. The second also keeps an endless loop from blocking everybody.
+
+**Why this is enough.** Suppose some threads wait in a circle. A thread waits for the threads that it started, or for a
+lock. Whoever waits for its threads holds no lock, so only the thread that started *it* can wait for it, and that one
+holds no lock either; going on like this leads up the tree of calls and never back. So all wait for locks, each for a
+higher level than it holds, and that is no circle. One duty for the runtime: if all workers are busy, a thread that
+waits for its own runs them itself, or nested calls would wait for workers that never come.
+
+| Shown by the checker alone | Needs Z3 (stage 3 of the spec) |
+|---|---|
+| Levels that are written as numbers. All of the example above | Levels that are computed, such as a lock per account with its number |
+
+Until there is a proof, a computed level is compared at run time: each thread knows its highest one, and the program
+stops with a message instead of hanging. For the usual case, two locks of one level, `Lock.changeBoth a b f`
+takes them in a fixed order. That `a` and `b` are different locks is a duty like an index in range.
+
+**What is not covered:** waiting for something outside, such as a socket, a pipe, a process, a file lock or a person.
+Two threads that talk through a socket can still wait for each other. Channels are left out at first; receiving from
+one will have the effect `diverge`, since nothing shows that a sender comes. A thread may also wait very long for a lock
+that others keep taking. Someone at the prompt sees nothing of all this, not even a word.
