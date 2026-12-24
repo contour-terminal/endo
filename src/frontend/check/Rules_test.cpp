@@ -164,6 +164,20 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let x: lazy<i64> = lazy (exit 1)",
       .message = "only allowed at the top level of a script",
       .right = "let x: i64 = exit 1" },
+    // Commands that were meant as an alias
+    { .wrong = "let ls = & ls -la",
+      .message = "1:5 this runs 'ls' once, and 'ls' is then how that ended -> for an alias, write "
+                 "let ls ...args = & ls ...args",
+      .right = "let ls ...args = & ls -la ...args",
+      .kind = FileKind::Session },
+    { .wrong = "let make = & make",
+      .message = "1:5 this runs 'make' once",
+      .right = "let built = & make",
+      .kind = FileKind::Session },
+    { .wrong = "let git = & git status",
+      .message = "1:5 this runs 'git' once",
+      .right = "let date = (& date)?",
+      .kind = FileKind::Session },
     // Functions of modules
     { .wrong = "let half x = x / 2.0",
       .message = "1:5 spell out the types of the exported function 'half' -> write let half (x: f64): f64",

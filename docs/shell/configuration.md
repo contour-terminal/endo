@@ -445,6 +445,9 @@ gs -s                   # git status -s
 An alias wins over a program of the same name. In its own definition, `&` always means the program or built-in
 command, so `let ls ...args = & ls -l ...args` does not call itself. An alias cannot be a stage of a pipeline.
 
+Without `...args`, `let ls = & ls -l` is no alias: it runs `ls` once, and `ls` is then how that ended. Endo warns if the
+name is that of the command.
+
 ## Key Bindings
 
 At the prompt, `bind` shows and changes the key bindings:

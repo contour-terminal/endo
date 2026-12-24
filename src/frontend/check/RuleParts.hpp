@@ -66,4 +66,8 @@ void checkExportedFunctions(RuleInput const& input, Reports& reports);
 /// `& ls ("-l")`. The command takes it for a name.
 void checkOptionValues(RuleInput const& input, Reports& reports);
 
+/// Warns about `let ls = & ls -la` at the prompt or in one of its files: it runs the command once, where an
+/// alias is probably meant. Only if the name is that of the command, since otherwise nobody can tell.
+void checkAliases(RuleInput const& input, Reports& reports);
+
 } // namespace endo::frontend

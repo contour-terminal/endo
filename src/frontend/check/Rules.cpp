@@ -16,7 +16,7 @@ namespace
     constexpr auto Rules = std::array {
         &checkClosedValues,      &checkClosedResults, &checkUnusedValues, &checkLostResults,
         &checkCapturedVariables, &checkPlaces,        &checkYields,       &checkRecursiveTypes,
-        &checkExportedFunctions, &checkOptionValues,
+        &checkExportedFunctions, &checkOptionValues,  &checkAliases,
     };
 } // namespace
 

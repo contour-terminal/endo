@@ -177,6 +177,7 @@ add_library(endo-frontend-objects OBJECT
     check/RuleExports.cpp
     check/RuleClosedResults.cpp
     check/RuleLostResults.cpp
+    check/RuleAliases.cpp
     check/RuleOptionValues.cpp
     check/RuleParts.hpp
     check/RulePlaces.cpp
