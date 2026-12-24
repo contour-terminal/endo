@@ -263,10 +263,15 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
             }
             else if (nowFocused)
             {
+                // Only if something shown has changed: a prompt that waits writes nothing.
+                auto const hadTooltip = _screen->isTooltipVisible();
                 _screen->tickHover();
-                _promptComponent->flushDeferredUpdates();
-                resizeToContent();
-                _screen->draw();
+                auto const changed = _promptComponent->updateWhileWaiting();
+                if (changed || hadTooltip != _screen->isTooltipVisible())
+                {
+                    resizeToContent();
+                    _screen->draw();
+                }
             }
             continue;
         }
@@ -504,6 +509,8 @@ void Prompt::setTheme(core::tui::Theme theme)
 {
     if (_screen)
         _screen->setTheme(theme);
+    if (_promptComponent)
+        _promptComponent->markStale();
 }
 
 void Prompt::setPromptConfig(PromptConfig config)

@@ -335,19 +335,34 @@ def check_init(endo: str, home: str) -> None:
 
 
 def check_idle_prompt(endo: str, home: str) -> None:
-    """A prompt that nobody uses is not drawn again and again, whatever its layout."""
-    shell = Shell(endo, home)
+    """A prompt that nobody uses writes nothing, and with a clock that is on the screen one frame a second."""
+    seconds = 3
+    frame = b"\x1b[?2026h"  # The start of one.
+    # A folder with a short path, which leaves room for the clock.
+    shell = Shell(endo, home, folder="/")
     shell.read_until(PROMPT)
-    for layout in (b"SingleLine", b"TwoLine"):
-        shell.send(b"Prompt.layout <- Prompt.Layout." + layout + b"\r")
+    for setting, least, most in (
+        (b"Prompt.layout <- Prompt.Layout.SingleLine", 0, 0),  # No line for the clock.
+        (b"Prompt.layout <- Prompt.Layout.TwoLine", seconds - 1, seconds + 1),
+        (b"Prompt.preset <- Prompt.Preset.LambdaClean", 0, 0),
+        (b"Prompt.preset <- Prompt.Preset.MinimalArrow", 0, 0),
+    ):
+        shell.send(setting + b"\r")
         shell.read_until(FINISHED)
         shell.read_until(PROMPT)
-        end = time.monotonic() + 1
+        # What waits for a pause in the typing comes first.
+        settled = time.monotonic() + 1.5
+        while time.monotonic() < settled:
+            shell.read()
+        shell.output = b""
+        end = time.monotonic() + seconds
         while time.monotonic() < end:
             shell.read()
-        redraws = shell.output.count(b"\x1b[?2026h")
-        if redraws > 20:
-            raise AssertionError(f"{layout!r}: drawn {redraws} times in an idle second")
+        redraws = shell.output.count(frame)
+        if not least <= redraws <= most or (most == 0 and shell.output):
+            raise AssertionError(
+                f"{setting!r}: {redraws} frames and {len(shell.output)} bytes in {seconds} idle seconds"
+            )
         shell.output = b""
     shell.hang_up()
     shell.has_ended()

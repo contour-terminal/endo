@@ -134,6 +134,18 @@ void PromptComponent::initializeModules()
     add(std::make_unique<IndicatorModule>(_config.indicator));
 }
 
+int PromptComponent::widthOf(std::vector<PromptSegments> const& modules)
+{
+    auto width = 0;
+    for (auto const& module: modules)
+    {
+        for (auto const& segment: module)
+            width += displayWidth(segment.text);
+        ++width; // space between modules
+    }
+    return std::max(0, width - 1); // without the last space
+}
+
 void PromptComponent::updateModuleCache(std::vector<std::string> const& moduleNames,
                                         ModuleSensitivity changedFlags,
                                         bool timerExpired)
@@ -238,6 +250,7 @@ std::vector<PromptSegments> PromptComponent::buildModuleVector(
 
 void PromptComponent::setPromptConfig(PromptConfig config)
 {
+    _isStale = true;
     // Dropping the entire cache is the simplest correct response to a config update:
     // if the user changed any dynamic-resolver assignment (e.g. `shell_prompt_indicator <- newFn`
     // or reassigned a color function), cached outputs from the previous function are stale.
@@ -264,6 +277,7 @@ void PromptComponent::setPromptConfig(PromptConfig config)
 
 void PromptComponent::setPromptContext(PromptContext context)
 {
+    _isStale = true;
     // Invalidate sixel fade cache if cell pixel dimensions changed
     if (context.cellPixelWidth != _context.cellPixelWidth
         || context.cellPixelHeight != _context.cellPixelHeight)
@@ -318,6 +332,7 @@ void PromptComponent::setTerminalFocused(bool focused) noexcept
 
 void PromptComponent::render(core::tui::Canvas& canvas)
 {
+    _isStale = false;
     // Resolve dynamic prompt fields before module evaluation. Each configured
     // `*Fn` names a user F# function; the installed resolver runs it and returns
     // the string to use for this render. nullopt falls back to the static field.
@@ -501,14 +516,7 @@ void PromptComponent::render(core::tui::Canvas& canvas)
         auto const timerExpired =
             _nextModuleRefresh && std::chrono::steady_clock::now() >= *_nextModuleRefresh;
         if (_pendingChanges != ModuleSensitivity::None || timerExpired)
-        {
-            updateModuleCache(_config.infoLineModules, _pendingChanges, timerExpired);
-            updateModuleCache(_config.rightPromptModules, _pendingChanges, timerExpired);
-            _cachedInfoModules = buildModuleVector(_config.infoLineModules);
-            _cachedRightModules = buildModuleVector(_config.rightPromptModules);
-            _pendingChanges = ModuleSensitivity::None;
-            _nextModuleRefresh = computeModuleRefreshDeadline();
-        }
+            refreshModules(timerExpired);
         auto const& infoModules = _cachedInfoModules;
         auto const& rightModules = _cachedRightModules;
 
@@ -626,22 +634,14 @@ void PromptComponent::render(core::tui::Canvas& canvas)
             col += renderSegments(infoLineRow, col, infoModules[i]);
         }
 
-        // Right-aligned modules on info line
+        // Right-aligned modules on info line, with at least 2 columns between them and those on the left.
+        _rightRoom = canvasWidth - HorizontalMargin - (col + 2);
         if (!rightModules.empty())
         {
-            auto rightWidth = 0;
-            for (auto const& mod: rightModules)
+            auto const rightWidth = widthOf(rightModules);
+            if (rightWidth < _rightRoom)
             {
-                for (auto const& seg: mod)
-                    rightWidth += displayWidth(seg.text);
-                rightWidth += 1; // space between modules
-            }
-            if (rightWidth > 0)
-                --rightWidth; // Remove trailing space
-
-            auto rightCol = canvasWidth - HorizontalMargin - rightWidth;
-            if (rightCol > col + 2) // Ensure at least 2 chars gap
-            {
+                auto rightCol = canvasWidth - HorizontalMargin - rightWidth;
                 rightPromptColumn = rightCol;
                 for (std::size_t i = 0; i < rightModules.size(); ++i)
                 {
@@ -1648,6 +1648,48 @@ void PromptComponent::updateHistorySearchPopup()
     _completionPopup.updateItems(std::move(items));
 }
 
+void PromptComponent::refreshModules(bool timerExpired)
+{
+    updateModuleCache(_config.infoLineModules, _pendingChanges, timerExpired);
+    updateModuleCache(_config.rightPromptModules, _pendingChanges, timerExpired);
+    _cachedInfoModules = buildModuleVector(_config.infoLineModules);
+    _cachedRightModules = buildModuleVector(_config.rightPromptModules);
+    _pendingChanges = ModuleSensitivity::None;
+    _nextModuleRefresh = computeModuleRefreshDeadline();
+}
+
+PromptSegments PromptComponent::shownModules() const
+{
+    auto result = PromptSegments {};
+    for (auto const& module: _cachedInfoModules)
+        result.append_range(module);
+    if (widthOf(_cachedRightModules) < _rightRoom)
+        for (auto const& module: _cachedRightModules)
+            result.append_range(module);
+    return result;
+}
+
+bool PromptComponent::updateWhileWaiting()
+{
+    auto const hadGhostText = _ghostTextDirty;
+    auto const hadPopup = _completionPopupDirty;
+    auto const hadExitHint = _exitHintVisible;
+    flushDeferredUpdates();
+    // render() finds the mistakes of the line once its time has come.
+    auto changed = std::exchange(_isStale, false) || (hadGhostText && !_ghostTextDirty)
+                   || (hadPopup && !_completionPopupDirty) || (hadExitHint && !_exitHintVisible)
+                   || diagnosticsTimeoutMs() == 0;
+
+    // Without the line of the modules, their time does not matter.
+    if (chromeHeight() > 0 && _nextModuleRefresh && std::chrono::steady_clock::now() >= *_nextModuleRefresh)
+    {
+        auto const before = shownModules();
+        refreshModules(true);
+        changed = changed || shownModules() != before;
+    }
+    return changed;
+}
+
 void PromptComponent::flushDeferredUpdates()
 {
     if (_ghostTextDirty)
@@ -1834,6 +1876,7 @@ std::optional<std::string> PromptComponent::getCommandAtColumn(int screenColumn)
 
 void PromptComponent::languageChanged()
 {
+    _isStale = true;
     _highlightCacheText.clear();
     _highlightCacheMap.clear();
     _diagnosticsContent.clear();
