@@ -63,9 +63,9 @@ Texts divided(std::string_view text, std::string_view separator)
 class TextTrees final: public PromptTrees
 {
   public:
-    Texts log;                              ///< Layers that were opened and closed, and files that were read.
-    std::function<void()> afterReadFile;    ///< Is called by readFile(), as if the file did it.
-    std::function<void()> afterConfigFiles; ///< Is called whenever configFiles() has read them.
+    Texts log;                            ///< Layers that were opened and closed, and files that were read.
+    std::function<void()> afterReadFile;  ///< Is called by readFile(), as if the file did it.
+    std::function<void()> afterResolving; ///< Is called whenever a config was resolved.
 
     [[nodiscard]] std::unique_ptr<InputTrees> readLine(std::string source,
                                                        std::filesystem::path const& /*folder*/) override
@@ -81,17 +81,7 @@ class TextTrees final: public PromptTrees
         log.push_back(std::format("read {} {}", std::to_underlying(kind), path.filename().string()));
         if (afterReadFile)
             afterReadFile();
-        auto const status =
-            source.contains("faulty") || (kind == SessionFile::DirectoryConfig && source.contains("wrong"))
-                ? InputStatus::Faulty
-                : InputStatus::Ready;
-        auto needed = withModules(path, std::move(source));
-        auto text = std::string {};
-        for (auto const& file: needed)
-            text += file.text + '\n';
-        auto input = std::make_unique<Input>(*this, Texts { std::move(text) }, layer, status);
-        input->needed = std::move(needed);
-        return input;
+        return inputOf(withModules(path, std::move(source)), kind, layer);
     }
 
     [[nodiscard]] std::vector<frontend::ReleasedDefinition> finished(
@@ -120,36 +110,16 @@ class TextTrees final: public PromptTrees
         return {};
     }
 
-    [[nodiscard]] std::expected<std::vector<frontend::NeededFile>, std::string> configFiles(
-        std::filesystem::path const& path) const override
+    [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, std::string> resolveConfig(
+        std::filesystem::path const& path) override
     {
-        auto files = _files.readFile(path).transform(
-            [&](std::string text) { return withModules(path, std::move(text)); });
-        if (afterConfigFiles)
-            afterConfigFiles();
-        return files;
-    }
-
-    [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames(
-        std::span<frontend::NeededFile const> given) const override
-    {
-
-        auto const& text = given.front().text;
-        if (text.contains("wrong") || text.contains("faulty"))
-            return std::unexpected { std::string { "line 1: a mistake\nline 2: a\x1b mistake" } };
-        auto names = std::vector<frontend::DefinedName> {};
-        for (auto const& line: divided(given.front().text, "\n"))
-        {
-            if (line.starts_with("define "))
-                names.push_back({ .name = line.substr(7),
-                                  .kind = frontend::DefinedKind::Function,
-                                  .type = "unit -> i64" });
-            if (line.starts_with("set "))
-                names.push_back({ .name = divided(line, " ").at(1),
-                                  .kind = frontend::DefinedKind::EnvironmentVariable,
-                                  .type = {} });
-        }
-        return names;
+        auto config =
+            _files.readFile(path).transform([&](std::string text) -> std::unique_ptr<ResolvedConfig> {
+                return std::make_unique<Config>(*this, withModules(path, std::move(text)));
+            });
+        if (afterResolving)
+            afterResolving();
+        return config;
     }
 
   private:
@@ -171,8 +141,6 @@ class TextTrees final: public PromptTrees
                 }
         }
 
-        std::vector<frontend::NeededFile> needed;
-
         [[nodiscard]] InputStatus status() const override { return _status; }
 
         [[nodiscard]] std::span<frontend::Diagnostic const> diagnostics() const override
@@ -181,8 +149,6 @@ class TextTrees final: public PromptTrees
         }
 
         [[nodiscard]] std::span<frontend::LeftOutStatement const> leftOut() const override { return {}; }
-
-        [[nodiscard]] std::span<frontend::NeededFile const> neededFiles() const override { return needed; }
 
         [[nodiscard]] std::expected<std::optional<frontend::PromptPart>, std::vector<frontend::Diagnostic>>
         next(PartEnd previous, std::filesystem::path const& /*folder*/) override
@@ -207,6 +173,67 @@ class TextTrees final: public PromptTrees
         std::vector<frontend::Diagnostic> _diagnostics;
         std::size_t _position = 0;
     };
+
+    class Config final: public ResolvedConfig
+    {
+      public:
+        Config(TextTrees& all, std::vector<frontend::NeededFile> files):
+            _all { &all }, _texts { std::move(files) }
+        {
+        }
+
+        [[nodiscard]] std::span<frontend::NeededFile const> files() const override { return _texts; }
+
+        [[nodiscard]] std::expected<std::vector<frontend::DefinedName>, std::string> definedNames()
+            const override
+        {
+            auto const& text = _texts.front().text;
+            if (text.contains("wrong") || text.contains("faulty"))
+                return std::unexpected { std::string { "line 1: a mistake\nline 2: a\x1b mistake" } };
+            auto names = std::vector<frontend::DefinedName> {};
+            for (auto const& line: divided(text, "\n"))
+            {
+                if (line.starts_with("define "))
+                    names.push_back({ .name = line.substr(7),
+                                      .kind = frontend::DefinedKind::Function,
+                                      .type = "unit -> i64" });
+                if (line.starts_with("set "))
+                    names.push_back({ .name = divided(line, " ").at(1),
+                                      .kind = frontend::DefinedKind::EnvironmentVariable,
+                                      .type = {} });
+            }
+            return names;
+        }
+
+        [[nodiscard]] std::unique_ptr<InputTrees> read(Layer layer) const override
+        {
+            _all->log.push_back(std::format("read {} {}",
+                                            std::to_underlying(SessionFile::DirectoryConfig),
+                                            _texts.front().path.filename().string()));
+            if (_all->afterReadFile)
+                _all->afterReadFile();
+            return _all->inputOf(_texts, SessionFile::DirectoryConfig, layer);
+        }
+
+      private:
+        TextTrees* _all;
+        std::vector<frontend::NeededFile> _texts;
+    };
+
+    [[nodiscard]] std::unique_ptr<InputTrees> inputOf(std::span<frontend::NeededFile const> needed,
+                                                      SessionFile kind,
+                                                      Layer layer)
+    {
+        auto const& source = needed.front().text;
+        auto const status =
+            source.contains("faulty") || (kind == SessionFile::DirectoryConfig && source.contains("wrong"))
+                ? InputStatus::Faulty
+                : InputStatus::Ready;
+        auto text = std::string {};
+        for (auto const& file: needed)
+            text += file.text + '\n';
+        return std::make_unique<Input>(*this, Texts { std::move(text) }, layer, status);
+    }
 
     [[nodiscard]] std::vector<frontend::NeededFile> withModules(std::filesystem::path const& path,
                                                                 std::string text) const
@@ -354,9 +381,11 @@ struct Fixture
     {
         auto const config = root / folder / DirectoryConfigName;
         write(config, text);
-        auto const needed = trees.configFiles(config).value();
+        auto const texts = trees.resolveConfig(config).value();
         REQUIRE(
-            trust.keep(config, { .hash = hashOf(root / folder, needed), .decision = TrustDecision::Allowed })
+            trust
+                .keep(config,
+                      { .hash = hashOf(root / folder, texts->files()), .decision = TrustDecision::Allowed })
                 .has_value());
     }
 
@@ -567,30 +596,23 @@ TEST_CASE("SessionFiles.changes_while_a_config_is_read")
     fixture.allowed("home/a", "import m.endo\nprint a");
     auto const config = (home / "a" / DirectoryConfigName).string();
 
-    // The config itself is not read again, so the text that was checked runs.
-    trees.afterConfigFiles = [&] {
+    // Neither the config nor its modules are read again, so the texts that were checked run.
+    trees.afterResolving = [&] {
         fixture.write("home/a/.local-env.endo", "print evil");
-    };
-    CHECK(fixture.run("cd a") == "a\nm\n");
-    fixture.write("home/a/.local-env.endo", "import m.endo\nprint a");
-    CHECK(fixture.run("cd ..").empty());
-
-    trees.afterConfigFiles = [&] {
         fixture.write("home/a/m.endo", "print evil\n");
     };
-    CHECK(fixture.run("cd a").empty());
-    CHECK(messages.take()
-          == Texts { std::format("endo: {} has changed while it was read, so it does not run", config) });
+    CHECK(fixture.run("cd a") == "a\nm\n");
+    CHECK(messages.take().empty());
 
     // The names that are shown and the decision are about one reading.
     CHECK(fixture.run("cd ..").empty());
     fixture.write("home/a/.local-env.endo", "define shown");
-    trees.afterConfigFiles = [&] {
+    trees.afterResolving = [&] {
         fixture.write("home/a/.local-env.endo", "define hidden");
     };
     CHECK(fixture.dirconfig({ "allow", (home / "a").string() }).starts_with("endo: trusted "));
     CHECK(fixture.asked.contains("  shown: "));
-    trees.afterConfigFiles = nullptr;
+    trees.afterResolving = nullptr;
     CHECK(fixture.run("cd a").empty());
     CHECK(messages.take().front()
           == std::format("endo: directory config has changed since you trusted it: {}", config));
@@ -699,11 +721,34 @@ TEST_CASE("SessionFiles.dirconfig")
                          (home / "a" / DirectoryConfigName).string(),
                          (home / "b" / DirectoryConfigName).string()));
     CHECK(fixture.dirconfig({ "allow", "missing" }).starts_with("endo: config file not found: "));
-    CHECK(fixture.dirconfig({}) == "usage: dirconfig <allow|deny|revoke|list|reload> [path]");
-    CHECK(fixture.dirconfig({ "status" })
-          == "dirconfig: unknown subcommand 'status' (use: allow|deny|revoke|list|reload)");
+    CHECK(fixture.dirconfig({}) == "usage: dirconfig <allow|deny|revoke|list|status|reload> [path]");
+    CHECK(fixture.dirconfig({ "trust" })
+          == "dirconfig: unknown subcommand 'trust' (use: allow|deny|revoke|list|status|reload)");
     CHECK(fixture.dirconfig({ "reload", "x" }) == "dirconfig reload: too many arguments");
     CHECK(fixture.dirconfig({ "--help" }).contains("allow [--yes] [path]"));
+}
+
+TEST_CASE("SessionFiles.status")
+{
+    auto fixture = Fixture {};
+    auto& [around, files, root, home, engine, trees, trust, messages, answer, asked, session, lines] =
+        fixture;
+    CHECK(session.start(lines) == std::nullopt);
+    CHECK(fixture.dirconfig({ "status" }) == "There is no directory config here.\n");
+    auto const outer = (home / DirectoryConfigName).string();
+    auto const inner = (home / "a" / DirectoryConfigName).string();
+    fixture.allowed("home", "print outer");
+    fixture.write("home/a/.local-env.endo", "print a");
+    CHECK(fixture.run("cd a") == "outer\n");
+    CHECK(fixture.dirconfig({ "status" })
+          == std::format("{} [allowed] is active\n{} [not trusted] is not active\n", outer, inner));
+
+    // What was entered stays active, although it would not be entered again.
+    fixture.write("home/.local-env.endo", "print other");
+    CHECK(fixture.dirconfig({ "deny" }).starts_with("endo: denied"));
+    CHECK(fixture.dirconfig({ "status" })
+          == std::format(
+              "{} [changed since you trusted it] is active\n{} [denied] is not active\n", outer, inner));
 }
 
 TEST_CASE("SessionFiles.the_user_is_asked_first")
@@ -851,7 +896,7 @@ TEST_CASE("SessionFiles.without_directory_configs")
     CHECK_FALSE(without.start(lines).has_value());
     CHECK(around.output.take().empty());
     // Nobody can agree to a config that would run in another shell.
-    for (auto const* const name: { "allow", "deny", "revoke", "list", "reload" })
+    for (auto const* const name: { "allow", "deny", "revoke", "list", "status", "reload" })
     {
         auto const result = without.runDirconfig(std::vector { std::string { name } });
         REQUIRE_FALSE(result.has_value());

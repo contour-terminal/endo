@@ -129,16 +129,10 @@ class FakeTrees final: public PromptTrees
         return {};
     }
 
-    [[nodiscard]] std::expected<std::vector<endo::frontend::NeededFile>, std::string> configFiles(
-        std::filesystem::path const& /*path*/) const override
+    [[nodiscard]] std::expected<std::unique_ptr<ResolvedConfig>, std::string> resolveConfig(
+        std::filesystem::path const& /*path*/) override
     {
-        return {};
-    }
-
-    [[nodiscard]] std::expected<std::vector<endo::frontend::DefinedName>, std::string> definedNames(
-        std::span<endo::frontend::NeededFile const> /*files*/) const override
-    {
-        return {};
+        return std::unexpected { std::string { "not in this test" } };
     }
 
   private:
@@ -160,8 +154,6 @@ class FakeTrees final: public PromptTrees
         {
             return {};
         }
-
-        [[nodiscard]] std::span<endo::frontend::NeededFile const> neededFiles() const override { return {}; }
 
         [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
             PartEnd previous, std::filesystem::path const& folder) override
