@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <filesystem>
+#include <span>
 #include <string_view>
+#include <system_error>
 
 #include <dap/DapTypes.hpp>
 
@@ -28,6 +33,46 @@ namespace
         return { { "name", std::filesystem::path { path }.filename().string() }, { "path", path } };
     }
 } // namespace
+
+std::optional<debugger::HitRule> hitRuleOf(std::string_view text)
+{
+    using enum debugger::HitComparison;
+
+    struct Operator
+    {
+        std::string_view text;
+        debugger::HitComparison comparison {};
+    };
+
+    // Those that start with another one stand before it.
+    constexpr auto Operators = std::to_array<Operator>({ { .text = "==", .comparison = Equal },
+                                                         { .text = "<=", .comparison = LessOrEqual },
+                                                         { .text = ">=", .comparison = GreaterOrEqual },
+                                                         { .text = "=", .comparison = Equal },
+                                                         { .text = "<", .comparison = Less },
+                                                         { .text = ">", .comparison = Greater },
+                                                         { .text = "%", .comparison = Multiple } });
+    auto const trimmed = [](std::string_view all) {
+        auto const first = std::min(all.find_first_not_of(" \t"), all.size());
+        all.remove_prefix(first);
+        return all.substr(0, all.find_last_not_of(" \t") + 1);
+    };
+    text = trimmed(text);
+    auto const rows = std::span { Operators };
+    auto const row =
+        std::ranges::find_if(rows, [&](Operator const& it) { return text.starts_with(it.text); });
+    auto rule = debugger::HitRule {};
+    if (row != rows.end())
+    {
+        rule.comparison = row->comparison;
+        text = trimmed(text.substr(row->text.size()));
+    }
+    auto const [rest, error] = std::from_chars(text.data(), text.data() + text.size(), rule.number);
+    if (error != std::errc {} || rest != text.data() + text.size()
+        || (rule.comparison == Multiple && rule.number == 0))
+        return std::nullopt;
+    return rule;
+}
 
 void from_json(nlohmann::json const& json, InitializeArguments& arguments)
 {

@@ -305,6 +305,24 @@ class Session
     /// @return What a debugger needs to look at the values of this session's programs.
     [[nodiscard]] DebugAccess debugAccess() const;
 
+    /// Links a module with those that this session has, and runs nothing of it. For a debugger, also while a
+    /// program is paused: the functions of the module can then be called as the ones of that program.
+    /// Nothing can import from it, and it stays as long as the session.
+    /// @param module The module.
+    /// @return Its instance; or why it cannot be linked, such as a module that has not run.
+    [[nodiscard]] std::expected<isoline::api::Instance, std::string> instantiateBeside(
+        SharedModule const& module);
+
+    /// To be called within undisturbed().
+    /// @param error How a call of a function of instantiateBeside() ended.
+    /// @return That for a person.
+    [[nodiscard]] std::string reasonOf(isoline::api::CallError const& error) const;
+
+    /// Runs @p look, which calls such functions, and keeps what is known of Ctrl-C for the program as it is.
+    /// @param limit How long those may take, as for a program with a time limit.
+    /// @param look What to do.
+    void undisturbed(std::chrono::milliseconds limit, std::function<void()> const& look);
+
     /// Calls a function value that is kept alive, once the program that made it has ended. This is like
     /// running a program: it can end in all the same ways, and the same must not be done while it runs.
     ///

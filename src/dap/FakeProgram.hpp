@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <condition_variable>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -36,11 +38,13 @@ struct FakeLine
 struct FakeProgram
 {
     std::vector<FakeLine> lines;
-    debugger::ProgramEnd end;                       ///< How it ends by itself.
-    std::vector<std::string> mistakes;              ///< Why it cannot be launched, if there are any.
-    std::optional<debugger::LaunchOptions> options; ///< What it was launched with.
-    int terminations = 0;                           ///< How often it was asked to end.
-    bool isGone = false;                            ///< Whether its session was destroyed.
+    debugger::ProgramEnd end;                            ///< How it ends by itself.
+    std::vector<std::string> mistakes;                   ///< Why it cannot be launched, if there are any.
+    std::optional<debugger::LaunchOptions> options;      ///< What it was launched with.
+    std::vector<debugger::WantedBreakpoint> breakpoints; ///< What was asked for last.
+    std::string problem;                                 ///< Of each stop at a breakpoint.
+    int terminations = 0;                                ///< How often it was asked to end.
+    bool isGone = false;                                 ///< Whether its session was destroyed.
 };
 
 /// Runs a FakeProgram. The top level is its only function, which a function of endo calls.
@@ -69,16 +73,18 @@ class FakeSession final: public debugger::IDebugSession
     FakeSession& operator=(FakeSession const&) = delete;
     FakeSession& operator=(FakeSession&&) = delete;
 
-    [[nodiscard]] std::vector<debugger::Breakpoint> setBreakpoints(std::filesystem::path const& file,
-                                                                   std::span<uint32_t const> lines) override
+    [[nodiscard]] std::vector<debugger::Breakpoint> setBreakpoints(
+        std::filesystem::path const& file, std::span<debugger::WantedBreakpoint const> wanted) override
     {
         auto const lock = std::scoped_lock { _mutex };
         auto result = std::vector<debugger::Breakpoint> {};
         auto const isOwn = file == _program->options->program;
         if (isOwn)
             _breakpoints.clear();
-        for (auto const line: lines)
+        _program->breakpoints.assign(wanted.begin(), wanted.end());
+        for (auto const& each: wanted)
         {
+            auto const line = each.line;
             auto real = line;
             while (real <= _program->lines.size() && !_program->lines[real - 1].hasCode)
                 ++real;
@@ -186,6 +192,18 @@ class FakeSession final: public debugger::IDebugSession
         return all | std::views::drop(first) | std::views::take(count) | std::ranges::to<std::vector>();
     }
 
+    [[nodiscard]] std::expected<debugger::Variable, std::string> evaluate(
+        uint32_t frame, std::string_view expression) override
+    {
+        auto const lock = std::scoped_lock { _mutex };
+        if (!_isStopped || frame > 0)
+            return std::unexpected { std::format("no value in frame {}", frame) };
+        return debugger::Variable { .name = std::string { expression },
+                                    .type = "i64",
+                                    .text = std::format("<{}>", expression),
+                                    .parts = group(3) };
+    }
+
   private:
     /// Names a group of variables until the program goes on.
     [[nodiscard]] debugger::VariablesId group(uint32_t number) const
@@ -196,7 +214,7 @@ class FakeSession final: public debugger::IDebugSession
     void run()
     {
         if (_program->options->stopAtStart == debugger::StopAtStart::Yes && !_program->lines.empty())
-            stop({ .reason = debugger::StopReason::Start, .breakpoint = {} }, 1);
+            stop({ .reason = debugger::StopReason::Start, .breakpoint = {}, .problem = {} }, 1);
         for (auto const& [index, line]: std::views::enumerate(_program->lines))
         {
             if (!line.hasCode)
@@ -230,9 +248,11 @@ class FakeSession final: public debugger::IDebugSession
         if (_line == line)
             return std::nullopt;
         if (auto const found = _breakpoints.find(line); found != _breakpoints.end())
-            return debugger::Stop { .reason = debugger::StopReason::Breakpoint, .breakpoint = found->second };
+            return debugger::Stop { .reason = debugger::StopReason::Breakpoint,
+                                    .breakpoint = found->second,
+                                    .problem = _program->problem };
         if (std::exchange(_isStepping, false))
-            return debugger::Stop { .reason = debugger::StopReason::Step, .breakpoint = {} };
+            return debugger::Stop { .reason = debugger::StopReason::Step, .breakpoint = {}, .problem = {} };
         return std::nullopt;
     }
 
@@ -263,7 +283,7 @@ class FakeSession final: public debugger::IDebugSession
                     return;
                 _mustPause = false;
             }
-            stop({ .reason = debugger::StopReason::Pause, .breakpoint = {} }, line);
+            stop({ .reason = debugger::StopReason::Pause, .breakpoint = {}, .problem = {} }, line);
         }
     }
 

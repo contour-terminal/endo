@@ -41,16 +41,22 @@ std::expected<DebuggedModules, std::string> DebuggedModules::load(
         auto const& loaded = shared->loaded(api::ExecutionEngine::Interpreter, api::DebugCode::Emitted);
         if (!loaded)
             return std::unexpected { std::format("{}: {}", compiled.file, api::describe(loaded.error())) };
-        auto lines = SourceLines::of(*loaded, compiled.positions);
+        auto const map = debug::CodeMap::of(*loaded);
+        auto functions = map ? functionNames(*map) : std::map<uint32_t, std::string> {};
+        // What checks the condition of a type is a function that nobody has written.
+        auto positions = compiled.positions;
+        std::erase_if(positions, [&](codegen::SourcePosition const& each) {
+            auto const name = functions.find(each.function);
+            return name != functions.end() && typedtree::isConditionName(name->second);
+        });
+        auto lines = SourceLines::of(*loaded, positions);
         if (!lines)
             return std::unexpected { std::format("{}: {}", compiled.file, lines.error()) };
-        auto const map = debug::CodeMap::of(*loaded);
-        result._sources.push_back(
-            { .shared = shared,
-              .module = *loaded,
-              .file = compiled.file,
-              .lines = *std::move(lines),
-              .functions = map ? functionNames(*map) : std::map<uint32_t, std::string> {} });
+        result._sources.push_back({ .shared = shared,
+                                    .module = *loaded,
+                                    .file = compiled.file,
+                                    .lines = *std::move(lines),
+                                    .functions = std::move(functions) });
     }
     return result;
 }
