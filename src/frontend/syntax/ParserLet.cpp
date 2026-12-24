@@ -174,12 +174,20 @@ StmtPtr Parser::parseProperty(Opening const& opening, Let const& modifiers)
             failExpected("'get' or 'set'", "in the property of", opening);
         if (std::ranges::contains(property.accessors, kind, &Accessor::kind))
             fail(accessor.range, std::format("the property already has a '{}'", accessor.text));
-        auto function = parseBinding(accessor, Let {});
-        auto const& parameters = function.parameters;
-        if (parameters.size() != 1 || (kind == AccessorKind::Get && !isUnit(*parameters.front().pattern)))
+        auto const failParameters = [&] {
             fail(accessor.range,
                  std::format("'{}' has one parameter", accessor.text),
                  kind == AccessorKind::Get ? "write: get () = value" : "write: set (v) = …");
+        };
+        if (isPartOfPattern())
+            failParameters();
+        auto function = parseBinding(accessor, Let {});
+        auto const& parameters = function.parameters;
+        if (parameters.size() != 1 || (kind == AccessorKind::Get && !isUnit(*parameters.front().pattern)))
+            failParameters();
+        // Behind an error there is no word, but who reads the tree counts on its name.
+        if (std::holds_alternative<ErrorPattern>(function.target->node))
+            function.target->node = NamePattern { std::string { accessor.text } };
         property.accessors.push_back({ .kind = kind, .function = std::move(function) });
     } while (atWord(Word::And));
     return make<Stmt>(spanFrom(opening.range), std::move(property));
@@ -196,6 +204,13 @@ bool Parser::isDefinedHere()
 {
     auto const next = _cursor.next().kind;
     return next == Token::Equal || next == Token::Colon;
+}
+
+/// @return Whether the current token, a name, is only the start of a pattern, as in `a, b = …`.
+bool Parser::isPartOfPattern()
+{
+    auto const& next = _cursor.next();
+    return std::ranges::contains(PatternOperators, next.kind) || next.word == Word::As;
 }
 
 /// Reads the words between `let` and the name.
@@ -257,9 +272,7 @@ Binding Parser::parseBinding(Opening const& opening, Let const& let)
         failWordAsName();
     auto const start = peek().range;
     // Behind `let` also a capitalized name is defined, not matched.
-    auto const isName = peek().isName() && !isBoundary(peek())
-                        && !std::ranges::contains(PatternOperators, _cursor.next().kind)
-                        && _cursor.next().word != Word::As;
+    auto const isName = peek().isName() && !isBoundary(peek()) && !isPartOfPattern();
     auto const isInGroup = let.recursion == Recursion::Recursive || !let.bindings.empty();
     auto const listNames = _listNames;
     auto const ownNames = _ownNames.size();

@@ -30,6 +30,7 @@
 #include <frontend/check/TestLimits.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
+#include <frontend/syntax/TestPrograms.hpp>
 
 using namespace endo;
 using namespace endo::frontend;
@@ -453,6 +454,17 @@ TEST_CASE("Checker: one mistake is one error, whoever finds it")
         { "let x = -2 ** 2\nprintln x", "has two meanings" },
         { "let xs = [1, 2; 3]\nprintln xs", "not by both" },
         { "let use = 3", "found 'use'" },
+        { "match 1 with\n| _ as _ -> println \"x\"", "a name after 'as', but found '_'" },
+        { "let (y as _) = 2\nprintln y", "a name after 'as', but found '_'" },
+        { "let f (y as _) = y + 1\nprintln (f 2)", "a name after 'as', but found '_'" },
+        { "let v with\n    get, x = 1\nprintln v", "'get' has one parameter" },
+        { "let v with\n    get as x = 1\nprintln v", "'get' has one parameter" },
+        { "let v with\n    get () = 1\n    and set, x = ()\nprintln v", "'set' has one parameter" },
+        { "let v with\n    foo () = 1\nprintln v", "expected 'get' or 'set'" },
+        { "let v with\nprintln 1", "expected 'get' or 'set'" },
+        { "let v with\n    get () = 1\n    and\nprintln v", "expected 'get' or 'set'" },
+        { "let v with\n    get () = 1\n    and get () = 2\nprintln v", "already has a 'get'" },
+        { "let mut v with\n    get () = 1\nprintln 1", "a property cannot be 'mut'" },
     }));
     CAPTURE(source);
     auto const results = resultOf(std::string { source } + '\n');
@@ -460,6 +472,18 @@ TEST_CASE("Checker: one mistake is one error, whoever finds it")
         UNSCOPED_INFO(diagnostic.range.line << ": " << diagnostic.message);
     REQUIRE(results.diagnostics.size() == 1);
     CHECK(results.diagnostics.front().message.contains(message));
+}
+
+TEST_CASE("Checker: a program can end anywhere")
+{
+    // What the parser could read of a wrong program is checked too, so its tree has to be as promised.
+    for (auto const program: syntax::testing::Programs)
+        for (auto const length: std::views::iota(std::size_t { 0 }, program.size()))
+        {
+            auto const source = std::string { program.substr(0, length) };
+            CAPTURE(source);
+            CHECK_NOTHROW(resultOf(source));
+        }
 }
 
 TEST_CASE("Checker: names that nothing uses are a warning")
