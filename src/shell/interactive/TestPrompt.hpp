@@ -47,13 +47,23 @@ class PromptVariables
 class TestPrompt
 {
   public:
-    TestPrompt()
+    /// Whether a `.local-env.endo` in the home directory or below it counts.
+    enum class DirectoryConfigs : uint8_t
     {
+        Ignored,
+        Followed,
+    };
+
+    explicit TestPrompt(DirectoryConfigs configs = DirectoryConfigs::Ignored)
+    {
+        auto places = engine::SessionPlaces {};
+        if (configs == DirectoryConfigs::Followed)
+            places.home = home.path();
         auto created = PromptSession::create({ .tty = tty,
                                                .variables = env,
                                                .workingDirectory = workingDirectory,
                                                .integration = integration,
-                                               .places = {},
+                                               .places = std::move(places),
                                                .trustFolder = home / ".trust",
                                                .moduleFolders = {} });
         INFO((created ? std::string {} : created.error()));
@@ -114,7 +124,7 @@ class TestPrompt
 /// Lines that belong together, and what comes of them.
 struct PromptRow
 {
-    std::string_view name;          ///< For messages: the case of the shell before the switch that it comes from.
+    std::string_view name; ///< For messages: the case of the shell before the switch that it comes from.
     std::vector<std::string> lines; ///< They run one after the other.
     std::string_view output;        ///< What all of them write.
     int exitCode = 0;               ///< Of the last line.

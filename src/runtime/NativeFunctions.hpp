@@ -28,9 +28,10 @@ struct NativeFunction
 [[nodiscard]] std::vector<NativeFunction> pureFunctions();
 
 /// @return Those for the prompt and its files: `Prompt.words` and `Prompt.expand`, which only the checker
-///         writes, and `Shell.bind`, `Shell.loadEnvironment` and `Shell.setUserVariable`, which do what the
-///         commands `bind`, `source-env` and `set-user-var` do. Every session has them, but without
-///         HostServices::commands, or without a shell in these, they return an `Error`.
+///         writes, and `Shell.bind`, `Shell.unbind`, `Shell.resetBindings`, `Shell.loadEnvironment` and
+///         `Shell.setUserVariable`, which do what the commands `bind`, `source-env` and `set-user-var` do.
+///         Every session has them, but without HostServices::commands, or without a shell in these, they
+///         return an `Error`.
 [[nodiscard]] std::vector<NativeFunction> promptNatives();
 
 /// @return Those that need HostServices::library. Only a session with a library has them.

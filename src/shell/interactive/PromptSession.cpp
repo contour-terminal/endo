@@ -391,6 +391,7 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                                            .library = state->system.library(),
                                            .services = state->services,
                                            .properties = &state->settings,
+                                           .bindings = &state->bindings,
                                            .display = &state->display });
     if (!engine)
         return std::unexpected { std::move(engine.error()) };

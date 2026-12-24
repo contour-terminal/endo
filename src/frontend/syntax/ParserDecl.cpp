@@ -62,6 +62,15 @@ namespace
         std::is_same_v<Node, Let> || std::is_same_v<Node, PropertyDecl> || std::is_same_v<Node, TypeDecl>
         || std::is_same_v<Node, ModuleDecl> || std::is_same_v<Node, ImportStmt>
         || std::is_same_v<Node, OpenStmt> || std::is_same_v<Node, ErrorStmt>;
+
+    /// @return The words of a line, which blanks divide.
+    [[nodiscard]] std::vector<std::string_view> wordsOf(std::string_view line)
+    {
+        return line | std::views::split(' ')
+               | std::views::transform([](auto&& word) { return std::string_view { word }; })
+               | std::views::filter([](std::string_view word) { return !word.empty(); })
+               | std::ranges::to<std::vector>();
+    }
 } // namespace
 
 /// How the word that starts a declaration is read, and what has to follow it.
@@ -183,10 +192,7 @@ bool Parser::failLineOfShell()
         return true;
     }
 
-    auto const words = line | std::views::split(' ')
-                       | std::views::transform([](auto&& word) { return std::string_view { word }; })
-                       | std::views::filter([](std::string_view word) { return !word.empty(); })
-                       | std::ranges::to<std::vector>();
+    auto const words = wordsOf(line);
     // `f <<g` in the middle of a line could join two functions.
     auto last = words.back();
     if (words.size() > 1 && last.starts_with("<<"))
@@ -236,7 +242,11 @@ void Parser::inspectStatementStart()
         _dialect != Dialect::Prompt && builtin != nullptr && builtin->use == CommandUse::PromptOnly
         && builtin->name != "source")
     {
-        fail(token.range, std::format("'{}' is only available at the prompt", token.text));
+        auto hint = std::string {};
+        if (token.text == "bind")
+            hint = bindInFileHint(wordsOf(_cursor.restOfLine(token.range)) | std::views::drop(1)
+                                  | std::ranges::to<std::vector>());
+        fail(token.range, std::format("'{}' is only available at the prompt", token.text), std::move(hint));
         return;
     }
     if (isCommand && !failBareText())

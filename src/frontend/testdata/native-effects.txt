@@ -44,7 +44,9 @@ Prompt.show: console
 Prompt.words: none
 Shell.bind: state
 Shell.loadEnvironment: fs.read, process, env, state
+Shell.resetBindings: state
 Shell.setUserVariable: console
+Shell.unbind: state
 Size.fromBytes: none
 Size.fromGB: none
 Size.fromKB: none

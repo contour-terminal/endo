@@ -156,7 +156,7 @@ See [Configuration](configuration.md) for full prompt customization options.
 | Right / End / Ctrl+E | Accept ghost text suggestion |
 
 Use the [`bind`](builtins.md#bind) builtin to customize key bindings at runtime. In `init.endo`,
-it is the function `Shell.bind`.
+there are the functions `Shell.bind` and `Shell.unbind`.
 See [Configuration: Key Bindings](configuration.md#key-bindings) for the full list of default
 bindings and available actions.
 

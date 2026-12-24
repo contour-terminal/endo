@@ -382,6 +382,21 @@ namespace
     }
 } // namespace
 
+std::string bindInFileHint(std::span<std::string_view const> words)
+{
+    auto const isRemoving = words.size() == 2 && (words[0] == "-r" || words[0] == "--remove");
+    if (isRemoving && !words[1].contains('"'))
+        return std::format(R"(write (Shell.unbind "{}")? in init.endo)", shownCode(words[1]));
+    if (words.size() == 1 && words[0] == "--reset")
+        return "write (Shell.resetBindings ())? in init.endo";
+    if (words.empty() || words[0].starts_with('-'))
+        return "files can only change bindings, with Shell.bind and Shell.unbind in init.endo";
+    if (words.size() == 2 && !words[0].contains('"') && !words[1].contains('"'))
+        return std::format(
+            R"(write (Shell.bind "{}" "{}")? in init.endo)", shownCode(words[0]), shownCode(words[1]));
+    return R"(write (Shell.bind "ctrl+t" "transpose")? in init.endo)";
+}
+
 bool isCode(std::string code)
 {
     auto diagnostics = Diagnostics { {} };
