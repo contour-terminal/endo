@@ -3,12 +3,11 @@
 # The runtime module, which every compiled program is linked against, and sessions, which link and run such
 # programs. See ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
 
-## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
-## stays in the build folder, to @p target.
+## Sets @p variable to the tool endo-assemble-wat, a target or a path.
 ##
 ## The tool runs while endo is built. When cross-compiling it cannot be built along with the rest, so it is
 ## taken from the folder ENDO_HOST_TOOLS_DIR.
-function(endo_embed_wat target wat)
+function(endo_find_assembler variable)
     if(CMAKE_CROSSCOMPILING)
         set(ENDO_HOST_TOOLS_DIR "" CACHE PATH "Folder with endo-assemble-wat, built for this machine")
         if(ENDO_HOST_TOOLS_DIR)
@@ -30,18 +29,29 @@ function(endo_embed_wat target wat)
     else()
         set(tool endo-assemble-wat)
     endif()
+    set(${variable} "${tool}" PARENT_SCOPE)
+endfunction()
 
+## Assembles the WebAssembly text file @p wat to @p output, a `.wasm` or a C++ source in the build folder.
+function(endo_assemble_wat wat output)
+    endo_find_assembler(tool)
+    # A target named in COMMAND or DEPENDS stands for its executable, so a changed tool runs again.
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND "${tool}" "${wat}" "${output}"
+        DEPENDS "${wat}" "${tool}"
+        COMMENT "Assembling ${wat}"
+        VERBATIM
+    )
+endfunction()
+
+## Assembles the WebAssembly text file @p wat with endo-assemble-wat and adds the resulting C++ source, which
+## stays in the build folder, to @p target.
+function(endo_embed_wat target wat)
     cmake_path(ABSOLUTE_PATH wat)
     cmake_path(GET wat STEM name)
     set(source "${CMAKE_CURRENT_BINARY_DIR}/${name}.wat.cpp")
-    # A target named in COMMAND or DEPENDS stands for its executable, so a changed tool runs again.
-    add_custom_command(
-        OUTPUT "${source}"
-        COMMAND "${tool}" "${wat}" "${source}"
-        DEPENDS "${wat}" "${tool}"
-        COMMENT "Assembling ${name}.wat"
-        VERBATIM
-    )
+    endo_assemble_wat("${wat}" "${source}")
     set_source_files_properties("${source}" PROPERTIES SKIP_LINTING ON)
     target_sources(${target} PRIVATE "${source}")
 endfunction()
@@ -75,10 +85,22 @@ if(ENDO_USE_ISOLINE AND NOT CMAKE_CROSSCOMPILING)
     endif()
 endif()
 
+# What the code generator needs of the runtime: the bytes of the runtime module, and the literals of bigint. Knows
+# nothing of Isoline, so it is also part of the playground, where the engine is that of the browser.
+add_library(endo-runtime-module STATIC
+    Bigint.cpp
+    Bigint.hpp
+    RuntimeModule.hpp
+    ValueDisplay.hpp
+)
+target_include_directories(endo-runtime-module PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(endo-runtime-module PUBLIC core::platform)
+endo_embed_wat(endo-runtime-module module/runtime.wat)
+enable_sanitizers(endo-runtime-module)
+enable_clang_tidy(endo-runtime-module)
+
 if(ENDO_USE_ISOLINE)
     add_library(endo-runtime STATIC
-        Bigint.cpp
-        Bigint.hpp
         BigintFunctions.cpp
         BigintFunctions.hpp
         CommandFunctions.cpp
@@ -86,7 +108,6 @@ if(ENDO_USE_ISOLINE)
         PromptFunctions.cpp
         PromptFunctions.hpp
         ShellProperties.hpp
-        ValueDisplay.hpp
         EmbeddedCode.cpp
         EmbeddedCode.hpp
         EngineConfig.hpp
@@ -101,7 +122,6 @@ if(ENDO_USE_ISOLINE)
         ModuleOrder.hpp
         NativeFunctions.cpp
         NativeFunctions.hpp
-        RuntimeModule.hpp
         Session.cpp
         Session.hpp
         SessionHost.cpp
@@ -146,9 +166,8 @@ if(ENDO_USE_ISOLINE)
         target_sources(endo-runtime PRIVATE natives/posix/System.cpp)
     endif()
     target_include_directories(endo-runtime PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-runtime PUBLIC endo-commands endo-http endo-platform endo-typedtree isoline::core
+    target_link_libraries(endo-runtime PUBLIC endo-runtime-module endo-commands endo-http endo-platform endo-typedtree isoline::core
         PRIVATE core::net nlohmann_json::nlohmann_json unicode::unicode)
-    endo_embed_wat(endo-runtime module/runtime.wat)
     if(CMAKE_CROSSCOMPILING)
         # endo-precompile compiles only for the machine it runs on, so there is no code. These lines are written
         # here rather than kept as a source file, which no other build would compile or check.
@@ -173,8 +192,7 @@ endo::runtime::Precompilation endo::runtime::precompilation() noexcept
         # Compiles the runtime module ahead of time, since that takes longer than all the rest of a start.
         add_executable(endo-precompile module/Precompile.cpp module/Precompiling.cpp module/Precompiling.hpp)
         target_include_directories(endo-precompile PRIVATE ${CMAKE_SOURCE_DIR}/src)
-        target_link_libraries(endo-precompile PRIVATE isoline::core)
-        target_sources(endo-precompile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/runtime.wat.cpp")
+        target_link_libraries(endo-precompile PRIVATE endo-runtime-module isoline::core)
         enable_sanitizers(endo-precompile)
         enable_clang_tidy(endo-precompile)
         enable_static_linking(endo-precompile)

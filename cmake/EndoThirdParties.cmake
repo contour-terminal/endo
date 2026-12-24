@@ -390,36 +390,40 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # The compiled runtime module in endo (src/runtime) is safe although it is such code: it is part of the
 # executable, and every build whose core-cpp or Isoline changed relinks the tool that makes it and runs it
 # again, so it cannot outlive what it was compiled with.
-set(ENDO_USE_ISOLINE OFF)
-if(NOT EMSCRIPTEN)
-    set(ENDO_USE_ISOLINE ON)
+#
+# Isoline's engines do not run in a browser. There, endo has only its front end and its code generator (src/playground),
+# which need no more of Isoline than isoline::binary: the model of a module, and what reads and writes it.
+set(ENDO_USE_ISOLINE ON)
+set(ENDO_ISOLINE_LIBRARY isoline::core)
+set(_endo_isoline_binary_only OFF)
+if(EMSCRIPTEN)
+    set(ENDO_USE_ISOLINE OFF)
+    set(ENDO_ISOLINE_LIBRARY isoline::binary)
+    set(_endo_isoline_binary_only ON)
 endif()
-if(ENDO_USE_ISOLINE)
-    set(_endo_isoline_commit 29830117c9a4dcfde596d11b1351fb8f2f71633d)
-    # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
-    # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
-    set(_endo_isoline_sanitize "")
-    if(ENABLE_ASAN)
-        set(_endo_isoline_sanitize "address")
-    elseif(ENABLE_TSAN)
-        set(_endo_isoline_sanitize "thread")
-    endif()
-    CPMAddPackage(
-        NAME isoline
-        URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-        URL_HASH SHA256=f73580ae00a1c6bdae1f0cf56fb6db26bbab5bdf6c8022230091cff27a7eacb8
-        EXCLUDE_FROM_ALL YES
-        SYSTEM YES
-        OPTIONS
-            "ISOLINE_TESTING OFF"
-            "ISOLINE_INSTALL OFF"
-            "ISOLINE_C_API OFF"
-            "ISOLINE_BUILD_EXAMPLES OFF"
-            "ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP ON"
-            "ISOLINE_SANITIZE ${_endo_isoline_sanitize}"
-    )
-    string(SUBSTRING ${_endo_isoline_commit} 0 12 _endo_isoline_short_commit)
-    set(THIRDPARTY_BUILTIN_isoline "CPM (${_endo_isoline_short_commit})")
-else()
-    set(THIRDPARTY_BUILTIN_isoline "not used")
+set(_endo_isoline_commit 29830117c9a4dcfde596d11b1351fb8f2f71633d)
+# Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
+# the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
+set(_endo_isoline_sanitize "")
+if(ENABLE_ASAN)
+    set(_endo_isoline_sanitize "address")
+elseif(ENABLE_TSAN)
+    set(_endo_isoline_sanitize "thread")
 endif()
+CPMAddPackage(
+    NAME isoline
+    URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
+    URL_HASH SHA256=f73580ae00a1c6bdae1f0cf56fb6db26bbab5bdf6c8022230091cff27a7eacb8
+    EXCLUDE_FROM_ALL YES
+    SYSTEM YES
+    OPTIONS
+        "ISOLINE_BINARY_ONLY ${_endo_isoline_binary_only}"
+        "ISOLINE_TESTING OFF"
+        "ISOLINE_INSTALL OFF"
+        "ISOLINE_C_API OFF"
+        "ISOLINE_BUILD_EXAMPLES OFF"
+        "ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP ON"
+        "ISOLINE_SANITIZE ${_endo_isoline_sanitize}"
+)
+string(SUBSTRING ${_endo_isoline_commit} 0 12 _endo_isoline_short_commit)
+set(THIRDPARTY_BUILTIN_isoline "CPM (${_endo_isoline_short_commit})")
