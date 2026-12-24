@@ -204,7 +204,10 @@ class FakeSession final: public debugger::IDebugSession
             if (auto const reason = reasonAt(static_cast<uint32_t>(index) + 1))
                 stop(*reason, static_cast<uint32_t>(index) + 1);
             if (isAskedToEnd())
-                return _events->onEnded({ .exitCode = 130, .message = {} });
+            {
+                _events->onEnded({ .exitCode = 130, .message = {} });
+                return;
+            }
             if (!line.output.empty())
                 _events->onOutput(line.kind, line.output);
             if (line.isEndless)
