@@ -252,19 +252,20 @@ endif()
 # <shell/EndoVersion.hpp> to this target and its dependents (e.g. endo-bin).
 target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src>)
 
-# So that a program that is not installed finds the completers. Only for development: what is released must
-# neither name a folder of the machine that built it nor run files from there.
-target_compile_definitions(endo-shell PRIVATE
-    $<$<CONFIG:Debug>:ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers">
-)
-
-
 add_executable(endo-bin
     main.cpp
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
 target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp)
 enable_static_linking(endo-bin)
+
+# An endo that is not installed looks for its completers where an installed one does: relative to itself. So no
+# release names a folder of the machine that built it, or runs files from there.
+add_custom_target(endo-build-data ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            ${CMAKE_SOURCE_DIR}/data/completers $<TARGET_FILE_DIR:endo-bin>/../share/endo/completers
+    VERBATIM)
+add_dependencies(endo-bin endo-build-data)
 
 if(ENDO_TESTING)
     add_executable(test-endo-shell
@@ -310,9 +311,6 @@ if(ENDO_TESTING)
     endif()
 
     target_link_libraries(test-endo-shell endo-shell core::testing Catch2::Catch2)
-    target_compile_definitions(test-endo-shell PRIVATE
-        ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
-    )
 
     if(NOT WIN32)
         add_executable(test-endo-git-at-exit ui/modules/GitQueryAtExit.cpp)
