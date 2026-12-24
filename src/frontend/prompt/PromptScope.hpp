@@ -113,6 +113,11 @@ class PromptScope final: public syntax::WordScope
     /// @return The names in scope, sorted, without those of the library.
     [[nodiscard]] std::vector<VisibleName> names() const;
 
+    /// @param name    A name of any kind.
+    /// @param besides The layer that does not count, if there is one.
+    /// @return Whether the library or the session has defined the name, also if something hides it.
+    [[nodiscard]] bool isDefined(std::string_view name, std::optional<Layer> besides) const;
+
     /// Adds what a session defines.
     /// @param session What it exports. Its types always count.
     /// @param counted The names that count, as ModuleInterface::values has them, such as `x:2`.

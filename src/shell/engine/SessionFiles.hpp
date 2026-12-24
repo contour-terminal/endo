@@ -77,9 +77,11 @@ class SessionFiles final: public PartFollower
         core::platform::WorkingDirectory const& directory; ///< Decides which configs count.
         SourceRequests& requests;                          ///< What `source` asks for; refused in a config.
         PromptMessages& messages;                          ///< Shows what the user has to know.
-        /// Whether a name means something at the prompt that a definition would hide: see isCommand(), and
-        /// also a function that the user has defined.
+        /// Whether a word at the prompt means something that a definition would hide: see isCommand().
         std::function<bool(std::string_view)> isTaken;
+        /// Whether a name of any kind is defined in the library, at the prompt, in init.endo or in a config,
+        /// besides those of one layer.
+        std::function<bool(std::string_view, std::optional<frontend::Layer> besides)> isDefined;
         /// Shows a text that ends with a question, and reads a line as the answer: empty if the user just
         /// presses Enter or Ctrl-C, nothing if there is no terminal.
         std::function<std::optional<std::string>(std::string_view text)> ask;
@@ -229,9 +231,12 @@ class SessionFiles final: public PartFollower
     [[nodiscard]] std::expected<std::filesystem::path, commands::CommandError> configOf(
         std::span<std::string const> argument) const;
 
-    /// @return The names that a config defines, a line for each. Those that hide something come last, all of
-    ///         them; of the others there are at most MostNames.
-    [[nodiscard]] std::string describe(std::span<frontend::DefinedName const> names) const;
+    /// @param config The config; what it has defined itself while it is active is hidden by nothing.
+    /// @param names  The names that it defines.
+    /// @return A line for each name. First come all variables of the environment and all names that hide
+    ///         something; of the others there are at most MostNames, and the rest is counted.
+    [[nodiscard]] std::string describe(std::filesystem::path const& config,
+                                       std::span<frontend::DefinedName const> names) const;
 
     void say(std::string_view text);
 

@@ -75,6 +75,10 @@ struct Fixture
                              .requests = around.requests,
                              .messages = messages,
                              .isTaken = [](std::string_view name) { return name == "ls"; },
+                             .isDefined =
+                                 [this](std::string_view name, std::optional<frontend::Layer> besides) {
+                                     return frontEnd.scope().isDefined(name, besides);
+                                 },
                              .ask =
                                  [this](std::string_view text) {
                                      asked = text;
@@ -219,4 +223,29 @@ TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
     REQUIRE(std::filesystem::remove(fixture.home / "a" / "Tools.endo"));
     CHECK(runDirconfig("allow").contains("cannot be trusted"));
     CHECK(fixture.asked.empty());
+}
+
+TEST_CASE("RealConfigs.what_hides_an_earlier_name_is_told")
+{
+    auto fixture = Fixture {};
+    fixture.write("a/.local-env.endo", "let outer = 1\nlet harmless = 1\n");
+    fixture.write("a/b/.local-env.endo", "let outer = 2\nlet mine = 2\n");
+    std::ignore = fixture.lines.runLine("let mine = 0");
+    fixture.allow("a");
+    CHECK(fixture.enter("a").empty());
+    fixture.allow("a/b");
+    CHECK(fixture.asked.contains("  mine: i64   <- hides what this name means now\n"));
+    CHECK(fixture.asked.contains("  outer: i64   <- hides what this name means now\n"));
+
+    // A module or type of the library is an earlier name too.
+    fixture.write("c/.local-env.endo", "import Env\ntype Option = A | B\n");
+    fixture.write("c/Env.endo", "let map = 1\n");
+    fixture.allow("c");
+    CHECK(fixture.asked.contains("  Env: module   <- hides what this name means now\n"));
+    CHECK(fixture.asked.contains("  Option: type   <- hides what this name means now\n"));
+
+    // It is active, and hides nothing by its own names.
+    fixture.allow("a");
+    CHECK(fixture.asked.contains("  harmless: i64\n"));
+    CHECK(fixture.asked.contains("  outer: i64\n"));
 }
