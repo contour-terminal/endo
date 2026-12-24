@@ -4,6 +4,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,11 +20,22 @@ using enum wasm::Opcode;
 
 namespace
 {
+    /// The functions that say of their argument that it was computed, and the form it then has.
+    constexpr auto MarkingFunctions = std::to_array<std::pair<std::string_view, ArgumentForm>>({
+        { "Command.data", ArgumentForm::Data },
+        { "Command.dataWords", ArgumentForm::DataTexts },
+    });
+
     /// What an expression among the arguments gives.
     ArgumentForm formOf(Lowering& lowering, CommandArgument const& argument)
     {
         if (argument.pattern)
             return ArgumentForm::Pattern;
+        if (auto const* const call = std::get_if<CallDirectExpr>(&lowering.expr(argument.value).kind))
+            if (auto const* const builtin = std::get_if<BuiltinRef>(&call->target))
+                for (auto const& [name, form]: MarkingFunctions)
+                    if (builtin->name == name)
+                        return form;
         auto const type = lowering.expr(argument.value).type;
         return std::holds_alternative<ListType>(lowering.module().tree().types()[type]) ? ArgumentForm::Texts
                                                                                         : ArgumentForm::Text;

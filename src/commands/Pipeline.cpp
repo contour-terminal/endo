@@ -167,15 +167,28 @@ namespace
     }
 
     /// Turns arguments into words.
+    /// Where a word comes from that stands for itself.
+    WordOrigin originOf(ArgumentKind kind)
+    {
+        switch (kind)
+        {
+            case ArgumentKind::Data: return WordOrigin::Data;
+            case ArgumentKind::Split: return WordOrigin::Split;
+            case ArgumentKind::Text:
+            case ArgumentKind::Pattern: break;
+        }
+        return WordOrigin::Written;
+    }
+
     std::expected<std::vector<CommandWord>, Refusal> expandArguments(std::span<Argument const> arguments,
                                                                      Services& services)
     {
         auto result = std::vector<CommandWord> {};
         for (auto const& argument: arguments)
         {
-            if (argument.kind == ArgumentKind::Text)
+            if (argument.kind != ArgumentKind::Pattern)
             {
-                result.push_back(CommandWord { .text = argument.text });
+                result.push_back(CommandWord { .text = argument.text, .origin = originOf(argument.kind) });
                 continue;
             }
             auto const directory = currentDirectory(services.workingDirectory);
@@ -1167,7 +1180,8 @@ namespace
         else
         {
             config.program = services.endoProgram;
-            config.arguments = { std::string { BuiltinOption }, stage.name };
+            // Only the words themselves can be passed, so where the data ones are goes with the option.
+            config.arguments = { builtinOption(stage.arguments), stage.name };
         }
         config.arguments.append_range(textsOf(stage.arguments));
         return config;

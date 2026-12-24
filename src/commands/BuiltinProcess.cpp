@@ -8,11 +8,13 @@
 #include <core/tui/TerminalChannel.hpp>
 
 #include <atomic>
+#include <charconv>
 #include <csignal>
 #include <exception>
 #include <format>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -109,11 +111,58 @@ namespace
         complain(std::format("'{}' could not write its output", command.name));
         return exitCode != 0 ? exitCode : 1;
     }
+
+    /// Behind the position of a word of WordOrigin::Split.
+    constexpr auto SplitSign = 's';
+
+    /// Gives the words of the positions in @p list their origin.
+    /// @param list As builtinOption() writes it, without `--builtin=`.
+    /// @param words The command's name, then its arguments.
+    /// @return Whether all of it names an argument.
+    bool markDataWords(std::string_view list, std::span<CommandWord> words)
+    {
+        for (auto const part: std::views::split(list, ','))
+        {
+            auto entry = std::string_view { part };
+            auto const isSplit = entry.ends_with(SplitSign);
+            if (isSplit)
+                entry.remove_suffix(1);
+            auto position = std::size_t { 0 };
+            auto const* const end = entry.data() + entry.size();
+            auto const [rest, error] = std::from_chars(entry.data(), end, position);
+            if (error != std::errc {} || rest != end || position == 0 || position >= words.size())
+                return false;
+            words[position].origin = isSplit ? WordOrigin::Split : WordOrigin::Data;
+        }
+        return true;
+    }
 } // namespace
+
+std::string builtinOption(std::span<CommandWord const> arguments)
+{
+    auto option = std::string { BuiltinOption };
+    auto separator = '=';
+    for (auto const& [index, word]: std::views::enumerate(arguments))
+    {
+        if (word.origin == WordOrigin::Written)
+            continue;
+        option += std::format("{}{}", separator, index + 1);
+        if (word.origin == WordOrigin::Split)
+            option += SplitSign;
+        separator = ',';
+    }
+    return option;
+}
 
 std::optional<int> runBuiltinProcess(std::span<char const* const> arguments)
 {
-    if (arguments.empty() || arguments.front() != BuiltinOption)
+    if (arguments.empty())
+        return std::nullopt;
+    auto list = std::string_view { arguments.front() };
+    if (!list.starts_with(BuiltinOption))
+        return std::nullopt;
+    list.remove_prefix(BuiltinOption.size());
+    if (!list.empty() && !list.starts_with('='))
         return std::nullopt;
     // The commands expect their name first.
     auto const texts = std::vector<std::string> { arguments.begin() + 1, arguments.end() };
@@ -129,9 +178,16 @@ std::optional<int> runBuiltinProcess(std::span<char const* const> arguments)
         complain(std::format("'{}' has no effect in a process of its own", command->name));
         return static_cast<int>(NotStarted);
     }
+    auto words = writtenWords(texts);
+    // Better nothing than a word taken for an option that is none.
+    if (!list.empty() && (list.size() == 1 || !markDataWords(list.substr(1), words)))
+    {
+        complain(std::format("--builtin: '{}' is no list of positions", list.substr(1)));
+        return static_cast<int>(NotStarted);
+    }
     try
     {
-        return runNatively(*command, writtenWords(texts));
+        return runNatively(*command, words);
     }
     catch (std::exception const& error)
     {

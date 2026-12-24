@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include <commands/BuiltinProcess.hpp>
 #include <commands/InlineArgParser.hpp>
 #include <commands/TestServices.hpp>
 
@@ -209,4 +210,26 @@ TEST_CASE("data words: what a program of the system would read as syntax is not 
     CHECK_FALSE(wantsSystemProgram(*findCommand("grep"), std::vector { data("-P"), written("file") }));
     CHECK_FALSE(wantsSystemProgram(*findCommand("find"), std::vector { written("."), data("-delete") }));
     CHECK_FALSE(wantsSystemProgram(*findCommand("ls"), std::vector { data("-l") }));
+}
+
+TEST_CASE("data words: a command in a job learns from the option where they are", "[commands]")
+{
+    auto const split = CommandWord { .text = "-l", .origin = WordOrigin::Split };
+    CHECK(builtinOption(std::vector { written("-r"), written("f") }) == "--builtin");
+    CHECK(builtinOption(std::vector { data("-rf"), written("-r"), split }) == "--builtin=1,3s");
+
+    auto const run = [](std::vector<char const*> const& arguments) {
+        return runBuiltinProcess(arguments);
+    };
+    // As written words these two would ask for help, and end with 0.
+    CHECK(run({ "--builtin=1", "sleep", "--help" }) != 0);
+    CHECK(run({ "--builtin=1s", "sleep", "--help" }) != 0);
+    // Nothing runs if not all of the list names an argument.
+    for (auto const* const option:
+         { "--builtin=", "--builtin=0", "--builtin=2", "--builtin=1,x", "--builtin=1," })
+    {
+        CAPTURE(option);
+        CHECK(run({ option, "sleep", "0" }) == 126);
+    }
+    CHECK(run({ "--builtins", "sleep", "0" }) == std::nullopt);
 }
