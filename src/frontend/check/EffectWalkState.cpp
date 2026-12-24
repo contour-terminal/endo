@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -21,6 +22,7 @@ namespace endo::frontend
 namespace
 {
     using typedtree::Effect;
+    using typedtree::EffectSet;
 } // namespace
 
 // {{{ Where refs are made
@@ -125,6 +127,15 @@ void EffectWalk::useRef(syntax::Expr const& ref)
         useCell(*cell, nameOf(ref), ref.range);
     else // Whoever gave it can see the change.
         countEffects({ Effect::State }, CauseKind::Ref, nameOf(ref), ref.range);
+}
+
+EffectSet EffectWalk::effectsOfTypeArguments(syntax::NodeId node)
+{
+    auto const arguments = _file.typeArguments.find(node);
+    auto const isRead =
+        arguments != _file.typeArguments.end()
+        && std::ranges::any_of(arguments->second, [&](typedtree::TypeId type) { return holdsRef(type); });
+    return isRead ? EffectSet { Effect::State } : EffectSet {};
 }
 
 void EffectWalk::useVariable(std::string name, SourceRange range, typedtree::BindingId binding)

@@ -50,7 +50,16 @@ EffectWalk::EffectWalk(TypedFile const& file,
     _endings { endings },
     _catalogue { catalogue },
     _shapes { file, imported, _graph },
-    _topLevel(file.resolved.bindings.size())
+    _topLevel(file.resolved.bindings.size()),
+    _refHolders { file,
+                  imported,
+                  [this](typedtree::Type const& type) {
+                      auto const* const named = std::get_if<typedtree::NamedType>(&type);
+                      // One that is not known can hold anything.
+                      return std::holds_alternative<typedtree::RefType>(type)
+                             || (named != nullptr && !_shapes.isResolved(*named));
+                  },
+                  HeldTypes::InDoubt::Yes }
 {
     for (auto const& module: imported | std::views::values)
         _modules.emplace(module->name, module.get());
@@ -466,6 +475,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     auto const around = _definition;
     if (head.locals)
         _definition = head.pattern;
+    auto const variablesAround = enterGeneric(head.pattern, head.locals ? Level::Top : Level::Local);
     swapLocals(head);
     inBody(head.body, [&] {
         auto const value =
@@ -478,8 +488,17 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
         return head.result;
     });
     swapLocals(head);
+    _localVariables = variablesAround;
     _definition = around;
     head.shape = functionShape(head);
+}
+
+std::set<uint32_t> EffectWalk::enterGeneric(syntax::NodeId pattern, Level level)
+{
+    auto around = _localVariables;
+    if (level == Level::Local)
+        _localVariables.insert_range(variablesOf(pattern));
+    return around;
 }
 
 ShapeId EffectWalk::shareInGroup(syntax::Binding const& binding)
@@ -522,10 +541,12 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
 
     if (hasOwnLocals)
         std::swap(_locals, locals);
+    auto const variablesAround = enterGeneric(target.id, level);
     auto const made = newRef(binding, let, level);
     auto shape = made ? made->first : walk(*binding.body).shape;
     if (hasOwnLocals)
         std::swap(_locals, locals);
+    _localVariables = variablesAround;
     _lambdaName.reset();
     _definition = around;
     if (binding.type)
@@ -624,7 +645,8 @@ EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
              .variables = variablesOf(pattern.id),
              .kind = kind,
              .fixedArguments = _file.resolved.bindings[std::to_underlying(binding)].fixedArguments,
-             .definition = pattern.id };
+             .definition = pattern.id,
+             .arity = _file.resolved.bindings[std::to_underlying(binding)].arity };
 }
 
 void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names)

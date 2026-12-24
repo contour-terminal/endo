@@ -184,10 +184,19 @@ class EffectShapes
     /// @param variables What each type variable stands for.
     /// @param taker The name of the definition.
     /// @param definition The definition, if it is in this file.
+    /// @param ofUse Effects that only this use has. They are in every function that the definition gives.
+    /// @param arity The number of its parameters: with fewer arguments, a use has no effect.
     [[nodiscard]] ShapeId instance(EffectType const& type,
                                    std::span<ShapeId const> variables,
                                    std::string_view taker,
-                                   std::optional<syntax::NodeId> definition);
+                                   std::optional<syntax::NodeId> definition,
+                                   typedtree::EffectSet ofUse,
+                                   uint32_t arity);
+
+    /// Adds effects to every function that a definition gives. If one may not have them, this is a mismatch.
+    /// @param shape Its shape, which all its uses share.
+    /// @param place Where it is used.
+    void addToGiven(ShapeId shape, typedtree::EffectSet effects, EffectPlace place);
 
     /// What a function type means whose effects are not written.
     enum class Unwritten : uint8_t
@@ -224,6 +233,9 @@ class EffectShapes
     [[nodiscard]] std::optional<ShapeId> base(TypeName const& name,
                                               std::span<ShapeId const> arguments,
                                               EffectLimit const& limit);
+
+    /// @return Whether it is known what a type is made of.
+    [[nodiscard]] bool isResolved(typedtree::NamedType const& type) const;
 
     /// @return What the type of a named type is made of; null if it is not known.
     [[nodiscard]] TypeParts const* partsOf(TypeName const& name) const;
@@ -352,7 +364,6 @@ class EffectShapes
                                   std::map<TypeName, std::vector<Variance>>& known) const;
     /// @return How a type uses one of its parts.
     [[nodiscard]] Variance varianceIn(typedtree::Type const& type, std::size_t part);
-    [[nodiscard]] bool isResolved(typedtree::NamedType const& type) const;
     [[nodiscard]] ShapeId mixed();
     [[nodiscard]] ShapeId tooLarge();
     void link(EffectNode node, ShapeId shape, uint32_t place);

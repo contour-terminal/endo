@@ -100,6 +100,8 @@ namespace
     });
 
     // }}}
+    static_assert(RedirectRows.size() == std::to_underlying(syntax::RedirectKind::ErrorsToOutput) + 1);
+
     // {{{ Words
 
     /// What a word is to a command.
@@ -387,6 +389,12 @@ std::optional<EffectSet> EffectWalk::effectsOfFinishing(syntax::NodeId pattern)
     auto const* const type = typeAt(pattern);
     if (type == nullptr)
         return _shapes.notKnown();
+    // The lowering copies a generic local function for each type, and in the copy for a handle an arm closes
+    // what it names. Task 2 of plan 1.2 takes that out, and this with it: the value belongs to whoever gave
+    // it.
+    if (auto const* const variable = std::get_if<typedtree::TypeVariable>(type);
+        variable != nullptr && _localVariables.contains(variable->index))
+        return NotKnownEffects;
     auto const* named = std::get_if<typedtree::NamedType>(type);
     while (named != nullptr && named->module != BuiltinModule)
     {

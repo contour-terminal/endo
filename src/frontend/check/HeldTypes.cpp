@@ -107,8 +107,8 @@ std::vector<ModuleInterface const*> reachableModules(ModuleExports const& import
     return modules;
 }
 
-HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wanted wanted):
-    _file { file }, _wanted { std::move(wanted) }
+HeldTypes::HeldTypes(TypedFile const& file, ModuleExports const& imported, Wanted wanted, InDoubt inDoubt):
+    _file { file }, _wanted { std::move(wanted) }, _inDoubt { inDoubt }
 {
     for (auto const& [name, parts]: file.declared)
         _parts.emplace(TypeRef { .module = {}, .name = name }, &parts);
@@ -130,7 +130,7 @@ bool HeldTypes::holds(TypeId type)
 
 bool HeldTypes::search(TypeId type)
 {
-    // A generic type can be made of ever larger types of its own kind; at some depth, the answer is no. The
+    // A generic type can be made of ever larger types of its own kind; at some depth, this gives up. The
     // types closest to the first one are looked at first, so that those larger ones do not hide them.
     constexpr auto MostTypes = std::size_t { 1000 };
     auto seen = std::set<TypeId> {};
@@ -146,9 +146,9 @@ bool HeldTypes::search(TypeId type)
             return true;
         std::ranges::copy(contentOf(each), std::back_inserter(todo));
     }
-    // If it stopped early, nothing is known about the last ones.
-    if (todo.empty())
-        _without.merge(seen);
+    if (!todo.empty())
+        return _inDoubt == InDoubt::Yes; // Nothing is known about the last ones.
+    _without.merge(seen);
     return false;
 }
 

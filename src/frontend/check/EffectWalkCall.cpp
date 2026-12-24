@@ -94,35 +94,38 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::Placeh
 EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, SourceRange range)
 {
     mention(node, target);
-    return std::visit(Overloaded {
-                          [&](LocalRef const& ref) {
-                              auto const known = _locals.find(ref.local);
-                              return known == _locals.end() ? unknownValue() : useShared(node, known->second);
-                          },
-                          [&](TopLevelRef const& ref) {
-                              auto const index = std::to_underlying(ref.binding);
-                              auto const& binding = _file.resolved.bindings[index];
-                              if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
-                                  return readOwnProperty(node, ref.binding, range);
-                              if (auto const shared = _group.find(ref.binding); shared != _group.end())
-                                  return useShared(node, shared->second);
-                              if (isVariable(target))
-                                  useVariable(binding.name, range, ref.binding);
-                              return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name)
-                                                      : unknownValue();
-                          },
-                          [&](ImportRef const& ref) { return useImport(node, ref, range); },
-                          [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
-                          [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
-                          [&](CaseRef const& ref) { return useCase(node, ref); },
-                          [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
-                          // It belongs to a condition.
-                          [&](ConditionRef const& /*ref*/) { return Value {}; },
-                      },
-                      target);
+    return std::visit(
+        Overloaded {
+            [&](LocalRef const& ref) {
+                auto const known = _locals.find(ref.local);
+                return known == _locals.end() ? unknownValue() : useShared(node, known->second, {}, range);
+            },
+            [&](TopLevelRef const& ref) {
+                auto const index = std::to_underlying(ref.binding);
+                auto const& binding = _file.resolved.bindings[index];
+                if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
+                    return readOwnProperty(node, ref.binding, range);
+                if (auto const shared = _group.find(ref.binding); shared != _group.end())
+                    return useShared(node, shared->second, binding.name, range);
+                if (isVariable(target))
+                    useVariable(binding.name, range, ref.binding);
+                return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name) : unknownValue();
+            },
+            [&](ImportRef const& ref) { return useImport(node, ref, range); },
+            [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
+            [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
+            [&](CaseRef const& ref) { return useCase(node, ref); },
+            [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
+            // It belongs to a condition.
+            [&](ConditionRef const& /*ref*/) { return Value {}; },
+        },
+        target);
 }
 
-EffectWalk::Value EffectWalk::useShared(syntax::NodeId node, SharedName const& name)
+EffectWalk::Value EffectWalk::useShared(syntax::NodeId node,
+                                        SharedName const& name,
+                                        std::string text,
+                                        SourceRange range)
 {
     auto const passing = name.kind == DefinitionKind::Function ? Passing::Next : Passing::All;
     auto const arguments = _file.typeArguments.find(node);
@@ -131,6 +134,9 @@ EffectWalk::Value EffectWalk::useShared(syntax::NodeId node, SharedName const& n
     auto replacements = std::unordered_map<uint32_t, ShapeId> {};
     for (auto const& [number, argument]: std::views::zip(name.variables, arguments->second))
         replacements.emplace(number, _shapes.fresh(argument));
+    if (auto const effects = effectsOfTypeArguments(node); !effects.empty())
+        _shapes.addToGiven(
+            name.shape, effects, { .range = range, .kind = CauseKind::Call, .name = std::move(text) });
     return { .shape = _shapes.substitute(name.shape, replacements), .passing = passing };
 }
 
@@ -144,7 +150,8 @@ EffectWalk::Value EffectWalk::useKnown(syntax::NodeId node, KnownName const& nam
                 variables.resize(number + 1, PlainShape);
             variables[number] = _shapes.fresh(argument);
         }
-    return { .shape = _shapes.instance(name.type, variables, text, name.definition),
+    return { .shape = _shapes.instance(
+                 name.type, variables, text, name.definition, effectsOfTypeArguments(node), name.arity),
              .passing = name.kind == DefinitionKind::Function ? Passing::Next : Passing::All };
 }
 
@@ -171,7 +178,8 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
                                          .kind = function->arity > 0 ? DefinitionKind::Function
                                                                      : DefinitionKind::Value,
                                          .fixedArguments = {},
-                                         .definition = {} })
+                                         .definition = {},
+                                         .arity = function->arity })
                     .first;
     }
     return useKnown(node, known->second, name);
@@ -211,6 +219,7 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
         .kind = value->arity > 0 ? DefinitionKind::Function : DefinitionKind::Value,
         .fixedArguments = value->fixedArguments,
         .definition = {},
+        .arity = value->arity,
     };
     return &*entry->second;
 }
@@ -614,7 +623,11 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Update con
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::Interpolation const& node)
 {
     for (auto const& part: node.parts)
+    {
         std::ignore = walk(*part);
+        if (auto const type = typeOf(part->id); type && holdsRef(*type))
+            countEffects({ typedtree::Effect::State }, CauseKind::Ref, nameOf(*part), part->range);
+    }
     return {};
 }
 

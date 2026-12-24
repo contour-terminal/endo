@@ -541,12 +541,16 @@ class EffectShapes::InstanceBuilder
                     EffectType const& type,
                     std::span<ShapeId const> variables,
                     std::string_view taker,
-                    std::optional<syntax::NodeId> definition):
+                    std::optional<syntax::NodeId> definition,
+                    EffectSet ofUse,
+                    uint32_t arity):
         _shapes { shapes },
         _type { type },
         _variables { variables },
         _taker { taker },
         _definition { definition },
+        _ofUse { ofUse },
+        _arity { arity },
         _entries { type.arrows }
     {
     }
@@ -562,7 +566,8 @@ class EffectShapes::InstanceBuilder
         auto type = _type.type;
         while (auto const* const function = std::get_if<typedtree::FunctionType>(&(*_type.types)[type]))
         {
-            arrows.push_back(arrow(ArrowPosition::Given));
+            auto const isPartial = arrows.size() + 1 < _arity;
+            arrows.push_back(arrow(ArrowPosition::Given, isPartial ? EffectSet {} : _ofUse));
             _parameter = static_cast<uint32_t>(parameters.size());
             _sources.emplace_back();
             parameters.push_back(build(function->parameter, ArrowPosition::Taken));
@@ -595,10 +600,16 @@ class EffectShapes::InstanceBuilder
             _shapes._usedDefinitions.emplace(node, *_definition);
     }
 
-    [[nodiscard]] EffectNode arrow(ArrowPosition position)
+    /// @param ofUse What the use adds, if the definition gives the function.
+    [[nodiscard]] EffectNode arrow(ArrowPosition position, EffectSet ofUse)
     {
         auto const* const known = _entries.next();
-        auto const entry = known != nullptr ? *known : unknownArrow();
+        auto entry = known != nullptr ? *known : unknownArrow();
+        if (position != ArrowPosition::Taken)
+        {
+            entry.declared = entry.declared | ofUse;
+            entry.real = entry.real | ofUse;
+        }
         auto const isOpen =
             isTaken(position) && _parameter && std::ranges::contains(entry.ofParameters, *_parameter);
         if (isTaken(position) && !isOpen)
@@ -636,7 +647,7 @@ class EffectShapes::InstanceBuilder
         if (auto const* const number = std::get_if<typedtree::TypeVariable>(&known))
             return number->index < _variables.size() ? _variables[number->index] : _shapes.unknownShape();
         auto const kind = kindOf(known);
-        auto const node = kind == ShapeKind::Function ? arrow(position) : NoEffects;
+        auto const node = kind == ShapeKind::Function ? arrow(position, _ofUse) : NoEffects;
         auto parts = std::vector<ShapeId> {};
         for (auto const part: typedtree::partsOf(known))
             parts.push_back(build(part, positionOf(position, _shapes.varianceIn(known, parts.size()))));
@@ -660,6 +671,8 @@ class EffectShapes::InstanceBuilder
     std::span<ShapeId const> _variables;
     std::string_view _taker;
     std::optional<syntax::NodeId> _definition;
+    EffectSet _ofUse;
+    uint32_t _arity;
     Cursor<ArrowEffects> _entries;
     std::optional<uint32_t> _parameter;                  ///< The parameter that is being built.
     std::vector<std::vector<EffectNode>> _sources;       ///< For each parameter the arrows with its number.
@@ -669,9 +682,22 @@ class EffectShapes::InstanceBuilder
 ShapeId EffectShapes::instance(EffectType const& type,
                                std::span<ShapeId const> variables,
                                std::string_view taker,
-                               std::optional<syntax::NodeId> definition)
+                               std::optional<syntax::NodeId> definition,
+                               EffectSet ofUse,
+                               uint32_t arity)
 {
-    return InstanceBuilder { *this, type, variables, taker, definition }.run();
+    return InstanceBuilder { *this, type, variables, taker, definition, ofUse, arity }.run();
+}
+
+void EffectShapes::addToGiven(ShapeId shape, EffectSet effects, EffectPlace place)
+{
+    auto const source = _graph.addNode();
+    _graph.add(source, effects);
+    auto const number = addPlace(std::move(place));
+    forEachArrow(shape, ArrowPosition::Given, [&](EffectNode node, ArrowPosition position) {
+        if (position != ArrowPosition::Taken)
+            connect({ .from = source, .to = node, .kind = EffectEdgeKind::Call, .place = number });
+    });
 }
 
 // }}}

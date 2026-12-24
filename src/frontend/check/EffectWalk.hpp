@@ -19,6 +19,7 @@
 #include <frontend/check/EffectGraph.hpp>
 #include <frontend/check/EffectInference.hpp>
 #include <frontend/check/EffectShapes.hpp>
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/Target.hpp>
 
 /// @file EffectWalk.hpp
@@ -96,6 +97,7 @@ class EffectWalk
         DefinitionKind kind {};                   ///< What it is.
         std::optional<uint32_t> fixedArguments;   ///< See ResolvedBinding::fixedArguments.
         std::optional<syntax::NodeId> definition; ///< Its NamePattern, if it is in this file.
+        uint32_t arity = 0;                       ///< The number of its parameters; 0 for a value.
     };
 
     /// The locals of a function at the top level, or those outside of all functions.
@@ -218,6 +220,9 @@ class EffectWalk
     [[nodiscard]] Head headOf(syntax::Binding const& binding, syntax::Let const& let, Level level);
     [[nodiscard]] bool isExported(syntax::Let const& let, Level level) const;
     void visitFunction(syntax::Binding const& binding, Head& head);
+    /// Notes the type variables of a local definition whose body follows.
+    /// @return Those that were noted before.
+    [[nodiscard]] std::set<uint32_t> enterGeneric(syntax::NodeId pattern, Level level);
     /// Defines a name that is shared by all its uses.
     void share(syntax::Binding const& binding, SharedName name);
     /// Defines a name without parameters for the recursive group in which it is.
@@ -317,7 +322,11 @@ class EffectWalk
     [[nodiscard]] static std::string nameOf(syntax::Expr const& callee);
 
     [[nodiscard]] Value use(syntax::NodeId node, Target const& target, SourceRange range);
-    [[nodiscard]] Value useShared(syntax::NodeId node, SharedName const& name);
+    /// @param text The name for messages; can be empty.
+    [[nodiscard]] Value useShared(syntax::NodeId node,
+                                  SharedName const& name,
+                                  std::string text,
+                                  SourceRange range);
     [[nodiscard]] Value useKnown(syntax::NodeId node, KnownName const& name, std::string_view text);
     [[nodiscard]] Value useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range);
     [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
@@ -410,6 +419,15 @@ class EffectWalk
     void useCell(CellId cell, std::string name, SourceRange range);
     /// `r.value`, or `r <- …`.
     void useRef(syntax::Expr const& ref);
+
+    /// @return Whether a value of a type holds a ref, whose content its text shows.
+    [[nodiscard]] bool holdsRef(typedtree::TypeId type) { return _refHolders.holds(type); }
+
+    /// @param node The use of a generic definition.
+    /// @return What it does because of the types for which it is used: with a ref in one of them, it may make
+    /// a
+    ///         text of it. No other function looks into a value of any type, since comparing refuses refs.
+    [[nodiscard]] typedtree::EffectSet effectsOfTypeArguments(syntax::NodeId node);
     void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
     /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have
     /// the ref from now on.
@@ -455,6 +473,8 @@ class EffectWalk
     std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
     std::vector<Cell> _cells;
     std::unordered_map<typedtree::BindingId, CellId> _topLevelCells;
+    HeldTypes _refHolders;                     ///< Tells which types hold a ref.
+    std::set<uint32_t> _localVariables;        ///< The type variables of the local functions around the code.
     std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
     std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().
     std::optional<syntax::NodeId> _refInPlace; ///< The name in the `r.value` or `r <- …` at hand.
