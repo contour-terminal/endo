@@ -309,8 +309,9 @@ namespace
 
 SessionModules::SessionModules(Catalogue const& catalogue,
                                core::platform::FileSystem const& files,
-                               std::vector<std::filesystem::path> folders):
-    _catalogue { &catalogue }, _files { &files }, _folders { std::move(folders) }
+                               std::vector<std::filesystem::path> folders,
+                               EffectChecks effects):
+    _catalogue { &catalogue }, _files { &files }, _folders { std::move(folders) }, _effects { effects }
 {
 }
 
@@ -515,13 +516,16 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             continue;
         }
         auto const imported = exportsOf(module.imports);
-        auto const [typed, ownership] = checkModuleFile(
-            module,
-            *_catalogue,
-            imported,
-            { .checks = EffectChecks::Off, .place = EffectPlace::File, .modules = ImportedModules::Right });
         auto const needsFaulty = std::ranges::any_of(module.imports | std::views::values,
                                                      [&](std::size_t needed) { return isFaulty[needed]; });
+        auto const [typed, ownership] =
+            checkModuleFile(module,
+                            *_catalogue,
+                            imported,
+                            { .checks = _effects,
+                              .place = EffectPlace::File,
+                              .modules = needsFaulty ? ImportedModules::Faulty : ImportedModules::Right,
+                              .extent = FileExtent::Whole });
         auto tree =
             module.diagnostics.hasErrors() || needsFaulty
                 ? std::nullopt

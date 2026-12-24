@@ -20,6 +20,7 @@
 #include <frontend/check/EffectInference.hpp>
 #include <frontend/check/EffectShapes.hpp>
 #include <frontend/check/HeldTypes.hpp>
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/Target.hpp>
 
 /// @file EffectWalk.hpp
@@ -36,10 +37,12 @@ class EffectWalk
 {
   public:
     /// @param file The file; must outlive this object, like all others.
+    /// @param ownership Who finishes which value in it.
     /// @param endings Which of its functions and loops end.
     /// @param catalogue The built-in functions.
     /// @param imported The modules that it imports.
     EffectWalk(TypedFile const& file,
+               Ownership const& ownership,
                Endings const& endings,
                Catalogue const& catalogue,
                ModuleExports const& imported);
@@ -234,9 +237,6 @@ class EffectWalk
     [[nodiscard]] Head headOf(syntax::Binding const& binding, syntax::Let const& let, Level level);
     [[nodiscard]] bool isExported(syntax::Let const& let, Level level) const;
     void visitFunction(syntax::Binding const& binding, Head& head);
-    /// Notes the type variables of a local definition whose body follows.
-    /// @return Those that were noted before.
-    [[nodiscard]] std::set<uint32_t> enterGeneric(syntax::NodeId pattern, Level level);
     /// Defines a name that is shared by all its uses.
     void share(syntax::Binding const& binding, SharedName name);
     /// Defines a name without parameters for the recursive group in which it is.
@@ -350,6 +350,9 @@ class EffectWalk
                                  std::string const& text,
                                  SourceRange range);
     [[nodiscard]] Value useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range);
+    /// Counts what something of an earlier part of the session does although it does not declare it: that is
+    /// only a warning in a file that the prompt loads. A module with such an error does not run.
+    void countUndeclared(ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useLanguageFunction(syntax::NodeId node, typedtree::EffectSet effects);
     [[nodiscard]] Value useCase(syntax::NodeId node, CaseRef const& target);
@@ -368,10 +371,8 @@ class EffectWalk
     void walkFields(std::span<syntax::FieldInit const> fields,
                     std::optional<typedtree::TypeId> type,
                     ShapeId whole);
-    /// @param subject The expression that the arms look at, or the body of a `try`.
     /// @param shape The shape of what they get.
     void walkArms(std::span<syntax::Arm const> arms,
-                  syntax::Expr const& subject,
                   ShapeId shape,
                   std::vector<std::pair<ShapeId, SourceRange>>& values);
 
@@ -407,13 +408,16 @@ class EffectWalk
                               ShapeId value,
                               SourceRange range);
 
-    /// @return What finishing the value of a name does; nothing if nobody has to finish it.
-    [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfFinishing(syntax::NodeId pattern);
+    /// @param function The name of what finishes a value, as in `closed by File.close`.
+    /// @return What that does.
+    [[nodiscard]] typedtree::EffectSet effectsOfFinishing(std::string_view function);
+    /// @return What finishes the value of the name of a `let use`; empty if that is not known.
+    [[nodiscard]] std::string_view finisherOf(syntax::NodeId pattern);
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
-    /// An arm finishes the values that it names, unless something else still has them. Whether the arm gives
-    /// them on is not looked at.
-    void finishNewValues(syntax::Pattern const& pattern, syntax::Expr const& subject);
+    /// The end of an arm, or of a round of a `for`, finishes some values.
+    /// @param pattern The pattern that names them.
+    void finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values);
     /// `let export`: the value is also an environment variable.
     void exportVariable(syntax::Pattern const& pattern);
 
@@ -523,6 +527,7 @@ class EffectWalk
     // }}}
 
     TypedFile const& _file;
+    Ownership const& _ownership;
     Endings const& _endings;
     Catalogue const& _catalogue;
     EffectGraph _graph;
@@ -543,7 +548,6 @@ class EffectWalk
     std::vector<EffectMismatch> _textMismatches;
     std::unordered_map<syntax::NodeId, syntax::Expr const*>
         _refArguments;                         ///< By the function that gets them.
-    std::set<uint32_t> _localVariables;        ///< The type variables of the local functions around the code.
     std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
     std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().
     std::optional<syntax::NodeId> _refInPlace; ///< The name in the `r.value` or `r <- …` at hand.

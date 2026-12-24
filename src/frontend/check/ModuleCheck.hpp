@@ -96,13 +96,43 @@ struct EarlierNames
     ModuleExports const& records;    ///< The sessions that define the records among those.
 };
 
+/// Whether all statements of a file are there when it is checked.
+enum class FileExtent : uint8_t
+{
+    Whole,
+    Part, ///< Others can use what seems to be unused.
+};
+
 /// How the effects and endings of a file are checked. Without defaults, so that each caller decides.
 struct EffectStep
 {
     EffectChecks checks {};     ///< Whether they are.
     EffectPlace place {};       ///< What the file has to declare.
     ImportedModules modules {}; ///< Whether the modules that it imports have no errors.
+    FileExtent extent {};       ///< Whether statements are missing.
 };
+
+/// Finds out the effects of a file and compares them with what it declares.
+/// @param file The file, which has no errors. Gets its effects and endings, unless a module with errors does
+/// not
+///             tell its own.
+/// @param ownership Who finishes which value in it.
+/// @param step How to check it. With EffectChecks::Off, nothing happens.
+/// @param catalogue The built-in functions and types.
+/// @param imported The modules, sessions and records that it uses.
+/// @param diagnostics Receives what is wrong or suspicious.
+void examineEffects(TypedFile& file,
+                    Ownership const& ownership,
+                    EffectStep const& step,
+                    Catalogue const& catalogue,
+                    ModuleExports const& imported,
+                    Diagnostics& diagnostics);
+
+/// @param file A file.
+/// @return What its top-level code does, with all that it calls: what that declares, and what it really does
+/// as
+///         far as that is known. Nothing if nobody has looked, or if a module has errors.
+[[nodiscard]] std::optional<typedtree::EffectSet> topLevelEffectsOf(TypedFile const& file);
 
 /// Runs the steps between the loading of the imports and the lowering.
 /// @param file The file.

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <format>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <frontend/check/TestEffects.hpp>
+#include <frontend/prompt/TestFrontEnd.hpp>
 #include <frontend/prompt/TestPrompt.hpp>
 
 /// What the analysis of effects makes of the forms that only the prompt has, and of the names of sessions.
-/// The prompt itself does not ask for it yet.
+using Catch::Matchers::ContainsSubstring;
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
 using endo::typedtree::Effect;
@@ -38,7 +41,8 @@ namespace
     CHECK(messages(checked.diagnostics) == "");
     REQUIRE(checked.typed);
     auto const& file = *checked.typed;
-    return inferEffects(file, loopsIn(file.resolved.file), Catalogue::builtIn(), checked.imported)
+    return inferEffects(
+               file, checked.ownership, loopsIn(file.resolved.file), Catalogue::builtIn(), checked.imported)
         .main.effects.own;
 }
 
@@ -83,6 +87,7 @@ TEST_CASE("PromptEffects: forms that only the prompt has", "[frontend][prompt][e
 TEST_CASE("PromptEffects: the words behind a function", "[frontend][prompt][effects]")
 {
     auto prompt = PromptRunner {};
+    prompt.effects = EffectChecks::Off; // So nothing is known of `ll` itself.
     prompt.define("let ll ...args = & ls -l ...args");
     CHECK_FALSE(effectsOfLine(prompt, "ll a").contains(Effect::FsRead));
     CHECK(effectsOfLine(prompt, "ll *.txt").contains(Effect::FsRead));
@@ -94,6 +99,7 @@ TEST_CASE("PromptEffects: what is not known of an earlier line can do anything",
           "[frontend][prompt][effects]")
 {
     auto prompt = PromptRunner {};
+    prompt.effects = EffectChecks::Off;
     prompt.define("let load u = fetch u");
     prompt.define("let mut n = 1");
     prompt.define("let two = 2");
@@ -145,12 +151,124 @@ TEST_CASE("PromptEffects: each definition of a session has its own effects", "[f
     CHECK(typeOf("act") == "process, state");
 }
 
-TEST_CASE("PromptEffects: a typed line has no clauses yet", "[frontend][prompt][effects]")
+TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][effects]")
 {
-    CHECK(PromptRunner {}.run(
-              "let f (g: unit -> unit uses net) (x: i64) uses net requires x > 0 decreases x = g ()")
-          == "1:24 'uses' is not supported yet\n"
-             "1:43 'uses' is not supported yet\n"
-             "1:52 'requires' is not supported yet\n"
-             "1:67 'decreases' is not supported yet\n");
+    struct Row
+    {
+        std::vector<std::string> lines;
+        std::vector<std::string> effects; ///< Of each part.
+    };
+
+    for (auto const& [lines, effects]: std::vector<Row> {
+             { { "println 1" }, { "console" } },
+             { { "1 + 1" }, { "none" } },
+             { { "let load u = fetch u", "load \"a\"" }, { "none", "fs.write, net, random" } },
+             { { "git status | (lines)" }, { "process" } },
+             { { "rm a.txt" }, { "console, fs.write" } },
+             { { "cd .." }, { "console, env" } },
+             { { "echo $HOME" }, { "console, env" } },
+             // How the prompt shows the value is not an effect of the line.
+             { { "ls" }, { "fs.read" } },
+             { { "println $?" }, { "console, state" } },
+             { { "let total = ref 0", "total <- 1", "println total.value" },
+               { "state", "state", "console, state" } },
+             { { "let mut n = 1", "n <- 2", "println n" }, { "none", "state", "console, state" } },
+             { { "let two = 2", "println two" }, { "none", "console" } },
+             { { "let ll ...args = & ls -l ...args", "ll -a", "ll" },
+               { "none", "console, fs.read", "console, fs.read" } },
+             { { "let hi () = println 1", "hi" }, { "none", "console" } },
+             { { "let export X = \"a\"", "X" }, { "env", "none" } },
+             // Each part on its own.
+             { { "println 1; ls && git status" }, { "console", "fs.read", "process" } },
+             { { "let f () = println 1; f ()" }, { "none", "console" } },
+             // A definition that is replaced keeps its effects.
+             { { "let f () = 1", "let g () = f ()", "let f () = println 1", "g ()", "f ()" },
+               { "none", "none", "none", "none", "console" } },
+             { { "let f () = println 1", "let g () = f ()", "let f () = env \"A\"", "g ()", "f ()" },
+               { "none", "none", "none", "console", "env" } },
+             // Nothing asks a typed line to end.
+             { { "while true do ()" }, { "diverge" } },
+             { { "let rec f x = f x", "f 1" }, { "none", "diverge" } },
+             { { "while true do ignore (& git status)" }, { "process, diverge" } },
+             { { "let rec f (n: i64): i64 decreases n = if n <= 0 then 0 else f (n - 1)", "f 3" },
+               { "none", "none" } },
+         })
+    {
+        auto test = TestFrontEnd { .checks = EffectChecks::On };
+        for (auto const& line: lines)
+        {
+            INFO(line);
+            CHECK_THAT(test.run(line), !ContainsSubstring("line:"));
+        }
+        CHECK(test.notices == std::vector<std::string> {});
+        CHECK(test.effects == effects);
+
+        auto off = TestFrontEnd { .checks = EffectChecks::Off };
+        for (auto const& line: lines)
+            CHECK_THAT(off.run(line), !ContainsSubstring("line:"));
+        CHECK(off.effects == std::vector<std::string>(effects.size(), "not known"));
+    }
+}
+
+TEST_CASE("PromptEffects: what is wrong in a typed line", "[frontend][prompt][effects]")
+{
+    auto const messagesOf = [](std::vector<std::string_view> const& lines) {
+        auto prompt = PromptRunner {};
+        prompt.effects = EffectChecks::On;
+        for (auto const& line: lines | std::views::take(lines.size() - 1))
+            prompt.define(line);
+        return prompt.run(lines.back());
+    };
+    // What is written has to be right.
+    CHECK(messagesOf({ "let f (u: str): unit uses net = println u" })
+          == "1:5 'f' uses console, since it calls 'println' in line 1 -> write: uses console\n");
+    CHECK(messagesOf({ "let f (u: str): unit uses nett = println u" })
+          == "1:27 unknown effect 'nett' -> did you mean 'net'?\n");
+    CHECK(messagesOf({ "let rec f (n: i64): i64 uses none = f n" })
+          == "1:9 'f' may never finish, since it calls itself in line 1 and nothing shows that this ends -> "
+             "write "
+             "'decreases …' with what gets smaller, or: uses diverge\n");
+    // So has what an earlier line has written, and its rules.
+    CHECK(messagesOf({ "let run (g: unit -> unit uses net) = g ()", "run (fun () -> println 1)" })
+          == "1:5 this function uses console, but 'run' takes one that uses only net\n");
+    CHECK(
+        messagesOf({ "let show x = $\"{x}\"", "let total = ref 0", "show total" })
+        == "1:6 'show' makes a text of this, so it cannot hold a ref -> give it the content: total.value\n");
+    CHECK(messagesOf({ "let l = lazy (println 1)" })
+          == "1:15 a 'lazy' has to be pure, but this uses console -> make it a function: fun () -> …\n");
+    // The second definition is not called 'show:2' in messages.
+    CHECK(messagesOf({ "let show x = 1", "let show x = $\"{x}\"", "let total = ref 0", "show total" })
+              .starts_with("1:6 'show' makes a text of this"));
+    CHECK(messagesOf({ "let f (g: unit -> unit uses net) (x: i64) uses net requires x > 0 = g ()" })
+          == "1:52 'requires' is not supported yet\n");
+}
+
+TEST_CASE("PromptEffects: modules that a line imports", "[frontend][prompt][effects]")
+{
+    auto test = TestFrontEnd { .checks = EffectChecks::On };
+    test.files.addFile("/Tools.endo",
+                       "let run (g: unit -> unit uses net): unit uses net = g ()\n"
+                       "let greet (): unit uses console = println 1\n"
+                       "let mut hidden = 1\n"
+                       "let next (): i64 uses state = hidden\n");
+    test.files.addFile("/Greedy.endo", "let f (): unit uses net = println 1\n");
+    test.files.addFile("/Reader.endo", "import Tools\nlet m = Tools.next ()\nlet k (): i64 = m\n");
+    CHECK_THAT(test.run("import Tools"), !ContainsSubstring("line:"));
+    CHECK_THAT(test.run("Tools.run (fun () -> println 1)"),
+               ContainsSubstring("this function uses console, but 'run' takes one that uses only net"));
+    test.effects.clear();
+    CHECK(test.run("Tools.greet ()") == "1-15");
+    CHECK(test.run("open Tools") == "1-11");
+    CHECK(test.run("greet ()") == "1-9");
+    CHECK(test.run("let next () = 1") == "1-16");
+    CHECK(test.run("next ()") == "1-8");
+    CHECK(test.run("Tools.next ()") == "1-14");
+    CHECK(test.effects == std::vector<std::string> { "console", "none", "console", "none", "none", "state" });
+    // What a module does without saying so is an error in it, so it does not run.
+    CHECK_THAT(test.run("import Greedy"), ContainsSubstring("'f' uses console"));
+    test.files.addFile("/Looker.endo", "import Tools\nlet m: i64 = Tools.hidden\n");
+    CHECK_THAT(test.run("import Looker"),
+               ContainsSubstring("the top-level code of a module must be pure, but it uses state"));
+    CHECK_THAT(test.run("import Reader"),
+               ContainsSubstring("the top-level code of a module must be pure, but it uses state"));
 }

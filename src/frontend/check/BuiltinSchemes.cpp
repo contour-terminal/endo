@@ -129,6 +129,12 @@ bool makesText(std::string_view name)
     return std::ranges::contains(Functions, name);
 }
 
+bool changesWithCommands(std::string_view name)
+{
+    constexpr auto Values = std::to_array<std::string_view>({ "Prompt.lastExitCode" });
+    return std::ranges::contains(Values, name);
+}
+
 InferredScheme const* BuiltinSchemes::value(std::string_view name)
 {
     if (auto const known = _values.find(name); known != _values.end())

@@ -598,7 +598,7 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
         auto endings = Endings {};
         endings.functions.emplace(
             node, EndingOf { .ending = Ending::NotShown, .range = {}, .measure = std::move(measure) });
-        return inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node);
+        return inferEffects(source.file, {}, endings, Catalogue::builtIn(), {}).bodies.at(node);
     };
     CHECK(toString(effectsWith({}).complete) == "diverge");
     CHECK(toString(effectsWith("n").complete) == "none");
@@ -616,7 +616,7 @@ TEST_CASE("EffectInference: a recursion of which nothing is known may never end"
         auto const node = source.file.resolved.bindings.front().node;
         auto const effectsWith = [&](Endings const& endings) {
             return toString(
-                inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node).complete);
+                inferEffects(source.file, {}, endings, Catalogue::builtIn(), {}).bodies.at(node).complete);
         };
         CHECK(effectsWith({}) == "diverge");
         CHECK(effectsWith({ .functions = { { node, { .ending = Ending::Shown } } } }) == "none");
@@ -731,7 +731,7 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
     }
     // A `while` of which nothing is said may not end.
     auto const loop = inferred("while true do ()\n");
-    CHECK(toString(inferEffects(loop.file, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
+    CHECK(toString(inferEffects(loop.file, {}, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
 }
 
 TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]")
@@ -785,7 +785,7 @@ TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]"
         auto const timeFor = [&](int count) {
             auto const file = inferred(make(count));
             REQUIRE(file.diagnostics.empty());
-            return timeOf([&] { std::ignore = inferEffects(file.file, {}, Catalogue::builtIn(), {}); });
+            return timeOf([&] { std::ignore = inferEffects(file.file, {}, {}, Catalogue::builtIn(), {}); });
         };
         auto const shorter = std::max(timeFor(half), Shortest);
         CHECK(timeFor(2 * half) < MaxGrowth * shorter);
@@ -801,7 +801,7 @@ TEST_CASE("EffectInference: what the code of the library does is what it declare
         auto endings = loopsIn(file.resolved.file);
         for (auto& loop: endings.loops | std::views::values)
             loop.ending = Ending::Shown;
-        auto const effects = inferEffects(file, endings, builtInLibrary().catalogue, {});
+        auto const effects = inferEffects(file, {}, endings, builtInLibrary().catalogue, {});
         CHECK(effects.notKnown.empty());
         CHECK(mismatchesOf({ .source = {}, .effects = effects }).empty());
         for (auto const& binding: file.resolved.bindings)
@@ -830,7 +830,7 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
         if (!file.diagnostics.empty())
             continue;
         ++count;
-        auto const effects = inferEffects(file.file, {}, Catalogue::builtIn(), {});
+        auto const effects = inferEffects(file.file, {}, {}, Catalogue::builtIn(), {});
         CHECK(effects.notKnown.empty());
         CHECK(std::ranges::none_of(effects.mismatches, [](EffectMismatch const& each) {
             return each.kind == EffectMismatch::Kind::TooLarge;

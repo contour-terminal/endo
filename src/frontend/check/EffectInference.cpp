@@ -6,11 +6,12 @@ namespace endo::frontend
 {
 
 EffectsOfFile inferEffects(TypedFile const& file,
+                           Ownership const& ownership,
                            Endings const& endings,
                            Catalogue const& catalogue,
                            ModuleExports const& imported)
 {
-    return EffectWalk { file, endings, catalogue, imported }.run();
+    return EffectWalk { file, ownership, endings, catalogue, imported }.run();
 }
 
 } // namespace endo::frontend

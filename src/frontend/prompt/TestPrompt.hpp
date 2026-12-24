@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/check/TestResolver.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
@@ -84,6 +85,9 @@ class PromptRunner
     }
 
     PromptScope scope { Catalogue::builtIn() }; ///< The names that the next line sees.
+    EffectChecks effects = DefaultEffectChecks; ///< Whether effects are checked.
+    std::optional<typedtree::EffectSet>
+        lastEffects; ///< What the last part does; nothing if that is not known.
 
   private:
     /// @return The messages, if the part has a mistake.
@@ -92,10 +96,12 @@ class PromptRunner
         auto const session = SessionPart { .session = std::format("session:{}", ++_count),
                                            .role = part.role,
                                            .deciding = part.deciding };
-        auto checked = checkPart(std::move(part.file), line, session, scope, Catalogue::builtIn(), {});
+        auto checked =
+            checkPart(std::move(part.file), line, session, scope, Catalogue::builtIn(), {}, effects);
         if (!checked.tree)
             return messages(checked.diagnostics);
         CHECK(messages(checked.diagnostics).empty());
+        lastEffects = checked.typed ? topLevelEffectsOf(*checked.typed) : std::nullopt;
         CHECK(mistakesOf(*checked.tree).empty());
         CHECK(checked.tree->sessionName() == session.session);
         text += typedtree::toText(*checked.tree);

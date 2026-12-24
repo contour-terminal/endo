@@ -14,6 +14,9 @@
 #include <vector>
 
 #include <frontend/check/EffectInference.hpp>
+#include <frontend/check/Ownership.hpp>
+#include <frontend/check/Reports.hpp>
+#include <frontend/check/RuleParts.hpp>
 #include <frontend/check/TestInference.hpp>
 
 /// Helpers for the tests of effects.
@@ -48,6 +51,17 @@ struct Analysed
     return endings;
 }
 
+/// @return Who finishes the values in a file, without what is reported.
+[[nodiscard]] inline Ownership ownershipOf(TypedFile const& file,
+                                           Catalogue const& catalogue,
+                                           ModuleExports const& imported)
+{
+    auto reports = Reports {};
+    return findOwnership(
+        { .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr, .ownership = nullptr },
+        reports);
+}
+
 [[nodiscard]] inline Analysed analysed(std::string_view source,
                                        ModuleExports const& imported = {},
                                        typedtree::FileKind kind = typedtree::FileKind::Script)
@@ -56,7 +70,11 @@ struct Analysed
     INFO(source);
     INFO(messages(file.diagnostics));
     CHECK(file.diagnostics.empty());
-    auto effects = inferEffects(file.file, loopsIn(file.file.resolved.file), Catalogue::builtIn(), imported);
+    auto effects = inferEffects(file.file,
+                                ownershipOf(file.file, Catalogue::builtIn(), imported),
+                                loopsIn(file.file.resolved.file),
+                                Catalogue::builtIn(),
+                                imported);
     return { .source = std::move(file), .effects = std::move(effects) };
 }
 

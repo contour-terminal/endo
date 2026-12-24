@@ -116,8 +116,8 @@ namespace
 
         void run() &&
         {
-            if (_syntax.uses)
-                checkNames(*_syntax.uses);
+            if (_place != EffectPlace::SessionPart)
+                checkNamesOfFile();
             for (auto const* const list: _places.lists())
                 checkNames(*list);
             _idle = findOut();
@@ -136,6 +136,23 @@ namespace
             for (auto& declaration: _declarations)
                 report(declaration);
             correctCallers();
+            for (auto& [diagnostic, notes]: _found)
+                _reports.add(std::move(diagnostic), std::move(notes));
+        }
+
+        /// See checkTopLevelEffects().
+        void runTopLevel() &&
+        {
+            checkNamesOfFile();
+            _idle = findOut();
+            // What functions lack counts for the correction, but is reported already.
+            for (auto const& definition: _places.definitions())
+                checkFunction(definition);
+            checkTopLevel();
+            _known.clear();
+            for (auto const& declaration: _declarations)
+                if (!declaration.definition)
+                    report(declaration);
             for (auto& [diagnostic, notes]: _found)
                 _reports.add(std::move(diagnostic), std::move(notes));
         }
@@ -364,6 +381,25 @@ namespace
         // }}}
         // {{{ Names
 
+        /// @return Whether the prompt runs the file whatever it declares, since a shell has to start.
+        [[nodiscard]] bool isLoaded() const noexcept
+        {
+            return _place == EffectPlace::LoadedSession || _place == EffectPlace::SessionPart;
+        }
+
+        /// Looks at the `uses` in front of the first statement.
+        void checkNamesOfFile()
+        {
+            if (!_syntax.uses)
+                return;
+            auto const first = _found.size();
+            checkNames(*_syntax.uses);
+            // It belongs to no statement that could be left out.
+            if (isLoaded())
+                for (auto& finding: _found | std::views::drop(first))
+                    finding.diagnostic.severity = Severity::Warning;
+        }
+
         void checkNames(syntax::EffectList const& list)
         {
             auto seen = EffectSet {};
@@ -504,7 +540,8 @@ namespace
                 checkModuleCode(main);
                 return;
             }
-            if (_place == EffectPlace::TypedLine || (_syntax.uses && hasUnknownName(*_syntax.uses)))
+            if (_place == EffectPlace::TypedLine || _place == EffectPlace::SessionPart
+                || (_syntax.uses && hasUnknownName(*_syntax.uses)))
                 return;
             auto const* const repetition = repetitionIn(main);
             auto const isOwn =
@@ -597,7 +634,7 @@ namespace
                 return;
             }
             auto const reasons = reasonsFor(causesOf(declaration), declaration.missing);
-            auto const severity = _place == EffectPlace::LoadedSession ? Severity::Warning : Severity::Error;
+            auto const severity = isLoaded() ? Severity::Warning : Severity::Error;
             // Only a person can say why something ends, or that it is meant not to.
             auto const isForPerson =
                 declaration.missing == EffectSet { Effect::Diverge } && mayRepeatForever(declaration);
@@ -777,9 +814,11 @@ namespace
         // {{{ What is not known
 
         /// Something that is used has no known effects. It counts as if it could do anything, but no `uses`
-        /// can be right about it.
+        /// can be right about it. What the prompt runs needs none.
         void checkNotKnown()
         {
+            if (_place == EffectPlace::TypedLine || isLoaded())
+                return;
             for (auto const& range: _effects.notKnown)
                 _found.push_back(
                     { .diagnostic = { .severity = Severity::Error,
@@ -1090,6 +1129,16 @@ void checkEffects(RuleInput const& input,
                   Reports& reports)
 {
     EffectRules { input, effects, endings, place, modules, reports }.run();
+}
+
+void checkTopLevelEffects(RuleInput const& input,
+                          EffectsOfFile const& effects,
+                          Endings const& endings,
+                          EffectPlace place,
+                          ImportedModules modules,
+                          Reports& reports)
+{
+    EffectRules { input, effects, endings, place, modules, reports }.runTopLevel();
 }
 
 } // namespace endo::frontend

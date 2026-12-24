@@ -21,6 +21,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <typedtree/Effects.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend::testing
@@ -41,18 +42,21 @@ struct TestFrontEnd
 {
     core::platform::testing::InMemoryFileSystem files;
     std::vector<std::filesystem::path> moduleFolders = {}; ///< The folders for modules.
-    PromptFrontEnd frontEnd { Catalogue::builtIn(), files, moduleFolders };
+    EffectChecks checks = DefaultEffectChecks;             ///< Whether effects are checked.
+    PromptFrontEnd frontEnd { Catalogue::builtIn(), files, moduleFolders, checks };
     std::string folder = "/";                ///< The working directory.
     std::vector<std::string> modules;        ///< The names of the modules that were given out.
     std::vector<std::string> notices;        ///< What was said about parts that ran.
     std::vector<std::string> sessions;       ///< The names of all trees that were given out.
     std::vector<std::string> released;       ///< What was released, as `session:1.x`.
     std::optional<typedtree::Tree> lastTree; ///< The tree that was given out last.
+    std::vector<std::string> effects;        ///< What each part does, or `not known`.
 
     /// Says that a part has run.
     void finish(PromptPart const& part, End const& end)
     {
         using typedtree::BindingId;
+        effects.push_back(part.effects ? typedtree::toString(*part.effects) : "not known");
         auto counted = std::vector<BindingId> {};
         for (auto const& [index, name]: std::views::enumerate(typedtree::exportNamesOf(part.tree)))
             if (name

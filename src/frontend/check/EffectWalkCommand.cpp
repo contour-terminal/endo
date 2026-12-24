@@ -18,7 +18,7 @@
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/CommandWords.hpp>
 #include <frontend/check/EffectWalk.hpp>
-#include <frontend/check/KeptValues.hpp>
+#include <frontend/syntax/LostNames.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Commands, properties, and what ends a block.
@@ -359,13 +359,14 @@ EffectWalk::Value EffectWalk::readImportedProperty(syntax::NodeId node,
 {
     auto const* const known = importedName(import);
     auto const* const value = valueOf(import);
+    auto const name = std::string { writtenName(import.name) };
     if (known == nullptr || value == nullptr || !value->effects)
-        return readUnknownProperty(node, import.name, range);
+        return readUnknownProperty(node, name, range);
     countEffects(value->effects->get ? value->effects->get->own : _shapes.notKnown(),
                  CauseKind::Property,
-                 import.name,
+                 name,
                  range);
-    return useKnown(node, *known, import.name, range);
+    return useKnown(node, *known, name, range);
 }
 
 EffectWalk::Value EffectWalk::readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range)
@@ -381,7 +382,8 @@ void EffectWalk::writeImportedProperty(ImportRef const& import, ShapeId value, S
     auto const* const known = valueOf(import);
     auto const isKnown = known != nullptr && known->effects && known->effects->set;
     auto const effects = isKnown ? known->effects->set->own : _shapes.notKnown();
-    writeForeignProperty(import.name, effects, value, range);
+    countUndeclared(import, range);
+    writeForeignProperty(std::string { writtenName(import.name) }, effects, value, range);
 }
 
 void EffectWalk::writeForeignProperty(std::string const& name,
@@ -400,87 +402,60 @@ void EffectWalk::writeForeignProperty(std::string const& name,
 // }}}
 // {{{ What ends a block
 
-std::optional<EffectSet> EffectWalk::effectsOfFinishing(syntax::NodeId pattern)
+EffectSet EffectWalk::effectsOfFinishing(std::string_view function)
+{
+    auto const* const known = _catalogue.findFunction(function);
+    return known == nullptr ? _shapes.notKnown()
+                            : effectsAtArgument(known->type, known->effects, known->arity).own;
+}
+
+std::string_view EffectWalk::finisherOf(syntax::NodeId pattern)
 {
     auto const* const type = typeAt(pattern);
-    if (type == nullptr)
-        return _shapes.notKnown();
-    // Ownership says that such a value belongs to whoever gave it, so no arm closes it. Until task 8 of plan
-    // 1.2 asks it which arms close something, this counts more than happens.
-    if (auto const* const variable = std::get_if<typedtree::TypeVariable>(type);
-        variable != nullptr && _localVariables.contains(variable->index))
-        return NotKnownEffects;
-    auto const* named = std::get_if<typedtree::NamedType>(type);
+    auto const* named = type == nullptr ? nullptr : std::get_if<typedtree::NamedType>(type);
     while (named != nullptr && named->module != BuiltinModule)
     {
         // Such as `type Log = FileHandle where …`.
         auto const* const parts = _shapes.partsOf({ .module = named->module, .name = named->name });
         auto const* const conversion =
             parts == nullptr ? nullptr : std::get_if<ConversionParts>(&parts->definition);
-        if (parts != nullptr && conversion == nullptr)
-            return std::nullopt; // A record or union.
         if (conversion == nullptr || !conversion->base)
-            return _shapes.notKnown();
+            return {};
         auto const& base = *conversion->base;
         auto const& function = std::get<typedtree::FunctionType>(base.types[base.type]);
         named = std::get_if<typedtree::NamedType>(&base.types[function.result]);
     }
-    auto const* const known = named == nullptr ? nullptr : _catalogue.findType(named->name);
-    if (known == nullptr || known->closedBy.empty())
-        return std::nullopt;
-    auto const* const finish = _catalogue.findFunction(known->closedBy);
-    return finish == nullptr ? _shapes.notKnown()
-                             : effectsAtArgument(finish->type, finish->effects, finish->arity).own;
+    auto const* const kind = named == nullptr ? nullptr : _catalogue.ownedKinds().find(*named);
+    return kind == nullptr ? std::string_view {} : kind->finishedBy;
 }
 
 void EffectWalk::finishLater(syntax::Pattern const& pattern)
 {
     auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
     // The types make sure that it has to be finished.
-    auto const effects = effectsOfFinishing(pattern.id);
-    countEffects(effects ? *effects : _shapes.notKnown(),
+    countEffects(effectsOfFinishing(finisherOf(pattern.id)),
                  CauseKind::Finishes,
                  name == nullptr ? std::string {} : name->name,
                  pattern.range);
 }
 
-void EffectWalk::finishNewValues(syntax::Pattern const& pattern, syntax::Expr const& subject)
+void EffectWalk::finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values)
 {
-    auto const isRead = [&](Target const& target) {
-        auto const* const own = std::get_if<TopLevelRef>(&target);
-        auto const* const import = std::get_if<ImportRef>(&target);
-        return (own != nullptr
-                && _file.resolved.bindings[std::to_underlying(own->binding)].kind == BindingKind::Getter)
-               || (import != nullptr && isProperty(*import));
-    };
-    if (auto const* const paren = std::get_if<syntax::Paren>(&subject.node))
+    for (auto const& value: values)
     {
-        finishNewValues(pattern, *paren->inner);
-        return;
-    }
-    // `match (a, b) with` only looks at both.
-    auto const* const parts = std::get_if<syntax::TuplePattern>(&pattern.node);
-    auto const* const values = std::get_if<syntax::Tuple>(&subject.node);
-    if (parts != nullptr && values != nullptr)
-    {
-        for (auto const& [part, value]: std::views::zip(parts->elements, values->elements))
-            finishNewValues(*part, *value);
-        return;
-    }
-    if (isKept(_file, subject, isRead))
-        return;
-    auto todo = std::vector { &pattern };
-    while (!todo.empty())
-    {
-        auto const& next = *todo.back();
-        todo.pop_back();
-        if (auto const* const name = std::get_if<syntax::NamePattern>(&next.node))
-            if (auto const effects = effectsOfFinishing(next.id))
-                countEffects(*effects, CauseKind::Finishes, name->name, next.range);
-        syntax::forEachChild(next, [&](auto const& child) {
-            if constexpr (std::same_as<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
-                todo.push_back(&child);
+        // Alternatives name the same value at several places.
+        auto const* first = &pattern;
+        syntax::forEachName(pattern, [&](syntax::Pattern const& name) {
+            auto const* const target = targetOf(name.id);
+            auto const* const local = target == nullptr ? nullptr : std::get_if<LocalRef>(target);
+            if (first == &pattern && local != nullptr && local->local == value.names.front())
+                first = &name;
         });
+        auto const* const name = std::get_if<syntax::NamePattern>(&first->node);
+        countEffects(effectsOfFinishing(value.kind->finishedBy),
+                     CauseKind::Finishes,
+                     name == nullptr ? std::string {} : name->name,
+                     first->range);
     }
 }
 

@@ -13,11 +13,11 @@
 #include <variant>
 
 #include <frontend/Utf8.hpp>
-#include <frontend/check/EffectPlaces.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Lowering.hpp>
+#include <frontend/check/ModuleCheck.hpp>
 #include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/Resolver.hpp>
@@ -362,19 +362,12 @@ namespace
         for (auto const& statement: file.statements)
             if (std::visit(isPrivate, statement->node))
                 diagnostics.error(statement->range, "'private' has no meaning at the prompt", "leave it out");
-        // Task 8 of plan 1.2 allows `uses` and `decreases`.
-        auto unchecked =
-            findClauses(file)
-            | std::views::transform([](Waiting const& each) { return std::pair { each.range, each.word }; })
-            | std::ranges::to<std::vector>();
         if (file.uses)
-            unchecked.emplace_back(file.uses->range, "uses");
-        auto const places = EffectPlaces { file, typedtree::FileKind::Session };
-        for (auto const* const list: places.lists())
-            unchecked.emplace_back(list->range, "uses");
-        std::ranges::stable_sort(unchecked);
-        for (auto const& [range, word]: unchecked)
-            diagnostics.notSupported(range, std::format("'{}' is not supported yet", word));
+            diagnostics.error(file.uses->range, "a typed line declares no effects", "leave it out");
+        // A `decreases` runs without a proof, as in a file.
+        for (auto const& each: findClauses(file))
+            if (each.word != "decreases")
+                diagnostics.notSupported(each.range, std::format("'{}' is not supported yet", each.word));
     }
 
     /// @param name A value whose definition did not run.
@@ -493,7 +486,9 @@ CheckedPart checkPart(syntax::File file,
                       SessionPart const& part,
                       PromptScope const& scope,
                       Catalogue const& catalogue,
-                      ModuleExports const& imported)
+                      ModuleExports const& imported,
+                      EffectChecks effects,
+                      ImportedModules modules)
 {
     auto diagnostics = Diagnostics { file.name };
     if (file.name.empty())
@@ -525,11 +520,22 @@ CheckedPart checkPart(syntax::File file,
     auto known = needed;
     known.insert(shown.records.begin(), shown.records.end());
     result.typed = infer(std::move(names), catalogue, known, diagnostics, &shown.names);
-    auto const& typed = *result.typed;
+    auto& typed = *result.typed;
     result.imported = needed;
     addSessionsOf(typed.types, known, result.imported);
     checkExhaustiveness(typed, catalogue, known, diagnostics);
     auto ownership = checkRules(typed, catalogue, known, diagnostics, &part);
+    // What has the wrong type can seem to have any effects, or none.
+    if (!diagnostics.hasErrors())
+        examineEffects(typed,
+                       ownership,
+                       { .checks = effects,
+                         .place = EffectPlace::TypedLine,
+                         .modules = modules,
+                         .extent = FileExtent::Whole },
+                       catalogue,
+                       known,
+                       diagnostics);
 
     if (!diagnostics.hasErrors())
         result.tree = lower(typed, ownership, catalogue, known, diagnostics, &part);

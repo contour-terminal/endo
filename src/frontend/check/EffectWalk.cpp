@@ -43,10 +43,12 @@ namespace
 } // namespace
 
 EffectWalk::EffectWalk(TypedFile const& file,
+                       Ownership const& ownership,
                        Endings const& endings,
                        Catalogue const& catalogue,
                        ModuleExports const& imported):
     _file { file },
+    _ownership { ownership },
     _endings { endings },
     _catalogue { catalogue },
     _shapes { file, imported, _graph },
@@ -221,8 +223,8 @@ void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::For const& nod
 {
     bind(*node.pattern, elementsOf(*node.source));
     std::ignore = walk(*node.body);
-    // Each round can finish the elements of a new list, see Ownership::loops.
-    finishNewValues(*node.pattern, *node.source);
+    if (auto const round = _ownership.loops.find(node.pattern->id); round != _ownership.loops.end())
+        finishValues(*node.pattern, round->second);
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::Yield const& node, Level /*level*/)
@@ -494,7 +496,6 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     auto const around = _definition;
     if (head.locals)
         _definition = head.pattern;
-    auto const variablesAround = enterGeneric(head.pattern, head.locals ? Level::Top : Level::Local);
     if (!head.locals)
     {
         _localFunctions.push_back({ .pattern = head.pattern, .parameters = head.parameters });
@@ -514,17 +515,8 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     swapLocals(head);
     if (!head.locals)
         _functionsAround.pop_back();
-    _localVariables = variablesAround;
     _definition = around;
     head.shape = functionShape(head);
-}
-
-std::set<uint32_t> EffectWalk::enterGeneric(syntax::NodeId pattern, Level level)
-{
-    auto around = _localVariables;
-    if (level == Level::Local)
-        _localVariables.insert_range(variablesOf(pattern));
-    return around;
 }
 
 ShapeId EffectWalk::shareInGroup(syntax::Binding const& binding)
@@ -576,7 +568,6 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
 
     if (hasOwnLocals)
         std::swap(_locals, locals);
-    auto const variablesAround = enterGeneric(target.id, level);
     auto const made = newRef(binding, let, level);
     auto const isLocalFunction = isFunction && level == Level::Local;
     if (isLocalFunction)
@@ -586,7 +577,6 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
         _functionsAround.pop_back();
     if (hasOwnLocals)
         std::swap(_locals, locals);
-    _localVariables = variablesAround;
     _lambdaName.reset();
     _definition = around;
     if (binding.type)

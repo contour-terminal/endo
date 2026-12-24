@@ -131,9 +131,12 @@ class PromptFrontEnd
     /// @param catalogue The built-in functions and types; must outlive this object.
     /// @param files Where modules are read from; must outlive this object.
     /// @param moduleFolders The user's folders for modules and those that come with Endo, in this order.
+    /// @param effects Whether effects and endings are checked. Without that, PromptPart::effects is not
+    /// known.
     PromptFrontEnd(Catalogue const& catalogue,
                    core::platform::FileSystem const& files,
-                   std::vector<std::filesystem::path> moduleFolders);
+                   std::vector<std::filesystem::path> moduleFolders,
+                   EffectChecks effects = DefaultEffectChecks);
     PromptFrontEnd(PromptFrontEnd const&) = delete;
     PromptFrontEnd& operator=(PromptFrontEnd const&) = delete;
     PromptFrontEnd(PromptFrontEnd&&) = delete; ///< Inputs refer to it.
