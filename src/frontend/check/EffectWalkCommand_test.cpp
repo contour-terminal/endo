@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+
+#include <memory>
+#include <string>
+#include <utility>
+
+#include <frontend/check/TestEffects.hpp>
+
+using namespace endo::frontend;
+using namespace endo::frontend::testing;
+using endo::typedtree::Effect;
+
+TEST_CASE("EffectWalkCommand: what a command does", "[frontend][effects]")
+{
+    checkMain({
+        { "& git log\n", "process" },
+        { "(& git log)?\n|> ignore\n", "process" },
+        { "& cat a.txt | grep b\n", "console, fs.read" },
+        { "ignore (& cat a.txt | grep b)\n", "fs.read" },
+        { "& cat a.txt > out.txt\n", "console, fs.read, fs.write" },
+        { "ignore (& echo a 2>> log.txt)\n", "fs.write" },
+        { "ignore (& echo a &> log.txt)\n", "fs.write" },
+        { "ignore (& echo a 2>&1)\n", "none" },
+        { "& sort < in.txt\n", "console, fs.read" },
+        { "ignore (& sort < in.txt)\n", "fs.read" },
+        { "& echo *.txt\n", "console, fs.read" },
+        { "ignore (& echo a{b,*}.txt)\n", "fs.read" },
+        { "ignore (& echo {a,b})\n", "none" },
+        { "ignore (& echo \"*.txt\")\n", "none" },
+        { "& ls ~\n", "console, fs.read, env" },
+        { "ignore (& echo a > ~/out.txt)\n", "fs.write, env" },
+        { "ignore (& rm a)\n", "console, fs.write" },
+        // What is computed for it.
+        { "ignore (& echo (env \"A\" ?| \"\"))\n", "env" },
+        { "ignore (& echo $\"{env \"A\" ?| \"\"}\")\n", "env" },
+        { "ignore (& { A = (toText (rand 1 2)) } git log)\n", "process, random" },
+        { "ignore (& echo a > $\"{rand 1 2}\")\n", "fs.write, random" },
+    });
+}
+
+TEST_CASE("EffectWalkCommand: a stage with a function does what the function does", "[frontend][effects]")
+{
+    checkMain({
+        { "& git log | (each println << lines)\n", "console, process" },
+        { "ignore (& git log | (toUpper))\n", "process" },
+        { "ignore (& echo a | (fun s -> println s))\n", "console" },
+        { "ignore (& echo a | (toUpper) | tr a b)\n", "none" },
+        { "& echo a | (toUpper)\n", "console" },
+        { "let run f = ignore (& echo a | (f))\nrun println\n", "console" },
+        { "let run f = ignore (& echo a | (f))\nrun ignore\n", "none" },
+    });
+}
+
+TEST_CASE("EffectWalkCommand: a first stage can read the terminal", "[frontend][effects]")
+{
+    checkMain({
+        { "ignore (& tr a b)\n", "console" },
+        { "ignore (& tee a.txt)\n", "console, fs.write" },
+        { "ignore (& cat)\n", "console, fs.read" },
+        { "ignore (& grep x)\n", "console, fs.read" },
+        { "ignore (& echo a | tr a b)\n", "none" },
+        { "ignore (& tr a b < in.txt)\n", "fs.read" },
+        { "ignore (& echo a | cat)\n", "fs.read" },
+        { "ignore (& cat a.txt)\n", "fs.read" },
+        { "ignore (& cat a.txt b.txt)\n", "fs.read" },
+        { "ignore (& cat ~/a.txt)\n", "fs.read, env" },
+        { "ignore (& cat *.txt)\n", "fs.read" },
+        { "ignore (& cat {a,b}.txt)\n", "fs.read" },
+        { "ignore (& grep x a.txt)\n", "fs.read" },
+        { "ignore (& grep x a.txt b.txt)\n", "fs.read" },
+        // Whether the last word belongs to the option in front of it is not looked up.
+        { "ignore (& head -n 5)\n", "console, fs.read" },
+        { "ignore (& head -n 5 a.txt)\n", "fs.read" },
+        { "ignore (& sort -r)\n", "console, fs.read" },
+        { "ignore (& cat a.txt -n)\n", "console, fs.read" },
+        { "ignore (& grep -e x)\n", "console, fs.read" },
+        // A `-` is the input, wherever it stands.
+        { "ignore (& cat - a.txt b.txt)\n", "console, fs.read" },
+        { "ignore (& cat \"-\" a.txt b.txt)\n", "console, fs.read" },
+        // It may be an option or a `-`, and a list may be empty.
+        { "let show (path: str) = ignore (& cat (path))\nshow \"a\"\n", "console, fs.read" },
+        { "let show (path: str) = ignore (& cat $\"{path}\")\nshow \"a\"\n", "console, fs.read" },
+        { "let show (path: str) = ignore (& cat $\"./{path}\")\nshow \"a\"\n", "fs.read" },
+        { "let show (paths: list<str>) = ignore (& cat ...paths)\nshow [\"a\"]\n", "console, fs.read" },
+        { "ignore (& cat {-,a} b.txt c.txt)\n", "console, fs.read" },
+    });
+}
+
+TEST_CASE("EffectWalkCommand: a function with a command", "[frontend][effects]")
+{
+    checkMain({
+        { "let ll ...args = & ls -l ...args\n", "none" },
+        { "let ll ...args = & ls -l ...args\nignore (ll ())\n", "console, fs.read" },
+        { "let ll ...args = & ls -l ...args\nignore (ll \"-a\")\n", "console, fs.read" },
+        { "let branches () = (& git branch)\nignore (branches ())\n", "process" },
+    });
+}
+
+TEST_CASE("EffectWalkCommand: exported values are environment variables", "[frontend][effects]")
+{
+    checkMain({
+        { "let export X = \"a\"\n", "env" },
+        { "println (env \"X\" ?| \"\")\n", "console, env" },
+    });
+    auto const file = analysed("let export X = \"a\"\n");
+    REQUIRE(file.effects.main.causes.size() == 1);
+    CHECK(file.effects.main.causes.front().kind == CauseKind::Export);
+    CHECK(file.effects.main.causes.front().name == "X");
+}
+
+TEST_CASE("EffectWalkCommand: the properties and completers of the shell", "[frontend][effects]")
+{
+    checkMain(
+        {
+            { "Prompt.layout <- Prompt.Layout.TwoLine\n", "state" },
+            { "let isTwoLine = Prompt.layout == Prompt.Layout.TwoLine\n", "state" },
+            { "let sign () = if File.exists \".git\" then \"git> \" else \"> \"\nPrompt.indicator <- sign\n",
+              "fs.read, state" },
+            { "let branches () =\n"
+              "    try (& git branch | (lines)) with\n"
+              "    | Error _ -> []\n"
+              "Completion.register \"a\" (fun _ _ -> branches () |> map Completion.entry)\n",
+              "process, state" },
+        },
+        endo::typedtree::FileKind::Session);
+}
+
+TEST_CASE("EffectWalkCommand: a property has the effects of the half that is used", "[frontend][effects]")
+{
+    auto const property = std::string { "let home\n"
+                                        "    with get () = env \"HOME\" ?| \"\"\n"
+                                        "    and set (path: str) = ignore (File.delete path)\n" };
+    CHECK(mainOf(analysed(property)) == "none");
+    CHECK(mainOf(analysed(property + "ignore home\n")) == "env");
+    CHECK(mainOf(analysed(property + "home <- \"a\"\n")) == "fs.write");
+
+    checkMain({
+        // Functions in the value.
+        { "let act with get () = (fun () -> println 1)\nlet f = act\n", "none" },
+        { "let act with get () = (fun () -> println 1)\nact ()\n", "console" },
+        { "let act with set (f: unit -> unit) = f ()\nact <- (fun () -> println 1)\n", "console" },
+        { "let act with set (f: unit -> unit) = f ()\nact <- (fun () -> ())\n", "none" },
+        { "module M =\n    let act with get () = env \"A\"\nignore M.act\n", "env" },
+        // One property uses another one.
+        { "let a with get () = env \"A\"\nlet b with get () = a\nignore b\n", "env" },
+        { "let a with set (x: i64) = println x\nlet f () = a <- 1\nf ()\n", "console" },
+    });
+
+    auto const file = analysed(property + "ignore home\n");
+    REQUIRE(file.effects.main.causes.size() == 1);
+    auto const& cause = file.effects.main.causes.front();
+    CHECK(cause.kind == CauseKind::Property);
+    CHECK(cause.name == "home");
+    CHECK(cause.range.line == 4);
+    REQUIRE(cause.through.has_value());
+    CHECK(toString(file.effects.bodies.at(*cause.through).complete) == "env");
+}
+
+TEST_CASE("EffectWalkCommand: the properties of another module", "[frontend][effects]")
+{
+    auto exports = exportsOf({ { .name = "Tools",
+                                 .source = "let home with get () = \"a\" and set (path: str) = ()\n"
+                                           "let act with get () = (fun () -> ())\n" } });
+    auto const mainWith = [&](std::string_view code) {
+        return mainOf(analysed(std::format("import Tools\n{}", code), exports));
+    };
+    // As long as nothing is known about it.
+    CHECK(mainWith("ignore Tools.home\n") == "process, state");
+
+    auto interface = *exports.at("Tools");
+    interface.values.at("home").effects = ValueEffects {
+        .type = {},
+        .get = { .own = { Effect::Env }, .ofParameters = {} },
+        .set = { .own = { Effect::FsWrite }, .ofParameters = {} },
+    };
+    interface.values.at("act").effects = ValueEffects {
+        .type = { .arrows = { { .own = { Effect::Console }, .ofParameters = {} } } },
+        .get = {},
+        .set = {},
+    };
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    CHECK(mainWith("ignore Tools.home\n") == "env");
+    CHECK(mainWith("Tools.home <- \"b\"\n") == "fs.write");
+    CHECK(mainWith("let f = Tools.act\n") == "none");
+    CHECK(mainWith("Tools.act ()\n") == "console");
+}
+
+TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][effects]")
+{
+    auto const file = analysed("let finish (h: FileHandle): unit = (let use same = h in ())\n");
+    auto const& body = file.effects.bodies.at(nodeOf(file, "finish"));
+    CHECK(textOf(body.effects) == "fs.write");
+    REQUIRE(body.causes.size() == 1);
+    CHECK(body.causes.front().kind == CauseKind::Finishes);
+    CHECK(body.causes.front().name == "same");
+
+    CHECK(arrowsOf(analysed("type Log = FileHandle where true\n"
+                            "let finish (l: Log): unit = (let use same = l in ())\n"),
+                   "finish")
+          == "fs.write");
+    // An arm finishes a new value that it names, but not one that something else has.
+    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
+                            "    let get () = Some h\n"
+                            "    match get () with\n"
+                            "    | Some x -> ()\n"
+                            "    | None -> ()\n"),
+                   "f")
+          == "fs.write");
+    CHECK(arrowsOf(analysed("let f (o: option<FileHandle>) =\n"
+                            "    match o with\n"
+                            "    | Some x -> ()\n"
+                            "    | None -> ()\n"),
+                   "f")
+          == "none");
+}

@@ -209,8 +209,15 @@ void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::PropertyDecl c
     {
         auto head = headOf(accessor.function, let, level);
         visitFunction(accessor.function, head);
-        // What a function in the value does is not known where the property is read.
+        _shapes.openResult(head.result, head.pattern, static_cast<uint32_t>(head.parameters.size()));
         _graph.solve();
+        // Each use of the property is a call.
+        auto const& pattern = *accessor.function.target;
+        auto const* const target = targetOf(pattern.id);
+        auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+        if (auto const type = typeOf(pattern.id); topLevel != nullptr && type)
+            _topLevel[std::to_underlying(topLevel->binding)] =
+                knownName(pattern, head.shape, *type, DefinitionKind::Function);
     }
 }
 
@@ -571,6 +578,19 @@ void EffectWalk::define(syntax::Let const& let, Level level)
     _names.clear();
 }
 
+EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
+                                            ShapeId shape,
+                                            typedtree::TypeId type,
+                                            DefinitionKind kind) const
+{
+    auto const binding = std::get<TopLevelRef>(*targetOf(pattern.id)).binding;
+    return { .type = _shapes.typeOf(shape, type, pattern.id),
+             .variables = variablesOf(pattern.id),
+             .kind = kind,
+             .fixedArguments = _file.resolved.bindings[std::to_underlying(binding)].fixedArguments,
+             .definition = pattern.id };
+}
+
 void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names)
 {
     _graph.solve();
@@ -581,13 +601,11 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
         if (!type)
             continue;
         auto const& resolved = _file.resolved.bindings[std::to_underlying(binding)];
-        _topLevel[std::to_underlying(binding)] =
-            KnownName { .type = _shapes.typeOf(shape, *type, pattern->id),
-                        .variables = variablesOf(pattern->id),
-                        .kind = resolved.kind == BindingKind::Function ? DefinitionKind::Function
-                                                                       : DefinitionKind::Value,
-                        .fixedArguments = resolved.fixedArguments,
-                        .definition = pattern->id };
+        _topLevel[std::to_underlying(binding)] = knownName(
+            *pattern,
+            shape,
+            *type,
+            resolved.kind == BindingKind::Function ? DefinitionKind::Function : DefinitionKind::Value);
         auto const exported = _file.exports.find(resolved.name);
         auto const isPrivate = exported == _file.exports.end();
         _result.definitions.insert_or_assign(

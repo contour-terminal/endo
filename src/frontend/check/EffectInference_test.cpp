@@ -9,135 +9,20 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/EffectInference.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/ProcessorTime_testing.hpp>
-#include <frontend/check/TestInference.hpp>
+#include <frontend/check/TestEffects.hpp>
 #include <frontend/syntax/TestCorpus.hpp>
 
 using namespace endo::frontend;
 using namespace endo::frontend::testing;
-
-namespace
-{
-
-/// A source with its effects.
-struct Analysed
-{
-    Inferred source;
-    EffectsOfFile effects;
-};
-
-/// @return Endings for which no `while` ends.
-[[nodiscard]] Endings loopsIn(syntax::File const& file)
-{
-    auto endings = Endings {};
-    auto const visit = [&](this auto const& self, auto const& node) -> void {
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Stmt>)
-            if (std::holds_alternative<syntax::While>(node.node))
-                endings.loops.emplace(
-                    node.id, EndingOf { .ending = Ending::NotShown, .range = node.range, .measure = {} });
-        syntax::forEachChild(node, self);
-    };
-    for (auto const& statement: file.statements)
-        visit(*statement);
-    return endings;
-}
-
-[[nodiscard]] Analysed analysed(std::string_view source,
-                                ModuleExports const& imported = {},
-                                endo::typedtree::FileKind kind = endo::typedtree::FileKind::Script)
-{
-    auto file = inferredWith(source, imported, kind);
-    INFO(source);
-    INFO(messages(file.diagnostics));
-    CHECK(file.diagnostics.empty());
-    auto effects = inferEffects(file.file, loopsIn(file.file.resolved.file), Catalogue::builtIn(), imported);
-    return { .source = std::move(file), .effects = std::move(effects) };
-}
-
-/// @return Effects as `console, net + 0 1`, with the numbers of parameters behind the `+`.
-[[nodiscard]] std::string textOf(LatentEffects const& effects)
-{
-    auto text = effects.own.empty() && !effects.ofParameters.empty() ? std::string {} : toString(effects.own);
-    if (!effects.ofParameters.empty())
-        text += text.empty() ? "+" : " +";
-    for (auto const parameter: effects.ofParameters)
-        text += std::format(" {}", parameter);
-    return text;
-}
-
-[[nodiscard]] syntax::NodeId nodeOf(Analysed const& file, std::string_view name)
-{
-    auto const& bindings = file.source.file.resolved.bindings;
-    auto const binding = std::ranges::find(bindings, name, &ResolvedBinding::name);
-    REQUIRE(binding != bindings.end());
-    return binding->node;
-}
-
-/// @return The effects at each arrow of the type of a definition, with `; ` in between.
-[[nodiscard]] std::string arrowsOf(Analysed const& file, std::string_view name)
-{
-    auto text = std::string {};
-    for (auto const& arrow: file.effects.definitions.at(nodeOf(file, name)).arrows)
-        text += std::format("{}{}", text.empty() ? "" : "; ", textOf(arrow));
-    return text;
-}
-
-/// @return The type of a definition with its effects.
-[[nodiscard]] std::string typeOf(Analysed const& file, std::string_view name)
-{
-    return toString(file.source.file.exports.at(std::string { name }),
-                    file.effects.definitions.at(nodeOf(file, name)));
-}
-
-[[nodiscard]] std::string mainOf(Analysed const& file)
-{
-    return toString(file.effects.main.effects.own);
-}
-
-/// @return One line for each mismatch.
-[[nodiscard]] std::string mismatchesOf(Analysed const& file)
-{
-    constexpr auto Kinds = std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq" });
-    auto text = std::string {};
-    for (auto const& each: file.effects.mismatches)
-        text += std::format("{}:{} {} given {} allowed {}{}{}{}\n",
-                            each.range.line,
-                            each.range.column,
-                            Kinds.at(std::to_underlying(each.kind)),
-                            toString(each.given),
-                            toString(each.allowed),
-                            each.taker.empty() ? "" : " taker " + each.taker,
-                            each.what.empty() ? "" : " what " + each.what,
-                            each.helper.empty() ? "" : " helper " + each.helper);
-    return text;
-}
-
-/// A script and what its top-level code does.
-struct MainRow
-{
-    std::string_view source;
-    std::string_view effects;
-};
-
-void checkMain(std::vector<MainRow> const& rows)
-{
-    for (auto const& [source, effects]: rows)
-    {
-        INFO(source);
-        auto const file = analysed(source);
-        CHECK(mainOf(file) == effects);
-        CHECK(toString(file.effects.main.complete) == effects);
-        CHECK(mismatchesOf(file).empty());
-    }
-}
-
-} // namespace
 
 TEST_CASE("EffectInference: effects arrive at the call, whatever way a function takes", "[frontend][effects]")
 {
@@ -485,18 +370,12 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
     CHECK(textOf(effectsWith("n").effects) == "diverge");
 }
 
-TEST_CASE("EffectInference: what stands for commands, properties and state never loses an effect",
-          "[frontend][effects]")
+TEST_CASE("EffectInference: what stands for state never loses an effect", "[frontend][effects]")
 {
-    checkMain({
-        { "& git log\n", "process" },
-        { "ignore (& ls)\n", "fs.read, process" },
-        { "let r = ref 0\nr <- 1\nprintln r.value\n", "console, state" },
-    });
+    checkMain({ { "let r = ref 0\nr <- 1\nprintln r.value\n", "console, state" } });
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n <- 1\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let mut n = 0\nlet f () = n\n"), "f") == "state");
     CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
-    CHECK(arrowsOf(analysed("let p with get () = 1\nlet f () = p\n"), "f") == "process, state");
 }
 
 TEST_CASE("EffectInference: a very large type has one set", "[frontend][effects]")
@@ -605,6 +484,30 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
         for (auto const& [node, member]: file.file.members)
             add(member.function);
         CHECK(toString(mentioned - withImplied(effects.main.complete)) == "none");
+
+        // Some functions that run a command are not called. What stands in a condition has no type.
+        auto known = effects.main.complete;
+        for (auto const& [node, body]: effects.bodies)
+            known = known | body.complete;
+        auto run = endo::typedtree::EffectSet {};
+        auto const visit = [&](this auto const& self, auto const& node) -> void {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
+                if (auto const* const command = std::get_if<syntax::CommandExpr>(&node.node);
+                    command != nullptr && file.file.typeOf.contains(node.id))
+                    for (auto const& stage: command->stages)
+                        if (auto const* const program = std::get_if<syntax::ProgramStage>(&stage))
+                        {
+                            auto const* const builtin = builtinCommandOf(*program);
+                            run = run
+                                  | (builtin != nullptr
+                                         ? builtin->effects
+                                         : endo::typedtree::EffectSet { endo::typedtree::Effect::Process });
+                        }
+            syntax::forEachChild(node, self);
+        };
+        for (auto const& statement: file.file.resolved.file.statements)
+            visit(*statement);
+        CHECK(toString(run - withImplied(known)) == "none");
     }
     CHECK(count > 1000);
 }

@@ -97,7 +97,7 @@ EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, Sou
                               auto const index = std::to_underlying(ref.binding);
                               auto const& binding = _file.resolved.bindings[index];
                               if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
-                                  return readProperty(binding.name, typeOf(node), range);
+                                  return readOwnProperty(node, ref.binding, range);
                               if (auto const shared = _group.find(ref.binding); shared != _group.end())
                                   return useShared(node, shared->second);
                               if (isVariable(target))
@@ -145,7 +145,7 @@ EffectWalk::Value EffectWalk::useKnown(syntax::NodeId node, KnownName const& nam
 EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range)
 {
     if (_catalogue.findProperty(name) != nullptr)
-        return readProperty(name, typeOf(node), range);
+        return readShellProperty(node, name, range);
     if (auto const effects = effectsOfLanguageName(name))
         return useLanguageFunction(node, *effects);
     auto known = _builtins.find(name);
@@ -172,28 +172,39 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
     return useKnown(node, known->second, name);
 }
 
+ModuleValue const* EffectWalk::valueOf(ImportRef const& import) const
+{
+    auto const module = _modules.find(import.module);
+    if (module == _modules.end())
+        return nullptr;
+    auto const value = module->second->values.find(import.name);
+    return value == module->second->values.end() ? nullptr : &value->second;
+}
+
+bool EffectWalk::isProperty(ImportRef const& import) const
+{
+    auto const* const value = valueOf(import);
+    return value != nullptr && value->kind != ValueKind::Value;
+}
+
 EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
 {
     auto const [entry, isNew] = _imports.try_emplace(import);
     if (!isNew)
         return entry->second ? &*entry->second : nullptr;
-    auto const module = _modules.find(import.module);
-    if (module == _modules.end())
+    auto const* const value = valueOf(import);
+    if (value == nullptr || !value->type)
         return nullptr;
-    auto const value = module->second->values.find(import.name);
-    if (value == module->second->values.end() || !value->second.type)
-        return nullptr;
-    auto const& type = *value->second.type;
+    auto const& type = *value->type;
     auto const count = static_cast<uint32_t>(type.variables.size());
     entry->second = KnownName {
         .type = { .types = &type.types,
                   .type = type.type,
-                  .arrows = value->second.effects ? arrowsFrom(value->second.effects->type)
-                                                  : std::vector<ArrowEffects> {},
+                  .arrows = value->effects ? arrowsFrom(value->effects->type) : std::vector<ArrowEffects> {},
                   .isMixed = false },
         .variables = std::views::iota(uint32_t { 0 }, count) | std::ranges::to<std::vector>(),
-        .kind = value->second.arity > 0 ? DefinitionKind::Function : DefinitionKind::Value,
-        .fixedArguments = value->second.fixedArguments,
+        .kind = value->arity > 0 ? DefinitionKind::Function : DefinitionKind::Value,
+        .fixedArguments = value->fixedArguments,
         .definition = {},
     };
     return &*entry->second;
@@ -201,11 +212,11 @@ EffectWalk::KnownName const* EffectWalk::importedName(ImportRef const& import)
 
 EffectWalk::Value EffectWalk::useImport(syntax::NodeId node, ImportRef const& import, SourceRange range)
 {
+    if (isProperty(import))
+        return readImportedProperty(node, import, range);
     auto const* const known = importedName(import);
     if (known == nullptr)
         return {};
-    if (_modules.at(import.module)->values.find(import.name)->second.kind != ValueKind::Value)
-        return readProperty(import.name, typeOf(node), range);
     return useKnown(node, *known, import.name);
 }
 
@@ -682,7 +693,7 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
     auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
     if (builtin != nullptr && _catalogue.findProperty(builtin->name) != nullptr)
     {
-        writeProperty(builtin->name, value, left.range);
+        writeShellProperty(builtin->name, value, left.range);
         return {};
     }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target))
@@ -690,7 +701,7 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
         auto const& binding = _file.resolved.bindings[std::to_underlying(topLevel->binding)];
         if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
         {
-            writeProperty(binding.name, value, left.range);
+            writeOwnProperty(topLevel->binding, { value, node.right->range }, left);
             return {};
         }
         if (isVariable(*target))
@@ -700,10 +711,9 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
         }
     }
     if (auto const* const import = target == nullptr ? nullptr : std::get_if<ImportRef>(target))
-        if (importedName(*import) != nullptr
-            && _modules.at(import->module)->values.find(import->name)->second.kind != ValueKind::Value)
+        if (isProperty(*import))
         {
-            writeProperty(import->name, value, left.range);
+            writeImportedProperty(*import, value, left.range);
             return {};
         }
 
@@ -788,21 +798,23 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::If const& 
 }
 
 void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
-                          ShapeId subject,
+                          syntax::Expr const& subject,
+                          ShapeId shape,
                           std::vector<std::pair<ShapeId, SourceRange>>& values)
 {
     for (auto const& arm: arms)
     {
-        bind(*arm.pattern, subject);
+        bind(*arm.pattern, shape);
         walkIfAny(arm.guard);
         values.emplace_back(walk(*arm.body).shape, arm.body->range);
+        finishNewValues(*arm.pattern, subject);
     }
 }
 
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Match const& node)
 {
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
-    walkArms(node.arms, walk(*node.subject).shape, values);
+    walkArms(node.arms, *node.subject, walk(*node.subject).shape, values);
     return { .shape = join(expr.id, values) };
 }
 
@@ -825,7 +837,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::TryWith co
 
     auto values = std::vector<std::pair<ShapeId, SourceRange>> {};
     values.emplace_back(isWrapped ? _shapes.part(body, 0) : body, node.body->range);
-    walkArms(node.arms, handled, values);
+    walkArms(node.arms, *node.body, handled, values);
     return { .shape = join(expr.id, values) };
 }
 

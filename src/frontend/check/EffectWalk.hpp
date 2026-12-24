@@ -121,6 +121,13 @@ class EffectWalk
         ShapeId shape { PlainShape };           ///< Its type, once it is finished.
     };
 
+    /// Where a program stands in a command.
+    enum class StagePlace : uint8_t
+    {
+        First, ///< It has the input of the shell, unless a redirect gives it another one.
+        Later, ///< It gets the output of what stands in front of it.
+    };
+
     /// What a function or `try` can be left with before its end.
     struct Exit
     {
@@ -184,6 +191,11 @@ class EffectWalk
     [[nodiscard]] ShapeId resultOf(syntax::Expr const& body,
                                    std::optional<typedtree::TypeId> type,
                                    std::function<Value()> const& visit);
+    /// @return A definition at the top level whose shape is finished. The graph has to be solved.
+    [[nodiscard]] KnownName knownName(syntax::Pattern const& pattern,
+                                      ShapeId shape,
+                                      typedtree::TypeId type,
+                                      DefinitionKind kind) const;
     /// Reads off the types of finished definitions at the top level.
     void finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
     void define(syntax::Let const& let, Level level);
@@ -272,6 +284,8 @@ class EffectWalk
     [[nodiscard]] Value useCase(syntax::NodeId node, CaseRef const& target);
     [[nodiscard]] Value useConversion(syntax::NodeId node, TypeRef const& type, ShapeKind result);
     [[nodiscard]] KnownName const* importedName(ImportRef const& import);
+    [[nodiscard]] ModuleValue const* valueOf(ImportRef const& import) const;
+    [[nodiscard]] bool isProperty(ImportRef const& import) const;
 
     [[nodiscard]] Value member(syntax::Expr const& expr,
                                syntax::Field const& node,
@@ -283,8 +297,11 @@ class EffectWalk
     void walkFields(std::span<syntax::FieldInit const> fields,
                     std::optional<typedtree::TypeId> type,
                     ShapeId whole);
+    /// @param subject The expression that the arms look at, or the body of a `try`.
+    /// @param shape The shape of what they get.
     void walkArms(std::span<syntax::Arm const> arms,
-                  ShapeId subject,
+                  syntax::Expr const& subject,
+                  ShapeId shape,
                   std::vector<std::pair<ShapeId, SourceRange>>& values);
 
     // }}}
@@ -293,14 +310,39 @@ class EffectWalk
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::CommandExpr const& node);
     void walkArgument(syntax::CommandArgument const& argument);
 
-    /// @param type The type of the property.
-    /// @return Its value. What a function in it does is not known.
-    [[nodiscard]] Value readProperty(std::string name,
-                                     std::optional<typedtree::TypeId> type,
-                                     SourceRange range);
-    void writeProperty(std::string name, ShapeId value, SourceRange range);
+    /// @return What the program itself does.
+    typedtree::EffectSet walkProgram(syntax::ProgramStage const& stage, StagePlace place);
+
+    /// Reads a property of this file: calls its `get`.
+    /// @param node The name in the expression.
+    [[nodiscard]] Value readOwnProperty(syntax::NodeId node, typedtree::BindingId binding, SourceRange range);
+    /// Sets a property of this file: gives the value to its `set`.
+    /// @param value The shape of the value, and where it stands.
+    /// @param property The name in front of the `<-`.
+    void writeOwnProperty(typedtree::BindingId binding,
+                          std::pair<ShapeId, SourceRange> const& value,
+                          syntax::Expr const& property);
+    [[nodiscard]] Value readShellProperty(syntax::NodeId node, std::string name, SourceRange range);
+    void writeShellProperty(std::string const& name, ShapeId value, SourceRange range);
+    [[nodiscard]] Value readImportedProperty(syntax::NodeId node, ImportRef const& import, SourceRange range);
+    void writeImportedProperty(ImportRef const& import, ShapeId value, SourceRange range);
+    /// Reads a property of which nothing is known, nor what a function in it does.
+    [[nodiscard]] Value readUnknownProperty(syntax::NodeId node, std::string name, SourceRange range);
+    /// Sets a property whose code is not in this file.
+    /// @param effects What its `set` does, without the functions in the value.
+    void writeForeignProperty(std::string const& name,
+                              typedtree::EffectSet effects,
+                              ShapeId value,
+                              SourceRange range);
+
+    /// @return What finishing the value of a name does; nothing if nobody has to finish it, or if its type is
+    /// not known.
+    [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfFinishing(syntax::NodeId pattern) const;
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
+    /// An arm finishes the values that it names, unless something else still has them. Whether the arm gives
+    /// them on is not looked at.
+    void finishNewValues(syntax::Pattern const& pattern, syntax::Expr const& subject);
     /// `let export`: the value is also an environment variable.
     void exportVariable(syntax::Pattern const& pattern);
 

@@ -291,6 +291,7 @@ if(ENDO_TESTING)
         check/EffectGraph_test.cpp
         check/EffectInference_test.cpp
         check/EffectScheme_test.cpp
+        check/EffectWalkCommand_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
