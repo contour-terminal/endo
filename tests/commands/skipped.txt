@@ -1,0 +1,5 @@
+data_find.endo  until the commands know data words
+data_input.endo  until the commands know data words
+data_kill.endo  until the commands know data words
+data_names.endo  until the commands know data words
+data_rm.endo  until the commands know data words
