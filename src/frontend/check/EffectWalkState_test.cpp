@@ -147,6 +147,93 @@ TEST_CASE("EffectWalkState: a ref that others can reach is state", "[frontend][e
     CHECK(textOf(hidden.effects.bodies.at(nodeOf(hidden, "counter")).effects) == "state");
 }
 
+TEST_CASE("EffectWalkState: a text of a ref reads it", "[frontend][effects]")
+{
+    checkArrows({
+        { "let f (r: ref<i64>) = $\"{r}\"\n", "f", "state" },
+        { "let f (r: ref<i64>) = toText r\n", "f", "state" },
+        { "let f (r: ref<i64>) = println r\n", "f", "console, state" },
+        { "let f (r: ref<i64>) = r |> toText\n", "f", "state" },
+        { "let f (r: ref<i64>) = toText (Some [(r, 1)])\n", "f", "state" },
+        { "type C = { n: ref<i64> }\nlet f (c: C) = toText c\n", "f", "state" },
+        { "type C =\n    | Empty\n    | Full of ref<i64>\nlet f (c: C) = $\"{c}\"\n", "f", "state" },
+        { "let f (rs: list<ref<i64>>) = rs |> map toText\n", "f", "state" },
+        { "let show x = toText x\nlet f (r: ref<i64>) = show r\n", "f", "state" },
+        { "let f (r: ref<i64>) =\n    let show x = $\"{x}\"\n    show r\n", "f", "state" },
+        // What it gives reads the ref as well.
+        { "let later x = fun () -> toText x\nlet f (r: ref<i64>) = later r\n", "f", "state; state" },
+        { "let later x = [fun () -> toText x]\nlet f (r: ref<i64>) = later r\n", "f", "state; state" },
+        { "let f (r: ref<i64>) =\n    let later x = fun () -> toText x\n    later r\n", "f", "state; state" },
+        { "let f () =\n    let n = ref 0\n    let show () = $\"{n}\"\n    show\n", "f", "state; state" },
+        // Without the last argument, nothing is read.
+        { "let show (a: str) x = toText x\nlet f = show \"a\"\nlet g (r: ref<i64>) = f r\n", "g", "state" },
+        // Only its value, or no ref at all.
+        { "let f (n: i64) = $\"{n}\"\n", "f", "none" },
+        { "let f x = toText x\n", "f", "none" },
+        { "let show x = toText x\nlet f (n: i64) = show n\n", "f", "none" },
+        { "let f (n: i64) =\n    let r = ref n\n    $\"{r.value}\"\n", "f", "none" },
+        // The text of these does not look into them.
+        { "let f (g: unit -> ref<i64>) = $\"{g}\"\n", "f", "none; + 0" },
+        { "let f (l: lazy<ref<i64>>) = $\"{l}\"\n", "f", "none" },
+    });
+    CHECK(mismatchesOf(analysed("let total = ref 0\nlet l = lazy $\"{total}\"\n"))
+          == "2:17 Lazy given state allowed none\n");
+    // A call back gets a function that reads it.
+    CHECK(arrowsOf(analysed("let give x (k: (unit -> str) -> unit) = k (fun () -> toText x)\n"
+                            "let f (r: ref<i64>) = give r\n"),
+                   "f")
+              .contains("state"));
+    // Of a type that is too deep to look at all of it, the answer is yes.
+    CHECK(
+        arrowsOf(
+            analysed("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\nlet f (t: T<i64>) = toText t\n"),
+            "f")
+        == "state");
+}
+
+TEST_CASE("EffectWalkState: nothing else looks into a ref", "[frontend][effects]")
+{
+    // Comparing and sorting needs types without refs.
+    for (auto const* const code: { "let f (a: ref<i64>) (b: ref<i64>) = a == b\n",
+                                   "let f (a: ref<i64>) (b: ref<i64>) = [a] != [b]\n",
+                                   "let f (a: ref<i64>) (b: ref<i64>) = a < b\n",
+                                   "type C = { n: ref<i64> }\nlet f (a: C) (b: C) = a == b\n",
+                                   "let f (a: ref<i64>) = max a a\n",
+                                   "let f (a: ref<i64>) = sort [a]\n",
+                                   "let f (a: ref<i64>) = distinct [a]\n",
+                                   "let f (a: ref<i64>) = groupBy (fun _ -> a) [1]\n" })
+    {
+        INFO(code);
+        CHECK_FALSE(inferred(code).diagnostics.empty());
+    }
+}
+
+TEST_CASE("EffectWalkState: a ref leaves in whatever holds the function", "[frontend][effects]")
+{
+    checkArrows({
+        { "type B<'a> = { v: 'a }\n"
+          "let keep (g: unit -> i64) = { v = g }\n"
+          "let f () =\n    let n = ref 0\n    keep (fun () -> n.value)\n",
+          "f",
+          "state; state" },
+        { "let f () =\n"
+          "    let n = ref 0\n"
+          "    let rec a = fun i -> (if i == 0 then 0 else b (i - 1))\n"
+          "    and b = fun i -> (if i == 0 then n.value else a (i - 1))\n"
+          "    a\n",
+          "f",
+          "state; state" },
+    });
+    auto const file = analysed("type W<'a> = (list<'a>) where true\n"
+                               "let f (): W<list<(unit -> unit)>> =\n"
+                               "    let n = ref 0\n"
+                               "    W [[fun () -> n <- 1]]\n");
+    CHECK(arrowsOf(file, "f") == "state; none");
+    REQUIRE(file.effects.mismatches.size() == 1);
+    CHECK(toString(file.effects.mismatches.front().given) == "state");
+    CHECK(file.effects.mismatches.front().kind == EffectMismatch::Kind::Written);
+}
+
 TEST_CASE("EffectWalkState: a field has to say that it changes a ref", "[frontend][effects]")
 {
     constexpr auto Make = std::string_view { "let make () =\n"

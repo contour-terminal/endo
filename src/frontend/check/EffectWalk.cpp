@@ -50,7 +50,16 @@ EffectWalk::EffectWalk(TypedFile const& file,
     _endings { endings },
     _catalogue { catalogue },
     _shapes { file, imported, _graph },
-    _topLevel(file.resolved.bindings.size())
+    _topLevel(file.resolved.bindings.size()),
+    _refHolders { file,
+                  imported,
+                  [this](typedtree::Type const& type) {
+                      auto const* const named = std::get_if<typedtree::NamedType>(&type);
+                      // One that is not known can hold anything.
+                      return std::holds_alternative<typedtree::RefType>(type)
+                             || (named != nullptr && !_shapes.isResolved(*named));
+                  },
+                  HeldTypes::InDoubt::Yes }
 {
     for (auto const& module: imported | std::views::values)
         _modules.emplace(module->name, module.get());
@@ -76,6 +85,7 @@ EffectsOfFile EffectWalk::run() &&
         _result.bodies.insert_or_assign(body.pattern, effectsOf(body, edgesTo.at(body.node)));
     _result.main = effectsOf({ .pattern = {}, .node = main, .definition = {} }, edgesTo.at(main));
     _result.mismatches = mismatches();
+    _result.notKnown = _shapes.unknownPlaces();
     return std::move(_result);
 }
 
@@ -147,6 +157,14 @@ void EffectWalk::countEnding(std::unordered_map<syntax::NodeId, EndingOf> const&
                  known->second.measure.empty() ? EffectCount::Both : EffectCount::Declared);
 }
 
+void EffectWalk::countRecursion(syntax::NodeId function, std::string name, SourceRange range)
+{
+    if (_endings.functions.contains(function))
+        countEnding(_endings.functions, function, CauseKind::Recursion, std::move(name));
+    else if (_recursive.contains(function) && !_endings.straight.contains(function))
+        countEffects({ Effect::Diverge }, CauseKind::Recursion, std::move(name), range);
+}
+
 ShapeId EffectWalk::join(syntax::NodeId node, std::span<std::pair<ShapeId, SourceRange> const> values)
 {
     auto const all = _shapes.fresh(typeOf(node));
@@ -161,7 +179,11 @@ ShapeId EffectWalk::join(syntax::NodeId node, std::span<std::pair<ShapeId, Sourc
 void EffectWalk::visitAll(std::span<syntax::StmtPtr const> statements, Level level)
 {
     for (auto const& statement: statements)
+    {
+        auto const around = _shapes.lookAt(statement->range);
         std::visit([&](auto const& node) { visit(*statement, node, level); }, statement->node);
+        _shapes.lookAt(around);
+    }
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::ExprStmt const& node, Level /*level*/)
@@ -184,7 +206,10 @@ void EffectWalk::visit(syntax::Stmt const& statement, syntax::While const& node,
 {
     std::ignore = walk(*node.condition);
     std::ignore = walk(*node.body);
-    countEnding(_endings.loops, statement.id, CauseKind::Loop, {});
+    if (_endings.loops.contains(statement.id))
+        countEnding(_endings.loops, statement.id, CauseKind::Loop, {});
+    else // Nothing says that it ends.
+        countEffects({ Effect::Diverge }, CauseKind::Loop, {}, statement.range);
 }
 
 void EffectWalk::visit(syntax::Stmt const& /*statement*/, syntax::For const& node, Level /*level*/)
@@ -245,7 +270,9 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
     };
     if (auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node))
     {
-        auto own = shape;
+        auto const around = _shapes.lookAt(pattern.range);
+        auto own = shape = _shapes.checked(shape, typeOf(pattern.id));
+        _shapes.lookAt(around);
         if (_alternatives != nullptr)
             own = _alternatives->at(name->name);
         else if (binding == Binding::Copied)
@@ -271,7 +298,7 @@ void EffectWalk::bind(syntax::Pattern const& pattern, ShapeId shape, Binding bin
         {
             auto const shapes =
                 named == nullptr ? std::vector<ShapeId> {} : _shapes.field(*named, shape, field.name);
-            bind(*field.pattern, shapes.empty() ? PlainShape : shapes.front(), binding);
+            bind(*field.pattern, shapes.empty() ? _shapes.unknownShape() : shapes.front(), binding);
         }
     }
     else if (auto const* const constructor = std::get_if<syntax::ConstructorPattern>(&pattern.node))
@@ -298,7 +325,8 @@ void EffectWalk::bindContent(syntax::Pattern const& pattern,
         return;
     if (ref->type.module != BuiltinModule)
     {
-        bind(*node.argument, _shapes.content(*ref, shape).value_or(PlainShape));
+        auto const content = _shapes.content(*ref, shape);
+        bind(*node.argument, content ? *content : _shapes.unknownShape());
         return;
     }
     // The content of `Error` is the second part of the type, that of all others the first.
@@ -403,7 +431,10 @@ EffectWalk::Head EffectWalk::headOf(syntax::Binding const& binding, syntax::Let 
         head.arrow = _graph.addNode();
         if (binding.clauses.uses)
             _graph.add(head.arrow, effectsIn(*binding.clauses.uses), count);
-        _shapes.connect({ .from = head.body, .to = head.arrow, .count = EffectCount::Real });
+        // In a local function, what is not known are parameters of the function around it.
+        _shapes.connect({ .from = head.body,
+                          .to = head.arrow,
+                          .count = isTopLevel ? EffectCount::Real : EffectCount::RealAndUnknown });
         for (auto const parameter: head.parameters)
             _shapes.forEachArrow(
                 parameter, ArrowPosition::Taken, [&](EffectNode node, ArrowPosition position) {
@@ -452,6 +483,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     auto const around = _definition;
     if (head.locals)
         _definition = head.pattern;
+    auto const variablesAround = enterGeneric(head.pattern, head.locals ? Level::Top : Level::Local);
     swapLocals(head);
     inBody(head.body, [&] {
         auto const value =
@@ -460,15 +492,45 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
             _shapes.flow(value, head.result, binding.body->range);
         else
             head.result = value;
-        countEnding(_endings.functions, head.pattern, CauseKind::Recursion, head.name);
+        countRecursion(head.pattern, head.name, binding.target->range);
         return head.result;
     });
     swapLocals(head);
+    _localVariables = variablesAround;
     _definition = around;
     head.shape = functionShape(head);
 }
 
-void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& let, Level level)
+std::set<uint32_t> EffectWalk::enterGeneric(syntax::NodeId pattern, Level level)
+{
+    auto around = _localVariables;
+    if (level == Level::Local)
+        _localVariables.insert_range(variablesOf(pattern));
+    return around;
+}
+
+ShapeId EffectWalk::shareInGroup(syntax::Binding const& binding)
+{
+    // Whether it is a function does not matter in its group: what each arrow does comes from its definition.
+    auto const shape = _shapes.fresh(typeOf(binding.target->id));
+    share(binding,
+          { .shape = shape, .variables = {}, .kind = DefinitionKind::Function, .fixedArguments = {} });
+    return shape;
+}
+
+void EffectWalk::share(syntax::Binding const& binding, SharedName name)
+{
+    auto const* const target = targetOf(binding.target->id);
+    if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target))
+        _group.insert_or_assign(topLevel->binding, std::move(name));
+    else
+        define(*binding.target, std::move(name));
+}
+
+void EffectWalk::visitValue(syntax::Binding const& binding,
+                            syntax::Let const& let,
+                            Level level,
+                            std::optional<ShapeId> own)
 {
     auto const& target = *binding.target;
     auto const isFunction = isLambda(*binding.body);
@@ -485,25 +547,14 @@ void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& l
     if (isFunction && level == Level::Top)
         _definition = target.id;
 
-    auto own = std::optional<ShapeId> {};
-    if (let.recursion == syntax::Recursion::Recursive)
-    {
-        // It can use itself. Its kind does not matter in there.
-        own = _shapes.fresh(typeOf(target.id));
-        auto const name = SharedName {
-            .shape = *own, .variables = {}, .kind = DefinitionKind::Function, .fixedArguments = {}
-        };
-        if (topLevel != nullptr)
-            _group.insert_or_assign(topLevel->binding, name);
-        else
-            define(target, name);
-    }
     if (hasOwnLocals)
         std::swap(_locals, locals);
+    auto const variablesAround = enterGeneric(target.id, level);
     auto const made = newRef(binding, let, level);
     auto shape = made ? made->first : walk(*binding.body).shape;
     if (hasOwnLocals)
         std::swap(_locals, locals);
+    _localVariables = variablesAround;
     _lambdaName.reset();
     _definition = around;
     if (binding.type)
@@ -545,32 +596,40 @@ void EffectWalk::define(syntax::Let const& let, Level level)
     for (auto const& binding: let.bindings)
         if (isFunction(binding))
             heads.emplace_back(&binding, headOf(binding, let, level));
-    auto const share = [&](syntax::Binding const& binding, Head const& head, ShapeId shape) {
-        auto name = SharedName { .shape = shape,
-                                 .variables = variablesOf(binding.target->id),
-                                 .kind = DefinitionKind::Function,
-                                 .fixedArguments = head.fixedArguments };
-        auto const* const target = targetOf(binding.target->id);
-        auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
-        if (topLevel != nullptr)
-            _group.insert_or_assign(topLevel->binding, std::move(name));
-        else
-            define(*binding.target, std::move(name));
+    auto const shareFunction = [&](syntax::Binding const& binding, Head const& head, ShapeId shape) {
+        share(binding,
+              { .shape = shape,
+                .variables = variablesOf(binding.target->id),
+                .kind = DefinitionKind::Function,
+                .fixedArguments = head.fixedArguments });
     };
+    // All of a group are there before the first body, in whatever order they stand.
+    auto shared = std::unordered_map<syntax::NodeId, ShapeId> {};
     if (isRecursive)
+    {
+        for (auto const& binding: let.bindings)
+            _recursive.insert(binding.target->id);
         for (auto const& [binding, head]: heads)
-            share(*binding, head, functionShape(head));
+            shareFunction(*binding, head, functionShape(head));
+        for (auto const& binding: let.bindings)
+            if (!isFunction(binding))
+                shared.emplace(binding.target->id, shareInGroup(binding));
+    }
 
     for (auto& [binding, head]: heads)
         visitFunction(*binding, head);
     for (auto const& binding: let.bindings)
         if (!isFunction(binding))
-            visitValue(binding, let, level);
+        {
+            auto const own = shared.find(binding.target->id);
+            visitValue(
+                binding, let, level, own == shared.end() ? std::nullopt : std::optional { own->second });
+        }
     if (level == Level::Local)
     {
         if (!isRecursive)
             for (auto const& [binding, head]: heads)
-                share(*binding, head, head.shape);
+                shareFunction(*binding, head, head.shape);
         return;
     }
 
@@ -589,14 +648,15 @@ void EffectWalk::define(syntax::Let const& let, Level level)
 EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
                                             ShapeId shape,
                                             typedtree::TypeId type,
-                                            DefinitionKind kind) const
+                                            DefinitionKind kind)
 {
     auto const binding = std::get<TopLevelRef>(*targetOf(pattern.id)).binding;
     return { .type = _shapes.typeOf(shape, type, pattern.id),
              .variables = variablesOf(pattern.id),
              .kind = kind,
              .fixedArguments = _file.resolved.bindings[std::to_underlying(binding)].fixedArguments,
-             .definition = pattern.id };
+             .definition = pattern.id,
+             .arity = _file.resolved.bindings[std::to_underlying(binding)].arity };
 }
 
 void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names)
@@ -608,7 +668,8 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
         auto const binding = std::get<TopLevelRef>(*targetOf(pattern->id)).binding;
         auto const type = typeOf(pattern->id);
         if (!type)
-            continue;
+            continue; // Each use of it finds nothing, and so is not known.
+        auto const around = _shapes.lookAt(pattern->range);
         auto const& resolved = _file.resolved.bindings[std::to_underlying(binding)];
         _topLevel[std::to_underlying(binding)] = knownName(
             *pattern,
@@ -623,6 +684,7 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
                              isPrivate ? _file.types : exported->second.types,
                              isPrivate ? *type : exported->second.type,
                              pattern->id));
+        _shapes.lookAt(around);
     }
 }
 
@@ -674,8 +736,9 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
     auto const& value = _graph.value(body.node);
     auto result = BodyEffects {
         .effects = { .own = value.declared,
-                     .ofParameters = body.definition ? _shapes.parametersIn(body.node, *body.definition)
-                                                     : std::vector<uint32_t> {} },
+                     .ofParameters = body.definition == body.pattern
+                                         ? _shapes.parametersIn(body.node, body.pattern)
+                                         : std::vector<uint32_t> {} },
         .complete = value.real,
         .causes = {},
     };
@@ -725,21 +788,27 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
     {
         auto const& edge = _graph.edges()[index];
         auto const* const limit = _graph.isFixed(edge.to) ? _shapes.limitOf(edge.to) : nullptr;
-        if (limit == nullptr)
+        if (limit == nullptr || edge.kind == EffectEdgeKind::Grant)
             continue;
         auto const& given = _graph.value(edge.from);
-        auto tooMuch = given.declared - typedtree::withImplied(limit->allowed);
+        // With what the use of a definition has added.
+        auto const& taken = _graph.value(edge.to);
+        auto const allowed = typedtree::withImplied(taken.declared);
+        auto tooMuch = given.declared - allowed;
         auto const ref = _refsInBodies.find(EffectEdgeId { index });
         // Which ref it is says more than the effect.
         if (ref != _refsInBodies.end())
             tooMuch = tooMuch - EffectSet { Effect::State };
-        if (tooMuch.empty() && given.unknowns.empty() && ref == _refsInBodies.end())
+        // Where everything is allowed, nothing has to be known.
+        auto const isUnknownWrong = !std::ranges::includes(taken.unknowns, given.unknowns)
+                                    && !typedtree::withImplied(NotKnownEffects).isSubsetOf(allowed);
+        if (tooMuch.empty() && !isUnknownWrong && ref == _refsInBodies.end())
             continue;
         auto const& range = _shapes.placeOf(edge).range;
         auto mismatch = EffectMismatch { .kind = limit->kind,
                                          .range = range,
                                          .given = {},
-                                         .allowed = limit->allowed,
+                                         .allowed = taken.declared,
                                          .taker = limit->taker,
                                          .what = {},
                                          .helper = {},
@@ -753,7 +822,10 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         {
             mismatch.reason = EffectMismatch::Reason::Parameter;
             // `_` stands for a parameter without a name.
-            auto const& name = _shapes[given.unknowns.front()].name;
+            auto const unknown = std::ranges::find_if_not(given.unknowns, [&](EffectUnknown each) {
+                return std::ranges::binary_search(taken.unknowns, each);
+            });
+            auto const& name = _shapes[*unknown].name;
             mismatch.what = name.empty() ? "_" : name;
         }
         else
@@ -766,6 +838,15 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         }
         found.push_back(std::move(mismatch));
     }
+    if (auto const& place = _shapes.tooLargePlace())
+        found.push_back({ .kind = EffectMismatch::Kind::TooLarge,
+                          .range = *place,
+                          .given = {},
+                          .allowed = {},
+                          .taker = {},
+                          .what = {},
+                          .helper = {},
+                          .written = {} });
     auto const keyOf = [](EffectMismatch const& each) {
         return std::tie(each.range, each.kind, each.taker, each.what);
     };

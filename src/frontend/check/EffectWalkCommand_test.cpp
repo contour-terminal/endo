@@ -238,4 +238,42 @@ TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][
                             "    | None -> ()\n"),
                    "f")
           == "none");
+    // The parts of a tuple are looked at one by one.
+    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
+                            "    let get () = Some h\n"
+                            "    match (get (), 1) with\n"
+                            "    | (Some x, _) -> ()\n"
+                            "    | (None, _) -> ()\n"),
+                   "f")
+          == "fs.write");
+    CHECK(arrowsOf(analysed("let f (o: option<FileHandle>) =\n"
+                            "    match (o, 1) with\n"
+                            "    | (Some x, _) -> ()\n"
+                            "    | (None, _) -> ()\n"),
+                   "f")
+          == "none");
+    // A local function that is generic may be used for a handle.
+    CHECK(arrowsOf(analysed("let f (h: FileHandle) =\n"
+                            "    let look get =\n"
+                            "        match get () with\n"
+                            "        | Some x -> 1\n"
+                            "        | None -> 0\n"
+                            "    look (fun () -> Some h)\n"),
+                   "f")
+          == "process, state");
+    CHECK(arrowsOf(analysed("let f xs =\n    match head xs with\n    | Some x -> 1\n    | None -> 0\n"), "f")
+          == "none");
+}
+
+TEST_CASE("EffectWalkCommand: what finishes a value may not be known", "[frontend][effects]")
+{
+    auto const source = inferred("let finish (h: FileHandle): unit = (let use same = h in ())\n");
+    auto const effectsWith = [&](Catalogue const& catalogue) {
+        auto const effects = inferEffects(source.file, {}, catalogue, {});
+        return toString(effects.bodies.at(source.file.resolved.bindings.back().node).complete);
+    };
+    CHECK(effectsWith(Catalogue::builtIn()) == "fs.write");
+    auto const empty = Catalogue::load({});
+    REQUIRE(empty.has_value());
+    CHECK(effectsWith(*empty) == "process, state");
 }

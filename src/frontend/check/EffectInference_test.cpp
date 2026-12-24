@@ -10,12 +10,14 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/EffectInference.hpp>
+#include <frontend/check/Endings.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/ProcessorTime_testing.hpp>
 #include <frontend/check/TestEffects.hpp>
@@ -263,6 +265,238 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
     CHECK(written.effects.mismatches.front().written->column == 13);
 }
 
+TEST_CASE("EffectInference: functions in records and unions with type parameters", "[frontend][effects]")
+{
+    auto const box = [](std::string_view rest) {
+        return std::format("type Box<'a> = {{ value: 'a }}\n"
+                           "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a\n"
+                           "type Sink<'a> = {{ put: 'a -> unit uses console }}\n"
+                           "type Cell<'a> = {{ get: unit -> 'a; put: 'a -> unit }}\n"
+                           "let loud (s: str) = println s\n"
+                           "let quiet (s: str) = ()\n{}",
+                           rest);
+    };
+
+    /// What follows those types, what the top-level code does, and the mismatches.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view effects;
+        std::string_view mismatches = {};
+    };
+
+    auto const rows = std::vector<Row> {
+        // What a definition returns has the effects of its parameters.
+        { "let mk (f: str -> unit) = { value = f }\n(mk loud).value \"a\"\n", "console" },
+        { "let mk (f: str -> unit) = { value = f }\n(mk quiet).value \"a\"\n", "none" },
+        { "let mk (f: str -> unit) = Some { value = f }\n"
+          "match mk loud with\n| Some b -> b.value \"a\"\n| None -> ()\n",
+          "console" },
+        { "let mk (f: str -> unit) = Node (Leaf, fun () -> f \"x\")\n"
+          "match mk loud with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
+          "console" },
+        { "let mk (f: str -> unit) (g: str -> unit) (c: bool) = if c then { value = f } else { value = g }\n"
+          "(mk quiet loud true).value \"a\"\n",
+          "console" },
+        { "let action step = { value = fun () -> step \"a\" }\n"
+          "let runAll actions = for a in actions do a.value ()\n"
+          "runAll [action loud]\n",
+          "console" },
+        // A type whose parameter is given and taken.
+        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\n((mk loud).get ()) \"a\"\n",
+          "console" },
+        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nlet c = mk quiet\nc.put loud\n",
+          "none",
+          "11:7 Argument given console allowed none taker c\n" },
+        // No value of such a type can be changed, so one that does less fits.
+        { "let all = [{ value = loud }; { value = quiet }]\nfor b in all do b.value \"a\"\n", "console" },
+        { "let a = { value = loud }\nlet b = { value = quiet }\nlet all = [a; b]\n"
+          "for b in all do b.value \"a\"\n",
+          "console" },
+        { "let show (b: Box<(str -> unit uses console)>) = b.value \"a\"\nlet b = { value = quiet }\nshow "
+          "b\n",
+          "console" },
+        { "let show (b: Box<(str -> unit uses none)>) = b.value \"a\"\nlet b = { value = loud }\nshow b\n",
+          "none",
+          "11:6 Argument given console allowed none taker show\n" },
+        // Here the direction is the other one.
+        { "let run (s: Sink<(str -> unit uses none)>) = ()\n"
+          "let s: Sink<(str -> unit uses console)> = { put = fun f -> f \"a\" }\nrun s\n",
+          "none" },
+        { "let run (s: Sink<(str -> unit uses console)>) = s.put loud\n"
+          "let s: Sink<(str -> unit uses none)> = { put = fun f -> f \"a\" }\nrun s\n",
+          "console",
+          "11:5 Argument given console allowed none taker s\n" },
+    };
+    for (auto const& [rest, effects, mismatches]: rows)
+    {
+        auto const source = box(rest);
+        INFO(source);
+        auto const file = analysed(source);
+        CHECK(mainOf(file) == effects);
+        CHECK(mismatchesOf(file) == mismatches);
+        CHECK(file.effects.notKnown.empty());
+    }
+
+    // What the file really does goes the same way.
+    auto const real = analysed("type Box<'a> = { value: 'a }\n"
+                               "let say (s: str): unit = println s\n"
+                               "let private b = { value = say }\n"
+                               "let private f () = b.value \"a\"\n",
+                               {},
+                               endo::typedtree::FileKind::Module);
+    CHECK(toString(real.effects.bodies.at(nodeOf(real, "f")).complete) == "console");
+}
+
+TEST_CASE("EffectInference: a type that stands for another one, with parameters", "[frontend][effects]")
+{
+    constexpr auto Types = std::string_view { "type W<'a> = (list<'a>) where true\n"
+                                              "type O<'a> = (option<'a>) where true\n"
+                                              "type Two<'a, 'b> = (W<('a, 'b)>) where true\n"
+                                              "type Twice<'a> = (('a, 'a)) where true\n"
+                                              "let say (s: str) = (let _ = println s in s)\n" };
+    auto const fileWith = [&](std::string_view rest) {
+        auto file = analysed(std::format("{}{}", Types, rest));
+        CHECK(file.effects.notKnown.empty());
+        return file;
+    };
+    auto const good = [&](std::string_view rest, std::string_view arrows) {
+        INFO(rest);
+        auto const file = fileWith(rest);
+        CHECK(arrowsOf(file, "f") == arrows);
+        CHECK(mismatchesOf(file).empty());
+    };
+    good("let f: W<(str -> str uses console)> = W [say]\n", "console");
+    good("let f: W<list<(str -> str uses console)>> = W [[say]]\n", "console");
+    good("let f: Two<i64, (str -> str uses console)> = Two (W [(1, say)])\n", "console");
+    good("let f: Twice<(str -> str uses console)> = Twice (trim, say)\n", "console");
+    good("let f = Twice (trim, say)\n", "console");
+    good("let f (h: O<(str -> str)>) = 1\n", "none; none");
+    good("let f (h: O<(str -> str uses console)>) = 1\n", "none; console");
+    good("let f (h: O<(str -> str uses none)>) = 1\nignore (f (O (Some trim)))\n", "none; none");
+    good("let f (h: W<(str -> str uses console)>) =\n    for g in h do ignore (g \"a\")\n",
+         "console; console");
+
+    CHECK(mismatchesOf(fileWith("let hs: O<list<(str -> str)>> = O (Some [say])\n"))
+          == "6:33 Written given console allowed none taker hs\n");
+    CHECK(mismatchesOf(fileWith("let f (h: O<(str -> str)>) = 1\nignore (f (O (Some say)))\n"))
+          == "7:11 Argument given console allowed none taker f\n");
+    CHECK(
+        mainOf(fileWith("let hs: W<(str -> str uses console)> = W [say]\nfor h in hs do ignore (h \"a\")\n"))
+        == "console");
+
+    // The same from another module.
+    auto exports = exportsOf({ { .name = "Tools",
+                                 .source = "type W<'a> = (list<'a>) where true\n"
+                                           "let hs: W<(str -> str uses console)> = W []\n" } });
+    auto const tools = analysed("type W<'a> = (list<'a>) where true\n"
+                                "let hs: W<(str -> str uses console)> = W []\n",
+                                {},
+                                endo::typedtree::FileKind::Module);
+    auto interface = *exports.at("Tools");
+    interface.values.at("hs").effects =
+        ValueEffects { .type = tools.effects.definitions.at(nodeOf(tools, "hs")), .get = {}, .set = {} };
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    CHECK(mainOf(analysed("import Tools\nfor h in Tools.hs do ignore (h \"a\")\n", exports)) == "console");
+}
+
+TEST_CASE("EffectInference: every part of an expression counts", "[frontend][effects]")
+{
+    checkMain({
+        { "(println >> ignore) \"a\"\n", "console" },
+        { "(ignore << println) \"a\"\n", "console" },
+        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\ngo (fun a b -> println b)\n", "console" },
+        { "let go (f: str -> str -> unit) = f \"a\" \"b\"\n"
+          "let first (a: str) =\n    println a\n    fun (b: str) -> ()\ngo first\n",
+          "console" },
+        { "match 1 with\n| n when env \"A\" == None -> ()\n| _ -> ()\n", "env" },
+        { "ignore [for n in [1] when env \"A\" == None -> n]\n", "env" },
+        { "try () finally println 1\n", "console" },
+        { "while env \"A\" == None do ()\n", "env, diverge" },
+        { "ignore (true && env \"A\" == None)\n", "env" },
+        { "ignore (true || env \"A\" == None)\n", "env" },
+        { "ignore (None == env \"A\")\n", "env" },
+        { "ignore (1 + rand 1 2)\n", "random" },
+        { "ignore ([1; 2][rand 0 1])\n", "random" },
+        { "ignore (& echo (toText (rand 0 1)))\n", "random" },
+        { "ignore ((Some (fun () -> println 1)).map (fun g -> g ()))\n", "console" },
+        { "let f (r: result<i64, (unit -> unit uses console)>) =\n"
+          "    try\n        ignore (r?)\n        Ok 1\n    with\n    | Error g ->\n        g ()\n        1\n"
+          "ignore (f (Ok 1))\n",
+          "console" },
+    });
+    // What a function in a returned list may be given stays there.
+    CHECK(mismatchesOf(analysed("let hs () = [fun (g: unit -> unit uses net) -> g ()]\n"
+                                "for h in hs () do h (fun () -> println 1)\n"))
+          == "2:21 Argument given console allowed net taker hs\n");
+}
+
+TEST_CASE("EffectInference: the catalogue says something about every function", "[frontend][effects]")
+{
+    auto const& catalogue = Catalogue::builtIn();
+    for (auto const& function: catalogue.functions())
+    {
+        INFO(function.name);
+        CHECK(function.effects.arrows.size() == countArrows(function.type.types, function.type.type));
+    }
+    // The inference takes it for granted that no type of the catalogue holds a function.
+    for (auto const& type: catalogue.types())
+    {
+        INFO(type.name);
+        auto hasFunction = false;
+        auto const visit = [&](this auto const& self, auto const& node) -> void {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::TypeExpr>)
+                hasFunction = hasFunction || std::holds_alternative<syntax::FunctionType>(node.node);
+            syntax::forEachChild(node, self);
+        };
+        if (type.declaration != nullptr)
+            std::visit([&](auto const& definition) { syntax::forEachChild(definition, visit); },
+                       type.declaration->definition);
+        CHECK_FALSE(hasFunction);
+    }
+}
+
+TEST_CASE("EffectInference: the order of a group does not matter", "[frontend][effects]")
+{
+    checkMain({
+        { "let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\nf 1\n", "console" },
+        { "let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+          "and b = fun (y: i64) -> println y\na 1\n",
+          "console" },
+        { "let f () =\n    let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+          "    and b = fun (y: i64) -> println y\n    a 1\nf ()\n",
+          "console" },
+        { "let f () =\n    let rec a (x: i64): unit = b x\n    and b = fun (y: i64) -> println y\n    a 1\nf "
+          "()\n",
+          "console" },
+        { "let rec f (x: i64): unit = g ignore x\nand g = fun k (y: i64) -> k y\nf 1\n", "none" },
+        { "let rec f (x: i64): unit = g println x\nand g = fun k (y: i64) -> k y\nf 1\n", "console" },
+    });
+    CHECK(arrowsOf(analysed("let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\n"), "f")
+          == "console");
+}
+
+TEST_CASE("EffectInference: a local declaration hides no parameter of the function around it",
+          "[frontend][effects]")
+{
+    constexpr auto Source = std::string_view { "let outer f =\n"
+                                               "    let inner g\n"
+                                               "        uses none\n"
+                                               "      =\n"
+                                               "        g ()\n"
+                                               "        f ()\n"
+                                               "    inner (fun () -> ())\n"
+                                               "outer (fun () -> println 1)\n" };
+    auto const file = analysed(Source);
+    CHECK(arrowsOf(file, "outer") == "+ 0; + 0");
+    CHECK(mainOf(file) == "console");
+    // The numbers are those of `outer`, so they do not stand at the inner one.
+    auto const inner = std::ranges::find_if(
+        file.effects.bodies, [&](auto const& each) { return each.first != nodeOf(file, "outer"); });
+    REQUIRE(inner != file.effects.bodies.end());
+    CHECK(textOf(inner->second.effects) == "none");
+}
+
 TEST_CASE("EffectInference: an endless sequence is no effect until it runs", "[frontend][effects]")
 {
     checkMain({ { "let x = seq { while true do yield 1 }\n", "none" } });
@@ -370,6 +604,35 @@ TEST_CASE("EffectInference: what a measure could show is not completed", "[front
     CHECK(textOf(effectsWith("n").effects) == "diverge");
 }
 
+TEST_CASE("EffectInference: a recursion of which nothing is known may never end", "[frontend][effects]")
+{
+    for (auto const* const program: { "let rec f (n: i64): i64 = if n == 0 then 0 else f (n - 1)\n",
+                                      "let rec f = fun (n: i64) -> if n == 0 then 0 else f (n - 1)\n" })
+    {
+        INFO(program);
+        auto const source = inferred(program);
+        REQUIRE(source.diagnostics.empty());
+        auto const node = source.file.resolved.bindings.front().node;
+        auto const effectsWith = [&](Endings const& endings) {
+            return toString(
+                inferEffects(source.file, endings, Catalogue::builtIn(), {}).bodies.at(node).complete);
+        };
+        CHECK(effectsWith({}) == "diverge");
+        CHECK(effectsWith({ .functions = { { node, { .ending = Ending::Shown } } } }) == "none");
+        CHECK(effectsWith({ .straight = { node } }) == "none");
+    }
+    // Each function of a `let rec` has an entry.
+    auto const group =
+        inferred("let rec f (n: i64): i64 = n\nand g (n: i64): i64 = if n > 0 then g (n - 1) else 0\n"
+                 "let h (n: i64): i64 = n\n");
+    auto reports = Reports {};
+    auto const endings = findEndings(group.file, Catalogue::builtIn(), {}, reports);
+    auto const& bindings = group.file.resolved.bindings;
+    CHECK(endings.straight == std::unordered_set { bindings[0].node });
+    CHECK(endings.functions.size() == 1);
+    CHECK(endings.functions.contains(bindings[1].node));
+}
+
 TEST_CASE("EffectInference: where 'process' is allowed, 'state' is not", "[frontend][effects]")
 {
     auto const mismatchWith = [](std::string_view function) {
@@ -391,18 +654,81 @@ TEST_CASE("EffectInference: what is shared is state", "[frontend][effects]")
     CHECK(arrowsOf(analysed("let f (r: ref<i64>) = r.value\n"), "f") == "state");
 }
 
-TEST_CASE("EffectInference: a very large type has one set", "[frontend][effects]")
+TEST_CASE("EffectInference: a very large type is an error", "[frontend][effects]")
 {
-    // Each function takes as many functions as all in front of it together.
+    // Each has twice as many functions as the one in front of it.
     auto source = std::string { "let f0 (x: i64) = println x\nlet p0 = (f0, f0)\n" };
     constexpr auto Steps = 11;
     for (auto const index: std::views::iota(1, Steps))
         source += std::format("let p{} = (p{}, p{})\n", index, index - 1, index - 1);
-    source += std::format("let (a, _) = p{}\n", Steps - 1);
-    auto projection = std::string { "a" };
-    for ([[maybe_unused]] auto const index: std::views::iota(1, Steps))
+    auto const file = analysed(source);
+    // Only the first place, and whatever is done with it can do anything.
+    REQUIRE(file.effects.mismatches.size() == 1);
+    CHECK(file.effects.mismatches.front().range.line == Steps);
+    CHECK(file.effects.mismatches.front().kind == EffectMismatch::Kind::TooLarge);
+    auto projection = std::string {};
+    for ([[maybe_unused]] auto const index: std::views::iota(0, Steps))
         projection += ".fst";
-    CHECK(mainOf(analysed(source + projection + " 1\n")) == "console");
+    CHECK(mainOf(analysed(source + std::format("p{}{} 1\n", Steps - 1, projection))) == "process, state");
+
+    // In a field, whose limits would be lost.
+    auto functions = std::string { "loud" };
+    auto type = std::string { "(str -> str)" };
+    for ([[maybe_unused]] auto const index: std::views::iota(0, 10))
+    {
+        functions = std::format("({}, {})", functions, functions);
+        type = std::format("({}, {})", type, type);
+    }
+    auto const field = analysed(std::format("type R = {{ fs: {} }}\n"
+                                            "let loud (s: str) = s\n",
+                                            type)
+                                + "let run (r: R) = r.fs\n");
+    REQUIRE(field.effects.mismatches.size() == 1);
+    CHECK(field.effects.mismatches.front().kind == EffectMismatch::Kind::TooLarge);
+}
+
+TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effects]")
+{
+    auto exports = exportsOf({ { .name = "Tools",
+                                 .source = "type H = { run: str -> unit uses net }\n"
+                                           "type Handler = (str -> unit uses net) where true\n"
+                                           "type Plain = { size: i64 }\n"
+                                           "let shout (s: str): unit = println s\n"
+                                           "let apply (f: str -> unit): unit = f \"a\"\n"
+                                           "let handlers: list<(str -> unit)> = []\n"
+                                           "let number = 1\n" } });
+    // An interface whose types say nothing about effects.
+    auto interface = *exports.at("Tools");
+    std::get<std::vector<TypePart>>(interface.types.at("H").parts->definition).front().effects = {};
+    std::get<ConversionParts>(interface.types.at("Handler").parts->definition).effects = {};
+    exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
+    auto const fileWith = [&](std::string_view code) {
+        return analysed(std::format("import Tools\n{}", code), exports);
+    };
+    for (auto const* const code: { "Tools.shout \"a\"\n",
+                                   "Tools.apply ignore\n",
+                                   "for h in Tools.handlers do h \"a\"\n",
+                                   "let go (h: Tools.H) = h.run \"a\"\ngo { run = ignore }\n",
+                                   "let go (h: Tools.Handler) = h \"a\"\ngo (Tools.Handler ignore)\n",
+                                   "let go f = Tools.apply f\ngo ignore\n" })
+    {
+        INFO(code);
+        auto const file = fileWith(code);
+        CHECK(mainOf(file) == "process, state");
+        CHECK(mismatchesOf(file).empty());
+        CHECK_FALSE(file.effects.notKnown.empty());
+    }
+    // Without a function in the type, nothing can be missing.
+    for (auto const* const code: { "ignore Tools.number\n", "let f (p: Tools.Plain) = p.size\n" })
+    {
+        INFO(code);
+        auto const file = fileWith(code);
+        CHECK(mainOf(file) == "none");
+        CHECK(file.effects.notKnown.empty());
+    }
+    // A `while` of which nothing is said may not end.
+    auto const loop = inferred("while true do ()\n");
+    CHECK(toString(inferEffects(loop.file, {}, Catalogue::builtIn(), {}).main.effects.own) == "diverge");
 }
 
 TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]")
@@ -468,7 +794,12 @@ TEST_CASE("EffectInference: what the code of the library does is what it declare
     for (auto const& [name, file]: builtInLibrary().files)
     {
         INFO(name);
-        auto const effects = inferEffects(file, {}, builtInLibrary().catalogue, {});
+        // Which of its loops end is another question.
+        auto endings = loopsIn(file.resolved.file);
+        for (auto& loop: endings.loops | std::views::values)
+            loop.ending = Ending::Shown;
+        auto const effects = inferEffects(file, endings, builtInLibrary().catalogue, {});
+        CHECK(effects.notKnown.empty());
         CHECK(mismatchesOf({ .source = {}, .effects = effects }).empty());
         for (auto const& binding: file.resolved.bindings)
         {
@@ -497,6 +828,10 @@ TEST_CASE("EffectInference: the programs of the repository lose no effect", "[fr
             continue;
         ++count;
         auto const effects = inferEffects(file.file, {}, Catalogue::builtIn(), {});
+        CHECK(effects.notKnown.empty());
+        CHECK(std::ranges::none_of(effects.mismatches, [](EffectMismatch const& each) {
+            return each.kind == EffectMismatch::Kind::TooLarge;
+        }));
         // What a program mentions, it mostly does. This finds an effect that gets lost on a way of which no
         // other test thinks.
         auto mentioned = endo::typedtree::EffectSet {};

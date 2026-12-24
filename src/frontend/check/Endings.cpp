@@ -72,9 +72,12 @@ namespace
             auto const changing = changingParameters(calls);
             for (auto const index: std::views::iota(std::size_t { 0 }, count))
             {
-                if (calls[index].empty())
-                    continue;
                 auto const& function = _found.functions[index];
+                if (calls[index].empty())
+                {
+                    _endings.straight.insert(function.name);
+                    continue;
+                }
                 auto const ending = inCircle.find(circles[index]);
                 _endings.functions.emplace(function.name,
                                            ending == inCircle.end()

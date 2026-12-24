@@ -19,6 +19,11 @@
 namespace endo::frontend
 {
 
+/// What counts for something of which nothing is known: all effects, since `process` implies the others. An
+/// effect that is lost is noticed by nobody, so no place may take "nothing" instead.
+inline constexpr auto NotKnownEffects =
+    typedtree::EffectSet { typedtree::Effect::Process, typedtree::Effect::State };
+
 /// What happens when one `->` of a type is passed.
 struct LatentEffects
 {
@@ -28,8 +33,8 @@ struct LatentEffects
 };
 
 /// The effects of a type: one entry for each `->` in it as it is written out. An arrow stands in front of
-/// those in its parameter, and these in front of those in its result. Without entries, no arrow has an
-/// effect.
+/// those in its parameter, and these in front of those in its result. An arrow
+/// without an entry is not known, see NotKnownEffects.
 struct EffectScheme
 {
     std::vector<LatentEffects> arrows; ///< The entries.

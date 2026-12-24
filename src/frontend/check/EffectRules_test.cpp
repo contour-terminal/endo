@@ -444,6 +444,17 @@ TEST_CASE("EffectRules: a module with unknown effects is never pure", "[frontend
     CHECK_FALSE(resultsOf("ignore 1\n", Script, {}, EffectChecks::Off).front().effects.has_value());
 }
 
+TEST_CASE("EffectRules: a type that is too large", "[frontend][effects]")
+{
+    auto source = std::string { "let f0 (x: i64) = println x\nlet p0 = (f0, f0)\n" };
+    for (auto const index: std::views::iota(1, 11))
+        source += std::format("let p{} = (p{}, p{})\n", index, index - 1, index - 1);
+    CHECK_THAT(reportsOf(resultsOf(source, Script).front().diagnostics),
+               Catch::Matchers::ContainsSubstring(
+                   "the type of this is too large, so nothing is known about the functions in it | "
+                   "write a type with a name of its own for its parts\n"));
+}
+
 TEST_CASE("EffectRules: a typed line declares nothing", "[frontend][effects]")
 {
     auto const result = resultsOf("println 1\n", "").front();

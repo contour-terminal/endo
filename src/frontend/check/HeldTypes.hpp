@@ -30,9 +30,19 @@ class HeldTypes
     /// Tells whether a type itself is of the kind.
     using Wanted = std::function<bool(typedtree::Type const&)>;
 
+    /// The answer for a type that is too deep to look at all of it.
+    enum class InDoubt : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// @param file The file; must outlive this object, like the modules.
     /// @param imported The modules that it imports.
-    HeldTypes(TypedFile const& file, ModuleExports const& imported, Wanted wanted);
+    HeldTypes(TypedFile const& file,
+              ModuleExports const& imported,
+              Wanted wanted,
+              InDoubt inDoubt = InDoubt::No);
 
     /// @param type A type of the file, see TypedFile::types.
     /// @return Whether a value of it is of the kind or holds one.
@@ -71,6 +81,7 @@ class HeldTypes
 
     TypedFile const& _file;
     Wanted _wanted;
+    InDoubt _inDoubt;
     std::map<TypeRef, TypeParts const*> _parts; ///< What the types with a name are made of.
     typedtree::TypeTable _types;                ///< The types that were looked at.
     std::map<typedtree::TypeId, bool> _known;   ///< The answers for types of the file.

@@ -130,6 +130,7 @@ namespace
                 checkPart(part);
             checkTopLevel();
             checkMismatches();
+            checkNotKnown();
             correctCallers();
             for (auto& [diagnostic, notes]: _found)
                 _reports.add(std::move(diagnostic), std::move(notes));
@@ -484,6 +485,23 @@ namespace
         }
 
         // }}}
+        // {{{ What is not known
+
+        /// Something that is used has no known effects. It counts as if it could do anything, but no `uses`
+        /// can be right about it.
+        void checkNotKnown()
+        {
+            for (auto const& range: _effects.notKnown)
+                _found.push_back(
+                    { .diagnostic = { .severity = Severity::Error,
+                                      .message = "the effects of what is used here are not known",
+                                      .file = {},
+                                      .range = range,
+                                      .hint = {} },
+                      .notes = {} });
+        }
+
+        // }}}
         // {{{ Values
 
         /// @return The effects of the functions that an exported value holds, and its whole type; nothing if
@@ -598,6 +616,8 @@ namespace
         {
             using Kind = EffectMismatch::Kind;
             using Reason = EffectMismatch::Reason;
+            if (mismatch.kind == Kind::TooLarge)
+                return "the type of this is too large, so nothing is known about the functions in it";
             auto const tooMuch = tooMuchIn(mismatch);
             if (mismatch.kind == Kind::Lazy || mismatch.kind == Kind::Seq)
             {
@@ -640,6 +660,8 @@ namespace
         {
             using Kind = EffectMismatch::Kind;
             using Reason = EffectMismatch::Reason;
+            if (mismatch.kind == Kind::TooLarge)
+                return "write a type with a name of its own for its parts";
             if (mismatch.reason == Reason::Ref)
                 return std::format("read its value before the '{}'",
                                    mismatch.kind == Kind::Seq ? "seq" : "lazy");

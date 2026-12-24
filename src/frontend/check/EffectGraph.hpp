@@ -36,16 +36,20 @@ enum class EffectEdgeId : uint32_t
 /// Which effects an edge or a start is about. A graph solves both at once.
 enum class EffectCount : uint8_t
 {
-    Declared = 0b01, ///< Those that callers count: what a definition declares hides what it does.
-    Real = 0b10,     ///< Those that the definitions of the file really have.
-    Both = 0b11,     ///< Both.
+    Declared = 0b001, ///< Those that callers count: what a definition declares hides what it does. What is
+                      ///< not known counts like these.
+    Real = 0b010,     ///< Those that the definitions of the file really have.
+    Both = 0b011,     ///< Both.
+    /// The real ones and what is not known: a declaration cannot hide the latter.
+    RealAndUnknown = 0b110,
 };
 
 /// Why a set is contained in another one.
 enum class EffectEdgeKind : uint8_t
 {
-    Flow, ///< A function goes from one place to another.
-    Call, ///< Something is done.
+    Flow,  ///< A function goes from one place to another.
+    Call,  ///< Something is done.
+    Grant, ///< What a set may have grows. Only this passes something into a fixed set.
 };
 
 /// `from` is contained in `to`.
@@ -86,8 +90,8 @@ class EffectGraph
     /// Puts something whose effects are not known into a set.
     void add(EffectNode node, EffectUnknown unknown);
 
-    /// Makes a set keep what add() has put into it. An edge to it passes nothing on, but whether it holds can
-    /// be asked with value().
+    /// Makes a set keep what add() has put into it, and what edges of the kind Grant bring. Any other edge to
+    /// it passes nothing on, but whether it holds can be asked with value().
     void fix(EffectNode node);
 
     /// @return Whether fix() was called for a set.

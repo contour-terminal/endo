@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -41,6 +42,9 @@ struct Endings
     std::unordered_map<syntax::NodeId, EndingOf>
         functions; ///< Each function that calls itself, also through others, at its NamePattern.
     std::unordered_map<syntax::NodeId, EndingOf> loops; ///< Each `while`, at its statement.
+    /// The other functions of each `let rec`, at their NamePatterns: they have no call of themselves that
+    /// matters. One that is in neither list counts as if it never ended.
+    std::unordered_set<syntax::NodeId> straight;
 };
 
 /// What has an effect.
@@ -75,7 +79,9 @@ struct EffectCause
 /// What the code of a function does.
 struct BodyEffects
 {
-    LatentEffects effects; ///< All of them, where callers count what is declared.
+    /// All of them, where callers count what is declared. The numbers of a local function are left out: what
+    /// it does with the parameters of the function around it counts there.
+    LatentEffects effects;
     /// The same, but with what the definitions of this file really do. Of an exported one, what it declares
     /// counts too. This is what a fix writes, so that one pass is enough. The `diverge` of an EndingOf with a
     /// `measure` is not in it.
@@ -94,6 +100,9 @@ struct EffectMismatch
         Field,    ///< To a field of a record or a case of a union.
         Lazy,     ///< It is called in a `lazy`.
         Seq,      ///< It is called in a `seq`.
+        /// No function is given: the type at this place is too large, so that nothing is known about the
+        /// functions in it. Only the first place is reported.
+        TooLarge,
     };
 
     /// Why it does not fit.
@@ -125,6 +134,9 @@ struct EffectsOfFile
     std::unordered_map<syntax::NodeId, EffectScheme> definitions;
     BodyEffects main;                       ///< The code at the top level.
     std::vector<EffectMismatch> mismatches; ///< In the order of the places.
+    /// Where something was not known, so that it counts as NotKnownEffects. In a file without errors, only
+    /// what a module does not say about its functions.
+    std::vector<SourceRange> notKnown;
 };
 
 } // namespace endo::frontend

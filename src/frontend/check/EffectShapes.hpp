@@ -39,7 +39,7 @@ enum class ShapeKind : uint8_t
 {
     Plain,    ///< See PlainShape.
     Variable, ///< A type variable of the definition around it.
-    Mixed,    ///< A very large type: one set stands for all its arrows.
+    Mixed,    ///< Nothing is known about it: one set stands for all its arrows, and has NotKnownEffects.
     Function, ///< Its parts are the parameter and the result.
     List,
     Option,
@@ -51,6 +51,15 @@ enum class ShapeKind : uint8_t
     Named, ///< A record or union. Its parts are the type arguments.
 };
 
+/// How a part of a type is used when a value of the type goes from one place to another. The values are bits.
+enum class Variance : uint8_t
+{
+    None = 0b00,     ///< Not at all.
+    Same = 0b01,     ///< It goes in the same direction.
+    Opposite = 0b10, ///< What the whole gives, the part takes, as the parameter of a function.
+    Both = 0b11,     ///< In both directions, as the content of a `ref`.
+};
+
 /// See ShapeId.
 struct Shape
 {
@@ -59,6 +68,8 @@ struct Shape
     uint32_t variable = 0;          ///< The number of a Variable.
     EffectNode arrow { NoEffects }; ///< The set of a Function or Mixed.
     std::vector<ShapeId> parts;     ///< Its parts.
+    /// How a Named uses its parts; null if that is not known.
+    std::vector<Variance> const* variances = nullptr;
 };
 
 /// Who decides which function is at a place of the type of a definition. The parameter of a parameter is up
@@ -103,8 +114,7 @@ struct EffectType
 {
     typedtree::TypeTable const* types {}; ///< Has the type.
     typedtree::TypeId type {};            ///< The type.
-    std::vector<ArrowEffects> arrows; ///< Its entries, in the order of EffectScheme. A missing one is empty.
-    bool isMixed = false;             ///< Whether the first entry stands for all.
+    std::vector<ArrowEffects> arrows;     ///< Its entries, in the order of EffectScheme.
 };
 
 /// Whose effects are not known.
@@ -130,12 +140,42 @@ class EffectShapes
     /// @return A part of a shape; what has no parts stands for them itself.
     [[nodiscard]] ShapeId part(ShapeId shape, std::size_t index) const;
 
+    // {{{ What is not known
+
+    /// @param place What is looked at from now on, for notKnown() and tooLarge().
+    /// @return What was looked at before.
+    SourceRange lookAt(SourceRange place) { return std::exchange(_place, place); }
+
+    /// Something is not known. Every place that finds nothing where there should be something has to call
+    /// this or one of the next two, and never may take no effects instead.
+    /// @return NotKnownEffects.
+    [[nodiscard]] typedtree::EffectSet notKnown();
+
+    /// The same for a value or type.
+    /// @return A shape that stands for any type and can do anything.
+    [[nodiscard]] ShapeId unknownShape();
+
+    /// @param type The type of a value; nothing if it is not known.
+    /// @return The shape, or an unknown one if it says less than the type.
+    [[nodiscard]] ShapeId checked(ShapeId shape, std::optional<typedtree::TypeId> type);
+
+    /// @return The places at which something was not known.
+    [[nodiscard]] std::vector<SourceRange> const& unknownPlaces() const noexcept { return _unknownPlaces; }
+
+    /// @return The first place with a type that is too large.
+    [[nodiscard]] std::optional<SourceRange> const& tooLargePlace() const noexcept { return _tooLargePlace; }
+
+    // }}}
     // {{{ New shapes
 
     /// @param arrow The set of a function; NoEffects for all others.
-    ShapeId make(ShapeKind kind, std::vector<ShapeId> parts, EffectNode arrow = NoEffects);
+    /// @param variances See Shape.
+    ShapeId make(ShapeKind kind,
+                 std::vector<ShapeId> parts,
+                 EffectNode arrow = NoEffects,
+                 std::vector<Variance> const* variances = nullptr);
 
-    /// @param type A type of the file; nothing after an error.
+    /// @param type A type of the file; nothing if it is not known.
     /// @return A shape whose sets are new.
     [[nodiscard]] ShapeId fresh(std::optional<typedtree::TypeId> type);
 
@@ -144,10 +184,19 @@ class EffectShapes
     /// @param variables What each type variable stands for.
     /// @param taker The name of the definition.
     /// @param definition The definition, if it is in this file.
+    /// @param ofUse Effects that only this use has. They are in every function that the definition gives.
+    /// @param arity The number of its parameters: with fewer arguments, a use has no effect.
     [[nodiscard]] ShapeId instance(EffectType const& type,
                                    std::span<ShapeId const> variables,
                                    std::string_view taker,
-                                   std::optional<syntax::NodeId> definition);
+                                   std::optional<syntax::NodeId> definition,
+                                   typedtree::EffectSet ofUse,
+                                   uint32_t arity);
+
+    /// Adds effects to every function that a definition gives. If one may not have them, this is a mismatch.
+    /// @param shape Its shape, which all its uses share.
+    /// @param place Where it is used.
+    void addToGiven(ShapeId shape, typedtree::EffectSet effects, EffectPlace place);
 
     /// What a function type means whose effects are not written.
     enum class Unwritten : uint8_t
@@ -184,6 +233,9 @@ class EffectShapes
     [[nodiscard]] std::optional<ShapeId> base(TypeName const& name,
                                               std::span<ShapeId const> arguments,
                                               EffectLimit const& limit);
+
+    /// @return Whether it is known what a type is made of.
+    [[nodiscard]] bool isResolved(typedtree::NamedType const& type) const;
 
     /// @return What the type of a named type is made of; null if it is not known.
     [[nodiscard]] TypeParts const* partsOf(TypeName const& name) const;
@@ -245,7 +297,7 @@ class EffectShapes
     }
 
     /// @return What callers have to know about a definition. The graph has to be solved.
-    [[nodiscard]] EffectType typeOf(ShapeId shape, typedtree::TypeId type, syntax::NodeId definition) const;
+    [[nodiscard]] EffectType typeOf(ShapeId shape, typedtree::TypeId type, syntax::NodeId definition);
 
     /// @param types Has the type; must outlive this object.
     /// @param type The type of the definition; its named types can stand for others.
@@ -253,7 +305,7 @@ class EffectShapes
     [[nodiscard]] EffectScheme schemeOf(ShapeId shape,
                                         typedtree::TypeTable const& types,
                                         typedtree::TypeId type,
-                                        syntax::NodeId definition) const;
+                                        syntax::NodeId definition);
 
     /// @return What a set has of the effects of the parameters of a definition.
     [[nodiscard]] std::vector<uint32_t> parametersIn(EffectNode node, syntax::NodeId definition) const;
@@ -266,7 +318,7 @@ class EffectShapes
     {
         uint32_t weight = 0;   ///< The number of arrows and variables in it.
         uint32_t height = 0;   ///< The number of levels.
-        bool hasBases = false; ///< Whether a named type in it may stand for another type.
+        bool hasBases = false; ///< Whether a named type in it may stand for another type, or is not known.
     };
 
     /// The effects written in a declaration.
@@ -289,7 +341,31 @@ class EffectShapes
 
     [[nodiscard]] static bool isTooLarge(Measure const& measure);
     [[nodiscard]] ShapeId variable(uint32_t number);
-    [[nodiscard]] ShapeId mixed(typedtree::EffectSet declared, typedtree::EffectSet real);
+    /// Finds the type arguments of a type that stands for another one in something that is made like that
+    /// one.
+    /// @param name The type.
+    /// @param whole What is made like its base type: a type of the file, or a shape.
+    /// @param partOf Gives a part of such a thing, by the kind of the whole and its number; nothing if the
+    /// whole
+    ///               is of another kind.
+    /// @param visit Gets the number of an argument and what stands in its place, for each place.
+    template <typename Whole, typename PartOf>
+    void findArguments(TypeName const& name,
+                       Whole whole,
+                       PartOf const& partOf,
+                       std::function<void(std::size_t, Whole)> const& visit) const;
+
+    /// Finds out from the declaration of a type how it uses its type arguments.
+    /// @return One entry for each argument; null if the type is not known.
+    [[nodiscard]] std::vector<Variance> const* variancesOf(TypeName const& name);
+    /// Adds what the parts of a type use to `known`.
+    /// @return The named types in the parts.
+    std::vector<TypeName> addUses(TypeName const& name,
+                                  std::map<TypeName, std::vector<Variance>>& known) const;
+    /// @return How a type uses one of its parts.
+    [[nodiscard]] Variance varianceIn(typedtree::Type const& type, std::size_t part);
+    [[nodiscard]] ShapeId mixed();
+    [[nodiscard]] ShapeId tooLarge();
     void link(EffectNode node, ShapeId shape, uint32_t place);
     [[nodiscard]] std::optional<typedtree::EffectSet> limitBehind(EffectNode node) const;
     void declareOwn(std::span<syntax::StmtPtr const> statements, std::string const& prefix);
@@ -306,6 +382,9 @@ class EffectShapes
 
     TypedFile const& _file;
     EffectGraph& _graph;
+    SourceRange _place; ///< See lookAt().
+    std::vector<SourceRange> _unknownPlaces;
+    std::optional<SourceRange> _tooLargePlace;
     std::vector<Shape> _shapes;
     std::vector<EffectLimit> _limits;
     std::unordered_map<EffectNode, std::size_t> _limitOf;
@@ -315,7 +394,8 @@ class EffectShapes
     std::unordered_map<EffectNode, syntax::NodeId> _usedDefinitions;
     std::map<std::string, syntax::TypeDecl const*, std::less<>> _ownTypes;
     std::map<std::string_view, ModuleInterface const*>
-        _modules; ///< Also those that only other modules import.
+        _modules;                                         ///< Also those that only other modules import.
+    std::map<TypeName, std::vector<Variance>> _variances; ///< What variancesOf() found.
     /// What measure() found, by the table and the number of the type. The tables outlive this object.
     mutable std::unordered_map<typedtree::TypeTable const*, std::vector<Measure>> _measures;
 };

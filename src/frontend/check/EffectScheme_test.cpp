@@ -133,5 +133,6 @@ TEST_CASE("EffectScheme: what an argument does", "[frontend][effects]")
     CHECK(effectsAtArgument(f.type, f.effects, 1) == LatentEffects {});
     CHECK(effectsAtArgument(f.type, f.effects, 2)
           == LatentEffects { .own = { Effect::Net }, .ofParameters = { 0 } });
-    CHECK(effectsAtArgument(f.type, {}, 2) == LatentEffects {});
+    // A missing entry is not known.
+    CHECK(effectsAtArgument(f.type, {}, 2).own == NotKnownEffects);
 }

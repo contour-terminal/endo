@@ -27,15 +27,20 @@ struct Analysed
     EffectsOfFile effects;
 };
 
-/// @return Endings for which no `while` ends.
+/// @return Endings for which no `while` ends, and every function does.
 [[nodiscard]] inline Endings loopsIn(syntax::File const& file)
 {
     auto endings = Endings {};
     auto const visit = [&](this auto const& self, auto const& node) -> void {
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Stmt>)
+        {
             if (std::holds_alternative<syntax::While>(node.node))
                 endings.loops.emplace(
                     node.id, EndingOf { .ending = Ending::NotShown, .range = node.range, .measure = {} });
+            if (auto const* const let = std::get_if<syntax::Let>(&node.node))
+                for (auto const& binding: let->bindings)
+                    endings.straight.insert(binding.target->id);
+        }
         syntax::forEachChild(node, self);
     };
     for (auto const& statement: file.statements)
@@ -98,7 +103,8 @@ struct Analysed
 /// @return One line for each mismatch.
 [[nodiscard]] inline std::string mismatchesOf(Analysed const& file)
 {
-    constexpr auto Kinds = std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq" });
+    constexpr auto Kinds =
+        std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq", "TooLarge" });
     auto text = std::string {};
     for (auto const& each: file.effects.mismatches)
         text += std::format("{}:{} {} given {} allowed {}{}{}{}\n",

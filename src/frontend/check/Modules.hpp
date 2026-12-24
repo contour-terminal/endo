@@ -57,7 +57,7 @@ struct ModuleValue
     /// Its type; for a property that of its value. Nothing before the types are inferred, and if it has an
     /// error.
     std::optional<Scheme> type;
-    std::optional<ValueEffects> effects; ///< Its effects. Nothing: they are not known, and count as any.
+    std::optional<ValueEffects> effects; ///< Its effects. Nothing counts as NotKnownEffects.
 };
 
 /// What a type is.
