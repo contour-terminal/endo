@@ -897,3 +897,77 @@ TEST_CASE("EffectRules: a function that gives itself a function", "[frontend][ef
             "",
             "" } });
 }
+
+TEST_CASE("EffectRules: reading what another file can change", "[frontend][effects]")
+{
+    auto const modules = std::vector<FileEntry> {
+        { .path = "/Tools.endo",
+          .content = "let mut n: i64 = 1\n"
+                     "let mut maybe: option<i64> = None\n"
+                     "let cell: ref<i64> = ref 1\n"
+                     "type Box = { content: ref<i64> }\n"
+                     "let box: Box = { content = cell }\n"
+                     "let cells: list<ref<i64>> = [cell]\n"
+                     "let level with get (): i64 uses state = n and set (v: i64) uses state = n <- v\n"
+                     "let size with get (): i64 = 1\n"
+                     "module Inner =\n    let mut m: i64 = 1\n    let fixed: i64 = 2\n"
+                     "let one: i64 = 1\n"
+                     "let act: unit -> i64 uses state = fun () -> n\n"
+                     "let pure: unit -> i64 = fun () -> 1\n"
+                     "let bump (): unit\n    uses state\n  = n <- n + 1\n" },
+        { .path = "/Same.endo",
+          .content = "import Tools\nlet cell: ref<i64> = Tools.cell\nlet pass (): i64\n"
+                     "    uses state\n  = Tools.n\n" },
+    };
+    auto const usesOf = [&](std::string_view head, std::string_view body) {
+        auto const source =
+            std::format("import Tools\nimport Same\n{}let peek ()\n    uses none\n  = ignore ({})\npeek ()\n",
+                        head,
+                        body);
+        INFO(source);
+        auto const results = resultsOf(source, Script, modules);
+        for (auto const& module: results | std::views::drop(1))
+            CHECK(reportsOf(module.diagnostics) == "");
+        auto const& peek = results.front();
+        INFO(reportsOf(peek.diagnostics));
+        CHECK(peek.effects.has_value());
+        return !peek.isCorrect() && reportsOf(peek.diagnostics).contains("'peek' uses state");
+    };
+    for (auto const* const changing: { "Tools.n",
+                                       "Tools.maybe",
+                                       "$\"{Tools.n}\"",
+                                       "(fun () -> Tools.n) ()",
+                                       "Tools.cell.value",
+                                       "Same.cell.value",
+                                       "Same.pass ()",
+                                       "Tools.box.content.value",
+                                       "map (fun (c: ref<i64>) -> c.value) Tools.cells",
+                                       "Tools.level",
+                                       "Tools.level <- 2",
+                                       "Tools.cell <- 2",
+                                       "Tools.Inner.m",
+                                       "Tools.act ()",
+                                       "Tools.bump ()" })
+        CHECK(usesOf("", changing));
+    for (auto const* const fixed: { "Tools.one",
+                                    "Tools.size",
+                                    "Tools.Inner.fixed",
+                                    "Tools.pure ()",
+                                    "Tools.bump",
+                                    "Tools.act",
+                                    "Tools.cell" })
+        CHECK_FALSE(usesOf("", fixed));
+    CHECK(usesOf("open Tools\n", "n"));
+    CHECK(usesOf("open Tools with (n)\n", "n"));
+    CHECK(usesOf("let alias = Tools.cell\n", "alias.value"));
+
+    // Nobody else can write a variable.
+    CHECK(reportsOf(resultsOf("import Tools\nTools.n <- 2\n", Script, modules).front().diagnostics)
+              .contains("another file cannot change this"));
+    auto const lazy = resultsOf("import Tools\nignore (lazy Tools.n)\n", Script, modules).front();
+    CHECK(reportsOf(lazy.diagnostics).contains("a 'lazy' has to be pure, but this uses state"));
+    // The message names it.
+    auto const get = resultsOf("import Tools\nlet get (): i64 = Tools.n\n", Module, modules).front();
+    CHECK(reportsOf(get.diagnostics)
+          == "2:5 'get' uses state, since it uses the variable 'n' in line 2 | write: uses state\n");
+}

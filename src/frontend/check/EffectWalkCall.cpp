@@ -254,6 +254,10 @@ EffectWalk::Value EffectWalk::useImport(syntax::NodeId node, ImportRef const& im
 {
     if (isProperty(import))
         return readImportedProperty(node, import, range);
+    auto const* const value = valueOf(import);
+    auto const isKnown = value != nullptr && value->effects && value->effects->get;
+    countEffects(
+        isKnown ? value->effects->get->own : _shapes.notKnown(), CauseKind::Variable, import.name, range);
     auto const* const known = importedName(import);
     if (known == nullptr)
         return unknownValue();

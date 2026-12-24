@@ -394,8 +394,9 @@ TEST_CASE("EffectInference: a type that stands for another one, with parameters"
                                 {},
                                 endo::typedtree::FileKind::Module);
     auto interface = *exports.at("Tools");
-    interface.values.at("hs").effects =
-        ValueEffects { .type = tools.effects.definitions.at(nodeOf(tools, "hs")), .get = {}, .set = {} };
+    interface.values.at("hs").effects = ValueEffects {
+        .type = tools.effects.definitions.at(nodeOf(tools, "hs")), .get = LatentEffects {}, .set = {}
+    };
     exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(interface));
     CHECK(mainOf(analysed("import Tools\nfor h in Tools.hs do ignore (h \"a\")\n", exports)) == "console");
 }
@@ -546,7 +547,7 @@ TEST_CASE("EffectInference: modules bring the effects of their interface", "[fro
                                            "let handlers: list<(str -> unit)> = []\n" } });
     auto interface = *exports.at("Tools");
     auto const effects = [](std::vector<LatentEffects> arrows) {
-        return ValueEffects { .type = { .arrows = std::move(arrows) }, .get = {}, .set = {} };
+        return ValueEffects { .type = { .arrows = std::move(arrows) }, .get = LatentEffects {}, .set = {} };
     };
     using endo::typedtree::Effect;
     interface.values.at("shout").effects = effects({ { .own = { Effect::Console }, .ofParameters = {} } });
@@ -710,7 +711,9 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
                                    "for h in Tools.handlers do h \"a\"\n",
                                    "let go (h: Tools.H) = h.run \"a\"\ngo { run = ignore }\n",
                                    "let go (h: Tools.Handler) = h \"a\"\ngo (Tools.Handler ignore)\n",
-                                   "let go f = Tools.apply f\ngo ignore\n" })
+                                   "let go f = Tools.apply f\ngo ignore\n",
+                                   // It could be a `let mut`.
+                                   "ignore Tools.number\n" })
     {
         INFO(code);
         auto const file = fileWith(code);
@@ -719,7 +722,7 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
         CHECK_FALSE(file.effects.notKnown.empty());
     }
     // Without a function in the type, nothing can be missing.
-    for (auto const* const code: { "ignore Tools.number\n", "let f (p: Tools.Plain) = p.size\n" })
+    for (auto const* const code: { "let f (p: Tools.Plain) = p.size\n" })
     {
         INFO(code);
         auto const file = fileWith(code);
