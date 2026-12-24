@@ -394,6 +394,8 @@ def check_line_help(endo: str, home: str) -> None:
         (b"cat number\t", b"cat number_one.txt"),
         # A completer that Endo ships, with a module.
         (b"ssh test\t", b"ssh testhost"),
+        (b'let export MY_LONG_NAME = "x"', b'let export MY_LONG_NAME = "x"'),
+        (b"echo $MY_LO\t", b"echo $MY_LONG_NAME"),
         # Nothing fits: the line stays as it is.
         (b"cat nothing\t", b"cat nothing"),
     ):

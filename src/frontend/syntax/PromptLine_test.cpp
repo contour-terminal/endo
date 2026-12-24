@@ -449,7 +449,8 @@ TEST_CASE("PromptLine: the first part does not cost more if more follows", "[fro
     auto const askedFor = [](std::string text) {
         auto const scope = CountingScope {};
         auto diagnostics = Diagnostics { "" };
-        CHECK(parseFirstPart(std::move(text), scope, diagnostics).line.parts.size() == 1);
+        auto const first = parseFirstPart(std::move(text), scope, diagnostics);
+        CHECK(first.line.parts.size() == 1);
         return scope.asked;
     };
     auto many = std::string { "echo a" };

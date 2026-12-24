@@ -124,8 +124,8 @@ class Engine
     /// Compiles and runs a prompt command or a session file, and sets `$?`.
     ///
     /// If a directory config, so anything of another layer than Layer::Prompt, does not run to its end, it
-    /// leaves nothing open and nothing defined: what it has opened is closed, its new variables are unset,
-    /// and none of its definitions counts. Variables that it has changed or removed stay so.
+    /// leaves nothing open and nothing defined: it is left at once, see leave(), and none of its definitions
+    /// counts.
     /// @param tree The tree, of kind session.
     /// @param modules The modules it needs. Those that ran to their end before are not run again. But if
     ///                leaving a config has undone what they had set, variables and functions that complete
@@ -185,10 +185,11 @@ class Engine
     /// @return Which function is set as it, to tell it from another one; null if there is none.
     [[nodiscard]] std::shared_ptr<void const> functionOf(std::string_view property) const;
 
-    /// Closes what the commands of a layer have left open, the last first, unsets the variables that a config
-    /// has added, and puts back the functions of properties and those for completion that it has replaced.
-    /// `$?` stays as it is, and so do variables that a config has changed or removed, and properties that are
-    /// no functions.
+    /// Closes what the commands of a layer have left open, the last first. What a config has set, replaced or
+    /// removed gets back what was there before: variables, properties of the shell, and functions for
+    /// completion. But what somebody else has changed since then stays, and so do `$?`, the working directory
+    /// and its variables `PWD` and `OLDPWD`. If a later layer has changed the same, its value stays, and the
+    /// one from before comes back when that is left.
     ///
     /// Ctrl-C ends the closing at the second press, wherever the first one was. What is still open then is
     /// not closed any more.

@@ -78,24 +78,24 @@ TEST_CASE("PromptCommands: export", "[frontend][prompt][commands]")
 TEST_CASE("PromptCommands: mistakes around export", "[frontend][prompt][commands]")
 {
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "export", "env" },
-             { "export FOO", "export FOO=value" },
-             { "export FOO = 1", "without blanks around the '='" },
-             { "export A=x y", "export y=value" },
-             { "export -p", "write env" },
-             { "export -n A", "unset" },
-             { "export PATH+=:/x", R"(export PATH="${PATH}:/x")" },
-             { "export 1A=2", "no NAME=value" },
-             { "export A=1 A=2", "set twice" },
-             { "export A=1 B=$A", "another value" },
-             { "export A=1 B=\"x$(echo ${A})\"", "another value" },
-             { "export A={a,b}", "put it in quotes" },
-             { "export A=(1 + 2)", "let export A" },
-             { "export A=1 > f", "no NAME=value" },
-             { "export A=1 | cat", "no NAME=value" },
-             { "export A=1 &", "background" },
-             { "& export A=1", "without '&'" },
-             { "ls | export A=1", "on its own" },
+             { .line = "export", .contains = "env" },
+             { .line = "export FOO", .contains = "export FOO=value" },
+             { .line = "export FOO = 1", .contains = "without blanks around the '='" },
+             { .line = "export A=x y", .contains = "export y=value" },
+             { .line = "export -p", .contains = "write env" },
+             { .line = "export -n A", .contains = "unset" },
+             { .line = "export PATH+=:/x", .contains = R"(export PATH="${PATH}:/x")" },
+             { .line = "export 1A=2", .contains = "no NAME=value" },
+             { .line = "export A=1 A=2", .contains = "set twice" },
+             { .line = "export A=1 B=$A", .contains = "another value" },
+             { .line = "export A=1 B=\"x$(echo ${A})\"", .contains = "another value" },
+             { .line = "export A={a,b}", .contains = "put it in quotes" },
+             { .line = "export A=(1 + 2)", .contains = "let export A" },
+             { .line = "export A=1 > f", .contains = "no NAME=value" },
+             { .line = "export A=1 | cat", .contains = "no NAME=value" },
+             { .line = "export A=1 &", .contains = "background" },
+             { .line = "& export A=1", .contains = "without '&'" },
+             { .line = "ls | export A=1", .contains = "on its own" },
          }))
     {
         CAPTURE(line);
@@ -119,14 +119,14 @@ TEST_CASE("PromptCommands: exit", "[frontend][prompt][commands]")
                ContainsSubstring(R"((builtin "exit")"));
     CHECK_THAT(PromptRunner {}.run("ls a || exit 3"), ContainsSubstring("skipped"));
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "exit 3 + 1", "in parentheses" },
-             { "exit 3 | cat", "takes one number" },
-             { "exit abc", "abc" },
-             { "exit \"a\"", "expected i64" },
-             { "exit &", "background" },
-             { "& exit", "without '&'" },
-             { "ls | exit", "on its own" },
-             { "let f () = exit 3", "only allowed at the top level" },
+             { .line = "exit 3 + 1", .contains = "in parentheses" },
+             { .line = "exit 3 | cat", .contains = "takes one number" },
+             { .line = "exit abc", .contains = "abc" },
+             { .line = "exit \"a\"", .contains = "expected i64" },
+             { .line = "exit &", .contains = "background" },
+             { .line = "& exit", .contains = "without '&'" },
+             { .line = "ls | exit", .contains = "on its own" },
+             { .line = "let f () = exit 3", .contains = "only allowed at the top level" },
          }))
     {
         CAPTURE(line);
@@ -153,23 +153,23 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
     CHECK_THAT(shapeOfLine("sleep 9\n& date"), !ContainsSubstring("background"));
 
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "a && b &", "several commands" },
-             { "a || b & c", "several commands" },
-             { "a | (println) &", "not functions" },
-             { "1 + 2 &", "not functions or values" },
-             { "1 & make", "not functions or values" },
-             { "println \"a\" &", "not functions or values" },
-             { "println \"a\" & make", "not functions or values" },
-             { "println \"a\" & make", "(& command)?" },
-             { "\"a\" |> println & make", "not functions or values" },
-             { "exit 3 & echo no", "not functions or values" },
-             { "let x = println \"a\" & make", "not functions or values" },
-             { "cd / &", "cannot run in the background" },
-             { "jobs &", "cannot run in the background" },
-             { "a & && b", "expected a command" },
-             { "a & ; b", "expected a command" },
-             { "let f () = & sleep 1 &", "command of its own" },
-             { "if true then & sleep 1 &", "command of its own" },
+             { .line = "a && b &", .contains = "several commands" },
+             { .line = "a || b & c", .contains = "several commands" },
+             { .line = "a | (println) &", .contains = "not functions" },
+             { .line = "1 + 2 &", .contains = "not functions or values" },
+             { .line = "1 & make", .contains = "not functions or values" },
+             { .line = "println \"a\" &", .contains = "not functions or values" },
+             { .line = "println \"a\" & make", .contains = "not functions or values" },
+             { .line = "println \"a\" & make", .contains = "(& command)?" },
+             { .line = "\"a\" |> println & make", .contains = "not functions or values" },
+             { .line = "exit 3 & echo no", .contains = "not functions or values" },
+             { .line = "let x = println \"a\" & make", .contains = "not functions or values" },
+             { .line = "cd / &", .contains = "cannot run in the background" },
+             { .line = "jobs &", .contains = "cannot run in the background" },
+             { .line = "a & && b", .contains = "expected a command" },
+             { .line = "a & ; b", .contains = "expected a command" },
+             { .line = "let f () = & sleep 1 &", .contains = "command of its own" },
+             { .line = "if true then & sleep 1 &", .contains = "command of its own" },
          }))
     {
         CAPTURE(line);
@@ -188,17 +188,17 @@ TEST_CASE("PromptCommands: a command in the background", "[frontend][prompt][com
 TEST_CASE("PromptCommands: an address in front of '&'", "[frontend][prompt][commands]")
 {
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "curl http://x/?a=1&b", R"("http://x/?a=1&b")" },
-             { "curl http://x/?a=1&b=2 -o f", R"("http://x/?a=1&b=2")" },
-             { "& curl http://x/?a=1&b", R"("http://x/?a=1&b")" },
-             { "curl http://$SERVER&b", R"("http://$SERVER&b")" },
-             { "curl \"http://x\"/?a=1&b", "the whole address in quotes" },
-             { "curl http://x/?a=$(date)&b", "the address ends" },
-             { "curl http://x/&", "a blank in front of the '&'" },
-             { "export U=http://x/?a=1&b", R"("http://x/?a=1&b")" },
-             { "U=http://x/?a=1&b make", R"("http://x/?a=1&b")" },
-             { "http://x/?a=1&b", R"("http://x/?a=1&b")" },
-             { "echo $(curl http://x/?a=1&b)", "the address ends" },
+             { .line = "curl http://x/?a=1&b", .contains = R"("http://x/?a=1&b")" },
+             { .line = "curl http://x/?a=1&b=2 -o f", .contains = R"("http://x/?a=1&b=2")" },
+             { .line = "& curl http://x/?a=1&b", .contains = R"("http://x/?a=1&b")" },
+             { .line = "curl http://$SERVER&b", .contains = R"("http://$SERVER&b")" },
+             { .line = "curl \"http://x\"/?a=1&b", .contains = "the whole address in quotes" },
+             { .line = "curl http://x/?a=$(date)&b", .contains = "the address ends" },
+             { .line = "curl http://x/&", .contains = "a blank in front of the '&'" },
+             { .line = "export U=http://x/?a=1&b", .contains = R"("http://x/?a=1&b")" },
+             { .line = "U=http://x/?a=1&b make", .contains = R"("http://x/?a=1&b")" },
+             { .line = "http://x/?a=1&b", .contains = R"("http://x/?a=1&b")" },
+             { .line = "echo $(curl http://x/?a=1&b)", .contains = "the address ends" },
          }))
     {
         CAPTURE(line);
@@ -222,14 +222,14 @@ TEST_CASE("PromptCommands: an address in front of '&'", "[frontend][prompt][comm
 TEST_CASE("PromptCommands: one word is needed", "[frontend][prompt][commands]")
 {
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "cd $(pwd)", R"_(write cd "$(pwd)")_" },
-             { "& cd $(pwd)", R"_(write cd "$(pwd)")_" },
-             { "cd $HOME $HOME", "only one directory" },
-             { "cd ...([\"a\"])", "& cd (dir)" },
-             { "ls $(pwd) |> length", R"_(write ls "$(pwd)" |> …)_" },
-             { "ls a b |> length", "write (& ls a b)? |> …" },
-             { "exit $V", "write exit (parseI64 $V ?| 1)" },
-             { "exit $(echo 3)", "write exit (parseI64 $(echo 3) ?| 1)" },
+             { .line = "cd $(pwd)", .contains = R"_(write cd "$(pwd)")_" },
+             { .line = "& cd $(pwd)", .contains = R"_(write cd "$(pwd)")_" },
+             { .line = "cd $HOME $HOME", .contains = "only one directory" },
+             { .line = "cd ...([\"a\"])", .contains = "& cd (dir)" },
+             { .line = "ls $(pwd) |> length", .contains = R"_(write ls "$(pwd)" |> …)_" },
+             { .line = "ls a b |> length", .contains = "write (& ls a b)? |> …" },
+             { .line = "exit $V", .contains = "write exit (parseI64 $V ?| 1)" },
+             { .line = "exit $(echo 3)", .contains = "write exit (parseI64 $(echo 3) ?| 1)" },
          }))
     {
         CAPTURE(line);
@@ -272,19 +272,19 @@ TEST_CASE("PromptCommands: what acts on the shell gives nothing to a function",
 TEST_CASE("PromptCommands: what changes the shell does not run in '$(…)'", "[frontend][prompt][commands]")
 {
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "echo $(cd /)", "'cd' in '$(…)' would act on the shell itself" },
-             { "echo $(cd \"$DIR\" && pwd)", "$(realpath DIR)" },
-             { "echo \"$(cd /)\"", "would act on the shell itself" },
-             { "let x = $(cd / && pwd)", "would act on the shell itself" },
-             { "echo $(& cd /)", "would act on the shell itself" },
-             { "echo $(& { A = \"1\" } cd /)", "would act on the shell itself" },
-             { "echo $(unset V)", "'unset' in" },
-             { "echo $(export A=1)", "'export' in" },
-             { "echo $(exit 1)", "'exit' in" },
-             { "echo $(source a.endo)", "'source' in" },
-             { "echo $(pwd; cd /)", "'cd' in" },
-             { "echo $(true && export A=1)", "'export' in" },
-             { "echo $(echo $(cd /))", "'cd' in" },
+             { .line = "echo $(cd /)", .contains = "'cd' in '$(…)' would act on the shell itself" },
+             { .line = "echo $(cd \"$DIR\" && pwd)", .contains = "$(realpath DIR)" },
+             { .line = "echo \"$(cd /)\"", .contains = "would act on the shell itself" },
+             { .line = "let x = $(cd / && pwd)", .contains = "would act on the shell itself" },
+             { .line = "echo $(& cd /)", .contains = "would act on the shell itself" },
+             { .line = "echo $(& { A = \"1\" } cd /)", .contains = "would act on the shell itself" },
+             { .line = "echo $(unset V)", .contains = "'unset' in" },
+             { .line = "echo $(export A=1)", .contains = "'export' in" },
+             { .line = "echo $(exit 1)", .contains = "'exit' in" },
+             { .line = "echo $(source a.endo)", .contains = "'source' in" },
+             { .line = "echo $(pwd; cd /)", .contains = "'cd' in" },
+             { .line = "echo $(true && export A=1)", .contains = "'export' in" },
+             { .line = "echo $(echo $(cd /))", .contains = "'cd' in" },
          }))
     {
         CAPTURE(line);
@@ -318,13 +318,13 @@ TEST_CASE("PromptCommands: the commands that only the prompt has", "[frontend][p
     CHECK_FALSE(isMistake(shapeOfLine("source ~/a.endo")));
     CHECK_FALSE(isMistake(shapeOfLine(". \"a b.endo\"")));
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "fg | cat", "only command of its pipeline" },
-             { "unset A | cat", "only command of its pipeline" },
-             { "source a.endo | cat", "only command of its pipeline" },
-             { "cat a | jobs", "'jobs' reads no input" },
-             { "ls | history", "write it first" },
-             { "source venv/bin/activate", "source-env" },
-             { ". ~/.profile", "source-env" },
+             { .line = "fg | cat", .contains = "only command of its pipeline" },
+             { .line = "unset A | cat", .contains = "only command of its pipeline" },
+             { .line = "source a.endo | cat", .contains = "only command of its pipeline" },
+             { .line = "cat a | jobs", .contains = "'jobs' reads no input" },
+             { .line = "ls | history", .contains = "write it first" },
+             { .line = "source venv/bin/activate", .contains = "source-env" },
+             { .line = ". ~/.profile", .contains = "source-env" },
          }))
     {
         CAPTURE(line);
@@ -374,16 +374,16 @@ TEST_CASE("PromptCommands: variables of a command", "[frontend][prompt][commands
     CHECK_FALSE(isMistake(shapeOfLine("LC_ALL=C make | sort |> println")));
     CHECK_THAT(PromptRunner({ PartEnd::Failed }).run("a || A=1 b"), ContainsSubstring("(set \"A\""));
     for (auto const& [line, contains]: std::to_array<Mistake>({
-             { "A=1", "export A=1" },
-             { "A=1; echo a", "export A=1" },
-             { "A=1 &", "export A=1" },
-             { "LC_ALL=C sort names.txt", R"(LC_ALL=C "sort" names.txt)" },
-             { "A=1 cd /", "leave them out" },
-             { "A=1 exit", "leave them out" },
-             { "A=1 A=2 make", "set twice" },
-             { "A=1 B=$A make", "another value" },
-             { "A=1 make | sh -c x", "write env A=1" },
-             { "A=1 > f", "expected a command" },
+             { .line = "A=1", .contains = "export A=1" },
+             { .line = "A=1; echo a", .contains = "export A=1" },
+             { .line = "A=1 &", .contains = "export A=1" },
+             { .line = "LC_ALL=C sort names.txt", .contains = R"(LC_ALL=C "sort" names.txt)" },
+             { .line = "A=1 cd /", .contains = "leave them out" },
+             { .line = "A=1 exit", .contains = "leave them out" },
+             { .line = "A=1 A=2 make", .contains = "set twice" },
+             { .line = "A=1 B=$A make", .contains = "another value" },
+             { .line = "A=1 make | sh -c x", .contains = "write env A=1" },
+             { .line = "A=1 > f", .contains = "expected a command" },
          }))
     {
         CAPTURE(line);

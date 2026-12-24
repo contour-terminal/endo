@@ -3,10 +3,12 @@
 #include <array>
 #include <ranges>
 #include <span>
+#include <string>
 #include <utility>
 #include <variant>
 
 #include <frontend/Utf8.hpp>
+#include <frontend/syntax/CommandWord.hpp>
 #include <frontend/syntax/TokenCursor.hpp>
 #include <ide/CompletionSpot.hpp>
 
@@ -106,6 +108,30 @@ namespace
         return result;
     }
 
+    /// @return Whether a character can be in the name of a variable that `$` reads.
+    [[nodiscard]] bool isInVariableName(char character)
+    {
+        return isDigit(character) || syntax::isVariableName({ &character, 1 });
+    }
+
+    /// @return The name of a variable around a place, if one stands there. Its characters are single bytes.
+    [[nodiscard]] SourceRange variableNameAt(SourceLines const& lines, SourcePosition position)
+    {
+        auto const source = std::string_view { lines.source() };
+        auto const at = lines.offsetOf(position);
+        auto const isOutside = [](char character) {
+            return !isInVariableName(character);
+        };
+        auto const front = source.substr(0, at) | std::views::reverse;
+        auto const behind = source.substr(at);
+        auto const before = std::ranges::find_if(front, isOutside) - front.begin();
+        auto const after = std::ranges::find_if(behind, isOutside) - behind.begin();
+        return { .line = position.line,
+                 .column = position.column - static_cast<uint32_t>(before),
+                 .endLine = position.line,
+                 .endColumn = position.column + static_cast<uint32_t>(after) };
+    }
+
     /// Finds out what one place is.
     class SpotFinder
     {
@@ -129,6 +155,12 @@ namespace
 
         [[nodiscard]] CompletionSpot run() &&
         {
+            if (auto const name = variableNameAt(_lines, _position); isVariable(name))
+            {
+                write(name);
+                _spot.place = CompletionPlace::Variable;
+                return std::move(_spot);
+            }
             if (auto const* const command = commandAround())
             {
                 findInCommand(*command);
@@ -167,6 +199,32 @@ namespace
             _spot.prefix = _spot.written;
         }
 
+        // {{{ Variables of the environment
+
+        /// Only the parser knows whether a `$` is one: in single quotes, it is a character.
+        /// @param name What could be the name of a variable.
+        /// @return Whether the parser reads it as one, behind `$` or `${` or in an `export NAME=value`.
+        [[nodiscard]] bool isVariable(SourceRange const& name) const
+        {
+            auto const start = startOf(name);
+            auto const front = std::string_view { _lines.source() }.substr(0, _lines.offsetOf(start));
+            auto const signs = front.ends_with("${") ? uint32_t { 2 } : uint32_t { front.ends_with('$') };
+            // What a `$NAME` stands for has several nodes, and all of them have its range.
+            auto const sign = SourcePosition { .line = start.line, .column = start.column - signs };
+            return std::ranges::any_of(_nodes, [&](NodeRef const& node) {
+                auto const* const expr = std::get_if<syntax::Expr const*>(&node);
+                if (expr == nullptr || holds<syntax::ErrorExpr>(**expr))
+                    return false;
+                if (signs > 0)
+                    return startOf((*expr)->range) == sign;
+                auto const* const call = std::get_if<syntax::Call>(&(*expr)->node);
+                auto const* const callee =
+                    call == nullptr ? nullptr : std::get_if<syntax::BuiltinName>(&call->callee->node);
+                return callee != nullptr && callee->name == "Env.set" && startOf((*expr)->range) == start;
+            });
+        }
+
+        // }}}
         // {{{ Commands
 
         /// @return Whether the place is in a comment, or in a string that is no argument of a command.
@@ -584,20 +642,38 @@ FoundSpot completionSpotAt(SourceLines const& source,
         }
         return result;
     };
+    auto const lineStart = source.offsetOf({ .line = position.line, .column = 1 });
+    auto const front = std::string_view { source.source() }.substr(lineStart, at - lineStart);
+    auto const closing = closingOf(unquoted(front).quotes);
+    if (dialect == syntax::Dialect::Prompt)
+    {
+        // A variable without its end is a mistake, and no variable. It counts only if it is one with the end.
+        auto const name = variableNameAt(source, position);
+        auto const beforeName =
+            std::string_view { source.source() }.substr(0, source.offsetOf(startOf(name)));
+        auto const behindName = std::string_view { source.source() }.substr(source.offsetOf(endOf(name)));
+        auto ends = std::vector<std::string> {};
+        if (beforeName.ends_with("${") && !behindName.starts_with('}'))
+            ends = { "}", std::string { "}" }.append(closing) };
+        else if (front.contains("export ") && !behindName.starts_with('='))
+            ends = { "=" };
+        for (auto const& end: ends)
+            if (auto ended = findWith(end); ended.spot.place == CompletionPlace::Variable)
+                return ended;
+    }
+
     auto found = findWith({});
     if (found.spot.place != CompletionPlace::None && found.spot.place != CompletionPlace::Value)
         return found;
 
     // The parser gives up a string without an end. Whether a quote starts one, only the parser can tell, so
     // the text with its end counts only if the place is in that string then.
-    auto const lineStart = source.offsetOf({ .line = position.line, .column = 1 });
-    auto const closing =
-        closingOf(unquoted(std::string_view { source.source() }.substr(lineStart, at - lineStart)).quotes);
     if (closing.empty())
         return found;
     auto closed = findWith(closing);
-    auto const isInString =
-        closed.spot.quotes != WordQuotes::None || closed.spot.place == CompletionPlace::None;
+    auto const isInString = closed.spot.quotes != WordQuotes::None
+                            || closed.spot.place == CompletionPlace::None
+                            || closed.spot.place == CompletionPlace::Variable;
     return isInString ? std::move(closed) : std::move(found);
 }
 

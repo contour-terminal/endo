@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include <commands/Commands.hpp>
+#include <commands/InlineArgParser.hpp>
 #include <commands/Table.hpp>
 
 namespace endo::commands
@@ -59,7 +60,8 @@ namespace
         { .shortFlag = {},   .longFlag = "--epoch",  .description = "Print seconds since Unix epoch" },
         { .shortFlag = {},   .longFlag = "--iso",    .description = "Print in ISO 8601 format" },
         { .shortFlag = "-f", .longFlag = "--format", .description = "Use custom format (strftime)", .takesValue = true },
-        { .shortFlag = "-d", .longFlag = "--date",   .description = "Display given date instead of now", .takesValue = true },
+        { .shortFlag = "-d", .longFlag = "--date",   .description = "Display given date instead of now", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseEpoch(value).has_value(); } },
     };
 
     constexpr InlineOptionDef EchoOptions[] = {
@@ -68,7 +70,8 @@ namespace
     };
 
     constexpr InlineOptionDef HeadOptions[] = {
-        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
+        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseLineCount(value).has_value(); } },
     };
 
     constexpr InlineOptionDef LnOptions[] = {
@@ -148,11 +151,13 @@ namespace
         { .shortFlag = "-r", .longFlag = {}, .description = "Reverse sort order" },
         { .shortFlag = "-n", .longFlag = {}, .description = "Compare according to numerical value" },
         { .shortFlag = "-u", .longFlag = {}, .description = "Output only unique lines" },
-        { .shortFlag = "-k", .longFlag = {}, .description = "Sort by key field number", .takesValue = true },
+        { .shortFlag = "-k", .longFlag = {}, .description = "Sort by key field number", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseSortKey(value).has_value(); } },
     };
 
     constexpr InlineOptionDef TailOptions[] = {
-        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true },
+        { .shortFlag = "-n", .longFlag = {}, .description = "Number of lines (default: 10)", .takesValue = true,
+          .knowsValue = [](std::string_view value) { return parseLineCount(value).has_value(); } },
         { .shortFlag = "-f", .longFlag = {}, .description = "Follow: output appended data as file grows" },
     };
 
@@ -194,6 +199,9 @@ namespace
         { .shortFlag = "-i", .longFlag = "--read-alias", .description = "Also show aliases (not yet implemented)" },
     };
 
+    /// For commands that take `-h` for something that they do not have, as `sort -h`.
+    constexpr auto KnowsOnlyLongHelp = SystemProgram { .shortHelp = SystemProgram::ShortHelp::Unknown };
+
     /// Sorted by name: findCommand() relies on it.
     constexpr CommandDescription Commands[] = {
         { .name = "basename",  .briefDescription = "Strip directory and suffix from pathname.",
@@ -205,7 +213,8 @@ namespace
           .run = &runCal },
         { .name = "cat",       .briefDescription = "Concatenate and display files.",
           .usageLine = "cat [OPTIONS] [FILE...]",
-          .options = CatOptions, .run = &runCat, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = CatOptions, .run = &runCat, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = SystemProgram { .valueInWord = SystemProgram::ValueInWord::Known } },
         { .name = "cd",        .briefDescription = "Change the working directory.",
           .usageLine = "cd [DIRECTORY | -]",
           .options = {}, .run = &runCd, .acceptsFileArgs = true, .changesProcess = true,
@@ -219,11 +228,13 @@ namespace
           .options = CpOptions, .run = &runCp, .acceptsFileArgs = true, .fileArgsRepeatable = true },
         { .name = "cut",       .briefDescription = "Extract fields or characters from lines.",
           .usageLine = "cut [OPTIONS] [FILE...]",
-          .options = CutOptions, .run = &runCut, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = CutOptions, .run = &runCut, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = KnowsOnlyLongHelp },
         { .name = "date",      .briefDescription = "Print or format the current date and time.",
           .usageLine = "date [OPTIONS]",
           .options = DateOptions,
-          .run = &runDate },
+          .run = &runDate,
+          .systemProgram = SystemProgram {} },
         { .name = "dirname",   .briefDescription = "Strip last component from pathname.",
           .usageLine = "dirname PATH",
           .options = {}, .run = &runDirname, .acceptsFileArgs = true, .fileArgsRepeatable = false },
@@ -232,13 +243,16 @@ namespace
           .options = EchoOptions, .run = &runEcho },
         { .name = "find",      .briefDescription = "Search for files in directory hierarchies.",
           .usageLine = "find [PATH...] [EXPRESSION]",
-          .options = {}, .run = &runFind, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = {}, .run = &runFind, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = SystemProgram { .refuses = &refusesFind } },
         { .name = "grep",      .briefDescription = "Search for patterns in files.",
           .usageLine = "grep [OPTIONS] PATTERN [FILE...]",
-          .options = {}, .run = &runGrep, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = {}, .run = &runGrep, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = SystemProgram { .refuses = &refusesGrep } },
         { .name = "head",      .briefDescription = "Output the first lines of files.",
           .usageLine = "head [OPTIONS] [FILE...]",
-          .options = HeadOptions, .run = &runHead, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = HeadOptions, .run = &runHead, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = SystemProgram {} },
         { .name = "hostname",  .briefDescription = "Print the system hostname.",
           .usageLine = "hostname",
           .run = &runHostname },
@@ -251,7 +265,8 @@ namespace
         { .name = "ls",        .briefDescription = "List the names in directories, one on each line.",
           .usageLine = "ls [PATH...]",
           .options = {}, .run = &runLs, .acceptsFileArgs = true, .fileArgsRepeatable = true,
-          .availability = Availability::StrictLanguage },
+          .availability = Availability::StrictLanguage,
+          .systemProgram = SystemProgram {} },
         { .name = "mkdir",     .briefDescription = "Create directories.",
           .usageLine = "mkdir [OPTIONS] DIRECTORY...",
           .options = MkdirOptions, .run = &runMkdir, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -285,7 +300,8 @@ namespace
           .run = &runPkill },
         { .name = "ps",        .briefDescription = "List all processes.",
           .usageLine = "ps",
-          .options = {}, .run = &runPs, .availability = Availability::StrictLanguage },
+          .options = {}, .run = &runPs, .availability = Availability::StrictLanguage,
+          .systemProgram = SystemProgram { .operands = SystemProgram::Operands::None } },
         { .name = "pwd",      .briefDescription = "Print the current working directory.",
           .usageLine = "pwd",
           .options = {},
@@ -304,10 +320,12 @@ namespace
           .run = &runSleep },
         { .name = "sort",      .briefDescription = "Sort lines of text.",
           .usageLine = "sort [OPTIONS] [FILE...]",
-          .options = SortOptions, .run = &runSort, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = SortOptions, .run = &runSort, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = KnowsOnlyLongHelp },
         { .name = "tail",      .briefDescription = "Output the last lines of files.",
           .usageLine = "tail [OPTIONS] [FILE...]",
-          .options = TailOptions, .run = &runTail, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = TailOptions, .run = &runTail, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = SystemProgram {} },
         { .name = "tee",       .briefDescription = "Read stdin, write to stdout and files.",
           .usageLine = "tee [OPTIONS] [FILE...]",
           .options = TeeOptions, .run = &runTee, .acceptsFileArgs = true, .fileArgsRepeatable = true },
@@ -319,17 +337,22 @@ namespace
           .options = TouchOptions, .run = &runTouch, .acceptsFileArgs = true, .fileArgsRepeatable = true },
         { .name = "tr",        .briefDescription = "Translate or delete characters.",
           .usageLine = "tr [OPTIONS] SET1 [SET2]",
-          .options = TrOptions, .run = &runTr },
+          .options = TrOptions, .run = &runTr,
+          .systemProgram = SystemProgram { .operands = SystemProgram::Operands::BehindFirst,
+                                            .shortHelp = SystemProgram::ShortHelp::Unknown } },
         { .name = "uname",     .briefDescription = "Print system information.",
           .usageLine = "uname [OPTIONS]",
           .options = UnameOptions,
-          .run = &runUname },
+          .run = &runUname,
+          .systemProgram = KnowsOnlyLongHelp },
         { .name = "uniq",      .briefDescription = "Filter adjacent duplicate lines.",
           .usageLine = "uniq [OPTIONS] [FILE]",
-          .options = UniqOptions, .run = &runUniq, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = UniqOptions, .run = &runUniq, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = KnowsOnlyLongHelp },
         { .name = "wc",        .briefDescription = "Count lines, words, and characters.",
           .usageLine = "wc [OPTIONS] [FILE...]",
-          .options = WcOptions, .run = &runWc, .acceptsFileArgs = true, .fileArgsRepeatable = true },
+          .options = WcOptions, .run = &runWc, .acceptsFileArgs = true, .fileArgsRepeatable = true,
+          .systemProgram = KnowsOnlyLongHelp },
         { .name = "which",     .briefDescription = "Locate executables in the PATH.",
           .usageLine = "which [OPTIONS] PROGRAM...",
           .options = WhichOptions,

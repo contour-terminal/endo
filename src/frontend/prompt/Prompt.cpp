@@ -478,7 +478,7 @@ namespace
                                                   std::filesystem::path const& folder)
     {
         auto const lines = PlaceTable { source };
-        auto const imports = std::optional { ImportPlace { modules, folder } };
+        auto const imports = std::optional { ImportPlace { .modules = modules, .folder = folder } };
         auto next = std::optional { source.size() > MostCheckedBytes ? startNear(source, position, scope)
                                                                      : NextPart { .text = source } };
         auto tokens = std::vector<syntax::LineToken> {};
@@ -739,9 +739,10 @@ namespace
                 auto const session = _memory->newSession();
                 // What a part that is left out would import is not known: the part in front of it can be a
                 // `cd` that failed. Behind an `open` that is not known, nothing runs any more.
-                auto const imports = isLeftOut || _unknownOpen
-                                         ? std::nullopt
-                                         : std::optional { ImportPlace { _memory->modules, folder } };
+                auto const imports =
+                    isLeftOut || _unknownOpen
+                        ? std::nullopt
+                        : std::optional { ImportPlace { .modules = _memory->modules, .folder = folder } };
                 auto [read, result] =
                     readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue, imports);
                 _next = std::move(read.next);
@@ -937,6 +938,17 @@ namespace
         std::optional<CheckedSessionFile> _file; ///< Nothing once it was given out.
         std::shared_ptr<GivenPart> _given;       ///< The part, once it was given out.
     };
+
+    /// @return The text of a module that a line imports: that of the module that was kept, or else that of
+    /// the
+    ///         earlier line; empty if neither is there.
+    [[nodiscard]] std::string sourceTextOf(SessionModules::Module const* module,
+                                           std::optional<PromptSource> const& known)
+    {
+        if (module != nullptr)
+            return module->source;
+        return known ? known->text : std::string {};
+    }
 } // namespace
 
 /// What was read, and how far it has run.
@@ -989,7 +1001,7 @@ std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> PromptInput::n
 }
 
 // }}}
-// {{{ PromptFrontEnd
+// {{{ PromptFrontEnd and PromptConfig
 
 /// What the front end remembers from one input to the next.
 struct PromptFrontEnd::Contents
@@ -1018,21 +1030,61 @@ namespace
         return kind == SessionFile::Completer ? PropertyAccess::ReadOnly : PropertyAccess::Full;
     }
 
+    /// @param path The file as it was given.
+    /// @param canonical Its canonical path.
+    /// @param loaded Its modules.
     /// @return What the trust in a session file covers: itself, and its modules.
-    [[nodiscard]] std::vector<NeededFile> filesOf(std::filesystem::path path,
+    [[nodiscard]] std::vector<NeededFile> filesOf(std::filesystem::path const& path,
+                                                  std::filesystem::path canonical,
                                                   std::string source,
-                                                  std::vector<NeededFile> modules)
+                                                  SessionModules::Loaded& loaded)
     {
-        modules.insert(modules.begin(), { .path = std::move(path), .text = std::move(source) });
-        return modules;
+        auto files = std::exchange(loaded.files, {});
+        files.insert(files.begin(),
+                     { .path = std::move(canonical),
+                       .text = std::move(source),
+                       .location = path,
+                       .imports = std::exchange(loaded.imports, {}) });
+        return files;
+    }
+
+    /// @return Why something else than the resolved config would run.
+    [[nodiscard]] std::string notAsReadMessage(std::filesystem::path const& path)
+    {
+        return std::format("this shell has other versions of the modules of '{}' by now",
+                           pathForMessage(path));
+    }
+
+    /// @return The errors, each on a line, with their places.
+    [[nodiscard]] std::string errorsIn(std::span<Diagnostic const> diagnostics)
+    {
+        auto text = std::string {};
+        for (auto const& each: diagnostics)
+            if (each.severity == Severity::Error)
+                text += std::format("{}{}:{}:{}: {}",
+                                    text.empty() ? "" : "\n",
+                                    each.file,
+                                    each.range.line,
+                                    each.range.column,
+                                    each.message);
+        return text;
     }
 } // namespace
+
+/// See PromptConfig.
+struct PromptConfig::Contents
+{
+    PromptFrontEnd* frontEnd;      ///< Never null.
+    ReadImports read;              ///< What its imports have found.
+    std::vector<NeededFile> files; ///< What a decision about it covers, itself first.
+};
 
 PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path const& folder)
 {
     auto& memory = _contents->memory;
     auto modules = memory.modules;
-    auto read = readThrough(source, memory.scope, memory.catalogue, ImportPlace { modules, folder });
+    auto read = readThrough(
+        source, memory.scope, memory.catalogue, ImportPlace { .modules = modules, .folder = folder });
     // Whoever has to go on typing sees nothing yet.
     if (read.status != InputStatus::Incomplete)
         memory.modules.noteShown(modules);
@@ -1055,18 +1107,48 @@ PromptInput PromptFrontEnd::readFile(std::string source,
                                      SessionFile kind,
                                      Layer layer)
 {
+    return readSessionFile(std::move(source), path, kind, layer, nullptr);
+}
+
+/// See readFile().
+/// @param config If it is a config that was resolved, that one; else null.
+PromptInput PromptFrontEnd::readSessionFile(std::string source,
+                                            std::filesystem::path const& path,
+                                            SessionFile kind,
+                                            Layer layer,
+                                            PromptConfig::Contents const* config)
+{
     auto contents = std::make_unique<PromptInput::Contents>();
     if (isEmptyInput(source))
         return PromptInput { std::move(contents) };
 
     auto& memory = _contents->memory;
     auto const onMistake = kind == SessionFile::Init ? OnMistake::LeaveOut : OnMistake::RunNothing;
-    auto file = checkSessionFile(
-        source, path, memory.newSession(), memory.catalogue, memory.modules, accessOf(kind), onMistake);
+    auto file = checkSessionFile(source,
+                                 path,
+                                 memory.newSession(),
+                                 memory.catalogue,
+                                 memory.modules,
+                                 accessOf(kind),
+                                 onMistake,
+                                 config == nullptr ? nullptr : &config->read);
     contents->diagnostics = std::move(file.checked.diagnostics);
     contents->diagnostics.append_range(file.loaded.notices);
     contents->leftOut = std::move(file.leftOut);
-    contents->neededFiles = filesOf(memory.modules.canonical(path), source, std::move(file.loaded.files));
+    contents->neededFiles =
+        filesOf(path,
+                config == nullptr ? memory.modules.canonical(path) : config->files.front().path,
+                source,
+                file.loaded);
+    if (config != nullptr && file.checked.tree && contents->neededFiles != config->files)
+    {
+        contents->status = InputStatus::Faulty;
+        contents->diagnostics.push_back({ .message = notAsReadMessage(path),
+                                          .file = pathForMessage(path),
+                                          .range = {},
+                                          .hint = "start a new shell to use the new ones" });
+        return PromptInput { std::move(contents) };
+    }
     contents->status = file.checked.tree ? InputStatus::Ready : InputStatus::Faulty;
     // A name of the user that is missing must not become a program. A config has no such say.
     if (kind == SessionFile::Init || kind == SessionFile::Sourced)
@@ -1080,8 +1162,7 @@ PromptInput PromptFrontEnd::readFile(std::string source,
     return PromptInput { std::move(contents) };
 }
 
-std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
-    std::filesystem::path const& path) const
+std::expected<PromptConfig, std::string> PromptFrontEnd::resolveConfig(std::filesystem::path const& path)
 {
     auto source = _contents->files.readFile(path);
     if (!source)
@@ -1090,26 +1171,9 @@ std::expected<std::vector<NeededFile>, std::string> PromptFrontEnd::configFiles(
     auto diagnostics = Diagnostics { pathForMessage(path) };
     auto const file = syntax::parse(*source, pathForMessage(path), diagnostics);
     auto loaded = modules.load(file, path, ImportOrigin::File);
-    return filesOf(modules.canonical(path), *std::move(source), std::move(loaded.files));
-}
-
-std::expected<std::vector<DefinedName>, std::string> PromptFrontEnd::definedNames(
-    std::span<NeededFile const> files) const
-{
-    if (files.empty())
-        return std::unexpected { std::string { "there is no config to look at" } };
-    auto const& memory = _contents->memory;
-    auto modules = memory.modules;
-    auto const& config = files.front();
-    auto const checked = checkSessionFile(config.text,
-                                          config.path,
-                                          "session:check-names",
-                                          memory.catalogue,
-                                          modules,
-                                          accessOf(SessionFile::DirectoryConfig),
-                                          OnMistake::LeaveOut,
-                                          files.subspan(1));
-    return namesBroughtBy(checked.checked, memory.catalogue);
+    auto files = filesOf(path, modules.canonical(path), *std::move(source), loaded);
+    return PromptConfig { std::make_unique<PromptConfig::Contents>(PromptConfig::Contents {
+        .frontEnd = this, .read = std::move(loaded.read), .files = std::move(files) }) };
 }
 
 std::vector<ReleasedDefinition> PromptFrontEnd::finished(
@@ -1188,9 +1252,7 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
         auto const* const module = kept.find(interface->name);
         modules.modules.push_back({ .name = interface->name,
                                     .path = module != nullptr ? module->path : std::filesystem::path {},
-                                    .source = module != nullptr ? module->source
-                                              : known           ? known->text
-                                                                : std::string {},
+                                    .source = sourceTextOf(module, known),
                                     .file = {},
                                     .diagnostics = Diagnostics { "" },
                                     .imports = {} });
@@ -1207,6 +1269,49 @@ std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
 std::optional<PromptSource> PromptFrontEnd::sourceOf(std::string_view session) const
 {
     return _contents->memory.sourceOf(session);
+}
+
+PromptConfig::PromptConfig(std::unique_ptr<Contents> contents): _contents { std::move(contents) }
+{
+}
+
+PromptConfig::PromptConfig(PromptConfig&& other) noexcept = default;
+PromptConfig& PromptConfig::operator=(PromptConfig&& other) noexcept = default;
+PromptConfig::~PromptConfig() = default;
+
+std::span<NeededFile const> PromptConfig::files() const noexcept
+{
+    return _contents->files;
+}
+
+std::expected<std::vector<DefinedName>, std::string> PromptConfig::definedNames() const
+{
+    auto const& config = _contents->files.front();
+    if (isEmptyInput(config.text))
+        return std::vector<DefinedName> {};
+    auto const& memory = _contents->frontEnd->_contents->memory;
+    auto modules = memory.modules;
+    // The same as read() does.
+    auto checked = checkSessionFile(config.text,
+                                    config.location,
+                                    "session:check-names",
+                                    memory.catalogue,
+                                    modules,
+                                    accessOf(SessionFile::DirectoryConfig),
+                                    OnMistake::RunNothing,
+                                    &_contents->read);
+    if (!checked.checked.tree)
+        return std::unexpected { errorsIn(checked.checked.diagnostics) };
+    if (filesOf(config.location, config.path, config.text, checked.loaded) != _contents->files)
+        return std::unexpected { notAsReadMessage(config.location) };
+    return namesBroughtBy(checked.checked, memory.catalogue);
+}
+
+PromptInput PromptConfig::read(Layer layer) const
+{
+    auto const& config = _contents->files.front();
+    return _contents->frontEnd->readSessionFile(
+        config.text, config.location, SessionFile::DirectoryConfig, layer, _contents.get());
 }
 
 // }}}

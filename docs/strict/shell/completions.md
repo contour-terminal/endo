@@ -77,11 +77,13 @@ In a file, write the `&` in front; at the prompt it may be left out.
 
 ### Variable Completion
 
-After `$` or inside `${`, endo completes environment variables and `$?`.
+After `$` or `${`, also in double quotes, and behind `export` and `unset`, Endo completes the names of
+environment variables, those of `let export` included. The value is shown beside the name, unless it may be a
+secret, as for a name with `KEY`, `TOKEN` or `PASS` in it.
 
 ```
 $ echo $HO<Tab>
-  $HOME   $HOSTNAME
+  HOME   HOMEBREW_PREFIX
 ```
 
 ### F# Dot-Access Completion

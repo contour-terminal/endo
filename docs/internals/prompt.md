@@ -62,7 +62,7 @@ The loop needs this from the engine:
 Besides the signatures, this is agreed:
 
 - The generator hands `Prompt.set` and `Prompt.get` the concrete type. For a union it is the number of the case from 0, in the order of `Natives.endoi`. A test of each side pins this order; a new case comes last.
-- **Trust in a config.** `dirconfig allow` calls `configFiles(path)`, gives the result to `definedNames()`, shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over the paths and texts. When the config is loaded, the shell computes the same from `neededFiles()` of the input that it is about to run. If it differs, it asks again. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
+- **Trust in a config.** The shell calls `resolveConfig(path)`, once for each decision and once each time it enters the folder. The `PromptConfig` that this gives has read the config and all its modules, and reads nothing again: `files()` is what the decision covers, `definedNames()` are the names to show, and `read(layer)` is what runs. So `dirconfig allow` shows the names, marks those that are commands (it knows PATH and its own commands), and stores the SHA-256 over `files()`. The hash covers all members of each `NeededFile`: the paths, the text and the imports, which say what file each import line leads to. (two links that swap their targets leave the files the same, but not the names) If the hash differs later, the shell asks again. The list holds every module that is found next to the config or next to such a module, also if the config lies below a module folder; if the config is a link, this means next to the real file or next to the link. Left out are only the modules that an import finds through a module folder, and their neighbours. `source` and `.` are errors in a config and in the modules of that list, since the hash does not cover what they run; the runtime refuses them as well, because a function of the user's own modules can call them.
 - The shell gives `endo -c` its `args` and its exit code: `42` shows 42; `false` ends with 1, `exit 3` with 3, `false; true` with 0, a mistake with 1.
 
 ## Decisions
@@ -108,10 +108,17 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
 | 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, also behind quotes as in `"my dir"/*.txt`, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
 | 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program, and with a `/` or only one variable in the string, as `env "/bin/zsh"`, it is an error that shows both. `exec` is the function only if a list follows the string; otherwise it is the error of row 16 that names `cmd; exit` (today's documents use it everywhere) |
-| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If there is a function of this name, and any argument is a list such as `[1; 2]`, the name of a list of the user, or a function or such a list in parentheses, an error shows both, as `(sort xs)` and `& sort xs`: `join "," xs`, `head 3 xs`, `find (_ > 1) xs`. `sort [ab].txt` has a pattern |
+| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter, except for an option that the built-in command does not know: see below the table). If there is a function of this name, and any argument is a list such as `[1; 2]`, the name of a list of the user, or a function or such a list in parentheses, an error shows both, as `(sort xs)` and `& sort xs`: `join "," xs`, `head 3 xs`, `find (_ > 1) xs`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …`. If `>` or `>>` and what looks like a file follow, as in `println "a" > log.txt`, it is an error that shows `File.writeAll "log.txt" (…)` and `& println "a" > log.txt`. The same for a function of the user. A name without `.` or `/`, as in `> log`, stays an unknown name |
 | 16 | a name from the second table in D5 | an error with the replacement |
 | 17 | anything else | a command |
+
+**The program of the system takes over** from some built-in commands (rows 12c and 14) if they do not know an
+option or its value, as in `& ls -l`, `head -20 f` or `sort -h`; from `ps` with any argument, and from `find` with an action
+that it does not have, as `-exec` or `-delete`. It gets the same words, as if its
+name stood in quotes, and this holds in files too. The column `systemProgram` in `src/commands/Table.cpp` says for
+which commands: only for some that read. A command that changes files or ends processes never changes. If there is
+no such program, as on Windows, the built-in command reports the option.
 
 **Names of the user (row 11)** are those from earlier commands, `init.endo` and directory configs.
 
@@ -262,14 +269,15 @@ Messages in files that promise something of the first table "at the prompt" lose
 - After a failure, the prompt, `init.endo` and sourced files keep what counts. A directory config keeps nothing.
 - If a later part uses a binding that a part before it should have defined but did not, the later part fails: `'x' has no value, since the command that defines it did not run`. It never falls back to an older `x`. Nor does `$x` behind a `let export x` that did not run, although the environment still has the older value. `env "x"` reads the environment itself, so it gives that older value, and so does a program that is started. Later lines see the older definition again.
 - **No definition is replaced by a program.** If a line has a mistake, or a definition in it fails, and nothing else defines the name, then a later use of the name is an error: `'clean' is not defined, since its definition had a mistake`. So `clean build` never runs a program `clean` then; `& clean build` does. A built-in command such as `ls` does not count as another definition, but a function of the library such as `println` does. Words that would not be a value or call of the name, such as `clean-all`, stay programs. A definition that was skipped, as in `which bat && let cat ...args = & bat ...args`, changes nothing.
-- **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
+- **Mistakes in session files.** In `init.endo`, every statement that checks is run. A faulty one is left out, and so is each one that uses a name from it, with a message for each. An older definition of such a name does not step in, nor does what an earlier `open` brings if a later `open` does not run. A typed line, a directory config, a sourced file or a completer with a mistake does not run at all (whoever typed `source` is there to correct it).
 - **Text that a faulty statement leaves open.** If a here-document, a string or a block of another shell such as
   `if …; then` is open at the end of a faulty statement, the statements up to its end do not run either, since they
-  can be its lines. Without an end, that is the rest of the file. Behind an open bracket, or behind
+  can be its lines. So are the lines below a `try` or `function foo`, and a `{ … }` right below, as below `foo ()`. Without an end, that is the rest of the file. Behind an open bracket, or behind
   `&&` or `|` at the end of a line, commands and values do not run up to the next definition or empty line. Each line
   is named once as left out, or runs; a first message says how many statements of `init.endo` did not run, and where.
 - **What a config brings.** `definedNames()` also gives the names that the config imports and opens, since these can
-  hide a command, too.
+  hide a command, too; and the variables that `let export` sets in the modules it runs, those of the user included. A
+  config with a mistake has no names, but an error that says why it does not run.
 
 ### D8. Strict and lenient
 

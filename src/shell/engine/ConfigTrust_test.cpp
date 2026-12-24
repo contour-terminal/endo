@@ -6,19 +6,23 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <ranges>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
 using namespace endo::engine;
 using endo::frontend::NeededFile;
+using endo::frontend::NeededImport;
 
 namespace
 {
@@ -50,6 +54,29 @@ TEST_CASE("ConfigTrust.hash")
     CHECK(hash != hashOf(folder, Files { file(folder / "b", "two"), file(folder / "a", "one") }));
     CHECK(hash != hashOf(folder, Files { file(folder / "a", "one") }));
     CHECK(hash != hashOf(folder, Files { file("/a", "one"), file(folder / "b", "two") }));
+
+    // Where the config was found, and what each import means: two links can swap their targets.
+    auto const with = [&](std::filesystem::path const& location, std::vector<NeededImport> imports) {
+        auto config = file(folder / "a", "one");
+        config.location = location;
+        config.imports = std::move(imports);
+        return hashOf(folder, Files { config, file(folder / "b", "two") });
+    };
+    auto const import = [&](std::string name, std::string_view found, std::string_view path) {
+        return NeededImport { .name = std::move(name), .found = folder / found, .path = folder / path };
+    };
+    auto const hashes = std::array {
+        hash,
+        with(folder / "a", {}),
+        with(folder / "link", {}),
+        with(folder / "a", { import("A", "A", "one"), import("B", "B", "two") }),
+        with(folder / "a", { import("A", "A", "two"), import("B", "B", "one") }),
+        with(folder / "a", { import("A", "B", "one"), import("B", "A", "two") }),
+        with(folder / "a", { import("B", "A", "one"), import("A", "B", "two") }),
+        with(folder / "a", { import("A", "A", "one") }),
+    };
+    for (auto const index: std::views::iota(std::size_t { 0 }, hashes.size()))
+        CHECK(std::ranges::count(hashes, std::span { hashes }[index]) == 1);
 }
 
 TEST_CASE("ConfigTrust.paths")
@@ -60,6 +87,10 @@ TEST_CASE("ConfigTrust.paths")
     std::filesystem::create_directories(root / "real");
     std::ofstream { root / "real" / "config" } << "text";
     CHECK(configPath(files, directory / "real" / "." / "config") == root / "real" / "config");
+    // The name of the file with the decision depends on each character, so there is one spelling only. A
+    // comparison of paths would take `/` and `\` for the same.
+    CHECK(configPath(files, (directory / "real" / "config").generic_string()).native()
+          == (root / "real" / "config").native());
 #if !defined(_WIN32)
     std::filesystem::create_directories(root / "other");
     std::filesystem::create_directory_symlink(root / "real", root / "same");

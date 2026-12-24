@@ -52,9 +52,10 @@ namespace
     /// What a word does to a construct of another shell.
     enum class BlockWordRole : uint8_t
     {
-        Opens,       ///< Behind a `;` or alone on its line. Endo writes nothing like that.
-        OpensWithIn, ///< At the start of a part, if ` in` follows.
-        Closes,      ///< At the start of a part.
+        Opens,         ///< Behind a `;` or alone on its line. Of these, Endo only has `try`.
+        OpensWithIn,   ///< At the start of a part, if ` in` follows.
+        OpensWithName, ///< At the start of a line, if a name follows and no `{`.
+        Closes,        ///< At the start of a part.
     };
 
     struct ShellWord
@@ -73,6 +74,11 @@ namespace
         { .word = "done", .close = "done", .role = BlockWordRole::Closes },
         { .word = "case", .close = "esac", .role = BlockWordRole::OpensWithIn },
         { .word = "esac", .close = "esac", .role = BlockWordRole::Closes },
+        { .word = "try", .close = "with", .role = BlockWordRole::Opens },
+        { .word = "with", .close = "with", .role = BlockWordRole::Closes },
+        { .word = "finally", .close = "with", .role = BlockWordRole::Closes },
+        { .word = "function", .close = "end", .role = BlockWordRole::OpensWithName },
+        { .word = "end", .close = "end", .role = BlockWordRole::Closes },
     });
 
     /// A here-document whose lines follow.
@@ -324,6 +330,9 @@ namespace
             if (findRow(Brackets, rest.substr(0, 1), &BracketPair::close) != nullptr)
             {
                 close(rest.substr(0, 1));
+                // The `{` can stand below the name of the function.
+                if (rest.front() == '}' && !std::ranges::contains(_open, "}", &Open::close))
+                    std::erase_if(_open, [](Open const& each) { return each.close == "end"; });
                 return 1;
             }
             switch (rest.front())
@@ -386,13 +395,17 @@ namespace
             constexpr auto In = std::string_view { " in" };
             auto const place = behind.find(In);
             auto const isIn = row->role == BlockWordRole::OpensWithIn && place != std::string_view::npos;
+            auto const isNamed = row->role == BlockWordRole::OpensWithName && start == PartStart::Line
+                                 && !withoutBlanks(behind).empty() && !behind.contains('{');
             auto const isOpened =
-                (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn;
+                (row->role == BlockWordRole::Opens && (start == PartStart::Semicolon || isAlone)) || isIn
+                || isNamed;
             if (isOpened)
-                _open.push_back({ .open = row->word,
-                                  .close = row->close,
-                                  .place = _position,
-                                  .hasBody = isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
+                _open.push_back(
+                    { .open = row->word,
+                      .close = row->close,
+                      .place = _position,
+                      .hasBody = isNamed || isLineEnd(isIn ? behind.substr(place + In.size()) : behind) });
             else if (row->role == BlockWordRole::Closes)
                 close(row->close);
         }
@@ -420,9 +433,13 @@ namespace
                 auto const inside = rest.substr(length);
                 auto step = std::size_t { 1 };
                 if (inside.front() == '\\' || (depth == 0 && inside.starts_with("{{")))
+                {
                     step = 2;
+                }
                 else if (inside.front() == '"' && depth == 0)
+                {
                     return length + 1;
+                }
                 else if (inside.front() == '"')
                 {
                     auto const string = quotedLength(inside.substr(1));
@@ -431,9 +448,13 @@ namespace
                     step = *string + 2;
                 }
                 else if (inside.front() == '{')
+                {
                     ++depth;
+                }
                 else if (inside.front() == '}' && depth > 0)
+                {
                     --depth;
+                }
                 length += step;
             }
             return std::nullopt;

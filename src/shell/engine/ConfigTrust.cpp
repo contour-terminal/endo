@@ -127,14 +127,28 @@ namespace
 ConfigHash hashOf(std::filesystem::path const& folder, std::span<frontend::NeededFile const> files)
 {
     auto hasher = core::Sha256 {};
-    for (auto const& [path, text]: files)
-    {
+    auto const addPath = [&](std::filesystem::path const& path) {
         // Empty on another drive.
-        auto shown = path.lexically_relative(folder);
-        if (shown.empty())
-            shown = path;
-        addSized(hasher, bytesOf(shown.make_preferred()));
+        auto relative = path.lexically_relative(folder);
+        if (relative.empty())
+            relative = path;
+        addSized(hasher, bytesOf(relative.make_preferred()));
+    };
+    // All members by name, so that a new one does not compile before it is in the hash too.
+    for (auto const& [path, text, location, imports]: files)
+    {
+        addPath(path);
         addSized(hasher, std::as_bytes(std::span { text }));
+        addPath(location);
+        auto const count =
+            std::bit_cast<std::array<std::byte, sizeof(uint64_t)>>(uint64_t { imports.size() });
+        hasher.update(std::span<std::byte const> { count });
+        for (auto const& [name, found, target]: imports)
+        {
+            addSized(hasher, std::as_bytes(std::span { name }));
+            addPath(found);
+            addPath(target);
+        }
     }
     return hasher.finish();
 }
