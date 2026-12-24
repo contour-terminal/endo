@@ -399,11 +399,11 @@ TEST_CASE("Behind a '<<' and its word, only more of the command line can follow"
     constexpr auto Command = std::string_view { "only more of the command line can follow" };
     constexpr auto Bracket = std::string_view { "are the last thing on their line" };
     for (auto const& [text, rule]: {
-             Refused { "cat <<EOF # note \\\ntouch T1\nEOF", Command },
-             Refused { "cat <<EOF \\\n -n\nEOF", Command },
-             Refused { "cat <<EOF &&\ntouch T1\nEOF", Command },
-             Refused { "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF", Bracket },
-             Refused { "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF", Bracket },
+             Refused { .text = "cat <<EOF # note \\\ntouch T1\nEOF", .rule = Command },
+             Refused { .text = "cat <<EOF \\\n -n\nEOF", .rule = Command },
+             Refused { .text = "cat <<EOF &&\ntouch T1\nEOF", .rule = Command },
+             Refused { .text = "echo \"$(cat <<EOF)\"\ntouch T1 # 5\" wide\nEOF", .rule = Bracket },
+             Refused { .text = "let x = $(cat <<EOF) // the user's\ntouch T1\nEOF", .rule = Bracket },
          })
     {
         CAPTURE(text);
@@ -430,7 +430,7 @@ TEST_CASE("Only what is open in front of a '<<' counts as a bracket", "[frontend
              "let f () =\n    println $\"({1}\"\n    & cat <<EOF | cat",
              "let f () =\n    println \"$(echo a) (\"\n    & cat <<EOF | cat",
              "let f () =\n    println '('\n    & cat <<EOF | cat",
-             "echo 'it(' \"(\" [a] {b} \\(; cat <<EOF | cat",
+             R"(echo 'it(' "(" [a] {b} \(; cat <<EOF | cat)",
          })
     {
         auto const input = typedInput(std::format("{}\necho T1\nEOF", head));
@@ -475,19 +475,33 @@ TEST_CASE("What a refused line of a here-document suggests can be typed", "[fron
     };
 
     for (auto const& [line, problem, example]: {
-             Refused { "cat <<EOF |", "the command behind it", "cat <<EOF | tr a-z A-Z" },
-             Refused { "cat <<EOF &&", "the command behind it", "cat <<EOF && echo done" },
-             Refused { "cat <<EOF ||", "the command behind it", "cat <<EOF || echo failed" },
-             Refused { "cat <<EOF \\", "a '\\' at the end", "cat <<EOF -n" },
-             Refused { "cat <<EOF && # note", "a comment", "cat <<EOF && echo done" },
-             Refused { "cat <<EOF && // it's", "a comment", "cat <<EOF && echo done" },
-             Refused { "cat <<EOF && println 1", "a definition or an expression", "cat <<EOF && echo done" },
-             Refused { "cat <<EOF # note", "a comment", "" },
-             Refused { "cat <<EOF ;# note", "a comment", "" },
-             Refused { "cat <<EOF; true // it's", "a comment", "" },
-             Refused { "cat <<EOF; echo it's", "a string that goes on below", "" },
-             Refused { "cat <<EOF; echo a//it's", "a string that goes on below", "" },
-             Refused { "cat <<EOF; println 1", "a definition or an expression", "" },
+             Refused { .line = "cat <<EOF |",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF | tr a-z A-Z" },
+             Refused { .line = "cat <<EOF &&",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF ||",
+                       .problem = "the command behind it",
+                       .example = "cat <<EOF || echo failed" },
+             Refused { .line = "cat <<EOF \\", .problem = "a '\\' at the end", .example = "cat <<EOF -n" },
+             Refused {
+                 .line = "cat <<EOF && # note", .problem = "a comment", .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF && // it's",
+                       .problem = "a comment",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF && println 1",
+                       .problem = "a definition or an expression",
+                       .example = "cat <<EOF && echo done" },
+             Refused { .line = "cat <<EOF # note", .problem = "a comment", .example = "" },
+             Refused { .line = "cat <<EOF ;# note", .problem = "a comment", .example = "" },
+             Refused { .line = "cat <<EOF; true // it's", .problem = "a comment", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; echo it's", .problem = "a string that goes on below", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; echo a//it's", .problem = "a string that goes on below", .example = "" },
+             Refused {
+                 .line = "cat <<EOF; println 1", .problem = "a definition or an expression", .example = "" },
          })
     {
         CAPTURE(line);

@@ -161,20 +161,32 @@ namespace
             auto const character = rest.front();
             auto const isBehindBlank = _position == 0 || Blanks.contains(_rest[_position - 1]);
             if (Blanks.contains(character) || character == '\r')
+            {
                 ++_position;
+            }
             else if ((character == '#' && (isBehindBlank || _isAtStart)) || rest.starts_with("(*"))
+            {
                 fail("a comment", hintHere());
+            }
             else if (rest.starts_with("|>"))
+            {
                 fail("'|>'",
                      "keep the output first: let text = $(cat <<EOF, with the ')' below the end word, and "
                      "then "
                      "text |> println");
+            }
             else if (rest.starts_with("<<<"))
+            {
                 _position += 3;
+            }
             else if (rest.starts_with("<<"))
+            {
                 _position += readHereOperator(rest).length;
+            }
             else if (rest.starts_with("&>") || character == '<' || character == '>')
+            {
                 readRedirect(rest);
+            }
             else if (auto const* const separator = findRowIf(HereSeparators, [&](HereSeparator const& each) {
                          return rest.starts_with(each.text);
                      }))
@@ -184,7 +196,9 @@ namespace
                 _isAtStart = true;
             }
             else
+            {
                 readWord(rest);
+            }
         }
 
         void readRedirect(std::string_view rest) noexcept
@@ -243,7 +257,9 @@ namespace
                 _position += length.value_or(rest.size());
             }
             else if (character == '(' || character == ')')
+            {
                 fail("parentheses");
+            }
             else
             {
                 auto const length = rest.find_first_of(" \t\r\\\"'|&;<>()$");
