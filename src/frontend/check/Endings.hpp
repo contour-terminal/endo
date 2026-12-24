@@ -6,6 +6,10 @@
 #include <unordered_map>
 
 #include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Inference.hpp>
+#include <frontend/check/Modules.hpp>
+#include <frontend/check/Reports.hpp>
 #include <frontend/syntax/Syntax.hpp>
 
 /// @file Endings.hpp
@@ -38,5 +42,21 @@ struct Endings
         functions; ///< Each function that calls itself, also through others, at its NamePattern.
     std::unordered_map<syntax::NodeId, EndingOf> loops; ///< Each `while`, at its statement.
 };
+
+/// Finds out which recursion and which loops end.
+///
+/// A function ends if each call of itself gets only a part of what it was given. A number that is counted up
+/// or down, and a written `decreases`, wait for a proof. A function that several others call in a circle is
+/// not shown to end. Calls in the body of a `seq` do not count, since whoever asks for its elements runs
+/// them.
+/// @param file The file.
+/// @param catalogue The built-in functions.
+/// @param imported The modules that the file imports.
+/// @param reports Receives an error for each `decreases` that names nothing which changes, and nothing else.
+/// @return What repeats in the file.
+[[nodiscard]] Endings findEndings(TypedFile const& file,
+                                  Catalogue const& catalogue,
+                                  ModuleExports const& imported,
+                                  Reports& reports);
 
 } // namespace endo::frontend

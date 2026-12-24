@@ -43,6 +43,11 @@ add_library(endo-frontend-objects OBJECT
     check/EffectScheme.hpp
     check/EffectScheme.cpp
     check/Endings.hpp
+    check/Endings.cpp
+    check/EndingsSizes.hpp
+    check/EndingsSizes.cpp
+    check/EndingsWalk.hpp
+    check/EndingsWalk.cpp
     check/Exhaustiveness.hpp
     check/Exhaustiveness.cpp
     check/FileKind.hpp
@@ -278,6 +283,7 @@ if(ENDO_TESTING)
         check/CommandBraces_test.cpp
         check/CommandWords_test.cpp
         check/EffectScheme_test.cpp
+        check/Endings_test.cpp
         check/Exhaustiveness_test.cpp
         check/FileKind_test.cpp
         check/ImportGraph_test.cpp
