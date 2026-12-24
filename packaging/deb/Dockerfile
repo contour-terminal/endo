@@ -119,6 +119,7 @@ RUN set -eux; \
     dpkg -s endo-dbgsym; \
     test -f /usr/share/doc/endo/LICENSE.txt; \
     test -f /usr/share/doc/endo/isoline/NOTICE; \
+    grep -q 'Niels Lohmann' /usr/share/doc/endo/THIRD-PARTY-NOTICES.txt; \
     endo --version | grep -E '^Engine: Isoline [0-9a-f]+, compiled$'; \
     printf 'uses console\n\nprintln (6 * 7)\n' > /tmp/installed.endo; \
     test "$(endo /tmp/installed.endo)" = "42"

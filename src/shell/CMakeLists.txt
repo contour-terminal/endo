@@ -484,16 +484,33 @@ if(APPLE AND ENDO_BUNDLE_RUNTIME)
     ")
 endif()
 
-# The licences that go with the executable: endo's own, and those of what is linked into it from source. A
-# package that was found on the system brings its own.
+# The licences that go with the executable: endo's own, and the notices of all that it contains.
+include(${CMAKE_SOURCE_DIR}/cmake/ThirdPartyNotices.cmake)
+endo_check_notices(${CMAKE_SOURCE_DIR}/cmake/EndoThirdParties.cmake _endo_wrong_notices)
+if(_endo_wrong_notices)
+    list(JOIN _endo_wrong_notices "\n  " _endo_wrong_notices)
+    message(FATAL_ERROR "cmake/ThirdPartyNotices.cmake is wrong:\n  ${_endo_wrong_notices}")
+endif()
+endo_write_notices(${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt)
 set(_endo_licence_dir ${CMAKE_INSTALL_DATADIR}/doc/endo)
-install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt DESTINATION ${_endo_licence_dir})
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE.txt ${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt
+        DESTINATION ${_endo_licence_dir})
 if(core-cpp_SOURCE_DIR)
     install(FILES ${core-cpp_SOURCE_DIR}/LICENSE ${core-cpp_SOURCE_DIR}/NOTICE
             DESTINATION ${_endo_licence_dir}/core-cpp)
 endif()
 install(FILES ${isoline_SOURCE_DIR}/LICENSE ${isoline_SOURCE_DIR}/NOTICE
         DESTINATION ${_endo_licence_dir}/isoline)
+
+if(ENDO_TESTING)
+    add_test(
+        NAME third-party-notices
+        COMMAND ${CMAKE_COMMAND}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestThirdPartyNotices.cmake
+    )
+    set_tests_properties(third-party-notices PROPERTIES TIMEOUT 300)
+endif()
 
 # The icon theme and a desktop entry on freedesktop platforms; a no-op elsewhere.
 enable_freedesktop_integration(endo-bin)

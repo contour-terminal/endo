@@ -1,0 +1,5 @@
+Copyright The Mbed TLS Contributors
+Copyright 2016-2018 INRIA and Microsoft Corporation (Everest)
+
+Licensed under the Apache License, Version 2.0, whose text is at the end of this file, or under the
+GNU General Public License, version 2 or later. Endo uses it under the Apache License.

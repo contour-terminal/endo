@@ -1,0 +1,3 @@
+Copyright (c) 2020-2026 Christian Parpart
+
+Licensed under the Apache License, Version 2.0, whose text is at the end of this file.
