@@ -1602,6 +1602,11 @@ TEST_CASE("Session files: an effect that does not exist, at a function", "[front
         CHECK(test.messages
               == std::vector<std::string> { "2: unknown effect 'consle'", "3: unknown effect 'consle'" });
         CHECK(test.effects == std::vector<std::string> { "console" });
+        // What such a parameter gets is not lost, although nobody can say whether it is allowed.
+        auto given = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(given.runFile("let g (h: unit -> unit uses consle) = h ()\ng (fun () -> println 2)\n", kind)
+                  .empty());
+        CHECK(given.effects == std::vector<std::string> { "console" });
         // It can be any effect that was meant.
         CHECK(test.effectsOf("f ()").contains("process, state"));
     }
