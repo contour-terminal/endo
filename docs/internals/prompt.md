@@ -96,7 +96,7 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 2 | something from the first table in D5 | an error with the replacement |
 | 3 | `&` | a command, as in files |
 | 4 | `let`, `if`, `match`, `for`, `while`, `try`, `fun`, `lazy`, `assert`, `assume`, `break`, `continue`, `yield`, `unreachable`, `private` | that construct |
-| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import X` with only capitalized parts; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
+| 5 | `type X` followed by `=`, `<` or `'`; `seq {`; `module X =`; `import`, which is an error unless capitalized names follow; `open X` if a module `X` is in scope | that construct. Otherwise it is a program: `seq 1 5`, `open Documents`, `module load gcc` (`open` is a program on macOS) |
 | 6 | `export`, `exit`, or `NAME=` directly followed by the value | see D4 |
 | 7 | `true` or `false` alone | see D1 |
 | 8 | a whole number literal, also with a unit; `(`, `[`, `{`, `-` and a digit | a value. So is a word such as `1+2` or `3*x`: numbers and values in scope, with operators between them, if it stands alone or an expression goes on behind it. With anything else behind it, as in `gcc-13 a.c` with a value `gcc`, it is an error that shows `& gcc-13 a.c` and `gcc - 13`. With a `/` in the word, only numbers make a value. `7z x a.zip`, `2to3 f` and `192.168.0.1` are commands |
@@ -245,7 +245,8 @@ Messages in files that promise something of the first table "at the prompt" lose
 
 - Each definition belongs to a *layer*: the prompt with `init.endo` and sourced files, or one directory config.
 - A name means its newest definition whose layer is there and which counts. A type and a value can have the same name; among values, cases and types that can be called, and between a module and an older value, the newest counts. If a layer goes, what it hid is visible again. A definition typed while a config is active belongs to the prompt and stays.
-- `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read.
+- `import` and `open` count like definitions, at the time when they ran. A module is read once for the life of the shell, counted from the first part that is given out with it. So one with a mistake is read again at the next import. If its file is different later, a notice says once that the shell keeps the version it has read. If the tree with it could not run, the module is read again at the next import; if its text or one that it needs is different then, it gets a new name such as `./Text`, since the engine can know the old one.
+- What an `import` or `open` that was skipped or failed should have brought is an error for the rest of the line. If the names behind an `open` are not known, the rest of the line does not run.
 - A typed `import Text` looks in the user's module folders first, then in the working directory. A module from the working directory is announced with its path the first time. In a session file, the folder of the file comes first, as in every file.
 - A new definition does not change older functions. A type that is defined again is a new type. If a message has both, the older one is called `Point (defined earlier)`.
 - `private` at the typed prompt is an error. In `init.endo`, a config and a sourced file it keeps the name from the prompt.

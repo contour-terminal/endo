@@ -169,9 +169,12 @@ class PromptFrontEnd
                                                       SourcePosition position,
                                                       std::filesystem::path const& folder) const;
 
-    /// @return The text that a session tree was made of; nothing if it defined nothing and is forgotten,
-    /// which
-    ///         happens in finished() or later.
+    /// @param session The name of a session tree, or of a module that was given out, or the file
+    ///                of that module as a failure names it.
+    /// @return The text that the tree was made of. That of a module is the one that ran, whatever its file
+    /// has
+    ///         now. Nothing for a session that defined nothing and is forgotten, which happens in finished()
+    ///         or later.
     [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const;
 
   private:

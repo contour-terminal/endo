@@ -798,12 +798,17 @@ bool Parser::endsPartOfLine()
            || (_layout.division != Division::Never && (at(Token::AmpAmp) || at(Token::PipePipe)));
 }
 
+bool changesNames(std::string_view command) noexcept
+{
+    return std::ranges::contains(NameChangers, command);
+}
+
 /// Remembers that the current part can change the names in scope if it has a command that does.
 /// @param program The name of the program.
 void Parser::noteNameChange(CommandArgument const& program)
 {
     if (program.parts.size() == 1 && program.parts.front().kind == WordPartKind::Text
-        && std::ranges::contains(NameChangers, program.parts.front().text))
+        && changesNames(program.parts.front().text))
         _nameChange = NameChange::Possible;
 }
 
@@ -841,7 +846,9 @@ void Parser::checkCommandAsValue(Opening const& opening, SourceRange const& name
     auto const isPiped = stage.size() < command.size() && !stage.ends_with('?');
     // A name alone can be a mistake in the name of a value, and that is what the checker says.
     auto const isUnknown = longestName(text, *_scope).first.empty() && operatorBeforeBlank(argument).empty();
-    if (!isList && (argument.empty() || (!isOption && !isPiped && !isUnknown)))
+    // With a capital letter, it is rather a case or a type than a program.
+    auto const isCase = isCapitalized(wordOf(command)) && simpleName(command) == wordOf(command);
+    if (!isList && (argument.empty() || (!isOption && !isPiped && (!isUnknown || isCase))))
         return;
     auto const definition = _cursor.restOfLine(opening.range);
     auto const head = name.line == peek().range.line

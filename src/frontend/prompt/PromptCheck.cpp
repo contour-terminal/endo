@@ -17,11 +17,13 @@
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Lowering.hpp>
+#include <frontend/check/NameTable.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <frontend/check/Resolver.hpp>
 #include <frontend/check/Rules.hpp>
 #include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/syntax/PromptText.hpp>
+#include <frontend/syntax/TokenCursor.hpp>
 
 namespace endo::frontend
 {
@@ -317,8 +319,8 @@ namespace
                           std::string_view source)
     {
         // An unknown name with arguments behind it is taken for a command.
-        constexpr auto Starts =
-            std::to_array<std::string_view>({ "unknown name '", "commands in files start with '&'" });
+        constexpr auto Starts = std::to_array<std::string_view>(
+            { "unknown name '", "unknown module '", "commands in files start with '&'" });
         for (auto& diagnostic: diagnostics)
         {
             if (std::ranges::none_of(Starts,
@@ -361,23 +363,40 @@ namespace
             diagnostics.notSupported(entry.range, std::format("'{}' is not supported yet", entry.what));
     }
 
-    /// Reports what has no effect yet: the next line would not see the names of the module.
-    void checkModules(syntax::File const& file, ModuleExports const& imported, Diagnostics& diagnostics)
+    /// @param names The part, resolved.
+    /// @param imported The modules that it imports.
+    /// @return What it brings into scope.
+    [[nodiscard]] BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported)
     {
-        for (auto const& statement: file.statements)
-        {
-            auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
-            if (import != nullptr && !imported.contains(import->module.name))
-                diagnostics.notSupported(statement->range, "'import' is not supported yet at the prompt");
-            if (std::holds_alternative<syntax::OpenStmt>(statement->node))
-                diagnostics.notSupported(statement->range, "'open' is not supported yet at the prompt");
-        }
+        auto brought = BroughtNames {};
+        for (auto const& statement: names.file.statements)
+            if (auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node))
+            {
+                auto const& name = import->module.name;
+                if (auto const module = imported.find(name); module != imported.end())
+                    brought.imports.insert(*module);
+                else
+                    brought.failedImports.push_back(name);
+            }
+            else if (std::holds_alternative<syntax::OpenStmt>(statement->node))
+            {
+                brought.opened = names.opened;
+            }
+        return brought;
     }
 
     /// @param name A value whose definition did not run.
     [[nodiscard]] std::string noValueMessage(std::string_view name)
     {
         return std::format("'{}' has no value, since the command that defines it did not run", name);
+    }
+
+    /// @param name A name that an `import` or `open` should have brought.
+    [[nodiscard]] std::string notThereMessage(std::string_view name)
+    {
+        return syntax::isCapitalized(name)
+                   ? std::format("'{}' is not there, since the command that brings it did not run", name)
+                   : noValueMessage(name);
     }
 
     /// @param target What a name refers to.
@@ -434,6 +453,20 @@ namespace
             visit(*statement);
     }
 
+    /// Reports each use of a module that an earlier part of the line should have imported, but did not.
+    /// @param names A part without errors, so nothing else can be the reason why a name is not known.
+    void checkLost(ResolvedFile const& names, Diagnostics& diagnostics)
+    {
+        for (auto const& statement: names.file.statements)
+        {
+            auto const* const open = std::get_if<syntax::OpenStmt>(&statement->node);
+            if (open != nullptr && names.opened->isUnknown())
+                diagnostics.error(open->module.range, notThereMessage(open->module.name));
+        }
+        for (auto const& lost: names.lost)
+            diagnostics.error(lost.range, notThereMessage(lost.name));
+    }
+
     /// Adds the sessions that define types.
     /// @param types The types.
     /// @param known The sessions that can define them.
@@ -457,7 +490,6 @@ CheckedPart checkPart(syntax::File file,
     auto diagnostics = Diagnostics { file.name };
     if (file.name.empty())
         checkTyped(file, diagnostics);
-    checkModules(file, imported, diagnostics);
     // A typed line can do with the properties of the shell what init.endo can.
     auto const access = file.name.empty() ? PropertyAccess::Full : propertyAccessOf(file.name);
     auto names = resolve(std::move(file),
@@ -468,8 +500,11 @@ CheckedPart checkPart(syntax::File file,
                          access,
                          &scope.table());
     auto result = CheckedPart {};
+    result.brought = broughtBy(names, imported);
     auto notRun = Diagnostics { names.file.name };
     checkNotRun(names, scope, notRun);
+    if (!diagnostics.hasErrors())
+        checkLost(names, notRun);
     if (notRun.hasErrors())
     {
         result.interface = std::make_shared<ModuleInterface const>(interfaceOf(names, part.session));

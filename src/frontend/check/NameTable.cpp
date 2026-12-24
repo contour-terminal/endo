@@ -240,6 +240,16 @@ void NameTable::addType(std::string_view name,
           .caseScope = caseScope });
 }
 
+std::shared_ptr<NameTable> NameTable::copy() const
+{
+    auto table = std::make_shared<NameTable>(*this);
+    for (auto& entries: table->_entries | std::views::values)
+        for (auto& entry: entries)
+            if (entry.kind == NameKind::Module)
+                entry.inside = entry.inside->copy();
+    return table;
+}
+
 void NameTable::addAll(NameTable const& other)
 {
     for (auto const& [name, entries]: other._entries)

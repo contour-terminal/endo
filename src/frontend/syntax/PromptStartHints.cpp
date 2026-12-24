@@ -74,6 +74,24 @@ std::string programHint(Start const& start)
     return std::format("write & {} to run the program", shownCode(partOf(start.text)));
 }
 
+std::string importHint(Start const& start)
+{
+    constexpr auto Extension = std::string_view { ".endo" };
+    auto name = wordOf(behindWord(start));
+    if (name.starts_with('"'))
+        name = name.substr(1, name.find('"', 1) - 1);
+    if (name.ends_with(Extension))
+        name.remove_suffix(Extension.size());
+    auto module = std::string { simpleName(name) == name && !name.empty() ? name : "Text" };
+    if (module.front() >= 'a' && module.front() <= 'z')
+        module.front() = static_cast<char>(module.front() - 'a' + 'A');
+    return std::format(
+        "write import {0} for a file {0}.endo, whose name starts with a capital letter, or & {1} "
+        "to run the program",
+        module,
+        shownCode(partOf(start.text)));
+}
+
 std::string calculationHint(Start const& start)
 {
     return std::format(

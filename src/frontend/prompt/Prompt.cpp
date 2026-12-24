@@ -20,6 +20,7 @@
 #include <frontend/prompt/PromptCheck.hpp>
 #include <frontend/prompt/PromptHighlights.hpp>
 #include <frontend/prompt/PromptViewContents.hpp>
+#include <frontend/prompt/SessionModules.hpp>
 #include <frontend/syntax/PromptBlock.hpp>
 #include <frontend/syntax/PromptLine.hpp>
 #include <frontend/syntax/PromptRest.hpp>
@@ -118,30 +119,63 @@ namespace
         return result;
     }
 
-    /// Checks a part, whose file is moved out of it.
-    /// @param part The part.
+    /// @param interface What a part would define.
+    /// @param brought What it would import and open.
+    /// @return All names that are missing if the part does not run.
+    [[nodiscard]] ModuleInterface missingOf(ModuleInterface interface, BroughtNames const& brought)
+    {
+        interface.lostNames.append_range(brought.names());
+        return interface;
+    }
+
+    /// Where a line finds what it imports.
+    struct ImportPlace
+    {
+        SessionModules& modules;             ///< The modules of the session.
+        std::filesystem::path const& folder; ///< The working directory.
+    };
+
+    /// A part of a line that was checked, with the modules that it imports.
+    struct PartWithModules
+    {
+        CheckedPart checked;           ///< The part. It has no tree if a module has an error.
+        SessionModules::Loaded loaded; ///< The modules.
+    };
+
+    /// Loads what a part imports, and checks it.
+    /// @param part The part. Its file is moved out of it.
     /// @param source The whole line.
     /// @param session The name of its tree.
     /// @param scope The names in scope.
     /// @param catalogue The built-in functions and types.
-    [[nodiscard]] CheckedPart check(syntax::LinePart& part,
-                                    std::string_view source,
-                                    std::string session,
-                                    PromptScope const& scope,
-                                    Catalogue const& catalogue)
+    /// @param imports Where to look; nothing if it does not matter what the modules are.
+    [[nodiscard]] PartWithModules checkWithModules(syntax::LinePart& part,
+                                                   std::string_view source,
+                                                   std::string session,
+                                                   PromptScope const& scope,
+                                                   Catalogue const& catalogue,
+                                                   std::optional<ImportPlace> const& imports)
     {
         auto const about = SessionPart { .session = std::move(session),
                                          .role = part.role,
                                          .deciding = part.deciding,
                                          .nameChange = part.nameChange };
-        return checkPart(std::move(part.file), source, about, scope, catalogue, {});
+        auto loaded = imports ? imports->modules.load(part.file, imports->folder, ImportOrigin::Typed)
+                              : SessionModules::Loaded {};
+        auto checked = checkPart(std::move(part.file), source, about, scope, catalogue, loaded.imported);
+        checked.brought.nameChangers = loaded.nameChangers;
+        if (hasErrors(loaded.diagnostics))
+            checked.tree.reset();
+        checked.diagnostics.insert(
+            checked.diagnostics.begin(), loaded.diagnostics.begin(), loaded.diagnostics.end());
+        return { .checked = std::move(checked), .loaded = std::move(loaded) };
     }
 
     /// A part that was read and, without an error in its syntax, checked.
     struct ReadAndChecked
     {
-        ReadPart read; ///< The part; its file is in `checked`.
-        std::optional<CheckedPart> checked;
+        ReadPart read;                          ///< The part; its file is in `checked`.
+        std::optional<PartWithModules> checked; ///< Its modules are not given out yet.
     };
 
     /// Reads one part and checks it. Whether `f () && println "a"` is one value or two parts depends on the
@@ -151,17 +185,19 @@ namespace
     /// @param session The name of the tree.
     /// @param scope The names in scope.
     /// @param catalogue The built-in functions and types.
+    /// @param imports See checkWithModules().
     [[nodiscard]] ReadAndChecked readAndCheck(std::string_view source,
                                               NextPart const& from,
                                               std::string const& session,
                                               PromptScope const& scope,
-                                              Catalogue const& catalogue)
+                                              Catalogue const& catalogue,
+                                              std::optional<ImportPlace> const& imports)
     {
         auto read = readPart(source, from, scope);
         if (!read.part)
             return { .read = std::move(read), .checked = std::nullopt };
-        auto checked = check(*read.part, source, session, scope, catalogue);
-        if (checked.divided == DividedByType::Yes && from.joiner == syntax::Joiner::Always)
+        auto whole = checkWithModules(*read.part, source, session, scope, catalogue, imports);
+        if (whole.checked.divided == DividedByType::Yes && from.joiner == syntax::Joiner::Always)
         {
             // Behind another part, every `&&` divides.
             auto behind = from;
@@ -169,10 +205,13 @@ namespace
             if (auto again = readPart(source, behind, scope); again.part)
             {
                 read = std::move(again);
-                checked = check(*read.part, source, session, scope, catalogue);
+                // Each notice about a module comes only once, so those of the first time are kept.
+                auto notices = std::move(whole.loaded.notices);
+                whole = checkWithModules(*read.part, source, session, scope, catalogue, imports);
+                whole.loaded.notices.insert_range(whole.loaded.notices.begin(), std::move(notices));
             }
         }
-        return { .read = std::move(read), .checked = std::move(checked) };
+        return { .read = std::move(read), .checked = std::move(whole) };
     }
 
     /// @param checked A part that has a tree.
@@ -285,11 +324,14 @@ namespace
     /// @param source The line.
     /// @param scope The names in scope; a copy, which gets those of the line.
     /// @param catalogue The built-in functions and types.
+    /// @param imports Where to look for modules; gets those of the line. Without it, only the syntax counts
+    ///                behind an `import`.
     /// @param highlighter Gets all parts, also those behind an error; null if nobody wants to see the line.
     ///                    If somebody does, not more than MostCheckedParts and MostCheckedBytes are checked.
     [[nodiscard]] ReadLine readThrough(std::string const& source,
                                        PromptScope scope,
                                        Catalogue const& catalogue,
+                                       std::optional<ImportPlace> const& imports,
                                        PromptHighlighter* highlighter = nullptr)
     {
         auto result = ReadLine {};
@@ -306,8 +348,12 @@ namespace
                 return result;
             }
             // No tree that runs has such a name.
-            auto [read, whole] =
-                readAndCheck(source, *next, std::format("session:check-{}", ++count), scope, catalogue);
+            auto [read, whole] = readAndCheck(source,
+                                              *next,
+                                              std::format("session:check-{}", ++count),
+                                              scope,
+                                              catalogue,
+                                              isSyntaxOnly ? std::nullopt : imports);
             next = std::move(read.next);
             auto const isBroken = hasErrors(read.diagnostics);
             auto const wasFaulty = result.status == InputStatus::Faulty;
@@ -334,11 +380,11 @@ namespace
             }
             if (!next)
                 result.end = syntax::canGoOn(source, *read.part) ? LineEnd::Open : LineEnd::Complete;
-            // What defines nothing says nothing any more.
+            // What defines nothing says nothing any more. An `import` or `open` is a statement.
             if (isSyntaxOnly && highlighter == nullptr && read.part->role != syntax::PartRole::Statement)
                 continue;
 
-            auto& checked = *whole;
+            auto& [checked, loaded] = *whole;
             auto const canDefineMore =
                 !next && !isEnded(source) && checked.typed && isRecursive(checked.typed->resolved.file);
             if (highlighter != nullptr)
@@ -351,17 +397,24 @@ namespace
                 result.end = LineEnd::Open;
             if (!isSyntaxOnly)
             {
+                std::ranges::move(loaded.notices, std::back_inserter(result.diagnostics));
                 std::ranges::move(checked.diagnostics, std::back_inserter(result.diagnostics));
+                if (checked.tree && imports)
+                    std::ignore = imports->modules.giveOut(std::move(loaded));
                 if (!checked.tree)
                     result.status = InputStatus::Faulty;
             }
             addDefinitions(result.definitions,
-                           { definedNamesOf(*checked.interface) },
+                           { definedNamesOf(missingOf(*checked.interface, checked.brought)) },
                            !wasFaulty && result.status == InputStatus::Faulty ? IsMistake::Yes
                                                                               : IsMistake::No);
-            isSyntaxOnly = isSyntaxOnly || !checked.tree || canChangeNames(checked);
-            std::ignore = scope.define(
-                checked.interface, namesOfValues(*checked.interface), std::move(checked.uses), Layer::Prompt);
+            isSyntaxOnly = isSyntaxOnly || !checked.tree || canChangeNames(checked)
+                           || !checked.brought.failedImports.empty();
+            std::ignore = scope.define(checked.interface,
+                                       namesOfValues(*checked.interface),
+                                       std::move(checked.uses),
+                                       Layer::Prompt,
+                                       checked.brought);
         }
         return result;
     }
@@ -398,6 +451,7 @@ namespace
     struct FoundPart
     {
         CheckedPart checked;                 ///< The part.
+        SessionModules modules;              ///< The modules, with those of the line.
         std::vector<Diagnostic> diagnostics; ///< What was found when it was read.
     };
 
@@ -423,13 +477,18 @@ namespace
     /// @param position The place.
     /// @param scope The names in scope; a copy, which gets those of the line.
     /// @param catalogue The built-in functions and types.
+    /// @param modules The modules of the session; a copy, which gets those of the line.
+    /// @param folder The working directory.
     /// @return The part; nothing if there is none.
     [[nodiscard]] std::optional<FoundPart> partAt(std::string const& source,
                                                   SourcePosition position,
                                                   PromptScope scope,
-                                                  Catalogue const& catalogue)
+                                                  Catalogue const& catalogue,
+                                                  SessionModules modules,
+                                                  std::filesystem::path const& folder)
     {
         auto const lines = PlaceTable { source };
+        auto const imports = std::optional { ImportPlace { modules, folder } };
         auto next = std::optional { source.size() > MostCheckedBytes ? startNear(source, position, scope)
                                                                      : NextPart { .text = source } };
         auto tokens = std::vector<syntax::LineToken> {};
@@ -438,7 +497,7 @@ namespace
         {
             // No tree that runs has such a name.
             auto const session = std::format("session:check-{}", ++count);
-            auto [read, whole] = readAndCheck(source, *next, session, scope, catalogue);
+            auto [read, whole] = readAndCheck(source, *next, session, scope, catalogue, imports);
             next = std::move(read.next);
             tokens.append_range(read.tokens);
             // Behind an error in the syntax nothing is read, so the part with it is the last one.
@@ -448,14 +507,18 @@ namespace
                 return std::nullopt;
             auto const range = part->range;
             auto const isLast = !next || position < startOf(next->place);
-            // Only statements define names.
+            // Only statements define names. An `import` or `open` is one, too.
             if (!isLast && part->role != syntax::PartRole::Statement)
                 continue;
-            auto checked = whole ? *std::move(whole) : check(*part, source, session, scope, catalogue);
+            auto [checked, loaded] =
+                whole ? *std::move(whole)
+                      : checkWithModules(*part, source, session, scope, catalogue, imports);
+            if (checked.tree)
+                std::ignore = modules.giveOut(std::move(loaded));
             if (!isLast)
             {
-                std::ignore =
-                    scope.define(checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt);
+                std::ignore = scope.define(
+                    checked.interface, namesOfValues(*checked.interface), {}, Layer::Prompt, checked.brought);
                 continue;
             }
             // Behind `;` and the like, there is no part yet.
@@ -464,7 +527,9 @@ namespace
             });
             if (isBehind || isInComment(lines, tokens, position))
                 return std::nullopt;
-            return FoundPart { .checked = std::move(checked), .diagnostics = std::move(read.diagnostics) };
+            return FoundPart { .checked = std::move(checked),
+                               .modules = std::move(modules),
+                               .diagnostics = std::move(read.diagnostics) };
         }
         return std::nullopt;
     }
@@ -475,9 +540,11 @@ namespace
     /// A part that next() gave out.
     struct GivenPart
     {
-        std::string session;                                   ///< The name of its tree.
-        std::shared_ptr<ModuleInterface const> interface;      ///< What it defines if all of it counts.
-        SessionUses uses;                                      ///< What its tree holds on to.
+        std::string session;                              ///< The name of its tree.
+        std::shared_ptr<ModuleInterface const> interface; ///< What it defines if all of it counts.
+        BroughtNames brought;                             ///< What it imports and opens.
+        std::vector<std::string> modules;                 ///< The names of the modules that came with it.
+        SessionUses uses;                                 ///< What its tree holds on to.
         std::vector<std::optional<std::string>> exportedNames; ///< See typedtree::exportNamesOf().
         Layer layer {};                                        ///< Where its names belong.
         ModuleInterface missing; ///< What it should have defined but did not, once it is finished.
@@ -498,7 +565,13 @@ namespace
     class PromptMemory
     {
       public:
-        explicit PromptMemory(Catalogue const& builtIn): catalogue { builtIn }, scope { builtIn } {}
+        /// See the constructor of PromptFrontEnd.
+        PromptMemory(Catalogue const& builtIn,
+                     core::platform::FileSystem const& files,
+                     std::vector<std::filesystem::path> moduleFolders):
+            catalogue { builtIn }, scope { builtIn }, modules { builtIn, files, std::move(moduleFolders) }
+        {
+        }
 
         [[nodiscard]] std::string newSession() { return std::format("session:{}", ++_lastSession); }
 
@@ -538,13 +611,20 @@ namespace
             // The types of a tree that ran count, whatever else does.
             auto defined = part->interface;
             if (counted)
+            {
                 part->missing.types.clear();
+            }
             else
+            {
                 defined = std::make_shared<ModuleInterface const>(ModuleInterface { .name = interface.name });
+                part->missing = missingOf(std::move(part->missing), part->brought);
+                part->brought = {};
+                modules.forget(part->modules);
+            }
             if (names.empty())
                 _sources.erase(part->session);
             // Also if nothing counts: it can hold on to what others define.
-            auto released = scope.define(defined, names, std::move(part->uses), part->layer);
+            auto released = scope.define(defined, names, std::move(part->uses), part->layer, part->brought);
             if (end != PartEnd::Succeeded)
                 scope.noteUndefined(definedNamesOf(part->missing), UndefinedReason::Failure, part->layer);
             return released;
@@ -552,12 +632,17 @@ namespace
 
         [[nodiscard]] std::optional<PromptSource> sourceOf(std::string_view session) const
         {
-            auto const found = _sources.find(session);
-            return found == _sources.end() ? std::nullopt : std::optional { *found->second };
+            if (auto const found = _sources.find(session); found != _sources.end())
+                return *found->second;
+            auto const* const module = modules.find(session);
+            return module == nullptr ? std::nullopt
+                                     : std::optional { PromptSource { .file = pathForMessage(module->path),
+                                                                      .text = module->source } };
         }
 
         Catalogue const& catalogue; ///< The built-in functions and types.
         PromptScope scope;          ///< The names in scope.
+        SessionModules modules;     ///< The modules that parts have imported.
 
       private:
         uint32_t _lastSession = 0;           ///< The number of the newest session. None is used twice.
@@ -585,7 +670,7 @@ namespace
         /// @param interface What did not run.
         void add(ModuleInterface interface)
         {
-            if (interface.values.empty() && interface.types.empty())
+            if (interface.values.empty() && interface.types.empty() && interface.lostNames.empty())
                 return;
             if (!_layer)
                 _layer = _memory->newLayer();
@@ -634,7 +719,8 @@ namespace
         }
 
         /// See PromptInput::next().
-        [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(PartEnd previous)
+        [[nodiscard]] std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> next(
+            PartEnd previous, std::filesystem::path const& folder)
         {
             noteLast();
             if (previous == PartEnd::Stopped)
@@ -644,9 +730,15 @@ namespace
                 // The names can be others than when the line was read. A mistake that appears now ends the
                 // line: what follows was not meant for it, also not behind `||`.
                 auto const joiner = _next->joiner;
+                auto const isLeftOut = isSkipped(joiner, previous);
                 auto const session = _memory->newSession();
+                // What a part that is left out would import is not known: the part in front of it can be a
+                // `cd` that failed. Behind an `open` that is not known, nothing runs any more.
+                auto const imports = isLeftOut || _unknownOpen
+                                         ? std::nullopt
+                                         : std::optional { ImportPlace { _memory->modules, folder } };
                 auto [read, result] =
-                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue);
+                    readAndCheck(_source->text, *_next, session, _memory->scope, _memory->catalogue, imports);
                 _next = std::move(read.next);
                 if (!read.part && !hasErrors(read.diagnostics))
                     break;
@@ -656,21 +748,36 @@ namespace
                                 syntax::definitionsIn(syntax::textFrom(_source->text, read.place)));
                     return std::unexpected { std::move(read.diagnostics) };
                 }
-
-                auto& checked = *result;
-                if (isSkipped(joiner, previous))
+                if (_unknownOpen && !isLeftOut)
                 {
-                    _missing.add(*checked.interface);
+                    noteRefused(_memory->scope,
+                                syntax::definitionsIn(syntax::textFrom(_source->text, read.place)));
+                    _next.reset();
+                    return std::unexpected { std::vector { restIsUnknown(read.part->range) } };
+                }
+
+                auto& [checked, loaded] = *result;
+                if (isLeftOut)
+                {
+                    _unknownOpen = _unknownOpen || checked.brought.opensUnknown();
+                    _missing.add(missingOf(*checked.interface, checked.brought));
                     continue;
                 }
                 if (!checked.tree)
                 {
-                    refuse(*checked.interface);
+                    refuse(missingOf(*checked.interface, checked.brought));
+                    checked.diagnostics.insert(
+                        checked.diagnostics.begin(), loaded.notices.begin(), loaded.notices.end());
                     return std::unexpected { std::move(checked.diagnostics) };
                 }
+                std::ranges::move(loaded.notices, std::back_inserter(read.diagnostics));
                 std::ranges::move(checked.diagnostics, std::back_inserter(read.diagnostics));
                 std::erase_if(read.diagnostics, [&](Diagnostic const& notice) { return wasShown(notice); });
-                return give(std::move(checked), session, read.part->range, std::move(read.diagnostics));
+                return give(std::move(checked),
+                            _memory->modules.giveOut(std::move(loaded)),
+                            session,
+                            read.part->range,
+                            std::move(read.diagnostics));
             }
             _missing.clear();
             return std::nullopt;
@@ -681,6 +788,18 @@ namespace
         {
             return (joiner == syntax::Joiner::IfSucceeded && previous != PartEnd::Succeeded)
                    || (joiner == syntax::Joiner::IfFailed && previous == PartEnd::Succeeded);
+        }
+
+        /// @return The error for what stands behind an `open` that did not run and whose names are not known:
+        ///         each word can be one of them, so an older meaning or a program would be a guess.
+        [[nodiscard]] static Diagnostic restIsUnknown(SourceRange const& place)
+        {
+            return { .severity = Severity::Error,
+                     .message = "the rest of the line does not run, since the 'open' in front of it did not "
+                                "run, and its names are not known",
+                     .file = {},
+                     .range = place,
+                     .hint = "write it as a line of its own" };
         }
 
         /// Ends the line at a part with a mistake.
@@ -714,6 +833,7 @@ namespace
         }
 
         [[nodiscard]] PromptPart give(CheckedPart checked,
+                                      std::vector<typedtree::Tree> modules,
                                       std::string session,
                                       SourceRange range,
                                       std::vector<Diagnostic> notices)
@@ -721,6 +841,9 @@ namespace
             _last = std::make_shared<GivenPart>(
                 GivenPart { .session = session,
                             .interface = std::move(checked.interface),
+                            .brought = std::move(checked.brought),
+                            .modules = modules | std::views::transform(&typedtree::Tree::moduleName)
+                                       | std::ranges::to<std::vector<std::string>>(),
                             .uses = std::move(checked.uses),
                             .exportedNames = typedtree::exportNamesOf(*checked.tree),
                             .layer = Layer::Prompt,
@@ -730,7 +853,7 @@ namespace
                      .layer = Layer::Prompt,
                      .range = range,
                      .tree = *std::move(checked.tree),
-                     .modules = {},
+                     .modules = std::move(modules),
                      .notices = std::move(notices) };
         }
 
@@ -740,6 +863,7 @@ namespace
         std::optional<NextPart> _next;               ///< What has not run yet; nothing at the end.
         std::shared_ptr<GivenPart> _last;            ///< The part that was given out last.
         MissingNames _missing;                       ///< What did not run.
+        bool _unknownOpen = false; ///< Whether there was an `open` among it whose names are not known.
     };
 } // namespace
 
@@ -782,11 +906,11 @@ std::span<NeededFile const> PromptInput::neededFiles() const noexcept
 }
 
 std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> PromptInput::next(
-    PartEnd previous, std::filesystem::path const& /*folder*/)
+    PartEnd previous, std::filesystem::path const& folder)
 {
     if (!_contents->run)
         return std::nullopt;
-    return _contents->run->next(previous);
+    return _contents->run->next(previous, folder);
 }
 
 // }}}
@@ -795,9 +919,8 @@ std::expected<std::optional<PromptPart>, std::vector<Diagnostic>> PromptInput::n
 /// What the front end remembers from one input to the next.
 struct PromptFrontEnd::Contents
 {
-    core::platform::FileSystem const& files;          ///< Where modules are read from.
-    std::vector<std::filesystem::path> moduleFolders; ///< The folders for modules that every line can use.
-    PromptMemory memory;                              ///< The names in scope, and what has run.
+    core::platform::FileSystem const& files; ///< Where configs are read from.
+    PromptMemory memory;                     ///< The names in scope, the modules, and what has run.
 
     /// @return Why a config cannot be looked at.
     [[nodiscard]] std::string whyNoConfig(std::filesystem::path const& path) const
@@ -811,17 +934,21 @@ struct PromptFrontEnd::Contents
 PromptFrontEnd::PromptFrontEnd(Catalogue const& catalogue,
                                core::platform::FileSystem const& files,
                                std::vector<std::filesystem::path> moduleFolders):
-    _contents { std::make_unique<Contents>(Contents {
-        .files = files, .moduleFolders = std::move(moduleFolders), .memory = PromptMemory { catalogue } }) }
+    _contents { std::make_unique<Contents>(
+        Contents { .files = files, .memory = PromptMemory { catalogue, files, std::move(moduleFolders) } }) }
 {
 }
 
 PromptFrontEnd::~PromptFrontEnd() = default;
 
-PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path const& /*folder*/)
+PromptInput PromptFrontEnd::readLine(std::string source, std::filesystem::path const& folder)
 {
     auto& memory = _contents->memory;
-    auto read = readThrough(source, memory.scope, memory.catalogue);
+    auto modules = memory.modules;
+    auto read = readThrough(source, memory.scope, memory.catalogue, ImportPlace { modules, folder });
+    // Whoever has to go on typing sees nothing yet.
+    if (read.status != InputStatus::Incomplete)
+        memory.modules.noteShown(modules);
     auto contents = std::make_unique<PromptInput::Contents>();
     contents->status = read.status;
     contents->diagnostics = std::move(read.diagnostics);
@@ -891,7 +1018,8 @@ PromptView PromptFrontEnd::look(std::string_view source) const
 {
     auto const& memory = _contents->memory;
     auto highlighter = PromptHighlighter { std::string { source } };
-    auto read = readThrough(std::string { source }, memory.scope, memory.catalogue, &highlighter);
+    auto read =
+        readThrough(std::string { source }, memory.scope, memory.catalogue, std::nullopt, &highlighter);
     if (read.status != InputStatus::Incomplete)
         highlighter.addErrors(read.diagnostics);
     auto contents = std::make_unique<PromptView::Contents>();
@@ -909,7 +1037,7 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
         return true;
     auto const& memory = _contents->memory;
     auto const read = [&](std::string const& text) {
-        return readThrough(text, memory.scope, memory.catalogue);
+        return readThrough(text, memory.scope, memory.catalogue, std::nullopt);
     };
     auto const before = read(std::string { source });
     if (before.end == LineEnd::Broken)
@@ -924,23 +1052,26 @@ bool PromptFrontEnd::goesOnWith(std::string_view source, std::string_view line) 
 
 std::optional<ExaminedFile> PromptFrontEnd::examine(std::string source,
                                                     SourcePosition position,
-                                                    std::filesystem::path const& /*folder*/) const
+                                                    std::filesystem::path const& folder) const
 {
     auto const& memory = _contents->memory;
-    auto found = partAt(source, position, memory.scope, memory.catalogue);
+    auto found = partAt(source, position, memory.scope, memory.catalogue, memory.modules, folder);
     if (!found || !found->checked.typed)
         return std::nullopt;
-    auto& [checked, diagnostics] = *found;
+    auto& [checked, kept, diagnostics] = *found;
     std::ranges::move(checked.diagnostics, std::back_inserter(diagnostics));
-    // An earlier line is a module without a path. Its syntax tree is gone.
+    // An earlier line is a module without a path. The syntax trees of all of them are gone.
     auto modules = ImportGraph {};
-    for (auto const& name: checked.imported | std::views::keys)
+    for (auto const& [name, interface]: checked.imported)
     {
         modules.imports.emplace(name, modules.modules.size());
         auto const known = memory.sourceOf(name);
-        modules.modules.push_back({ .name = name,
-                                    .path = {},
-                                    .source = known ? known->text : std::string {},
+        auto const* const module = kept.find(interface->name);
+        modules.modules.push_back({ .name = interface->name,
+                                    .path = module != nullptr ? module->path : std::filesystem::path {},
+                                    .source = module != nullptr ? module->source
+                                              : known           ? known->text
+                                                                : std::string {},
                                     .file = {},
                                     .diagnostics = Diagnostics { "" },
                                     .imports = {} });

@@ -142,6 +142,9 @@ class NameTable
                  ModuleType const& description,
                  CaseScope caseScope = CaseScope::Beside);
 
+    /// @return A table with the same names, whose modules are copies too, so that they can get more names.
+    [[nodiscard]] std::shared_ptr<NameTable> copy() const;
+
     /// Adds all names of another table.
     void addAll(NameTable const& other);
 

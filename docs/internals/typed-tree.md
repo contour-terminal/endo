@@ -921,7 +921,7 @@ A quoted string uses the escapes `\" \\ \n \t \r`, and `\u{…}` for other contr
 The text form holds a whole tree. It can be written by hand and is validated when read.
 
 ```
-(tree version "file name" kind ["session name"]
+(tree version "file name" kind ["name"]
   (types (id type)…)
   (uses entry…)
   type declarations…
@@ -931,7 +931,8 @@ The text form holds a whole tree. It can be written by hand and is validated whe
 
 The version of this document is 4. It differs from version 3 only in what a session can contain. So a script or module
 has version 3 as before, and a session has version 4 and always a name. A reader rejects everything else. `kind` is
-`script`, `module` or `session`. `types`, `uses` and `main` are always written, also when empty, and so are the
+`script`, `module` or `session`. A module has a name if the whole program knows it by another one than that of its file,
+such as `"Tools.Text"`. `types`, `uses` and `main` are always written, also when empty, and so are the
 `notChecked` and `cleanup` clauses of `main`. Everywhere else in a tree, a type is its id.
 
 **Orders.** Three lists have one written order, whatever order the tree has them in:
