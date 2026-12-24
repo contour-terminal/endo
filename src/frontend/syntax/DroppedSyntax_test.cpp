@@ -235,7 +235,7 @@ TEST_CASE("Dropped syntax leaves right lines alone", "[frontend][prompt][dropped
                                    "(ls \"a\")?" })
     {
         CAPTURE(text);
-        CHECK(errorsOf(text, "let x = true") == "");
+        CHECK(errorsOf(text, "let x = true").empty());
     }
 }
 
@@ -274,9 +274,9 @@ TEST_CASE("A command of another shell is an error at the prompt", "[frontend][pr
 
 TEST_CASE("A name of the user, or quotes, win over a command of another shell", "[frontend][prompt][dropped]")
 {
-    CHECK(errorsOf("alias 3", "let alias x = x") == "");
-    CHECK(errorsOf(R"("umask" 077)") == "");
-    CHECK(errorsOf("& \"umask\" 077") == "");
+    CHECK(errorsOf("alias 3", "let alias x = x").empty());
+    CHECK(errorsOf(R"("umask" 077)").empty());
+    CHECK(errorsOf("& \"umask\" 077").empty());
 }
 
 TEST_CASE("Every built-in command of bash and zsh is accounted for", "[frontend][prompt][dropped]")
