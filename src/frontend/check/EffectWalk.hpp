@@ -87,6 +87,7 @@ class EffectWalk
         DefinitionKind kind {};                 ///< What it is.
         std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
         std::optional<CellId> cell {};          ///< The ref that a `let r = ref …` has made.
+        std::string name {};                    ///< Its name, for messages.
     };
 
     /// A name whose uses each get sets of their own.
@@ -97,7 +98,7 @@ class EffectWalk
         DefinitionKind kind {};                   ///< What it is.
         std::optional<uint32_t> fixedArguments;   ///< See ResolvedBinding::fixedArguments.
         std::optional<syntax::NodeId> definition; ///< Its NamePattern, if it is in this file.
-        uint32_t arity = 0;                       ///< The number of its parameters; 0 for a value.
+        std::vector<uint32_t> shown {};           ///< See EffectScheme::shown.
     };
 
     /// The locals of a function at the top level, or those outside of all functions.
@@ -241,6 +242,10 @@ class EffectWalk
     [[nodiscard]] ShapeId resultOf(syntax::Expr const& body,
                                    std::optional<typedtree::TypeId> type,
                                    std::function<Value()> const& visit);
+    /// @return What numbers the type variables in a definition at the top level: itself, if it has some.
+    [[nodiscard]] std::optional<syntax::NodeId> ownerOf(syntax::Binding const& binding) const;
+    /// @return See EffectScheme::shown.
+    [[nodiscard]] std::vector<uint32_t> shownOf(syntax::Pattern const& pattern) const;
     /// @return A definition at the top level whose shape is finished. The graph has to be solved.
     [[nodiscard]] KnownName knownName(syntax::Pattern const& pattern,
                                       ShapeId shape,
@@ -326,12 +331,15 @@ class EffectWalk
     [[nodiscard]] static std::string nameOf(syntax::Expr const& callee);
 
     [[nodiscard]] Value use(syntax::NodeId node, Target const& target, SourceRange range);
-    /// @param text The name for messages; can be empty.
+    /// @param owner Numbers its type variables.
     [[nodiscard]] Value useShared(syntax::NodeId node,
                                   SharedName const& name,
-                                  std::string text,
+                                  std::optional<syntax::NodeId> owner,
                                   SourceRange range);
-    [[nodiscard]] Value useKnown(syntax::NodeId node, KnownName const& name, std::string_view text);
+    [[nodiscard]] Value useKnown(syntax::NodeId node,
+                                 KnownName const& name,
+                                 std::string const& text,
+                                 SourceRange range);
     [[nodiscard]] Value useBuiltin(syntax::NodeId node, std::string const& name, SourceRange range);
     [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useLanguageFunction(syntax::NodeId node, typedtree::EffectSet effects);
@@ -427,11 +435,6 @@ class EffectWalk
     /// @return Whether a value of a type holds a ref, whose content its text shows.
     [[nodiscard]] bool holdsRef(typedtree::TypeId type) { return _refHolders.holds(type); }
 
-    /// @param node The use of a generic definition.
-    /// @return What it does because of the types for which it is used: with a ref in one of them, it may make
-    /// a
-    ///         text of it. No other function looks into a value of any type, since comparing refuses refs.
-    [[nodiscard]] typedtree::EffectSet effectsOfTypeArguments(syntax::NodeId node);
     void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
     /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have
     /// the ref from now on.
@@ -451,6 +454,38 @@ class EffectWalk
     /// Shares the refs of the top-level code that are in functions at the top level.
     /// @param names The definitions that are to be finished.
     void shareUsedIn(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names);
+
+    // }}}
+    // {{{ Texts (EffectWalkText.cpp)
+
+    /// A type variable with the definition at the top level that numbers it; nothing for all those that share
+    /// the numbers of the top-level code.
+    using VariableOfOwner = std::pair<std::optional<syntax::NodeId>, uint32_t>;
+    using Shown = std::set<VariableOfOwner>;
+
+    /// What stands for a type variable at one use of a definition.
+    struct GivenType
+    {
+        Shown variables; ///< The variables in it, of the definition that uses the other one.
+        std::optional<EffectMismatch> mismatch; ///< The mistake if a text is made of it, which holds a ref.
+    };
+
+    /// @return The type variables whose values the text of a value shows.
+    [[nodiscard]] Shown shownIn(typedtree::TypeId type) const;
+    /// A text is made of the values of some type variables, and so of all that was given for them.
+    void show(Shown const& variables);
+    /// Something is given for a type variable of which maybe later a text is made.
+    void giveFor(VariableOfOwner const& variable, GivenType given);
+    /// @param node The use of the other definition.
+    /// @param name Its name.
+    [[nodiscard]] GivenType givenType(syntax::NodeId node,
+                                      typedtree::TypeId type,
+                                      std::string const& name,
+                                      SourceRange range);
+    /// A text is made of a value whose type is known here, maybe but for some variables.
+    void showText(typedtree::TypeId type, syntax::Expr const& value);
+    /// Notes which argument of a call holds a ref, for messages.
+    void noteRefArgument(syntax::Expr const& call);
 
     // }}}
     // {{{ Results (EffectWalk.cpp)
@@ -479,7 +514,14 @@ class EffectWalk
     std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
     std::vector<Cell> _cells;
     std::unordered_map<typedtree::BindingId, CellId> _topLevelCells;
-    HeldTypes _refHolders;                     ///< Tells which types hold a ref.
+    HeldTypes _refHolders; ///< Tells which types hold a ref.
+    std::optional<syntax::NodeId>
+        _owner;   ///< The definition at the top level that numbers the type variables.
+    Shown _shown; ///< The variables of which a text is made.
+    std::map<VariableOfOwner, std::vector<GivenType>> _givenFor; ///< What stands for variables not in there.
+    std::vector<EffectMismatch> _textMismatches;
+    std::unordered_map<syntax::NodeId, syntax::Expr const*>
+        _refArguments;                         ///< By the function that gets them.
     std::set<uint32_t> _localVariables;        ///< The type variables of the local functions around the code.
     std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
     std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().

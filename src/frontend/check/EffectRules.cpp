@@ -618,6 +618,8 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "the type of this is too large, so nothing is known about the functions in it";
+            if (mismatch.kind == Kind::Text)
+                return std::format("'{}' makes a text of this, so it cannot hold a ref", mismatch.taker);
             auto const tooMuch = tooMuchIn(mismatch);
             if (mismatch.kind == Kind::Lazy || mismatch.kind == Kind::Seq)
             {
@@ -662,6 +664,9 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "write a type with a name of its own for its parts";
+            if (mismatch.kind == Kind::Text)
+                return mismatch.what.empty() ? std::string {}
+                                             : std::format("give it the content: {}.value", mismatch.what);
             if (mismatch.reason == Reason::Ref)
                 return std::format("read its value before the '{}'",
                                    mismatch.kind == Kind::Seq ? "seq" : "lazy");

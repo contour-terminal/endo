@@ -103,19 +103,25 @@ struct Analysed
 /// @return One line for each mismatch.
 [[nodiscard]] inline std::string mismatchesOf(Analysed const& file)
 {
-    constexpr auto Kinds =
-        std::to_array<std::string_view>({ "Argument", "Written", "Field", "Lazy", "Seq", "TooLarge" });
+    constexpr auto Kinds = std::to_array<std::string_view>(
+        { "Argument", "Written", "Field", "Lazy", "Seq", "TooLarge", "Text" });
     auto text = std::string {};
     for (auto const& each: file.effects.mismatches)
-        text += std::format("{}:{} {} given {} allowed {}{}{}{}\n",
-                            each.range.line,
-                            each.range.column,
-                            Kinds.at(std::to_underlying(each.kind)),
-                            toString(each.given),
-                            toString(each.allowed),
-                            each.taker.empty() ? "" : " taker " + each.taker,
-                            each.what.empty() ? "" : " what " + each.what,
-                            each.helper.empty() ? "" : " helper " + each.helper);
+        text += each.kind == EffectMismatch::Kind::Text
+                    ? std::format("{}:{} Text taker {}{}\n",
+                                  each.range.line,
+                                  each.range.column,
+                                  each.taker,
+                                  each.what.empty() ? "" : " what " + each.what)
+                    : std::format("{}:{} {} given {} allowed {}{}{}{}\n",
+                                  each.range.line,
+                                  each.range.column,
+                                  Kinds.at(std::to_underlying(each.kind)),
+                                  toString(each.given),
+                                  toString(each.allowed),
+                                  each.taker.empty() ? "" : " taker " + each.taker,
+                                  each.what.empty() ? "" : " what " + each.what,
+                                  each.helper.empty() ? "" : " helper " + each.helper);
     return text;
 }
 

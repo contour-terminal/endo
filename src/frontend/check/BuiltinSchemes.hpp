@@ -27,6 +27,10 @@ namespace endo::frontend
 /// @return What its use or call does; nothing for any other name.
 [[nodiscard]] std::optional<typedtree::EffectSet> effectsOfLanguageName(std::string_view name);
 
+/// @param name A function of the catalogue that takes values of any type.
+/// @return Whether it makes a text of them, which shows the content of refs.
+[[nodiscard]] bool makesText(std::string_view name);
+
 /// The types of all built-in names. Each one is made when it is first asked for.
 class BuiltinSchemes
 {

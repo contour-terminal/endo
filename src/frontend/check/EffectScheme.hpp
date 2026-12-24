@@ -38,6 +38,9 @@ struct LatentEffects
 struct EffectScheme
 {
     std::vector<LatentEffects> arrows; ///< The entries.
+    /// Which type variables of the definition cannot stand for a type that holds a ref, since it makes a text
+    /// of their values: indices in Scheme::variables, ascending. Found from its body.
+    std::vector<uint32_t> shown;
     bool operator==(EffectScheme const&) const = default;
 };
 

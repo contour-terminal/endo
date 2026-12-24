@@ -257,7 +257,10 @@ void EffectWalk::define(syntax::Pattern const& pattern, SharedName name)
     if (target == nullptr)
         return;
     if (auto const* const local = std::get_if<LocalRef>(target))
+    {
+        name.name = nameIn(pattern);
         _locals.insert_or_assign(local->local, std::move(name));
+    }
     else if (std::holds_alternative<TopLevelRef>(*target))
         _names.emplace_back(&pattern, name.shape);
 }
@@ -514,7 +517,10 @@ ShapeId EffectWalk::shareInGroup(syntax::Binding const& binding)
     // Whether it is a function does not matter in its group: what each arrow does comes from its definition.
     auto const shape = _shapes.fresh(typeOf(binding.target->id));
     share(binding,
-          { .shape = shape, .variables = {}, .kind = DefinitionKind::Function, .fixedArguments = {} });
+          { .shape = shape,
+            .variables = variablesOf(binding.target->id),
+            .kind = DefinitionKind::Function,
+            .fixedArguments = {} });
     return shape;
 }
 
@@ -522,7 +528,10 @@ void EffectWalk::share(syntax::Binding const& binding, SharedName name)
 {
     auto const* const target = targetOf(binding.target->id);
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target))
+    {
+        name.name = nameIn(*binding.target);
         _group.insert_or_assign(topLevel->binding, std::move(name));
+    }
     else
         define(*binding.target, std::move(name));
 }
@@ -616,11 +625,19 @@ void EffectWalk::define(syntax::Let const& let, Level level)
                 shared.emplace(binding.target->id, shareInGroup(binding));
     }
 
+    auto const enter = [&](syntax::Binding const& binding) {
+        if (level == Level::Top)
+            _owner = ownerOf(binding);
+    };
     for (auto& [binding, head]: heads)
+    {
+        enter(*binding);
         visitFunction(*binding, head);
+    }
     for (auto const& binding: let.bindings)
         if (!isFunction(binding))
         {
+            enter(binding);
             auto const own = shared.find(binding.target->id);
             visitValue(
                 binding, let, level, own == shared.end() ? std::nullopt : std::optional { own->second });
@@ -633,6 +650,7 @@ void EffectWalk::define(syntax::Let const& let, Level level)
         return;
     }
 
+    _owner.reset();
     _group.clear();
     for (auto const& [pattern, shape]: _names)
         _shapes.openResult(shape, pattern->id, 0);
@@ -643,6 +661,24 @@ void EffectWalk::define(syntax::Let const& let, Level level)
     }
     finish(_names);
     _names.clear();
+}
+
+std::optional<syntax::NodeId> EffectWalk::ownerOf(syntax::Binding const& binding) const
+{
+    auto const isOwner = !binding.parameters.empty() || !variablesOf(binding.target->id).empty();
+    return isOwner ? std::optional { binding.target->id } : std::nullopt;
+}
+
+std::vector<uint32_t> EffectWalk::shownOf(syntax::Pattern const& pattern) const
+{
+    auto const variables = variablesOf(pattern.id);
+    auto const isShown = [&](uint32_t index) {
+        // The names in a pattern share the numbers of the top-level code.
+        return _shown.contains({ pattern.id, variables[index] })
+               || _shown.contains({ std::nullopt, variables[index] });
+    };
+    return std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(variables.size()))
+           | std::views::filter(isShown) | std::ranges::to<std::vector>();
 }
 
 EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
@@ -656,7 +692,7 @@ EffectWalk::KnownName EffectWalk::knownName(syntax::Pattern const& pattern,
              .kind = kind,
              .fixedArguments = _file.resolved.bindings[std::to_underlying(binding)].fixedArguments,
              .definition = pattern.id,
-             .arity = _file.resolved.bindings[std::to_underlying(binding)].arity };
+             .shown = shownOf(pattern) };
 }
 
 void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> const> names)
@@ -678,12 +714,12 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
             resolved.kind == BindingKind::Function ? DefinitionKind::Function : DefinitionKind::Value);
         auto const exported = _file.exports.find(resolved.name);
         auto const isPrivate = exported == _file.exports.end();
-        _result.definitions.insert_or_assign(
-            pattern->id,
-            _shapes.schemeOf(shape,
-                             isPrivate ? _file.types : exported->second.types,
-                             isPrivate ? *type : exported->second.type,
-                             pattern->id));
+        auto scheme = _shapes.schemeOf(shape,
+                                       isPrivate ? _file.types : exported->second.types,
+                                       isPrivate ? *type : exported->second.type,
+                                       pattern->id);
+        scheme.shown = shownOf(*pattern);
+        _result.definitions.insert_or_assign(pattern->id, std::move(scheme));
         _shapes.lookAt(around);
     }
 }
@@ -838,6 +874,7 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         }
         found.push_back(std::move(mismatch));
     }
+    found.append_range(_textMismatches);
     if (auto const& place = _shapes.tooLargePlace())
         found.push_back({ .kind = EffectMismatch::Kind::TooLarge,
                           .range = *place,

@@ -455,6 +455,37 @@ TEST_CASE("EffectRules: a type that is too large", "[frontend][effects]")
                    "write a type with a name of its own for its parts\n"));
 }
 
+TEST_CASE("EffectRules: a text of a ref", "[frontend][effects]")
+{
+    auto const reportsWith = [](std::string_view code) {
+        auto const tools =
+            FileEntry { .path = "/Tools.endo",
+                        .content = "let show (x: 'a): str = toText x\n"
+                                   "let same (x: 'a): 'a = x\n"
+                                   "module Inner =\n    let both (x: 'a) (y: 'b): str = toText y\n" };
+        auto const results =
+            resultsOf(std::format("import Tools\n\nlet later x = lazy (toText x)\nlet r = ref 1\n{}\n", code),
+                      Script,
+                      { tools });
+        CHECK(reportsOf(results.back().diagnostics).empty());
+        auto errors = results.front().diagnostics;
+        std::erase_if(errors,
+                      [](Diagnostic const& each) { return !each.message.contains("a text of this"); });
+        return reportsOf(errors);
+    };
+    CHECK(reportsWith("ignore (later r)")
+          == "5:15 'later' makes a text of this, so it cannot hold a ref | give it the content: r.value\n");
+    CHECK(reportsWith("ignore (later [r])")
+          == "5:15 'later' makes a text of this, so it cannot hold a ref\n");
+    // The interface of a module says which functions do that, and of which arguments.
+    CHECK(reportsWith("ignore (Tools.show r)")
+          == "5:20 'show' makes a text of this, so it cannot hold a ref | give it the content: r.value\n");
+    CHECK(reportsWith("ignore (Tools.Inner.both 1 r)").contains("give it the content: r.value"));
+    CHECK(reportsWith("ignore (Tools.Inner.both r 1)").empty());
+    CHECK(reportsWith("ignore (Tools.same r)").empty());
+    CHECK(reportsWith("ignore (Tools.show r.value)").empty());
+}
+
 TEST_CASE("EffectRules: a typed line declares nothing", "[frontend][effects]")
 {
     auto const result = resultsOf("println 1\n", "").front();
