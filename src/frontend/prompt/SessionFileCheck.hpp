@@ -39,14 +39,15 @@ struct CheckedSessionFile
 /// @param file A session file that was checked.
 /// @param catalogue The built-in functions and types.
 /// @return The names that it brings to the prompt, in the order of its text: those that it defines, without
-///         private ones, and what it imports and opens.
+///         private ones, and what it imports and opens. Behind them the variables of the environment that its
+///         modules set.
 [[nodiscard]] std::vector<DefinedName> namesBroughtBy(CheckedPart const& file, Catalogue const& catalogue);
 
 /// Checks a session file. It sees neither the names of the prompt nor those of other session files.
 ///
 /// A name that a faulty statement defines means nothing from there on, also if an earlier statement has
-/// defined it: whoever uses it is left out as well. So are the statements behind a here-document or a text
-/// that a faulty statement leaves open, since they can be its lines.
+/// defined it, or an earlier `open` brings it: whoever uses it is left out as well. So are the statements
+/// behind a here-document or a text that a faulty statement leaves open, since they can be its lines.
 /// @param source Its text.
 /// @param path The file.
 /// @param session The name of its tree.
@@ -55,7 +56,7 @@ struct CheckedSessionFile
 /// @param access What it can do with the properties of the shell. Its path does not tell, since `source` runs
 ///               files with any name.
 /// @param onMistake What a mistake means.
-/// @param texts See SessionModules::load().
+/// @param read See SessionModules::load().
 [[nodiscard]] CheckedSessionFile checkSessionFile(std::string const& source,
                                                   std::filesystem::path const& path,
                                                   std::string session,
@@ -63,6 +64,6 @@ struct CheckedSessionFile
                                                   SessionModules& modules,
                                                   PropertyAccess access,
                                                   OnMistake onMistake,
-                                                  std::optional<std::span<NeededFile const>> texts = {});
+                                                  ReadImports const* read = nullptr);
 
 } // namespace endo::frontend

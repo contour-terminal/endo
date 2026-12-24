@@ -32,8 +32,10 @@ namespace
     /// How many names are shown that hide nothing.
     constexpr auto MostNames = std::size_t { 40 };
 
-    /// @return A name or path for people: as frontend::printable(), and with a placeholder also for
-    /// characters that show nothing, so that two names which differ look different.
+    /// @return A name or path for people, on one line. Whoever made it can be a stranger, so as in
+    ///         frontend::printable() nothing in it steers the terminal, and there is a placeholder also for a
+    ///         tab, for what separates lines, and for characters that show nothing: names that differ look
+    ///         different. All names and paths that dirconfig shows come from here.
     [[nodiscard]] std::string shown(std::string_view text)
     {
         auto const printable = frontend::printable(text);
@@ -42,9 +44,9 @@ namespace
         while (!rest.empty())
         {
             auto const [character, length] = frontend::firstCharacterOf(rest);
-            result += frontend::lookOf(character) == frontend::CharacterLook::Invisible
-                          ? "\uFFFD"
-                          : rest.substr(0, length);
+            auto const isHidden = character == U'\t' || character == U'\u2028' || character == U'\u2029'
+                                  || frontend::lookOf(character) == frontend::CharacterLook::Invisible;
+            result += isHidden ? "\uFFFD" : rest.substr(0, length);
             rest.remove_prefix(length);
         }
         return result;
@@ -53,6 +55,16 @@ namespace
     [[nodiscard]] std::string shown(std::filesystem::path const& path)
     {
         return shown(std::string_view { commands::fromSystemPath(path) });
+    }
+
+    /// @return A text of several lines from somewhere else, each indented. It can quote the path of a
+    ///         stranger, with a line feed in it, so no line of it may look like one of endo.
+    [[nodiscard]] std::string indented(std::string_view text)
+    {
+        auto result = std::string {};
+        for (auto const line: text | std::views::split('\n'))
+            result += std::format("\n  {}", frontend::printable(std::string_view { line }));
+        return result;
     }
 
     [[nodiscard]] std::unexpected<CommandError> mistake(std::string text)
@@ -99,8 +111,10 @@ namespace
         std::unreachable();
     }
 
-    /// Said with each question about the trust, as the hash covers only what the config is made of.
-    constexpr std::string_view WhatIsNotChecked = "it can run programs, whose content is not checked";
+    /// Said with each question about the trust, whatever the config defines: its names do not tell what it
+    /// does, and the hash covers only what it is made of.
+    constexpr std::string_view WhatItCanDo = "it runs commands, and can change variables and settings of the "
+                                             "shell; the programs that it runs are not checked";
 
     /// Refuses `source` while code of a config runs: the hash does not cover what it would run, and its names
     /// would stay when the config is left.
@@ -372,7 +386,7 @@ std::unique_ptr<ResolvedConfig> SessionFiles::allowedConfig(std::filesystem::pat
                         judged->trust == Trust::Changed ? "has changed since you trusted it"
                                                         : "found but not trusted",
                         shown(config)));
-        say(std::format("endo: {}", WhatIsNotChecked));
+        say(std::format("endo: {}", WhatItCanDo));
         say(std::format("endo: {}", howToAllow(config)));
     }
     return nullptr;
@@ -589,10 +603,17 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
     return resolved(config).and_then([&](std::unique_ptr<ResolvedConfig> const& texts) -> Answer {
         auto const names = texts->definedNames();
         if (!names)
-            return mistake(std::format("endo: {} cannot be trusted, as it does not run: {}",
-                                       shown(config),
-                                       frontend::printableLines(names.error())));
-        auto text = std::format("endo: {}\nendo: {}\n{}", shown(config), WhatIsNotChecked, describe(*names));
+            return mistake(std::format(
+                "endo: {} cannot be trusted, as it does not run:{}", shown(config), indented(names.error())));
+        // The file that was read. If somebody turns a link elsewhere now, this still names the right one.
+        auto const& file = texts->files().front().path;
+        auto const link =
+            file == config ? std::string {} : std::format("endo: it is a link to {}\n", shown(file));
+        auto text = std::format("endo: {}\n{}endo: {}\nendo: read the file before you agree\n{}",
+                                shown(config),
+                                link,
+                                WhatItCanDo,
+                                describe(*names));
         if (consent == Consent::Asked)
         {
             auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
@@ -682,7 +703,7 @@ SessionFiles::Answer SessionFiles::reload()
 std::string SessionFiles::describe(std::span<frontend::DefinedName const> names) const
 {
     if (names.empty())
-        return "It defines nothing.\n";
+        return "It defines no names, but what it runs can still change the shell.\n";
     auto harmless = std::vector<std::string> {};
     auto hiding = std::string {};
     for (auto const& [name, kind, type]: names)
