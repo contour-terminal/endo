@@ -46,12 +46,14 @@ EffectWalk::EffectWalk(TypedFile const& file,
                        Ownership const& ownership,
                        Endings const& endings,
                        Catalogue const& catalogue,
-                       ModuleExports const& imported):
+                       ModuleExports const& imported,
+                       UnknownNames names):
     _file { file },
     _ownership { ownership },
+    _unknownNames { names },
     _endings { endings },
     _catalogue { catalogue },
-    _shapes { file, imported, _graph },
+    _shapes { file, imported, _graph, names },
     _topLevel(file.resolved.bindings.size()),
     _refHolders { file, imported, [this](typedtree::Type const& type) {
                      auto const* const named = std::get_if<typedtree::NamedType>(&type);
@@ -447,7 +449,11 @@ EffectWalk::Head EffectWalk::headOf(syntax::Binding const& binding, syntax::Let 
         auto const count = exported ? EffectCount::Both : EffectCount::Declared;
         head.arrow = _graph.addNode();
         if (binding.clauses.uses)
+        {
             _graph.add(head.arrow, effectsIn(*binding.clauses.uses), count);
+            if (_unknownNames == UnknownNames::AnyEffect && hasUnknownName(*binding.clauses.uses))
+                _graph.add(head.arrow, NotKnownEffects, EffectCount::Real);
+        }
         // In a local function, what is not known are parameters of the function around it.
         _shapes.connect({ .from = head.body,
                           .to = head.arrow,
@@ -910,7 +916,7 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
     {
         auto const& edge = _graph.edges()[index];
         auto const* const limit = _graph.isFixed(edge.to) ? _shapes.limitOf(edge.to) : nullptr;
-        if (limit == nullptr || edge.kind == EffectEdgeKind::Grant)
+        if (limit == nullptr || limit->hasUnknownName || edge.kind == EffectEdgeKind::Grant)
             continue;
         auto const& given = _graph.value(edge.from);
         // With what the use of a definition has added.

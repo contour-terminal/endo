@@ -183,7 +183,10 @@ ShapeId EffectShapes::checked(ShapeId shape, std::optional<TypeId> type)
 // }}}
 // {{{ Types of the program
 
-EffectShapes::EffectShapes(TypedFile const& file, ModuleExports const& imported, EffectGraph& graph):
+EffectShapes::EffectShapes(TypedFile const& file,
+                           ModuleExports const& imported,
+                           EffectGraph& graph,
+                           UnknownNames names):
     _file { file }, _graph { graph }
 {
     _shapes.emplace_back();
@@ -193,7 +196,8 @@ EffectShapes::EffectShapes(TypedFile const& file, ModuleExports const& imported,
     declareOwn(file.resolved.file.statements, {});
     for (auto const& module: imported | std::views::values)
         declareImported(*module);
-    findUnknownLimits();
+    if (names == UnknownNames::AnyEffect)
+        findUnknownLimits();
 }
 
 void EffectShapes::findUnknownLimits()
@@ -621,7 +625,8 @@ class EffectShapes::InstanceBuilder
             auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Argument,
                                                    .allowed = entry.declared,
                                                    .taker = std::string { _taker },
-                                                   .written = entry.written });
+                                                   .written = entry.written,
+                                                   .hasUnknownName = entry.hasUnknownName });
             _shapes._graph.add(limited, entry.real, EffectCount::Real);
             // The definition gives a function here too, which can have the effects of its parameters.
             if (position == ArrowPosition::Both)
@@ -727,6 +732,8 @@ class EffectShapes::LimitedBuilder
             // Another file has no ranges.
             auto const* const range = _ranges.next();
             limit.written = range == nullptr ? std::nullopt : std::optional { *range };
+            // Those of this file are among _unknownLimits.
+            limit.hasUnknownName = range == nullptr && effects != nullptr && effects->hasUnknownName;
             node = _shapes.limited(std::move(limit));
         }
         auto parts = typedtree::partsOf(known)
@@ -986,8 +993,11 @@ ShapeId EffectShapes::written(syntax::TypeExpr const& written,
 
 EffectNode EffectShapes::limited(EffectLimit limit)
 {
+    limit.hasUnknownName = limit.hasUnknownName || (limit.written && _unknownLimits.contains(*limit.written));
     auto const node = _graph.addNode();
     _graph.add(node, limit.allowed);
+    if (limit.hasUnknownName)
+        _graph.add(node, NotKnownEffects, EffectCount::Real);
     _graph.fix(node);
     _limitOf.emplace(node, _limits.size());
     _limits.push_back(std::move(limit));
@@ -1017,18 +1027,12 @@ void EffectShapes::connect(EffectEdge const& edge)
 
 void EffectShapes::keepUndeclared(EffectEdge const& edge)
 {
-    auto const* const limit = limitOf(edge.to);
-    auto from = edge.from;
-    // Nobody knows what such a limit lets through, and there is no error about it.
-    if (limit == nullptr || !limit->written || !_unknownLimits.contains(*limit->written))
-    {
-        from = _graph.addNode();
-        _graph.connect({ .from = edge.from,
-                         .to = from,
-                         .kind = EffectEdgeKind::Undeclared,
-                         .count = EffectCount::Real,
-                         .place = edge.place });
-    }
+    auto const from = _graph.addNode();
+    _graph.connect({ .from = edge.from,
+                     .to = from,
+                     .kind = EffectEdgeKind::Undeclared,
+                     .count = EffectCount::Real,
+                     .place = edge.place });
     _graph.connect({ .from = from,
                      .to = _codeAround,
                      .kind = EffectEdgeKind::Call,
@@ -1250,7 +1254,8 @@ class EffectShapes::Reader
         auto entry = ArrowEffects { .declared = value.declared,
                                     .real = value.real,
                                     .ofParameters = _shapes.parametersIn(node, _definition),
-                                    .written = limit == nullptr ? std::nullopt : limit->written };
+                                    .written = limit == nullptr ? std::nullopt : limit->written,
+                                    .hasUnknownName = limit != nullptr && limit->hasUnknownName };
         // What a caller gives is only known there. Where the definition can give something too, its number
         // stays beside the others.
         if (position == ArrowPosition::Taken && _parameter
@@ -1308,6 +1313,7 @@ class EffectShapes::Reader
                 auto const& more = _arrows[end + index];
                 all.declared = all.declared | more.declared;
                 all.real = all.real | more.real;
+                all.hasUnknownName = all.hasUnknownName || more.hasUnknownName;
                 auto numbers = std::vector<uint32_t> {};
                 std::ranges::set_union(all.ofParameters, more.ofParameters, std::back_inserter(numbers));
                 all.ofParameters = std::move(numbers);
@@ -1345,7 +1351,9 @@ EffectScheme EffectShapes::schemeOf(ShapeId shape,
     }
     return { .arrows = Reader { *this, types, definition }.run(shape, type)
                        | std::views::transform([](ArrowEffects const& each) {
-                             return LatentEffects { .own = each.declared, .ofParameters = each.ofParameters };
+                             return LatentEffects { .own = each.declared,
+                                                    .ofParameters = each.ofParameters,
+                                                    .hasUnknownName = each.hasUnknownName };
                          })
                        | std::ranges::to<std::vector>() };
 }

@@ -68,7 +68,13 @@ void examineEffects(TypedFile& file,
         return;
     auto reports = Reports {};
     file.endings = findEndings(file, catalogue, imported, reports);
-    file.effects = inferEffects(file, ownership, file.endings, catalogue, imported);
+    auto const isLoaded = step.place == EffectPlace::LoadedSession || step.place == EffectPlace::SessionPart;
+    file.effects = inferEffects(file,
+                                ownership,
+                                file.endings,
+                                catalogue,
+                                imported,
+                                isLoaded ? UnknownNames::AnyEffect : UnknownNames::Refused);
     // Who uses an effect can be in a statement that is missing, as in a module with errors.
     auto const modules = step.extent == FileExtent::Part ? ImportedModules::Faulty : step.modules;
     checkEffects({ .file = file, .catalogue = catalogue, .imported = imported, .part = nullptr },

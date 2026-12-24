@@ -49,7 +49,9 @@ namespace
                 return;
             }
             auto const each = function->uses
-                                  ? LatentEffects { .own = effectsIn(*function->uses), .ofParameters = {} }
+                                  ? LatentEffects { .own = effectsIn(*function->uses),
+                                                    .ofParameters = {},
+                                                    .hasUnknownName = hasUnknownName(*function->uses) }
                                   : unwritten;
             for (auto const& parameter: function->parameters)
             {

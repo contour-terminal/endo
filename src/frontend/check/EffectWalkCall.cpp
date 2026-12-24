@@ -27,10 +27,12 @@ namespace
     [[nodiscard]] std::vector<ArrowEffects> arrowsFrom(EffectScheme const& scheme)
     {
         return scheme.arrows | std::views::transform([](LatentEffects const& each) {
+                   auto const unknown = each.hasUnknownName ? NotKnownEffects : EffectSet {};
                    return ArrowEffects { .declared = each.own,
-                                         .real = each.own,
+                                         .real = each.own | unknown,
                                          .ofParameters = each.ofParameters,
-                                         .written = {} };
+                                         .written = {},
+                                         .hasUnknownName = each.hasUnknownName };
                })
                | std::ranges::to<std::vector>();
     }

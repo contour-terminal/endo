@@ -90,6 +90,7 @@ struct EffectLimit
     std::string taker;                  ///< See EffectMismatch.
     std::optional<SourceRange> written; ///< See EffectMismatch.
     std::optional<SourceRange> body;    ///< The body of a `lazy` or `seq`.
+    bool hasUnknownName = false;        ///< Whether it takes everything, see LatentEffects.
 };
 
 /// What an edge of the graph stands for.
@@ -108,6 +109,7 @@ struct ArrowEffects
     typedtree::EffectSet real;          ///< Those that there really are.
     std::vector<uint32_t> ofParameters; ///< See LatentEffects.
     std::optional<SourceRange> written; ///< The FunctionType in this file that has the arrow.
+    bool hasUnknownName = false;        ///< See LatentEffects.
 };
 
 /// The type of a function or value with its effects.
@@ -133,7 +135,11 @@ class EffectShapes
     /// @param file The file; must outlive this object.
     /// @param imported The modules that it imports; must outlive this object.
     /// @param graph Receives the sets; must outlive this object.
-    EffectShapes(TypedFile const& file, ModuleExports const& imported, EffectGraph& graph);
+    /// @param names What the name of an effect that does not exist means in the file.
+    EffectShapes(TypedFile const& file,
+                 ModuleExports const& imported,
+                 EffectGraph& graph,
+                 UnknownNames names);
 
     /// @return What a shape is made of. Another shape can end the reference.
     [[nodiscard]] Shape const& operator[](ShapeId shape) const { return _shapes[std::to_underlying(shape)]; }
@@ -392,7 +398,7 @@ class EffectShapes
     TypedFile const& _file;
     EffectGraph& _graph;
     EffectNode _codeAround { NoEffects };
-    std::set<SourceRange> _unknownLimits; ///< See findUnknownLimits().
+    std::set<SourceRange> _unknownLimits; ///< See findUnknownLimits(); empty with UnknownNames::Refused.
     SourceRange _place;                   ///< See lookAt().
     std::vector<SourceRange> _unknownPlaces;
     std::optional<SourceRange> _tooLargePlace;

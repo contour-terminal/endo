@@ -1601,19 +1601,89 @@ TEST_CASE("Session files: an effect that does not exist, at a function", "[front
         CHECK(test.runFile(std::string { Source }, kind).empty());
         CHECK(test.messages
               == std::vector<std::string> { "2: unknown effect 'consle'", "3: unknown effect 'consle'" });
-        CHECK(test.effects == std::vector<std::string> { "console" });
-        // What such a parameter gets is not lost, although nobody can say whether it is allowed.
-        auto given = TestFiles { { .checks = EffectChecks::On } };
-        CHECK(given.runFile("let g (h: unit -> unit uses consle) = h ()\ng (fun () -> println 2)\n", kind)
-                  .empty());
-        CHECK(given.effects == std::vector<std::string> { "console" });
         // It can be any effect that was meant.
+        CHECK(test.effects == std::vector<std::string> { "console, process, state" });
         CHECK(test.effectsOf("f ()").contains("process, state"));
     }
     for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
     {
         auto test = TestFiles { { .checks = EffectChecks::On } };
         CHECK(test.runFile(std::string { Source }, kind).starts_with("nothing runs"));
+    }
+}
+
+TEST_CASE("Session files: an effect that does not exist, in a type", "[frontend][prompt][files][effects]")
+{
+    constexpr auto Base =
+        std::string_view { "let g (h: unit -> unit uses consle) = h ()\n"
+                           "let relay (f: unit -> unit) = g f\n"
+                           "type Slot = { act: unit -> unit uses consle }\n"
+                           "let k: unit -> unit uses consle = println\n"
+                           "let strict (h: unit -> unit uses consle) (i: unit -> unit uses none) =\n"
+                           "    h ()\n    i ()\n" };
+    auto const calls = std::to_array<std::string_view>({
+        "g (fun () -> println 2)",
+        "relay (fun () -> println 2)",
+        "(let r = { act = fun () -> println 2 } in r.act ())",
+        "k ()",
+    });
+    for (auto const call: calls)
+    {
+        CAPTURE(call);
+        for (auto const kind: { SessionFile::Init, SessionFile::Sourced })
+        {
+            // In the file itself. Its warnings are only those about the name.
+            auto one = TestFiles { { .checks = EffectChecks::On } };
+            CHECK(one.runFile(std::format("uses console\n{}{}\n", Base, call), kind).empty());
+            CAPTURE(one.messages);
+            CHECK(std::ranges::all_of(one.messages,
+                                      [](auto const& each) { return each.contains("unknown effect"); }));
+            CHECK(one.messages.size() == 4);
+            REQUIRE(one.effects.size() == 1);
+            CHECK(one.effects.front().contains("process, state"));
+        }
+
+        // Typed.
+        auto typed = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(typed.runFile(std::string { Base }).empty());
+        CHECK(typed.effectsOf(std::string { call }).contains("process, state"));
+
+        // Behind a `source`, in init.endo and in a sourced file. What follows runs.
+        for (auto const isNested: { false, true })
+        {
+            auto test = SourcingFiles { { .checks = EffectChecks::On } };
+            test.others["base"] = Base;
+            auto const user =
+                std::format("uses process, state\n& source \"base.endo\"\n{}\nlet last = 1\n", call);
+            if (isNested)
+                test.others["outer"] = user;
+            CHECK(test.runInit(isNested ? "uses process, state\n& source \"outer.endo\"\n" : user)
+                  == PartEnd::Succeeded);
+            CAPTURE(test.said);
+            CHECK(std::ranges::count(test.said, '\n') == 4);
+            CHECK(test.typeOf("last") == "i64");
+            CHECK(test.effects.back().contains("process, state"));
+        }
+    }
+
+    // Beside it, a limit that is right still counts.
+    auto test = TestFiles { { .checks = EffectChecks::On } };
+    CHECK(test.runFile(std::string { Base }).empty());
+    CHECK(test.effectsOf("strict (fun () -> println 1) (fun () -> println 2)")
+          == "line: this function uses console, but 'strict' accepts only functions without effects here");
+    // In a typed line, the name itself is the only error.
+    CHECK(test.effectsOf("let own (h: unit -> unit uses consle) = h ()") == "line: unknown effect 'consle'");
+    CHECK(test.effectsOf("(let own (h: unit -> unit uses consle) = h () in own (fun () -> println 1))")
+          == "line: unknown effect 'consle'");
+    for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
+    {
+        auto config = TestFiles { { .checks = EffectChecks::On } };
+        CHECK(config
+                  .runFile(
+                      "uses console\nlet g (h: unit -> unit uses consle) = h ()\ng (fun () -> println 2)\n",
+                      kind)
+                  .starts_with("nothing runs"));
+        CHECK(config.messages == std::vector<std::string> { "2: unknown effect 'consle'" });
     }
 }
 
