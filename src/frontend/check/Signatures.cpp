@@ -339,10 +339,11 @@ namespace
                 addCondition("result", lambda->type);
             for (auto const& clause: binding.clauses.conditions)
                 if (clause.self)
-                    addRemark(std::format(
-                        "{}: {}",
-                        clause.kind == syntax::ClauseKind::Ensures ? "result" : selfOf(binding, *clause.self),
-                        textOf(clause.range, namesIn(*clause.condition))));
+                    addRemark(std::format("{}: {}",
+                                          clause.kind == syntax::ClauseKind::Ensures
+                                              ? (binding.parameters.empty() ? "type" : "result")
+                                              : selfOf(binding, *clause.self),
+                                          textOf(clause.range, namesIn(*clause.condition))));
                 else
                     addRemark(textOf(clause.range, namesIn(*clause.condition)));
         }

@@ -95,7 +95,7 @@ TEST_CASE("Lowering: the condition of a type is checked where a value is made")
                 R"((lambda (params (1 "" 0)) (captures) (notChecked) (block (cleanup) (let 2 "" (local 1)) (if)" } },
             { "let f (xs: list<i64>) = map A xs",
               { R"((params (0 "xs" 3)) (captures) (notChecked) (callDirect)",
-                R"((captures) (notChecked "where") (case "A")" } },
+                R"((unreachable (marks (0 where)))) (case "A" (local 2)))" } },
             { "let g = Port >> (_ + 1)",
               { "(main (notChecked)", "(unit) (unreachable (marks (1 where)))) (local 2))" } },
             { "let g = Port",
