@@ -146,6 +146,15 @@ TEST_CASE("PathCommandIndex.rescans_when_path_changes")
     CHECK(fx.names() == std::vector<std::string> { "gio", "git" });
 }
 
+TEST_CASE("PathCommandIndex.does_not_scan_many_files_in_passing")
+{
+    auto const fixture = PathFixture { "/usr/bin" }; // has three files
+    CHECK(fixture.index.entriesIfFast(2).empty());
+    CHECK(fixture.index.entriesIfFast(3).size() == 2);
+    // Once they are known, their number does not matter.
+    CHECK(fixture.index.entriesIfFast(0).size() == 2);
+}
+
 TEST_CASE("PathCommandIndex.tolerates_empty_and_missing_path_entries")
 {
     SECTION("unset PATH")

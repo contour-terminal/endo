@@ -4,6 +4,9 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
 
+#include <cstddef>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +40,12 @@ class PathCommandIndex
     ///         changed, so callers must not hold it across one.
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> const& entries() const;
 
+    /// @brief As entries(), but does not spend much time if they are not known yet.
+    /// @param mostFiles How many files the $PATH directories may have for a scan.
+    /// @return The entries; none if they are not known and there are more files. Valid as those of entries().
+    [[nodiscard]] std::span<std::pair<std::string, std::string> const> entriesIfFast(
+        std::size_t mostFiles) const;
+
   private:
     core::platform::ProcessEnvironment const& _env;
     core::platform::FileSystem const& _fs;
@@ -46,7 +55,10 @@ class PathCommandIndex
     mutable std::string _cacheKey;
 
     /// @brief Scans every $PATH directory for executables.
-    [[nodiscard]] std::vector<std::pair<std::string, std::string>> scan() const;
+    /// @param mostFiles The scan is given up once the directories have more files than this.
+    /// @return Nothing if it was given up.
+    [[nodiscard]] std::optional<std::vector<std::pair<std::string, std::string>>> scan(
+        std::size_t mostFiles) const;
 };
 
 } // namespace endo

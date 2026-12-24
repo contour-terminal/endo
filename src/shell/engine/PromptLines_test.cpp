@@ -9,6 +9,7 @@
 #include <core/testing/ScopedTempDir.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <commands/Reader.hpp>
@@ -35,6 +37,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/prompt/Prompt.hpp>
+#include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -290,7 +293,348 @@ struct RealPrompt
     }
 };
 
+/// Lines as a user types them.
+struct TypedLines: RealPrompt
+{
+    std::filesystem::path written = around.directory / "ran"; ///< Only the text of a here-document names it.
+
+    /// @return A command that no line of a test means to run.
+    [[nodiscard]] std::string command() const { return std::format("echo ran > {}", written.string()); }
+
+    /// Gives the lines one by one, as they are typed.
+    void type(std::span<std::string const> text)
+    {
+        auto feed = endo::frontend::PromptFeed { frontEnd };
+        auto const runWhatIsThere = [&] {
+            while (auto const item = feed.next())
+            {
+                if (auto const* const notice = std::get_if<endo::frontend::FeedNotice>(&*item))
+                {
+                    messages.show(notice->message);
+                    continue;
+                }
+                auto const& input = std::get<endo::frontend::FeedText>(*item).text;
+                if (lines.runLine(input).status == InputStatus::Incomplete)
+                    lines.refuseIncomplete(input);
+            }
+        };
+        for (auto const& line: text)
+        {
+            feed.add(line);
+            runWhatIsThere();
+        }
+        feed.end();
+        runWhatIsThere();
+    }
+};
+
+/// A typed line with here-documents, the lines below it, and what they print. `@` stands for a command that
+/// would write a file.
+struct HereCase
+{
+    std::vector<std::string> lines;
+    std::string printed;
+};
+
+/// @return The lines, with `@` replaced by the command.
+std::vector<std::string> withCommand(std::vector<std::string> lines, std::string const& command)
+{
+    for (auto& line: lines)
+        if (line == "@")
+            line = command;
+    return lines;
+}
+
+/// @return The lines, with line breaks between them.
+std::string joined(std::span<std::string const> lines)
+{
+    auto text = std::string {};
+    for (auto const& line: lines)
+        text += std::format("{}{}", text.empty() ? "" : "\n", line);
+    return text;
+}
+
+/// @return What was printed, with `@` for the command.
+std::string printedBy(TypedLines& typed)
+{
+    auto text = typed.around.output.take();
+    for (auto at = text.find(typed.command()); at != std::string::npos; at = text.find(typed.command()))
+        text.replace(at, typed.command().size(), "@");
+    return text;
+}
+
 } // namespace
+
+TEST_CASE("PromptLines.a_here_document_is_never_run")
+{
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<EOF && echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "cat <<EOF ; echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "cat <<EOF || echo second", "@", "EOF" }, "@\n" },
+        { { "cat <<EOF |> println; echo second", "@", "EOF" }, "@\nsecond\n" },
+        { { "false && cat <<EOF || echo alt", "@", "EOF" }, "alt\n" },
+        { { "true || cat <<EOF && echo alt", "@", "EOF" }, "alt\n" },
+        { { "echo first && cat <<EOF && echo last", "@", "EOF" }, "first\n@\nlast\n" },
+        { { "cat <<A; cat <<B", "@", "A", "two", "B" }, "@\ntwo\n" },
+        { { "cat <<A; echo mid; cat <<B; echo end", "@", "A", "two", "B" }, "@\nmid\ntwo\nend\n" },
+        { { "cat <<A && cat <<A", "@", "A", "two", "A" }, "@\ntwo\n" },
+        { { "echo a; cat <<EOF", "@", "EOF" }, "a\n@\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == given.printed + "after\n");
+    }
+    SECTION("as one text")
+    {
+        std::ignore = typed.lines.runLine(joined(lines));
+        CHECK(printedBy(typed) == given.printed);
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    CHECK(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_refused_line_does_not_run_its_text")
+{
+    auto const given = GENERATE(values<HereCase>({
+        { { "cat <<A <<B; echo end", "one", "A", "@", "B" }, "" },
+        { { "cat <<EOF && println nosuch", "@", "EOF" }, "" },
+        // The bracket stays open behind the text, so the line with its `)` is dropped, too.
+        { { "cat <<EOF | nosuch( ", "@", "EOF", ")" }, "" },
+        { { "cat <<EOF && echo )", "@", "EOF" }, "" },
+        { { "cat <<EOF; echo ) x", "@", "EOF" }, "" },
+        { { "echo ) \\", "@" }, "" },
+        { { "nosuch \\", "@" }, "" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = withCommand(given.lines, typed.command());
+    CAPTURE(joined(lines));
+
+    SECTION("typed line by line, and the line behind it")
+    {
+        lines.emplace_back("echo after");
+        typed.type(lines);
+        CHECK(printedBy(typed) == "after\n");
+    }
+    SECTION("as one text")
+    {
+        typed.type(std::array { joined(lines) });
+        CHECK(printedBy(typed).empty());
+    }
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    CHECK_FALSE(typed.messages.all.empty());
+}
+
+TEST_CASE("PromptLines.a_here_document_in_a_quoted_substitution")
+{
+    // Whatever stands in the text: it closes neither the substitution nor the string around it.
+    auto const given = GENERATE(values<HereCase>({
+        { { "echo \"$(cat <<'EOF'", "it's done", "EOF", ")\"" }, "it's done\n" },
+        { { "echo \"$(cat <<EOF", "a \" quote )", "EOF", ")\"" }, "a \" quote )\n" },
+        { { "echo \"$(cat <<-EOF", "\tit's", "\tEOF", ")\"" }, "it's\n" },
+        { { "echo \"$(cat <<A", "it's", "A", ")$(cat <<B", "that's", "B", ")\"" }, "it'sthat's\n" },
+        { { "echo \"$(cat <<<\"it's\")\"" }, "it's\n" },
+    }));
+    auto typed = TypedLines {};
+    auto lines = given.lines;
+    CAPTURE(joined(lines));
+    lines.emplace_back("echo after");
+    typed.type(lines);
+    CHECK(printedBy(typed) == given.printed + "after\n");
+    CAPTURE(typed.messages.all);
+    CHECK(typed.messages.all.empty());
+}
+
+/// What a line with a `<<` in it does.
+enum class Here : uint8_t
+{
+    Takes,   ///< It has a here-document, and runs.
+    Refuses, ///< Its lines are text, but it is refused.
+    Nothing, ///< The `<<` starts no here-document.
+};
+
+struct Place
+{
+    std::vector<std::string> head; ///< The lines up to the text. `{}` stands for the operator and its word.
+    Here here {};
+    std::string afterText {}; ///< What a `|`, `&&` or `\` of the head needs behind the text.
+    std::string printed {};   ///< What the head prints; `T` stands for the text.
+};
+
+TEST_CASE("PromptLines.every_line_is_run_text_or_refused")
+{
+    auto const place = GENERATE(values<Place>({
+        { { "cat {}" }, Here::Takes, "", "T" },
+        { { "true; cat {}" }, Here::Takes, "", "T" },
+        { { "cat {} &&" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} ||" }, Here::Takes, "echo or", "T" },
+        { { "false && cat {} ||" }, Here::Takes, "echo or", "or\n" },
+        { { "false && cat {} &&" }, Here::Takes, "echo and", "" },
+        { { "cat {} && # note" }, Here::Takes, "echo and", "Tand\n" },
+        { { "cat {} |" }, Here::Takes, "cat", "T" },
+        { { "cat {} \\", "| cat" }, Here::Takes, "", "T" },
+        { { "println \"a\" {}" }, Here::Refuses },
+        { { "ls |> cat {}" }, Here::Refuses },
+        { { "if true then cat {}" }, Here::Refuses },
+        { { "let x = {}" }, Here::Refuses },
+        // A mistake in front of the operator.
+        { { "echo ) {}" }, Here::Refuses },
+        { { "let f () = cat {}" }, Here::Refuses },
+        { { "let f () =", "    cat {}" }, Here::Refuses },
+        { { "# see cat {}" }, Here::Nothing },
+        { { "// see {}" }, Here::Nothing },
+        { { "echo quiet # {}" }, Here::Nothing, "", "quiet\n" },
+        { { "echo \"a {}\"" }, Here::Nothing },
+        { { "let h = 1 (* {} *)" }, Here::Nothing },
+        { { "(*", "cat {}", "*)" }, Here::Nothing },
+        { { "echo \"open", "cat {}", "closed\"" }, Here::Nothing },
+        { { "let h = not << not" }, Here::Nothing },
+    }));
+
+    struct Word
+    {
+        std::string written; ///< Behind the `cat`, `println` and so on.
+        std::string end;
+        bool isAllowed = true;
+    };
+
+    auto const word = GENERATE(values<Word>({
+        { "<<EOF", "EOF" },
+        { "<<'EOF'", "EOF" },
+        { "<<-EOF", "EOF" },
+        { "<<\"X Y\"", "X Y" },
+        { "<<1", "1", false },
+        { "<<E\"O\"F", "EOF", false },
+    }));
+    auto const isClosed = GENERATE(true, false);
+    auto const takes = place.here != Here::Nothing;
+    if (!takes && !isClosed)
+        return;
+    auto const here = takes && !word.isAllowed ? Here::Refuses : place.here;
+
+    auto typed = TypedLines {};
+    auto lines = std::vector<std::string> {};
+    for (auto line: place.head)
+    {
+        if (auto const at = line.find("{}"); at != std::string::npos)
+            line.replace(at, 2, word.written);
+        lines.push_back(std::move(line));
+    }
+    if (takes)
+    {
+        lines.push_back(typed.command());
+        lines.emplace_back("# t");
+        if (isClosed)
+        {
+            lines.push_back(word.end);
+            if (!place.afterText.empty())
+                lines.push_back(place.afterText);
+        }
+    }
+    lines.insert(lines.end(), { "echo one; echo two", "echo three" });
+
+    // What the head prints, and whether the lines behind it run.
+    auto expected = std::string {};
+    if (here == Here::Takes && isClosed)
+    {
+        expected = place.printed;
+        if (auto const at = expected.find('T'); at != std::string::npos)
+            expected.replace(at, 1, "@\n# t\n");
+    }
+    else if (here == Here::Nothing)
+        expected = place.printed;
+    auto const rest = std::string { isClosed ? "one\ntwo\nthree\n" : "" };
+    auto const isRefused = here == Here::Refuses || !isClosed;
+    CAPTURE(joined(lines));
+
+    SECTION("line by line")
+    {
+        typed.type(lines);
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        // `echo "a <<EOF"` and the like print lines of their own.
+        CHECK((here == Here::Nothing ? printed.ends_with(rest) : printed == expected + rest));
+        // One error, and behind it only what names the lines that belong to the refused one.
+        CHECK(typed.messages.all.empty() != isRefused);
+        for (auto const& message: typed.messages.all | std::views::drop(1))
+            CHECK(message.contains("belong to"));
+    }
+    SECTION("as one text")
+    {
+        if (typed.lines.runLine(joined(lines)).status == InputStatus::Incomplete)
+            typed.lines.refuseIncomplete(joined(lines));
+        auto const printed = printedBy(typed);
+        CAPTURE(typed.messages.all);
+        if (isRefused)
+            CHECK(printed.empty());
+        else if (here == Here::Nothing)
+            CHECK(printed.ends_with(rest));
+        else
+            CHECK(printed == expected + rest);
+        CHECK(typed.messages.all.size() == (isRefused ? 1U : 0U));
+    }
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+}
+
+TEST_CASE("PromptLines.other_shells_read_these_otherwise")
+{
+    auto const [line, message] = GENERATE(table<std::string, std::string>({
+        { "cat 0<<EOF", "no other channels" },
+        { "cat 2<<EOF", "no other channels" },
+        { "cat <<E\"O\"F", "a word that ends the here-document" },
+        { "echo C:\\My\\ Docs", "does not join the words" },
+    }));
+    auto typed = TypedLines {};
+    CAPTURE(line);
+    auto const takesLines = line.contains("<<");
+    auto lines = std::vector { line };
+    if (takesLines)
+        lines.insert(lines.end(), { typed.command(), "EOF" });
+    lines.emplace_back("echo after");
+    typed.type(lines);
+    CHECK(printedBy(typed) == "after\n");
+    CHECK_FALSE(std::filesystem::exists(typed.written));
+    REQUIRE_FALSE(typed.messages.all.empty());
+    CHECK(typed.messages.all.front().contains(message));
+}
+
+TEST_CASE("PromptLines.an_unfinished_here_document_waits")
+{
+    auto typed = TypedLines {};
+    auto feed = endo::frontend::PromptFeed { typed.frontEnd };
+    auto const given = GENERATE(values<std::vector<std::string>>({
+        { "cat <<EOF" },
+        { "cat <<EOF && echo second" },
+        { "if true then & cat <<EOF" },
+        { "if true then", "    & cat <<EOF" },
+        { "let f () =", "    & cat <<EOF" },
+        { "echo a; cat <<EOF |> println" },
+    }));
+    CAPTURE(joined(given));
+    for (auto const& line: given)
+    {
+        feed.add(line);
+        CHECK_FALSE(feed.next().has_value());
+    }
+    for (auto const& line: { std::string { "else" },
+                             std::string { "fi" },
+                             std::string { "" },
+                             std::string { "echo unindented" },
+                             std::string { "  indented )" },
+                             std::string { "" } })
+    {
+        CAPTURE(line);
+        feed.add(line);
+        CHECK_FALSE(feed.next().has_value());
+    }
+}
 
 TEST_CASE("PromptLines.parts")
 {
@@ -500,6 +844,40 @@ TEST_CASE("PromptLines.source")
     CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
     CHECK(count == 50);
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
+}
+
+TEST_CASE("PromptLines.typed_or_from_a_file")
+{
+    auto around = TestSurroundings {};
+    auto surroundings = around.get();
+    PromptLines const* running = nullptr;
+    auto asked = Texts {};
+    surroundings.services.explainMissing = [&](std::string_view name) {
+        asked.push_back(std::format("{} {}", name, running->isRunningTyped() ? "typed" : "file"));
+        return std::string { ", or so" };
+    };
+    auto engine = Engine::create(surroundings).value();
+    auto trees = FakeTrees {};
+    auto messages = KeptMessages {};
+    auto lines = PromptLines { engine, trees, around.system.directory, messages, around.requests };
+    running = &lines;
+    REQUIRE(around.system.directory.changeDirectory(around.directory.path()));
+    auto const missing = [](std::string const& name) {
+        return sessionTree(
+            { .name = name,
+              .statements = runStage(std::format(R"((program @1:1-1:9 (string "{}" 2 @1:1-1:9)))", name)) });
+    };
+
+    std::ofstream { around.directory / "file.endo" } << "file";
+    trees.lines["file"].parts.emplace_back(missing("nosuch-b"));
+    auto& line = trees.lines["line"];
+    line.parts.emplace_back(missing("nosuch-a"));
+    line.parts.emplace_back(runningBuiltin("s", "source", "file.endo"), PartEnd::Failed);
+    line.parts.emplace_back(missing("nosuch-c"), PartEnd::Failed);
+    CHECK(lines.runLine("line").exitCode == 127);
+    CHECK(asked == Texts { "nosuch-a typed", "nosuch-b file", "nosuch-c typed" });
+    CHECK_FALSE(lines.isRunningTyped());
+    CHECK(messages.take().front().contains("'nosuch-a' was not found, or so"));
 }
 
 TEST_CASE("PromptLines.source_of_a_mistake")
@@ -1046,4 +1424,19 @@ TEST_CASE("PromptLines.a_config_runs_as_it_was_resolved")
     CHECK(runConfig(prompt, before, layer) == PartEnd::Succeeded);
     CHECK(namesIn(prompt.frontEnd, layer) == NamesByKind { "m A", "m B", "v harmless" });
     CHECK(shownNames(before.definedNames().value()) == namesIn(prompt.frontEnd, layer));
+}
+
+TEST_CASE("PromptLines.failure_in_a_module")
+{
+    auto const root = core::testing::ScopedTempDir { "endo_failing" };
+    auto const text = std::string { "let check (x: i64): i64 =\n    10 / x\n" };
+    std::ofstream { root / "Checks.endo", std::ios::binary } << text;
+    auto prompt = RealPrompt { .moduleFolders = { std::filesystem::canonical(root / ".") } };
+    auto const imported = prompt.run("import Checks");
+    CAPTURE(imported);
+    CHECK(imported.starts_with("0 "));
+    // With the text of the module.
+    auto const failed = prompt.run("Checks.check 0");
+    CAPTURE(failed);
+    CHECK(failed.contains(std::format("in '{}'", text)));
 }

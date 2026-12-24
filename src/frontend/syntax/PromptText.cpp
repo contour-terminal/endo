@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include <frontend/syntax/CommandWord.hpp>
+#include <frontend/syntax/HereDocument.hpp>
 #include <frontend/syntax/PromptText.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <frontend/syntax/Table.hpp>
@@ -127,6 +129,14 @@ std::string_view operatorBeforeBlank(std::string_view text) noexcept
     return startsWithBlank(text.substr(found.size())) ? found : std::string_view {};
 }
 
+bool isContinuedBelow(std::string_view text) noexcept
+{
+    auto const count = text.size() - (text.find_last_not_of('\\') + 1);
+    auto const blank = text.find_last_of(Blanks);
+    auto const word = text.substr(blank == std::string_view::npos ? 0 : blank + 1);
+    return count % 2 == 1 && hasEscapes(word, WordPosition::Start, Dialect::Prompt);
+}
+
 bool startsLineComment(std::string_view text) noexcept
 {
     constexpr auto Slashes = std::string_view { "//" };
@@ -155,10 +165,35 @@ std::optional<std::size_t> quotedLength(std::string_view text)
     // What closes the strings and parentheses that are open.
     auto closers = std::string { '"' };
     auto position = std::size_t { 0 };
+    // Of the here-documents of the line in a `$(…)`: their lines are text, whatever stands in them.
+    auto delimiters = std::vector<HereDelimiter> {};
     while (position < text.size())
     {
         auto const character = text[position];
         auto const closer = closers.back();
+        if (character == '\n' && !delimiters.empty())
+        {
+            auto const length = hereTextsLength(text.substr(position + 1), delimiters);
+            if (!length)
+                return std::nullopt;
+            delimiters.clear();
+            position += 1 + *length;
+            continue;
+        }
+        if (closer == ')' && text.substr(position).starts_with("<<"))
+        {
+            auto const operation = text.substr(position);
+            if (operation.starts_with("<<<"))
+            {
+                position += 3;
+                continue;
+            }
+            auto read = readHereOperator(operation);
+            position += read.length;
+            if (read.delimiter)
+                delimiters.push_back(std::move(*read.delimiter));
+            continue;
+        }
         if (character == closer)
         {
             closers.pop_back();

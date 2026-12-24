@@ -565,8 +565,10 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
     auto options = runtime::SessionOptions {};
     options.library = &surroundings.library;
     options.commands.emplace(surroundings.services);
-    if (!options.commands->explainMissing)
-        options.commands->explainMissing = explainFunction;
+    options.commands->explainMissing = [more = surroundings.services.explainMissing](std::string_view name) {
+        auto text = explainFunction(name);
+        return text.empty() && more ? more(name) : text;
+    };
     options.properties = surroundings.properties;
     options.display = surroundings.display;
     return runtime::Session::create(options, surroundings.host).transform([&](runtime::Session session) {

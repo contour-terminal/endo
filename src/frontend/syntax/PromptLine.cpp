@@ -28,9 +28,13 @@ ParsedLine parseLine(std::string source, WordScope const& scope, Diagnostics& di
     return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseLine(joiner);
 }
 
-FirstPart parseFirstPart(std::string source, WordScope const& scope, Diagnostics& diagnostics, Joiner joiner)
+FirstPart parseFirstPart(std::string source,
+                         WordScope const& scope,
+                         Diagnostics& diagnostics,
+                         Joiner joiner,
+                         uint32_t freeLine)
 {
-    return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseFirstPart(joiner);
+    return Parser { withoutHalfBreak(std::move(source)), scope, diagnostics }.parseFirstPart(joiner, freeLine);
 }
 
 std::string_view textFrom(std::string_view source, SourceRange const& place)
@@ -46,14 +50,31 @@ std::string_view textFrom(std::string_view source, SourceRange const& place)
     return source;
 }
 
-std::string sourceFrom(std::string_view source, SourceRange const& place)
+std::string sourceFrom(std::string_view source, SourceRange const& place, std::span<HereLines const> taken)
 {
     // A tab in front would count as one in the indentation, so it is a blank as well.
     auto result = std::string {};
     auto const text = textFrom(source, place);
     result.reserve(place.line + place.column + text.size());
     result.append(std::max(place.line, 1U) - 1, '\n').append(std::max(place.column, 1U) - 1, ' ');
-    return result += text;
+    result += text;
+    if (taken.empty())
+        return result;
+    auto emptied = std::string {};
+    auto number = uint32_t { 0 };
+    for (auto const part: result | std::views::split('\n'))
+    {
+        if (++number > 1)
+            emptied += '\n';
+        auto const isTaken = std::ranges::any_of(taken, [&](HereLines const& lines) {
+            auto const isInFront =
+                std::pair { lines.word.line, lines.word.column } < std::pair { place.line, place.column };
+            return isInFront && lines.first <= number && number <= lines.last;
+        });
+        if (!isTaken)
+            emptied += std::string_view { part };
+    }
+    return emptied;
 }
 
 } // namespace endo::frontend::syntax

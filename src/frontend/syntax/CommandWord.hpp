@@ -10,6 +10,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Command.hpp>
+#include <frontend/syntax/Dialect.hpp>
 
 /// Bare words of commands: what is special in them, and what a shell would read differently.
 namespace endo::frontend::syntax
@@ -35,6 +36,7 @@ enum class WordMistakeKind : uint8_t
 {
     Other,     ///< The hint is always the same.
     Backslash, ///< A backslash that a shell would remove. Often, the hint can show the whole word.
+    Escape,    ///< At the prompt, a backslash in front of a character that has no meaning to take away.
 };
 
 /// What is wrong with a bare word.
@@ -53,6 +55,24 @@ struct WordMistake
 /// @return Whether it is a path of Windows from its root, in which a backslash can only be a separator.
 [[nodiscard]] bool isWindowsPath(std::string_view text) noexcept;
 
+/// How many bytes a `\` takes together with the character whose meaning it takes away.
+inline constexpr auto EscapeLength = std::size_t { 2 };
+
+/// A `\` at the end of a line of the prompt. Both disappear, so that the command goes on in the next line.
+inline constexpr auto LineContinuation = std::string_view { "\\\n" };
+
+/// @param text What stands in a word from some place on.
+/// @return Whether a `\` is next that makes plain text of the character behind it. In front of a letter or a
+///         digit it does not, since that is a path of Windows or a mistake.
+[[nodiscard]] bool startsEscape(std::string_view text) noexcept;
+
+/// @param text A word, and whatever follows it.
+/// @param position Where it stands.
+/// @param dialect Whose rules it follows.
+/// @return Whether a `\` takes the meaning of the character behind it. In a path from a drive, such as
+///         `C:\Users`, it separates folders at the prompt, too.
+[[nodiscard]] bool hasEscapes(std::string_view text, WordPosition position, Dialect dialect) noexcept;
+
 /// @param text A bare word and what follows it.
 /// @param index The place of a `]` in the word.
 /// @return Whether the `]` is the first character of a set, as in `[]x]` and `[!]x]`, and not the end of one:
@@ -66,16 +86,22 @@ struct WordMistake
 /// Looks for something in a bare word that a shell would read differently.
 /// @param text The word.
 /// @param position Where it stands.
+/// @param dialect Whose rules it follows.
 /// @return The first mistake, or nothing.
-[[nodiscard]] std::optional<WordMistake> findWordMistake(std::string_view text, WordPosition position);
+[[nodiscard]] std::optional<WordMistake> findWordMistake(std::string_view text,
+                                                         WordPosition position,
+                                                         Dialect dialect);
 
 /// Divides a bare word into its parts.
 /// @param text The word.
 /// @param range Where it stands in the source.
 /// @param position Where it stands in the argument.
-/// @return The parts; together they are the whole word.
+/// @param dialect Whose rules it follows.
+/// @return The parts; together they are the whole word. A character behind a `\` is a Quoted part, which has
+///         the character as its text and no value yet.
 [[nodiscard]] std::vector<WordPart> splitWord(std::string_view text,
                                               SourceRange range,
-                                              WordPosition position);
+                                              WordPosition position,
+                                              Dialect dialect = Dialect::File);
 
 } // namespace endo::frontend::syntax

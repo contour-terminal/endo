@@ -216,7 +216,9 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
 
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
+        _isRunningTyped = ending == Ending::CanFollow;
         auto const outcome = _engine->run(tree, modules, layer);
+        _isRunningTyped = false;
         show(outcome.message, outcome.place);
         show(outcome.closing);
         result.exitCode = outcome.exitCode;
@@ -287,7 +289,8 @@ void PromptLines::show(std::string const& message, std::optional<FailurePlace> c
         _messages->show(message);
         return;
     }
-    auto const source = _trees->sourceOf(place->session);
+    // A place in a module that a line imports has no session.
+    auto const source = _trees->sourceOf(place->session.empty() ? place->file : place->session);
     _messages->show({ .severity = frontend::Severity::Error,
                       .message = message,
                       .file = place->file,

@@ -304,6 +304,17 @@ TEST_CASE("PromptCheck: the values of variables are no patterns", "[frontend][pr
     }
 }
 
+TEST_CASE("PromptCheck: the input of a command and '>&2'", "[frontend][prompt][check][here]")
+{
+    auto runner = PromptRunner {};
+    auto const here = runner.run("cat <<EOF\nhello $NAME\nEOF");
+    INFO(here);
+    CHECK(here.contains("(input @1:5-1:10"));
+    auto const redirected = runner.run("echo a >&2");
+    INFO(redirected);
+    CHECK(redirected.contains("(redirect outputToErrors"));
+}
+
 TEST_CASE("PromptCheck: a line sets and reads the properties of the shell", "[frontend][prompt][tree]")
 {
     auto prompt = PromptRunner {};
