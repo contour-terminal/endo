@@ -43,15 +43,24 @@ nothing until you call it, so it needs no word there.
 Changes take effect in the next session. What the file defines can be used at the prompt.
 
 **Mistakes.** A mistake does not keep the shell from starting. Endo prints its place and leaves out the
-faulty statement and those that use names from it. All others run. If a statement fails while it runs, what
-came before it stays.
+faulty statement and those that use names from it. All others run.
+
+**Failures.** If a statement fails while it runs, the file stops there, as every script does. What came before it
+stays, and Endo prints the line and which lines did not run. Aliases behind it can be missing too, so put them in
+front of what can fail. To go on after a command that can fail, write `ignore (& cmd)`, or handle the error with
+`try`.
+
+If the file takes long, Endo says so after two seconds. Ctrl-C ends the file, not the shell. `exit` cannot be used in
+it; to skip a part, put that into an `if`.
 
 To start without the file:
 
 ```bash
 endo --no-profile
-endo --no-profile -c 'echo "no init.endo loaded"'
 ```
+
+Only the prompt runs `init.endo`. `endo -c`, scripts and input from a pipe do not, so they behave the same for
+everybody.
 
 ## Environment Variables
 
