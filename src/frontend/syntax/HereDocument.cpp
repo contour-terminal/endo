@@ -410,6 +410,15 @@ namespace
     }
 } // namespace
 
+std::set<std::string, std::less<>> hereWordsIn(std::string_view source)
+{
+    auto words = std::set<std::string, std::less<>> {};
+    for (auto at = source.find("<<"); at != std::string_view::npos; at = source.find("<<", at + 1))
+        if (auto const operation = readHereOperator(source.substr(at)); operation.delimiter)
+            words.insert(operation.delimiter->text);
+    return words;
+}
+
 bool isHereTextOpen(std::string_view source, WordScope const& scope)
 {
     // The line is refused, so whichever holds back more is right.

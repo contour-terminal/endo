@@ -4,10 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -15,6 +17,7 @@
 #include <frontend/prompt/Prompt.hpp>
 #include <frontend/prompt/PromptFeed.hpp>
 #include <frontend/prompt/TestRefusedLines.hpp>
+#include <frontend/syntax/TestHereDocuments.hpp>
 #include <typedtree/Text.hpp>
 
 using namespace endo::frontend;
@@ -528,4 +531,46 @@ TEST_CASE("PromptFeed: an empty line ends an operand that is missing", "[fronten
                      "& echo b" });
     // What is right goes on behind an empty line.
     CHECK(textsAndNotices("let x = 1 +\n\n    2\necho a").front() == "let x = 1 +\n\n    2");
+}
+
+TEST_CASE("PromptFeed: the lines of a here-document", "[frontend][prompt][feed]")
+{
+    if (testing::hasNoHereDocuments())
+        return;
+    // Only its end word ends it, whatever stands in its lines.
+    CHECK(textsOf("cat <<EOF\necho a\n\n  let x =\n$HOME ( \"\nEOF\nprintln 1")
+          == Texts { "cat <<EOF\necho a\n\n  let x =\n$HOME ( \"\nEOF", "println 1" });
+    CHECK(textsOf("cat <<-EOF\n\ta\n\tEOF\nprintln 1") == Texts { "cat <<-EOF\n\ta\n\tEOF", "println 1" });
+    // Two for one command are a mistake, but the lines of both belong to it.
+    CHECK(textsOf("cat <<A <<B\nB\nA\nA\nB\nprintln 1")
+          == Texts { "faulty: cat <<A <<B\nB\nA\nA\nB", "println 1" });
+    CHECK(textsOf("cat <<'E F'\na\nE F\nprintln 1") == Texts { "cat <<'E F'\na\nE F", "println 1" });
+    // A line that ends with `\` takes the next one along.
+    CHECK(textsOf("cat <<EOF\na\\\nEOF\nEOF\nprintln 1")
+          == Texts { "cat <<EOF\na\\\nEOF\nEOF", "println 1" });
+    CHECK(textsOf("cat <<EOF\na\nprintln 1").front().starts_with("incomplete: "));
+}
+
+TEST_CASE("PromptFeed: a long here-document takes no longer for each line", "[frontend][prompt][feed]")
+{
+    if (testing::hasNoHereDocuments())
+        return;
+    auto files = core::platform::testing::InMemoryFileSystem {};
+    auto const frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
+    auto const timeFor = [&](int lines) {
+        auto feed = PromptFeed { frontEnd };
+        auto const start = std::chrono::steady_clock::now();
+        feed.add("cat <<EOF");
+        CHECK(!feed.next());
+        for ([[maybe_unused]] auto const line: std::views::iota(0, lines))
+        {
+            feed.add("a line of text, as long as such lines are");
+            if (feed.next())
+                FAIL("the text has ended");
+        }
+        return std::chrono::steady_clock::now() - start;
+    };
+    std::ignore = timeFor(100);
+    // It took 5.6 s for 2,000 lines when each of them was looked at with all lines above it.
+    CHECK(timeFor(100'000) < std::chrono::seconds { 5 });
 }
