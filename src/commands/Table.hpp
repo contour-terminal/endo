@@ -113,15 +113,15 @@ struct CommandDescription
     std::span<InlineOptionDef const> options;   ///< Flag/option definitions
     InlinePositionalQuery positionalQuery = {}; ///< Dynamic-query completion for positional args
     Command run = nullptr;                      ///< The command itself; null if the shell implements it.
-    bool acceptsFileArgs = false;               ///< Whether positional args are file paths
-    bool fileArgsRepeatable = false;            ///< Whether multiple file args are accepted
+    /// For a command that runs a program: which one. It gets the arguments without the name, and gives the
+    /// last of them, from the name of the program on; none if it runs nothing. Null for all others.
+    std::vector<CommandWord> (*programOf)(std::span<CommandWord const> arguments) = nullptr;
+    bool acceptsFileArgs = false;    ///< Whether positional args are file paths
+    bool fileArgsRepeatable = false; ///< Whether multiple file args are accepted
     /// Whether the command runs a program in a child process (e.g. `timeout`). Such a command
     /// forwards an environment block (`& { NAME = value } cmd`) to that program; all others run
     /// entirely inside endo, where the block cannot reach.
     bool spawnsChild = false;
-    /// For such a command: what it runs. It gets the arguments without the name, and gives the last of them,
-    /// from the name of the program on; none if it runs nothing. Null for all others.
-    std::vector<CommandWord> (*programOf)(std::span<CommandWord const> arguments) = nullptr;
     /// Whether the command changes something of the process it runs in, as `cd` does. It has no effect in a
     /// process of its own, so it never gets one.
     bool changesProcess = false;

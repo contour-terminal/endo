@@ -333,7 +333,7 @@ namespace
           .options = TeeOptions, .run = &runTee, .acceptsFileArgs = true, .fileArgsRepeatable = true },
         { .name = "timeout",   .briefDescription = "Run a command with a time limit.",
           .usageLine = "timeout [OPTIONS] DURATION COMMAND [ARG...]",
-          .run = &runTimeout, .spawnsChild = true, .programOf = &timeout::programOf },
+          .run = &runTimeout, .programOf = &timeout::programOf, .spawnsChild = true },
         { .name = "touch",     .briefDescription = "Create files or update timestamps.",
           .usageLine = "touch [OPTIONS] FILE...",
           .options = TouchOptions, .run = &runTouch, .acceptsFileArgs = true, .fileArgsRepeatable = true },
