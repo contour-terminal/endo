@@ -51,6 +51,15 @@ enum class ShapeKind : uint8_t
     Named, ///< A record or union. Its parts are the type arguments.
 };
 
+/// How a part of a type is used when a value of the type goes from one place to another. The values are bits.
+enum class Variance : uint8_t
+{
+    None = 0b00,     ///< Not at all.
+    Same = 0b01,     ///< It goes in the same direction.
+    Opposite = 0b10, ///< What the whole gives, the part takes, as the parameter of a function.
+    Both = 0b11,     ///< In both directions, as the content of a `ref`.
+};
+
 /// See ShapeId.
 struct Shape
 {
@@ -59,6 +68,8 @@ struct Shape
     uint32_t variable = 0;          ///< The number of a Variable.
     EffectNode arrow { NoEffects }; ///< The set of a Function or Mixed.
     std::vector<ShapeId> parts;     ///< Its parts.
+    /// How a Named uses its parts; null if that is not known.
+    std::vector<Variance> const* variances = nullptr;
 };
 
 /// Who decides which function is at a place of the type of a definition. The parameter of a parameter is up
@@ -158,7 +169,11 @@ class EffectShapes
     // {{{ New shapes
 
     /// @param arrow The set of a function; NoEffects for all others.
-    ShapeId make(ShapeKind kind, std::vector<ShapeId> parts, EffectNode arrow = NoEffects);
+    /// @param variances See Shape.
+    ShapeId make(ShapeKind kind,
+                 std::vector<ShapeId> parts,
+                 EffectNode arrow = NoEffects,
+                 std::vector<Variance> const* variances = nullptr);
 
     /// @param type A type of the file; nothing if it is not known.
     /// @return A shape whose sets are new.
@@ -314,6 +329,15 @@ class EffectShapes
 
     [[nodiscard]] static bool isTooLarge(Measure const& measure);
     [[nodiscard]] ShapeId variable(uint32_t number);
+    /// Finds out from the declaration of a type how it uses its type arguments.
+    /// @return One entry for each argument; null if the type is not known.
+    [[nodiscard]] std::vector<Variance> const* variancesOf(TypeName const& name);
+    /// Adds what the parts of a type use to `known`.
+    /// @return The named types in the parts.
+    std::vector<TypeName> addUses(TypeName const& name,
+                                  std::map<TypeName, std::vector<Variance>>& known) const;
+    /// @return How a type uses one of its parts.
+    [[nodiscard]] Variance varianceIn(typedtree::Type const& type, std::size_t part);
     [[nodiscard]] bool isResolved(typedtree::NamedType const& type) const;
     [[nodiscard]] ShapeId mixed();
     [[nodiscard]] ShapeId tooLarge();
@@ -345,7 +369,8 @@ class EffectShapes
     std::unordered_map<EffectNode, syntax::NodeId> _usedDefinitions;
     std::map<std::string, syntax::TypeDecl const*, std::less<>> _ownTypes;
     std::map<std::string_view, ModuleInterface const*>
-        _modules; ///< Also those that only other modules import.
+        _modules;                                         ///< Also those that only other modules import.
+    std::map<TypeName, std::vector<Variance>> _variances; ///< What variancesOf() found.
     /// What measure() found, by the table and the number of the type. The tables outlive this object.
     mutable std::unordered_map<typedtree::TypeTable const*, std::vector<Measure>> _measures;
 };

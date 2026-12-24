@@ -263,6 +263,89 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
     CHECK(written.effects.mismatches.front().written->column == 13);
 }
 
+TEST_CASE("EffectInference: functions in records and unions with type parameters", "[frontend][effects]")
+{
+    auto const box = [](std::string_view rest) {
+        return std::format("type Box<'a> = {{ value: 'a }}\n"
+                           "type Tree<'a> =\n    | Leaf\n    | Node of Tree<'a> * 'a\n"
+                           "type Sink<'a> = {{ put: 'a -> unit uses console }}\n"
+                           "type Cell<'a> = {{ get: unit -> 'a; put: 'a -> unit }}\n"
+                           "let loud (s: str) = println s\n"
+                           "let quiet (s: str) = ()\n{}",
+                           rest);
+    };
+
+    /// What follows those types, what the top-level code does, and the mismatches.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view effects;
+        std::string_view mismatches = {};
+    };
+
+    auto const rows = std::vector<Row> {
+        // What a definition returns has the effects of its parameters.
+        { "let mk (f: str -> unit) = { value = f }\n(mk loud).value \"a\"\n", "console" },
+        { "let mk (f: str -> unit) = { value = f }\n(mk quiet).value \"a\"\n", "none" },
+        { "let mk (f: str -> unit) = Some { value = f }\n"
+          "match mk loud with\n| Some b -> b.value \"a\"\n| None -> ()\n",
+          "console" },
+        { "let mk (f: str -> unit) = Node (Leaf, fun () -> f \"x\")\n"
+          "match mk loud with\n| Node (_, g) -> g ()\n| Leaf -> ()\n",
+          "console" },
+        { "let mk (f: str -> unit) (g: str -> unit) (c: bool) = if c then { value = f } else { value = g }\n"
+          "(mk quiet loud true).value \"a\"\n",
+          "console" },
+        { "let action step = { value = fun () -> step \"a\" }\n"
+          "let runAll actions = for a in actions do a.value ()\n"
+          "runAll [action loud]\n",
+          "console" },
+        // A type whose parameter is given and taken.
+        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\n((mk loud).get ()) \"a\"\n",
+          "console" },
+        { "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nlet c = mk quiet\nc.put loud\n",
+          "none",
+          "11:7 Argument given console allowed none taker c\n" },
+        // No value of such a type can be changed, so one that does less fits.
+        { "let all = [{ value = loud }; { value = quiet }]\nfor b in all do b.value \"a\"\n", "console" },
+        { "let a = { value = loud }\nlet b = { value = quiet }\nlet all = [a; b]\n"
+          "for b in all do b.value \"a\"\n",
+          "console" },
+        { "let show (b: Box<(str -> unit uses console)>) = b.value \"a\"\nlet b = { value = quiet }\nshow "
+          "b\n",
+          "console" },
+        { "let show (b: Box<(str -> unit uses none)>) = b.value \"a\"\nlet b = { value = loud }\nshow b\n",
+          "none",
+          "11:6 Argument given console allowed none taker show\n" },
+        // Here the direction is the other one.
+        { "let run (s: Sink<(str -> unit uses none)>) = ()\n"
+          "let s: Sink<(str -> unit uses console)> = { put = fun f -> f \"a\" }\nrun s\n",
+          "none" },
+        { "let run (s: Sink<(str -> unit uses console)>) = s.put loud\n"
+          "let s: Sink<(str -> unit uses none)> = { put = fun f -> f \"a\" }\nrun s\n",
+          "console",
+          "11:5 Argument given console allowed none taker s\n" },
+    };
+    for (auto const& [rest, effects, mismatches]: rows)
+    {
+        auto const source = box(rest);
+        INFO(source);
+        auto const file = analysed(source);
+        CHECK(mainOf(file) == effects);
+        CHECK(mismatchesOf(file) == mismatches);
+        CHECK(file.effects.notKnown.empty());
+    }
+
+    // What the file really does goes the same way.
+    auto const real = analysed("type Box<'a> = { value: 'a }\n"
+                               "let say (s: str): unit = println s\n"
+                               "let private b = { value = say }\n"
+                               "let private f () = b.value \"a\"\n",
+                               {},
+                               endo::typedtree::FileKind::Module);
+    CHECK(toString(real.effects.bodies.at(nodeOf(real, "f")).complete) == "console");
+}
+
 TEST_CASE("EffectInference: the order of a group does not matter", "[frontend][effects]")
 {
     checkMain({

@@ -47,8 +47,9 @@ enum class EffectCount : uint8_t
 /// Why a set is contained in another one.
 enum class EffectEdgeKind : uint8_t
 {
-    Flow, ///< A function goes from one place to another.
-    Call, ///< Something is done.
+    Flow,  ///< A function goes from one place to another.
+    Call,  ///< Something is done.
+    Grant, ///< What a set may have grows. Only this passes something into a fixed set.
 };
 
 /// `from` is contained in `to`.
@@ -89,8 +90,8 @@ class EffectGraph
     /// Puts something whose effects are not known into a set.
     void add(EffectNode node, EffectUnknown unknown);
 
-    /// Makes a set keep what add() has put into it. An edge to it passes nothing on, but whether it holds can
-    /// be asked with value().
+    /// Makes a set keep what add() has put into it, and what edges of the kind Grant bring. Any other edge to
+    /// it passes nothing on, but whether it holds can be asked with value().
     void fix(EffectNode node);
 
     /// @return Whether fix() was called for a set.

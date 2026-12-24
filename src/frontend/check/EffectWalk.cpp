@@ -738,25 +738,27 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
     {
         auto const& edge = _graph.edges()[index];
         auto const* const limit = _graph.isFixed(edge.to) ? _shapes.limitOf(edge.to) : nullptr;
-        if (limit == nullptr)
+        if (limit == nullptr || edge.kind == EffectEdgeKind::Grant)
             continue;
         auto const& given = _graph.value(edge.from);
-        auto const allowed = typedtree::withImplied(limit->allowed);
+        // With what the use of a definition has added.
+        auto const& taken = _graph.value(edge.to);
+        auto const allowed = typedtree::withImplied(taken.declared);
         auto tooMuch = given.declared - allowed;
         auto const ref = _refsInBodies.find(EffectEdgeId { index });
         // Which ref it is says more than the effect.
         if (ref != _refsInBodies.end())
             tooMuch = tooMuch - EffectSet { Effect::State };
         // Where everything is allowed, nothing has to be known.
-        auto const isUnknownWrong =
-            !given.unknowns.empty() && !typedtree::withImplied(NotKnownEffects).isSubsetOf(allowed);
+        auto const isUnknownWrong = !std::ranges::includes(taken.unknowns, given.unknowns)
+                                    && !typedtree::withImplied(NotKnownEffects).isSubsetOf(allowed);
         if (tooMuch.empty() && !isUnknownWrong && ref == _refsInBodies.end())
             continue;
         auto const& range = _shapes.placeOf(edge).range;
         auto mismatch = EffectMismatch { .kind = limit->kind,
                                          .range = range,
                                          .given = {},
-                                         .allowed = limit->allowed,
+                                         .allowed = taken.declared,
                                          .taker = limit->taker,
                                          .what = {},
                                          .helper = {},
@@ -768,7 +770,10 @@ std::vector<EffectMismatch> EffectWalk::mismatches() const
         else if (tooMuch.empty())
         {
             // `_` stands for a parameter without a name.
-            auto const& name = _shapes[given.unknowns.front()].name;
+            auto const unknown = std::ranges::find_if_not(given.unknowns, [&](EffectUnknown each) {
+                return std::ranges::binary_search(taken.unknowns, each);
+            });
+            auto const& name = _shapes[*unknown].name;
             mismatch.what = name.empty() ? "_" : name;
         }
         else

@@ -41,24 +41,38 @@ namespace
     });
     static_assert(KindsOfTypes.size() == std::variant_size_v<typedtree::Type>);
 
-    /// How the parts of a type can be used when the type itself is.
-    enum class Variance : uint8_t
+    [[nodiscard]] constexpr Variance operator|(Variance left, Variance right)
     {
-        Same,     ///< In the same way.
-        Opposite, ///< What the whole gives, the part takes.
-        Both,     ///< In both ways.
-    };
+        return Variance { static_cast<uint8_t>(std::to_underlying(left) | std::to_underlying(right)) };
+    }
 
-    [[nodiscard]] Variance varianceOf(ShapeKind kind, std::size_t part)
+    /// @return How a type uses a part of one of its parts.
+    [[nodiscard]] constexpr Variance within(Variance whole, Variance part)
+    {
+        if (whole == Variance::None || part == Variance::None)
+            return Variance::None;
+        if (whole == Variance::Both || part == Variance::Both)
+            return Variance::Both;
+        return whole == part ? Variance::Same : Variance::Opposite;
+    }
+
+    /// @param variances See Shape::variances.
+    [[nodiscard]] Variance varianceOf(ShapeKind kind,
+                                      std::vector<Variance> const* variances,
+                                      std::size_t part)
     {
         if (kind == ShapeKind::Function && part == 0)
             return Variance::Opposite;
-        return kind == ShapeKind::Ref || kind == ShapeKind::Named ? Variance::Both : Variance::Same;
+        if (kind == ShapeKind::Ref || (kind == ShapeKind::Named && variances == nullptr))
+            return Variance::Both;
+        // Nothing gets out of one that is not used.
+        auto const isUsed =
+            kind == ShapeKind::Named && part < variances->size() && (*variances)[part] != Variance::None;
+        return isUsed ? (*variances)[part] : Variance::Same;
     }
 
-    [[nodiscard]] ArrowPosition positionOf(ArrowPosition whole, ShapeKind kind, std::size_t part)
+    [[nodiscard]] ArrowPosition positionOf(ArrowPosition whole, Variance variance)
     {
-        auto const variance = varianceOf(kind, part);
         if (variance == Variance::Same || whole == ArrowPosition::Both)
             return whole;
         if (variance == Variance::Both)
@@ -219,6 +233,99 @@ TypeParts const* EffectShapes::partsOf(TypeName const& name) const
     return type == module->second->types.end() || !type->second.parts ? nullptr : &*type->second.parts;
 }
 
+std::vector<TypeName> EffectShapes::addUses(TypeName const& name,
+                                            std::map<TypeName, std::vector<Variance>>& known) const
+{
+    auto others = std::vector<TypeName> {};
+    auto const* const parts = partsOf(name);
+    if (parts == nullptr)
+        return others;
+    auto const addPart = [&](std::optional<Scheme> const& scheme) {
+        // A part with an error is an unknown shape anyway.
+        if (!scheme)
+            return;
+        auto const& types = scheme->types;
+        auto const& [whole, part] = std::get<typedtree::FunctionType>(types[scheme->type]);
+        auto const* const named = std::get_if<typedtree::NamedType>(&types[whole]);
+        if (named == nullptr)
+            return;
+        known[name].resize(std::max(known[name].size(), named->arguments.size()));
+        auto seen = std::set<std::pair<TypeId, Variance>> {};
+        auto left = std::vector { std::pair { part, Variance::Same } };
+        while (!left.empty())
+        {
+            auto const next = left.back();
+            left.pop_back();
+            auto const& [type, use] = next;
+            if (use == Variance::None || !seen.insert(next).second)
+                continue;
+            for (auto const index: std::views::iota(std::size_t { 0 }, named->arguments.size()))
+                if (named->arguments[index] == type)
+                    known[name][index] = known[name][index] | use;
+            auto const* const inner = std::get_if<typedtree::NamedType>(&types[type]);
+            if (inner != nullptr)
+                others.push_back(nameOf(*inner));
+            auto index = std::size_t { 0 };
+            for (auto const each: typedtree::partsOf(types[type]))
+            {
+                auto variance = varianceOf(kindOf(types[type]), nullptr, index);
+                if (inner != nullptr && isResolved(*inner))
+                {
+                    auto const& uses = known[nameOf(*inner)];
+                    variance = index < uses.size() ? uses[index] : Variance::None;
+                }
+                left.emplace_back(each, within(use, variance));
+                ++index;
+            }
+        }
+    };
+    if (auto const* const fields = std::get_if<std::vector<TypePart>>(&parts->definition))
+        for (auto const& field: *fields)
+            addPart(field.type);
+    else if (auto const* const cases = std::get_if<std::vector<CaseParts>>(&parts->definition))
+        for (auto const& each: *cases)
+            for (auto const& part: each.parts)
+                addPart(part.type);
+    else
+        addPart(std::get<ConversionParts>(parts->definition).base);
+    return others;
+}
+
+std::vector<Variance> const* EffectShapes::variancesOf(TypeName const& name)
+{
+    if (partsOf(name) == nullptr)
+        return nullptr;
+    if (auto const known = _variances.find(name); known != _variances.end())
+        return &known->second;
+    // Types can use each other. All begin with "not used", and more is added until nothing changes.
+    auto found = _variances;
+    auto isChanged = true;
+    while (isChanged)
+    {
+        auto const before = found;
+        auto seen = std::set<TypeName> {};
+        auto left = std::vector { name };
+        while (!left.empty())
+        {
+            auto const next = std::move(left.back());
+            left.pop_back();
+            if (_variances.contains(next) || !seen.insert(next).second)
+                continue;
+            found[next];
+            left.append_range(addUses(next, found));
+        }
+        isChanged = found != before;
+    }
+    _variances.merge(found);
+    return &_variances.at(name);
+}
+
+Variance EffectShapes::varianceIn(typedtree::Type const& type, std::size_t part)
+{
+    auto const* const named = std::get_if<typedtree::NamedType>(&type);
+    return varianceOf(kindOf(type), named == nullptr ? nullptr : variancesOf(nameOf(*named)), part);
+}
+
 bool EffectShapes::isResolved(typedtree::NamedType const& type) const
 {
     // A type of the catalogue has no function in it.
@@ -288,7 +395,10 @@ ShapeId EffectShapes::part(ShapeId shape, std::size_t index) const
     return index < whole.parts.size() ? whole.parts[index] : PlainShape;
 }
 
-ShapeId EffectShapes::make(ShapeKind kind, std::vector<ShapeId> parts, EffectNode arrow)
+ShapeId EffectShapes::make(ShapeKind kind,
+                           std::vector<ShapeId> parts,
+                           EffectNode arrow,
+                           std::vector<Variance> const* variances)
 {
     auto const isPlainPart = [](ShapeId part) {
         return part == PlainShape;
@@ -301,7 +411,8 @@ ShapeId EffectShapes::make(ShapeKind kind, std::vector<ShapeId> parts, EffectNod
                         .hasVariables = hasVariables,
                         .variable = 0,
                         .arrow = arrow,
-                        .parts = std::move(parts) });
+                        .parts = std::move(parts),
+                        .variances = variances });
     return ShapeId { static_cast<uint32_t>(_shapes.size() - 1) };
 }
 
@@ -325,10 +436,12 @@ ShapeId EffectShapes::fresh(std::optional<TypeId> type)
         return variable(number->index);
     auto parts = typedtree::partsOf(known) | std::views::transform([&](TypeId part) { return fresh(part); })
                  | std::ranges::to<std::vector>();
+    auto const* variances = static_cast<std::vector<Variance> const*>(nullptr);
     if (auto const* const named = std::get_if<typedtree::NamedType>(&known))
     {
         if (!isResolved(*named))
             return unknownShape();
+        variances = variancesOf(nameOf(*named));
         if (auto const own =
                 base(nameOf(*named),
                      parts,
@@ -336,7 +449,8 @@ ShapeId EffectShapes::fresh(std::optional<TypeId> type)
             return *own;
     }
     auto const kind = kindOf(known);
-    return make(kind, std::move(parts), kind == ShapeKind::Function ? _graph.addNode() : NoEffects);
+    return make(
+        kind, std::move(parts), kind == ShapeKind::Function ? _graph.addNode() : NoEffects, variances);
 }
 
 ShapeId EffectShapes::substitute(ShapeId shape, std::unordered_map<uint32_t, ShapeId> const& replacements)
@@ -362,7 +476,7 @@ ShapeId EffectShapes::substitute(ShapeId shape, std::unordered_map<uint32_t, Sha
         else
         {
             auto parts = whole.parts | std::views::transform(self) | std::ranges::to<std::vector>();
-            result = make(whole.kind, std::move(parts), whole.arrow);
+            result = make(whole.kind, std::move(parts), whole.arrow, whole.variances);
         }
         known.emplace(old, result);
         return result;
@@ -415,7 +529,10 @@ class EffectShapes::InstanceBuilder
         for (auto const& [node, parameter]: _added)
             if (parameter < _sources.size())
                 for (auto const source: _sources[parameter])
-                    _shapes.connect({ .from = source, .to = node, .kind = EffectEdgeKind::Call });
+                    _shapes.connect({ .from = source,
+                                      .to = node,
+                                      .kind = _shapes.limitOf(node) == nullptr ? EffectEdgeKind::Call
+                                                                               : EffectEdgeKind::Grant });
         return shape;
     }
 
@@ -439,10 +556,18 @@ class EffectShapes::InstanceBuilder
         auto const isOpen =
             isTaken(position) && _parameter && std::ranges::contains(entry.ofParameters, *_parameter);
         if (isTaken(position) && !isOpen)
-            return _shapes.limited({ .kind = EffectMismatch::Kind::Argument,
-                                     .allowed = entry.declared,
-                                     .taker = std::string { _taker },
-                                     .written = entry.written });
+        {
+            auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Argument,
+                                                   .allowed = entry.declared,
+                                                   .taker = std::string { _taker },
+                                                   .written = entry.written });
+            _shapes._graph.add(limited, entry.real, EffectCount::Real);
+            // The definition gives a function here too, which can have the effects of its parameters.
+            if (position == ArrowPosition::Both)
+                for (auto const parameter: entry.ofParameters)
+                    _added.emplace_back(limited, parameter);
+            return limited;
+        }
         if (position == ArrowPosition::Given && entry.declared.empty() && entry.real.empty()
             && entry.ofParameters.empty())
             return NoEffects;
@@ -468,7 +593,7 @@ class EffectShapes::InstanceBuilder
         auto const node = kind == ShapeKind::Function ? arrow(position) : NoEffects;
         auto parts = std::vector<ShapeId> {};
         for (auto const part: typedtree::partsOf(known))
-            parts.push_back(build(part, positionOf(position, kind, parts.size())));
+            parts.push_back(build(part, positionOf(position, _shapes.varianceIn(known, parts.size()))));
         if (auto const* const named = std::get_if<typedtree::NamedType>(&known))
         {
             if (!_shapes.isResolved(*named))
@@ -479,6 +604,7 @@ class EffectShapes::InstanceBuilder
                                                  .allowed = {},
                                                  .taker = std::string { _taker } }))
                 return *base;
+            return _shapes.make(kind, std::move(parts), node, _shapes.variancesOf(nameOf(*named)));
         }
         return _shapes.make(kind, std::move(parts), node);
     }
@@ -551,6 +677,7 @@ class EffectShapes::LimitedBuilder
                 return _shapes.unknownShape();
             if (auto const base = _shapes.base(nameOf(*named), parts, _limit))
                 return *base;
+            return _shapes.make(kind, std::move(parts), node, _shapes.variancesOf(nameOf(*named)));
         }
         return _shapes.make(kind, std::move(parts), node);
     }
@@ -780,7 +907,12 @@ ShapeId EffectShapes::written(syntax::TypeExpr const& written,
     if (!type)
         return PlainShape;
     auto const kind = kindOf(_file.types[*type]);
-    return arguments.size() == partIds.size() ? make(kind, std::move(arguments)) : fresh(type);
+    return arguments.size() == partIds.size()
+               ? make(kind,
+                      std::move(arguments),
+                      NoEffects,
+                      kind == ShapeKind::Named ? variancesOf(typeName) : nullptr)
+               : fresh(type);
 }
 
 // }}}
@@ -858,7 +990,7 @@ void EffectShapes::flow(ShapeId from, ShapeId to, SourceRange range)
         for (auto const index:
              std::views::iota(std::size_t { 0 }, std::min(source.parts.size(), target.parts.size())))
         {
-            auto const variance = varianceOf(source.kind, index);
+            auto const variance = varianceOf(source.kind, source.variances, index);
             if (variance != Variance::Opposite)
                 left.emplace_back(source.parts[index], target.parts[index]);
             if (variance != Variance::Same)
@@ -885,7 +1017,8 @@ void EffectShapes::forEachArrow(ShapeId shape,
         if (whole.kind == ShapeKind::Function && whole.arrow != NoEffects)
             visit(whole.arrow, next.second);
         for (auto const index: std::views::iota(std::size_t { 0 }, whole.parts.size()))
-            left.emplace_back(whole.parts[index], positionOf(next.second, whole.kind, index));
+            left.emplace_back(whole.parts[index],
+                              positionOf(next.second, varianceOf(whole.kind, whole.variances, index)));
     }
 }
 
@@ -990,7 +1123,7 @@ std::vector<uint32_t> EffectShapes::parametersIn(EffectNode node, syntax::NodeId
 class EffectShapes::Reader
 {
   public:
-    Reader(EffectShapes const& shapes, TypeTable const& types, syntax::NodeId definition):
+    Reader(EffectShapes& shapes, TypeTable const& types, syntax::NodeId definition):
         _shapes { shapes }, _types { types }, _definition { definition }
     {
     }
@@ -1021,7 +1154,8 @@ class EffectShapes::Reader
                                     .real = value.real,
                                     .ofParameters = _shapes.parametersIn(node, _definition),
                                     .written = limit == nullptr ? std::nullopt : limit->written };
-        // What a caller gives is only known there.
+        // What a caller gives is only known there. Where the definition can give something too, its number
+        // stays beside the others.
         if (position == ArrowPosition::Taken && _parameter
             && std::ranges::contains(entry.ofParameters, *_parameter))
             entry = { .declared = {}, .real = {}, .ofParameters = { *_parameter }, .written = {} };
@@ -1043,12 +1177,14 @@ class EffectShapes::Reader
         auto index = std::size_t { 0 };
         for (auto const part: typedtree::partsOf(known))
         {
-            read(isBase ? PlainShape : _shapes.part(shape, index), part, positionOf(position, kind, index));
+            read(isBase ? PlainShape : _shapes.part(shape, index),
+                 part,
+                 positionOf(position, _shapes.varianceIn(known, index)));
             ++index;
         }
     }
 
-    EffectShapes const& _shapes;
+    EffectShapes& _shapes;
     TypeTable const& _types;
     syntax::NodeId _definition;
     std::optional<uint32_t> _parameter;

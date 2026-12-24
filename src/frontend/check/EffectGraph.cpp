@@ -69,7 +69,7 @@ void EffectGraph::pass(EffectEdgeId id)
     auto const& next = edge(id);
     auto const& from = at(next.from).value;
     auto& to = at(next.to);
-    if (to.isFixed)
+    if (to.isFixed && next.kind != EffectEdgeKind::Grant)
         return;
     auto const isDeclared = includes(next.count, EffectCount::Declared);
     auto const declared = isDeclared ? from.declared - to.value.declared : EffectSet {};
