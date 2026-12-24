@@ -137,7 +137,11 @@ namespace
     {
         for (auto const& statement: statements)
             if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
-                interface.types.emplace(prefix + type->name.name, describe(*type));
+            {
+                auto described = describe(*type);
+                described.isCollected = type->collected.has_value();
+                interface.types.emplace(prefix + type->name.name, std::move(described));
+            }
             else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 addTypes(statementsOf(*module), std::format("{}{}.", prefix, module->name.name), interface);
             else if (auto const* const lost = std::get_if<syntax::ErrorStmt>(&statement->node))

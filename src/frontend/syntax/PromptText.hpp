@@ -41,6 +41,10 @@ inline constexpr auto WordEnds = std::string_view { " \t\r;|&<>()\"'" };
 /// @return The name without dots that a text starts with; empty if it starts with none.
 [[nodiscard]] std::string_view simpleName(std::string_view text) noexcept;
 
+/// @return Whether a text starts with `gc type`: the declaration of a type whose values can reach themselves.
+///         Otherwise a `gc` is a name or a program.
+[[nodiscard]] bool startsCollectedType(std::string_view text) noexcept;
+
 /// @return The names with dots between them that a text starts with.
 [[nodiscard]] std::string_view dottedName(std::string_view text) noexcept;
 

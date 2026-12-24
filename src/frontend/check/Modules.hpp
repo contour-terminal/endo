@@ -165,6 +165,7 @@ struct ModuleType
     TypeConditions conditions;             ///< Which of its values have to fulfil a condition.
     /// What it is made of. Nothing before the types are inferred, and if its declaration has an error.
     std::optional<TypeParts> parts;
+    bool isCollected = false; ///< Whether it is marked with `gc`, see syntax::TypeDecl::collected.
 };
 
 /// What other files can know about a module.

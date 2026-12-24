@@ -126,6 +126,7 @@ TEST_CASE("StrictFormatter: expressions", "[format]")
             "type P = { name: str; age: i64 }\nlet p = { name = \"a\"; age = 1 }\nlet q = { p with age = 2 "
             "}\n",
         },
+        { "marked type", "gc   type N={a:i64}\n", "gc type N = { a: i64 }\n" },
         { "union", "type S =\n  | C of radius:i64\n  | E\n", "type S =\n    | C of radius: i64\n    | E\n" },
         { "try", "try\n  f ()\nfinally\n  g ()\n", "try\n    f ()\nfinally\n    g ()\n" },
     });

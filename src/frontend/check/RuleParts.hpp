@@ -59,6 +59,10 @@ void checkClosedResults(RuleInput const& input, Reports& reports);
 /// loop without a visible recursion.
 void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 
+/// Reports types whose values can reach themselves through a `ref` and that are not marked with `gc`, and
+/// marks that are not needed. Counting who holds a value never frees one that holds itself.
+void checkCollectedTypes(RuleInput const& input, Reports& reports);
+
 /// Reports functions that a module exports without their types.
 void checkExportedFunctions(RuleInput const& input, Reports& reports);
 

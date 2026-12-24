@@ -100,7 +100,7 @@ value is put in: see [Texts](type-system.md#texts).
 `type`, `unreachable`, `use`, `when`, `while`, `with`, `yield`
 
 None of them can be the name of something. These have a meaning only in certain places, and can be names elsewhere:
-`assert`, `assume`, `because`, `decreases`, `ensures`, `invariant`, `requires`, `result`, `self`, `uses`, `where`.
+`assert`, `assume`, `because`, `decreases`, `ensures`, `gc`, `invariant`, `requires`, `result`, `self`, `uses`, `where`.
 To avoid confusion, choose other names.
 
 Some names are kept free for a later version of the language, so that no program breaks when it comes. A type cannot

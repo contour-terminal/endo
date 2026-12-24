@@ -430,7 +430,7 @@ namespace
 
         void write(TypeDecl const& declaration)
         {
-            sequence("(type", declaration.name, declaration.parameters);
+            sequence(declaration.collected ? "(type gc" : "(type", declaration.name, declaration.parameters);
             std::visit([this](auto const& definition) { this->sequenceBehind(definition); },
                        declaration.definition);
             if (declaration.condition)

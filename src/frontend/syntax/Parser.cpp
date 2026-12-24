@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -177,7 +178,9 @@ bool Parser::startsClause(SyntaxToken const& token) const noexcept
 ///         does not swallow the rest.
 bool Parser::startsDefinition(SyntaxToken const& token) const noexcept
 {
-    return token.isFirstOnLine && (token.word == Word::Let || token.word == Word::Type)
+    auto const isType = token.word == Word::Type
+                        || (token.word == Word::Gc && startsCollectedType(_cursor.restOfLine(token.range)));
+    return token.isFirstOnLine && (token.word == Word::Let || isType)
            && std::ranges::contains(_memberColumns, token.layoutColumn) && _cursor.isAtLineStart();
 }
 

@@ -174,6 +174,7 @@ add_library(endo-frontend-objects OBJECT
     check/Resolver.hpp
     check/Resolver.cpp
     check/RuleCaptures.cpp
+    check/RuleCollectedTypes.cpp
     check/RuleExports.cpp
     check/RuleClosedResults.cpp
     check/RuleLostResults.cpp
@@ -214,6 +215,8 @@ add_library(endo-frontend-objects OBJECT
     check/ValueSources.hpp
     check/ValueSources.cpp
     check/UnionCases.hpp
+    check/TypeCircles.hpp
+    check/TypeCircles.cpp
     check/UnionCases.cpp
     prompt/Prompt.hpp
     prompt/Prompt.cpp

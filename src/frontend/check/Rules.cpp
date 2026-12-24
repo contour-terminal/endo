@@ -17,6 +17,7 @@ namespace
         &checkClosedValues,      &checkClosedResults, &checkUnusedValues, &checkLostResults,
         &checkCapturedVariables, &checkPlaces,        &checkYields,       &checkRecursiveTypes,
         &checkExportedFunctions, &checkOptionValues,  &checkAliases,      &checkReservedNames,
+        &checkCollectedTypes,
     };
 } // namespace
 

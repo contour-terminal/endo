@@ -53,6 +53,7 @@ class EndoLexer(RegexLexer):
             (r"(?<![\w'])(assert|assume)(?![\w'])" + _OPERAND, Keyword),
             (r"(?<![\w'])because(?=[ \t]+\$?[\"'])", Keyword),
             (r"(?<![\w'])(import|open|module)(?=[ \t]+[A-Z])", Keyword.Namespace),
+            (r"(?<![\w'])gc(?=[ \t]+type(?![\w']))", Keyword.Declaration),
             (r"(?<![\w'])where(?![\w'])(?=[ \t]+[^=\s])", Keyword),
             (r"(?<![\w'])(with|and)([ \t]+)(get|set)(?=[ \t]*(?:\(|[a-z_]\w*[ \t]*[=:]))",
              bygroups(Keyword, Whitespace, Keyword)),

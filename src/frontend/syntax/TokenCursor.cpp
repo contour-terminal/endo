@@ -41,6 +41,7 @@ namespace
         WordInfo { .text = "finally", .word = Word::Finally, .role = WordRole::Continuation },
         WordInfo { .text = "for", .word = Word::For, .role = WordRole::Keyword },
         WordInfo { .text = "fun", .word = Word::Fun, .role = WordRole::Keyword },
+        WordInfo { .text = "gc", .word = Word::Gc, .role = WordRole::Contextual },
         WordInfo { .text = "get", .word = Word::Get, .role = WordRole::Contextual },
         WordInfo { .text = "global", .word = Word::Global, .role = WordRole::Contextual },
         WordInfo { .text = "if", .word = Word::If, .role = WordRole::Keyword },

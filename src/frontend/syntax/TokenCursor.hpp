@@ -43,6 +43,7 @@ enum class Word : uint8_t
     Finally,
     For,
     Fun,
+    Gc,
     Get,
     Global,
     If,

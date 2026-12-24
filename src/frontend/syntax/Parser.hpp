@@ -398,7 +398,8 @@ class Parser
         Anything, ///< The word is never a name; also a line break can follow.
         Name,
         CapitalizedName,
-        Operand, ///< An expression, see startsOperand().
+        Operand,  ///< An expression, see startsOperand().
+        TypeWord, ///< The word `type`.
     };
 
     /// How the word that starts a declaration, or another statement whose word is also a name, is read,
@@ -642,6 +643,7 @@ class Parser
     [[nodiscard]] Item parseAssume();
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
+    [[nodiscard]] Item parseCollectedType();
     [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();
