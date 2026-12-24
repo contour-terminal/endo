@@ -55,9 +55,10 @@ void Lowerer::declareType(syntax::Stmt const& statement,
                           syntax::TypeDecl const& type,
                           std::string const& module)
 {
+    auto const name = module + type.name.name;
+    _conditions.emplace(name, conditionsOf(type));
     if (std::holds_alternative<syntax::AliasDecl>(type.definition))
         return; // The types of the tree do not mention it.
-    auto const name = module + type.name.name;
     auto declaration = _declarations.declarationOf({ .module = _declarations.ownModule(), .name = name });
     if (!declaration)
     {
@@ -70,7 +71,6 @@ void Lowerer::declareType(syntax::Stmt const& statement,
             if (!_uses.type(field.type))
                 notSupported(statement.range, not_lowered::BuiltinTypes);
     };
-    _conditions.emplace(name, conditionsOf(type));
     if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration->definition))
         addFields(record->fields);
     else if (auto const* const choice = std::get_if<typedtree::UnionDecl>(&declaration->definition))

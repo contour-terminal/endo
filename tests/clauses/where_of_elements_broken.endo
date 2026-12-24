@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A program stops where an element of a list breaks the condition in its type
+# expect: 150
+# expect:
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let shares (parts: list<(i64 where self > 0)>): i64 =
+    let mut all = 0
+    for part in parts do
+        all <- all + 100 / part
+    all
+
+println (shares [1; 2])
+println (shares [1; 0])
+println "nobody gets here"

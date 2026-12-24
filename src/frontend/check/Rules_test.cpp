@@ -290,6 +290,14 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let f () = println $\"{exit 1}\"",
       .message = "1:23 ",
       .right = "let f () = println $\"{1}\"" },
+    // The condition of an element is one, though the program has written none.
+    { .wrong =
+          "let f () =\n    let mut k = 2\n    let xs: list<(i64 where self > k)> = [3]\n    k <- 4\n    xs",
+      .message =
+          "3:36 the condition of an element cannot use the 'let mut' 'k' -> keep its value in a 'let' in "
+          "front of it, and use that",
+      .right = "let f () =\n    let mut k = 2\n    let least = k\n"
+               "    let xs: list<(i64 where self > least)> = [3]\n    k <- 4\n    xs" },
     // Comprehensions
     { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys -> force (lazy (y + n))]",
       .message = "3:38 a function inside of its block cannot use the 'let mut' 'n' -> use a 'ref'",
