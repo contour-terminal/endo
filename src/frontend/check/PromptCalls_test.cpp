@@ -79,6 +79,7 @@ TEST_CASE("PromptCalls: the types of variables and outputs", "[frontend][prompt]
                                    "kill $(pidof x)",
                                    "$EDITOR a.txt",
                                    "echo a$(b)",
+                                   "echo a\\ b\\*c >&2",
                                    "let f () = & echo $(date) $HOME" })
     {
         CAPTURE(text);

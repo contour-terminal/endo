@@ -94,6 +94,7 @@ namespace
           .tree = typedtree::RedirectKind::AppendOutput,
           .isForErrorsToo = true },
         { .source = syntax::RedirectKind::ErrorsToOutput, .tree = typedtree::RedirectKind::ErrorsToOutput },
+        { .source = syntax::RedirectKind::OutputToErrors, .tree = typedtree::RedirectKind::OutputToErrors },
     });
 
     [[nodiscard]] SourceRange rangeOf(syntax::Stage const& stage)
@@ -156,7 +157,11 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::CommandExpr const& node,
             computeBefore(value, before);
         pipeline.variables.push_back({ .name = variable.name, .range = variable.range, .value = value });
     }
-    auto const result = behind(std::move(before), stagesFrom(pipeline, 0, {}));
+    // A here-document or here-string, which only a typed line has. It is computed behind the variables.
+    auto input = std::optional<typedtree::CommandInput> {};
+    if (node.input)
+        input = typedtree::CommandInput { .range = node.input->range, .text = lower(*node.input) };
+    auto const result = behind(std::move(before), stagesFrom(pipeline, 0, input));
     return isStatement ? valueOrExit(result, expr.range) : result;
 }
 
