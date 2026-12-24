@@ -277,9 +277,12 @@ namespace
 
         [[nodiscard]] bool isIn(typedtree::NamedType const& named)
         {
+            // One of this file, whose text was looked at, or of the language.
+            if (named.module.empty() || named.module == BuiltinModule)
+                return false;
             auto const module = _modules.find(named.module);
             if (module == _modules.end())
-                return false; // One of the language or of this file.
+                return true;
             auto const type = module->second->types.find(named.name);
             if (type == module->second->types.end() || !type->second.parts)
                 return true;

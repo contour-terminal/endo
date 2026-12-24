@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <frontend/check/OpenFacts.hpp>
 #include <frontend/check/TestEffects.hpp>
 #include <frontend/prompt/TestFrontEnd.hpp>
 #include <frontend/prompt/TestPrompt.hpp>
@@ -289,4 +290,22 @@ TEST_CASE("PromptEffects: a 'uses' without the checks", "[frontend][prompt][effe
           == "1:29 unknown effect 'fs' -> write fs.read or fs.write\n");
     // In front of a line, the word is a command like any other.
     CHECK_THAT(run("uses console"), ContainsSubstring("(program"));
+}
+
+TEST_CASE("PromptEffects: a type whose module is not found can hold any code", "[frontend][prompt][effects]")
+{
+    auto const exports =
+        exportsOf({ { .name = "Tools", .source = "type Slot = { act: unit -> unit uses console }\n" } });
+    auto const furtherWith = [&](std::string_view source, ModuleExports const& known) {
+        auto analysis = analysed(source, exports, endo::typedtree::FileKind::Session);
+        auto& file = analysis.source.file;
+        file.effects = std::move(analysis.effects);
+        return openFactsOf(file, known).names.at("f").furtherEffects;
+    };
+    constexpr auto OfModule = std::string_view { "import Tools\nlet f (s: Tools.Slot) = s\n" };
+    CHECK(furtherWith(OfModule, exports) == Answer::No);
+    CHECK(furtherWith(OfModule, {}) == Answer::NotKnown);
+    // Those of the language and of the file itself are in no module.
+    CHECK(furtherWith("type Own = { act: unit -> unit }\nlet f (o: Own) (h: FileHandle) = o\n", {})
+          == Answer::No);
 }
