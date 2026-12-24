@@ -31,7 +31,6 @@ if(NOT EMSCRIPTEN)
     endif()
     add_subdirectory(editor-protocol)
     add_subdirectory(lsp)
-    add_subdirectory(dap)
     add_subdirectory(shell)
 endif()
 

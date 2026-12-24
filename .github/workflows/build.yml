@@ -378,7 +378,7 @@ jobs:
         fetch-depth: 0  # full history + tags so the package version is derived correctly
 
     - name: Build & install-test .deb in Docker
-      run: ENDO_ISOLINE_SHELL=${{ env.ISOLINE_SHELL }} ./scripts/package-deb.sh dist
+      run: ./scripts/package-deb.sh dist
 
     - name: Package size
       run: ls -l dist

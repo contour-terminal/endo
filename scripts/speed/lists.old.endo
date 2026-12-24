@@ -1,9 +1,0 @@
-# Mapping, filtering and adding up lists.
-let work (seed: int) =
-    [1..5000]
-        |> map (fun x -> x * 7 + seed)
-        |> filter (fun x -> x % 3 != 0)
-        |> map (fun x -> x % 1000)
-        |> fold 0 (fun a b -> a + b)
-
-println ([1..100] |> map work |> fold 0 (fun a b -> a + b))

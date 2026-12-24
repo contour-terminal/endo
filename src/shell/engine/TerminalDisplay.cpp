@@ -52,7 +52,7 @@ namespace
         // There is no line 0: it is about the file as a whole.
         if (range.line == 0)
             return frontend::printable(diagnostic.file);
-        // A typed line has no file. Today's shell calls it by this name.
+        // A typed line has no file.
         auto const file = diagnostic.file.empty() ? "stdin" : frontend::printable(diagnostic.file);
         return std::format("{}:{}:{}", file, range.line, range.column);
     }

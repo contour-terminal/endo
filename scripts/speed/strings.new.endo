@@ -1,8 +1,0 @@
-# Numbers as text, joined, split again and searched.
-uses console
-
-let work (seed: i64) =
-    let text = [1..1000] |> map (fun x -> toText (x + seed)) |> join ","
-    text |> split "," |> filter (fun part -> endsWith "7" part) |> map (fun part -> toUpper part) |> length
-
-println ([1..300] |> map work |> fold 0 (fun a b -> a + b))

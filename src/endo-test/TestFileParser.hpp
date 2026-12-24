@@ -14,14 +14,8 @@ namespace endo::test
 /// Execution mode for a test file.
 enum class TestMode : std::uint8_t
 {
-    Execute,    ///< Full pipeline: parse -> IR -> codegen -> execute
-    IROnly,     ///< Parse and generate IR only, no execution
-    ParseOnly,  ///< Parse only, no IR generation
-    Structured, ///< Execute with pre-populated structured command state
-    Shell,      ///< Execute through a real Shell instance (for script/module e2e tests)
-    Wasm,       ///< Compile to WebAssembly and execute under wasmtime
-    Isoline,    ///< Check and run a program in the strict language on Isoline
-    Prompt,     ///< Type the lines into a session of the prompt on Isoline
+    Isoline, ///< Check and run a program in the strict language on Isoline
+    Prompt,  ///< Type the lines into a session of the prompt on Isoline
 };
 
 /// Parsed metadata and source from an .endo test file.
@@ -35,7 +29,8 @@ struct TestFile
     std::vector<std::string> expectedErrors;      ///< Expected compilation error substrings
     std::vector<std::string> expectedParseErrors; ///< The same for errors of the strict parser
     std::vector<std::string> expectedWarnings;    ///< The same for warnings; the program runs all the same
-    TestMode mode = TestMode::Execute;            ///< Execution mode
+    TestMode mode = TestMode::Isoline;            ///< Execution mode
+    std::optional<std::string> unknownMode;       ///< What `# mode:` says, if there is no such mode
     std::optional<std::string> skipReason;        ///< If set, test is skipped with this reason
     /// The only systems that the test is for: `posix` or `windows`. All if not set. Only for the isoline
     /// mode.

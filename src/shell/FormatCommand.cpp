@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "FormatCommand.hpp"
 
-#include <endo-language/format/SourceFormatter.hpp>
-
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -28,7 +26,6 @@ namespace
         bool diff = false;
         bool toStdout = false;
         bool recursive = false;
-        bool isStrict = false; ///< `--engine=isoline`
         std::string configPath;
         std::vector<std::string_view> files;
     };
@@ -42,10 +39,6 @@ namespace
             if (arg == "--check")
             {
                 opts.check = true;
-            }
-            else if (arg == "--engine=isoline")
-            {
-                opts.isStrict = true;
             }
             else if (arg == "--diff")
             {
@@ -77,7 +70,6 @@ Options:
   --stdout           Print formatted output to stdout instead of writing in-place
   --recursive, -r    Recursively find and process all .endo files in directories
   --config PATH      Use a specific .endo-format config file
-  --engine=isoline   Format the strict language (only in builds with that engine)
   -h, --help         Show this help message
 
 Arguments can be files or directories. Directories require --recursive.
@@ -168,24 +160,9 @@ If no files are specified, reads from stdin.
 
 int runFormatCommand(std::span<char const* const> args,
                      core::platform::FileSystem const& files,
-                     SourceFormat const& strict)
+                     SourceFormat const& format)
 {
     auto const opts = parseFormatArgs(args);
-    if (opts.isStrict && !strict)
-    {
-        std::print(stderr, "endo format: this build has no formatter for the strict language\n");
-        return EXIT_FAILURE;
-    }
-    // Today's formatter gives back a file that it cannot read as it is.
-    auto const format =
-        opts.isStrict
-            ? strict
-            : SourceFormat { [](std::string_view source,
-                                std::string_view /*name*/,
-                                FormatConfig const& style) -> std::expected<Formatted, std::string> {
-                  return Formatted { .text = SourceFormatter::format(std::string { source }, style),
-                                     .faults = {} };
-              } };
 
     // Load config
     FormatConfig config;

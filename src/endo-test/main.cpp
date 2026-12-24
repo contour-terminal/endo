@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include <shell/Shell.hpp>
-#include <shell/builtins/InlineCommandDescriptor.hpp>
-
-#include <endo-language/TestHelper.hpp>
-
 #include <core/testing/SuppressWindowsDialogs.hpp>
 
 #include <algorithm>
@@ -70,30 +65,29 @@ Test File Format:
     # expect-error: <substring>  Expected compilation error (repeatable, empty = any error)
     # expect-follow-on-error: <substring>  The same, for one that only follows from another error
     # expect-parse-error: <substring>  The same, for an error of the strict parser
-    # mode: <mode>               execute (default), ir-only, parse-only, structured, shell, wasm,
-                                 isoline (or check: the strict language on Isoline),
-                                 prompt (lines typed into the prompt on Isoline)
+    # mode: <mode>               check (default, also isoline): a program on Isoline;
+                                 prompt: lines typed into the prompt
     # skip: <reason>             Skip this test
-    # session-separator: <sep>   Split source into REPL prompts at "# <sep>" lines
-    # mock-env: KEY=VALUE        Set mock environment variable
-    # mock-which: PROG=/path     Set mock which path; in the isoline mode the only programs that are found
-    # mock-system: structured    Fixed files for ls and processes for ps (isoline mode)
-    # only-on: posix|windows     Skip the test on other systems (isoline mode)
-    # session-file: <kind>       The test counts as init, directory-config or completer (isoline mode)
-    # expect-warning: <substring> Expected warning (isoline mode); -v shows those that are not expected
+    # session-separator: <sep>   Split a prompt test into lines at "# <sep>" lines
+    # mock-env: KEY=VALUE        Set an environment variable
+    # mock-which: PROG=/path     The only programs that are found
+    # mock-system: structured    Fixed files for ls and processes for ps
+    # only-on: posix|windows     Skip the test on other systems
+    # session-file: <kind>       The test counts as init, directory-config or completer
+    # expect-warning: <substring> Expected warning; -v shows those that are not expected
     # expect-env: KEY=VALUE      Verify environment variable after execution
-    # mock-clipboard: <terminal> Terminal `clip` talks to (shell and strict tests): osc52, osc5522, deny, silent, none
+    # mock-clipboard: <terminal> Terminal `clip` talks to: osc52, osc5522, deny, silent, none
     # expect-clipboard: <line>   Expected clipboard content line (repeatable; \n and \\ are escapes)
     # expect-clipboard-type: <t> Expected MIME type of the last copy (empty for OSC 52)
     # expect-clipboard-target: <s> Expected selection of the last copy: clipboard or primary
-    # needs-endo:                The test starts endo, the one of this build (strict tests)
+    # needs-endo:                The test starts endo, the one of this build
     # expect-nonempty            Assert output is non-empty
     # expect-expr: <endo-expr>   Endo expression that must evaluate to true against the
                                  trimmed actual output bound to `_` (repeatable — every
                                  expression must hold)
     # aux-file: <filename>       Start an auxiliary file section (for multi-file module tests)
     # main-file:                 End aux file section, rest is main test source
-    # source-file: <path>        Load external file as session prompt (relative to project root)
+    # source-file: <path>        Load an external file first (relative to project root)
 
   Example:
     # description: Addition of two integers
@@ -105,7 +99,7 @@ Test File Format:
 
   Rules:
     - expect-error is mutually exclusive with expect/expect-exit
-    - Session tests split source at "# <separator>" lines
+    - Prompt tests split source at "# <separator>" lines
     - Directives must appear before any non-comment, non-blank line
     - Expected output uses separator model: lines joined by \n, not terminated
     - To express a trailing newline, add an empty # expect: at the end
@@ -235,11 +229,6 @@ int main(int argc, char* argv[])
     // in every executable, so omitting it is no longer a hang -- but this main() omitting it is how a
     // .endo test's CRT assert once held a ctest run for 58 minutes.
     core::testing::suppressWindowsDialogs();
-
-    // The parser rejects an environment block on a command made only of in-process builtins. Hand the
-    // non-shell test modes the same set the shell gives its parser.
-    endo::test::TestRuntime::instance().inProcessCommands =
-        endo::inProcessInlineBuiltinNames(endo::Shell::inlineCommandDescriptors());
 
     auto opts = parseArgs(argc, argv);
     if (!opts.has_value())

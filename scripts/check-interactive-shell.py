@@ -64,7 +64,7 @@ class Shell:
             if hold:
                 self.hold()
             environment = {"HOME": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LANG": "C.UTF-8"}
-            os.execve(endo, [endo, "--engine=isoline"], environment)
+            os.execve(endo, [endo], environment)
 
     def hold(self) -> None:
         """Goes on as the child in a process group of its own; the parent watches and ends as that does."""
@@ -569,7 +569,7 @@ def check_calls(endo: str, home: str) -> None:
         (["-x"], "", 1, "Unknown option"),
     ):
         result = subprocess.run(
-            [endo, "--engine=isoline", *arguments],
+            [endo, *arguments],
             input=given,
             capture_output=True,
             text=True,
@@ -641,7 +641,7 @@ def check_hang_up(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--endo-path", required=True, help="the program, built with ENDO_ISOLINE_SHELL")
+    parser.add_argument("--endo-path", required=True, help="the program")
     endo = os.path.abspath(parser.parse_args().endo_path)
     with tempfile.TemporaryDirectory() as home:
         try:

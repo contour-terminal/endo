@@ -9,7 +9,7 @@
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/EndoVersion.hpp.in
                ${CMAKE_CURRENT_BINARY_DIR}/EndoVersion.hpp @ONLY)
 
-# What today's shell and the one on Isoline share. Nothing here knows CoreVM.
+# What does not need the engine.
 add_library(endo-shell-common STATIC
     Error.hpp
     ModuleFolders.hpp
@@ -53,19 +53,11 @@ enable_clang_tidy(endo-shell-common)
 
 add_library(endo-shell STATIC
     # Core
-    Shell.hpp
-    Shell.cpp
-    Job.hpp
-    Job.cpp
-    LastExitCode.hpp
-    ProcessGroup.hpp
 
     # UI (Prompt, Syntax Highlighting, Grapheme Handling)
     ui/Prompt.hpp
     ui/Prompt.cpp
     ui/LineLanguage.hpp
-    ui/CoreVmLineLanguage.hpp
-    ui/CoreVmLineLanguage.cpp
     ui/PromptComponent.hpp
     ui/PromptComponent.cpp
     ui/PromptLayoutEngine.hpp
@@ -73,8 +65,6 @@ add_library(endo-shell STATIC
     ui/PromptModule.hpp
     ui/Gradient.hpp
     ui/Gradient.cpp
-    ui/RichConsoleReport.hpp
-    ui/RichConsoleReport.cpp
     ui/SyntaxHighlighter.hpp
     ui/SyntaxHighlighter.cpp
     ui/SourceOffsetUtils.hpp
@@ -90,8 +80,6 @@ add_library(endo-shell STATIC
     ui/modules/DurationModule.cpp
     ui/modules/ExitStatusModule.hpp
     ui/modules/ExitStatusModule.cpp
-    ui/modules/FSharpModeModule.hpp
-    ui/modules/FSharpModeModule.cpp
     ui/modules/GitModule.hpp
     ui/modules/GitModule.cpp
     ui/modules/HostnameModule.hpp
@@ -102,16 +90,10 @@ add_library(endo-shell STATIC
     ui/modules/PathModule.cpp
     ui/modules/ShellLevelModule.hpp
     ui/modules/ShellLevelModule.cpp
-    ui/modules/StructuredOutputModule.hpp
-    ui/modules/StructuredOutputModule.cpp
     ui/modules/ToolchainModule.hpp
     ui/modules/ToolchainModule.cpp
 
     # Completion
-    completion/Completer.hpp
-    completion/Completer.cpp
-    completion/CoreVmCompletion.hpp
-    completion/CoreVmCompletion.cpp
     completion/CompletionProvider.hpp
     completion/CompletionAdapter.hpp
     completion/CompletionAdapter.cpp
@@ -123,23 +105,14 @@ add_library(endo-shell STATIC
     completion/CommandSpecCompleter.cpp
     completion/FileCompleter.hpp
     completion/FileCompleter.cpp
-    completion/FSharpCompleter.hpp
-    completion/FSharpCompleter.cpp
     completion/HistoryCompleter.hpp
     completion/HistoryCompleter.cpp
-    completion/LetBindingCompleter.hpp
-    completion/LetBindingCompleter.cpp
-    completion/VariableCompleter.hpp
-    completion/VariableCompleter.cpp
     completion/CommandLineParser.hpp
     completion/CommandLineParser.cpp
     completion/CommandQueryProvider.hpp
     completion/CommandSpec.hpp
     completion/QueryCache.hpp
     completion/QueryCache.cpp
-    completion/CompleterFunctionRegistry.hpp
-    completion/ScriptedCompleter.hpp
-    completion/ScriptedCompleter.cpp
     completion/DirconfigSpec.hpp
     completion/DirconfigSpec.cpp
     completion/HistorySpec.hpp
@@ -157,13 +130,6 @@ add_library(endo-shell STATIC
     # History
 
     # Structured Output
-    output/OutputDefinition.hpp
-    output/OutputDefinitionRegistry.hpp
-    output/OutputDefinitionRegistry.cpp
-    output/OutputParser.hpp
-    output/OutputParser.cpp
-    output/CoreVMTable.hpp
-    output/CoreVMTable.cpp
     output/MarkdownOutput.hpp
     output/MarkdownOutput.cpp
     output/MistakeFormatter.hpp
@@ -174,35 +140,12 @@ add_library(endo-shell STATIC
     # Utilities
     util/CommandResolver.hpp
     util/CommandResolver.cpp
-    util/GlobMatcher.hpp
-    util/GlobMatcher.cpp
-    util/Suggestions.hpp
-    util/Suggestions.cpp
     util/ShellQuoting.hpp
     util/ShellQuoting.cpp
 
     # Directory Configuration
-    DirectoryConfig.hpp
-    DirectoryConfig.cpp
 
     # Builtins
-    builtins/InlineCommandDescriptor.hpp
-    builtins/InlineCommandDescriptors.cpp
-    builtins/InlineCommands.cpp
-    builtins/Registration.cpp
-    builtins/ProcessExecution.cpp
-    builtins/Environment.cpp
-    builtins/CommandBuilder.cpp
-    builtins/Redirects.cpp
-    builtins/Substitution.cpp
-    builtins/Expansion.cpp
-    builtins/FlowControl.cpp
-    builtins/JobControl.cpp
-    builtins/ReadCommand.cpp
-    builtins/UserCommands.cpp
-    builtins/Output.cpp
-    builtins/DirectoryConfigBuiltins.cpp
-    builtins/HttpServer.cpp
 
     # Format
     FormatCommand.hpp
@@ -212,28 +155,15 @@ add_library(endo-shell STATIC
     CheckCommand.hpp
     CheckCommand.cpp
 
-    # Compile-to-WebAssembly (self-gated on ENDO_HAS_WASM)
-    CompileCommand.hpp
-    CompileCommand.cpp
 
     # Help
     HelpPrinter.hpp
     HelpPrinter.cpp
+    ScriptSource.hpp
+    ScriptSource.cpp
     SixelCapability.cpp
 
     # Structured Commands
-    commands/StructuredCommand.hpp
-    commands/PsCommand.hpp
-    commands/PsCommand.cpp
-    commands/LsCommand.hpp
-    commands/LsCommand.cpp
-    commands/FindCommand.hpp
-    commands/FindCommand.cpp
-    commands/JobProvider.hpp
-    commands/JobsCommand.hpp
-    commands/JobsCommand.cpp
-    commands/BindCommand.hpp
-    commands/BindCommand.cpp
     completion/ProcessNameQueryProvider.hpp
     completion/ProcessNameQueryProvider.cpp
 )
@@ -256,12 +186,7 @@ endif()
 
 target_link_libraries(endo-shell PRIVATE endo-frontend)
 target_link_libraries(endo-shell PUBLIC endo-shell-common endo-commands endo-platform core::net yaml-cpp::yaml-cpp nlohmann_json::nlohmann_json endo-http)
-if(ENDO_HAS_WASM)
-    # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and binaryen.
-    target_link_libraries(endo-shell PUBLIC CoreVM-wasm)
-endif()
 if(ENDO_ENABLE_AGENT)
-    target_sources(endo-shell PRIVATE AgentModeSession.cpp)
     target_link_libraries(endo-shell PUBLIC endo-agent)
     target_compile_definitions(endo-shell PUBLIC ENDO_ENABLE_AGENT=1)
 endif()
@@ -318,7 +243,6 @@ endif()
 target_include_directories(endo-shell PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/src>)
 
 target_compile_definitions(endo-shell PRIVATE
-    ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
     ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
     ENDO_STRICT_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/strict/completers"
 )
@@ -331,22 +255,18 @@ add_executable(endo-bin
     main.cpp
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
-target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp endo-dap)
-target_link_libraries(endo-bin PUBLIC endo-lsp-strict)
+target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp)
 enable_static_linking(endo-bin)
 
 if(ENDO_TESTING)
     add_executable(test-endo-shell
         test_main.cpp
-        Shell_test.cpp
         CheckCommand_test.cpp
         FormatCommand_test.cpp
         ShellIntegrationSequences_test.cpp
         ContextSignalling_test.cpp
         ShellIntegration_test.cpp
-        output/CoreVMTable_test.cpp
         output/TableFormatter_test.cpp
-        DirectoryConfig_test.cpp
         ui/Prompt_test.cpp
         ui/PromptComponent_test.cpp
         ui/PromptPresets_test.cpp
@@ -355,26 +275,16 @@ if(ENDO_TESTING)
         ui/modules/PathModule_test.cpp
         ui/modules/ShellLevelModule_test.cpp
         ui/Gradient_test.cpp
-        builtins/BuiltinCommands_test.cpp
         completion/BuiltinSpecs_test.cpp
-        completion/Completer_test.cpp
-        completion/FSharpCompleter_test.cpp
         completion/FileCompleter_test.cpp
         completion/CommandSpecCompleter_test.cpp
-        completion/CompleterFunctionRegistry_test.cpp
-        completion/ScriptedCompleter_test.cpp
         completion/CompletionTestSupport.hpp
         completion/WhichCompletion_test.cpp
         history/History_test.cpp
         history/PersistentHistory_test.cpp
         history/RequiredPaths_test.cpp
-        output/OutputDefinitionRegistry_test.cpp
-        output/OutputParser_test.cpp
         util/CommandResolver_test.cpp
-        util/GlobMatcher_test.cpp
-        util/Suggestions_test.cpp
         util/ShellQuoting_test.cpp
-        ui/RichConsoleReport_test.cpp
         ui/SyntaxHighlighter_test.cpp
     )
 
@@ -392,7 +302,6 @@ if(ENDO_TESTING)
 
     target_link_libraries(test-endo-shell endo-shell core::testing Catch2::Catch2)
     target_compile_definitions(test-endo-shell PRIVATE
-        ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
         ENDO_COMPLETERS_DIR="${CMAKE_SOURCE_DIR}/data/completers"
     )
 
@@ -411,8 +320,8 @@ if(ENDO_TESTING)
         set_tests_properties(test-endo-shell PROPERTIES TIMEOUT 300)
     endif()
 
-    # Compares what today's shell and the engine show. A program of its own: the engine makes this process ignore
-    # SIGPIPE, which today's shell relies on.
+    # What the engine shows. A program of its own: the engine makes this process ignore
+    # SIGPIPE, which other tests rely on.
     add_executable(test-endo-display test_main.cpp engine/TerminalDisplay_test.cpp)
     target_link_libraries(test-endo-display endo-shell endo-engine endo-codegen endo-runtime core::testing
         Catch2::Catch2)
@@ -449,9 +358,6 @@ if(ENDO_TESTING)
     # "<test>|<file>|<exit code>|<output>|<whether somebody reads the output>".
     # engine-environment shows that a program gets a variable that Env.set has set. It does not show that the
     # library and the commands share one object: all native ones work with the environment of the process.
-    # Compares with today's shell, so it goes with it.
-    target_sources(test-endo-shell PRIVATE engine/SameAsBefore_test.cpp)
-    target_link_libraries(test-endo-shell endo-engine)
     set(_engine_tests
         "engine-option|tests-trees/cleanup-after-exit.tree|3|body.*finally|read"
         "engine-environment|src/shell/engine/testdata/environment.tree|0|^shared$|read"
@@ -465,9 +371,8 @@ if(ENDO_TESTING)
         "engine-invalid-tree|src/shell/engine/testdata/invalid.tree|1|invalid.tree:1:1: expected|read"
         "engine-nobody-reads|src/shell/engine/testdata/endless.tree|141|^$|unread"
         "engine-nobody-reads-commands|src/shell/engine/testdata/endless-commands.tree|141|^$|unread")
-    # The formatter of the strict language is chosen by the engine that is asked for.
     add_test(NAME engine-format
-        COMMAND endo-bin format --engine=isoline --stdout ${CMAKE_SOURCE_DIR}/data/strict/completers/gh.endo)
+        COMMAND endo-bin format --stdout ${CMAKE_SOURCE_DIR}/data/strict/completers/gh.endo)
     set_tests_properties(engine-format PROPERTIES PASS_REGULAR_EXPRESSION "let gh_complete" TIMEOUT 120)
     foreach(_row IN LISTS _engine_tests)
         string(REPLACE "|" ";" _row "${_row}")
@@ -523,11 +428,6 @@ if(ENDO_TESTING)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         )
         set_tests_properties(check-test-isolation PROPERTIES TIMEOUT 60)
-        add_test(
-            NAME check-interactive-includes
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-includes.py
-        )
-        set_tests_properties(check-interactive-includes PROPERTIES TIMEOUT 60)
         # Every old test has a twin in the strict language, or a reason why not.
         add_test(
             NAME check-converted-tests
@@ -562,13 +462,6 @@ endif()
 
 # Installation
 
-# Installing discards the build-tree RPATH, so libraries that live outside the
-# dynamic loader's search path must be re-declared here or the installed shell
-# fails to start.  Binaryen is the only such dependency; FindBinaryen.cmake
-# leaves Binaryen_INSTALL_RPATH empty when the loader finds it unaided.
-if(ENDO_HAS_WASM AND Binaryen_INSTALL_RPATH)
-    set_property(TARGET endo-bin APPEND PROPERTY INSTALL_RPATH "${Binaryen_INSTALL_RPATH}")
-endif()
 
 install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
@@ -577,8 +470,6 @@ install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:endo-bin> DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/definitions/
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/definitions)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/completers/
         DESTINATION ${CMAKE_INSTALL_DATADIR}/endo/completers)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/data/strict/completers/
@@ -620,7 +511,6 @@ if(ENDO_TESTING AND UNIX AND NOT EMSCRIPTEN)
         COMMAND ${CMAKE_COMMAND}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DCONFIG=$<CONFIG>
-            -DISOLINE_SHELL=${ENDO_ISOLINE_SHELL}
             -P ${CMAKE_SOURCE_DIR}/cmake/tests/TestInstalledBinary.cmake
     )
     set_tests_properties(installed-binary PROPERTIES TIMEOUT 120)

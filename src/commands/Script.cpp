@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// @file Script.cpp
-/// @brief The commands that the prompt of today's shell has versions of its own of.
+/// @brief The commands that belong to scripts.
 
 #include <core/Utils.hpp>
 #include <core/platform/PathUtils.hpp>

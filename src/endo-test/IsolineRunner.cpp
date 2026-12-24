@@ -715,7 +715,7 @@ std::expected<fs::path, std::string> makeEndoFolder(fs::path const& parent)
     return files.createDirectories(folder)
         .and_then([&] {
             return files.writeFile(script,
-                                   std::format("#!/bin/sh\nexec '{}' --engine=isoline \"$@\"\n", path));
+                                   std::format("#!/bin/sh\nexec '{}' \"$@\"\n", path));
         })
         .and_then([&] { return files.setPermissions(script, fs::perms::owner_all); })
         .transform([&] { return std::move(folder); })

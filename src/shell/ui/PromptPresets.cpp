@@ -92,7 +92,7 @@ static std::vector<PromptConfig> const& presets()
         .layout = PromptLayoutKind::TwoLine,
         .separator = SeparatorStyle::Rounded,
         .indicator = "|> ",
-        .infoLineModules = { "hostname", "path", "git", "fsharp_mode", "structured_output" },
+        .infoLineModules = { "hostname", "path", "git" },
         .rightPromptModules = { "duration", "exit_status", "shell_level", "battery", "clock" },
         .auroraBackground = {
             0x252545_rgb, // deep indigo

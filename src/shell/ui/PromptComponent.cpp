@@ -28,13 +28,11 @@
 #include "modules/ClockModule.hpp"
 #include "modules/DurationModule.hpp"
 #include "modules/ExitStatusModule.hpp"
-#include "modules/FSharpModeModule.hpp"
 #include "modules/GitModule.hpp"
 #include "modules/HostnameModule.hpp"
 #include "modules/IndicatorModule.hpp"
 #include "modules/PathModule.hpp"
 #include "modules/ShellLevelModule.hpp"
-#include "modules/StructuredOutputModule.hpp"
 #include "modules/ToolchainModule.hpp"
 #include <platform/ProjectFileTree.hpp>
 
@@ -127,9 +125,7 @@ void PromptComponent::initializeModules()
     add(std::make_unique<HostnameModule>());
     add(std::make_unique<ClockModule>());
     add(std::make_unique<BatteryModule>());
-    add(std::make_unique<FSharpModeModule>());
     add(std::make_unique<ShellLevelModule>());
-    add(std::make_unique<StructuredOutputModule>());
     add(std::make_unique<ToolchainModule>());
     add(std::make_unique<IndicatorModule>(_config.indicator));
 }
@@ -192,7 +188,7 @@ std::vector<PromptSegments> PromptComponent::buildModuleVector(
             return &rc.clock;
         if (name == "shell_level" || name == "battery")
             return &rc.badge;
-        // git, fsharp_mode, structured_output, toolchain: no single color mapping
+        // git, toolchain: no single color mapping
         return nullptr;
     };
 
@@ -1308,13 +1304,6 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
                 return Action::Changed;
             }
         }
-
-#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-        // '#' on empty input enters agent mode
-        if (key->codepoint == '#' && core::tui::withoutLockKeys(key->modifiers) == core::tui::Modifier::None
-            && _inputField.text().empty())
-            return Action::AgentMode;
-#endif
     }
 
     // Process through InputField
@@ -1373,11 +1362,6 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             _inputField.setGhostText("Press Ctrl+D again to exit, or Ctrl+L to clear");
             return Action::Changed;
         }
-        case core::tui::InputFieldAction::AgentMode:
-            _inputField.clearGhostText();
-            dismissPopup();
-            resetHistoryCycling();
-            return Action::AgentMode;
         case core::tui::InputFieldAction::CommandPalette:
             _inputField.clearGhostText();
             dismissPopup();
@@ -1391,6 +1375,7 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             resetHistoryCycling();
             triggerFuzzyFileFinder();
             return Action::Changed;
+        case core::tui::InputFieldAction::AgentMode:
         case core::tui::InputFieldAction::CycleAgentMode:
         case core::tui::InputFieldAction::CycleThinkingMode:
         case core::tui::InputFieldAction::CycleModel:

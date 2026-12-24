@@ -33,7 +33,7 @@ struct RegisteredAnswer
 using RegisteredCompletion = std::function<RegisteredAnswer(
     std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)>;
 
-/// Offers what today's completers know about commands: programs, files, options and earlier lines. It tells
+/// Offers what the completers know about commands: programs, files, options and earlier lines. It tells
 /// them what the place is, so they do not read the line for that. It also knows the variables of the
 /// environment.
 class ShellCommandWords final: public CommandWords

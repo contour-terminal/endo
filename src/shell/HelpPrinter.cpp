@@ -305,7 +305,7 @@ void printHelp()
 
     // Subcommands
     h.header("SUBCOMMANDS");
-    h.subcommand("check FILE...", "Check programs in the strict language (see: endo check --help)");
+    h.subcommand("check FILE...", "Check programs without running them (see: endo check --help)");
     h.subcommand("format FILE...", "Format Endo source files (see: endo format --help)");
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     h.subcommand("agent COMMAND", "Manage AI agent providers and models");
@@ -314,12 +314,9 @@ void printHelp()
     h.header("AGENT COMMANDS");
     h.subcommand("agent login [PROVIDER]", "Authenticate (claude, openai, gemini)");
     h.subcommand("agent status", "Show configured providers and active selection");
-    h.subcommand("agent switch [PROVIDER]", "Switch the active LLM provider");
     h.subcommand("agent logout [PROVIDER]", "Remove stored credentials");
     h.subcommand("agent models SUBCMD", "Manage local GGUF models (list, download, remove, info)");
-    h.subcommand("agent run", "Run agent in headless mode");
     h.subcommand("agent trace replay FILE", "Replay a tool trace JSONL file");
-    h.option("--agent-trace[=FILE]", "Enable tool I/O tracing (auto-generated path if omitted)");
 #endif
 
     // Script Execution

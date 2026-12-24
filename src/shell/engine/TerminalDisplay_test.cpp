@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/Shell.hpp>
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/EngineCommand.hpp>
 #include <shell/engine/TerminalDisplay.hpp>
 #include <shell/output/TableOutput.hpp>
-#include <shell/ui/RichConsoleReport.hpp>
 #include <shell/ui/SyntaxHighlighter.hpp>
 
 #include <core/platform/Types.hpp>
@@ -19,13 +17,11 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
-#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -161,57 +157,6 @@ bool isTestTerminalOne()
     return core::platform::isTerminal(terminal.outputFd());
 }
 
-/// Lets this process be in UTC, as long as it exists. A terminal gets the times of the reader's zone, but
-/// today's shell shows UTC. On Windows no output of these tests is a terminal, so there it is not needed.
-class InUtc
-{
-  public:
-    InUtc()
-    {
-#if !defined(_WIN32)
-        if (auto const* const zone = std::getenv("TZ"); zone != nullptr)
-            _before = zone;
-        set("UTC");
-#endif
-    }
-
-    InUtc(InUtc const&) = delete;
-    InUtc(InUtc&&) = delete;
-    InUtc& operator=(InUtc const&) = delete;
-    InUtc& operator=(InUtc&&) = delete;
-
-    ~InUtc()
-    {
-#if !defined(_WIN32)
-        set(_before ? _before->c_str() : nullptr);
-#endif
-    }
-
-#if !defined(_WIN32)
-  private:
-    /// @param zone The time zone; null for that of the system.
-    static void set(char const* zone)
-    {
-        std::ignore = zone != nullptr ? ::setenv("TZ", zone, 1) : ::unsetenv("TZ");
-        ::tzset();
-    }
-
-    std::optional<std::string> _before; ///< What TZ was.
-#endif
-};
-
-/// What today's shell shows after some lines that are entered together.
-std::string shownByShell(Output output, std::string const& lines)
-{
-    return outputOf(output, "", [&](TTY& tty) {
-        auto environment = core::platform::testing::TestProcessEnvironment {};
-        auto directory = core::platform::testing::TestWorkingDirectory {};
-        auto shell = Shell { tty, environment, directory };
-        shell.setSixelCapability(std::make_unique<StaticSixelCapability>(false));
-        CHECK(shell.execute(lines) == 0);
-    });
-}
-
 /// A tree that shows a value.
 /// @param type The number of its type in the table here.
 /// @param value The value.
@@ -246,7 +191,7 @@ std::string treeShowing(int type, std::string_view value)
                   R"((callDirect (builtin "Prompt.show") 1 @1:1-1:9 (typeArgs {}) {}))", type, value));
 }
 
-/// What `endo --engine=isoline` shows for such a tree.
+/// What `endo` shows for such a tree.
 std::string shownByEngine(Output output, std::string const& tree)
 {
     auto const directory = core::testing::ScopedTempDir { "endo_tree" };
@@ -457,40 +402,6 @@ TEST_CASE("engine.TerminalDisplay.files")
     CHECK(text.contains(" folder/  │"));
 }
 
-TEST_CASE("engine.TerminalDisplay.sameAsShell")
-{
-    auto const zone = InUtc {};
-    auto const listing = Listing {};
-    /// What today's shell shows these values for.
-    auto const lines = std::map<std::string_view, std::string> {
-        { "text", "let s = \"a b\"\ns\n" },
-        { "number", "42\n" },
-        { "bool", "let b = true\nb\n" },
-        { "list", "[1; 2]\n" },
-        { "options", "[Some 1]\n" },
-        { "tuples", "[(1, \"a\"); (22, \"b\")]\n" },
-        { "records",
-          "type Row = { name: string; ratio: float; good: bool }\n"
-          "[{ name = \"A\"; ratio = 0.25; good = true }; { name = \"B\u00e4r\"; ratio = 1000.0; "
-          "good = false "
-          "}]\n" },
-    };
-    for (auto const output: { Output::Terminal, Output::File })
-    {
-        for (auto const& row: shownValues())
-        {
-            INFO((output == Output::Terminal ? "terminal: " : "file: ") << row.name);
-            CHECK(shownByEngine(output, row.tree) == shownByShell(output, lines.at(row.name)));
-        }
-        CHECK(shownByEngine(output, treeListing(listing.folder()))
-              == shownByShell(output, std::format("ls {}\n", listing.folder())));
-    }
-
-    // Rendered Markdown always goes to the standard output of the process.
-    CHECK(shownByEngine(Output::File, treeShowingTitle())
-          == shownByShell(Output::File, "let m = markdown \"# Title\"\nm\n"));
-}
-
 TEST_CASE("engine.runLines.showsMistakes")
 {
     auto const shown = outputOf(Output::File, "let = 1\n", [](TTY& tty) {
@@ -503,27 +414,6 @@ TEST_CASE("engine.runLines.showsMistakes")
     CHECK(shown.contains("\n --> stdin:1:"));
     CHECK(shown.contains("\n1 | let = 1\n"));
     CHECK_FALSE(shown.contains('\033'));
-}
-
-TEST_CASE("engine.TerminalMessages.sameAsShell")
-{
-    using CoreVM::FilePos;
-    constexpr auto Source = std::string_view { "let a = 1\nlet x = \"text\" + 1\n" };
-    auto const diagnostic = frontend::Diagnostic {
-        .severity = frontend::Severity::Warning,
-        .message = "these do not fit",
-        .file = "a.endo",
-        .range = { .line = 2, .column = 9, .endLine = 2, .endColumn = 15 },
-        .hint = "use a text",
-    };
-    auto const message =
-        CoreVM::diagnostics::Message { CoreVM::diagnostics::Type::Warning,
-                                       { "a.endo", FilePos { 2, 9, 0 }, FilePos { 2, 15, 0 } },
-                                       "these do not fit",
-                                       { "use a text" },
-                                       "let x = \"text\" + 1" };
-    CHECK(shown(diagnostic, Source, {}) == formatDiagnostic(message, false) + "\n");
-    CHECK(shown(diagnostic, Source, &highlightColors) == formatDiagnostic(message, true) + "\n");
 }
 
 TEST_CASE("engine.TerminalMessages.look")

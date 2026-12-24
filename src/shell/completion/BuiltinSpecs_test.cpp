@@ -17,7 +17,6 @@
 #include <platform/testing/MockProcessProvider.hpp>
 
 using namespace endo;
-using commands::Availability;
 using endo::test::hasCompletion;
 using endo::test::makeArgumentContext;
 using endo::test::makeOptionContext;
@@ -25,10 +24,10 @@ using endo::test::makeOptionContext;
 namespace
 {
 
-std::set<std::string> namesOf(Availability language)
+std::set<std::string> namesOf()
 {
     auto names = std::set<std::string> {};
-    for (auto const& spec: createBuiltinSpecs(language))
+    for (auto const& spec: createBuiltinSpecs())
         names.insert(spec.command);
     return names;
 }
@@ -38,23 +37,12 @@ std::set<std::string> namesOf(Availability language)
 TEST_CASE("BuiltinSpecs.all_commands_of_the_strict_language")
 {
     // Those of the language itself, which no table of commands has.
-    auto names = namesOf(Availability::StrictLanguage);
+    auto names = namesOf();
     names.insert({ "exit", "export", "set" });
     auto known = std::set<std::string> {};
     for (auto const& command: frontend::BuiltinCommands)
         known.emplace(command.name);
     CHECK(names == known);
-}
-
-TEST_CASE("BuiltinSpecs.commands_of_the_language_of_CoreVM")
-{
-    auto const names = namesOf(Availability::Everywhere);
-    CHECK(names.contains("grep"));
-    CHECK(names.contains("source"));
-    CHECK(names.contains("which"));
-    // Its own `ls` and `jobs` are something else.
-    CHECK_FALSE(names.contains("ls"));
-    CHECK_FALSE(names.contains("jobs"));
 }
 
 TEST_CASE("BuiltinSpecs.options_and_subcommands")
@@ -63,21 +51,12 @@ TEST_CASE("BuiltinSpecs.options_and_subcommands")
     auto const files = core::platform::testing::InMemoryFileSystem {};
     auto processes = platform::testing::MockProcessProvider {};
     auto const programs = PathCommandIndex { environment, files };
-    auto const strict =
-        createCommandSpecCompleter(processes, programs, environment, Availability::StrictLanguage);
-    auto const coreVm =
-        createCommandSpecCompleter(processes, programs, environment, Availability::Everywhere);
+    auto const completer = createCommandSpecCompleter(processes, programs, environment);
 
-    for (auto* const completer: { strict.get(), coreVm.get() })
-    {
-        CHECK(hasCompletion(completer->complete(makeOptionContext("cal -", "-", "cal")), "--year"));
-        CHECK(hasCompletion(completer->complete(makeOptionContext("which -", "-", "which")), "--all"));
-        CHECK(
-            hasCompletion(completer->complete(makeArgumentContext("dirconfig ", "", "dirconfig")), "allow"));
-        CHECK(hasCompletion(completer->complete(makeArgumentContext("history ", "", "history")), "search"));
-    }
-    // Only the new shell asks before it trusts a directory config.
+    CHECK(hasCompletion(completer->complete(makeOptionContext("cal -", "-", "cal")), "--year"));
+    CHECK(hasCompletion(completer->complete(makeOptionContext("which -", "-", "which")), "--all"));
+    CHECK(hasCompletion(completer->complete(makeArgumentContext("dirconfig ", "", "dirconfig")), "allow"));
+    CHECK(hasCompletion(completer->complete(makeArgumentContext("history ", "", "history")), "search"));
     auto const allow = makeOptionContext("dirconfig allow -", "-", "dirconfig");
-    CHECK(hasCompletion(strict->complete(allow), "--yes"));
-    CHECK_FALSE(hasCompletion(coreVm->complete(allow), "--yes"));
+    CHECK(hasCompletion(completer->complete(allow), "--yes"));
 }

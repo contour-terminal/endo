@@ -344,12 +344,6 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
                     _aborted = true;
                     _lastAction = PromptComponent::Action::Eof;
                     co_return {};
-                case PromptComponent::Action::AgentMode: {
-                    _promptComponent->clear();
-                    _screen->clearAndRelease();
-                    _lastAction = PromptComponent::Action::AgentMode;
-                    co_return {};
-                }
                 case PromptComponent::Action::CommandPalette: needsRedraw = true; break;
                 case PromptComponent::Action::Changed: needsRedraw = true; break;
                 case PromptComponent::Action::ClearScreen: {

@@ -2,11 +2,8 @@
 # Executes test files with metadata directives (# expect:, # mode:, etc.)
 # without requiring Catch2.
 #
-# NOTE: TestHelper.cpp is compiled as shared source into this target.
-# It must NOT include any Catch2 headers.
-
 if(ENDO_TESTING)
-    # A real program the shell-mode tests spawn to see which environment variables a child process
+    # A real program tests spawn to see which environment variables a child process
     # received: `& "$ENDO_TEST_PRINTENV" NAME` prints NAME's value, or `<unset>`.
     add_executable(endo-test-printenv printenv/main.cpp)
     target_compile_features(endo-test-printenv PRIVATE cxx_std_23)
@@ -24,21 +21,11 @@ if(ENDO_TESTING)
         Shard.hpp
         SkipLists.hpp SkipLists.cpp
         TestProcesses.hpp TestProcesses.cpp
-        # Reuse TestRuntime from endo-language (no Catch2 dependency)
-        ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../endo-language/TestHelper.cpp
     )
-    target_link_libraries(endo-test PRIVATE endo endo-platform endo-program endo-shell CoreVM core::base core::log core::cli core::testing core::tui)
-    if(ENDO_HAS_WASM)
-        # Brings in the ENDO_HAS_WASM=1 compile definition (INTERFACE) and the
-        # WASM backend used by `# mode: wasm` tests.
-        target_link_libraries(endo-test PRIVATE CoreVM-wasm)
-    endif()
+    target_link_libraries(endo-test PRIVATE endo-platform endo-program endo-shell core::base core::log core::cli core::testing core::tui)
     target_include_directories(endo-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
     target_compile_definitions(endo-test PRIVATE
         ENDO_TEST_DIR="${CMAKE_SOURCE_DIR}/tests"
-        ENDO_DEFINITIONS_DIR="${CMAKE_SOURCE_DIR}/data/definitions"
-        ENDO_STDLIB_DIR="${CMAKE_SOURCE_DIR}/data/stdlib"
         ENDO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         ENDO_TEST_PRINTENV_PATH="$<TARGET_FILE:endo-test-printenv>"
     )

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <shell/CompileCommand.hpp>
+#include <shell/ScriptSource.hpp>
 #include <shell/SixelCapability.hpp>
 #include <shell/TTY.hpp>
 #include <shell/engine/CommandsWithoutShell.hpp>
@@ -97,7 +97,7 @@ namespace
     /// Reads and compiles a file with a typed tree.
     [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path)
     {
-        auto const text = compile::readScriptSource(path);
+        auto const text = readScriptSource(path);
         if (!text)
             return std::unexpected { Messages {
                 std::format("endo: {}", frontend::printable(text.error())) } };

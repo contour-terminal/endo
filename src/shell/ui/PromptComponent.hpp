@@ -301,7 +301,6 @@ class PromptComponent: public core::tui::Component
         Abort,          ///< User aborted (Ctrl+C).
         Eof,            ///< User pressed Ctrl+D on empty line.
         ClearScreen,    ///< User requested screen clear (Ctrl+L).
-        AgentMode,      ///< User pressed '#' on empty prompt to enter agent mode.
         CommandPalette, ///< User pressed Ctrl+Shift+P to open the command palette.
         NewPrompt,      ///< User requested a new prompt without executing current input.
     };

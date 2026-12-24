@@ -13,7 +13,7 @@ namespace endo::test
 ///
 /// Nothing of the prompt itself is drawn, so the output is what the lines print.
 /// @param testFile The test.
-/// @return The result. The test is skipped in a build of endo without its future runtime.
+/// @return The result.
 [[nodiscard]] TestResult runAtPrompt(TestFile const& testFile);
 
 } // namespace endo::test

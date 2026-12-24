@@ -19,8 +19,6 @@ namespace endo
 {
 
 struct ResolvedPromptColors;
-struct FSharpPersistentState;
-class OutputDefinitionRegistry;
 
 /// @brief Bit flags for events that trigger module re-evaluation.
 enum class ModuleSensitivity : uint8_t
@@ -96,8 +94,6 @@ struct PromptContext
     core::tui::Theme const* theme = nullptr;      ///< Current TUI theme.
     ResolvedPromptColors const* resolvedColors =
         nullptr; ///< Resolved prompt colors (overrides merged with theme).
-    FSharpPersistentState const* fsharpState = nullptr;   ///< F# persistent state (functions, bindings).
-    OutputDefinitionRegistry const* outputDefs = nullptr; ///< Output definitions for structured commands.
     int cellPixelWidth = 0;                               ///< Cell width in pixels (0 if unknown).
     int cellPixelHeight = 0;                              ///< Cell height in pixels (0 if unknown).
     int shellLevel = 0;                                   ///< Shell nesting depth (0 = outermost).

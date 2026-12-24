@@ -85,9 +85,9 @@ jobs:
         # The AI agent features are experimental and off by default, so their sources are not
         # in the compile database.
         AGENT_EXCLUDES=()
-        if ! grep -sq "shell/AgentModeSession.cpp" build/compile_commands.json; then
+        if ! grep -sq "src/agent/RunCommand.cpp" build/compile_commands.json; then
           echo "AI agent features disabled at configure time; skipping them in clang-tidy"
-          AGENT_EXCLUDES=(':!src/agent/*' ':!src/shell/Agent*')
+          AGENT_EXCLUDES=(':!src/agent/*')
         fi
         # Headers for tests have no command of their own in the compile database, and the one guessed for
         # them does not know Catch2. The build with clang-tidy checks them through the tests.
