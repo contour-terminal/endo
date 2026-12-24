@@ -21,11 +21,13 @@ import argparse
 import os
 import select
 import signal
+import struct
 import sys
 import tempfile
 import time
 
 SKIPPED = 77
+PROMPT = b"\x1b]133;B"  # The end of a prompt, so the user can type.
 PROMPT_WAIT_SECONDS = 20.0
 EXIT_WAIT_SECONDS = 15.0
 
@@ -70,7 +72,9 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        import fcntl
         import pty
+        import termios
     except ImportError:
         print("SKIP: no pty module on this platform")
         return SKIPPED
@@ -81,6 +85,8 @@ def main() -> int:
             # The child: the shell, with SIGHUP ignored (inherited across exec), and a HOME of its
             # own so no user profile, history or configuration takes part.
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            # A size, as every terminal has one: in a window of no size, no prompt is drawn.
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
             # Its standard error goes to a file, so what it says on the way out survives the
             # terminal it is losing.
             log = os.open(os.path.join(home, "stderr.log"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -88,12 +94,13 @@ def main() -> int:
             env = {"HOME": home, "TERM": "xterm-256color", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
             os.execve(args.endo_path, [args.endo_path, "--no-profile"], env)
 
-        # Let the shell start and draw its prompt: wait for its output to go quiet.
+        # Let the shell start and draw its prompt, up to the mark at its end and a moment without output
+        # after that. The mark, not silence alone, says that it is there: a prompt with a clock that shows
+        # seconds is drawn anew each second.
         seen = b""
         deadline = time.monotonic() + PROMPT_WAIT_SECONDS
-        quiet_since = time.monotonic()
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([master], [], [], 0.2)
+            ready, _, _ = select.select([master], [], [], 0.3)
             if ready:
                 try:
                     chunk = os.read(master, 65536)
@@ -102,8 +109,7 @@ def main() -> int:
                 if not chunk:
                     break
                 seen += chunk
-                quiet_since = time.monotonic()
-            elif seen and time.monotonic() - quiet_since > 1.0:
+            elif PROMPT in seen:
                 break
         if not seen:
             os.kill(pid, signal.SIGKILL)
