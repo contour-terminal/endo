@@ -19,6 +19,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -159,6 +160,45 @@ bool isTestTerminalOne()
     auto const terminal = TestPTY {};
     return core::platform::isTerminal(terminal.outputFd());
 }
+
+/// Lets this process be in UTC, as long as it exists. A terminal gets the times of the reader's zone, but
+/// today's shell shows UTC. On Windows no output of these tests is a terminal, so there it is not needed.
+class InUtc
+{
+  public:
+    InUtc()
+    {
+#if !defined(_WIN32)
+        if (auto const* const zone = std::getenv("TZ"); zone != nullptr)
+            _before = zone;
+        set("UTC");
+#endif
+    }
+
+    InUtc(InUtc const&) = delete;
+    InUtc(InUtc&&) = delete;
+    InUtc& operator=(InUtc const&) = delete;
+    InUtc& operator=(InUtc&&) = delete;
+
+    ~InUtc()
+    {
+#if !defined(_WIN32)
+        set(_before ? _before->c_str() : nullptr);
+#endif
+    }
+
+#if !defined(_WIN32)
+  private:
+    /// @param zone The time zone; null for that of the system.
+    static void set(char const* zone)
+    {
+        std::ignore = zone != nullptr ? ::setenv("TZ", zone, 1) : ::unsetenv("TZ");
+        ::tzset();
+    }
+
+    std::optional<std::string> _before; ///< What TZ was.
+#endif
+};
 
 /// What today's shell shows after some lines that are entered together.
 std::string shownByShell(Output output, std::string const& lines)
@@ -419,6 +459,7 @@ TEST_CASE("engine.TerminalDisplay.files")
 
 TEST_CASE("engine.TerminalDisplay.sameAsShell")
 {
+    auto const zone = InUtc {};
     auto const listing = Listing {};
     /// What today's shell shows these values for.
     auto const lines = std::map<std::string_view, std::string> {

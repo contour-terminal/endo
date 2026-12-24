@@ -153,18 +153,19 @@ def check_lines(endo: str, home: str) -> None:
     shell.read_until(PROMPT)
 
     # Ctrl-C leaves the line on the screen and gives an empty prompt. What was typed is nowhere else.
-    for typed in (b"echo old", b"", b'echo "abc\rdef'):
+    # The word must not be in the path of a temporary folder, as `old` is in `/var/folders`.
+    for typed in (b"echo given-up", b"", b'echo "abc\rdef'):
         shell.send(typed + b"\x03")
         # Each drawing of the line ends the prompt anew.
         shown = shell.read_until(b"^C") + shell.read_until(PROMPT)
         expect(f"Ctrl-C behind {typed!r} runs something", FINISHED in shown, False)
         shell.send(b"echo $?\r")
         shown = shell.read_until(FINISHED)
-        expect(f"$? after Ctrl-C behind {typed!r}", (b"\\130\r\n" in shown, b"old" in shown), (True, False))
+        expect(f"$? after Ctrl-C behind {typed!r}", (b"\\130\r\n" in shown, b"given-up" in shown), (True, False))
         shell.read_until(PROMPT)
     with open(os.path.join(home, ".local", "state", "endo", "history.yml"), encoding="utf-8") as file:
         kept = file.read()
-    expect("the history", ("$?" in kept, "old" in kept, "abc" in kept), (True, False, False))
+    expect("the history", ("$?" in kept, "given-up" in kept, "abc" in kept), (True, False, False))
 
     # The first press only asks whether to leave. The second has to come within a second.
     shell.send(b"\x04")
