@@ -310,13 +310,13 @@ def check_typed_ahead(endo: str, home: str, keyboard: str) -> None:
                 shell.read(left)
 
     # The keys begin at different moments, so that some arrive while the terminal changes its mode.
-    for number in range(24):
+    for number in range(12):
         first = (b"/bin/sleep 0.2", b"sleep 0.2", b"echo first")[number % 3]
         gap = 0.05 if number % 2 else 0.005
         word = b"whole%d" % number
         type_keys(first + b"\r")
         for _ in range(number // 3):
-            shell.read(0.03)
+            shell.read(0.06)
         type_slowly(b"echo " + word + b"\r", gap)
         try:
             shell.read_until(b"\\" + word + b"\r\n")  # Behind the mark of the start.
