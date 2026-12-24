@@ -108,10 +108,17 @@ The first row that fits counts. "Name" is the longest start of the first word th
 | 12b | `ls` with a word that begins with `-`, or `ps` with any argument | the program of the system, also in front of `\|`: `ls -la`, `ps aux`. Where there is none, as on Windows, a message says so, and that `ls` without options is built in |
 | 12c | any other `ls` or `ps`: with `\|`, a redirect, `&`, several operands, a pattern, also behind quotes as in `"my dir"/*.txt`, `...list`, or `$NAME` or `$(…)` as a whole word, which can be none or several | the built-in command, one name for each line |
 | 13 | `env` or `exec` followed by a string | the function, as in `env "HOME"`; but `env "A=1" make` is the program, and with a `/` or only one variable in the string, as `env "/bin/zsh"`, it is an error that shows both. `exec` is the function only if a list follows the string; otherwise it is the error of row 16 that names `cmd; exit` (today's documents use it everywhere) |
-| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter). If there is a function of this name, and any argument is a list such as `[1; 2]`, the name of a list of the user, or a function or such a list in parentheses, an error shows both, as `(sort xs)` and `& sort xs`: `join "," xs`, `head 3 xs`, `find (_ > 1) xs`. `sort [ab].txt` has a pattern |
+| 14 | a built-in command, or one of `env fold join last split sum time zip` | the command. The library functions of these names are written in parentheses or behind `\|>`: `(sort xs)`, `xs \|> sort` (`sort file`, `time make` and `zip -r a.zip d` are habits; which programs are installed must not matter, except for an option that the built-in command does not know: see below the table). If there is a function of this name, and any argument is a list such as `[1; 2]`, the name of a list of the user, or a function or such a list in parentheses, an error shows both, as `(sort xs)` and `& sort xs`: `join "," xs`, `head 3 xs`, `find (_ > 1) xs`. `sort [ab].txt` has a pattern |
 | 15 | another name of the library that is not in the second table of D5, or a capitalized name in front of a dot whose module or type is in scope | a value or call: `println "a"`, `Json.query …`. If `>` or `>>` and what looks like a file follow, as in `println "a" > log.txt`, it is an error that shows `File.writeAll "log.txt" (…)` and `& println "a" > log.txt`. The same for a function of the user. A name without `.` or `/`, as in `> log`, stays an unknown name |
 | 16 | a name from the second table in D5 | an error with the replacement |
 | 17 | anything else | a command |
+
+**The program of the system takes over** from some built-in commands (rows 12c and 14) if they do not know an
+option or its value, as in `& ls -l`, `head -20 f` or `sort -h`; from `ps` with any argument, and from `find` with an action
+that it does not have, as `-exec` or `-delete`. It gets the same words, as if its
+name stood in quotes, and this holds in files too. The column `systemProgram` in `src/commands/Table.cpp` says for
+which commands: only for some that read. A command that changes files or ends processes never changes. If there is
+no such program, as on Windows, the built-in command reports the option.
 
 **Names of the user (row 11)** are those from earlier commands, `init.endo` and directory configs.
 
