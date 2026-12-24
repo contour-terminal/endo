@@ -59,6 +59,12 @@ class ShellCommandWords final: public CommandWords
 
     [[nodiscard]] std::vector<std::string> takeErrors() override { return std::exchange(_errors, {}); }
 
+    /// Finds what somebody probably meant, by the measure that the front end has for names. If the search
+    /// path has very many files and completion has not read it yet, only built-in commands count.
+    /// @param name A command that does not exist.
+    /// @return The closest built-in command or program; empty if none is close.
+    [[nodiscard]] std::string closestCommand(std::string_view name) const;
+
   private:
     /// What a function of the user has offered.
     struct Offered

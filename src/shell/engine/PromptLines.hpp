@@ -220,6 +220,10 @@ class PromptLines
     {
     }
 
+    /// Says that a line follows, which runLine() gets after some work of the caller: Ctrl-C is meant for it
+    /// from now on. Without this, from the call of runLine() on.
+    void expectLine();
+
     /// Reads and runs a typed line.
     /// @param source The line, or several that belong together.
     [[nodiscard]] Result runLine(std::string const& source);
@@ -264,6 +268,9 @@ class PromptLines
     /// @return The exit code of the shell.
     [[nodiscard]] int runInput(LineSource const& readLine, frontend::PromptFeed& feed, runtime::Host& host);
 
+    /// @return Whether a part of a typed line runs at this moment, and not a file that it has asked for.
+    [[nodiscard]] bool isRunningTyped() const noexcept { return _isRunningTyped; }
+
     /// Leaves all layers and shows what was not closed properly. For the end of the shell.
     void leaveAll();
 
@@ -277,6 +284,9 @@ class PromptLines
     void show(std::span<frontend::Diagnostic const> diagnostics, frontend::PromptSource const& source);
 
   private:
+    /// Ctrl-C from before a line or file was not meant for it. One between two parts is meant for the second.
+    void forgetEarlierPress();
+
     /// Whether Incomplete is for the caller or a mistake.
     enum class Ending : uint8_t
     {
@@ -318,7 +328,9 @@ class PromptLines
     /// The files that are running, each one run by the one in front of it. For comparing, see
     /// SourceRequests::identityOf().
     std::vector<std::filesystem::path> _files;
-    bool _isFollowing = false; ///< Whether the follower is at work.
+    bool _isFollowing = false;    ///< Whether the follower is at work.
+    bool _isLineExpected = false; ///< See expectLine().
+    bool _isRunningTyped = false; ///< See isRunningTyped().
 };
 
 /// Does something after each part, such as to leave and enter directory configs once a part has changed the

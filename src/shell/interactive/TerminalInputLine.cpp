@@ -110,7 +110,7 @@ void TerminalInputLine::draw(PromptLook const& look)
     _look = look;
     if (look.config)
         _prompt.setPromptConfig(*look.config);
-    _prompt.keyBindings() = look.bindings;
+    _prompt.setKeyBindings(look.bindings);
     auto context = PromptContext {};
     // The case of the path as it is on the disk, also for the home, since the two are compared.
     context.cwd = core::platform::canonicalCasePath(look.directory);

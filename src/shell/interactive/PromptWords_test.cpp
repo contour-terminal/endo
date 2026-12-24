@@ -155,8 +155,7 @@ TEST_CASE("prompt.words.substitution_with_variables")
         RowSessions::OnePerRow);
 }
 
-// The front end does not read `<<<` yet. Once it does, these two pass and are reported for that.
-TEST_CASE("prompt.words.here_string", "[!shouldfail]")
+TEST_CASE("prompt.words.here_string")
 {
     checkRows(std::vector<PromptRow> {
         { .name = "shell.redirect.herestring",
@@ -165,7 +164,7 @@ TEST_CASE("prompt.words.here_string", "[!shouldfail]")
     });
 }
 
-TEST_CASE("prompt.words.here_string_with_variables", "[!shouldfail]")
+TEST_CASE("prompt.words.here_string_with_variables")
 {
     checkRows(
         std::vector<PromptRow> {

@@ -61,7 +61,19 @@ namespace
         std::string text;                               ///< The line, with blanks for what is done.
         syntax::Joiner joiner = syntax::Joiner::Always; ///< When the first part of the text runs.
         SourceRange place { .line = 1, .column = 1, .endLine = 1, .endColumn = 1 }; ///< Where that starts.
+        uint32_t freeLine = 0; ///< Up to this line, here-documents in front took the lines.
     };
+
+    /// @return Up to which line here-documents in front of a place took the lines, at least `before`.
+    [[nodiscard]] uint32_t freeLineBehind(std::span<syntax::HereLines const> taken,
+                                          SourceRange const& place,
+                                          uint32_t before)
+    {
+        for (auto const& lines: taken)
+            if (std::pair { lines.word.line, lines.word.column } < std::pair { place.line, place.column })
+                before = std::max(before, lines.last);
+        return before;
+    }
 
     /// The part that a line goes on with.
     struct ReadPart
@@ -77,13 +89,12 @@ namespace
 
     /// Reads one part. What is wrong behind it does not count yet, since the part can define names that
     /// change how the next ones are read.
-    /// @param source The whole line.
     /// @param from Where to read.
     /// @param scope The names in scope.
-    [[nodiscard]] ReadPart readPart(std::string_view source, NextPart const& from, PromptScope const& scope)
+    [[nodiscard]] ReadPart readPart(NextPart const& from, PromptScope const& scope)
     {
         auto diagnostics = Diagnostics { "" };
-        auto [line, next] = syntax::parseFirstPart(from.text, scope, diagnostics, from.joiner);
+        auto [line, next] = syntax::parseFirstPart(from.text, scope, diagnostics, from.joiner, from.freeLine);
         auto result = ReadPart {};
         result.tokens = std::move(line.tokens);
         if (!line.parts.empty())
@@ -102,9 +113,12 @@ namespace
         };
         result.diagnostics =
             diagnostics.all() | std::views::filter(isInPart) | std::ranges::to<std::vector>();
-        result.next = NextPart { .text = syntax::sourceFrom(source, next->place),
-                                 .joiner = next->joiner,
-                                 .place = next->place };
+        // From the text of this part, in which the texts of the here-documents in front are empty already.
+        result.next =
+            NextPart { .text = syntax::sourceFrom(from.text, next->place, line.hereLines),
+                       .joiner = next->joiner,
+                       .place = next->place,
+                       .freeLine = freeLineBehind(line.hereLines, next->place, from.freeLine) };
         result.part = std::move(line.parts.front());
         return result;
     }
@@ -170,7 +184,6 @@ namespace
 
     /// Reads one part and checks it. Whether `f () && println "a"` is one value or two parts depends on the
     /// type of `f ()`, so such a part is read twice.
-    /// @param source The whole line.
     /// @param from Where to read.
     /// @param session The name of the tree.
     /// @param scope The names in scope.
@@ -183,7 +196,7 @@ namespace
                                               Catalogue const& catalogue,
                                               std::optional<ImportPlace> const& imports)
     {
-        auto read = readPart(source, from, scope);
+        auto read = readPart(from, scope);
         if (!read.part)
             return { .read = std::move(read), .checked = std::nullopt };
         auto whole = checkWithModules(*read.part, source, session, scope, catalogue, imports);
@@ -192,7 +205,7 @@ namespace
             // Behind another part, every `&&` divides.
             auto behind = from;
             behind.joiner = syntax::Joiner::IfSucceeded;
-            if (auto again = readPart(source, behind, scope); again.part)
+            if (auto again = readPart(behind, scope); again.part)
             {
                 read = std::move(again);
                 // Each notice about a module comes only once, so those of the first time are kept.
@@ -459,7 +472,10 @@ namespace
         if (behind == line.parts.begin())
             return { .text = source };
         auto const& part = *std::prev(behind);
-        return { .text = syntax::sourceFrom(source, part.range), .joiner = part.joiner, .place = part.range };
+        return { .text = syntax::sourceFrom(source, part.range, line.hereLines),
+                 .joiner = part.joiner,
+                 .place = part.range,
+                 .freeLine = freeLineBehind(line.hereLines, part.range, 0) };
     }
 
     /// Reads a line up to the part around a place. Errors in the parts in front of it do not matter.

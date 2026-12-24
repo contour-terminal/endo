@@ -111,6 +111,18 @@ TEST_CASE("LinesOfPrompt.export")
     CHECK(prompt("export A='a  b'; export B=\"$A c\"; echo $A, $B") == "a  b, a  b c\n");
     CHECK(prompt("export HOME=/h; export A=~/x:~/y:z~; echo $A") == "/h/x:/h/y:z~\n");
     CHECK(prompt("export A=; echo \"[$A]\"") == "[]\n");
+
+    // A `\\` in the value, and lines that it joins.
+    CHECK(prompt(R"(export A=a\ b B=\$x\;; echo "$A" "$B")") == "a b $x;\n");
+    CHECK(prompt("export A=1 \\\n  B=2; echo $A$B") == "12\n");
+    CHECK(prompt("export A=/x\\\n/y; echo $A") == "/x/y\n");
+    CHECK(prompt(R"(export A=C:\Users; echo "$A")") == "C:\\Users\n");
+    CHECK(prompt(R"(export A=C:\My\ Files)").contains("single quotes"));
+
+    // The text of a here-document in front of it is no command, and none behind it is lost.
+    CHECK(prompt("cat <<EOF; export A=new; echo $A\nexport A=text\nEOF\necho $A")
+          == "export A=text\nnew\nnew\n");
+    CHECK(prompt("export A=1 && cat <<EOF\n[$A]\nEOF") == "[1]\n");
 }
 
 TEST_CASE("LinesOfPrompt.export_computes_all_values_first")
@@ -252,6 +264,8 @@ TEST_CASE("LinesOfPrompt.variables_of_a_command")
     CHECK(prompt("A=1 endo-test-program $A") == "[old]\n");
     CHECK(prompt("A=1 B=2 endo-test-program variable B && echo $A") == "2old\n");
     CHECK(prompt("A=1 endo-test-program variable A | cat") == "1");
+    CHECK(prompt("A=a\\ b endo-test-program variable A") == "a b");
+    CHECK(prompt("A=1 endo-test-program copy <<EOF; echo b\nx$A\nEOF") == "xold\nb\n");
 
     // Nothing of a line with a mistake runs.
     for (auto const* const line:
@@ -282,15 +296,30 @@ TEST_CASE("LinesOfPrompt.background")
         std::ignore = prompt.around.jobs.takeNews();
     }
 
+    // The programs end only once a file is there that is made after `&`, so no machine is too slow for this.
+    // If `&` waited, the program would give up after 20 s; REQUIRE, so that this happens only once.
+    auto const fileNamed = [&](char const* name) {
+        return std::format("\"{}\"", (prompt.around.directory / name).generic_string());
+    };
+    CHECK(prompt("endo-test-program copy <<EOF & wait; echo b\na\nEOF\necho c") == "a\nb\nc\n");
+    REQUIRE(prompt(std::format("endo-test-program until {0} 20 & \\\n echo first; echo go > {0}; wait",
+                               fileNamed("continued")))
+            == "first\ndone\n");
+
     // It does not wait, so what follows is there first.
-    CHECK(prompt("endo-test-program wait 2000 & echo first; wait") == "first\ndone\n");
+    REQUIRE(prompt(std::format("endo-test-program until {0} 20 & echo first; echo go > {0}; wait",
+                               fileNamed("first")))
+            == "first\ndone\n");
     CHECK(prompt("A=1 endo-test-program variable A & wait; echo \"[$A]\"") == "1[]\n");
-    CHECK(prompt("false; endo-test-program wait 2000 & echo $?; wait") == "0\ndone\n");
+    REQUIRE(prompt(std::format("false; endo-test-program until {0} 20 & echo $?; echo go > {0}; wait",
+                               fileNamed("status")))
+            == "0\ndone\n");
     std::ignore = prompt.around.jobs.takeNews();
 
-    std::ignore = prompt("endo-test-program wait 2000 &");
-    CHECK_THAT(prompt("jobs"), ContainsSubstring("Running"));
-    CHECK_THAT(prompt("fg"), ContainsSubstring("done"));
+    auto const foreground = fileNamed("foreground");
+    std::ignore = prompt(std::format("endo-test-program until {} 20 &", foreground));
+    REQUIRE_THAT(prompt("jobs"), ContainsSubstring("Running"));
+    CHECK_THAT(prompt(std::format("echo go > {}; fg", foreground)), ContainsSubstring("done"));
     CHECK(prompt("jobs").empty());
 }
 

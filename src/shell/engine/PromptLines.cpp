@@ -145,8 +145,23 @@ std::unique_ptr<PromptTrees> treesOf(frontend::PromptFrontEnd& frontEnd)
     return std::make_unique<FrontEndTrees>(frontEnd);
 }
 
+void PromptLines::forgetEarlierPress()
+{
+    if (_depth == 0 && !_isFollowing)
+        _engine->forgetInterrupt();
+}
+
+void PromptLines::expectLine()
+{
+    forgetEarlierPress();
+    _isLineExpected = true;
+}
+
 PromptLines::Result PromptLines::runLine(std::string const& source)
 {
+    // Before it is read, which takes a moment: from now on, Ctrl-C is meant for this line.
+    if (!std::exchange(_isLineExpected, false))
+        forgetEarlierPress();
     auto const input = _trees->readLine(source, folder());
     return run(*input, { .file = {}, .text = source }, Ending::CanFollow);
 }
@@ -156,9 +171,11 @@ PromptLines::Result PromptLines::runFile(std::string const& source,
                                          frontend::SessionFile kind,
                                          frontend::Layer layer)
 {
+    forgetEarlierPress();
     _files.push_back(_requests->identityOf(path));
-    auto const result = runRead(*readFile(source, path, kind, layer),
-                                { .file = frontend::pathForMessage(path), .text = source });
+    auto const result = run(*readFile(source, path, kind, layer),
+                            { .file = frontend::pathForMessage(path), .text = source },
+                            Ending::IsMissing);
     _files.pop_back();
     return result;
 }
@@ -173,6 +190,7 @@ std::unique_ptr<InputTrees> PromptLines::readFile(std::string const& source,
 
 PromptLines::Result PromptLines::runRead(InputTrees& input, frontend::PromptSource const& source)
 {
+    forgetEarlierPress();
     return run(input, source, Ending::IsMissing);
 }
 
@@ -197,13 +215,9 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
         return { .status = status, .exitCode = EXIT_FAILURE, .end = PartEnd::Failed };
     }
 
-    // One from before was not meant for this line. One between two parts is meant for the second.
+    // Such as from the function that makes the prompt. Nobody has typed that.
     if (_depth == 0 && !_isFollowing)
-    {
-        _engine->forgetInterrupt();
-        // Such as from the function that makes the prompt. Nobody has typed that.
         std::ignore = _requests->take();
-    }
     auto result = Result { .status = status };
     while (true)
     {
@@ -230,7 +244,9 @@ PromptLines::Result PromptLines::run(InputTrees& input, frontend::PromptSource c
 
         auto const& [session, layer, range, tree, modules, notices] = **part;
         show(notices, source);
+        _isRunningTyped = ending == Ending::CanFollow;
         auto const outcome = _engine->run(tree, modules, layer);
+        _isRunningTyped = false;
         show(outcome.message, outcome.place);
         show(outcome.closing);
         result.exitCode = outcome.exitCode;
@@ -318,7 +334,8 @@ void PromptLines::show(std::string const& message, std::optional<FailurePlace> c
         _messages->show(message);
         return;
     }
-    auto const source = _trees->sourceOf(place->session);
+    // A place in a module that a line imports has no session.
+    auto const source = _trees->sourceOf(place->session.empty() ? place->file : place->session);
     _messages->show({ .severity = frontend::Severity::Error,
                       .message = message,
                       .file = place->file,

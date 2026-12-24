@@ -203,6 +203,11 @@ struct PromptSession::State
         services.noteInterrupt = &engine::notePress;
         services.jobs = &jobs;
         services.promptCommands = &shellCommands;
+        // What a file runs has to be there; a typed word can be a slip.
+        services.explainMissing = [this](std::string_view name) {
+            auto const meant = lines && lines->isRunningTyped() ? words.closestCommand(name) : std::string {};
+            return meant.empty() ? std::string {} : std::format(", did you mean '{}'?", meant);
+        };
         // Now, since the file is written as a whole after a line: what is not known here would be lost.
         if (use == Use::Typed)
             history.load();
@@ -439,6 +444,11 @@ std::vector<std::string> PromptSession::takeNews()
             news.push_back(frontend::printable(commands::describeJob(job)));
         return news;
     });
+}
+
+void PromptSession::expectLine()
+{
+    _state->lines->expectLine();
 }
 
 LineResult PromptSession::run(std::string const& line)

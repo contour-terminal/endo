@@ -182,6 +182,8 @@ class PreparedSession final: public ShellSession
         return _questions < news.size() ? news[_questions++] : std::vector<std::string> {};
     }
 
+    void expectLine() override { _events->emplace_back("expect"); }
+
     [[nodiscard]] LineResult run(std::string const& line) override
     {
         _events->push_back("run " + line);
@@ -255,13 +257,13 @@ TEST_CASE("InteractiveShell.order")
     CHECK(fixture.events == Events { "start",       "take",        "job 1 has ended",
                                      "Ctrl-C on",   "look",        "Ctrl-C off",
                                      "title /home", "prompt",      "above the prompt: job 2 has ended",
-                                     "give",        "title ls",    "started",
-                                     "run ls",      "finished;2",  "remember ls",
-                                     "take",        "Ctrl-C on",   "look",
+                                     "expect",      "give",        "title ls",
+                                     "started",     "run ls",      "finished;2",
+                                     "remember ls", "take",        "Ctrl-C on",
+                                     "look",        "Ctrl-C off",  "title /home",
+                                     "prompt",      "Ctrl-C on",   "look",
                                      "Ctrl-C off",  "title /home", "prompt",
-                                     "Ctrl-C on",   "look",        "Ctrl-C off",
-                                     "title /home", "prompt",      "give",
-                                     "end" });
+                                     "give",        "end" });
     CHECK(fixture.session.ended == TerminalState::Present);
 
     // The prompt shows how the line before it ended, also after one that was given up.

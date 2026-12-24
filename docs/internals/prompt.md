@@ -155,9 +155,9 @@ These rules hold in every command of a typed line, also behind `&`.
 | `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains). Where exactly one word is needed, see below |
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
 | `>&2`, `1>&2` | the output goes to where the errors go: `outputToErrors` |
-| `\` in front of a character that is no letter and no digit | that character without its meaning: `My\ Files`, `\;`, `\*` |
-| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users` |
-| `\` at the end of a line | the command goes on in the next line |
+| `\` in front of a character that is no letter and no digit | that character without its meaning, as in quotes: `My\ Files`, `\;`, `\*`. In `[…]` and `{…}` it is an error |
+| `\` in front of a letter or digit | an error, as in files, except in a path from a drive such as `C:\Users`, where `\` always separates folders, so one in front of a blank and another word is an error: the path needs quotes. `\\server\share` needs single quotes |
+| `\` at the end of a line | the command goes on in the next line, also behind `&&`, `\|\|` and `;`. Without a next line the input is incomplete |
 | `"…"` | as in a shell: `\` counts only in front of `$`, `` ` ``, `"`, `\` and a line end. Everywhere else it stays, so `"\n"` and `"\."` are two characters each |
 | `#` in front of a word | a comment. `//` and `(*` start none in a command: `echo a //b` has two arguments |
 | `'…'` | literal |
@@ -173,7 +173,7 @@ These rules hold in every command of a typed line, also behind `&`.
 - **`cmd |> f`** is `(& cmd)? |> f`. With a command that acts on the shell itself, such as `cd` or `source`, it is an error.
 - **`cmd | f`** runs the program `f`. If `f` is a function of the user, or the definition of `f` had a mistake, a warning says so. For a function of the library there is none, since `sort` and `head` are programs, too; only if there is no such program, the message shows `| (f)`.
 - **Where exactly one word is needed** (`cd`, `source`, the folder in `ls $DIR |> f`, a parameter in front of `...rest`), `$NAME` as a whole word is that word, also with blanks in it. If it is empty or not set, the command does not start, and the error names the variable. (`cd $HOME` is a habit, and in other shells an empty variable goes to the home folder without a word) `$(…)` there is an error that shows it in quotes: `cd "$(pwd)"`.
-- **Here-documents.** `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. `<<< word` gives the word and a line break; `<<< (expr)` works too. All of them are for the first stage only, and only one per command. (the tree has one `input`)
+- **Here-documents.** At the prompt, `<<` or `<<-` right in front of a word or quote starts one wherever it stands outside of strings and comments; to compose functions, write a blank behind `<<`. Where no here-document can stand, its lines are text all the same and the part is refused. `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. Without quotes, a `\` at the end of a line joins it with the next one, which then is not `EOF`. `<<< word` gives the word and a line break; `<<< (expr)` works too. A `$(…)` in it that fails stops the command, as one in an argument does. The word behind `<<` cannot be a number, quotes are around all of it or none of it, and `0<<` is an error. All of them are for the first stage only, and only one per command. The input is computed before the arguments, as for `xs |> cmd`; it shows only if two `$(…)` of one command have effects on each other. (the tree has one `input`)
 
 ### D4. Commands that the front end rewrites
 
