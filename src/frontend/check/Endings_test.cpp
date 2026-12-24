@@ -309,6 +309,75 @@ TEST_CASE("Endings: what stands in front of a && or || decides like a condition"
     }));
 }
 
+TEST_CASE("Endings: where one of two conditions is enough, both have to limit a number")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 || k then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if k || n > 0 then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n > 0 || true then f (n - 1) else 0", "f NotShown" },
+        { "let rec f (n: i64) (m: i64): i64 = if n > 0 || m > 0 then f (n - 1) m else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if n <= 0 && k then 0 else f (n - 1) k", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if !(n <= 0 && k) then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 =\n    match n > 0 || k with\n    | true -> f (n - 1) k\n"
+          "    | false -> 0",
+          "f NotShown" },
+        { "let rec f (n: i64) (k: bool): bool = (n > 0 || k) && f (n - 1) k", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 || k then g (n - 1) k else 0\n"
+          "and g (n: i64) (k: bool): i64 = f n k",
+          "f NotShown, g NotShown" },
+        // On the same side, or on every side.
+        { "let rec f (n: i64) (m: i64): i64 = if n > 0 || n > m then f (n - 1) m else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n == 0 || n > 5 then f (n - 1) else 0", "f WaitsForProof" },
+        { "let rec f (n: i64): i64 = if n == 0 || n > 5 then f (n + 1) else 0", "f NotShown" },
+        { "let rec f (n: i64): i64 = if n < 0 || n > 9 then f (n - 1) else 0", "f NotShown" },
+        // `&&` in `||`, and the other way round.
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 && k || n > 3 then f (n - 1) k else 0",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (k: bool): i64 = if n > 0 && k || k then f (n - 1) k else 0", "f NotShown" },
+        { "let rec f (n: i64) (k: bool): i64 = if (n > 0 || k) && n > 1 then f (n - 1) k else 0",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (k: bool): i64 = if (n > 0 || k) && n < 9 then f (n - 1) k else 0",
+          "f NotShown" },
+    }));
+}
+
+TEST_CASE("Endings: behind an arm of a match, either its pattern or its guard was wrong")
+{
+    check(std::to_array<Sample>({
+        { "let rec f (n: i64) (b: bool): i64 =\n    match b with\n    | true when n <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n with\n    | 0 when b -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (m: i64): i64 =\n    match n with\n    | 0 when n < m -> 0\n"
+          "    | _ -> f (n - 1) m",
+          "f WaitsForProof" },
+        // A tuple does not fit if one of its elements does not.
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | 0, true -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | _, true -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | 0, _ -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | (0, _) | (_, true) -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n"
+          "    | (0, _) | (_, true) -> f (n - 1) b\n    | _ -> 0",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | x, true when x <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f NotShown" },
+        { "let rec f (n: i64) (b: bool): i64 =\n    match n, b with\n    | x, _ when x <= 0 -> 0\n"
+          "    | _ -> f (n - 1) b",
+          "f WaitsForProof" },
+    }));
+}
+
 TEST_CASE("Endings: a loop that counts away from its bound does not end")
 {
     check(std::to_array<Sample>({

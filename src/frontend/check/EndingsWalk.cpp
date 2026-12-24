@@ -610,9 +610,12 @@ namespace
             if (binary->op == syntax::BinaryOp::And || binary->op == syntax::BinaryOp::Or)
             {
                 auto limits = limitsIn(*binary->left, holds);
-                limits.append_range(limitsIn(*binary->right, holds));
+                auto const right = limitsIn(*binary->right, holds);
                 // Both sides are true in `a && b`, and false in `a || b` if that is false.
-                return (binary->op == syntax::BinaryOp::And) == holds ? limits : eitherOf(limits);
+                if ((binary->op == syntax::BinaryOp::And) != holds)
+                    return eitherOf(limits, right);
+                add(limits, right);
+                return limits;
             }
             if (!isComparison(binary->op))
                 return mentionedIn(expr);
@@ -657,25 +660,39 @@ namespace
             return limits;
         }
 
-        /// @param limits What two conditions say.
-        /// @return What is known about the parameters if one of the two is true. Two different sides are an
-        ///         unknown one.
-        [[nodiscard]] static std::vector<Limit> eitherOf(std::vector<Limit> const& limits)
+        /// @param first What one condition says.
+        /// @param second What another one says.
+        /// @return What is known about the parameters if one of the two is true. A parameter can count in a
+        ///         direction only if both limit it there.
+        [[nodiscard]] static std::vector<Limit> eitherOf(std::vector<Limit> const& first,
+                                                         std::vector<Limit> const& second)
         {
-            auto merged = std::vector<Limit> {};
-            for (auto const& limit: limits | std::views::filter(&Limit::isOfParameter))
-                if (auto const found = std::ranges::find(merged, limit.parameter, &Limit::parameter);
-                    found == merged.end())
-                    merged.push_back({ .parameter = limit.parameter, .bound = limit.bound });
-                else if (found->bound != limit.bound)
-                    found->bound = Bound::Unknown;
-            return merged;
+            auto both = std::vector<Limit> {};
+            for (auto const& limit: first | std::views::filter(&Limit::isOfParameter))
+            {
+                auto const isLimitedFor = [&](SizeRelation step) {
+                    auto const size = Size { .relation = step, .parameter = *limit.parameter };
+                    return isLimitedBy(first, size) && isLimitedBy(second, size);
+                };
+                auto const isLimitedDown = isLimitedFor(SizeRelation::Less);
+                auto const isLimitedUp = isLimitedFor(SizeRelation::More);
+                if (isLimitedDown || isLimitedUp)
+                    add(both,
+                        { { .parameter = limit.parameter,
+                            .bound = isLimitedDown && isLimitedUp ? Bound::Unknown
+                                     : isLimitedDown              ? Bound::Above
+                                                                  : Bound::Below } });
+            }
+            return both;
         }
 
         /// @return Whether a parameter that counts gets to a limit that decides about the current part.
-        [[nodiscard]] bool isLimited(Size size) const
+        [[nodiscard]] bool isLimited(Size size) const { return isLimitedBy(_limits, size); }
+
+        /// @return Whether one of some limits stops a parameter that counts.
+        [[nodiscard]] static bool isLimitedBy(std::vector<Limit> const& limits, Size size)
         {
-            return std::ranges::any_of(_limits, [&](Limit const& limit) {
+            return std::ranges::any_of(limits, [&](Limit const& limit) {
                 return limit.parameter == size.parameter && leadsTo(size.relation, limit.bound);
             });
         }
@@ -917,15 +934,12 @@ namespace
             for (auto const& arm: arms)
             {
                 bind(*arm.pattern, value);
-                auto const isAny = fitsAll(*arm.pattern);
+                auto const limitsIf = [&](bool fits) {
+                    return subject == nullptr ? std::vector<Limit> {}
+                                              : limitsOfPattern(*subject, *arm.pattern, fits);
+                };
                 auto limits = others;
-                if (!isAny && subject != nullptr)
-                {
-                    add(limits, limitsOfPattern(*subject, *arm.pattern, true));
-                    // Without its guard, the pattern fits in the next arms too, or not.
-                    add(others,
-                        arm.guard ? mentionedIn(*subject) : limitsOfPattern(*subject, *arm.pattern, false));
-                }
+                add(limits, limitsIf(true));
                 visitLimited(limits, [&] {
                     if (!arm.guard)
                     {
@@ -935,20 +949,24 @@ namespace
                     visit(*arm.guard);
                     visitLimited(limitsIn(*arm.guard, true), [&] { visit(*arm.body); });
                 });
+                // The next arms run if the pattern did not fit, or if the guard is false.
                 if (!arm.guard)
-                    continue;
-                // The next arms run if the guard is false, or if the pattern did not fit.
-                for (auto limit: limitsIn(*arm.guard, false))
-                {
-                    limit.bound = isAny ? limit.bound : Bound::Unknown;
-                    add(others, { limit });
-                }
+                    add(others, limitsIf(false));
+                else if (fitsAll(*arm.pattern))
+                    add(others, limitsIn(*arm.guard, false));
+                else
+                    add(others, eitherOf(limitsIf(false), limitsIn(*arm.guard, false)));
             }
         }
 
         /// @return Whether a pattern matches every value and so tells nothing about it.
         [[nodiscard]] static bool fitsAll(syntax::Pattern const& pattern)
         {
+            if (auto const* const as = std::get_if<syntax::AsPattern>(&pattern.node))
+                return fitsAll(*as->pattern);
+            if (auto const* const tuple = std::get_if<syntax::TuplePattern>(&pattern.node))
+                return std::ranges::all_of(tuple->elements,
+                                           [](syntax::PatternPtr const& each) { return fitsAll(*each); });
             return std::holds_alternative<syntax::NamePattern>(pattern.node)
                    || std::holds_alternative<syntax::WildcardPattern>(pattern.node);
         }
@@ -959,10 +977,43 @@ namespace
                                                          syntax::Pattern const& pattern,
                                                          bool fits)
         {
-            auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
-            auto const* const truth =
-                literal == nullptr ? nullptr : std::get_if<syntax::BoolLit>(&literal->literal->node);
-            return truth == nullptr ? mentionedIn(subject) : limitsIn(subject, truth->value == fits);
+            // What always fits tells nothing, and nothing comes behind it.
+            if (fitsAll(pattern))
+                return {};
+            if (auto const* const as = std::get_if<syntax::AsPattern>(&pattern.node))
+                return limitsOfPattern(subject, *as->pattern, fits);
+
+            auto all = std::vector<std::vector<Limit>> {};
+            auto const* const alternatives = std::get_if<syntax::OrPattern>(&pattern.node);
+            auto const* const elements = std::get_if<syntax::TuplePattern>(&pattern.node);
+            auto const* const values = std::get_if<syntax::Tuple>(&inside(subject).node);
+            if (alternatives != nullptr)
+            {
+                for (auto const& alternative: alternatives->alternatives)
+                    all.push_back(limitsOfPattern(subject, *alternative, fits));
+            }
+            else if (elements != nullptr && values != nullptr
+                     && elements->elements.size() == values->elements.size())
+            {
+                for (auto const& [element, each]: std::views::zip(values->elements, elements->elements))
+                    if (!fitsAll(*each))
+                        all.push_back(limitsOfPattern(*element, *each, fits));
+            }
+            else
+            {
+                auto const* const literal = std::get_if<syntax::LiteralPattern>(&pattern.node);
+                auto const* const truth =
+                    literal == nullptr ? nullptr : std::get_if<syntax::BoolLit>(&literal->literal->node);
+                return truth == nullptr ? mentionedIn(subject) : limitsIn(subject, truth->value == fits);
+            }
+            // All elements of a tuple have to fit, but only one alternative.
+            auto limits = std::move(all.front());
+            for (auto const& more: all | std::views::drop(1))
+                if ((elements != nullptr) == fits)
+                    add(limits, more);
+                else
+                    limits = eitherOf(limits, more);
+            return limits;
         }
 
         Value visitExpr(syntax::Expr const& /*expr*/, syntax::Comprehension const& node)
