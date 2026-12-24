@@ -19,6 +19,7 @@ add_subdirectory(endo-test)
 
 if(NOT EMSCRIPTEN)
     add_subdirectory(platform)
+    add_subdirectory(verifier)
     add_subdirectory(http)
     add_subdirectory(commands)
     add_subdirectory(runtime)

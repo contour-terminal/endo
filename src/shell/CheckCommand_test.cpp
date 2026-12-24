@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <ostream>
 #include <ranges>
 #include <sstream>
@@ -32,6 +33,7 @@
 #include <frontend/check/AliasingFileSystem_testing.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <nlohmann/json.hpp>
+#include <verifier/Solver.hpp>
 
 using namespace endo::check;
 using core::platform::testing::InMemoryFileSystem;
@@ -78,7 +80,8 @@ constexpr auto Correct = "let ratio (a: i64) (b: i64): i64\n"
                          "    file\n";
 
 /// A correct program without a tree, and with one clause.
-constexpr auto NotSupported = "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n";
+constexpr auto NotSupported =
+    "let p: option<Port<5>> = tryPort 1\ntype Port<'n: i64> = i64 where self > 'n\nprintln p\n";
 
 constexpr auto WithTypeError = "let x: i64 = \"a\"\nprintln x\n";
 constexpr auto TypeErrorPlace = std::string_view { ":1:14\n  | let x: i64 = \"a\"\n                 ^^^\n" };
@@ -143,8 +146,7 @@ TEST_CASE("CheckCommand: the summary of a correct file")
     CHECK(outcome.err.empty());
     CHECK(outcome.out
           == complete("ok: 1 file, no errors\n"
-                      "not verified: 4 places still need a proof\n"
-                      "waiting for a proof: 1 clause\n"
+                      "not verified: 5 places still need a proof\n"
                       "manual resources: 1\n"));
     CHECK(outcome.status == 0);
 }
@@ -268,9 +270,10 @@ TEST_CASE("CheckCommand: a name that nothing uses")
 TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
 {
     auto files = InMemoryFileSystem {};
-    files.addFile("/p/a.endo",
-                  "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n"
-                  "let p = tryPort 1\ntype Port = i64 where self > 0\nprintln p\n");
+    files.addFile(
+        "/p/a.endo",
+        "let f (a: i64) (b: i64): i64 = a / b\nprintln (f 6 2)\n"
+        "let p: option<Port<5>> = tryPort 1\ntype Port<'n: i64> = i64 where self > 'n\nprintln p\n");
     auto const outcome = run(files, { "/p/a.endo" });
     CHECK(outcome.err.empty());
     CHECK(
@@ -286,9 +289,9 @@ TEST_CASE("CheckCommand: what is not supported yet has a line of its own")
     CHECK(
         run(files, { "/p" }).out
         == complete("ok: 2 files, no errors\n"
-                    "not verified: at least 4 places still need a proof, 1 file has no tree yet\n"
+                    "not verified: at least 5 places still need a proof, 1 file has no tree yet\n"
                     "not supported yet: 'try' in front of the name of a type; there may be more inside them\n"
-                    "waiting for a proof: 2 clauses\n"
+                    "waiting for a proof: 1 clause\n"
                     "manual resources: 1\n"));
 }
 
@@ -306,7 +309,7 @@ TEST_CASE("CheckCommand: what is not supported yet is named, not counted")
 {
     auto files = InMemoryFileSystem {};
     files.addFile("/p/a.endo",
-                  "let p = tryPort 1\nlet q = tryPort 2\ntype Port = i64 where self > 0\n"
+                  "let p: option<Port<5>> = tryPort 1\ntype Port<'n: i64> = i64 where self > 'n\n"
                   "let opened (): FileHandle = unreachable\nlet use (a as b) = opened ()\n");
     CHECK(run(files, { "/p" })
               .out.contains("\nnot supported yet: 'let use' that takes a value apart at the top level, 'try' "
@@ -339,11 +342,11 @@ TEST_CASE("CheckCommand: text that cannot be parsed can hide clauses")
     // What can be parsed in another file is counted.
     files.addFile("/p/b.endo", Correct);
     CHECK(run(files, { "/p" }).out
-          == complete("failed: 2 files, 1 error\n"
-                      "not verified: at least 4 places still need a proof, errors in 1 file\n"
-                      "not supported yet: unknown, errors in 1 file\n"
-                      "waiting for a proof: at least 1 clause, errors in 1 file\n"
-                      "manual resources: at least 1, errors in 1 file\n"));
+          == complete(
+              "failed: 2 files, 1 error\n"
+              "not verified: at least 5 places still need a proof, errors in 1 file\n"
+              "not counted because of errors in 1 file: kinds not supported yet, what waits for a proof\n"
+              "manual resources: at least 1, errors in 1 file\n"));
 
     // Only what has the same reason shares a line.
     files.addFile("/p/b.endo", WithTypeError);
@@ -653,15 +656,15 @@ TEST_CASE("CheckCommand: JSON")
 
     auto const& correct = reports.at(0);
     CHECK(correct.at("diagnostics").empty());
-    CHECK(correct.at("duties").size() == 4);
+    CHECK(correct.at("duties").size() == 5);
     CHECK(correct.at("dutiesKnown") == true);
     CHECK(correct.at("manual").size() == 1);
     CHECK(correct.at("kindsNotSupported").empty());
     CHECK(correct.at("kindsNotSupportedKnown") == true);
     CHECK(report.at("modulesKnown") == true);
-    REQUIRE(correct.at("waiting").size() == 1);
-    CHECK(correct.at("waiting").at(0).at("what") == "requires");
-    CHECK(correct.at("waiting").at(0).at("line") == 2);
+    CHECK(correct.at("duties").at(0).at("kind") == "requires");
+    CHECK(correct.at("duties").at(0).at("line") == 2);
+    CHECK(correct.at("waiting").empty());
 
     auto const& faulty = reports.at(1);
     CHECK(faulty.at("dutiesKnown") == false);
@@ -810,7 +813,7 @@ TEST_CASE("CheckCommand: effects have one line for each question")
                   "println (fib (half 9))\n");
     auto const outcome = run(files, { "/p/count.endo" }, withEffects());
     CHECK(outcome.err.empty());
-    CHECK(outcome.out.ends_with("waiting for a proof: 1 clause, 2 loops or recursions\n"
+    CHECK(outcome.out.ends_with("waiting for a proof: 2 loops or recursions\n"
                                 "  /p/count.endo:4:1: whether this loop ends\n"
                                 "  /p/count.endo:9:9: whether 'fib' ends\n"));
     auto const report = nlohmann::json::parse(run(files, { "/p/count.endo", "--json" }, withEffects()).out);
@@ -819,11 +822,10 @@ TEST_CASE("CheckCommand: effects have one line for each question")
     CHECK(file.at("effects") == nlohmann::json { "console" });
     CHECK(file.at("effectsKnown") == true);
     CHECK(file.at("waitingKnown") == true);
-    REQUIRE(file.at("waiting").size() == 3);
+    REQUIRE(file.at("waiting").size() == 2);
     CHECK(file.at("waiting").at(0).at("what") == "loop");
-    CHECK(file.at("waiting").at(1).at("what") == "requires");
-    CHECK(file.at("waiting").at(2).at("what") == "recursion");
-    CHECK(file.at("waiting").at(2).at("name") == "fib");
+    CHECK(file.at("waiting").at(1).at("what") == "recursion");
+    CHECK(file.at("waiting").at(1).at("name") == "fib");
 }
 
 TEST_CASE("CheckCommand: files that may do anything or never finish")
@@ -1293,4 +1295,127 @@ TEST_CASE("ModuleFolders: which, and in which order")
     CHECK(endo::moduleFolders({}, FakeEnvironment { { { "HOME", "" } } }, "/share/modules")
           == Folders { "/share/modules" });
     CHECK(endo::moduleFolders({}, FakeEnvironment {}, "").empty());
+}
+
+namespace
+{
+
+/// Gives the same verdict for every question, and counts them.
+class ScriptedSolver final: public endo::verifier::Solver
+{
+  public:
+    ScriptedSolver(endo::verifier::Verdict verdict, int& questions):
+        _verdict { std::move(verdict) }, _questions { questions }
+    {
+    }
+
+    [[nodiscard]] std::string identity() const override { return "scripted"; }
+
+    [[nodiscard]] std::expected<endo::verifier::Verdict, endo::verifier::SolverError> decide(
+        endo::verifier::Terms const& /*terms*/, endo::verifier::Question const& /*question*/) override
+    {
+        ++_questions;
+        return _verdict;
+    }
+
+  private:
+    endo::verifier::Verdict _verdict;
+    int& _questions;
+};
+
+/// @return Settings with a solver that always says the same.
+[[nodiscard]] CheckSettings withSolver(endo::verifier::Verdict const& verdict, int& questions)
+{
+    auto settings = CheckSettings {};
+    settings.openSolver = [&questions, verdict] {
+        return std::make_unique<ScriptedSolver>(verdict, questions);
+    };
+    return settings;
+}
+
+} // namespace
+
+TEST_CASE("CheckCommand: what is proven")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "uses console\nlet half (n: i64): i64 = n / 2\nprintln (half 4)\n");
+    auto questions = 0;
+
+    auto const proven = withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, questions);
+    auto const good = run(files, { "/p/a.endo", "--prove" }, proven);
+    CHECK_THAT(good.err, Catch::Matchers::IsEmpty());
+    CHECK(good.out == "ok: 1 file, no errors\nproven: 2 places cannot fail\n");
+    CHECK(good.status == 0);
+    CHECK(questions > 0);
+
+    // Only who asks for it waits for a solver.
+    questions = 0;
+    CHECK(run(files, { "/p/a.endo" }, proven).out.contains("places still need a proof"));
+    CHECK(questions == 0);
+}
+
+TEST_CASE("CheckCommand: what is not proven is an error")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let div (a: u8) (b: u8): u8 = a / b\n");
+    auto questions = 0;
+
+    auto const wrong =
+        run(files,
+            { "/p/a.endo", "--prove" },
+            withSolver({ .answer = Answer::Disproven,
+                         .example = { { .name = "a", .value = "1" }, { .name = "b", .value = "0" } },
+                         .reason = {} },
+                       questions));
+    CHECK(wrong.err
+          == "error: this can divide by zero, for example with a = 1, b = 0\n"
+             "  --> /p/a.endo:1:31\n"
+             "  | let div (a: u8) (b: u8): u8 = a / b\n"
+             "                                  ^^^^^\n"
+             "  fix: look first whether the divisor is 0\n");
+    CHECK(wrong.out.starts_with("failed: 1 file, 1 error\n"));
+    CHECK(wrong.status == 1);
+
+    // A solver that gives up proves nothing.
+    auto const open = run(
+        files,
+        { "/p/a.endo", "--prove", "--json" },
+        withSolver({ .answer = Answer::Unknown, .example = {}, .reason = "it took too long" }, questions));
+    CHECK(open.status == 1);
+    CHECK(nlohmann::json::parse(open.out).at("files").at(0).at("diagnostics").at(0).at("message")
+          == "nothing proves that this cannot divide by zero: it took too long");
+
+    // Nor does one that is not there.
+    auto const missing = run(files, { "/p/a.endo", "--prove" }, CheckSettings {});
+    CHECK(missing.status == 2);
+    CHECK(missing.err.contains("needs the solver Z3"));
+}
+
+TEST_CASE("CheckCommand: what no proof is about is an error too")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    auto questions = 0;
+    auto const proven = withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, questions);
+    auto const outputFor = [&](std::string_view source) {
+        REQUIRE(files.writeFile("/p/a.endo", std::string { source }).has_value());
+        auto const outcome = run(files, { "/p/a.endo", "--prove" }, proven);
+        CHECK(outcome.status == (outcome.err.empty() ? 0 : 1));
+        return outcome.err.substr(0, outcome.err.find('\n'));
+    };
+
+    // A loop that seems to end, without a measure and with one
+    constexpr auto Loop = std::string_view { "let f (n: i64) =\n    let mut k = n\n    while k > 0 do\n" };
+    CHECK(outputFor(std::format("{}        k <- k - 1\n    k\n", Loop))
+          == "error: nothing proves that this loop ends");
+    CHECK(outputFor(std::format("{}        decreases k\n        k <- k - 1\n    k\n", Loop)).empty());
+    CHECK(outputFor("let rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)\n")
+          == "error: nothing proves that 'f' ends");
+    // Who says so may go on for ever.
+    CHECK(outputFor("let rec f (n: i64): i64 uses diverge\n  = f (n + 1)\n").empty());
+    // Conditions that the running program does not check either
+    CHECK(outputFor("let f (xs: list<(i64 where self > 0)>) = xs\n")
+          == "error: nothing can be proven here, since a condition is not checked yet");
 }
