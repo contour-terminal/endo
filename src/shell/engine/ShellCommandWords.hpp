@@ -34,7 +34,8 @@ using RegisteredCompletion = std::function<RegisteredAnswer(
     std::string const& command, std::vector<std::string> const& arguments, std::string const& prefix)>;
 
 /// Offers what today's completers know about commands: programs, files, options and earlier lines. It tells
-/// them what the place is, so they do not read the line for that.
+/// them what the place is, so they do not read the line for that. It also knows the variables of the
+/// environment.
 class ShellCommandWords final: public CommandWords
 {
   public:
@@ -75,6 +76,10 @@ class ShellCommandWords final: public CommandWords
     /// @return Files, written so that none is an option or the home directory.
     [[nodiscard]] std::vector<CompletionItem> filesFor(CompletionContext const& context);
 
+    /// @return The variables of the environment, with their values unless one looks like a secret.
+    [[nodiscard]] std::vector<CompletionItem> variablesFor(ide::CompletionSpot const& spot) const;
+
+    core::platform::ProcessEnvironment const& _environment;
     std::unique_ptr<ProcessProvider> _processes;                 ///< For the names of running programs.
     PathCommandIndex _programs;                                  ///< The programs in the search path.
     std::vector<std::unique_ptr<CompletionProvider>> _providers; ///< In the order in which they are asked.

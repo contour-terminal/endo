@@ -83,11 +83,12 @@ class CommandWords
     CommandWords& operator=(CommandWords&&) = delete;
     virtual ~CommandWords() = default;
 
-    /// @param spot A place of the kind Program, Argument or Path.
+    /// @param spot A place of the kind Program, Argument, Path or Variable.
     /// @param text The line.
     /// @param cursor The byte offset of the place.
     /// @param purpose What they are for.
-    /// @return Programs, files, options and what functions of the user offer; each replaces the whole word.
+    /// @return Programs, files, options, variables and what functions of the user offer; each replaces the
+    ///         whole word.
     [[nodiscard]] virtual std::vector<core::tui::completer::CompletionItem> complete(
         ide::CompletionSpot const& spot, std::string_view text, std::size_t cursor, Purpose purpose) = 0;
 

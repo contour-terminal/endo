@@ -104,6 +104,11 @@ namespace
     }
 } // namespace
 
+bool isVariableOfOtherShells(std::string_view name) noexcept
+{
+    return std::ranges::contains(ShellVariables, name, &ShellVariable::name);
+}
+
 /// @return Whether the current token stands for a text that is known only when the line runs.
 bool Parser::startsExpansion() const noexcept
 {
