@@ -143,7 +143,7 @@ void EffectPlaces::look(Node const& node)
     {
         if (auto const* const lambda = std::get_if<syntax::Lambda>(&node.node))
         {
-            addParameters(lambda->parameters, node.range);
+            addParameters(lambda->parameters, lambda->clauses, node.range);
             addResult(lambda->type.get());
         }
         if (std::holds_alternative<syntax::Name>(node.node)
@@ -179,19 +179,22 @@ void EffectPlaces::add(syntax::Binding const& binding,
         { .binding = &binding, .name = name, .path = path, .reach = reach, .column = column, .kind = kind });
     if (binding.clauses.uses)
         _lists.push_back(&*binding.clauses.uses);
-    addParameters(binding.parameters, binding.range);
+    addParameters(binding.parameters, binding.clauses, binding.range);
     if (!binding.parameters.empty())
         addResult(binding.type.get());
 }
 
-void EffectPlaces::addParameters(std::span<syntax::Parameter const> parameters, SourceRange const& scope)
+void EffectPlaces::addParameters(std::span<syntax::Parameter const> parameters,
+                                 syntax::Clauses const& clauses,
+                                 SourceRange const& scope)
 {
     for (auto const& parameter: parameters)
         if (auto const* const name = std::get_if<syntax::NamePattern>(&parameter.pattern->node))
             _parameters.push_back({ .name = name->name,
                                     .pattern = parameter.pattern->id,
                                     .scope = scope,
-                                    .type = parameter.type.get() });
+                                    .type = parameter.type.get(),
+                                    .clauses = &clauses });
 }
 
 void EffectPlaces::addFields(syntax::TypeDecl const& declaration)

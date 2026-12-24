@@ -236,7 +236,7 @@ TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
             names.insert(name);
             auto const* const builtin = codegen::findBuiltin(name);
             REQUIRE(builtin != nullptr);
-            // `length` and `append` have faster code elsewhere.
+            // `append` has faster code elsewhere.
             if (builtin->home != codegen::BuiltinHome::Library)
                 continue;
             CHECK(builtin->module == codegen::libraryModuleOf(tree.fileName()));
@@ -300,5 +300,6 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     CHECK(outcomeOf("type Port<'n: i64> = i64 where self > 'n\nlet p: option<Port<5>> = tryPort 1")
               .starts_with("rejected 1\n/w/t.endo:2:"));
     // Those that only the code generator refuses.
-    CHECK(kindOf("let mut x: (i64 where self > 0) = 5\nprintln x") == program::RejectionKind::NotSupported);
+    CHECK(kindOf("let x: list<(i64 where self > 0)> = [5]\nprintln x")
+          == program::RejectionKind::NotSupported);
 }

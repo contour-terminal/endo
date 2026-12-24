@@ -125,7 +125,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Unreachable const& /*nod
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Lambda const& node, Position /*position*/)
 {
-    return lambda(node.parameters, *node.body, typeOf(expr), expr.range, nullptr, node.type);
+    return lambda(partsOf(node, nullptr), typeOf(expr), expr.range);
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, Position /*position*/)

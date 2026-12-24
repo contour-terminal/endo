@@ -24,6 +24,7 @@ struct FunctionParts
 {
     std::span<syntax::Parameter const> parameters; ///< Its parameters.
     syntax::TypeExpr const* result = nullptr;      ///< The type of its result; null if not written.
+    syntax::Clauses const* clauses = nullptr;      ///< What the types of a `fun` ask for; null if it is none.
     syntax::Binding const* definition = nullptr;   ///< The definition that it is all of; null if none.
     syntax::Expr const* body = nullptr;            ///< What it computes.
 };
@@ -33,6 +34,13 @@ struct FunctionParts
 /// The
 ///         clauses of such a definition belong to that `fun`.
 [[nodiscard]] syntax::Expr const* wholeLambda(syntax::Binding const& definition);
+
+/// @return The parts of a `fun`.
+/// @param definition The definition that it is all of; null if none.
+[[nodiscard]] FunctionParts partsOf(syntax::Lambda const& function, syntax::Binding const* definition);
+
+/// @return The parts of the function that a definition with parameters makes.
+[[nodiscard]] FunctionParts partsOf(syntax::Binding const& definition);
 
 /// @return The clauses that belong to a function, without those of functions inside it.
 [[nodiscard]] ClauseKinds clausesOf(FunctionParts const& function);

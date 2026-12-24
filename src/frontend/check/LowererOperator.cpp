@@ -199,14 +199,17 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
         {
             // The right side can define names, so nothing may point into `names` any more.
             auto const local = known->second;
-            auto const value = lower(*node.right);
+            auto const variable = _body.variables.find(source->local);
+            auto const value =
+                assignedValue(*node.right, variable == _body.variables.end() ? nullptr : variable->second);
             return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { value });
         }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
     {
-        auto const assignment =
-            add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { lower(*node.right) });
+        auto const value =
+            assignedValue(*node.right, _topLevel.at(std::to_underlying(topLevel->binding)).clauses);
+        auto const assignment = add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { value });
         if (_topLevel.at(std::to_underlying(topLevel->binding)).exportedAs.empty())
             return assignment;
         // Programs that are started from here on see the new value.

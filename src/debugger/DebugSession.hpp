@@ -59,8 +59,11 @@ struct Stop
 {
     StopReason reason {};               ///< Why.
     std::optional<uint32_t> breakpoint; ///< The Breakpoint::id, if it is for one.
+    /// What was wrong with the condition of the breakpoint, so that the program stops in any case; else
+    /// empty.
+    std::string problem;
 
-    /// Equal when both are.
+    /// Equal when all are.
     [[nodiscard]] bool operator==(Stop const&) const = default;
 };
 
@@ -73,6 +76,59 @@ enum class ResumeKind : uint8_t
     StepOut,  ///< Until the function has returned to its caller.
 };
 
+/// How the number of times that a breakpoint was reached is compared.
+enum class HitComparison : uint8_t
+{
+    Equal,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Multiple, ///< It is a multiple of the number.
+};
+
+/// How often a breakpoint has to be reached.
+struct HitRule
+{
+    HitComparison comparison {}; ///< How to compare.
+    uint32_t number = 0;         ///< With what; not 0 for Multiple.
+
+    /// Equal when both are.
+    [[nodiscard]] bool operator==(HitRule const&) const = default;
+};
+
+/// @param rule A rule.
+/// @param hits How often a breakpoint was reached, this time included.
+/// @return Whether it counts this time.
+[[nodiscard]] constexpr bool isMet(HitRule const& rule, uint32_t hits) noexcept
+{
+    switch (rule.comparison)
+    {
+        case HitComparison::Equal: return hits == rule.number;
+        case HitComparison::Less: return hits < rule.number;
+        case HitComparison::LessOrEqual: return hits <= rule.number;
+        case HitComparison::Greater: return hits > rule.number;
+        case HitComparison::GreaterOrEqual: return hits >= rule.number;
+        case HitComparison::Multiple: return rule.number != 0 && hits % rule.number == 0;
+    }
+    return true;
+}
+
+/// A breakpoint that the user wants.
+struct WantedBreakpoint
+{
+    uint32_t line = 0; ///< The line.
+    /// An expression that has to be true; empty for none. If it is wrong or fails, the program stops, and
+    /// Stop::problem says why.
+    std::string condition;
+    std::optional<HitRule> hits; ///< How often it has to be reached with the condition true.
+    /// What to tell instead of stopping, with expressions in braces; empty to stop.
+    std::string logMessage;
+
+    /// Equal when all are.
+    [[nodiscard]] bool operator==(WantedBreakpoint const&) const = default;
+};
+
 /// A breakpoint as it was set.
 struct Breakpoint
 {
@@ -80,7 +136,7 @@ struct Breakpoint
     /// The line it is really at: the one asked for, or the next one with code. Nothing if there is none, or
     /// if the program does not use the file; the program never stops for it then.
     std::optional<uint32_t> line;
-    std::string message; ///< Why it has no line, for a person; empty if it has one.
+    std::string message; ///< Why it has no line, or what is wrong with its condition or message; or empty.
 
     /// Equal when all are.
     [[nodiscard]] bool operator==(Breakpoint const&) const = default;
@@ -172,8 +228,9 @@ enum class Refusal : uint8_t
 /// Who wrote some output.
 enum class OutputKind : uint8_t
 {
-    Output, ///< The program or its commands, to standard output.
-    Errors, ///< The same, to standard error.
+    Output,   ///< The program or its commands, to standard output.
+    Errors,   ///< The same, to standard error.
+    Debugger, ///< The debugger itself, such as the message of a breakpoint.
 };
 
 /// How a program ended.
@@ -233,10 +290,11 @@ class IDebugSession
 
     /// Sets the breakpoints of a file, instead of those it had. At any time, also while the program runs.
     /// @param file The file, as the editor calls it.
-    /// @param lines The lines. Two can lead to the same line with code; both have it then.
-    /// @return One for each of @p lines, in their order.
-    [[nodiscard]] virtual std::vector<Breakpoint> setBreakpoints(std::filesystem::path const& file,
-                                                                 std::span<uint32_t const> lines) = 0;
+    /// @param wanted The breakpoints. Two can lead to the same line with code; both have it then, and the
+    ///               program stops if one of them says so. One that was there before goes on counting.
+    /// @return One for each of @p wanted, in their order.
+    [[nodiscard]] virtual std::vector<Breakpoint> setBreakpoints(
+        std::filesystem::path const& file, std::span<WantedBreakpoint const> wanted) = 0;
 
     /// Starts the program.
     /// @return Nothing, or AlreadyStarted.
@@ -267,6 +325,14 @@ class IDebugSession
     /// @return The groups, in the order to show them; none for a frame without a place. NotStopped or
     ///         NoSuchFrame.
     [[nodiscard]] virtual std::expected<std::vector<Scope>, Refusal> scopes(uint32_t frame) = 0;
+
+    /// Computes an expression with the names that a frame can use. It is allowed what has no effects and
+    /// ends, so the program does not notice. A check that fails in it is an answer, too.
+    /// @param frame The frame, 0 being the innermost.
+    /// @param expression The expression, as in the source.
+    /// @return Its value, named as it was written; or why there is none, for a person.
+    [[nodiscard]] virtual std::expected<Variable, std::string> evaluate(uint32_t frame,
+                                                                        std::string_view expression) = 0;
 
     /// Some variables of a scope, or parts of a value.
     /// @param group Which.

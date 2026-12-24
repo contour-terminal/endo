@@ -69,6 +69,8 @@ class SourceClauses
             if (std::holds_alternative<syntax::Lambda>(node.node)
                 || std::holds_alternative<syntax::PlaceholderLambda>(node.node))
                 function = newFunction();
+            if (auto const* const lambda = std::get_if<syntax::Lambda>(&node.node))
+                note(lambda->clauses, function);
         }
         else if constexpr (std::is_same_v<Node, syntax::Stmt>)
         {
@@ -109,6 +111,8 @@ class SourceClauses
         if (lambda != nullptr || !binding.parameters.empty())
             function = newFunction();
         note(binding.clauses, function);
+        if (lambda != nullptr)
+            note(lambda->clauses, function);
         auto const visit = [&](auto const& child) {
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
                 if (&child == binding.body.get() && lambda != nullptr)
@@ -184,7 +188,7 @@ class SourceClauses
     auto diagnostics = Diagnostics { "t.endo" };
     auto file = syntax::parse(std::string { source }, "t.endo", diagnostics);
     // Those in the types of parameters and results are clauses of the function from here on.
-    liftConditions(file);
+    liftConditions(file, typedtree::FileKind::Script);
     return SourceClauses::in(file);
 }
 
@@ -217,7 +221,11 @@ TEST_CASE("Lowering: every clause has a check, or is in the list of its function
           R"((notChecked) (block (cleanup) (if (bool true) (unit) (unreachable (marks (0 requires)))))" },
         { "let x: (i64 where self > 0) = 5",
           R"((block (cleanup) (let 0 "result" (int 5)) (if (compare gt (local 0) (int 0)) (unit) (unreachable (marks (0 ensures)))) (local 0))" },
-        { "let mut x: (i64 where self > 0) = 5", R"((main (notChecked "where"))" },
+        // What is assigned to a variable has to fulfil the condition in its type.
+        { "let mut x: (i64 where self > 0) = 5\nx <- 6",
+          R"((let 1 "" (int 6)) (if (compare gt (local 1) (int 0)) (unit) (unreachable (marks (1 where)))) (local 1))" },
+        { "let f (n: i64) =\n    let mut x: (i64 where self > 0) = 5\n    x <- n\n    x",
+          R"((unreachable (marks (1 where)))) (local 3))" },
         // Definitions with parameters, inside and outside.
         { "let f (n: i64)\n    requires n > 0\n    ensures result > 0\n    decreases n\n  = n",
           R"((let 1 "result" (local 0)) (if (compare gt (local 1) (int 0)) (unit) (unreachable (marks (2 ensures)))) (local 1)))" },
@@ -245,7 +253,14 @@ TEST_CASE("Lowering: every clause has a check, or is in the list of its function
         { "let f (n: i64): (i64 where self > 0) = n",
           R"((let 1 "result" (local 0)) (if (compare gt (local 1) (int 0)) (unit) (unreachable (marks (0 ensures)))))" },
         { "let f (n: i64) = map (fun (x: i64 where self > 0) -> x) [n]",
-          R"((params (1 "x" 0)) (captures) (notChecked "where"))" },
+          R"((params (1 "x" 0)) (captures) (notChecked) (block (cleanup) (if (compare gt (local 1) (int 0)) (unit) (unreachable (marks (0 requires)))) (local 1)))" },
+        { "let f (n: i64) = map (fun (x: i64): (i64 where self > x) -> x) [n]",
+          R"((let 2 "result" (local 1)) (if (compare gt (local 2) (local 1)) (unit) (unreachable (marks (0 ensures)))) (local 2)))" },
+        { "let f = fun (x: i64 where self > 0): (i64 where self > 1) -> x",
+          R"((if (compare gt (local 0) (int 0)) (unit) (unreachable (marks (0 requires)))) (let 1 "result" (local 0)) (if (compare gt (local 1) (int 1)) )" },
+        { "let f (n: i64) =\n    if n > 0 then\n        let h (x: i64 where self > 0) = x\n        h n\n    "
+          "else n",
+          R"((unreachable (marks (0 requires)))))" },
         { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    x",
           R"((let 2 "result" (local 0)) (if (compare gt (local 2) (int 0)) (unit) (unreachable (marks (0 ensures)))) (local 2))" },
         { "let f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },

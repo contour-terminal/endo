@@ -474,6 +474,19 @@ namespace
                                                      .local = local });
         }
 
+        /// Notes that nobody knows with which arguments a function will be called that has no name.
+        void useWithoutName(LambdaExpr const& lambda, Expr const& expr)
+        {
+            if (!_named.contains(&expr))
+                useAsValue(Callee { .tree = _tree,
+                                    .params = lambda.params,
+                                    .body = expr.children.front(),
+                                    .isTransparent = false,
+                                    .group = {},
+                                    .local = {} },
+                           expr.range);
+        }
+
         /// Runs something as if it stood in a function, behind its parameters.
         void inside(Callee const& callee,
                     Contract const& contract,
@@ -1009,6 +1022,8 @@ namespace
 
         TermId evaluate(LetExpr const& kind, Expr const& expr)
         {
+            if (!kind.isMutable)
+                _named.insert(&tree().expr(expr.children.front()));
             auto const value = evaluate(expr.children.front());
             define(kind.local, kind.name, value);
             if (!kind.isMutable && _mode == Mode::Follow)
@@ -1244,7 +1259,8 @@ namespace
                 // Who uses the function has to make sure of a `requires`, see askCaller().
                 _neededMarks.insert(mark);
                 assume(condition);
-                if (kind == MarkKind::Requires)
+                // Inside of what a condition calls, the way there may be one that no program takes.
+                if (kind == MarkKind::Requires && _mode == Mode::Follow && _depth == 0)
                     _lastNeed = Question { .kind = QuestionKind::Contradiction,
                                            .mark = mark,
                                            .path = _state.path,
@@ -1494,6 +1510,7 @@ namespace
 
         TermId evaluate(LambdaExpr const& kind, Expr const& expr)
         {
+            useWithoutName(kind, expr);
             _running.push_back({ .group = {},
                                  .locals = std::exchange(_namesOfNext, {}),
                                  .measure = {},
@@ -1509,6 +1526,8 @@ namespace
 
         TermId evaluate(LetRecExpr const& kind, Expr const& expr)
         {
+            for (auto const child: expr.children)
+                _named.insert(&tree().expr(child));
             for (auto const& [name, child]: std::views::zip(kind.names, expr.children))
                 if (_mode == Mode::Follow)
                     defineFunction(name.local, child);
@@ -1830,6 +1849,7 @@ namespace
         std::set<LocalId> _namesOfNext;       ///< Running::locals for the lambda that comes next.
         std::set<MarkId> _loopMeasures;       ///< The marks of each `decreases` of a loop.
         std::map<LocalId, Callee> _functions; ///< The locals that are a `fun`.
+        std::set<Expr const*> _named;         ///< Each `fun` that is the value of such a local.
         /// For a `for`, the checks behind it.
         std::map<Expr const*, std::vector<Expr const*>> _checksBehind;
         std::set<Expr const*> _provenByLoop;       ///< All of these.

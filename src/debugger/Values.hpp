@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <codegen/DebugTables.hpp>
@@ -28,8 +29,8 @@ inline constexpr auto MaxParts = uint32_t { 1000 };
 /// A type of a module.
 struct TypeOfValue
 {
-    typedtree::TypeTable const* types = nullptr; ///< Never null.
-    typedtree::TypeId id {};                     ///< The type in there.
+    codegen::DebugTables const* tables = nullptr; ///< Those of the module; never null.
+    typedtree::TypeId id {};                      ///< The type in there.
 };
 
 /// A value that has parts to look at. It keeps the value alive, so it has to go before the program goes on.
@@ -47,6 +48,9 @@ struct ShownValue
     std::string text;                    ///< Its value.
     std::optional<ValueWithParts> parts; ///< Nothing if it has none.
 };
+
+/// The value of a variable: nothing in it for `()`, which is no value for WebAssembly.
+using RawValue = std::optional<isoline::api::Value>;
 
 /// Looks at the values of a paused program. Runs no code of the program, and changes nothing that it can see.
 /// To be used only within the IDebugHandler::onStop() that the guest was given to.
@@ -77,6 +81,31 @@ class Values
     [[nodiscard]] std::vector<ShownValue> topLevelValues(uint32_t instance,
                                                          codegen::DebugTables const& tables,
                                                          std::optional<codegen::SourcePlace> main);
+
+    /// @param frame A frame, by its place in PausedGuest::frames().
+    /// @param tables Those of its module.
+    /// @param variable One of its variables.
+    /// @return The value, as long as the innermost api::RootScope; nothing if it has none yet.
+    [[nodiscard]] std::optional<RawValue> valueOf(uint32_t frame,
+                                                  codegen::DebugTables const& tables,
+                                                  codegen::DebugVariable const& variable);
+
+    /// The same for a top-level value.
+    /// @param instance See topLevelValues(), as for the others.
+    [[nodiscard]] std::optional<RawValue> valueOf(uint32_t instance,
+                                                  codegen::DebugTables const& tables,
+                                                  codegen::DebugValue const& value,
+                                                  std::optional<codegen::SourcePlace> main);
+
+    /// @param name What to call it.
+    /// @param type Its type.
+    /// @param value A value.
+    /// @param runtimeType See codegen::DebugVariable::runtimeType.
+    /// @return It, to be shown.
+    [[nodiscard]] ShownValue show(std::string name,
+                                  TypeOfValue const& type,
+                                  RawValue const& value,
+                                  std::string_view runtimeType);
 
     /// @param value A value that this object has shown.
     /// @param first The first part wanted, counted from 0.

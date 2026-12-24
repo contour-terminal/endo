@@ -7,6 +7,7 @@
 #include <variant>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/syntax/Table.hpp>
 
 /// Functions and patterns.
@@ -40,33 +41,34 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
     return result;
 }
 
-ExprId Lowerer::functionBody(Parameters const& parameters,
-                             syntax::Expr const& body,
-                             syntax::Binding const* definition,
-                             TypeId resultType)
+ExprId Lowerer::functionBody(Parameters const& parameters, FunctionParts const& function, TypeId resultType)
 {
-    auto result =
-        definition == nullptr ? lower(body, Position::Tail) : betweenClauses(body, *definition, resultType);
+    auto result = betweenClauses(function, resultType);
     for (auto const& part: parameters.parts | std::views::reverse)
-        result = takeApart(localAt(part.local, part.range), part.pattern, result, body.range);
+        result = takeApart(localAt(part.local, part.range), part.pattern, result, function.body->range);
     return result;
 }
 
-ExprId Lowerer::betweenClauses(syntax::Expr const& body, syntax::Binding const& definition, TypeId result)
+ExprId Lowerer::betweenClauses(FunctionParts const& function, TypeId result)
 {
     using enum syntax::ClauseKind;
-    auto const& clauses = definition.clauses;
+    auto const& body = *function.body;
+    auto const* const own = function.definition == nullptr ? nullptr : &function.definition->clauses;
     auto statements = std::vector<ExprId> {};
-    for (auto const& parameter: definition.parameters)
+    for (auto const& parameter: function.parameters)
         if (std::holds_alternative<syntax::NamePattern>(parameter.pattern->node))
             if (auto const* const target = targetOf(parameter.pattern->id))
-                addKnown(statements, parameter.type, _body.names.at(std::get<LocalRef>(*target).local));
-    addChecks(statements, clauses, Requires);
-    addMeasures(statements, clauses);
+                addKnown(statements, parameter.type.get(), _body.names.at(std::get<LocalRef>(*target).local));
+    for (auto const* const clauses: { own, function.clauses })
+        if (clauses != nullptr)
+            addChecks(statements, *clauses, Requires);
+    if (own != nullptr)
+        addMeasures(statements, *own);
     // In front of a whole `fun`, `result` is not what that gives, see ClauseFinder.
-    if (definition.parameters.empty()
-        || (!std::ranges::contains(clauses.conditions, Ensures, &syntax::Clause::kind)
-            && !conditionOf(definition.type)))
+    auto const* const promises = function.clauses != nullptr ? function.clauses : own;
+    if (promises == nullptr || _promises == Promises::Proven
+        || (!std::ranges::contains(promises->conditions, Ensures, &syntax::Clause::kind)
+            && !conditionOf(function.result)))
     {
         if (statements.empty())
             return lower(body, Position::Tail);
@@ -76,15 +78,15 @@ ExprId Lowerer::betweenClauses(syntax::Expr const& body, syntax::Binding const& 
 
     // The result is looked at behind the body, so nothing in it is a tail call.
     if (!_body.exits.empty())
-        _body.exits.back().promises = &clauses;
+        _body.exits.back().promises = promises;
     auto const value = lower(body, Position::Inner);
     auto const local = newLocal(result);
     statements.push_back(add(typedtree::LetExpr { .local = local, .name = "result", .isMutable = false },
                              _unit,
                              body.range,
                              { value }));
-    addKnown(statements, definition.type, local);
-    addPromises(statements, clauses, local);
+    addKnown(statements, function.result, local);
+    addPromises(statements, *promises, local);
     statements.push_back(localAt(local, body.range));
     return add(typedtree::BlockExpr {}, result, body.range, std::move(statements));
 }
@@ -207,23 +209,13 @@ ExprId Lowerer::lambda(TypeId type,
                { result });
 }
 
-ExprId Lowerer::lambda(std::span<syntax::Parameter const> parameters,
-                       syntax::Expr const& body,
-                       TypeId type,
-                       SourceRange range,
-                       syntax::Binding const* definition,
-                       syntax::TypePtr const& result)
+ExprId Lowerer::lambda(FunctionParts const& function, TypeId type, SourceRange range)
 {
     return lambda(type, range, [&] {
-        leaveOut(clausesOf({
-            .parameters = parameters,
-            .result = result.get(),
-            .definition = definition,
-            .body = &body,
-        }));
-        auto bound = bindParameters(parameters);
+        leaveOut(clausesOf(function));
+        auto bound = bindParameters(function.parameters);
         auto const exit = Exit { .target = {}, .type = resultOf(type, bound.params.size()) };
-        auto const lowered = within(exit, [&] { return functionBody(bound, body, definition, exit.type); });
+        auto const lowered = within(exit, [&] { return functionBody(bound, function, exit.type); });
         return std::pair { std::move(bound.params), lowered };
     });
 }
@@ -347,7 +339,7 @@ ExprId Lowerer::withCheckedParts(ExprId value,
     return add(expr.kind, expr.type, expr.range, std::move(locals));
 }
 
-std::optional<typedtree::Target> Lowerer::conditionOf(syntax::TypePtr const& type)
+std::optional<typedtree::Target> Lowerer::conditionOf(syntax::TypeExpr const* type)
 {
     auto const* const target = type ? targetOf(type->id) : nullptr;
     auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
@@ -358,7 +350,7 @@ std::optional<typedtree::Target> Lowerer::conditionOf(syntax::TypePtr const& typ
     return conditionOf(name->module, name->name);
 }
 
-void Lowerer::addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local)
+void Lowerer::addKnown(std::vector<ExprId>& statements, syntax::TypeExpr const* type, LocalId local)
 {
     if (auto const condition = conditionOf(type))
         statements.push_back(checkThat(fulfils(localAt(local, type->range), *condition, {}, type->range),

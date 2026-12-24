@@ -16,6 +16,7 @@
 #include <streambuf>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <dap/DapServer.hpp>
@@ -255,13 +256,13 @@ TEST_CASE("DapServer.initialize", "[dap]")
     auto const can = editor.ask("initialize", { { "clientID", "vscode" } }).at("body");
     CHECK(can.at("supportsConfigurationDoneRequest") == true);
     CHECK(can.at("supportsTerminateRequest") == true);
-    // What is missing is not offered, so that a client does not show it.
     for (auto const* const name: { "supportsConditionalBreakpoints",
                                    "supportsHitConditionalBreakpoints",
                                    "supportsLogPoints",
-                                   "supportsEvaluateForHovers",
-                                   "supportsSetVariable",
-                                   "supportsRestartRequest" })
+                                   "supportsEvaluateForHovers" })
+        CHECK(can.at(name) == true);
+    // What is missing is not offered, so that a client does not show it.
+    for (auto const* const name: { "supportsSetVariable", "supportsRestartRequest" })
         CHECK_FALSE(can.contains(name));
     // Before the program is known, no breakpoint can be set.
     CHECK(editor.ask("setBreakpoints", { { "source", { { "path", "/a" } } } }).at("message")
@@ -322,28 +323,69 @@ TEST_CASE("DapServer.breakpoints_while_the_program_runs", "[dap]")
     CHECK(editor.setBreakpoints({}).empty());
 }
 
-TEST_CASE("DapServer.what_breakpoints_cannot_do_yet", "[dap]")
+TEST_CASE("DapServer.conditions_hit_counts_and_messages_of_breakpoints", "[dap]")
 {
+    using endo::debugger::HitComparison;
+    using endo::debugger::WantedBreakpoint;
+
     auto program = threeLines();
+    program.problem = "it is no 'bool'";
     auto editor = Editor { program };
     editor.ask("initialize");
     editor.ask("launch", { { "program", Editor::File } });
     auto const answers = editor
                              .ask("setBreakpoints", json::parse(R"({ "source": { "path": "/project/a.endo" },
-                                  "breakpoints": [{ "line": 1, "condition": "x > 1" },
-                                                  { "line": 2, "condition": "", "hitCondition": "5" },
-                                                  { "line": 3, "logMessage": "{x}" },
-                                                  { "line": 3, "condition": "" }] })"))
+                                  "breakpoints": [{ "line": 1, "hitCondition": "often" },
+                                                  { "line": 2, "condition": "x > 1", "hitCondition": "% 5" },
+                                                  { "line": 3, "logMessage": "{x}" }] })"))
                              .at("body")
                              .at("breakpoints");
-    REQUIRE(answers.size() == 4);
-    CHECK_THAT(answers[0].at("message").get<std::string>(), ContainsSubstring("conditions"));
-    CHECK_THAT(answers[1].at("message").get<std::string>(), ContainsSubstring("count"));
-    CHECK_THAT(answers[2].at("message").get<std::string>(), ContainsSubstring("log messages"));
-    CHECK(answers[3].at("verified") == true);
-    // The program does not stop at the others as if they had no condition.
+    REQUIRE(answers.size() == 3);
+    // The program does not stop at it as if it had no condition.
+    CHECK(answers[0].at("verified") == false);
+    CHECK_THAT(answers[0].at("message").get<std::string>(), ContainsSubstring("hit count"));
+    CHECK(answers[1].at("verified") == true);
+    CHECK(program.breakpoints
+          == std::vector {
+              WantedBreakpoint { .line = 2,
+                                 .condition = "x > 1",
+                                 .hits = { { .comparison = HitComparison::Multiple, .number = 5 } },
+                                 .logMessage = {} },
+              WantedBreakpoint { .line = 3, .condition = {}, .hits = std::nullopt, .logMessage = "{x}" } });
+
+    // What is wrong with the condition comes with the stop, and as output.
     editor.ask("configurationDone");
-    CHECK(editor.waitFor("stopped").at("hitBreakpointIds") == json { 103 });
+    auto const stop = editor.waitFor("stopped");
+    CHECK(stop.at("hitBreakpointIds") == json { 102 });
+    CHECK(stop.at("text") == "it is no 'bool'");
+    CHECK(std::ranges::contains(editor.events,
+                                json { { "category", "console" }, { "output", "it is no 'bool'\n" } },
+                                [](json const& event) { return event.value("body", json {}); }));
+}
+
+TEST_CASE("DapServer.evaluates_expressions", "[dap]")
+{
+    auto program = threeLines();
+    auto editor = Editor { program };
+    editor.start({}, { 2 });
+    editor.waitFor("stopped");
+    auto const value = editor.ask("evaluate", { { "expression", "x + 1" }, { "frameId", 1 } }).at("body");
+    CHECK(value.at("result") == "<x + 1>");
+    CHECK(value.at("type") == "i64");
+    CHECK(editor.ask("variables", { { "variablesReference", value.at("variablesReference") } }).at("success")
+          == true);
+    CHECK(editor.ask("evaluate", { { "expression", "x" } }).at("success") == true);
+    auto const refused = editor.ask("evaluate", { { "expression", "x" }, { "frameId", 2 } });
+    CHECK(refused.at("success") == false);
+    CHECK(refused.at("message") == "no value in frame 1");
+}
+
+TEST_CASE("DapServer.breakpoints_on_other_things", "[dap]")
+{
+    auto program = threeLines();
+    auto editor = Editor { program };
+    editor.start({}, { 3 });
+    editor.waitFor("stopped");
 
     CHECK(editor.ask("setExceptionBreakpoints", { { "filters", json::array() } }).at("success") == true);
     CHECK(editor.ask("setFunctionBreakpoints", { { "breakpoints", { { { "name", "f" } } } } })
@@ -521,8 +563,7 @@ TEST_CASE("DapServer.what_it_does_not_do", "[dap]")
     auto editor = Editor { program };
     editor.ask("initialize");
     CHECK_THAT(editor.ask("attach").at("message").get<std::string>(), ContainsSubstring("use 'launch'"));
-    CHECK_THAT(editor.ask("evaluate", { { "expression", "x" } }).at("message").get<std::string>(),
-               ContainsSubstring("cannot evaluate"));
+    CHECK(editor.ask("evaluate", { { "expression", "x" } }).at("message") == "no program was launched");
     CHECK(editor.ask("disassemble").at("message") == "Endo's debugger does not support 'disassemble'");
     CHECK_THAT(editor.ask("launch", { { "program", 5 } }).at("message").get<std::string>(),
                ContainsSubstring("malformed"));

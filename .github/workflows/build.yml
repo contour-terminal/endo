@@ -103,7 +103,13 @@ jobs:
     - name: Build DMG installer
       if: runner.os == 'macOS'
       working-directory: ${{ matrix.build_dir }}
-      run: cpack -G DragNDrop
+      # hdiutil sometimes says "Resource busy" on these machines.
+      run: |
+        for attempt in 1 2 3; do
+          if cpack -G DragNDrop; then exit 0; fi
+          sleep 20
+        done
+        exit 1
 
     - name: Package size
       if: runner.os == 'macOS'

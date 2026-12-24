@@ -153,3 +153,27 @@ TEST_CASE("DapTypes.answers", "[dap]")
     CHECK(json(Variable { .name = "x", .value = "5", .type = "i64", .variablesReference = 0 })
           == json { { "name", "x" }, { "value", "5" }, { "type", "i64" }, { "variablesReference", 0 } });
 }
+
+TEST_CASE("DapMessages.hit_counts", "[dap]")
+{
+    using enum endo::debugger::HitComparison;
+    using Rule = endo::debugger::HitRule;
+    using endo::dap::hitRuleOf;
+    using endo::debugger::isMet;
+
+    CHECK(hitRuleOf("5") == Rule { .comparison = Equal, .number = 5 });
+    CHECK(hitRuleOf(" == 5 ") == Rule { .comparison = Equal, .number = 5 });
+    CHECK(hitRuleOf(">=12") == Rule { .comparison = GreaterOrEqual, .number = 12 });
+    CHECK(hitRuleOf("> 1") == Rule { .comparison = Greater, .number = 1 });
+    CHECK(hitRuleOf("<= 1") == Rule { .comparison = LessOrEqual, .number = 1 });
+    CHECK(hitRuleOf("< 1") == Rule { .comparison = Less, .number = 1 });
+    CHECK(hitRuleOf("%3") == Rule { .comparison = Multiple, .number = 3 });
+    for (auto const* const text: { "", " ", "often", "5 times", "-1", "%0", ">", "99999999999" })
+        CHECK(!hitRuleOf(text));
+
+    CHECK(isMet({ .comparison = Multiple, .number = 3 }, 6));
+    CHECK(!isMet({ .comparison = Multiple, .number = 3 }, 7));
+    CHECK(isMet({ .comparison = GreaterOrEqual, .number = 3 }, 3));
+    CHECK(!isMet({ .comparison = Greater, .number = 3 }, 3));
+    CHECK(!isMet({ .comparison = Less, .number = 3 }, 3));
+}

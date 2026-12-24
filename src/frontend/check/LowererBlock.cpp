@@ -217,18 +217,9 @@ LocalId Lowerer::bindDefinition(syntax::Binding const& binding, bool isMutable)
 ExprId Lowerer::rightSide(syntax::Binding const& binding)
 {
     if (!binding.parameters.empty())
-        return lambda(binding.parameters,
-                      *binding.body,
-                      typeOf(*binding.target),
-                      functionRange(binding),
-                      &binding,
-                      binding.type);
+        return lambda(partsOf(binding), typeOf(*binding.target), functionRange(binding));
     if (auto const* const whole = wholeLambda(binding))
-    {
-        auto const& function = std::get<syntax::Lambda>(whole->node);
-        return lambda(
-            function.parameters, *function.body, typeOf(*whole), whole->range, &binding, function.type);
-    }
+        return lambda(partsOf(std::get<syntax::Lambda>(whole->node), &binding), typeOf(*whole), whole->range);
     if (!std::ranges::contains(
             binding.clauses.conditions, syntax::ClauseKind::Ensures, &syntax::Clause::kind))
         return lower(*binding.body);
@@ -240,6 +231,104 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
     addPromises(statements, binding.clauses, local);
     statements.push_back(localAt(local, binding.body->range));
     return add(typedtree::BlockExpr {}, type, binding.body->range, std::move(statements));
+}
+
+ExprId Lowerer::assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses)
+{
+    auto const isOfType = [](syntax::Clause const& clause) {
+        return clause.self.has_value();
+    };
+    auto const lowered = lower(value);
+    if (clauses == nullptr || std::ranges::none_of(clauses->conditions, isOfType))
+        return lowered;
+    auto const type = _tree.expr(lowered).type;
+    auto const local = newLocal(type);
+    auto statements = std::vector { add(
+        typedtree::LetExpr { .local = local, .name = {} }, _unit, value.range, { lowered }) };
+    auto const outside = std::exchange(_clauseResult, local);
+    for (auto const& clause: clauses->conditions | std::views::filter(isOfType))
+        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Where, value.range));
+    _clauseResult = outside;
+    statements.push_back(localAt(local, value.range));
+    return add(typedtree::BlockExpr {}, type, value.range, std::move(statements));
+}
+
+void Lowerer::addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop)
+{
+    if (_body.variables.empty())
+        return;
+    auto assigned = std::set<LocalId> {};
+    auto defined = std::set<LocalId> {};
+    auto const look = [&]<typename Node>(this auto const& self, Node const& node) -> void {
+        auto const add = [&](syntax::NodeId id, std::set<LocalId>& to) {
+            if (auto const* const target = targetOf(id))
+                if (auto const* const local = std::get_if<LocalRef>(target))
+                    to.insert(local->local);
+        };
+        if constexpr (std::is_same_v<Node, syntax::Pattern>)
+            add(node.id, defined);
+        if constexpr (std::is_same_v<Node, syntax::Expr>)
+            if (auto const* const binary = std::get_if<syntax::Binary>(&node.node);
+                binary != nullptr && binary->op == syntax::BinaryOp::Assign)
+                add(binary->left->id, assigned);
+        syntax::forEachChild(node, self);
+    };
+    look(loop);
+    for (auto const local: assigned)
+    {
+        auto const known = _body.variables.find(local);
+        // The place in front of the loop does not have those that it defines itself.
+        if (known == _body.variables.end() || defined.contains(local))
+            continue;
+        auto const outside = std::exchange(_clauseResult, _body.names.at(local));
+        for (auto const& clause: known->second->conditions)
+            if (clause.self && isLasting(*clause.condition))
+                statements.push_back(
+                    checkOf(*clause.condition, typedtree::MarkKind::Known, clause.condition->range));
+        _clauseResult = outside;
+    }
+}
+
+ExprId Lowerer::withKnown(ExprId value, TopLevelInfo const& info)
+{
+    if (!info.isMutable || info.clauses == nullptr)
+        return value;
+    auto const isKnown = [&](syntax::Clause const& clause) {
+        return clause.self && isLasting(*clause.condition);
+    };
+    if (std::ranges::none_of(info.clauses->conditions, isKnown))
+        return value;
+    auto const type = _tree.expr(value).type;
+    auto const range = _tree.expr(value).range;
+    auto const local = newLocal(type);
+    auto statements =
+        std::vector { add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value }) };
+    auto const outside = std::exchange(_clauseResult, local);
+    for (auto const& clause: info.clauses->conditions | std::views::filter(isKnown))
+        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Known, range));
+    _clauseResult = outside;
+    statements.push_back(localAt(local, range));
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
+}
+
+bool Lowerer::isLasting(syntax::Expr const& condition) const
+{
+    auto const* const target = targetOf(condition.id);
+    if (auto const* const local = target == nullptr ? nullptr : std::get_if<LocalRef>(target))
+        if (auto const known = _body.names.find(local->local);
+            known != _body.names.end() && _body.locals.at(std::to_underlying(known->second)).isMutable)
+            return false;
+    if (auto const* const top = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
+        top != nullptr && _topLevel.at(std::to_underlying(top->binding)).isMutable)
+        return false;
+    auto isSo = true;
+    syntax::forEachChild(condition, [&]<typename Node>(Node const& child) {
+        if constexpr (std::is_same_v<Node, syntax::Expr>)
+            isSo = isSo && isLasting(child);
+        else if constexpr (std::is_same_v<Node, syntax::Stmt>)
+            isSo = false; // Such a condition is rare enough.
+    });
+    return isSo;
 }
 
 LocalId Lowerer::letValue(syntax::Let const& let,
@@ -255,6 +344,9 @@ LocalId Lowerer::letValue(syntax::Let const& let,
     }
     auto const value = rightSide(binding);
     auto const local = bindDefinition(binding, isMutable);
+    if (isMutable && !binding.clauses.conditions.empty())
+        _body.variables.insert_or_assign(std::get<LocalRef>(*targetOf(binding.target->id)).local,
+                                         &binding.clauses);
     block.add(add(typedtree::LetExpr { .local = local, .name = name->name, .isMutable = isMutable },
                   _unit,
                   range,
@@ -488,6 +580,7 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& lo
     auto checks = std::vector<ExprId> {};
     addChecks(checks, loop.clauses, syntax::ClauseKind::Invariant);
     addMeasures(checks, loop.clauses);
+    addKnownOfVariables(checks, statement);
     auto condition = lower(*loop.condition);
     if (!checks.empty())
     {
@@ -496,7 +589,12 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::While const& lo
             add(typedtree::BlockExpr {}, typeOf(*loop.condition), loop.condition->range, std::move(checks));
     }
     auto const body = lower(*loop.body);
-    return add(typedtree::WhileExpr {}, _unit, statement.range, { condition, body });
+    auto all = std::vector { add(typedtree::WhileExpr {}, _unit, statement.range, { condition, body }) };
+    // A `break` does not look at the condition of the loop.
+    if (leavesLoop(*loop.body))
+        addKnownOfVariables(all, statement);
+    return all.size() == 1 ? all.front()
+                           : add(typedtree::BlockExpr {}, _unit, statement.range, std::move(all));
 }
 
 ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop)
@@ -504,9 +602,10 @@ ExprId Lowerer::statement(syntax::Stmt const& statement, syntax::For const& loop
     auto const whole =
         loopOver({ .pattern = *loop.pattern, .source = *loop.source, .bodyRange = loop.body->range },
                  statement.range,
-                 [&] { return roundOf(loop); });
+                 [&] { return roundOf(statement, loop); });
     auto all = std::vector { whole };
     addChecksBehind(all, loop);
+    addKnownOfVariables(all, statement);
     return all.size() == 1 ? whole : add(typedtree::BlockExpr {}, _unit, statement.range, std::move(all));
 }
 
@@ -535,11 +634,11 @@ void Lowerer::addChecksBehind(std::vector<ExprId>& statements, syntax::For const
             statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Invariant, clause.range));
 }
 
-ExprId Lowerer::roundOf(syntax::For const& loop)
+ExprId Lowerer::roundOf(syntax::Stmt const& statement, syntax::For const& loop)
 {
     auto const finished = _ownership.loops.find(loop.pattern->id);
     if (finished == _ownership.loops.end())
-        return checkedRound(loop);
+        return checkedRound(statement, loop);
     // In the tree, a block closes only what it binds itself.
     auto children = std::vector<ExprId> {};
     auto cleanup = std::vector<typedtree::LocalCleanup> {};
@@ -551,15 +650,16 @@ ExprId Lowerer::roundOf(syntax::For const& loop)
             add(typedtree::LetExpr { .local = local, .name = {} }, _unit, loop.pattern->range, { value }));
         cleanup.push_back({ .local = local, .close = close });
     }
-    children.push_back(checkedRound(loop));
+    children.push_back(checkedRound(statement, loop));
     return add(typedtree::BlockExpr { std::move(cleanup) }, _unit, loop.body->range, std::move(children));
 }
 
-ExprId Lowerer::checkedRound(syntax::For const& loop)
+ExprId Lowerer::checkedRound(syntax::Stmt const& statement, syntax::For const& loop)
 {
     // Its `invariant` can name the element, so it holds in front of each round.
     auto statements = std::vector<ExprId> {};
     addChecks(statements, loop.clauses, syntax::ClauseKind::Invariant);
+    addKnownOfVariables(statements, statement);
     auto const body = lower(*loop.body);
     if (statements.empty())
         return body;

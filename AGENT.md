@@ -349,7 +349,7 @@ CI checks all of them with `scripts/check-endo-format.py`. A part that has to st
 
 ### New Function of the Language
 
-1. **Write** it in Endo, in `src/runtime/library/Prelude.endo` or `Seq.endo`, if that is possible
+1. **Write** it in Endo, in `src/runtime/library/Prelude.endo` or `Seq.endo`, if that is possible. The build proves that no check in it fails, and that it ends unless it says `uses diverge`; if it says `not proven`, add a `requires`, an `ensures`, an `invariant` or a `decreases`
 2. Otherwise **declare** it in `src/runtime/library/Natives.endoi`, and implement it in `src/runtime/natives/`. The declaration also says, as the head of that file describes:
    - `uses …` with its effects. Without it, the function has none. `src/frontend/testdata/native-effects.txt` has a line for each native, and a test compares the two
    - `keeps` or `keeps nothing`, if it takes a function, `seq`, `lazy` or `ref`: whether it still has its arguments when it has returned. The library cannot be read without it

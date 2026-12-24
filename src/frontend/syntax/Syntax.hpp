@@ -381,6 +381,37 @@ struct FieldInit
     static constexpr auto Children = std::tuple { &FieldInit::value };
 };
 
+/// The kinds of clauses with a condition.
+enum class ClauseKind : uint8_t
+{
+    Requires,  ///< What holds for the arguments.
+    Ensures,   ///< What holds for the result.
+    Invariant, ///< What holds before and after each round of a loop.
+    Decreases, ///< What gets smaller with each call of itself, or each round.
+};
+
+/// `requires condition` or the like
+struct Clause
+{
+    SourceRange range; ///< Where it stands, from the word on.
+    ClauseKind kind;   ///< Which one it is.
+    ExprPtr condition; ///< The condition, or the measure of `decreases`.
+    /// If it is the `where` in the type of a parameter or result, the node that `self` means: the pattern of
+    /// the parameter, or the body. The parser never sets it, see liftConditions().
+    std::optional<NodeId> self = std::nullopt;
+
+    static constexpr auto Children = std::tuple { &Clause::condition };
+};
+
+/// What stands between the head and the body of a function, or at the start of the body of a loop.
+struct Clauses
+{
+    std::optional<EffectList> uses; ///< The effects; none if not written. A loop has none.
+    std::vector<Clause> conditions; ///< The others in order.
+
+    static constexpr auto Children = std::tuple { &Clauses::conditions };
+};
+
 // }}}
 // {{{ Expressions
 
@@ -631,9 +662,11 @@ struct Lambda
 {
     std::vector<Parameter> parameters; ///< At least one.
     TypePtr type;                      ///< The type of the result; null if not written.
+    Clauses clauses;                   ///< What its types ask for, see liftConditions(). It has no others.
     ExprPtr body;                      ///< The body.
 
-    static constexpr auto Children = std::tuple { &Lambda::parameters, &Lambda::type, &Lambda::body };
+    static constexpr auto Children =
+        std::tuple { &Lambda::parameters, &Lambda::type, &Lambda::clauses, &Lambda::body };
 };
 
 /// `if condition then body`, or the same with `elif`.
@@ -788,37 +821,6 @@ struct ExprStmt
     ExprPtr expr; ///< The expression.
 
     static constexpr auto Children = std::tuple { &ExprStmt::expr };
-};
-
-/// The kinds of clauses with a condition.
-enum class ClauseKind : uint8_t
-{
-    Requires,  ///< What holds for the arguments.
-    Ensures,   ///< What holds for the result.
-    Invariant, ///< What holds before and after each round of a loop.
-    Decreases, ///< What gets smaller with each call of itself, or each round.
-};
-
-/// `requires condition` or the like
-struct Clause
-{
-    SourceRange range; ///< Where it stands, from the word on.
-    ClauseKind kind;   ///< Which one it is.
-    ExprPtr condition; ///< The condition, or the measure of `decreases`.
-    /// If it is the `where` in the type of a parameter or result, the node that `self` means: the pattern of
-    /// the parameter, or the body. The parser never sets it, see liftConditions().
-    std::optional<NodeId> self = std::nullopt;
-
-    static constexpr auto Children = std::tuple { &Clause::condition };
-};
-
-/// What stands between the head and the body of a function, or at the start of the body of a loop.
-struct Clauses
-{
-    std::optional<EffectList> uses; ///< The effects; none if not written. A loop has none.
-    std::vector<Clause> conditions; ///< The others in order.
-
-    static constexpr auto Children = std::tuple { &Clauses::conditions };
 };
 
 /// What a definition is for.

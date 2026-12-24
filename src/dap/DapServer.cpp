@@ -44,20 +44,17 @@ namespace
         ResumeCommand { .name = "stepOut", .kind = ResumeKind::StepOut },
     };
 
-    /// What a client can wish for a breakpoint, and Endo's debugger does not have yet.
-    struct Wish
+    /// Which category of output the protocol calls what.
+    struct Category
     {
-        std::optional<std::string> SourceBreakpoint::* text; ///< Set if it is wished for.
-        std::string_view refusal;                            ///< The answer.
+        debugger::OutputKind kind {};
+        std::string_view name;
     };
 
-    constexpr auto Wishes = std::array {
-        Wish { .text = &SourceBreakpoint::condition,
-               .refusal = "Endo's debugger does not support conditions of breakpoints yet" },
-        Wish { .text = &SourceBreakpoint::hitCondition,
-               .refusal = "Endo's debugger cannot count the hits of a breakpoint yet" },
-        Wish { .text = &SourceBreakpoint::logMessage,
-               .refusal = "Endo's debugger does not support log messages yet" },
+    constexpr auto Categories = std::array {
+        Category { .kind = debugger::OutputKind::Output, .name = "stdout" },
+        Category { .kind = debugger::OutputKind::Errors, .name = "stderr" },
+        Category { .kind = debugger::OutputKind::Debugger, .name = "console" },
     };
 
     /// @return A path of the client. JSON has only UTF-8, so there is always one.
@@ -144,7 +141,7 @@ std::vector<DapServer::Command> const& DapServer::commands()
             { .name = "stackTrace", .needs = Needs::Program, .handler = &DapServer::stackTrace },
             { .name = "scopes", .needs = Needs::Program, .handler = &DapServer::scopes },
             { .name = "variables", .needs = Needs::Program, .handler = &DapServer::variables },
-            { .name = "evaluate", .needs = Needs::Initialize, .handler = &DapServer::evaluate },
+            { .name = "evaluate", .needs = Needs::Program, .handler = &DapServer::evaluate },
             { .name = "terminate", .needs = Needs::Program, .handler = &DapServer::terminate },
             { .name = "disconnect", .needs = Needs::Nothing, .handler = &DapServer::disconnect },
         };
@@ -204,7 +201,12 @@ void DapServer::initialize(Request const& request, json const& arguments)
     _isInitialized = true;
     // What is not named here is not supported.
     _channel.respond(request,
-                     { { "supportsConfigurationDoneRequest", true }, { "supportsTerminateRequest", true } });
+                     { { "supportsConfigurationDoneRequest", true },
+                       { "supportsTerminateRequest", true },
+                       { "supportsEvaluateForHovers", true },
+                       { "supportsConditionalBreakpoints", true },
+                       { "supportsHitConditionalBreakpoints", true },
+                       { "supportsLogPoints", true } });
 }
 
 void DapServer::launch(Request const& request, json const& arguments)
@@ -261,22 +263,22 @@ void DapServer::setBreakpoints(Request const& request, json const& arguments)
 std::vector<Breakpoint> DapServer::breakpointsFor(SetBreakpointsArguments const& wanted)
 {
     auto const firstLine = _client.linesStartAt1 ? 1 : 0;
-    auto const wishes = std::span { Wishes };
     auto answers = std::vector<Breakpoint> {};
-    auto lines = std::vector<uint32_t> {};
+    auto requests = std::vector<debugger::WantedBreakpoint> {};
     auto positions = std::vector<std::size_t> {}; // of the answers for them
     for (auto const& [position, breakpoint]: std::views::enumerate(wanted.breakpoints))
     {
         answers.push_back({ .id = 0, .verified = false, .line = breakpoint.line, .message = {} });
-        auto const wish = std::ranges::find_if(
-            wishes, [&](Wish const& it) { return !(breakpoint.*it.text).value_or("").empty(); });
+        auto const hitCondition = breakpoint.hitCondition.value_or("");
+        auto const hits = hitRuleOf(hitCondition);
         if (!_isDebugging)
         {
             answers.back().message = "the program runs without the debugger";
         }
-        else if (wish != wishes.end())
+        else if (!hitCondition.empty() && !hits)
         {
-            answers.back().message = wish->refusal;
+            answers.back().message = "the hit count has to be a number, or one behind '==', '<', '<=', '>', "
+                                     "'>=' or '%'";
         }
         else if (breakpoint.line < firstLine)
         {
@@ -284,14 +286,17 @@ std::vector<Breakpoint> DapServer::breakpointsFor(SetBreakpointsArguments const&
         }
         else
         {
-            lines.push_back(static_cast<uint32_t>(breakpoint.line - firstLine + 1));
+            requests.push_back({ .line = static_cast<uint32_t>(breakpoint.line - firstLine + 1),
+                                 .condition = breakpoint.condition.value_or(""),
+                                 .hits = hits,
+                                 .logMessage = breakpoint.logMessage.value_or("") });
             positions.push_back(static_cast<std::size_t>(position));
         }
     }
     if (!_isDebugging)
         return answers;
     // Also without lines, since the breakpoints that the file had are gone then.
-    auto const set = _session->setBreakpoints(pathOf(wanted.path), lines);
+    auto const set = _session->setBreakpoints(pathOf(wanted.path), requests);
     for (auto const& [position, breakpoint]: std::views::zip(positions, set))
     {
         auto& answer = answers[position];
@@ -299,7 +304,7 @@ std::vector<Breakpoint> DapServer::breakpointsFor(SetBreakpointsArguments const&
         answer.verified = breakpoint.line.has_value();
         if (breakpoint.line)
             answer.line = static_cast<int>(*breakpoint.line) - 1 + firstLine;
-        else
+        if (!breakpoint.message.empty())
             answer.message = breakpoint.message;
     }
     return answers;
@@ -414,9 +419,20 @@ void DapServer::variables(Request const& request, json const& arguments)
     _channel.respond(request, { { "variables", shown } });
 }
 
-void DapServer::evaluate(Request const& request, json const& /*arguments*/)
+void DapServer::evaluate(Request const& request, json const& arguments)
 {
-    _channel.refuse(request, "Endo's debugger cannot evaluate expressions yet");
+    // Without a frame, the innermost one is meant.
+    auto const frame = countIn(arguments, "frameId", 1) - 1;
+    auto const value = _session->evaluate(frame, arguments.at("expression").get<std::string>());
+    if (!value)
+    {
+        _channel.refuse(request, value.error());
+        return;
+    }
+    _channel.respond(request,
+                     { { "result", value->text },
+                       { "type", value->type },
+                       { "variablesReference", std::to_underlying(value->parts) } });
 }
 
 void DapServer::terminate(Request const& request, json const& /*arguments*/)
@@ -441,14 +457,20 @@ void DapServer::onStopped(debugger::Stop const& stop) noexcept
         json { { "reason", nameOf(stop.reason) }, { "threadId", OnlyThread }, { "allThreadsStopped", true } };
     if (stop.breakpoint)
         body["hitBreakpointIds"] = { *stop.breakpoint };
+    if (!stop.problem.empty())
+    {
+        body["text"] = stop.problem;
+        // Not every editor shows the text.
+        onOutput(debugger::OutputKind::Debugger, stop.problem + '\n');
+    }
     _channel.announce("stopped", std::move(body));
 }
 
 void DapServer::onOutput(debugger::OutputKind kind, std::string_view text) noexcept
 {
-    _channel.announce(
-        "output",
-        { { "category", kind == debugger::OutputKind::Errors ? "stderr" : "stdout" }, { "output", text } });
+    auto const rows = std::span { Categories };
+    auto const row = std::ranges::find(rows, kind, &Category::kind);
+    _channel.announce("output", { { "category", row->name }, { "output", text } });
 }
 
 void DapServer::onEnded(debugger::ProgramEnd const& end) noexcept

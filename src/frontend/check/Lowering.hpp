@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -22,6 +23,14 @@ namespace endo::frontend
 /// its own.
 inline constexpr auto CheckedSession = std::string_view { "session:file" };
 
+/// Whether the tree looks at what functions promise.
+enum class Promises : std::uint8_t
+{
+    Checked, ///< Each `ensures` is computed behind the body, so nothing in that is a tail call.
+    /// All are proven already, so the tree leaves them out, and the body is what it is without them.
+    Proven,
+};
+
 /// Turns a checked file into the typed tree of docs/internals/typed-tree.md.
 /// @param file A file without errors.
 /// @param ownership Who finishes which value in it, as checkRules() found out.
@@ -33,6 +42,7 @@ inline constexpr auto CheckedSession = std::string_view { "session:file" };
 ///             other file.
 /// @param moduleName The name of a module in the whole program, if its tree has to have it; empty for that of
 ///                   its file.
+/// @param promises Whether the tree looks at what functions promise.
 /// @return The tree; nothing if there is an error, or if finishTree() finds a mistake.
 [[nodiscard]] std::optional<typedtree::Tree> lower(TypedFile const& file,
                                                    Ownership const& ownership,
@@ -40,7 +50,8 @@ inline constexpr auto CheckedSession = std::string_view { "session:file" };
                                                    ModuleExports const& imported,
                                                    Diagnostics& diagnostics,
                                                    SessionPart const* part = nullptr,
-                                                   std::string moduleName = {});
+                                                   std::string moduleName = {},
+                                                   Promises promises = Promises::Checked);
 
 /// The last step of the lowering: validates a tree and numbers its marks.
 /// @param tree The tree.
@@ -51,9 +62,12 @@ inline constexpr auto CheckedSession = std::string_view { "session:file" };
 
 /// Lowers the built-in functions that are written in Endo.
 /// @param library The checked library.
+/// @param promises Whether the trees look at what functions promise. The build of endo proves that they keep
+/// it,
+///                 so only the tool that does this needs them.
 /// @return One tree for each file, in their order; or what is not supported yet in the first file that uses
 ///         such a thing.
 [[nodiscard]] std::expected<std::vector<typedtree::Tree>, std::vector<Diagnostic>> lowerLibrary(
-    CheckedLibrary const& library);
+    CheckedLibrary const& library, Promises promises = Promises::Proven);
 
 } // namespace endo::frontend

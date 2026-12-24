@@ -937,7 +937,7 @@ TEST_CASE("Resolver: a parameter in the condition of its own type", "[frontend][
           "1:5 top 0, 2:5 top 1, 2:7 local 0, 2:10 local 1, 2:13 type builtin:i64, 2:23 local 1, "
           "2:27 local 0, 2:32 local 1" },
         { "let f = fun (i: i64 where i >= 0) -> i",
-          "1:5 top 0, 1:14 local 0, 1:17 type builtin:i64, 1:27 condition i, 1:38 local 0" },
+          "1:5 top 0, 1:14 local 0, 1:17 type builtin:i64, 1:27 local 0, 1:38 local 0" },
         // A name inside the condition hides that of the parameter.
         { "let g x = x\nlet f (i: i64 where g (fun (i: i64): (i64 where self > i) -> i)) = 1",
           "1:5 top 0, 1:7 local 0, 1:11 local 0, 2:5 top 1, 2:8 local 0, 2:11 type builtin:i64, 2:21 top 0, "

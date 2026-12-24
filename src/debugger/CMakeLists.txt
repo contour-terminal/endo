@@ -6,6 +6,8 @@ add_library(endo-debugger STATIC
     DebuggedModules.hpp
     DebuggedProgram.cpp
     DebuggedProgram.hpp
+    Expressions.cpp
+    Expressions.hpp
     ProgramOutput.cpp
     ProgramOutput.hpp
     SourceLines.cpp
@@ -22,7 +24,9 @@ if(ENDO_TESTING)
     add_executable(test-endo-debugger
         ../runtime/test_main.cpp
         DebuggedProgram_test.cpp
+        Expressions_test.cpp
         ProgramOutput_test.cpp
+        TestDebugger.hpp
         Values_test.cpp
     )
     target_link_libraries(test-endo-debugger endo-debugger core::testing Catch2::Catch2)

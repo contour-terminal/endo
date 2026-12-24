@@ -372,6 +372,21 @@ namespace
         return parts;
     }
 
+    /// The fields of a declared type, for a debugger.
+    std::vector<DebugFields> fieldsOf(typedtree::TypeDecl const& declaration)
+    {
+        auto const typesOf = [](std::vector<typedtree::Field> const& fields) {
+            return fields | std::views::transform(&typedtree::Field::type) | std::ranges::to<std::vector>();
+        };
+        if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration.definition))
+            return { { .caseName = {}, .types = typesOf(record->fields) } };
+        auto cases = std::vector<DebugFields> {};
+        if (auto const* const declared = std::get_if<typedtree::UnionDecl>(&declaration.definition))
+            for (auto const& each: declared->cases)
+                cases.push_back({ .caseName = each.name, .types = typesOf(each.fields) });
+        return cases;
+    }
+
     /// The variables of the module, for a debugger.
     DebugTables debugTablesOf(ModuleContext& module)
     {
@@ -420,8 +435,12 @@ namespace
                   .global = storage.global().transform([&](GlobalRef it) { return builder.indexOf(it); }),
                   .type = binding.type,
                   .runtimeType = std::string { storage.representation().runtimeType },
-                  .setAt = { .line = set.endLine, .column = set.endColumn } });
+                  .setAt = { .line = set.endLine, .column = set.endColumn },
+                  .isMutable = binding.isMutable });
         }
+        for (auto const& declarations: { tree.typeDecls(), tree.usedTypes() })
+            for (auto const& declaration: declarations)
+                tables.declared.try_emplace({ declaration.module, declaration.name }, fieldsOf(declaration));
         // The last one of the name: a function of the user can be called `main`, too.
         for (auto const& function: builder.functions())
             if (function.name() == "main")
@@ -494,12 +513,14 @@ namespace
         return std::unexpected { CompileError {
             .message = std::format("this is a defect of the compiler: {}", what), .range = std::nullopt } };
     }
-} // namespace
 
-std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
-                                                    typedtree::ProofTable const& proofs,
-                                                    InterruptChecks interrupts)
-{
+    /// Compiles a tree.
+    /// @param addMore Adds to the module what goes beyond the tree.
+    std::expected<CompiledModule, CompileError> compileWith(
+        typedtree::Tree const& tree,
+        typedtree::ProofTable const& proofs,
+        InterruptChecks interrupts,
+        std::function<void(ModuleContext&)> const& addMore)
     try
     {
         if (auto valid = requireValid(tree); !valid)
@@ -513,7 +534,10 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
         if (interrupts == InterruptChecks::Everywhere)
             builder.checkEverywhere({ .isWanted = module.runtimeGlobal("ask_everywhere"),
                                       .ask = module.runtimeFunction("check") });
-        return define(module).transform([&] { return assemble(module); });
+        return define(module).transform([&] {
+            addMore(module);
+            return assemble(module);
+        });
     }
     catch (std::bad_alloc const&)
     {
@@ -523,11 +547,51 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
     {
         return defect(error.what());
     }
+} // namespace
+
+std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
+                                                    typedtree::ProofTable const& proofs,
+                                                    InterruptChecks interrupts)
+{
+    return compileWith(tree, proofs, interrupts, [](ModuleContext&) {});
 }
 
-std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree)
+std::string questionValueName(typedtree::BindingId binding)
 {
-    return compile(tree, {}).transform([&](CompiledModule module) {
+    return std::format("#value:{}", std::to_underlying(binding));
+}
+
+std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tree,
+                                                      typedtree::BindingId function)
+{
+    auto result = Representation {};
+    return compileWith(tree,
+                       {},
+                       InterruptChecks::InLongRuns,
+                       [&](ModuleContext& module) {
+                           auto const& target = module.function(function);
+                           module.builder().exportAs(QuestionName, target.function);
+                           result = target.result;
+                           for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+                           {
+                               auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+                               if (!std::holds_alternative<typedtree::Value>(binding.definition))
+                                   continue;
+                               if (auto const global = module.value(id).global())
+                                   module.builder().exportAs(questionValueName(id), *global);
+                           }
+                       })
+        .transform([&](CompiledModule module) {
+            return Question { .module = std::move(module),
+                              .runtimeType = std::string { result.runtimeType },
+                              .hasResult = result.layout != Layout::Nothing };
+        });
+}
+
+std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
+                                                           typedtree::ProofTable const& proofs)
+{
+    return compile(tree, proofs).transform([&](CompiledModule module) {
         module.name = libraryModuleOf(tree.fileName());
         return module;
     });

@@ -170,7 +170,13 @@ jobs:
 
       - name: Build DMG installer
         working-directory: build/clang-release
-        run: cpack -G DragNDrop
+        # hdiutil sometimes says "Resource busy" on these machines.
+        run: |
+          for attempt in 1 2 3; do
+            if cpack -G DragNDrop; then exit 0; fi
+            sleep 20
+          done
+          exit 1
 
       - name: Upload to release
         env:

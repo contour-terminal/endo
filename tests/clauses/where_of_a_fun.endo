@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Conditions in the types of a fun, and of functions that are defined anywhere in an expression
+# expect: 8
+# expect: [10; 5]
+# expect: 4
+# expect: 0
+# expect:
+# mode: check
+
+uses console
+
+let twice = fun (x: i64 where self >= 0 && self < 1000): i64 where self >= x -> x * 2
+
+println (twice 4)
+println (map (fun (x: i64 where self > 0) -> 10 / x) [1; 2])
+
+let pick (n: i64): i64 =
+    if n > 0 then
+        let half (k: i64 where self > 0): i64 = k / 2
+        half n
+    else
+        0
+
+println (pick 9)
+println (pick -9)

@@ -240,7 +240,8 @@ namespace
                     else if (isGet)
                         addRemark(std::format("{}: {}", word, text));
                     else
-                        addRemark(std::format("{} {}: {}", word, selfOf(function, *clause.self), text));
+                        addRemark(
+                            std::format("{} {}: {}", word, selfOf(function.parameters, *clause.self), text));
                 }
             }
             if (mayBe(_facts.names.at(path).isOfOthers))
@@ -336,16 +337,25 @@ namespace
             }
             addCondition(binding.parameters.empty() ? "type" : "result", binding.type);
             if (lambda != nullptr)
+            {
                 addCondition("result", lambda->type);
-            for (auto const& clause: binding.clauses.conditions)
+                addClauses(lambda->clauses, lambda->parameters);
+            }
+            addClauses(binding.clauses, binding.parameters);
+        }
+
+        /// @param parameters Those of the function; empty for a value.
+        void addClauses(syntax::Clauses const& clauses, std::span<syntax::Parameter const> parameters)
+        {
+            for (auto const& clause: clauses.conditions)
             {
                 auto const text = textOf(clause.range, namesIn(*clause.condition));
                 if (!clause.self)
                     addRemark(text);
                 else if (clause.kind != syntax::ClauseKind::Ensures)
-                    addRemark(std::format("{}: {}", selfOf(binding, *clause.self), text));
+                    addRemark(std::format("{}: {}", selfOf(parameters, *clause.self), text));
                 else
-                    addRemark(std::format("{}: {}", binding.parameters.empty() ? "type" : "result", text));
+                    addRemark(std::format("{}: {}", parameters.empty() ? "type" : "result", text));
             }
         }
 
@@ -380,9 +390,10 @@ namespace
         }
 
         /// @return The name of the parameter with a pattern.
-        [[nodiscard]] static std::string selfOf(syntax::Binding const& binding, syntax::NodeId pattern)
+        [[nodiscard]] static std::string selfOf(std::span<syntax::Parameter const> parameters,
+                                                syntax::NodeId pattern)
         {
-            for (auto const& parameter: binding.parameters)
+            for (auto const& parameter: parameters)
                 if (parameter.pattern->id == pattern)
                     return nameOf(parameter);
             return {};

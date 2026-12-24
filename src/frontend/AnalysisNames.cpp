@@ -710,6 +710,7 @@ namespace
             walkParameters(lambda.parameters, limit);
             if (lambda.type)
                 walk(*lambda.type, limit);
+            walkChildren(lambda.clauses, limit);
             walk(*lambda.body, limit);
         }
 

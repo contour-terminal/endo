@@ -66,21 +66,31 @@ namespace
         return std::ranges::any_of(parameters, [](auto const& each) { return isLimited(each.type); });
     }
 
-    /// @return Whether the head of a definition has a condition. A `decreases` asks nothing of a caller.
+    /// @return Whether one of them asks or promises something. A `decreases` asks nothing of a caller.
+    [[nodiscard]] bool haveCondition(syntax::Clauses const& clauses)
+    {
+        return std::ranges::any_of(clauses.conditions, [](syntax::Clause const& clause) {
+            return clause.kind != syntax::ClauseKind::Decreases;
+        });
+    }
+
+    /// @return Whether a `fun` has a condition.
+    [[nodiscard]] bool isConditioned(syntax::Lambda const& lambda)
+    {
+        return haveCondition(lambda.parameters) || isLimited(lambda.type) || haveCondition(lambda.clauses);
+    }
+
+    /// @return Whether the head of a definition has a condition.
     [[nodiscard]] bool hasOwnConditions(syntax::Binding const& binding)
     {
-        return haveCondition(binding.parameters) || isLimited(binding.type)
-               || std::ranges::any_of(binding.clauses.conditions, [](syntax::Clause const& clause) {
-                      return clause.kind != syntax::ClauseKind::Decreases;
-                  });
+        return haveCondition(binding.parameters) || isLimited(binding.type) || haveCondition(binding.clauses);
     }
 
     /// @return Whether a function has a condition, in whichever way it is defined.
     [[nodiscard]] bool isConditioned(syntax::Binding const& binding)
     {
         auto const* const lambda = wholeLambdaOf(binding);
-        return hasOwnConditions(binding)
-               || (lambda != nullptr && (haveCondition(lambda->parameters) || isLimited(lambda->type)));
+        return hasOwnConditions(binding) || (lambda != nullptr && isConditioned(*lambda));
     }
 
     /// Looks at the code of one definition.
@@ -137,8 +147,7 @@ namespace
 
         void look(syntax::Expr const& /*whole*/, syntax::Lambda const& node)
         {
-            hasFunctionWithConditions =
-                hasFunctionWithConditions || haveCondition(node.parameters) || isLimited(node.type);
+            hasFunctionWithConditions = hasFunctionWithConditions || isConditioned(node);
         }
 
         void look(syntax::Expr const& whole, syntax::Call const& node) { call(whole, *node.callee); }

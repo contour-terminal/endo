@@ -57,6 +57,14 @@ does not fit, `endo` makes it from the embedded WebAssembly when a program needs
 there `LibraryCompiler` compiles a module when a program of the process needs it for the first time. The sessions of a
 process share the modules and their machine code.
 
+The same tool first proves the library with Z3, as `endo check --prove` does for a program: no check in it can fail,
+and each function ends unless it says `uses diverge`, as those for an endless `seq` do. A place that is not proven
+fails the build. So the compiled library has no checks, and what a function `ensures` costs nothing, not even a tail
+call. A library file cannot have an `assume`, and only its private functions can have a `requires`, as nothing tells
+programs about it. The proof trusts that natives such as `length` do what the verifier says about them, see
+`meaningOf()` in `src/verifier/Questions.cpp`. A cross-compiled `endo` relies on the proofs of the other builds, since
+all have the same library.
+
 What that saves, measured on 2026-12-23 on the Apple M1 Max from below, with a load average between 80 and 100, as the
 smallest of 300 runs that took turns:
 

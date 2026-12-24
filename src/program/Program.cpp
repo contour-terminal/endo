@@ -13,6 +13,7 @@
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/check/Checker.hpp>
 #include <frontend/check/NotChecked.hpp>
 #include <program/Program.hpp>
@@ -175,6 +176,16 @@ std::expected<std::vector<LibraryModule>, std::string> libraryOf(
         if (auto added = add(module); !added)
             return std::unexpected { std::move(added).error() };
     return found;
+}
+
+std::expected<std::vector<LibraryModule>, std::string> wholeLibrary(LibraryModules& library)
+{
+    // As if one module used all of them.
+    auto user = codegen::CompiledModule {};
+    for (auto const& file: frontend::embeddedLibraryFiles())
+        if (file.name.ends_with(".endo"))
+            user.imports.push_back(codegen::libraryModuleOf(file.name));
+    return libraryOf(std::span { &user, 1 }, library);
 }
 
 std::expected<Program, std::string> link(std::vector<codegen::CompiledModule> modules,

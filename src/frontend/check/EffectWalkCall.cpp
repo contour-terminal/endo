@@ -508,21 +508,32 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
     for (auto const& parameter: node.parameters)
         parameters.push_back(parameterShape(parameter));
     auto const body = _graph.addNode();
+    auto const written = node.type == nullptr
+                             ? std::nullopt
+                             : std::optional { _shapes.written(*node.type,
+                                                               typeOf(node.body->id),
+                                                               { .kind = EffectMismatch::Kind::Written,
+                                                                 .allowed = {},
+                                                                 .taker = name ? name->second : "" }) };
     auto result = PlainShape;
     inBody(body, [&] {
+        visitConditions(node.clauses, [&](syntax::Clause const& clause) -> std::optional<ShapeId> {
+            if (clause.kind == syntax::ClauseKind::Ensures)
+                return written;
+            for (auto const& [parameter, shape]: std::views::zip(node.parameters, parameters))
+                if (clause.self == parameter.pattern->id)
+                    return shape;
+            return std::nullopt;
+        });
         result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
         if (name)
             countRecursion(name->first, expr.range);
         return result;
     });
-    if (node.type)
+    if (written)
     {
-        auto const written = _shapes.written(
-            *node.type,
-            typeOf(node.body->id),
-            { .kind = EffectMismatch::Kind::Written, .allowed = {}, .taker = name ? name->second : "" });
-        _shapes.flow(result, written, node.body->range);
-        result = written;
+        _shapes.flow(result, *written, node.body->range);
+        result = *written;
     }
     if (name)
     {

@@ -13,6 +13,7 @@
 #include <frontend/check/Lowering.hpp>
 #include <program/Library.hpp>
 #include <typedtree/Tree.hpp>
+#include <verifier/Proofs.hpp>
 
 namespace endo::program
 {
@@ -29,7 +30,8 @@ namespace
         return trees;
     }
 
-    /// Compiles a module of the library.
+    /// Compiles a module of the library. Its checks are left out: endo-precompile-library has proven them, or
+    /// endo could not be built.
     [[nodiscard]] std::expected<LibraryModule, std::string> compiled(std::string_view name)
     {
         auto const& trees = libraryTrees();
@@ -41,7 +43,7 @@ namespace
         });
         if (tree == trees->end())
             return std::unexpected { std::format("there is no module '{}'", name) };
-        return codegen::compileLibrary(*tree)
+        return codegen::compileLibrary(*tree, verifier::tableOfProven(*tree))
             .transform([](codegen::CompiledModule module) -> LibraryModule {
                 return std::make_shared<runtime::SharedModule const>(std::move(module));
             })

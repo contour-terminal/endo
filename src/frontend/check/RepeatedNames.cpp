@@ -121,6 +121,7 @@ namespace
             }
             checkParameters(lambda->parameters);
             check(lambda->type);
+            syntax::forEachChild(lambda->clauses, *this);
             check(lambda->body);
         }
 

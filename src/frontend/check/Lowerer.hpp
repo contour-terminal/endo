@@ -40,6 +40,8 @@ using typedtree::PatternId;
 using Position = typedtree::CallPosition;
 using typedtree::TypeId;
 
+enum class Promises : std::uint8_t; // See Lowering.hpp.
+
 /// Lowers one file. See Lowering.hpp.
 class Lowerer
 {
@@ -51,13 +53,15 @@ class Lowerer
     /// @param diagnostics Receives what is not supported yet; must outlive this object.
     /// @param part See lower(); must outlive this object.
     /// @param moduleName See lower().
+    /// @param promises See lower().
     Lowerer(TypedFile const& file,
             Ownership const& ownership,
             Catalogue const& catalogue,
             ModuleExports const& imported,
             Diagnostics& diagnostics,
             SessionPart const* part,
-            std::string moduleName);
+            std::string moduleName,
+            Promises promises);
 
     /// @return The tree; nothing if the file uses something that is not supported yet.
     [[nodiscard]] std::optional<typedtree::Tree> run() &&;
@@ -72,6 +76,8 @@ class Lowerer
         bool isMutable = false; ///< Whether it can be assigned.
         /// The environment variable that has its value as text; empty if there is none.
         std::string exportedAs;
+        /// For a variable, the clauses of its definition, among which are the conditions of its type.
+        syntax::Clauses const* clauses = nullptr;
         /// For a function with a `...rest`: how many parameters stand in front of it.
         std::optional<uint32_t> fixedArguments;
     };
@@ -147,6 +153,8 @@ class Lowerer
         std::vector<LocalInfo> locals;                     ///< The locals of the tree, by their number.
         std::unordered_map<LocalId, LocalId> names;        ///< For locals of the source, that of the tree.
         std::unordered_map<LocalId, GenericName> generics; ///< The locals of the source that are generic.
+        /// TopLevelInfo::clauses for the locals of the source that are variables.
+        std::unordered_map<LocalId, syntax::Clauses const*> variables;
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
@@ -281,9 +289,9 @@ class Lowerer
     /// @return How an arm finishes its new values, in the order in which the tree binds them.
     [[nodiscard]] std::vector<typedtree::LocalCleanup> cleanupOf(syntax::Arm const& arm);
     /// Lowers the body of a loop, which finishes the elements of a new list.
-    [[nodiscard]] ExprId roundOf(syntax::For const& loop);
+    [[nodiscard]] ExprId roundOf(syntax::Stmt const& statement, syntax::For const& loop);
     /// @return The body of a `for` behind the checks of its `invariant`s.
-    [[nodiscard]] ExprId checkedRound(syntax::For const& loop);
+    [[nodiscard]] ExprId checkedRound(syntax::Stmt const& statement, syntax::For const& loop);
     /// Adds the checks behind a `for`: those of each `invariant` that does not name the element.
     void addChecksBehind(std::vector<ExprId>& statements, syntax::For const& loop);
     /// @param values What an arm or a round of a loop finishes. Its names are bound already.
@@ -343,6 +351,19 @@ class Lowerer
     [[nodiscard]] ExprId letRec(std::span<syntax::Binding const> bindings,
                                 std::span<LocalId const> locals,
                                 SourceRange range);
+    /// Lowers the right side of an assignment, with checks of the conditions in the type of the variable.
+    /// @param clauses Those of its definition; null if it has none.
+    [[nodiscard]] ExprId assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses);
+    /// Notes in front of each round, or behind the loop, what is known of the variables that a loop assigns
+    /// to: each assignment has looked at the conditions in their types.
+    void addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop);
+    /// @param value What a name at the top level holds.
+    /// @param info What is known of that name.
+    /// @return The value; of a variable with what is known of it, as addKnownOfVariables() does it. Anything
+    ///         that is called can assign to it, so each use notes that anew.
+    [[nodiscard]] ExprId withKnown(ExprId value, TopLevelInfo const& info);
+    /// @return Whether a condition gives the same whenever it is looked at, for the same `self`.
+    [[nodiscard]] bool isLasting(syntax::Expr const& condition) const;
     /// Lowers what stands behind the `=`, as a lambda if there are parameters.
     [[nodiscard]] ExprId rightSide(syntax::Binding const& binding);
     [[nodiscard]] LocalId bindDefinition(syntax::Binding const& binding, bool isMutable);
@@ -445,16 +466,12 @@ class Lowerer
         std::span<syntax::Parameter const> parameters);
     [[nodiscard]] Parameters bindParameters(std::span<syntax::Parameter const> parameters);
     /// Lowers the body of a function, with a `match` for each parameter that is taken apart.
-    /// @param definition Has the clauses; null if there are none.
     /// @param result The type of the result.
     [[nodiscard]] ExprId functionBody(Parameters const& parameters,
-                                      syntax::Expr const& body,
-                                      syntax::Binding const* definition,
+                                      FunctionParts const& function,
                                       TypeId result);
     /// @return The body between the checks of its clauses.
-    [[nodiscard]] ExprId betweenClauses(syntax::Expr const& body,
-                                        syntax::Binding const& definition,
-                                        TypeId result);
+    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
     /// Adds the checks of all clauses of a kind.
@@ -472,7 +489,7 @@ class Lowerer
     [[nodiscard]] std::optional<typedtree::Target> conditionOf(std::string const& module,
                                                                std::string_view type);
     /// @return The same for a type as it is written. Nothing for one with arguments.
-    [[nodiscard]] std::optional<typedtree::Target> conditionOf(syntax::TypePtr const& type);
+    [[nodiscard]] std::optional<typedtree::Target> conditionOf(syntax::TypeExpr const* type);
     /// @return A call of such a function.
     [[nodiscard]] ExprId fulfils(ExprId value,
                                  typedtree::Target const& condition,
@@ -495,7 +512,8 @@ class Lowerer
                                           std::vector<ExprId>& statements);
     /// Adds what the written type of a local says about its value. Whoever has made the value has checked
     /// that.
-    void addKnown(std::vector<ExprId>& statements, syntax::TypePtr const& type, LocalId local);
+    /// @param type Null if not written.
+    void addKnown(std::vector<ExprId>& statements, syntax::TypeExpr const* type, LocalId local);
     /// @return A number of a type that is its own, as `bigint` if the other one has another type.
     [[nodiscard]] std::pair<ExprId, ExprId> sameNumbers(ExprId left, ExprId right, TypeId computed);
     /// Takes a value apart: a `match` with one arm.
@@ -505,12 +523,7 @@ class Lowerer
         TypeId type,
         SourceRange range,
         std::function<std::pair<std::vector<typedtree::Param>, ExprId>()> const& body);
-    [[nodiscard]] ExprId lambda(std::span<syntax::Parameter const> parameters,
-                                syntax::Expr const& body,
-                                TypeId type,
-                                SourceRange range,
-                                syntax::Binding const* definition,
-                                syntax::TypePtr const& result);
+    [[nodiscard]] ExprId lambda(FunctionParts const& function, TypeId type, SourceRange range);
 
     /// Which names of a pattern get a local, and the locals of those that are not locals in the source.
     struct PatternNames
@@ -856,6 +869,7 @@ class Lowerer
     TypedFile const& _file;
     Ownership const& _ownership;
     SessionPart const* _part; ///< Null for a file.
+    Promises _promises;
     Diagnostics& _diagnostics;
     ModuleExports const& _imported;
     typedtree::Tree _tree;

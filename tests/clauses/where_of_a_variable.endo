@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition in the type of a variable holds for each value that it gets
+# expect: 3
+# expect: 1
+# expect: 8 0
+# expect:
+# mode: check
+
+uses console, state
+
+let steps (n: i64): i64 =
+    let mut left: i64 where self >= 0 =
+        if n > 0 then n
+        else 0
+    let mut done = 0
+    while left > 0 do
+        decreases left
+        left <- left / 2
+        done <- done + 1
+    done
+
+println (steps 5)
+
+let mut level: i64 where self >= 1 && self <= 3 = 2
+
+let quieter () = level <- if level > 1 then level - 1 else 1
+
+quieter ()
+println level
+
+// A condition can name another variable. It is looked at when a value is assigned.
+let bounds (n: i64): (i64, i64) =
+    let mut high = n
+    let mut low: i64 where self <= high = 0
+    high <- 8
+    low <- 4 + 4
+    low <- 0
+    (high, low)
+
+let (high, low) = bounds 2
+
+println $"{high} {low}"

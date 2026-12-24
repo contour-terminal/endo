@@ -13,6 +13,8 @@
 #include <string>
 #include <string_view>
 
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <verifier/Proofs.hpp>
 #include <verifier/Questions.hpp>
@@ -187,6 +189,13 @@ TEST_CASE("verifier.programs")
         // What functions give is not known, and what of the top level can change, neither.
         { "let g (): u8 = 1\nlet f () = 100 / g ()\n", "divisionByZero!" },
         { "let mut d: u8 = 1\nlet f () = if d != 0 then 100 / d else 0\n", "divisionByZero!" },
+        // But each value that it gets fulfils the condition of its type.
+        { "let mut d: (u8 where self > 0) = 1\nlet f () = 100 / d\n", "divisionByZero, ensures" },
+        { "let mut d: (u8 where self < 9) = 1\nlet f () = 100 / d\n", "divisionByZero!, ensures" },
+        { "let mut d: (u8 where self > 0) = 1\nlet f (n: u8) =\n    d <- n\n    100 / d\n",
+          "where!, divisionByZero, ensures" },
+        { "let mut low: u8 = 1\nlet mut d: (u8 where self > low) = 2\nlet f () = 100 / d\n",
+          "divisionByZero!, ensures!" },
         { "let r: ref<u8> = ref 1\nlet f () = if r.value != 0 then 100 / r.value else 0\n",
           "divisionByZero!" },
         // A value of the top level that nobody can change is known, also in the functions behind it.
@@ -228,6 +237,23 @@ TEST_CASE("verifier.contracts")
           "contradiction, divisionByZero" },
         { "let f (a: u8) (b: u8): u8\n    requires a > 9\n    requires a < 11\n  = a / b\n",
           "divisionByZero!" },
+        // A call that breaks a condition does not make the condition a contradiction.
+        { "let same (n: i64): i64\n    requires n > 0\n  = n\nlet f () =\n    assert same 0 == 0\n    1\n",
+          "requires!, assert" },
+        // What a variable can be is asked at each assignment, and known in each round.
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 1\n    k <- 2\n    k <- n\n    k\n",
+          "ensures, where, where!" },
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 9\n    while n / k > 5 do\n"
+          "        if k > 1 then k <- k - 1\n        else break\n    100 / k\n",
+          "ensures, overflow, divisionByZero, overflow, where, overflow, divisionByZero" },
+        { "let f (n: i64) =\n    let mut k: (i64 where self > 0) = 9\n    for i in 1..n do\n"
+          "        println (100 / k)\n        k <- i\n    100 / k\n",
+          "ensures, overflow, divisionByZero, where, overflow, divisionByZero" },
+        // Another variable in the condition can change, so nothing is known in the next round.
+        { "let f (n: i64) =\n    let mut low = 1\n    let mut k: (i64 where self >= low) = 9\n    while n > "
+          "k do\n"
+          "        assert k >= low\n        low <- 20\n        k <- 21\n    k\n",
+          "ensures, assert!, where" },
         // Who calls it has to make sure of it.
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", "requires" },
         { "let f (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 0\n", "requires!" },
@@ -381,6 +407,24 @@ TEST_CASE("verifier.types_with_a_condition")
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = m\n", "ensures!" },
         { "let f (n: i64) (m: i64): (i64 where self > 0)\n    requires n > 0\n  = n\n", "ensures" },
         // The value of a definition
+        // A `fun` with a name is called like any other function. Of one that is passed on, nobody knows with
+        // what it will be called.
+        { "let f = fun (p: i64 where self > 0) -> 100 / p\nlet g () = f 1\n",
+          "requires, overflow, divisionByZero" },
+        { "let f = fun (p: i64 where self > 0) -> 100 / p\nlet g () = f 0\n",
+          "requires!, overflow, divisionByZero" },
+        { "let g () =\n    let f = fun (p: i64 where self > 0) -> 100 / p\n    f 1\n",
+          "requires, overflow, divisionByZero" },
+        { "let g () =\n    let f = fun (p: i64 where self > 0) -> 100 / p\n    f 0\n",
+          "requires!, overflow, divisionByZero" },
+        { "let g () =\n    let f = fun (p: i64 where self > 0) -> 100 / p\n    map f [1]\n",
+          "requires!, overflow, divisionByZero" },
+        { "let g () = map (fun (p: i64 where self > 0) -> 100 / p) [1]\n",
+          "requires!, overflow, divisionByZero" },
+        { "let g () =\n    let mut f = fun (p: i64 where self > 0) -> 100 / p\n    f 1\n",
+          "requires!, overflow, divisionByZero" },
+        { "let g () = map (fun (n: i64): (i64 where self >= n) -> n) [1]\n", "ensures" },
+        { "let g () = map (fun (n: i64): (i64 where self > n) -> n) [1]\n", "ensures!" },
         { "let x: (i64 where self > 0) = 5\nlet y = 100 / x\n", "ensures, overflow, divisionByZero" },
         { "let x: (i64 where self >= 0) = 0\nlet y = 100 / x\n", "ensures, overflow, divisionByZero!" },
         { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    100 / x\n",
@@ -511,4 +555,63 @@ TEST_CASE("verifier.whole_programs")
         // An `assume` is there because nothing proves it.
         CHECK((mark.kind == endo::typedtree::MarkKind::Assume || !isMistake(proof)));
     }
+}
+
+TEST_CASE("verifier.the_library")
+{
+    auto& solver = testing::theSolver();
+    auto const trees =
+        endo::frontend::lowerLibrary(endo::frontend::builtInLibrary(), endo::frontend::Promises::Checked);
+    REQUIRE(trees.has_value());
+    for (auto const& tree: *trees)
+    {
+        CAPTURE(tree.fileName());
+        auto const proofs = prove(tree, {}, solver);
+        REQUIRE(proofs.has_value());
+        CHECK_FALSE(proofs->empty());
+        for (auto const& proof: *proofs)
+        {
+            auto const mark = proof.mark ? tree.mark(*proof.mark) : endo::typedtree::Mark {};
+            CAPTURE(toString(mark.kind), mark.range.line);
+            CHECK_FALSE(isMistake(proof));
+        }
+        // What the compiled library is made with says nothing that is not proven.
+        auto const proven = tableOf(tree, *proofs);
+        for (auto const& [mark, state]: tableOfProven(tree))
+        {
+            CAPTURE(toString(tree.mark(mark).kind), tree.mark(mark).range.line);
+            // A function that nothing calls has no question about its `requires`.
+            auto const found = proven.find(mark);
+            CHECK((found == proven.end() ? tree.mark(mark).kind == endo::typedtree::MarkKind::Requires
+                                         : found->second == state));
+        }
+    }
+}
+
+TEST_CASE("verifier.a_requires_that_others_can_break_keeps_its_check")
+{
+    using endo::typedtree::FileKind;
+    using endo::typedtree::MarkState;
+
+    struct TableRow
+    {
+        FileKind kind {};
+        std::string_view start;
+        MarkState state {};
+    };
+
+    auto const [kind, start, state] = GENERATE(values<TableRow>({
+        { .kind = FileKind::Script, .start = "let f", .state = MarkState::Proven },
+        { .kind = FileKind::Module, .start = "let f", .state = MarkState::KeepCheck },
+        { .kind = FileKind::Module, .start = "let private f", .state = MarkState::Proven },
+    }));
+    CAPTURE(kind, start);
+    auto const source = std::format("{} (n: i64): i64\n    requires n > 0\n  = n\nlet g () = f 1\n", start);
+    auto const lowered = endo::frontend::testing::lowered(source, "t.endo", kind);
+    REQUIRE(lowered.tree.has_value());
+    auto const proofs = prove(*lowered.tree, {}, testing::theSolver());
+    REQUIRE(proofs.has_value());
+    auto const table = tableOf(*lowered.tree, *proofs);
+    REQUIRE(table.size() == 1);
+    CHECK(table.begin()->second == state);
 }

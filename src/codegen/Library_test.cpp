@@ -513,7 +513,7 @@ TEST_CASE("Library.is_the_catalogue")
             CHECK(described.emplace(native.function.name, native.type).second);
 
     // These belong to the language or to the functions written in Endo.
-    auto others = std::set<std::string, std::less<>> { "append", "args", "force", "length" };
+    auto others = std::set<std::string, std::less<>> { "append", "args", "force" };
     CHECK(described.at("args") == "list<str>");
     described.erase("args");
     for (auto const& row: catalogue().functions)

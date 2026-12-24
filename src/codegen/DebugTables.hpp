@@ -2,8 +2,10 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -71,6 +73,15 @@ struct DebugValue
     std::string runtimeType;        ///< As DebugVariable::runtimeType.
     /// Where the top-level statements stand once it has its value. Before, it is 0 or null.
     SourcePlace setAt;
+    bool isMutable = false; ///< Whether the program can assign to it.
+};
+
+/// The fields of a record or of a case.
+struct DebugFields
+{
+    std::string caseName; ///< The name of the case; empty for a record.
+    /// Their types. `(var n)` in there is the `n`-th argument of the type.
+    std::vector<typedtree::TypeId> types;
 };
 
 /// The variables of a module. What the compiler has invented is left out.
@@ -80,6 +91,8 @@ struct DebugTables
     std::vector<DebugVariable> variables; ///< By function, in the order in which they are bound.
     std::vector<DebugValue> values;       ///< The top-level values, in the order of the source.
     uint32_t main = 0;                    ///< The index of the function with the top-level statements.
+    /// The records and unions that the module knows, by their modules and names.
+    std::map<std::pair<std::string, std::string>, std::vector<DebugFields>> declared;
 };
 
 /// Finds the variables that a name can mean at a place.

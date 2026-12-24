@@ -74,6 +74,21 @@ class ProgramOutput final: public runtime::Host
     /// @param end How.
     void tell(ProgramEnd const& end) noexcept;
 
+    /// Tells something that the debugger says itself.
+    /// @param text What, with its line break.
+    void tell(std::string_view text) noexcept;
+
+    /// Who asks for Ctrl-C.
+    enum class Asking : uint8_t
+    {
+        Program,  ///< The program, which sees the wish to end once.
+        Debugger, ///< Code that the debugger runs in between. It leaves the wish for the program.
+    };
+
+    /// Notes who asks from now on. On the thread of the program only.
+    /// @param asking Who.
+    void answerTo(Asking asking) noexcept { _asking = asking; }
+
     /// How a program is to end.
     enum class Ending : uint8_t
     {
@@ -130,6 +145,7 @@ class ProgramOutput final: public runtime::Host
     bool _hasEnded = false;                 ///< Whether the end was told.
     std::atomic<Ending> _ending = Ending::NotAsked; ///< How the program is to end.
     bool _isPressSeen = false;         ///< Whether the program has seen the press for Ending::WithCleanup.
+    Asking _asking = Asking::Program;  ///< Who asks for Ctrl-C.
     std::atomic<bool> _isOver = false; ///< Whether this object ends, and the threads with it.
     std::array<std::thread, 2> _pumps; ///< One for each channel.
 };

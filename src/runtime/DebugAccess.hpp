@@ -19,6 +19,9 @@ struct DebugAccess
     /// Its `ask_everywhere`: an `i32`, 0 at first. Once it is 1, a program that was compiled with
     /// codegen::InterruptChecks::Everywhere asks for Ctrl-C before it does anything else.
     isoline::api::Global askEverywhere;
+    /// Its `begin_look` and `end_look`, which surround a call of code of Endo that has no effects.
+    isoline::api::Function beginLook;
+    isoline::api::Function endLook;
 };
 
 } // namespace endo::runtime

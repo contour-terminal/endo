@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// endo-precompile-library: the build tool that compiles the built-in functions written in Endo, and writes
-// them as a C++ source.
+// endo-precompile-library: the build tool that proves and compiles the built-in functions written in Endo,
+// and writes them as a C++ source.
 //
 //     endo-precompile-library <output.cpp>
+//
+// A check that is not proven to hold fails the build. So the compiled functions have none, except for what
+// programs could break.
 //
 // The output defines endo::program::embeddedModules() (EmbeddedLibrary.hpp). It has the WebAssembly modules,
 // and their machine code for the kind of machine that the tool runs on. If that cannot be made, see
@@ -30,8 +33,14 @@
 #include <codegen/Builtins.hpp>
 #include <codegen/CompiledModule.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
+#include <frontend/check/Library.hpp>
+#include <frontend/check/Lowering.hpp>
 #include <program/Library.hpp>
 #include <runtime/module/Precompiling.hpp>
+#include <typedtree/Tree.hpp>
+#include <verifier/DirectSolver.hpp>
+#include <verifier/Proofs.hpp>
+#include <verifier/Z3Library.hpp>
 
 namespace
 {
@@ -144,6 +153,43 @@ std::string sourceWith(std::span<endo::program::LibraryModule const> modules)
                        entries);
 }
 
+/// Proves that no check in the library fails and that all of it ends, as `endo check --prove` does.
+/// @return Whether that is so. If not, it has printed what is open.
+bool proveLibrary()
+{
+    using namespace endo;
+    auto z3 = verifier::loadZ3();
+    if (!z3)
+        throw std::runtime_error { "Z3, which has to prove the library, cannot be loaded" };
+    auto solver = verifier::DirectSolver { std::move(z3) };
+    auto const trees = frontend::lowerLibrary(frontend::builtInLibrary(), frontend::Promises::Checked);
+    if (!trees)
+        throw std::runtime_error { "the library has no trees" };
+    auto open = 0;
+    for (auto const& tree: *trees)
+    {
+        auto const proofs = verifier::prove(tree, {}, solver);
+        if (!proofs)
+            throw std::runtime_error { "Z3 ended without an answer" };
+        for (auto const& proof: *proofs | std::views::filter(verifier::isMistake))
+        {
+            auto const mark = proof.mark ? tree.mark(*proof.mark) : typedtree::Mark {};
+            auto const range = proof.place.value_or(mark.range);
+            auto example = std::string {};
+            for (auto const& [name, value]: proof.verdict.example)
+                example += std::format(", {} = {}", name, value);
+            std::cerr << std::format("{}:{}:{}: error: not proven: {}{}\n",
+                                     tree.fileName(),
+                                     range.line,
+                                     range.column,
+                                     typedtree::toString(mark.kind),
+                                     example);
+            ++open;
+        }
+    }
+    return open == 0;
+}
+
 /// @return The modules of all library files that are written in Endo.
 std::vector<endo::program::LibraryModule> compileLibrary()
 {
@@ -173,6 +219,8 @@ int main(int argc, char const* argv[])
             std::cerr << "usage: endo-precompile-library <output.cpp>\n";
             return EXIT_FAILURE;
         }
+        if (!proveLibrary())
+            return EXIT_FAILURE;
         auto const source = sourceWith(compileLibrary());
         auto const path = std::filesystem::path { arguments[1] };
         auto file = std::ofstream { path, std::ios::binary };
