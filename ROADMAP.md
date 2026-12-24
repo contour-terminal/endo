@@ -38,7 +38,7 @@ The specification serves as the design document for Phase 1.8 implementation.
 Since version 0.3.0, the language is strict and statically typed, and
 [Isoline](https://github.com/contour-terminal/isoline), a WebAssembly runtime, runs it. The state is in
 [ROADMAP-Language.md](ROADMAP-Language.md#the-language-of-endo). What this page says about CoreVM, its bytecode and
-its IR describes the versions up to 0.2.0, which ran on that virtual machine.
+its IR describes the versions before 0.3.0, which ran on that virtual machine.
 
 ### Fully Implemented
 
@@ -290,7 +290,7 @@ bash-style syntax.
 - Error propagation with `?` operator
 
 **Project Structure Reorganization (Completed):**
-The codebase was reorganized for better separation of concerns. This was the structure of the versions up to 0.2.0:
+The codebase was reorganized for better separation of concerns. This was the structure of the versions before 0.3.0:
 
 ```
 src/
@@ -1512,7 +1512,7 @@ to perform syntax/semantic validation without executing code.
 ### Phase 5.3: Language Server Protocol (LSP)
 
 **Status:** Since version 0.3.0, the server has diagnostics, hover, completion, definitions and formatting. The tasks
-below are those of the versions up to 0.2.0.
+below are those of the versions before 0.3.0.
 
 **Dependency:** Milestone 1 (complete language), Phase 2.4 (syntax highlighting can share tokenizer)
 

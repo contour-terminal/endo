@@ -2,7 +2,7 @@
 
 This document outlines a roadmap for implementing first-class support for structured data and system interaction within the Endo shell. It builds upon the foundation of the F# style syntax extensions, particularly the planned support for records and union types, as described in the main `ROADMAP.md`.
 
-> This was written for the versions up to 0.2.0, and says so where it names CoreVM. Records and unions are part of the language since
+> This was written for the versions before 0.3.0, and says so where it names CoreVM. Records and unions are part of the language since
 > version 0.3.0 as well, and run on Isoline. Tables from the output of commands such as `docker ps` (Phase 6.3a) are
 > not available now.
 

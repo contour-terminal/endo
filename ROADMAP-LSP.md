@@ -4,7 +4,7 @@ This document tracks the implementation status of Language Server Protocol (LSP 
 for the Endo language server (`endo --lsp`).
 
 > Since version 0.3.0, the server is a new one, on the front end (`src/frontend`, `src/ide`). It has
-> diagnostics, hover, completion, definitions and formatting. The list below is about the server of the versions up to 0.2.0.
+> diagnostics, hover, completion, definitions and formatting. The list below is about the server of the versions before 0.3.0.
 
 Both communicate via JSON-RPC 2.0 over stdio.
 

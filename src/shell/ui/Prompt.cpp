@@ -23,6 +23,7 @@
 #include <core/platform/ProcessEnvironment.hpp>
 
 #include <algorithm>
+#include <format>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -175,19 +176,9 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
         _screen->draw();
     _displayDrewCurrentState = false;
 
-    auto isDropping = std::exchange(_dropsTypedAhead, false);
-    auto hasDropped = false;
-
     // Event loop — driven by the coroutine runtime instead of terminal.poll().
     while (ready())
     {
-        if (isDropping && !runtime->hasBufferedInput())
-        {
-            isDropping = false;
-            if (hasDropped)
-                showAbove({ "endo: the line above was refused, so what was typed behind it does not run" });
-        }
-
         // When unfocused, use a long poll timeout and skip deferred updates
         auto const wasFocused = _terminal.isFocused();
 
@@ -284,17 +275,6 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
 
         auto needsRedraw = false;
         auto const& ev = *event;
-
-        if (isDropping)
-        {
-            auto const* const key = std::get_if<core::tui::KeyEvent>(&ev);
-            if (key != nullptr || std::holds_alternative<core::tui::PasteEvent>(ev))
-            {
-                // Nobody misses an Enter alone.
-                hasDropped = hasDropped || key == nullptr || key->key != core::tui::KeyCode::Enter;
-                continue;
-            }
-        }
 
         // Handle resize events
         if (std::holds_alternative<core::tui::ResizeEvent>(ev))
@@ -449,7 +429,11 @@ void Prompt::resume()
         // Check if the command left the cursor at a non-column-1 position,
         // indicating output that didn't end with a newline. Show a dim indicator
         // (like fish shell) and move to a fresh line.
-        if (auto const cursor = _terminal.queryCursorPosition(); cursor && cursor->second > 1)
+        // The terminal's answer would come behind what the user has typed already, which had to be read up to
+        // it, although it can be meant for a program that a typed line starts.
+        if (_terminal.input().hasWaitingInput())
+            startFreshLine(core::platform::standardOutput(), _terminal.columns());
+        else if (auto const cursor = _terminal.queryCursorPosition(); cursor && cursor->second > 1)
             emitPartialLineIndicator(core::platform::standardOutput(), cursor->second);
 
         if (_screen)
@@ -816,6 +800,14 @@ void emitPartialLineIndicator(core::platform::NativeHandle handle, int cursorCol
     // SGR 2 (dim) + U+23CE (return symbol) + SGR 0 (reset) + CSI K (clear to EOL) + CR LF
     static constexpr std::string_view Indicator = "\033[2m\u23CE\033[0m\033[K\r\n";
     core::platform::platformWrite(handle, Indicator.data(), Indicator.size());
+}
+
+void startFreshLine(core::platform::NativeHandle handle, int columns)
+{
+    // The blanks reach the last column if the line is empty, and the next line if it is not. In the first
+    // case the mark is overwritten.
+    auto const text = std::format("\033[2m\u23CE\033[0m{:{}}\r\033[K", "", std::max(columns - 1, 0));
+    core::platform::platformWrite(handle, text.data(), text.size());
 }
 
 } // namespace endo
