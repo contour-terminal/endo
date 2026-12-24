@@ -188,7 +188,9 @@ prompt (`#`) and `endo agent run`. What the agent runs goes through `LineRunner`
 `PermissionManager` has asked. `CommandSafetyAnalyzer` lists what needs no question; whatever it does not
 understand is `ToolRisk::Unknown` and is asked about each time. Never add a row there for a command that can
 write or run something else with some option. `CommandNames` tells it whether a name still means the usual
-command where the line runs. Settings are in `agent.yml`. MCP servers are not wired up. Lines of `init.endo` that set an `agent_…` property give a warning, in both
+command where the line runs. `ProjectFolder` tells where a path really leads: a tool or command that reads out of
+the project, or writes there or to a file that programs obey by themselves (its table `ObeyedNames`, such as
+`.git`), is `Unknown`. A new tool for files derives from `FileTool`. Settings are in `agent.yml`. MCP servers are not wired up. Lines of `init.endo` that set an `agent_…` property give a warning, in both
 configurations. CI covers both; changes to `main.cpp` or the prompt should be checked in both.
 
 Every target under `src/` compiles with the pedantic warning set in `cmake/PedanticCompiler.cmake`,

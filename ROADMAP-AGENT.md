@@ -308,8 +308,8 @@ Permission prompts render inline in the primary screen.
 
 ```cpp
 enum class ToolRisk {
-    ReadOnly,    // read_file, glob, grep, git status/log/diff — auto-approved
-    Mutating,    // write_file, edit_file, git add/commit — prompt once per session
+    ReadOnly,    // read_file, glob, grep, git status/log/diff in the project — auto-approved
+    Mutating,    // write_file, edit_file, git add/commit in the project — prompt once per session
     Destructive, // shell_execute (some commands), git push/reset --hard — always prompt
     Unknown,     // whatever the analysis does not understand — always prompt, in every policy but trust_all
 };
@@ -327,6 +327,9 @@ src/agent/
 - `Mutating` tools: prompt each time; "always" allows the tool for the session
 - `Unknown` risk: always prompt; it cannot be allowed for the session
 - `Destructive` tools: always prompt with command preview
+- The risk of `read_file`, `write_file` and the other tools for files depends on where the path leads: out of the
+  project, or to files such as `.git/config`, it is `Unknown`
+- `web_fetch` is `Unknown`, and follows no redirect
 - Permission prompts rendered inline (use QuestionComponent from tui library for asking the user)
 
 #### 6.3 Shell Command Safety

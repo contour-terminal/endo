@@ -19,13 +19,13 @@ it uses the others.
 | `grep` | Search file contents by regular expression. Supports path and glob filters. |
 | `shell_execute` | Run a line [through endo](#lines-of-the-agent). Output is truncated at 30 KB. Default timeout: 2 minutes. |
 | `endo_execute` | Evaluate Endo source code and capture its output. Same limits as `shell_execute`. |
-| `git` | Execute git operations. Only those that read run without a question. |
+| `git` | Execute git operations. Only those that read, and only in the project, run without a question. |
 | `explore` | Spawn a read-only sub-agent to research the codebase. The sub-agent's conversation is discarded after it returns. |
 | `submit_plan` | Submit a structured plan during plan mode exploration. |
 | `save_memory` | Persist a memory file to `~/.config/endo/agent-memory/`. Memories are loaded into the system prompt on future sessions. |
 | `search` | Unified glob + grep search. Combines file pattern matching and content search in a single tool call. |
 | `web_search` | Search the web via DuckDuckGo. |
-| `web_fetch` | Fetch a web page and return its content as readable text. HTML is converted to markdown, JSON is pretty-printed. Includes a 15-minute cache. |
+| `web_fetch` | Fetch a web page and return its content as readable text. HTML is converted to markdown, JSON is pretty-printed. Asks about each address and follows no redirect. Includes a 15-minute cache. |
 | `list_directory` | List directory contents with optional hidden file display and long format (sizes, dates, types). |
 | `ask_user` | Ask the user a clarifying question. Supports free-text input or 2–6 multiple-choice options. |
 
@@ -45,10 +45,10 @@ Endo decides how risky each use of a tool is:
 
 | Risk | For example | What endo does |
 |------|-------------|----------------|
-| Reads | `read_file`, `grep`, `ls -l`, `git status` | Runs it |
-| Changes | `write_file`, `touch x`, `make`, `git commit` | Asks. "Yes, always for this tool" allows all changes with that tool until you leave agent mode |
+| Reads | `read_file`, `grep`, `ls -l`, `git status`, all in the project | Runs it |
+| Changes | `write_file`, `touch x`, `make`, `git commit`, all in the project | Asks. "Yes, always for this tool" allows all changes with that tool until you leave agent mode |
 | Destroys | `rm -rf /`, `git push --force` | Asks each time |
-| Unknown | `rm x`, `python x.py`, `ls > x`, `echo $(…)`, `sudo …` | Asks each time |
+| Unknown | `rm x`, `python x.py`, `ls > x`, `echo $(…)`, `sudo …`, `cat ~/.ssh/config`, `web_fetch` | Asks each time |
 | Blocked | `vim`, `top`, `git rebase -i` | Refuses: they need a terminal |
 
 A command counts as one that reads only if endo knows it and all of its options, and only while its name means
@@ -60,15 +60,41 @@ the usual command where the line runs: one that is built into endo, or a program
   changed it. This holds also for commands such as `ls` and `cat`: they are built into endo, but for some
   options the program in `PATH` takes over. To have fewer questions, set `PATH` before endo starts.
 
+### Files
+
+The project is the folder in which you start the agent, with everything below it. What counts is where a path
+really leads, behind symbolic links and `..`; if that is not what the agent has written, the question shows it.
+This holds for the tools for files, for `git`, and for the arguments of the commands in a line. Endo asks each
+time about
+
+- reading outside of the project,
+- writing outside of the project, and
+- writing in the project where a program obeys by itself what it finds: `.git`, `.gitattributes`, `.envrc`,
+  `.local-env.endo`, `.vscode`, `.claude` and the like. Otherwise the agent could write a command into
+  `.git/config` that the next `git status` runs.
+
+Your home directory is no project: if you start the agent there, or above it, endo asks about every file.
+
+Some harmless lines are asked about as well, since endo does not know which argument is a path: `grep /etc x`
+looks for a text, but it could be a file.
+
+### Limits
+
 Everything else that endo does not understand is unknown, too, so it asks. This is no sandbox: what you allow
 can do whatever you can do. Read the line, which the question shows in full.
 
+`make`, `npm`, `cargo` and other build tools do what the files of the project say. So once you have allowed
+all changes both for `write_file` and for `shell_execute`, the agent can run anything.
+
 !!! warning "What the agent reads, the provider gets"
 
-    Reading needs no question, whatever the file: `read_file` and `cat` also read a private key, and `printenv`
-    shows the tokens in your environment. All of it goes to the provider of the model. `web_fetch` and
-    `web_search` run without a question, too, so what the agent has read can also get to a web server. Start
-    endo without such variables, or as a user who cannot read such files, if that matters.
+    All files of the project can be read without a question, also a `.env` with passwords, and `printenv` shows
+    the tokens in your environment. All of it goes to the provider of the model. Start endo without such
+    variables, if that matters.
+
+    `web_fetch` asks about each address, since an address can carry away what the agent has read. It follows no
+    redirect, but tells the agent the new address. `web_search` runs without a question and sends its query to
+    DuckDuckGo.
 
 Without a user, in [`endo agent run`](index.md#from-a-script), a question counts as No.
 

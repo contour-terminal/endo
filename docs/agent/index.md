@@ -14,7 +14,8 @@ description: Built-in AI agent — setup, providers, and quick start.
     reports that agent features are unavailable, and `#` is a character like any other.
 
 Endo includes a built-in AI agent that can read and edit files, run commands, search your
-codebase, and fetch pages from the web. It asks before it changes something.
+codebase, and fetch pages from the web. It asks before it changes something, reads files outside of the project
+or opens a web page.
 
 ## Quick Start
 
@@ -118,7 +119,7 @@ endo agent run --auto-approve "Format all files and run the tests"
 ```
 
 Nobody is there to answer a question, so whatever needs one is **refused**: without `--auto-approve`, the agent
-can only read. With it, the agent may do everything that you may do, and that includes
+can only read, and only in the current folder. With it, the agent may do everything that you may do, and that includes
 `rm -rf`; only programs that need a terminal are still refused (see [Permissions](tools.md#permissions)). Use it where nothing can be lost, such as in a
 container.
 
