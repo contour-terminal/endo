@@ -256,6 +256,7 @@ void Checker::examineEffects(TypedFile& file,
                  *file.effects,
                  file.endings,
                  place,
+                 imports.faulty.empty() ? ImportedModules::Right : ImportedModules::Faulty,
                  reports);
     std::move(reports).moveTo(diagnostics);
 }

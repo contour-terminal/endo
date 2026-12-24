@@ -86,6 +86,9 @@ class EffectPlaces
     /// @return The function type with a range; null if there is none.
     [[nodiscard]] WrittenFunctionType const* functionTypeAt(SourceRange const& range) const;
 
+    /// @return The name that is all of an expression, as in `Tools.load`; empty if it is no name.
+    [[nodiscard]] std::string nameAt(SourceRange const& range) const;
+
     /// @param name The name of a parameter.
     /// @param place Where it is used.
     /// @return The innermost parameter of that name; null if there is none.
@@ -122,6 +125,7 @@ class EffectPlaces
     std::unordered_map<syntax::NodeId, std::string> _fields; ///< The names of fields, by their types.
     std::map<SourceRange, WrittenFunctionType> _functionTypes;
     std::vector<EffectParameter> _parameters;
+    std::vector<syntax::Expr const*> _usedNames; ///< The expressions that are only a name.
 };
 
 } // namespace endo::frontend

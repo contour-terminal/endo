@@ -13,6 +13,22 @@
 namespace endo::frontend
 {
 
+namespace
+{
+    /// @return The name that an expression is; empty if it is something else.
+    [[nodiscard]] std::string nameIn(syntax::Expr const& expr)
+    {
+        if (auto const* const name = std::get_if<syntax::Name>(&expr.node))
+            return name->name;
+        if (auto const* const field = std::get_if<syntax::Field>(&expr.node))
+        {
+            auto const base = nameIn(*field->base);
+            return base.empty() ? base : base + "." + field->name;
+        }
+        return {};
+    }
+} // namespace
+
 EffectPlaces::EffectPlaces(syntax::File const& file, typedtree::FileKind kind): _kind { kind }
 {
     visitAll(file.statements, {});
@@ -28,6 +44,12 @@ WrittenFunctionType const* EffectPlaces::functionTypeAt(SourceRange const& range
 {
     auto const known = _functionTypes.find(range);
     return known == _functionTypes.end() ? nullptr : &known->second;
+}
+
+std::string EffectPlaces::nameAt(SourceRange const& range) const
+{
+    auto const found = std::ranges::find(_usedNames, range, &syntax::Expr::range);
+    return found == _usedNames.end() ? std::string {} : nameIn(**found);
 }
 
 EffectParameter const* EffectPlaces::parameterAt(std::string_view name, SourceRange const& place) const
@@ -120,6 +142,9 @@ void EffectPlaces::look(Node const& node)
             addParameters(lambda->parameters, node.range);
             addResult(lambda->type.get());
         }
+        if (std::holds_alternative<syntax::Name>(node.node)
+            || std::holds_alternative<syntax::Field>(node.node))
+            _usedNames.push_back(&node);
     }
     if constexpr (std::is_same_v<Node, syntax::TypeExpr>)
     {

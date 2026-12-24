@@ -492,6 +492,11 @@ class EffectWalk
 
     [[nodiscard]] BodyEffects effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const;
     /// @return Whether the effect that an edge brings into a body has come out of that body before.
+    /// @return Why a body itself may not end: the first loop or recursion that is not one of another
+    ///         definition; nothing if there is none.
+    /// @param edges The edges to the body.
+    [[nodiscard]] std::optional<EffectCause> ownRepetition(EffectNode body,
+                                                           std::span<EffectEdgeId const> edges) const;
     [[nodiscard]] bool comesFrom(EffectNode body, EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] EffectCause causeOf(EffectEdgeId edge, typedtree::Effect effect) const;
     [[nodiscard]] std::vector<EffectMismatch> mismatches() const;

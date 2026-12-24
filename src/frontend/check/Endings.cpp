@@ -69,6 +69,9 @@ namespace
                 if (circles[call.caller] == circles[call.callee])
                     calls[call.caller].push_back(&call);
             auto const inCircle = endingsOfCircles(circles, calls);
+            auto first = std::unordered_map<std::size_t, syntax::NodeId> {};
+            for (auto const& [circle, function]: std::views::zip(circles, _found.functions))
+                first.try_emplace(circle, function.name);
             auto const changing = changingParameters(calls);
             for (auto const index: std::views::iota(std::size_t { 0 }, count))
             {
@@ -84,7 +87,8 @@ namespace
                                                ? endingOf(function, calls[index])
                                                : EndingOf { .ending = ending->second,
                                                             .range = calls[index].front()->range,
-                                                            .measure = {} });
+                                                            .measure = {},
+                                                            .circle = first.at(circles[index]) });
                 if (function.measure && !changes(*function.measure, changing))
                     reportMeasure(*function.measure, "one call");
             }

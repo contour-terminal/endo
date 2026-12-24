@@ -767,6 +767,22 @@ bool EffectWalk::comesFrom(EffectNode body, EffectEdgeId edge, Effect effect) co
     return false;
 }
 
+std::optional<EffectCause> EffectWalk::ownRepetition(EffectNode body,
+                                                     std::span<EffectEdgeId const> edges) const
+{
+    for (auto const edge: edges)
+    {
+        auto const from = _graph.edge(edge).from;
+        if (_sharedArrows.contains(from) || !_graph.value(from).all().contains(Effect::Diverge)
+            || comesFrom(body, edge, Effect::Diverge))
+            continue;
+        auto cause = causeOf(edge, Effect::Diverge);
+        if (!cause.through && (cause.kind == CauseKind::Loop || cause.kind == CauseKind::Recursion))
+            return cause;
+    }
+    return std::nullopt;
+}
+
 BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const
 {
     auto const& value = _graph.value(body.node);
@@ -779,11 +795,18 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
         .causes = {},
     };
     auto sorted = std::vector<EffectEdgeId> { edges.begin(), edges.end() };
-    auto const rangeOf = [&](EffectEdgeId edge) {
-        return _shapes.placeOf(_graph.edge(edge)).range;
+    // A reader sees a call, but not what the end of a block does.
+    auto const placeOf = [&](EffectEdgeId edge) {
+        auto const& place = _shapes.placeOf(_graph.edge(edge));
+        return std::pair { place.kind == CauseKind::Finishes, place.range };
     };
-    std::ranges::stable_sort(sorted, {}, rangeOf);
+    std::ranges::stable_sort(sorted, {}, placeOf);
     auto known = EffectSet {};
+    if (auto repetition = ownRepetition(body.node, sorted))
+    {
+        result.causes.push_back(*std::move(repetition));
+        known = { Effect::Diverge };
+    }
     for (auto const edge: sorted)
     {
         auto const added = _graph.value(_graph.edge(edge).from).all() - known;
