@@ -38,6 +38,7 @@
 #include <nlohmann/json.hpp>
 #include <typedtree/Text.hpp>
 #include <typedtree/Tree.hpp>
+#include <verifier/Proofs.hpp>
 
 namespace endo::check
 {
@@ -82,6 +83,13 @@ namespace
         Yes,
     };
 
+    /// Whether a solver is asked about the places that need a proof.
+    enum class Prove : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// Whether the signatures of the modules are written.
     enum class Signatures : uint8_t
     {
@@ -97,6 +105,7 @@ namespace
         std::set<Output> outputs;                       ///< What was asked for, instead of the summary.
         Fix fix {};                                     ///< Whether to correct the files.
         Signatures signatures {};                       ///< Whether to write signatures.
+        Prove prove {};                                 ///< Whether to prove that nothing can fail.
         Help help {};                                   ///< Whether the help was asked for.
 
         /// @return What to print.
@@ -131,6 +140,11 @@ namespace
           .help =
               "Write for each module Tools.endo what it offers and which effects that has into Tools.endoi",
           .apply = [](CheckOptions& options, std::string_view) { options.signatures = Signatures::Yes; } },
+        { .name = "--prove",
+          .shortName = {},
+          .value = {},
+          .help = "Prove that no check can fail while the files run; what is not proven is an error",
+          .apply = [](CheckOptions& options, std::string_view) { options.prove = Prove::Yes; } },
         { .name = "--json",
           .shortName = {},
           .value = {},
@@ -382,6 +396,7 @@ namespace
         Extent effects {};
         EffectChecks checks {}; ///< Whether effects were checked.
         Extent imports {};      ///< Whether all modules that it imports were checked.
+        std::size_t proven = 0; ///< How many of duties() a solver has proven.
 
         /// @return How many diagnostics have the severity.
         [[nodiscard]] std::size_t count(Severity severity) const
@@ -899,7 +914,7 @@ namespace
                   return numberOf(
                       reports,
                       { .one = " place still needs a proof", .several = " places still need a proof" },
-                      [](Report const& report) { return report.duties().size(); });
+                      [](Report const& report) { return report.duties().size() - report.proven; });
               },
           .isKnown = areTypesKnown,
           .others = { .one = " file has no tree yet", .several = " files have no tree yet" },
@@ -1033,6 +1048,93 @@ namespace
                 && report.count(Severity::Error) == 0)
                 out << std::format("effects not checked, since a module has errors: {}\n",
                                    report.result.file);
+    }
+
+    /// What is said about a place whose check can fail, or could, and what helps.
+    struct FailureText
+    {
+        typedtree::MarkKind kind {};
+        std::string_view what; ///< Behind `can` or `may`.
+        std::string_view hint;
+    };
+
+    constexpr auto FailureTexts = std::to_array<FailureText>({
+        { .kind = typedtree::MarkKind::Overflow,
+          .what = "give a number that does not fit",
+          .hint = "limit the numbers, compute with 'bigint', or use a function such as 'checkedAdd'" },
+        { .kind = typedtree::MarkKind::DivisionByZero,
+          .what = "divide by zero",
+          .hint = "look first whether the divisor is 0" },
+        { .kind = typedtree::MarkKind::Index,
+          .what = "be outside of the list",
+          .hint = "" compare the index with the length first "" },
+        { .kind = typedtree::MarkKind::Narrowing,
+          .what = "get a number that does not fit",
+          .hint = "look first whether it is in the range of the type" },
+        { .kind = typedtree::MarkKind::ShiftAmount,
+          .what = "shift by too many bits",
+          .hint = "limit the amount first" },
+        { .kind = typedtree::MarkKind::NegativeExponent,
+          .what = "have a negative exponent",
+          .hint = "look first whether the exponent is negative" },
+        { .kind = typedtree::MarkKind::Unreachable, .what = "be reached", .hint = "handle this case" },
+    });
+
+    /// @return The error about a place that is not proven.
+    [[nodiscard]] Diagnostic errorAbout(typedtree::Mark const& mark,
+                                        verifier::Verdict const& verdict,
+                                        std::string const& file)
+    {
+        auto const texts = std::span { FailureTexts };
+        auto const& text = *std::ranges::find(texts, mark.kind, &FailureText::kind);
+        auto message = std::string {};
+        if (verdict.answer == verifier::Answer::Disproven)
+        {
+            auto values = std::string {};
+            for (auto const& each: verdict.example)
+                values += std::format("{}{} = {}", values.empty() ? "" : ", ", each.name, each.value);
+            message =
+                std::format("this can {}{}", text.what, values.empty() ? "" : ", for example with " + values);
+        }
+        else
+        {
+            message = std::format("nothing proves that this cannot {}: {}", text.what, verdict.reason);
+        }
+        return { .severity = Severity::Error,
+                 .message = std::move(message),
+                 .file = file,
+                 .range = mark.range,
+                 .hint = std::string { text.hint } };
+    }
+
+    /// Adds an error for each place of the files that is not proven.
+    /// @return Why nothing could be proven; nothing if the solver was asked.
+    [[nodiscard]] std::optional<std::string> proveAll(std::span<Report> reports,
+                                                      CheckSettings const& settings)
+    {
+        auto solver =
+            settings.openSolver ? settings.openSolver() : std::unexpected(verifier::SolverError::NotFound);
+        if (!solver)
+            return "'--prove' needs the solver Z3, which was not found; install it, or name it in ENDO_Z3";
+        for (auto& report: reports)
+        {
+            if (!report.result.tree)
+                continue;
+            auto const& tree = *report.result.tree;
+            auto const proofs = verifier::prove(tree, **solver);
+            if (!proofs)
+                return "the solver ended without an answer";
+            for (auto const& proof: *proofs)
+                if (proof.verdict.answer == verifier::Answer::Proven)
+                    ++report.proven;
+                else
+                    report.result.diagnostics.push_back(
+                        errorAbout(tree.mark(proof.mark), proof.verdict, report.result.file));
+            std::ranges::stable_sort(report.result.diagnostics, {}, [](Diagnostic const& each) {
+                return std::pair { each.range.line, each.range.column };
+            });
+        }
+        return std::nullopt;
     }
 
     /// Prints the summary. `uncorrected` is the number of files that `--fix` had to leave as they were: with
@@ -1418,6 +1520,13 @@ namespace
                 status, writeSignatureFiles(out, err, fs, checker, *inputs, reports, settings.errorStyle));
         // One that has just been written fits; that of a module with an error can be an old one.
         warnOfOldSignatures(fs, checker, *inputs, reports);
+
+        if (options->prove == Prove::Yes)
+            if (auto const reason = proveAll(reports, settings))
+            {
+                err << std::format("endo check: {}\n", *reason);
+                return ExitUsage;
+            }
 
         switch (options->output())
         {

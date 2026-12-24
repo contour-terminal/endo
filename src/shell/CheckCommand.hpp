@@ -5,13 +5,16 @@
 #include <core/platform/FileSystem.hpp>
 
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <memory>
 #include <span>
 #include <vector>
 
 #include <frontend/check/EffectRules.hpp>
+#include <verifier/Solver.hpp>
 
 namespace endo::check
 {
@@ -41,6 +44,8 @@ struct CheckSettings
     /// Tells how many names a file has (hard links), since `--fix` gives only one of them the new text.
     /// Empty: nobody knows.
     std::function<std::uintmax_t(std::filesystem::path const&)> namesOf;
+    /// Gives the solver for `--prove`. Empty: there is none.
+    std::function<std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError>()> openSolver;
 };
 
 /// @param environment Read for the folder of the user's modules, see moduleFolders(), and for `NO_COLOR`.

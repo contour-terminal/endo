@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <ostream>
 #include <ranges>
 #include <sstream>
@@ -32,6 +33,7 @@
 #include <frontend/check/AliasingFileSystem_testing.hpp>
 #include <frontend/check/Signatures.hpp>
 #include <nlohmann/json.hpp>
+#include <verifier/Solver.hpp>
 
 using namespace endo::check;
 using core::platform::testing::InMemoryFileSystem;
@@ -1293,4 +1295,100 @@ TEST_CASE("ModuleFolders: which, and in which order")
     CHECK(endo::moduleFolders({}, FakeEnvironment { { { "HOME", "" } } }, "/share/modules")
           == Folders { "/share/modules" });
     CHECK(endo::moduleFolders({}, FakeEnvironment {}, "").empty());
+}
+
+namespace
+{
+
+/// Gives the same verdict for every question, and counts them.
+class ScriptedSolver final: public endo::verifier::Solver
+{
+  public:
+    ScriptedSolver(endo::verifier::Verdict verdict, int& questions):
+        _verdict { std::move(verdict) }, _questions { questions }
+    {
+    }
+
+    [[nodiscard]] std::string identity() const override { return "scripted"; }
+
+    [[nodiscard]] std::expected<endo::verifier::Verdict, endo::verifier::SolverError> decide(
+        endo::verifier::Terms const& /*terms*/, endo::verifier::Question const& /*question*/) override
+    {
+        ++_questions;
+        return _verdict;
+    }
+
+  private:
+    endo::verifier::Verdict _verdict;
+    int& _questions;
+};
+
+/// @return Settings with a solver that always says the same.
+[[nodiscard]] CheckSettings withSolver(endo::verifier::Verdict const& verdict, int& questions)
+{
+    auto settings = CheckSettings {};
+    settings.openSolver = [&questions, verdict] {
+        return std::make_unique<ScriptedSolver>(verdict, questions);
+    };
+    return settings;
+}
+
+} // namespace
+
+TEST_CASE("CheckCommand: what is proven")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "uses console\nlet half (n: i64): i64 = n / 2\nprintln (half 4)\n");
+    auto questions = 0;
+
+    auto const proven = withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, questions);
+    auto const good = run(files, { "/p/a.endo", "--prove" }, proven);
+    CHECK_THAT(good.err, Catch::Matchers::IsEmpty());
+    CHECK(good.out == "ok: 1 file, no errors\n");
+    CHECK(good.status == 0);
+    CHECK(questions > 0);
+
+    // Only who asks for it waits for a solver.
+    questions = 0;
+    CHECK(run(files, { "/p/a.endo" }, proven).out.contains("places still need a proof"));
+    CHECK(questions == 0);
+}
+
+TEST_CASE("CheckCommand: what is not proven is an error")
+{
+    using endo::verifier::Answer;
+    auto files = InMemoryFileSystem {};
+    files.addFile("/p/a.endo", "let div (a: u8) (b: u8): u8 = a / b\n");
+    auto questions = 0;
+
+    auto const wrong =
+        run(files,
+            { "/p/a.endo", "--prove" },
+            withSolver({ .answer = Answer::Disproven,
+                         .example = { { .name = "a", .value = "1" }, { .name = "b", .value = "0" } },
+                         .reason = {} },
+                       questions));
+    CHECK(wrong.err
+          == "error: this can divide by zero, for example with a = 1, b = 0\n"
+             "  --> /p/a.endo:1:31\n"
+             "  | let div (a: u8) (b: u8): u8 = a / b\n"
+             "                                  ^^^^^\n"
+             "  fix: look first whether the divisor is 0\n");
+    CHECK(wrong.out.starts_with("failed: 1 file, 1 error\n"));
+    CHECK(wrong.status == 1);
+
+    // A solver that gives up proves nothing.
+    auto const open = run(
+        files,
+        { "/p/a.endo", "--prove", "--json" },
+        withSolver({ .answer = Answer::Unknown, .example = {}, .reason = "it took too long" }, questions));
+    CHECK(open.status == 1);
+    CHECK(nlohmann::json::parse(open.out).at("files").at(0).at("diagnostics").at(0).at("message")
+          == "nothing proves that this cannot divide by zero: it took too long");
+
+    // Nor does one that is not there.
+    auto const missing = run(files, { "/p/a.endo", "--prove" }, CheckSettings {});
+    CHECK(missing.status == 2);
+    CHECK(missing.err.contains("needs the solver Z3"));
 }

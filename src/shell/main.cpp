@@ -32,6 +32,7 @@
 #include "FormatCommand.hpp"
 #include "HelpPrinter.hpp"
 #include "ModuleFolders.hpp"
+#include "SystemSolver.hpp"
 #include "engine/EngineCommand.hpp"
 #include "interactive/InteractiveCommand.hpp"
 #include <format/StrictFormatter.hpp>
@@ -354,6 +355,7 @@ int main(int argc, char const* argv[])
             auto const count = std::filesystem::hard_link_count(file, unknown);
             return unknown ? std::uintmax_t { 1 } : count;
         };
+        settings.openSolver = endo::check::openSystemSolver;
         return endo::check::runCheckCommand(
             args.subspan(2), core::platform::NativeFileSystem::instance(), std::cout, std::cerr, settings);
     }

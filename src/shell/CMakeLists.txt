@@ -41,7 +41,7 @@ add_library(endo-shell-common STATIC
     ui/PromptPresets.cpp
 )
 target_include_directories(endo-shell-common PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform core::tui yaml-cpp::yaml-cpp)
+target_link_libraries(endo-shell-common PUBLIC endo-frontend endo-platform endo-verifier core::tui yaml-cpp::yaml-cpp)
 if(WIN32)
     target_sources(endo-shell-common PRIVATE platform/WindowsTestPTY.cpp platform/WindowsTTY.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -153,6 +153,8 @@ add_library(endo-shell STATIC
     # Check of programs in the strict language
     CheckCommand.hpp
     CheckCommand.cpp
+    SystemSolver.hpp
+    SystemSolver.cpp
     CheckFixes.hpp
     CheckFixes.cpp
     CheckSignatures.hpp
