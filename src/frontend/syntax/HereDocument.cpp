@@ -71,35 +71,63 @@ bool takesTextWhenRefused(HereOperator const& operation, WordScope const& scope)
                || scope.meaningOf(operation.delimiter->text).kind == WordKind::Unknown);
 }
 
+namespace
+{
+    /// How a line of the operator is told apart from its text.
+    enum class OperatorLine : uint8_t
+    {
+        Physical, ///< The rule: the text starts in the next line.
+        Joined,   ///< As other shells: behind a `\`, the line goes on.
+    };
+
+    [[nodiscard]] bool isHereTextOpenBy(OperatorLine kind, std::string_view source, WordScope const& scope)
+    {
+        while (!source.empty())
+        {
+            auto joined = std::string {};
+            while (true)
+            {
+                auto const end = source.find('\n');
+                auto physical = source.substr(0, end);
+                source.remove_prefix(end == std::string_view::npos ? source.size() : end + 1);
+                if (physical.ends_with('\r'))
+                    physical.remove_suffix(1);
+                joined += physical;
+                if (kind == OperatorLine::Physical || source.empty() || !isContinuedBelow(joined))
+                    break;
+                joined.pop_back();
+            }
+            auto line = std::string_view { joined };
+            auto delimiters = std::vector<HereDelimiter> {};
+            for (auto at = line.find("<<"); at != std::string_view::npos; at = line.find("<<"))
+            {
+                line.remove_prefix(at);
+                if (line.starts_with("<<<"))
+                {
+                    line.remove_prefix(3);
+                    continue;
+                }
+                auto operation = readHereOperator(line);
+                if (operation.delimiter && !(operation.isSpaced && !takesTextWhenRefused(operation, scope)))
+                    delimiters.push_back(std::move(*operation.delimiter));
+                line.remove_prefix(operation.length);
+            }
+            if (delimiters.empty())
+                continue;
+            auto const length = hereTextsLength(source, delimiters);
+            if (!length)
+                return true;
+            source.remove_prefix(*length);
+        }
+        return false;
+    }
+} // namespace
+
 bool isHereTextOpen(std::string_view source, WordScope const& scope)
 {
-    while (!source.empty())
-    {
-        auto const end = source.find('\n');
-        auto line = source.substr(0, end);
-        source.remove_prefix(end == std::string_view::npos ? source.size() : end + 1);
-        auto delimiters = std::vector<HereDelimiter> {};
-        for (auto at = line.find("<<"); at != std::string_view::npos; at = line.find("<<"))
-        {
-            line.remove_prefix(at);
-            if (line.starts_with("<<<"))
-            {
-                line.remove_prefix(3);
-                continue;
-            }
-            auto operation = readHereOperator(line);
-            if (operation.delimiter && !(operation.isSpaced && !takesTextWhenRefused(operation, scope)))
-                delimiters.push_back(std::move(*operation.delimiter));
-            line.remove_prefix(operation.length);
-        }
-        if (delimiters.empty())
-            continue;
-        auto const length = hereTextsLength(source, delimiters);
-        if (!length)
-            return true;
-        source.remove_prefix(*length);
-    }
-    return false;
+    // The line is refused, so whichever holds back more is right.
+    return isHereTextOpenBy(OperatorLine::Physical, source, scope)
+           || isHereTextOpenBy(OperatorLine::Joined, source, scope);
 }
 
 bool startsRefusedComment(char before) noexcept

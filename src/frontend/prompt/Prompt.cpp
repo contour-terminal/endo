@@ -266,6 +266,13 @@ namespace
         auto diagnostics = Diagnostics { "" };
         auto const line = syntax::parseLine(from.text, scope, diagnostics, from.joiner);
         highlighter.addPart(line.tokens, nullptr);
+        // With a `<<` in it, a mistake is not left for later: what stands below can be text, and must not
+        // run.
+        if (diagnostics.hasErrors() && !line.isIncomplete && source.contains("<<"))
+        {
+            std::ranges::copy(diagnostics.all(), std::back_inserter(result.diagnostics));
+            result.status = InputStatus::Faulty;
+        }
         if (line.isIncomplete)
             result.end = LineEnd::Incomplete;
         else if (diagnostics.hasErrors() || line.parts.empty())

@@ -1514,6 +1514,23 @@ TEST_CASE("PromptLines.the_end_word_in_the_line_below")
     CHECK(typed.messages.all.empty());
 }
 
+TEST_CASE("PromptLines.no_text_runs_behind_a_long_line_or_a_joined_word")
+{
+    auto many = std::string {};
+    for ([[maybe_unused]] auto const number: std::views::iota(0, 80))
+        many += "echo C; ";
+    auto const given = GENERATE_COPY(values<std::vector<std::string>>({
+        { many + "cat <<A; cat <<B", "echo T1", "A", "echo T2", "B" },
+        { "cat <<A & \\", "  cat <<B", "echo T1", "A", "echo T2", "B" },
+        { "println nosuch << \\", "EOF", "echo T1", "echo T2", "EOF" },
+    }));
+    auto typed = TypedLines {};
+    CAPTURE(joined(given));
+    typed.type(given);
+    CAPTURE(typed.messages.all);
+    CHECK_FALSE(typed.around.output.take().contains("T"));
+}
+
 // Composition that is right is never refused, however it is written.
 TEST_CASE("PromptLines.composition_of_known_functions_holds_nothing_back")
 {
