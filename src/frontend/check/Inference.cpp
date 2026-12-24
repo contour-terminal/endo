@@ -233,6 +233,8 @@ ModuleInterface interfaceOf(TypedFile const& file, std::string name, ModuleExpor
         {
             value->second.conditions = facts.conditions;
             value->second.waitsForProof = facts.waitsForProof;
+            value->second.undeclared = facts.undeclared;
+            value->second.furtherEffects = facts.furtherEffects;
         }
     for (auto const& module: imported | std::views::values)
         if (!std::ranges::contains(interface.imports, module))

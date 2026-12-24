@@ -81,11 +81,12 @@ EffectsOfFile EffectWalk::run() &&
     for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(_graph.edges().size())))
         if (auto const known = edgesTo.find(_graph.edges()[index].to); known != edgesTo.end())
             known->second.push_back(EffectEdgeId { index });
+    _result.mismatches = mismatches();
+    openUncalled();
     for (auto const& body: _bodies)
         _result.bodies.insert_or_assign(body.pattern, effectsOf(body, edgesTo.at(body.node)));
     _result.main =
         effectsOf({ .pattern = {}, .node = main, .definition = {}, .owner = {} }, edgesTo.at(main));
-    _result.mismatches = mismatches();
     _result.notKnown = _shapes.unknownPlaces();
     return std::move(_result);
 }
@@ -495,6 +496,11 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     if (head.locals)
         _definition = head.pattern;
     auto const variablesAround = enterGeneric(head.pattern, head.locals ? Level::Top : Level::Local);
+    if (!head.locals)
+    {
+        _localFunctions.push_back({ .pattern = head.pattern, .parameters = head.parameters });
+        _functionsAround.push_back(head.pattern);
+    }
     swapLocals(head);
     inBody(head.body, [&] {
         auto const value =
@@ -507,6 +513,8 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
         return head.result;
     });
     swapLocals(head);
+    if (!head.locals)
+        _functionsAround.pop_back();
     _localVariables = variablesAround;
     _definition = around;
     head.shape = functionShape(head);
@@ -541,7 +549,10 @@ void EffectWalk::share(syntax::Binding const& binding, SharedName name)
         _group.insert_or_assign(topLevel->binding, std::move(name));
     }
     else
+    {
+        name.function = binding.target->id;
         define(*binding.target, std::move(name));
+    }
 }
 
 void EffectWalk::visitValue(syntax::Binding const& binding,
@@ -568,7 +579,12 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
         std::swap(_locals, locals);
     auto const variablesAround = enterGeneric(target.id, level);
     auto const made = newRef(binding, let, level);
+    auto const isLocalFunction = isFunction && level == Level::Local;
+    if (isLocalFunction)
+        _functionsAround.push_back(target.id);
     auto shape = made ? made->first : walk(*binding.body).shape;
+    if (isLocalFunction)
+        _functionsAround.pop_back();
     if (hasOwnLocals)
         std::swap(_locals, locals);
     _localVariables = variablesAround;
@@ -590,7 +606,10 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
     auto const* const local =
         targetOf(target.id) == nullptr ? nullptr : std::get_if<LocalRef>(targetOf(target.id));
     if (local != nullptr && isFunction && let.kind != syntax::LetKind::Mutable)
+    {
         _locals.at(local->local).kind = DefinitionKind::Function;
+        _locals.at(local->local).function = target.id;
+    }
     if (made && local != nullptr)
         _locals.at(local->local).cell = made->second;
     if (made && topLevel != nullptr)
@@ -734,6 +753,24 @@ void EffectWalk::finish(std::span<std::pair<syntax::Pattern const*, ShapeId> con
 
 // }}}
 // {{{ Results
+
+void EffectWalk::openUncalled()
+{
+    auto called = std::set<syntax::NodeId> {};
+    for (auto open = std::vector<std::optional<syntax::NodeId>> { std::nullopt }; !open.empty();)
+    {
+        auto const user = open.back();
+        open.pop_back();
+        for (auto const function: _usedBy[user])
+            if (called.insert(function).second)
+                open.emplace_back(function);
+    }
+    for (auto const& [pattern, parameters]: _localFunctions)
+        if (!called.contains(pattern))
+            for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(parameters.size())))
+                _shapes.openParameter(parameters[index], pattern, index);
+    _graph.solve();
+}
 
 EffectCause EffectWalk::causeOf(EffectEdgeId edge, Effect effect) const
 {

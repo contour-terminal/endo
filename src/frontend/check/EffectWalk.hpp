@@ -82,12 +82,20 @@ class EffectWalk
     /// A name whose uses share its sets: a local one, or a function in its own group.
     struct SharedName
     {
-        ShapeId shape { PlainShape };           ///< Its type.
-        std::vector<uint32_t> variables;        ///< The numbers of its type variables.
-        DefinitionKind kind {};                 ///< What it is.
-        std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
-        std::optional<CellId> cell {};          ///< The ref that a `let r = ref …` has made.
-        std::string name {};                    ///< Its name, for messages.
+        ShapeId shape { PlainShape };              ///< Its type.
+        std::vector<uint32_t> variables;           ///< The numbers of its type variables.
+        DefinitionKind kind {};                    ///< What it is.
+        std::optional<uint32_t> fixedArguments;    ///< See ResolvedBinding::fixedArguments.
+        std::optional<CellId> cell {};             ///< The ref that a `let r = ref …` has made.
+        std::string name {};                       ///< Its name, for messages.
+        std::optional<syntax::NodeId> function {}; ///< A local function, by its pattern.
+    };
+
+    /// The parameters of a local function.
+    struct LocalFunction
+    {
+        syntax::NodeId pattern {};       ///< Where it is defined.
+        std::vector<ShapeId> parameters; ///< Their types.
     };
 
     /// A name whose uses each get sets of their own.
@@ -492,6 +500,8 @@ class EffectWalk
     // {{{ Results (EffectWalk.cpp)
 
     [[nodiscard]] BodyEffects effectsOf(Body const& body, std::span<EffectEdgeId const> edges) const;
+    /// Nobody says which functions a local function gets that no code calls which can run.
+    void openUncalled();
     /// @return Whether the effect that an edge brings into a body has come out of that body before.
     /// @return Why a body itself may not end: the first loop or recursion that is not one of another
     ///         definition; nothing if there is none.
@@ -537,6 +547,10 @@ class EffectWalk
     std::unordered_map<EffectEdgeId, std::string> _refsInBodies; ///< The refs used in a `lazy` or `seq`.
     std::map<std::string, KnownName, std::less<>> _builtins;
     std::map<ImportRef, std::optional<KnownName>> _imports;
+    std::vector<LocalFunction> _localFunctions;   ///< All of them.
+    std::vector<syntax::NodeId> _functionsAround; ///< The local functions around the code.
+    /// Which local functions are used by the code of a local one, or by all other code.
+    std::map<std::optional<syntax::NodeId>, std::set<syntax::NodeId>> _usedBy;
     std::vector<ShapeId> _placeholders; ///< The parameters of the functions with `_` around the code.
     std::vector<Exit> _exits;           ///< The functions and `try` around the code.
     std::vector<ShapeId> _sequences;    ///< The elements of the `seq` around the code.

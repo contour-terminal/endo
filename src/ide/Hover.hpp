@@ -15,7 +15,8 @@ struct Hover
 {
     frontend::SourceRange range; ///< The name or word.
     std::string signature;       ///< What it is, as code: `let twice: i64 -> i64`; empty for a word.
-    /// The effects that are written at its definition, as `console`; empty if `signature` has all effects.
+    /// The effects that are written at its definition, as `console`; empty if effects were
+    /// checked, since `signature` has them then.
     std::vector<std::string> effects;
     std::string text; ///< The comment at its definition, or what the word does. Markdown.
     /// What `signature` and `effects` do not say about it, or that something is not known. Only if effects

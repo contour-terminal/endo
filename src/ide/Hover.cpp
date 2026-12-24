@@ -25,6 +25,7 @@ namespace
 {
     /// Nothing at all would read as if there were none.
     constexpr auto EffectsNotKnown = std::string_view { "effects not known" };
+    constexpr auto FurtherEffects = std::string_view { "may have further effects" };
     constexpr auto ConditionsNotKnown = std::string_view { "conditions not known" };
     constexpr auto EndingNotKnown = std::string_view { "whether it ends is not known" };
 
@@ -87,11 +88,10 @@ namespace
     }
 
     /// @return A line for each half of a property, and one for reading a variable, with what that does.
-    [[nodiscard]] std::string accessorsOf(Symbol const& symbol, ValueEffects const& effects)
+    [[nodiscard]] std::string accessorsOf(Symbol const& symbol, SymbolFacts const& facts)
     {
         auto text = std::string {};
-        for (auto const& [word, half]:
-             { std::pair { "get", &effects.get }, std::pair { "set", &effects.set } })
+        for (auto const& [word, half]: { std::pair { "get", &facts.get }, std::pair { "set", &facts.set } })
         {
             if (*half && !(*half)->own.empty())
                 text += std::format("\n    {} uses {}", word, typedtree::toString((*half)->own));
@@ -101,60 +101,87 @@ namespace
         return text;
     }
 
-    /// Whether to say that nobody knows whether something ends.
-    enum class OpenEnding : uint8_t
+    /// @param parameters The number of parameters of a function; 0 for a value.
+    /// @return Whether a signature says something about the effects of the name itself, not only of functions
+    ///         that it takes.
+    [[nodiscard]] bool saysEffects(SymbolFacts const& facts, Scheme const& type, std::size_t parameters)
     {
-        Unsaid, ///< It is said already, or it runs nothing.
-        Said,
-    };
+        auto const hasOwn = [](std::optional<LatentEffects> const& half) {
+            return half && !half->own.empty();
+        };
+        if (facts.hasUses || hasOwn(facts.get) || hasOwn(facts.set))
+            return true;
+        if (!facts.type || !std::holds_alternative<typedtree::FunctionType>(type.types[type.type]))
+            return false;
+        auto const last = static_cast<uint32_t>(std::max(parameters, std::size_t { 1 }));
+        return !effectsAtArgument(type, *facts.type, last).own.empty();
+    }
 
-    /// @return What a type with effects does not say.
-    [[nodiscard]] std::vector<std::string> remarksOf(SymbolFacts const& facts, OpenEnding ending)
+    /// @return What the signature does not say. An ending is one of the effects: if some of these are open,
+    ///         nothing is said about it.
+    /// @param effects What is said about effects that are open; empty if none are.
+    [[nodiscard]] std::vector<std::string> remarksOf(SymbolFacts const& facts, std::string_view effects)
     {
         auto remarks = std::vector<std::string> {};
         auto const add = [&](Answer answer, std::string_view yes, std::string_view notKnown) {
             if (mayBe(answer))
                 remarks.emplace_back(answer == Answer::Yes ? yes : notKnown);
         };
+        if (!facts.undeclared.empty())
+            remarks.push_back(std::format("not declared: {}", typedtree::toString(facts.undeclared)));
+        if (!effects.empty())
+            remarks.emplace_back(effects);
         add(facts.conditions, HiddenConditions, ConditionsNotKnown);
-        if (ending == OpenEnding::Said || facts.waitsForProof == Answer::Yes)
+        if (effects.empty() || facts.waitsForProof == Answer::Yes)
             add(facts.waitsForProof, EndingWaits, EndingNotKnown);
         return remarks;
     }
 
-    /// Writes a signature with the effects, which were checked.
+    /// Writes a signature with the effects, which were checked. It shows what is written, and besides what
+    /// goes beyond that or is not known.
     /// @param front What stands in front of the name.
     /// @param type Its type; nothing if it is not known.
     [[nodiscard]] Signature withEffects(Analysis const& analysis,
                                         Symbol const& symbol,
-                                        std::string const& front,
+                                        std::string front,
                                         std::string const& name,
                                         std::optional<Scheme> const& type,
                                         Documentation const& documentation)
     {
-        auto const facts = analysis.factsOf(symbol);
-        auto const& effects = facts.effects;
-        auto const arrows = type ? countArrows(type->types, type->type) : 0;
-        auto const isKnown = type && effects && effects->type.arrows.size() == arrows;
-        auto const accessors = effects ? accessorsOf(symbol, *effects) : std::string {};
-        // A value without a function in it can have none.
-        auto const isPlain = type && arrows == 0 && symbol.kind != SymbolKind::Property;
-        if (isKnown || isPlain)
-        {
-            auto const inType =
-                isKnown ? effects->type : EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
-            return { .text = front + declarationOf(name, *type, inType, documentation.parameters) + accessors,
+        auto facts = analysis.factsOf(symbol);
+        // Of another file, letOf() does not know it.
+        if (symbol.kind == SymbolKind::Value && facts.get && !facts.get->own.empty()
+            && !front.contains(" mut "))
+            front += "mut ";
+        auto const accessors = accessorsOf(symbol, facts);
+        if (!type)
+            return { .text = front + name + accessors,
                      .effects = {},
-                     .remarks = remarksOf(facts, isPlain ? OpenEnding::Unsaid : OpenEnding::Said) };
+                     .remarks = remarksOf(facts, EffectsNotKnown) };
+
+        auto const arrows = countArrows(type->types, type->type);
+        // A value without a function in it can have none, and to read it runs nothing.
+        if (arrows == 0 && symbol.kind != SymbolKind::Property)
+        {
+            facts.waitsForProof = facts.waitsForProof == Answer::Yes ? Answer::Yes : Answer::No;
+            facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
+            return { .text = front + declarationOf(name, *type, *facts.type, {}) + accessors,
+                     .effects = {},
+                     .remarks = remarksOf(facts, {}) };
         }
-        // What is declared counts for callers, whatever the body does. An ending is one of the effects.
-        auto const isDeclared = !documentation.effects.empty();
-        auto remarks = remarksOf(facts, isDeclared ? OpenEnding::Said : OpenEnding::Unsaid);
-        if (!isDeclared)
-            remarks.emplace(remarks.begin(), EffectsNotKnown);
-        return { .text = front + name + (type ? ": " + toString(*type) : "") + accessors,
-                 .effects = documentation.effects,
-                 .remarks = std::move(remarks) };
+        auto const isWhole = facts.type && facts.type->arrows.size() == arrows;
+        if (!isWhole && arrows == 0)
+            facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
+        auto const canBeWritten = isWhole || arrows == 0;
+        auto const isOpen = !canBeWritten || mayBe(facts.furtherEffects);
+        auto const open =
+            saysEffects(facts, *type, documentation.parameters.size()) ? FurtherEffects : EffectsNotKnown;
+        return { .text = front
+                         + (canBeWritten ? declarationOf(name, *type, *facts.type, documentation.parameters)
+                                         : std::format("{}: {}", name, toString(*type)))
+                         + accessors,
+                 .effects = {},
+                 .remarks = remarksOf(facts, isOpen ? open : std::string_view {}) };
     }
 
     [[nodiscard]] Signature signatureOf(Analysis const& analysis,

@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -24,12 +25,17 @@ struct OpenFacts
     Answer conditions {};    ///< See ModuleValue::conditions.
     Answer isOfOthers {};    ///< Whether some of these conditions belong to a function that it gives out.
     Answer waitsForProof {}; ///< See ModuleValue::waitsForProof.
+    typedtree::EffectSet undeclared; ///< See ModuleValue::undeclared.
+    Answer furtherEffects {};        ///< See ModuleValue::furtherEffects.
 };
 
 /// What is known about a file.
 struct OpenFactsOfFile
 {
-    std::map<std::string, OpenFacts, std::less<>> names; ///< By the names in ResolvedFile::bindings.
+    /// By ResolvedBinding::node. In a script, a later definition can have the same name.
+    std::unordered_map<syntax::NodeId, OpenFacts> definitions;
+    /// By the names in ResolvedFile::bindings, of the last definition of each.
+    std::map<std::string, OpenFacts, std::less<>> names;
     Answer importWaits {}; ///< Whether it waits for a proof that the code at the top level ends.
 };
 
@@ -39,6 +45,20 @@ struct OpenFactsOfFile
 ///                 as Yes.
 /// @return The facts about all names at its top level, also of private ones.
 [[nodiscard]] OpenFactsOfFile openFactsOf(TypedFile const& file, ModuleExports const& imported);
+
+/// @param body What some code does.
+/// @param shown The effects that its signature shows.
+/// @return What the code does besides, with a loop of its own that `process` does not cover.
+[[nodiscard]] typedtree::EffectSet undeclaredIn(BodyEffects const& body, typedtree::EffectSet shown);
+
+/// @param file A file with its effects.
+/// @param half The `get` or `set` of a property at its top level.
+/// @param function The definition of that.
+/// @return The effects that count for who uses it: those that it declares, or else those that it has, if it
+///         need not declare them.
+[[nodiscard]] typedtree::EffectSet effectsOfHalf(TypedFile const& file,
+                                                 ResolvedBinding const& half,
+                                                 syntax::Binding const& function);
 
 /// Finds the facts about a function inside of another definition. Nobody follows its calls, so what is said
 /// is that it has none of what the code around it has none of.

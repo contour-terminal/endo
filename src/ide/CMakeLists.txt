@@ -33,6 +33,7 @@ if(ENDO_TESTING)
         Hover_test.cpp
     )
     target_link_libraries(test-endo-ide endo-ide core::testing Catch2::Catch2)
+    target_compile_definitions(test-endo-ide PRIVATE ENDO_STRICT_TESTS_DIR="${PROJECT_SOURCE_DIR}/tests-strict")
     add_test(NAME test-endo-ide COMMAND test-endo-ide)
     enable_sanitizers(test-endo-ide)
     enable_clang_tidy(test-endo-ide)

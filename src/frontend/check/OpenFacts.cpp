@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <ranges>
 #include <set>
 #include <span>
@@ -20,8 +23,10 @@ namespace endo::frontend
 
 namespace
 {
-    using Names = std::set<std::string, std::less<>>;
-    using Uses = std::map<std::string, Names, std::less<>>;
+    /// The number of a definition in ResolvedFile::bindings. Both halves of a property have that of the
+    /// first.
+    using Definitions = std::set<std::size_t>;
+    using Uses = std::map<std::size_t, Definitions>;
 
     [[nodiscard]] bool waits(std::unordered_map<syntax::NodeId, EndingOf> const& endings, syntax::NodeId node)
     {
@@ -76,11 +81,12 @@ namespace
         {
         }
 
-        Names uses;                 ///< The names of the file in it.
-        Names given;                ///< Those that are not only called.
+        Definitions uses;           ///< The names of the file in it.
+        Definitions given;          ///< Those that are not only called.
         bool waitsForProof = false; ///< Whether it has a loop or recursion of that kind, or uses one outside.
         /// Whether it has a function with a condition, or gives on one from outside.
         bool hasFunctionWithConditions = false;
+        bool hasFurtherEffects = false; ///< See ModuleValue::furtherEffects.
 
         template <typename Whole, typename Node>
         void found(Whole const& whole, Node const& node)
@@ -145,15 +151,16 @@ namespace
         {
             if (auto const* const own = std::get_if<TopLevelRef>(&target))
             {
-                auto const& name = _file.resolved.bindings.at(std::to_underlying(own->binding)).name;
-                uses.insert(name);
+                uses.insert(std::to_underlying(own->binding));
                 if (!isCalled)
-                    given.insert(name);
+                    given.insert(std::to_underlying(own->binding));
             }
             else if (auto const* const import = std::get_if<ImportRef>(&target))
             {
                 auto const* const value = valueOf(*import);
                 waitsForProof = waitsForProof || value == nullptr || mayBe(value->waitsForProof);
+                hasFurtherEffects = hasFurtherEffects || value == nullptr || !value->effects
+                                    || !value->undeclared.empty() || mayBe(value->furtherEffects);
                 hasFunctionWithConditions = hasFunctionWithConditions
                                             || (!isCalled && (value == nullptr || mayBe(value->conditions)));
             }
@@ -180,26 +187,23 @@ namespace
         FactFinder(TypedFile const& file, ModuleExports const& imported):
             _file { file }, _imported { imported }
         {
+            for (auto const index: std::views::iota(std::size_t { 0 }, file.resolved.bindings.size()))
+                _keys.emplace(file.resolved.bindings[index].node, index);
+            shareHalves(file.resolved.file.statements);
         }
 
         [[nodiscard]] OpenFactsOfFile run()
         {
-            visitAll(_file.resolved.file.statements, {});
+            visitAll(_file.resolved.file.statements);
             // Who uses something that waits, waits too.
-            for (auto open = std::vector<std::string> { _waiting.begin(), _waiting.end() }; !open.empty();)
-            {
-                auto const name = std::move(open.back());
-                open.pop_back();
-                for (auto const& user: _users[name])
-                    if (_waiting.insert(user).second)
-                        open.push_back(user);
-            }
-            for (auto open = std::vector<std::string> { _conditioned.begin(), _conditioned.end() };
+            spread(_waiting, _users);
+            spread(_further, _users);
+            for (auto open = std::vector<std::size_t> { _conditioned.begin(), _conditioned.end() };
                  !open.empty();)
             {
-                auto const name = std::move(open.back());
+                auto const definition = open.back();
                 open.pop_back();
-                for (auto const& giver: _givers[name])
+                for (auto const giver: _givers[definition])
                 {
                     _ofOthers.insert(giver);
                     if (_conditioned.insert(giver).second)
@@ -207,29 +211,70 @@ namespace
                 }
             }
 
-            auto const isIn = [](Names const& names, std::string const& name) {
-                return names.contains(name) ? Answer::Yes : Answer::No;
+            auto const isIn = [](Definitions const& definitions, std::size_t definition) {
+                return definitions.contains(definition) ? Answer::Yes : Answer::No;
             };
-            // Without the effects, nobody has looked at what ends.
-            auto const hasEndings = _file.effects.has_value();
+            // Without the effects, nobody has looked at what ends either.
+            auto const isExamined = _file.effects.has_value();
             auto facts = OpenFactsOfFile {};
             for (auto const& binding: _file.resolved.bindings)
-                facts.names.insert_or_assign(binding.name,
-                                             OpenFacts { .conditions = isIn(_conditioned, binding.name),
-                                                         .isOfOthers = isIn(_ofOthers, binding.name),
-                                                         .waitsForProof = hasEndings
-                                                                              ? isIn(_waiting, binding.name)
-                                                                              : Answer::NotKnown });
-            if (hasEndings)
-                facts.importWaits = isIn(_waiting, std::string { TopLevel });
+            {
+                auto const key = _keys.at(binding.node);
+                auto const undeclared = _undeclared.find(key);
+                auto const own = OpenFacts {
+                    .conditions = isIn(_conditioned, key),
+                    .isOfOthers = isIn(_ofOthers, key),
+                    .waitsForProof = isExamined ? isIn(_waiting, key) : Answer::NotKnown,
+                    .undeclared =
+                        undeclared == _undeclared.end() ? typedtree::EffectSet {} : undeclared->second,
+                    .furtherEffects = isExamined ? isIn(_further, key) : Answer::NotKnown,
+                };
+                facts.definitions.insert_or_assign(binding.node, own);
+                facts.names.insert_or_assign(binding.name, own);
+            }
+            if (isExamined)
+                facts.importWaits = isIn(_waiting, TopLevel);
             return facts;
         }
 
       private:
-        /// Stands for the code that runs at the import. No name is like it.
-        static constexpr auto TopLevel = std::string_view { "(top level)" };
+        /// Stands for the code that runs at the import. No definition has this number.
+        static constexpr auto TopLevel = std::numeric_limits<std::size_t>::max();
 
-        void visitAll(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
+        /// Adds all that use something of a set, also through others.
+        static void spread(Definitions& definitions, Uses& users)
+        {
+            for (auto open = std::vector<std::size_t> { definitions.begin(), definitions.end() };
+                 !open.empty();)
+            {
+                auto const definition = open.back();
+                open.pop_back();
+                for (auto const user: users[definition])
+                    if (definitions.insert(user).second)
+                        open.push_back(user);
+            }
+        }
+
+        /// Gives both halves of each property one number.
+        void shareHalves(std::span<syntax::StmtPtr const> statements)
+        {
+            for (auto const& statement: statements)
+            {
+                if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
+                {
+                    auto const first = _keys.find(property->accessors.front().function.target->id);
+                    if (first == _keys.end())
+                        continue;
+                    for (auto const& accessor: property->accessors)
+                        _keys.insert_or_assign(accessor.function.target->id, first->second);
+                }
+                else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                    if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                        shareHalves(block->statements);
+            }
+        }
+
+        void visitAll(std::span<syntax::StmtPtr const> statements)
         {
             for (auto const& statement: statements)
             {
@@ -237,9 +282,9 @@ namespace
                 {
                     for (auto const& binding: let->bindings)
                         syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
-                            add(prefix + std::get<syntax::NamePattern>(pattern.node).name,
-                                binding,
-                                binding.target->id);
+                            add(pattern.id, binding, binding.target->id);
+                            addUndeclared(pattern.id,
+                                          [&](ResolvedBinding const& each) { return effectsIn(each); });
                         });
                     for (auto const& binding: let->bindings)
                         if (binding.parameters.empty() && wholeLambdaOf(binding) == nullptr)
@@ -248,12 +293,18 @@ namespace
                 else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
                 {
                     for (auto const& accessor: property->accessors)
-                        add(prefix + property->name.name, accessor.function, accessor.function.target->id);
+                    {
+                        auto const& function = accessor.function;
+                        add(function.target->id, function, function.target->id);
+                        addUndeclared(function.target->id, [&](ResolvedBinding const& half) {
+                            return effectsOfHalf(_file, half, function);
+                        });
+                    }
                 }
                 else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
                 {
                     if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
-                        visitAll(block->statements, prefix + module->name.name + ".");
+                        visitAll(block->statements);
                 }
                 else if (!std::holds_alternative<syntax::TypeDecl>(statement->node))
                     addTopLevel(*statement);
@@ -265,48 +316,101 @@ namespace
         {
             auto walk = BodyWalk { _file, _imported };
             walk.visit(node);
-            addUses(std::string { TopLevel }, walk);
+            addUses(TopLevel, walk);
         }
 
-        void addUses(std::string const& name, BodyWalk const& walk)
+        void addUses(std::size_t definition, BodyWalk const& walk)
         {
             if (walk.waitsForProof)
-                _waiting.insert(name);
-            for (auto const& used: walk.uses)
-                _users[used].insert(name);
+                _waiting.insert(definition);
+            if (walk.hasFurtherEffects)
+                _further.insert(definition);
+            for (auto const used: walk.uses)
+                _users[keyOf(used)].insert(definition);
         }
 
-        void add(std::string const& name, syntax::Binding const& binding, syntax::NodeId definition)
+        [[nodiscard]] std::size_t keyOf(std::size_t binding) const
         {
+            return _keys.at(_file.resolved.bindings.at(binding).node);
+        }
+
+        /// @param node The pattern of the name.
+        /// @param definition That of the whole definition.
+        void add(syntax::NodeId node, syntax::Binding const& binding, syntax::NodeId definition)
+        {
+            auto const known = _keys.find(node);
+            if (known == _keys.end())
+                return;
+            auto const key = known->second;
             if (waits(_file.endings.functions, definition))
-                _waiting.insert(name);
+                _waiting.insert(key);
             if (isConditioned(binding))
-                _conditioned.insert(name);
+                _conditioned.insert(key);
 
             auto const* const lambda = wholeLambdaOf(binding);
             auto const& code = lambda == nullptr ? *binding.body : *lambda->body;
             auto walk = BodyWalk { _file, _imported };
             walk.visit(code);
-            addUses(name, walk);
+            addUses(key, walk);
             auto const type = _file.typeOf.find(code.id);
             if (type != _file.typeOf.end() && !canHoldFunction(_file.types, type->second))
                 return;
             if (walk.hasFunctionWithConditions)
             {
-                _conditioned.insert(name);
-                _ofOthers.insert(name);
+                _conditioned.insert(key);
+                _ofOthers.insert(key);
             }
-            for (auto const& given: walk.given)
-                _givers[given].insert(name);
+            for (auto const given: walk.given)
+                _givers[keyOf(given)].insert(key);
+        }
+
+        /// @return The effects that the type of a function has at the arrows of its own parameters.
+        [[nodiscard]] typedtree::EffectSet effectsIn(ResolvedBinding const& function) const
+        {
+            auto const effects = _file.effects->definitions.find(function.node);
+            auto const type = _file.typeOf.find(function.node);
+            if (effects == _file.effects->definitions.end() || type == _file.typeOf.end())
+                return {};
+            auto shown = typedtree::EffectSet {};
+            auto arrow = std::size_t { 0 };
+            auto next = type->second;
+            for ([[maybe_unused]] auto const parameter: std::views::iota(uint32_t { 0 }, function.arity))
+            {
+                auto const* const each = std::get_if<typedtree::FunctionType>(&_file.types[next]);
+                if (each == nullptr || arrow >= effects->second.arrows.size())
+                    break;
+                shown = shown | effects->second.arrows[arrow].own;
+                arrow += 1 + countArrows(_file.types, each->parameter);
+                next = each->result;
+            }
+            return shown;
+        }
+
+        /// @param node Where a function is defined.
+        /// @param shownBy Tells which effects are shown for it.
+        template <typename ShownBy>
+        void addUndeclared(syntax::NodeId node, ShownBy const& shownBy)
+        {
+            if (!_file.effects)
+                return;
+            auto const body = _file.effects->bodies.find(node);
+            auto const binding = std::ranges::find(_file.resolved.bindings, node, &ResolvedBinding::node);
+            if (body == _file.effects->bodies.end() || binding == _file.resolved.bindings.end())
+                return;
+            auto& known = _undeclared[_keys.at(node)];
+            known = known | undeclaredIn(body->second, shownBy(*binding));
         }
 
         TypedFile const& _file;
         ModuleExports const& _imported;
-        Uses _users;        ///< For each name those whose code has it.
-        Uses _givers;       ///< For each name those that can give it out.
-        Names _waiting;     ///< The names with something that waits for a proof.
-        Names _conditioned; ///< The names with conditions.
-        Names _ofOthers;    ///< See OpenFacts::isOfOthers.
+        std::unordered_map<syntax::NodeId, std::size_t> _keys; ///< By ResolvedBinding::node.
+        Uses _users;              ///< For each definition those whose code has it.
+        Uses _givers;             ///< For each definition those that can give it out.
+        Definitions _waiting;     ///< Those with something that waits for a proof.
+        Definitions _further;     ///< See ModuleValue::furtherEffects.
+        Definitions _conditioned; ///< Those with conditions.
+        Definitions _ofOthers;    ///< See OpenFacts::isOfOthers.
+        std::map<std::size_t, typedtree::EffectSet> _undeclared; ///< See ModuleValue::undeclared.
     };
 } // namespace
 
@@ -321,35 +425,60 @@ OpenFacts openFactsOfLocal(TypedFile const& file,
                            syntax::Binding const& local,
                            syntax::Binding const* around)
 {
-    auto const factsOf = [&](std::string const& name) {
-        auto const known = facts.names.find(name);
-        return known == facts.names.end() ? OpenFacts {} : known->second;
+    auto const factsOf = [&](syntax::NodeId definition) {
+        auto const known = facts.definitions.find(definition);
+        return known == facts.definitions.end() ? OpenFacts {} : known->second;
     };
     auto const noOrOpen = [](bool isOpen) {
         return isOpen ? Answer::NotKnown : Answer::No;
     };
-    auto waiting = facts.importWaits;
+    // What the code at the import does is not looked at.
+    auto whole = OpenFacts { .waitsForProof = facts.importWaits, .undeclared = {} };
+    if (around != nullptr)
+        whole = factsOf(around->target->id);
     auto isOpen = true;
     if (around != nullptr)
     {
-        auto const binding =
-            std::ranges::find(file.resolved.bindings, around->target->id, &ResolvedBinding::node);
-        waiting =
-            binding == file.resolved.bindings.end() ? Answer::NotKnown : factsOf(binding->name).waitsForProof;
         // It can only give out what the code around it has.
         auto walk = BodyWalk { file, imported };
         walk.visit(*around->body);
-        isOpen =
-            walk.hasFunctionWithConditions || std::ranges::any_of(walk.given, [&](std::string const& each) {
-                return mayBe(factsOf(each).conditions);
-            });
+        isOpen = walk.hasFunctionWithConditions || std::ranges::any_of(walk.given, [&](std::size_t each) {
+                     return mayBe(factsOf(file.resolved.bindings.at(each).node).conditions);
+                 });
     }
     auto const* const lambda = wholeLambdaOf(local);
     auto const type = file.typeOf.find((lambda == nullptr ? local.body : lambda->body)->id);
     isOpen = isOpen && (type == file.typeOf.end() || canHoldFunction(file.types, type->second));
     return { .conditions = isConditioned(local) ? Answer::Yes : noOrOpen(isOpen),
              .isOfOthers = noOrOpen(isOpen),
-             .waitsForProof = noOrOpen(mayBe(waiting)) };
+             .waitsForProof = noOrOpen(mayBe(whole.waitsForProof)),
+             .undeclared = {},
+             .furtherEffects = noOrOpen(mayBe(whole.furtherEffects)) };
+}
+
+typedtree::EffectSet undeclaredIn(BodyEffects const& body, typedtree::EffectSet shown)
+{
+    auto const diverge = typedtree::EffectSet { typedtree::Effect::Diverge };
+    auto const missing = (body.effects.own | body.complete) - typedtree::withImplied(shown);
+    auto const repeats = std::ranges::any_of(body.causes, [](EffectCause const& cause) {
+        return cause.effect == typedtree::Effect::Diverge && !cause.through
+               && (cause.kind == CauseKind::Loop || cause.kind == CauseKind::Recursion);
+    });
+    return repeats && !shown.contains(typedtree::Effect::Diverge) ? missing | diverge : missing;
+}
+
+typedtree::EffectSet effectsOfHalf(TypedFile const& file,
+                                   ResolvedBinding const& half,
+                                   syntax::Binding const& function)
+{
+    if (function.clauses.uses)
+        return effectsIn(*function.clauses.uses);
+    auto const isExported =
+        file.resolved.kind == typedtree::FileKind::Module && half.visibility != syntax::Visibility::Private;
+    if (isExported || !file.effects)
+        return {};
+    auto const body = file.effects->bodies.find(half.node);
+    return body == file.effects->bodies.end() ? typedtree::EffectSet {} : body->second.effects.own;
 }
 
 std::string nameOf(syntax::Parameter const& parameter)

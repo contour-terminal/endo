@@ -245,11 +245,16 @@ namespace
         {
             auto const& binding =
                 _file.examined.typed.resolved.bindings[static_cast<std::size_t>(ref.binding)];
-            // Exports have only the last definition of a name, but the pattern of a property is its `get`.
-            if (symbol.kind != SymbolKind::Property)
-                return definedTypeAt(_file.examined.typed, binding.node);
-            auto const type = _file.examined.typed.exports.find(binding.name);
-            return type == _file.examined.typed.exports.end() ? std::nullopt : std::optional { type->second };
+            // Exports have only the last definition of a name.
+            auto type = definedTypeAt(_file.examined.typed, binding.node);
+            if (symbol.kind != SymbolKind::Property || !type)
+                return type;
+            // That of a property is what its `get` gives or its `set` takes.
+            auto const* const half = std::get_if<typedtree::FunctionType>(&type->types[type->type]);
+            if (half == nullptr)
+                return std::nullopt;
+            type->type = binding.kind == BindingKind::Getter ? half->result : half->parameter;
+            return type;
         }
 
         [[nodiscard]] std::optional<Scheme> typeOf(Symbol const& /*symbol*/, ImportRef const& ref) const

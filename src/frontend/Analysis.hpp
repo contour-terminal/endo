@@ -99,10 +99,18 @@ struct NameAt
 /// What is known about what a symbol does.
 struct SymbolFacts
 {
-    /// What it declares, or else what it was found to do. The entries of ValueEffects::type belong to its
-    /// type as defined, for a field to that of the field alone. For a property a missing `get` or `set` is
-    /// one that it does not have. Nothing if they are not known, which must not be taken for none.
-    std::optional<ValueEffects> effects;
+    /// The effects in its type as defined, for a field in that of the field alone: as written, or as found
+    /// where nothing has to be written. Nothing if there is neither.
+    std::optional<EffectScheme> type;
+    /// What reading it does: for a property its `get`, for a `let mut` the effect `state`, nothing for any
+    /// other name. A property without a `get` has none here.
+    std::optional<LatentEffects> get;
+    std::optional<LatentEffects> set; ///< For a property, the same for writing it.
+    bool hasUses = false;             ///< Whether a `uses` is written at its definition.
+    typedtree::EffectSet undeclared;  ///< What it does besides, see ModuleValue::undeclared.
+    /// Whether it can have effects that are not in here. NotKnown also if nobody has looked, as after an
+    /// error.
+    Answer furtherEffects {};
     Answer conditions {};    ///< See ModuleValue::conditions; for a local that is no function, of its type.
     Answer waitsForProof {}; ///< See ModuleValue::waitsForProof.
 };

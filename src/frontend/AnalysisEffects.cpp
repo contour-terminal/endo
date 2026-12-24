@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <ranges>
+#include <span>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -12,6 +16,7 @@
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/OpenFacts.hpp>
 #include <frontend/check/TypeConditions.hpp>
+#include <frontend/syntax/LostNames.hpp>
 
 namespace endo::frontend
 {
@@ -24,19 +29,133 @@ namespace
         return { .arrows = std::move(arrows), .shown = std::vector<uint32_t> {} };
     }
 
+    /// A definition at the top level of a file: a name of a `let`, or a property.
+    struct Definition
+    {
+        syntax::Let const* let {};               ///< The `let`; null for a property.
+        syntax::Binding const* binding {};       ///< The part of it that has the name.
+        syntax::PropertyDecl const* property {}; ///< The property; else null.
+    };
+
+    /// @param prefix The names of the inline modules around the statements, with a dot behind each.
+    /// @param isMeant Gets the name of a definition with its modules, and its pattern or word.
+    /// @return The first definition that is meant; nothing if there is none.
+    template <typename IsMeant>
+    [[nodiscard]] std::optional<Definition> findDefinition(std::span<syntax::StmtPtr const> statements,
+                                                           std::string const& prefix,
+                                                           IsMeant const& isMeant)
+    {
+        auto found = std::optional<Definition> {};
+        for (auto const& statement: statements)
+        {
+            if (auto const* const let = std::get_if<syntax::Let>(&statement->node))
+            {
+                for (auto const& binding: let->bindings)
+                    syntax::forEachName(*binding.target, [&](syntax::Pattern const& pattern) {
+                        if (isMeant(prefix + std::get<syntax::NamePattern>(pattern.node).name, pattern.id))
+                            found = Definition { .let = let, .binding = &binding };
+                    });
+            }
+            else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
+            {
+                for (auto const& accessor: property->accessors)
+                    if (isMeant(prefix + property->name.name, accessor.function.target->id))
+                        found = Definition { .property = property };
+            }
+            else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+            {
+                if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                    found = findDefinition(block->statements, prefix + module->name.name + ".", isMeant);
+            }
+            if (found)
+                break;
+        }
+        return found;
+    }
+
+    /// The effects in the type of a definition, as far as its source tells them.
+    struct WrittenEffects
+    {
+        std::optional<EffectScheme> type; ///< See SymbolFacts::type.
+        /// Whether that is all but for what the body does. Otherwise it gives out functions of which nothing
+        /// is written.
+        bool isComplete = false;
+    };
+
+    /// @param own What the function itself does; does not matter for a value.
+    [[nodiscard]] WrittenEffects writtenEffects(syntax::Binding const& binding,
+                                                Scheme const& type,
+                                                LatentEffects const& own)
+    {
+        auto const readAll = [&](syntax::TypePtr const& written, typedtree::TypeId id) {
+            auto arrows = written ? effectsOfType(*written).arrows : std::vector<LatentEffects> {};
+            return arrows.size() == countArrows(type.types, id) ? std::optional { std::move(arrows) }
+                                                                : std::nullopt;
+        };
+        auto const wrap = [](std::vector<LatentEffects> arrows, bool isComplete) {
+            return WrittenEffects { .type = EffectScheme { .arrows = std::move(arrows), .shown = {} },
+                                    .isComplete = isComplete };
+        };
+        auto const* const lambda = wholeLambdaOf(binding);
+        auto const& parameters = lambda == nullptr ? binding.parameters : lambda->parameters;
+        // The type in front of a value counts, also if that is a `fun`.
+        if (parameters.empty() || (lambda != nullptr && binding.type))
+        {
+            auto arrows = readAll(binding.type, type.type);
+            return arrows ? wrap(*std::move(arrows), true) : WrittenEffects {};
+        }
+
+        auto arrows = std::vector<LatentEffects> {};
+        auto next = type.type;
+        for (auto const index: std::views::iota(std::size_t { 0 }, parameters.size()))
+        {
+            auto const* const function = std::get_if<typedtree::FunctionType>(&type.types[next]);
+            if (function == nullptr)
+                return {};
+            arrows.push_back(index + 1 == parameters.size() ? own : LatentEffects {});
+            // Without `uses`, a parameter takes any function.
+            auto const any = std::vector { static_cast<uint32_t>(index) };
+            auto const count = countArrows(type.types, function->parameter);
+            auto const* const written = parameters[index].type.get();
+            auto head = effectsOfHead(std::span { &written, 1 }, nullptr, std::nullopt).arrows;
+            if (head.size() == count + 1)
+                for (auto& each: head | std::views::drop(1))
+                    arrows.push_back({ .own = each.own,
+                                       .ofParameters = each.ofParameters.empty() ? each.ofParameters : any });
+            else
+                arrows.insert(arrows.end(), count, LatentEffects { .own = {}, .ofParameters = any });
+            next = function->result;
+        }
+        auto const result = readAll(lambda == nullptr ? binding.type : lambda->type, next);
+        if (result)
+            arrows.append_range(*result);
+        else
+            arrows.insert(arrows.end(), countArrows(type.types, next), LatentEffects {});
+        return wrap(std::move(arrows), result.has_value());
+    }
+
+    [[nodiscard]] LatentEffects declaredIn(syntax::Binding const& binding)
+    {
+        return { .own = binding.clauses.uses ? effectsIn(*binding.clauses.uses) : typedtree::EffectSet {},
+                 .ofParameters = {} };
+    }
+
     /// Finds out what symbols do, by what they stand for.
     class SymbolFinder
     {
       public:
         SymbolFinder(Analysis const& analysis, Catalogue const& catalogue, Symbol const& symbol):
-            _analysis { analysis }, _catalogue { catalogue }, _symbol { symbol }
+            _analysis { analysis },
+            _catalogue { catalogue },
+            _symbol { symbol },
+            _type { analysis.typeOf(symbol) }
         {
         }
 
         [[nodiscard]] SymbolFacts find() const
         {
             if (_symbol.kind == SymbolKind::Field)
-                return plain(ofField());
+                return complete(ofField());
             if (!_symbol.target)
                 return {};
             return std::visit(*this, *_symbol.target);
@@ -45,24 +164,23 @@ namespace
         /// A local function has no EffectScheme, since all its uses share their effects.
         [[nodiscard]] SymbolFacts operator()(LocalRef const& /*ref*/) const
         {
-            auto const type = _analysis.typeOf(_symbol);
-            if (!_symbol.definition || !type)
+            if (!_symbol.definition || !_type)
                 return {};
-            auto const places = placesInFile();
+            auto const places = EffectPlaces { _analysis.tree(), _analysis.typed().resolved.kind };
             for (auto const& definition: places.definitions())
                 if (definition.binding->target->range == _symbol.definition->range)
-                    return ofLocalDefinition(*definition.binding, *type, places);
-            auto const isIt = [&](EffectParameter const& parameter) {
-                return isAtDefinition(parameter.pattern);
-            };
-            auto const parameter = std::ranges::find_if(places.parameters(), isIt);
+                    return ofLocalDefinition(*definition.binding, places);
+            auto const parameter =
+                std::ranges::find_if(places.parameters(), [&](EffectParameter const& each) {
+                    return isAtDefinition(each.pattern);
+                });
             if (parameter == places.parameters().end() || parameter->type == nullptr)
-                return plain(std::nullopt);
+                return complete(std::nullopt);
+            auto facts = complete(withoutTexts(effectsOfType(*parameter->type).arrows));
             // Without `uses`, a parameter takes any function.
             auto const* const function = std::get_if<syntax::FunctionType>(&parameter->type->node);
-            auto facts = plain(std::nullopt);
-            if (function != nullptr && function->uses)
-                facts.effects = ofType(withoutTexts(effectsOfType(*parameter->type).arrows));
+            if (function == nullptr || !function->uses)
+                facts.furtherEffects = Answer::NotKnown;
             facts.conditions = hasCondition(*parameter->type) ? Answer::Yes : Answer::No;
             return facts;
         }
@@ -70,50 +188,75 @@ namespace
         [[nodiscard]] SymbolFacts operator()(TopLevelRef const& ref) const
         {
             auto const& file = _analysis.typed();
-            auto const& binding = file.resolved.bindings[static_cast<std::size_t>(ref.binding)];
-            auto const interface = interfaceOf(file, {}, _analysis.imported());
-            auto const value = interface.values.find(binding.name);
-            if (value == interface.values.end())
+            // In a script, a later definition can have the same name, so only the node tells which one it is.
+            auto const node = file.resolved.bindings[static_cast<std::size_t>(ref.binding)].node;
+            auto const definition = findDefinition(
+                _analysis.tree().statements, {}, [&](std::string const& /*name*/, syntax::NodeId each) {
+                    return each == node;
+                });
+            if (!definition)
                 return {};
-            auto facts = factsIn(value->second);
+            auto facts = written(*definition);
+            auto const open = openFactsOf(file, _analysis.imported()).definitions.at(node);
+            facts.undeclared = open.undeclared;
+            facts.furtherEffects = open.furtherEffects;
+            facts.conditions = open.conditions;
+            facts.waitsForProof = open.waitsForProof;
             if (!file.effects)
-                facts.effects.reset();
-            else if (_symbol.kind == SymbolKind::Property)
-                facts.effects = facts.effects.and_then(
-                    [&](ValueEffects const& each) { return ofProperty(binding, each); });
-            else if (facts.effects)
+                return facts;
+            if (definition->property != nullptr)
             {
-                // The interface has only the last definition of a name.
-                auto const own = file.effects->definitions.find(binding.node);
-                if (own == file.effects->definitions.end())
-                    facts.effects.reset();
-                else
-                    facts.effects->type = own->second;
+                for (auto const& [kind, function]: definition->property->accessors)
+                    if (auto const half = std::ranges::find(
+                            file.resolved.bindings, function.target->id, &ResolvedBinding::node);
+                        half != file.resolved.bindings.end())
+                        (kind == syntax::AccessorKind::Get ? facts.get : facts.set) =
+                            LatentEffects { .own = effectsOfHalf(file, *half, function), .ofParameters = {} };
+                return facts;
             }
+            auto const own = file.effects->definitions.find(node);
+            if (own == file.effects->definitions.end())
+                facts.furtherEffects = Answer::NotKnown;
+            else
+                facts.type = own->second;
             return facts;
         }
 
         [[nodiscard]] SymbolFacts operator()(ImportRef const& ref) const
         {
-            auto const* const module = _analysis.moduleNamed(ref.module);
-            if (module == nullptr)
+            auto const& modules = _analysis.modules().modules;
+            auto const module = std::ranges::find(modules, ref.module, &ImportedModule::name);
+            auto const* const interface = _analysis.moduleNamed(ref.module);
+            if (module == modules.end() || interface == nullptr)
                 return {};
-            auto const value = module->values.find(ref.name);
-            return value == module->values.end() ? SymbolFacts {} : factsIn(value->second);
+            // A module defines each name once.
+            auto const definition = findDefinition(
+                module->file.statements, {}, [&](std::string const& name, syntax::NodeId /*node*/) {
+                    return name == ref.name;
+                });
+            auto const value = interface->values.find(ref.name);
+            if (!definition || value == interface->values.end())
+                return {};
+            auto facts = written(*definition);
+            facts.undeclared = value->second.undeclared;
+            facts.furtherEffects = value->second.effects ? value->second.furtherEffects : Answer::NotKnown;
+            facts.conditions = value->second.conditions;
+            facts.waitsForProof = value->second.waitsForProof;
+            if (value->second.effects && definition->property == nullptr)
+                facts.type = value->second.effects->type;
+            return facts;
         }
 
         [[nodiscard]] SymbolFacts operator()(BuiltinRef const& ref) const
         {
             if (auto const* const property = _catalogue.findProperty(ref.name))
-                return plain(ofShellProperty(property->property.form));
+                return ofShellProperty(property->property.form);
             auto const* const function = _catalogue.findFunction(ref.name);
-            if (function == nullptr)
-                return {};
             // One that makes a text takes a ref too: a call of it has the effect `state` then.
-            return plain(ofType(withoutTexts(function->effects.arrows)));
+            return function == nullptr ? SymbolFacts {} : complete(withoutTexts(function->effects.arrows));
         }
 
-        [[nodiscard]] SymbolFacts operator()(CaseRef const& ref) const { return plain(ofCase(ref)); }
+        [[nodiscard]] SymbolFacts operator()(CaseRef const& ref) const { return complete(ofCase(ref)); }
 
         /// Types, and what only conditions can use, have none that could be shown.
         template <typename Ref>
@@ -123,25 +266,54 @@ namespace
         }
 
       private:
-        /// @return The facts about something that has no conditions and does not wait for a proof.
-        [[nodiscard]] static SymbolFacts plain(std::optional<ValueEffects> effects)
+        /// @param type The effects in its type; nothing if they are not known.
+        /// @return The facts about something of which that is all.
+        [[nodiscard]] static SymbolFacts complete(std::optional<EffectScheme> type)
         {
-            return { .effects = std::move(effects), .conditions = Answer::No, .waitsForProof = Answer::No };
+            auto const further = type ? Answer::No : Answer::NotKnown;
+            return { .type = std::move(type),
+                     .get = LatentEffects {},
+                     .set = {},
+                     .undeclared = {},
+                     .furtherEffects = further,
+                     .conditions = Answer::No,
+                     .waitsForProof = Answer::No };
         }
 
-        [[nodiscard]] static SymbolFacts factsIn(ModuleValue const& value)
+        /// @return What the source says about a definition; the answers are left open.
+        [[nodiscard]] SymbolFacts written(Definition const& definition) const
         {
-            return { .effects = value.effects,
-                     .conditions = value.conditions,
-                     .waitsForProof = value.waitsForProof };
+            auto facts = SymbolFacts {};
+            if (definition.property != nullptr)
+            {
+                for (auto const& [kind, function]: definition.property->accessors)
+                {
+                    auto const isGet = kind == syntax::AccessorKind::Get;
+                    auto const& type = isGet ? function.type : function.parameters.front().type;
+                    if (type && !facts.type)
+                        facts.type = withoutTexts(effectsOfType(*type).arrows);
+                    (isGet ? facts.get : facts.set) = declaredIn(function);
+                    facts.hasUses = facts.hasUses || function.clauses.uses.has_value();
+                }
+                return facts;
+            }
+            // Who reads a variable sees each change of it, whatever else is known.
+            if (definition.let->kind == syntax::LetKind::Mutable)
+                facts.get = LatentEffects { .own = { typedtree::Effect::State }, .ofParameters = {} };
+            facts.hasUses = definition.binding->clauses.uses.has_value();
+            // The type of a whole pattern is not that of a name in it.
+            if (_type && std::holds_alternative<syntax::NamePattern>(definition.binding->target->node))
+                facts.type =
+                    writtenEffects(*definition.binding, *_type, declaredIn(*definition.binding)).type;
+            return facts;
         }
 
         /// To make a value does nothing, but the functions that it holds can have effects.
-        [[nodiscard]] std::optional<ValueEffects> ofCase(CaseRef const& ref) const
+        [[nodiscard]] std::optional<EffectScheme> ofCase(CaseRef const& ref) const
         {
             // Each case of the language that is a function takes one value of any type.
             if (ref.type.module == BuiltinModule)
-                return ofType(withoutTexts({ LatentEffects {} }));
+                return withoutTexts({ LatentEffects {} });
             auto const parts = partsOf(ref.type);
             auto const* const cases =
                 parts ? std::get_if<std::vector<CaseParts>>(&parts->definition) : nullptr;
@@ -156,17 +328,7 @@ namespace
                 arrows.emplace_back();
                 arrows.append_range(part.effects.arrows);
             }
-            return ofType(withoutTexts(std::move(arrows)));
-        }
-
-        [[nodiscard]] static ValueEffects ofType(EffectScheme type)
-        {
-            return { .type = std::move(type), .get = LatentEffects {}, .set = {} };
-        }
-
-        [[nodiscard]] EffectPlaces placesInFile() const
-        {
-            return { _analysis.tree(), _analysis.typed().resolved.kind };
+            return withoutTexts(std::move(arrows));
         }
 
         [[nodiscard]] bool isAtDefinition(syntax::NodeId pattern) const
@@ -177,35 +339,47 @@ namespace
                    && found->node == pattern;
         }
 
-        /// @return What a function declares, or else what it does.
-        [[nodiscard]] std::optional<LatentEffects> ofBody(syntax::Binding const& binding) const
-        {
-            if (binding.clauses.uses)
-                return LatentEffects { .own = effectsIn(*binding.clauses.uses), .ofParameters = {} };
-            auto const& effects = _analysis.typed().effects;
-            if (!effects)
-                return std::nullopt;
-            auto const body = effects->bodies.find(binding.target->id);
-            if (body == effects->bodies.end() || body->second.hasOthers)
-                return std::nullopt;
-            return LatentEffects { .own = body->second.effects.own, .ofParameters = {} };
-        }
-
         [[nodiscard]] SymbolFacts ofLocalDefinition(syntax::Binding const& binding,
-                                                    Scheme const& type,
                                                     EffectPlaces const& places) const
         {
             auto const& file = _analysis.typed();
             auto const& imported = _analysis.imported();
-            auto const arrows = countArrows(type.types, type.type);
             // To read a value runs nothing.
-            if (arrows == 0)
-                return plain(std::nullopt);
+            if (countArrows(_type->types, _type->type) == 0)
+                return complete(withoutTexts({}));
             auto const open = openFactsOfLocal(
                 file, imported, openFactsOf(file, imported), binding, definitionAround(binding, places));
-            return { .effects = ofLocalFunction(binding, type, arrows),
+            auto const* const body = bodyOf(binding);
+            // Without a `uses`, what was found counts for who calls it.
+            auto const own = binding.clauses.uses || body == nullptr
+                                 ? declaredIn(binding)
+                                 : LatentEffects { .own = body->effects.own, .ofParameters = {} };
+            auto written = writtenEffects(binding, *_type, own);
+            if (written.type)
+                written.type->shown = shownIn(binding, body);
+
+            // The body of a value is only there if it is a `fun`.
+            auto const isValue = binding.parameters.empty() && wholeLambdaOf(binding) == nullptr;
+            auto const isExamined = isValue ? file.effects.has_value() : body != nullptr && !body->hasOthers;
+            return { .type = std::move(written.type),
+                     .get = LatentEffects {},
+                     .set = {},
+                     .hasUses = binding.clauses.uses.has_value(),
+                     .undeclared = body == nullptr ? typedtree::EffectSet {} : undeclaredIn(*body, own.own),
+                     .furtherEffects =
+                         isExamined && written.isComplete ? open.furtherEffects : Answer::NotKnown,
                      .conditions = open.conditions,
                      .waitsForProof = open.waitsForProof };
+        }
+
+        /// @return What a function in the file does; null if that is not known.
+        [[nodiscard]] BodyEffects const* bodyOf(syntax::Binding const& binding) const
+        {
+            auto const& effects = _analysis.typed().effects;
+            if (!effects)
+                return nullptr;
+            auto const body = effects->bodies.find(binding.target->id);
+            return body == effects->bodies.end() ? nullptr : &body->second;
         }
 
         /// @return The definition at the top level that a local one is in; null if it is in other code.
@@ -221,79 +395,37 @@ namespace
             return nullptr;
         }
 
-        /// @param arrows The number of arrows in its type.
-        [[nodiscard]] std::optional<ValueEffects> ofLocalFunction(syntax::Binding const& binding,
-                                                                  Scheme const& type,
-                                                                  std::size_t arrows) const
-        {
-            auto const* const lambda = wholeLambdaOf(binding);
-            // Nothing says what the functions do that it takes or returns.
-            if (arrows != (lambda == nullptr ? binding.parameters : lambda->parameters).size())
-                return std::nullopt;
-            auto const own = ofBody(binding);
-            auto shown = shownIn(binding, type);
-            if (!own || !shown)
-                return std::nullopt;
-            auto scheme =
-                EffectScheme { .arrows = std::vector<LatentEffects>(arrows), .shown = std::move(shown) };
-            scheme.arrows.back() = *own;
-            return ofType(std::move(scheme));
-        }
-
-        /// @param type Its type, as Analysis::typeOf() gives it.
-        /// @return See EffectScheme::shown, only for its own variables; nothing if it is not known.
+        /// @param body What the function does; null if that is not known.
+        /// @return See EffectScheme::shown, only for its own variables.
         [[nodiscard]] std::optional<std::vector<uint32_t>> shownIn(syntax::Binding const& binding,
-                                                                   Scheme const& type) const
+                                                                   BodyEffects const* body) const
         {
-            auto const& file = _analysis.typed();
-            auto const generics = file.generics.find(binding.target->id);
-            if (generics == file.generics.end())
+            auto const& generics = _analysis.typed().generics;
+            auto const known = generics.find(binding.target->id);
+            if (known == generics.end())
                 return std::vector<uint32_t> {};
-            if (!file.effects)
-                return std::nullopt;
-            auto const body = file.effects->bodies.find(binding.target->id);
-            if (body == file.effects->bodies.end())
+            if (body == nullptr)
                 return std::nullopt;
             // With variables of the function around it, the numbers are those of the whole definition.
-            auto const& own = generics->second.variables;
-            auto const isRenumbered = type.variables.size() == own.size();
-            return body->second.shown
+            auto const& own = known->second.variables;
+            auto const isRenumbered = _type->variables.size() == own.size();
+            return body->shown
                    | std::views::transform([&](uint32_t index) { return isRenumbered ? index : own[index]; })
                    | std::ranges::to<std::vector>();
         }
 
-        /// @param written What the interface of the file says about it, which is only what is declared.
-        [[nodiscard]] std::optional<ValueEffects> ofProperty(ResolvedBinding const& property,
-                                                             ValueEffects const& written) const
-        {
-            auto effects = ValueEffects { .type = written.type, .get = {}, .set = {} };
-            auto const places = placesInFile();
-            for (auto const& half: _analysis.typed().resolved.bindings)
-            {
-                if (half.name != property.name)
-                    continue;
-                auto const definition =
-                    std::ranges::find_if(places.definitions(), [&](EffectDefinition const& each) {
-                        return each.binding->target->id == half.node;
-                    });
-                auto const found =
-                    definition == places.definitions().end() ? std::nullopt : ofBody(*definition->binding);
-                if (!found)
-                    return std::nullopt;
-                (half.kind == BindingKind::Getter ? effects.get : effects.set) = found;
-            }
-            return effects;
-        }
-
-        [[nodiscard]] static ValueEffects ofShellProperty(PropertyForm form)
+        /// Any function can be given to a property that takes one, so nothing is said about its type.
+        [[nodiscard]] static SymbolFacts ofShellProperty(PropertyForm form)
         {
             auto const own = LatentEffects { .own = ShellPropertyEffects, .ofParameters = {} };
-            return { .type = withoutTexts({}),
-                     .get = form == PropertyForm::Function ? std::nullopt : std::optional { own },
-                     .set = form == PropertyForm::ReadOnly ? std::nullopt : std::optional { own } };
+            auto const isFunction = form == PropertyForm::Function;
+            auto facts = complete(isFunction ? std::nullopt : std::optional { withoutTexts({}) });
+            facts.get = isFunction ? std::nullopt : std::optional { own };
+            facts.set = form == PropertyForm::ReadOnly ? std::nullopt : std::optional { own };
+            return facts;
         }
 
-        [[nodiscard]] std::optional<ValueEffects> ofField() const
+        [[nodiscard]] std::optional<EffectScheme> ofField() const
         {
             auto const parts = _symbol.owner ? partsOf(*_symbol.owner) : std::nullopt;
             auto const* const fields =
@@ -303,7 +435,7 @@ namespace
             auto const found = std::ranges::find(*fields, _symbol.name, &TypePart::name);
             if (found == fields->end())
                 return std::nullopt;
-            return ofType(withoutTexts(found->effects.arrows));
+            return withoutTexts(found->effects.arrows);
         }
 
         /// @return What a type is made of, with effects; nothing if it is not known, or built in.
@@ -323,6 +455,7 @@ namespace
         Analysis const& _analysis;
         Catalogue const& _catalogue;
         Symbol const& _symbol;
+        std::optional<Scheme> _type; ///< Its type as defined.
     };
 } // namespace
 

@@ -14,6 +14,7 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -163,6 +164,7 @@ namespace
         {
             auto const& resolved = file.examined.typed.resolved;
             addDefinitions(resolved.file.statements, {}, _own);
+            noteHalves(resolved.file.statements);
             for (auto const index:
                  std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(resolved.bindings.size())))
                 _bindings.insert_or_assign(resolved.bindings[index].name, index);
@@ -241,6 +243,22 @@ namespace
             });
         }
 
+        /// Notes which half of each property is its second one.
+        void noteHalves(std::span<syntax::StmtPtr const> statements)
+        {
+            for (auto const& statement: statements)
+            {
+                if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node))
+                {
+                    for (auto const& accessor: property->accessors | std::views::drop(1))
+                        _secondHalves.insert(accessor.function.target->id);
+                }
+                else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                    if (auto const* const block = std::get_if<syntax::Block>(&module->body->node))
+                        noteHalves(block->statements);
+            }
+        }
+
         [[nodiscard]] std::size_t symbolOf(TopLevelRef const& ref, std::string_view /*name*/)
         {
             auto const index = static_cast<std::size_t>(ref.binding);
@@ -248,12 +266,9 @@ namespace
             auto const& binding = bindings[index];
             auto const isProperty =
                 binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter;
-            // The `get` and the `set` of a property are two bindings, one behind the other.
-            auto const isSecond = isProperty && index > 0 && bindings[index - 1].name == binding.name
-                                  && bindings[index - 1].kind != binding.kind
-                                  && (bindings[index - 1].kind == BindingKind::Getter
-                                      || bindings[index - 1].kind == BindingKind::Setter);
-            auto const first = isSecond ? index - 1 : index;
+            // The `get` and the `set` of a property are two bindings, one behind the other. Another property
+            // of that name can stand there too.
+            auto const first = _secondHalves.contains(binding.node) ? index - 1 : index;
             return symbolFor(std::format("top {}", first), [&] {
                 auto kind = binding.kind == BindingKind::Function ? SymbolKind::Function : SymbolKind::Value;
                 return Symbol { .name = std::string { lastPartOf(binding.name) },
@@ -976,8 +991,9 @@ namespace
 
         AnalysedFile const& _file;
         Catalogue const& _catalogue;
-        Definitions _own;                                ///< What this file defines.
-        std::map<std::size_t, Definitions> _definitions; ///< What the modules define that were asked for.
+        Definitions _own;                                 ///< What this file defines.
+        std::unordered_set<syntax::NodeId> _secondHalves; ///< See noteHalves().
+        std::map<std::size_t, Definitions> _definitions;  ///< What the modules define that were asked for.
         std::map<std::string, std::size_t, std::less<>>
             _modules; ///< The modules by their names in the program.
         std::map<std::string, uint32_t, std::less<>> _bindings; ///< The last binding of each name.

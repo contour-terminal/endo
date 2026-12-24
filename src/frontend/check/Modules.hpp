@@ -80,6 +80,12 @@ struct ModuleValue
     /// Whether its code reaches a loop or recursion that ends only if a proof confirms its measure, see
     /// Ending::WaitsForProof.
     Answer waitsForProof {};
+    /// What its code does although it does not declare it; for a property, both halves. That is an error in
+    /// the module, but who uses the name does it too.
+    typedtree::EffectSet undeclared;
+    /// Whether its code reaches something of another module that does more than it declares, or of which that
+    /// is not known.
+    Answer furtherEffects {};
 };
 
 /// What a type is.

@@ -94,33 +94,38 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::Placeh
 EffectWalk::Value EffectWalk::use(syntax::NodeId node, Target const& target, SourceRange range)
 {
     mention(node, target);
-    return std::visit(Overloaded {
-                          [&](LocalRef const& ref) {
-                              auto const known = _locals.find(ref.local);
-                              return known == _locals.end() ? unknownValue()
-                                                            : useShared(node, known->second, _owner, range);
-                          },
-                          [&](TopLevelRef const& ref) {
-                              auto const index = std::to_underlying(ref.binding);
-                              auto const& binding = _file.resolved.bindings[index];
-                              if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
-                                  return readOwnProperty(node, ref.binding, range);
-                              if (auto const shared = _group.find(ref.binding); shared != _group.end())
-                                  return useShared(node, shared->second, binding.node, range);
-                              if (isVariable(target))
-                                  useVariable(binding.name, range, ref.binding);
-                              return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name, range)
-                                                      : unknownValue();
-                          },
-                          [&](ImportRef const& ref) { return useImport(node, ref, range); },
-                          [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
-                          [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
-                          [&](CaseRef const& ref) { return useCase(node, ref); },
-                          [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
-                          // It belongs to a condition.
-                          [&](ConditionRef const& /*ref*/) { return Value {}; },
-                      },
-                      target);
+    return std::visit(
+        Overloaded {
+            [&](LocalRef const& ref) {
+                auto const known = _locals.find(ref.local);
+                if (known != _locals.end() && known->second.function)
+                    _usedBy[_functionsAround.empty() ? std::nullopt
+                                                     : std::optional { _functionsAround.back() }]
+                        .insert(*known->second.function);
+                return known == _locals.end() ? unknownValue()
+                                              : useShared(node, known->second, _owner, range);
+            },
+            [&](TopLevelRef const& ref) {
+                auto const index = std::to_underlying(ref.binding);
+                auto const& binding = _file.resolved.bindings[index];
+                if (binding.kind == BindingKind::Getter || binding.kind == BindingKind::Setter)
+                    return readOwnProperty(node, ref.binding, range);
+                if (auto const shared = _group.find(ref.binding); shared != _group.end())
+                    return useShared(node, shared->second, binding.node, range);
+                if (isVariable(target))
+                    useVariable(binding.name, range, ref.binding);
+                return _topLevel[index] ? useKnown(node, *_topLevel[index], binding.name, range)
+                                        : unknownValue();
+            },
+            [&](ImportRef const& ref) { return useImport(node, ref, range); },
+            [&](BuiltinRef const& ref) { return useBuiltin(node, ref.name, range); },
+            [&](TypeRef const& ref) { return useConversion(node, ref, ShapeKind::Plain); },
+            [&](CaseRef const& ref) { return useCase(node, ref); },
+            [&](TryRef const& ref) { return useConversion(node, ref.type, ShapeKind::Option); },
+            // It belongs to a condition.
+            [&](ConditionRef const& /*ref*/) { return Value {}; },
+        },
+        target);
 }
 
 EffectWalk::Value EffectWalk::useShared(syntax::NodeId node,
@@ -505,6 +510,8 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
         _sharedArrows.emplace(body, name->first);
         _bodies.push_back(
             { .pattern = name->first, .node = body, .definition = _definition, .owner = _owner });
+        if (name->first != _definition)
+            _localFunctions.push_back({ .pattern = name->first, .parameters = parameters });
     }
     auto shape = result;
     auto arrow = body;
