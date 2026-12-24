@@ -953,13 +953,13 @@ TEST_CASE("PromptLines.a_config_changes_what_was_shown")
         { .config = Config,
           .files = { { "p/.local-env.endo",
                        "import Tools\n"
-                       "let export OWN = \"a\"\n"
+                       "let export PATH = Tools.path\n"
                        "module M =\n"
                        "    let export INNER = \"b\"\n"
                        "    module Deep =\n"
                        "        let export DEEPEST = \"c\"\n" },
-                     { "p/Tools.endo", "import Near\nlet export PATH = Near.a\n" },
-                     { "p/Near.endo", "let a = \"/nowhere\"\nlet export NEAR = a\n" } },
+                     { "p/Tools.endo", "import Near\nlet path = Near.a\n" },
+                     { "p/Near.endo", "let a = \"/nowhere\"\n" } },
           .target = {},
           .modules = { "p/Near.endo", "p/Tools.endo" } },
         // Types, with their cases and functions.

@@ -410,7 +410,8 @@ TEST_CASE("Session files: the names of a config", "[frontend][prompt][files]")
         return names ? std::string {} : names.error();
     };
     CHECK(errorOf("let a = 1\nlet b: i64 = \"x\"\n") == "/work/.local-env.endo:2:14: expected i64, got str");
-    CHECK(errorOf("import Wrong\n").contains("/work/Wrong.endo:2:14: expected i64, got str"));
+    CHECK(errorOf("import Wrong\n")
+          == "/work/.local-env.endo:1:8: /work/Wrong.endo:2:14: expected i64, got str");
     CHECK(errorOf("import Nowhere\n").contains("there is no module 'Nowhere'"));
     CHECK(errorOf("# nothing\n").empty());
 
