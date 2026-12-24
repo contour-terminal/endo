@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import select
 import signal
 import struct
@@ -50,6 +51,8 @@ class Shell:
         shell does. The system stops no process that nobody could continue."""
         self.output = b""
         self.typed = b""  # All keys so far, for messages.
+        self.requests = b""  # The end of the output, if it can be the start of a request about keys.
+        self.reports: list[int] = []  # The flags of the Kitty keyboard protocol, the last ones in effect.
         self.number = os.path.join(home, "number")
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
@@ -97,6 +100,14 @@ class Shell:
         except OSError:  # The shell has ended.
             return
         self.output += chunk
+        # Which reports of keys the program asks for, and that it does so no more. A sequence can come in parts.
+        self.requests += chunk
+        for request in re.finditer(rb"\x1b\[(?:>(\d+)|<)u", self.requests):
+            if request[1] is not None:
+                self.reports.append(int(request[1]))
+            elif self.reports:
+                self.reports.pop()
+        self.requests = re.search(rb"(?:\x1b(?:\[(?:[<>]\d*)?)?)?\Z", self.requests)[0]
         if b"\x1b[c" in chunk:  # Who are you? A plain VT220.
             os.write(self.terminal, b"\x1b[?62;22c")
         if b"\x1b[6n" in chunk:  # Where is the cursor?
@@ -119,6 +130,17 @@ class Shell:
     def send(self, keys: bytes) -> None:
         self.typed += keys
         os.write(self.terminal, keys)
+
+    def press(self, keys: bytes) -> None:
+        """Sends plain keys as a terminal does that has the Kitty keyboard protocol, such as Contour: with flag 8
+        in effect also Enter and text are escape codes. What is in effect is what the shell has asked for so far."""
+        for key in keys:
+            while select.select([self.terminal], [], [], 0)[0]:
+                before = len(self.output)
+                self.read(0)
+                if len(self.output) == before:  # The shell has ended.
+                    break
+            self.send(b"\x1b[%du" % key if self.reports and self.reports[-1] & 8 else bytes([key]))
 
     def has_ended(self) -> str:
         """How the shell ended; it is killed if it does not."""
@@ -267,6 +289,67 @@ def check_refused(endo: str, home: str) -> None:
     shell.read_until(FINISHED)
     shell.read_until(PROMPT)
     expect("files", sorted(set(os.listdir(home)) & {"wrong", "also-wrong", "right"}), ["right"])
+    shell.hang_up()
+    shell.has_ended()
+
+
+def check_typed_ahead(endo: str, home: str, keyboard: str) -> None:
+    """What is typed while a line runs is there at the next prompt, whole: a part of it could be another command.
+    A program that the line starts can read it, or drop it, as one that asks for a password does.
+    @p keyboard says what the terminal sends for a key: "bytes", or "protocol" for what the shell asks for."""
+    shell = Shell(endo, home)
+    shell.read_until(PROMPT)
+    type_keys = shell.press if keyboard == "protocol" else shell.send
+
+    def type_slowly(keys: bytes, gap: float) -> None:
+        for key in keys:
+            type_keys(bytes([key]))
+            end = time.monotonic() + gap
+            while (left := end - time.monotonic()) > 0:
+                shell.read(left)
+
+    # The keys begin at different moments, so that some arrive while the terminal changes its mode.
+    for number in range(24):
+        first = (b"/bin/sleep 0.2", b"sleep 0.2", b"echo first")[number % 3]
+        gap = 0.05 if number % 2 else 0.005
+        word = b"whole%d" % number
+        type_keys(first + b"\r")
+        for _ in range(number // 3):
+            shell.read(0.03)
+        type_slowly(b"echo " + word + b"\r", gap)
+        try:
+            shell.read_until(b"\\" + word + b"\r\n")  # Behind the mark of the start.
+        except AssertionError as failure:
+            raise AssertionError(f"typed {gap} s a key behind {first!r}: {failure}") from failure
+        shell.read_until(PROMPT)
+
+    # Two lines, and one without its Enter.
+    type_keys(b"/bin/sleep 0.5\r")
+    shell.read_until(b"\x1b]133;C")
+    type_keys(b"echo one\recho two\recho thr")
+    shell.read_until(b"\\one\r\n")
+    shell.read_until(b"\\two\r\n")
+    shell.read_until(PROMPT)
+    type_keys(b"ee\r")
+    shell.read_until(b"\\three\r\n")
+    shell.read_until(PROMPT)
+
+    # The program drops what waits before it reads, and says when it has started.
+    asking = b"import termios; termios.tcflush(0, termios.TCIFLUSH); print(\"asks\"); print(\"got \" + input())"
+    type_keys(b"python3 -c '" + asking + b"'\rnever-a-command\r")
+    shell.read_until(b"\\asks\r\n")
+    type_keys(b"answer\r")
+    shown = shell.read_until(b"\ngot answer\r\n") + shell.read_until(PROMPT)
+    # Ctrl-C also ends what was typed in front of it.
+    type_keys(b"sleep 30\r")
+    shell.read_until(b"\x1b]133;C")
+    type_keys(b"echo never-a-command\r")
+    time.sleep(0.2)
+    shell.send(b"\x03")
+    shell.read_until(FINISHED + b"130")
+    type_keys(b"echo behind\r")
+    shown += shell.read_until(b"\\behind\r\n")
+    expect("a line that nobody should run", b"'never-a-command'" in shown or b"\\never-a-command" in shown, False)
     shell.hang_up()
     shell.has_ended()
 
@@ -655,6 +738,8 @@ def main() -> int:
             check_leaving(endo, home)
             check_blocks(endo, home)
             check_refused(endo, home)
+            for keyboard in ("bytes", "protocol"):
+                check_typed_ahead(endo, home, keyboard)
             check_deleted_folder(endo, home)
             check_stop(endo, home)
             check_start(endo, home)

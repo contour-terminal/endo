@@ -111,6 +111,8 @@ std::optional<int> InteractiveShell::runLine(std::string const& line, PromptLook
         _parts.input.remember(line);
     if (_parts.session.terminal() == TerminalState::Present && !result.shellExit)
     {
+        if (result.ending == LineEnding::ByKey)
+            _parts.input.forgetReadKeys();
         _parts.input.takeTerminal();
         if (result.fitness == LineFitness::Refused)
             _parts.input.dropTypedAhead();

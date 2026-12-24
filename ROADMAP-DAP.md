@@ -1,6 +1,6 @@
 # Debug Adapter Protocol (DAP) Roadmap
 
-> There is no debugger now. The one of the versions up to 0.2.0 (`endo --dap`, `src/dap/`) worked on CoreVM and was removed with
+> There is no debugger now. The one of the versions before 0.3.0 (`endo --dap`, `src/dap/`) worked on CoreVM and was removed with
 > it. A new one is planned, see [endo#207](https://github.com/contour-terminal/endo/issues/207). This document describes the old one, and is not updated any more.
 
 ## Infrastructure of the old debugger

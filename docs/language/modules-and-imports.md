@@ -166,7 +166,7 @@ Its own names go first: a file that defines `map` uses its own `map` from there 
 
 ## Which Features of the Old Language Files Keep
 
-This table is for readers who know the language that `endo FILE` ran up to version 0.2.0. Where a feature is gone, the error
+This table is for readers who know the language that `endo FILE` ran before version 0.3.0. Where a feature is gone, the error
 usually names the replacement.
 
 | Old | In files |
