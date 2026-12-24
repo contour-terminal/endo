@@ -108,6 +108,9 @@ TEST_CASE("PermissionManager.preview_shows_everything", "[agent][permissions]")
     CHECK(shown == "deleteFile x");
     (void) pm.checkPermission("some_other_tool", ToolRisk::Mutating, { { "target", "everything" } });
     CHECK(shown.contains("everything"));
+    (void) pm.checkPermission("write_file", ToolRisk::Unknown, { { "path", "a" } }, "it is elsewhere");
+    CHECK(shown.contains("Write to a"));
+    CHECK(shown.contains("it is elsewhere"));
 }
 
 TEST_CASE("PermissionManager.destructive_always_prompts", "[agent][permissions]")
@@ -179,6 +182,12 @@ TEST_CASE("PermissionManager.trusted_tool_override", "[agent][permissions]")
     CHECK(pm.checkPermission("write_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
     CHECK(pm.checkPermission("edit_file", ToolRisk::Mutating, {}) == PermissionDecision::Approved);
     CHECK_FALSE(callbackInvoked);
+
+    // Nobody thought of such a call when they trusted the tool.
+    CHECK(pm.checkPermission("write_file", ToolRisk::Unknown, {}) == PermissionDecision::Denied);
+    CHECK(pm.checkPermission("write_file", ToolRisk::Destructive, {}) == PermissionDecision::Denied);
+    CHECK(callbackInvoked);
+    callbackInvoked = false;
 
     // Non-trusted tool still prompts
     CHECK(pm.checkPermission("shell_execute", ToolRisk::Mutating, {}) == PermissionDecision::Denied);

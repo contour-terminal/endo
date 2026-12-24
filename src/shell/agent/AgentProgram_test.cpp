@@ -110,6 +110,23 @@ TEST_CASE("AgentProgram.run_refuses_without_a_user", "[agent]")
     CHECK(server.requests().back().contains("\"role\":\"tool\""));
 }
 
+TEST_CASE("AgentProgram.run_stays_in_the_project", "[agent]")
+{
+    auto const server = ModelServer {
+        { ModelServer::runs("cat here"), ModelServer::runs("cat ../there"), ModelServer::says("done") }
+    };
+    auto const places = Places { server };
+    std::ofstream { places.project / "here" } << "visible-text\n";
+    std::ofstream { places.project.parent_path() / "there" } << "hidden-text\n";
+    auto endo = places.start({ "agent", "run", "read both" });
+    CHECK(endo.exitCode() == 0);
+    CAPTURE(endo.screen());
+    CHECK(endo.screen().contains("../there can lead out of the project"));
+    REQUIRE(server.requests().size() == 3);
+    CHECK(server.requests().back().contains("visible-text"));
+    CHECK_FALSE(server.requests().back().contains("hidden-text"));
+}
+
 TEST_CASE("AgentProgram.run_with_approval", "[agent]")
 {
     auto const server = ModelServer { { ModelServer::runs("touch made && echo it-is-made"),

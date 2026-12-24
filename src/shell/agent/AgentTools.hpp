@@ -36,7 +36,7 @@ class AgentTools
         http::HttpClient const& httpClient;     ///< For the web. Must outlive the tools.
         agent::AgentConfig const& config;       ///< Only read by the constructor.
         agent::ShellExecuteCallback runLine;    ///< Runs a line of Endo, see LineRunner.
-        agent::NameLookup meaningOf;            ///< What names mean in such a line, see CommandNames.
+        agent::CommandPlace place;              ///< Where such a line runs, and the files of the tools are.
         agent::AskUserCallback askUser;         ///< Asks the user what the agent wants to know.
         std::function<bool()> isCancelled = {}; ///< Whether the user has cancelled the turn.
     };

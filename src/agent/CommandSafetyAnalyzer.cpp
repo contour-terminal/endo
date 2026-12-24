@@ -3,9 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <agent/CommandSafetyAnalyzer.hpp>
@@ -166,7 +169,7 @@ namespace
     constexpr auto TreeWords =
         std::to_array<std::string_view>({ "--dirsfirst", "--gitignore", "--noreport" });
 
-    /// `--pre` and `--hostname-bin` are missing: they run programs.
+    /// `--pre` and `--hostname-bin` are missing: they run programs. So is `--follow`, see FollowingOptions.
     constexpr auto RipgrepWords = std::to_array<std::string_view>({
         "--after-context",
         "--before-context",
@@ -203,12 +206,11 @@ namespace
         "--word-regexp",
     });
 
-    /// `--exec` and `--exec-batch` are missing.
+    /// `--exec` and `--exec-batch` are missing, and `--follow`, see FollowingOptions.
     constexpr auto FdWords = std::to_array<std::string_view>({
         "--absolute-path",
         "--extension",
         "--fixed-strings",
-        "--follow",
         "--full-path",
         "--glob",
         "--hidden",
@@ -231,16 +233,16 @@ namespace
         { .name = "egrep" },
         { .name = "env", .rule = ArgumentRule::None }, // With arguments it runs a program.
         { .name = "exa" }, { .name = "expr" }, { .name = "false" },
-        { .name = "fd", .rule = ArgumentRule::ListedOnly, .letters = "FHILadegistu0123456789", .words = FdWords },
+        { .name = "fd", .rule = ArgumentRule::ListedOnly, .letters = "FHIadegistu0123456789", .words = FdWords },
         { .name = "fgrep" },
         { .name = "file", .rule = ArgumentRule::ListedOnly, .letters = "0Lbhikrs", .words = FileWords },
-        { .name = "find", .rule = ArgumentRule::ListedOnly, .letters = "HLP", .words = FindWords },
+        { .name = "find", .rule = ArgumentRule::ListedOnly, .letters = "HP", .words = FindWords },
         { .name = "free" }, { .name = "grep" }, { .name = "groups" }, { .name = "head" },
         { .name = "hostname", .rule = ArgumentRule::None }, // With an argument it sets the name.
         { .name = "id" }, { .name = "jq" }, { .name = "ls" }, { .name = "md5sum" }, { .name = "nproc" },
         { .name = "paste" }, { .name = "printenv" }, { .name = "ps" }, { .name = "pwd" },
         { .name = "readlink" }, { .name = "realpath" },
-        { .name = "rg", .rule = ArgumentRule::ListedOnly, .letters = "ABCFHILNPSUacegilmnopqstuvwx0123456789", .words = RipgrepWords },
+        { .name = "rg", .rule = ArgumentRule::ListedOnly, .letters = "ABCFHINPSUacegilmnopqstuvwx0123456789", .words = RipgrepWords },
         { .name = "seq" }, { .name = "sha256sum" },
         { .name = "sort", .rule = ArgumentRule::ListedOnly, .letters = "MRVbcdfghiknrstuz0123456789,.", .words = SortWords },
         { .name = "stat" }, { .name = "tail" }, { .name = "test" }, { .name = "tr" },
@@ -252,14 +254,15 @@ namespace
     });
 
     /// Commands for which the user can allow all further calls at once. None whose purpose is to run a text
-    /// that it is given: such a text says anything, so it is asked about each time.
+    /// that it is given: such a text says anything, so it is asked about each time. Also not `tar`, `unzip` and
+    /// `patch`, since which files they write is told by the file that they read.
     constexpr auto MutatingCommands = std::array {
         "make", "cmake", "ninja", "cargo", "npm", "yarn", "pnpm",
         "pip", "pip3", "poetry", "pipenv", "conda",
         "cp", "mv", "mkdir", "touch", "chmod", "chown", "chgrp",
-        "tar", "zip", "unzip", "gzip", "bzip2", "xz",
+        "zip", "gzip", "bzip2", "xz",
         "gcc", "g++", "clang", "clang++", "rustc", "go",
-        "ln", "install", "patch",
+        "ln", "install",
         "ctest", "pytest", "jest", "mocha",
     };
 
@@ -275,6 +278,38 @@ namespace
         "gdb", "lldb",
     };
     // clang-format on
+
+    /// An option with which a command follows the links that it finds, so that it can leave the project.
+    /// Commands whose rule is ArgumentRule::ListedOnly do not list theirs.
+    struct FollowingOption
+    {
+        std::string_view command; ///< The command.
+        char letter;              ///< The short option.
+        std::string_view word;    ///< The long option.
+    };
+
+    constexpr auto FollowingOptions = std::to_array<FollowingOption>({
+        { .command = "diff", .letter = 'r', .word = "--recursive" },
+        { .command = "du", .letter = 'L', .word = "--dereference" },
+        { .command = "egrep", .letter = 'R', .word = "--dereference-recursive" },
+        { .command = "fgrep", .letter = 'R', .word = "--dereference-recursive" },
+        { .command = "grep", .letter = 'R', .word = "--dereference-recursive" },
+        { .command = "ls", .letter = 'L', .word = "--dereference" },
+    });
+
+    /// They open no file that they are given, so only what the shell itself looks up can tell something.
+    constexpr auto TextCommands = std::to_array<std::string_view>({ "basename",
+                                                                    "date",
+                                                                    "dirname",
+                                                                    "echo",
+                                                                    "expr",
+                                                                    "false",
+                                                                    "seq",
+                                                                    "tr",
+                                                                    "true",
+                                                                    "type",
+                                                                    "which",
+                                                                    "yes" });
 
     /// Checks if a full command segment contains destructive patterns.
     auto hasDestructivePattern(std::string_view segment) -> bool
@@ -525,9 +560,51 @@ namespace
         return word.contains('/') ? std::string_view {} : word;
     }
 
+    /// @return Whether an argument is an option with which the command follows links.
+    auto followsLinks(std::string_view name, std::string_view argument) -> bool
+    {
+        return argument.size() > 1 && argument.starts_with('-')
+               && std::ranges::any_of(FollowingOptions, [&](FollowingOption const& option) {
+                      if (option.command != name)
+                          return false;
+                      // The beginning of a long option is enough.
+                      return argument.starts_with("--")
+                                 ? argument.size() > 2 && option.word.starts_with(argument)
+                                 : argument.contains(option.letter);
+                  });
+    }
+
+    /// Finds the argument with which a command reaches files that need a question.
+    /// @param name The command.
+    /// @param risk Its risk apart from that.
+    /// @param arguments Its arguments.
+    /// @param project Where it runs.
+    /// @return Why it needs one; empty if it does not.
+    auto whyFilesNeedQuestion(std::string_view name,
+                              ToolRisk risk,
+                              std::span<std::string const> arguments,
+                              std::optional<ProjectFolder> const& project) -> std::string
+    {
+        auto const isText = std::ranges::contains(TextCommands, name);
+        for (auto const& argument: arguments)
+        {
+            if (followsLinks(name, argument))
+                return std::format(
+                    "With {}, {} follows links, which can lead out of the project", argument, name);
+            if (isText && argument.find_first_of("*?[~") == std::string::npos && !argument.starts_with("..."))
+                continue;
+            auto const place = placeOfWord(project, argument);
+            if (place == PathPlace::Outside)
+                return std::format("{} can lead out of the project", argument);
+            if (place == PathPlace::Protected && risk != ToolRisk::ReadOnly)
+                return std::format("A program obeys {} by itself", argument);
+        }
+        return {};
+    }
+
     /// Classifies a single command segment, see CommandSafetyAnalyzer::classify().
     auto classifySegment(std::string_view segment,
-                         NameLookup const& meaningOf,
+                         CommandPlace const& place,
                          std::span<std::string const> extraBlockedPatterns) -> CommandAnalysis
     {
         // Trim whitespace.
@@ -565,26 +642,29 @@ namespace
         auto const name = isNameQuoted || words.empty() ? std::string_view {} : trustedName(words.front());
 
         // With its path, it means that file, whatever is defined.
-        if (!name.empty() && name.size() == words.front().size() && !isUsualCommand(meaningOf, name))
+        if (!name.empty() && name.size() == words.front().size() && !isUsualCommand(place.meaningOf, name))
             return { .risk = ToolRisk::Unknown,
                      .reason = std::string(name) + " can be something else than the usual command here",
                      .isInteractive = false };
 
+        auto const judged = [&](ToolRisk risk, std::string reason) {
+            auto why = whyFilesNeedQuestion(name, risk, std::span { words }.subspan(1), place.project);
+            return CommandAnalysis { .risk = why.empty() ? risk : ToolRisk::Unknown,
+                                     .reason = why.empty() ? std::move(reason) : std::move(why),
+                                     .isInteractive = false };
+        };
+
         if (auto const* const command = findCommand(name))
         {
             if (followsRule(*command, std::span { words }.subspan(1)))
-                return { .risk = ToolRisk::ReadOnly,
-                         .reason = std::string(name) + " is a read-only command",
-                         .isInteractive = false };
+                return judged(ToolRisk::ReadOnly, std::string(name) + " is a read-only command");
             return { .risk = ToolRisk::Unknown,
                      .reason = std::string(name) + " can change something with these arguments",
                      .isInteractive = false };
         }
 
         if (std::ranges::contains(MutatingCommands, name))
-            return { .risk = ToolRisk::Mutating,
-                     .reason = std::string(name) + " may modify files or state",
-                     .isInteractive = false };
+            return judged(ToolRisk::Mutating, std::string(name) + " may modify files or state");
 
         // Whatever is not known has to be asked about each time.
         return { .risk = ToolRisk::Unknown, .reason = "The command is not known", .isInteractive = false };
@@ -593,7 +673,7 @@ namespace
 } // namespace
 
 auto CommandSafetyAnalyzer::classify(std::string_view command,
-                                     NameLookup const& meaningOf,
+                                     CommandPlace const& place,
                                      std::span<std::string const> extraBlockedPatterns) -> CommandAnalysis
 {
     if (command.empty())
@@ -610,7 +690,7 @@ auto CommandSafetyAnalyzer::classify(std::string_view command,
 
     for (auto const& segment: segments)
     {
-        auto const result = classifySegment(segment, meaningOf, extraBlockedPatterns);
+        auto const result = classifySegment(segment, place, extraBlockedPatterns);
         if (result.risk > worstResult.risk)
             worstResult = result;
         if (result.isInteractive)

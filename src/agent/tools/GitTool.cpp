@@ -14,8 +14,8 @@ namespace
     constexpr auto DefaultTimeout = std::chrono::milliseconds { 30'000 };
 } // namespace
 
-GitTool::GitTool(ShellExecuteCallback executeCallback, NameLookup meaningOf):
-    _executeCallback(std::move(executeCallback)), _meaningOf(std::move(meaningOf))
+GitTool::GitTool(ShellExecuteCallback executeCallback, CommandPlace place):
+    _executeCallback(std::move(executeCallback)), _place(std::move(place))
 {
 }
 
@@ -53,7 +53,7 @@ auto GitTool::execute(nlohmann::json const& arguments) -> std::expected<ToolResu
     if (call.subcommand.empty())
         return std::unexpected(ToolError { .message = "Missing required parameter: subcommand" });
 
-    if (classifyGitCall(call) == ToolRisk::Blocked)
+    if (classifyGitCall(call, _place.project) == ToolRisk::Blocked)
     {
         return ToolResult {
             .content = std::format("Blocked: git {} is a destructive operation that is not allowed.",
@@ -93,8 +93,8 @@ auto GitTool::execute(nlohmann::json const& arguments) -> std::expected<ToolResu
 
 auto GitTool::classifyRisk(nlohmann::json const& arguments) const -> ToolRisk
 {
-    auto const risk = classifyGitCall(gitCall(arguments));
-    return risk < ToolRisk::Unknown && !isUsualCommand(_meaningOf, "git") ? ToolRisk::Unknown : risk;
+    auto const risk = classifyGitCall(gitCall(arguments), _place.project);
+    return risk < ToolRisk::Unknown && !isUsualCommand(_place.meaningOf, "git") ? ToolRisk::Unknown : risk;
 }
 
 } // namespace endo::agent

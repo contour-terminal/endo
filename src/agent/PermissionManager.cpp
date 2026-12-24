@@ -30,7 +30,8 @@ auto PermissionManager::config() const noexcept -> PermissionConfig const&
 
 auto PermissionManager::checkPermission(std::string_view toolName,
                                         ToolRisk baseRisk,
-                                        nlohmann::json const& arguments) -> PermissionDecision
+                                        nlohmann::json const& arguments,
+                                        std::string_view note) -> PermissionDecision
 {
     // Blocked tools are always denied regardless of policy.
     if (baseRisk == ToolRisk::Blocked)
@@ -48,8 +49,8 @@ auto PermissionManager::checkPermission(std::string_view toolName,
     if (_config.policy == PermissionPolicy::ReadOnly)
         return PermissionDecision::Denied;
 
-    // Check trusted tools list.
-    if (isTrustedTool(toolName))
+    // Who trusts a tool has not thought of a call that is Unknown or Destructive.
+    if (baseRisk == ToolRisk::Mutating && isTrustedTool(toolName))
         return PermissionDecision::Approved;
 
     // TrustSession policy: auto-approve Mutating, still prompt Destructive.
@@ -65,12 +66,16 @@ auto PermissionManager::checkPermission(std::string_view toolName,
     if (!_promptCallback)
         return PermissionDecision::Denied;
 
-    auto const prompt = PermissionPrompt {
+    auto prompt = PermissionPrompt {
         .toolName = toolNameStr,
         .riskLevel = baseRisk,
         .description = buildDescription(toolName, arguments),
         .commandPreview = buildCommandPreview(toolName, arguments),
     };
+
+    if (!note.empty())
+        prompt.commandPreview = std::format(
+            "{}\n({})", prompt.commandPreview.empty() ? prompt.description : prompt.commandPreview, note);
 
     auto const decision = _promptCallback(prompt);
 

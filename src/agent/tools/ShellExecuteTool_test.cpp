@@ -116,11 +116,20 @@ TEST_CASE("ShellExecuteTool.captures_command_and_timeout", "[agent][tools]")
 TEST_CASE("ShellExecuteTool.blocked_patterns_of_the_configuration", "[agent][tools]")
 {
     auto const args = nlohmann::json { { "command", "ls secret" } };
-    auto const usual = [](std::string_view) {
-        return NameMeaning::Command;
-    };
+    auto const usual = CommandPlace { .meaningOf = [](std::string_view) { return NameMeaning::Command; },
+                                      .project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" } };
     CHECK(ShellExecuteTool(makeMockCallback({}), usual).classifyRisk(args) == ToolRisk::ReadOnly);
     CHECK(ShellExecuteTool(makeMockCallback({})).classifyRisk(args) == ToolRisk::Unknown);
     CHECK(ShellExecuteTool(makeMockCallback({}), usual, { "secret" }).classifyRisk(args)
           == ToolRisk::Blocked);
+}
+
+TEST_CASE("ShellExecuteTool.tells_why_it_asks", "[agent][tools]")
+{
+    auto const tool =
+        ShellExecuteTool(makeMockCallback({}),
+                         { .meaningOf = [](std::string_view) { return NameMeaning::Command; },
+                           .project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" } });
+    CHECK(tool.noteForUser({ { "command", "cat ../other" } }) == "../other can lead out of the project");
+    CHECK(tool.noteForUser({ { "command", "cat file" } }).empty());
 }

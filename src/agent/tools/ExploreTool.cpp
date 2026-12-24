@@ -16,12 +16,12 @@ namespace endo::agent
 
 ExploreTool::ExploreTool(LlmProvider& provider,
                          ShellExecuteCallback shellExecCb,
-                         NameLookup meaningOf,
+                         CommandPlace place,
                          ExploreConfig config,
                          std::function<bool()> isCancelled):
     _provider(provider),
     _shellExecCb(std::move(shellExecCb)),
-    _meaningOf(std::move(meaningOf)),
+    _place(std::move(place)),
     _config(config),
     _isCancelled(std::move(isCancelled))
 {
@@ -87,12 +87,12 @@ auto ExploreTool::execute(nlohmann::json const& arguments) -> std::expected<Tool
 
     // Create a local tool registry with read-only tools only
     auto innerRegistry = ToolRegistry {};
-    innerRegistry.registerTool(std::make_unique<ReadFileTool>());
-    innerRegistry.registerTool(std::make_unique<GlobTool>());
-    innerRegistry.registerTool(std::make_unique<GrepTool>());
-    innerRegistry.registerTool(std::make_unique<SearchTool>());
-    innerRegistry.registerTool(std::make_unique<ListDirectoryTool>());
-    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb, _meaningOf));
+    innerRegistry.registerTool(std::make_unique<ReadFileTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GlobTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GrepTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<SearchTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<ListDirectoryTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb, _place));
 
     // Nobody is asked about what the inner agent does, so it may only do what needs no question.
     auto permissions = PermissionManager { PermissionConfig {

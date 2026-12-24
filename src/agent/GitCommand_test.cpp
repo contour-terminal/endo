@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <agent/GitCommand.hpp>
 
 using namespace endo::agent;
+
+namespace
+{
+
+/// Judges a call in a project without files.
+ToolRisk riskOf(GitCall const& call)
+{
+    return classifyGitCall(call, ProjectFolder { "/nowhere/home/project", "/nowhere/home" });
+}
+
+} // namespace
 
 TEST_CASE("GitCommand.read_only", "[agent][git]")
 {
@@ -29,7 +41,7 @@ TEST_CASE("GitCommand.read_only", "[agent][git]")
          })
     {
         CAPTURE(gitCommandLine(call));
-        CHECK(classifyGitCall(call) == ToolRisk::ReadOnly);
+        CHECK(riskOf(call) == ToolRisk::ReadOnly);
     }
 }
 
@@ -60,11 +72,31 @@ TEST_CASE("GitCommand.asked_about", "[agent][git]")
          })
     {
         CAPTURE(gitCommandLine(call));
-        CHECK(classifyGitCall(call) == ToolRisk::Unknown);
+        CHECK(riskOf(call) == ToolRisk::Unknown);
     }
-    CHECK(classifyGitCall({ .subcommand = "commit", .args = { "-m", "x" } }) == ToolRisk::Mutating);
-    CHECK(classifyGitCall({ .subcommand = "push", .args = { "origin", "+x" } }) == ToolRisk::Destructive);
-    CHECK(classifyGitCall({ .subcommand = "push", .args = { "--force" } }) == ToolRisk::Blocked);
+    CHECK(riskOf({ .subcommand = "commit", .args = { "-m", "x" } }) == ToolRisk::Mutating);
+    CHECK(riskOf({ .subcommand = "push", .args = { "origin", "+x" } }) == ToolRisk::Destructive);
+    CHECK(riskOf({ .subcommand = "push", .args = { "--force" } }) == ToolRisk::Blocked);
+}
+
+TEST_CASE("GitCommand.files_that_need_a_question", "[agent][git]")
+{
+    for (auto const& call: std::vector<GitCall> {
+             { .subcommand = "diff", .args = { "--no-index", "/dev/null", "/etc/passwd" } },
+             { .subcommand = "diff", .args = { "../a", "../b" } },
+             { .subcommand = "blame", .args = { "--contents=/etc/passwd", "file" } },
+             { .subcommand = "commit", .args = { "-F/etc/passwd" } },
+             { .subcommand = "add", .args = { "../x" } },
+             { .subcommand = "mv", .args = { "x", ".gitattributes" } },
+             { .subcommand = "mv", .args = { "x", ".GIT/config" } },
+         })
+    {
+        CAPTURE(gitCommandLine(call));
+        CHECK(riskOf(call) == ToolRisk::Unknown);
+    }
+    CHECK(riskOf({ .subcommand = "log", .args = { "--", ".gitattributes" } }) == ToolRisk::ReadOnly);
+    CHECK(riskOf({ .subcommand = "mv", .args = { "x", "y" } }) == ToolRisk::Mutating);
+    CHECK(classifyGitCall({ .subcommand = "log", .args = { "x" } }, std::nullopt) == ToolRisk::Unknown);
 }
 
 TEST_CASE("GitCommand.each_argument_is_one_word", "[agent][git]")

@@ -2,6 +2,7 @@
 #include <core/platform/StringUtils.hpp>
 
 #include <chrono>
+#include <exception>
 #include <format>
 #include <span>
 
@@ -567,7 +568,8 @@ auto AgentSession::whyRefused(ToolCall const& call) -> std::string
     {
         auto const* const tool = _toolRegistry->findTool(call.name);
         auto const risk = tool != nullptr ? tool->classifyRisk(call.arguments) : ToolRisk::Unknown;
-        switch (_permissionManager->checkPermission(call.name, risk, call.arguments))
+        auto const note = tool != nullptr ? tool->noteForUser(call.arguments) : std::string {};
+        switch (_permissionManager->checkPermission(call.name, risk, call.arguments, note))
         {
             case PermissionDecision::Approved: return {};
             case PermissionDecision::Denied: return std::format("Permission denied for tool: {}", call.name);
@@ -578,7 +580,7 @@ auto AgentSession::whyRefused(ToolCall const& call) -> std::string
         }
         return std::format("Tool not approved: {}", call.name);
     }
-    catch (nlohmann::json::exception const& error)
+    catch (std::exception const& error)
     {
         return std::format("Invalid arguments for tool {}: {}", call.name, error.what());
     }

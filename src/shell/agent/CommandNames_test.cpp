@@ -75,7 +75,10 @@ struct Computer
     [[nodiscard]] ToolRisk riskOf(std::string_view line) const
     {
         auto const all = names();
-        return agent::CommandSafetyAnalyzer::classify(line, std::bind_front(&CommandNames::meaningOf, &all))
+        return agent::CommandSafetyAnalyzer::classify(
+                   line,
+                   { .meaningOf = std::bind_front(&CommandNames::meaningOf, &all),
+                     .project = agent::ProjectFolder { project, folder.path() } })
             .risk;
     }
 

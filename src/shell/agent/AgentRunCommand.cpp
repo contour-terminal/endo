@@ -9,6 +9,7 @@
 
 #include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <chrono>
@@ -86,22 +87,23 @@ int runAgentRunCommand(std::span<char const* const> args)
                                         .files = core::platform::NativeFileSystem::instance(),
                                         .folder = *folder,
                                         .startPath = environment.get("PATH") } };
-    auto const result =
-        runHeadlessAgent(*options,
-                         { .provider = (*models)->model(),
-                           .httpClient = (*models)->httpClient(),
-                           .config = config,
-                           .context = buildAgentContext(*folder, core::LiveEnvironment {}),
-                           .runLine =
-                               [&](std::string const& line, std::chrono::milliseconds timeout) {
-                                   auto const catcher =
-                                       engine::InterruptCatcher { engine::IgnoredInterrupt::StaysIgnored };
-                                   return runner.run(line, timeout);
-                               },
-                           .meaningOf = std::bind_front(&CommandNames::meaningOf, &names),
-                           .isCancelled = [&] { return isInterrupted; },
-                           .out = std::cout,
-                           .err = std::cerr });
+    auto const result = runHeadlessAgent(
+        *options,
+        { .provider = (*models)->model(),
+          .httpClient = (*models)->httpClient(),
+          .config = config,
+          .context = buildAgentContext(*folder, core::LiveEnvironment {}),
+          .runLine =
+              [&](std::string const& line, std::chrono::milliseconds timeout) {
+                  auto const catcher = engine::InterruptCatcher { engine::IgnoredInterrupt::StaysIgnored };
+                  return runner.run(line, timeout);
+              },
+          .place = { .meaningOf = std::bind_front(&CommandNames::meaningOf, &names),
+                     .project =
+                         agent::ProjectFolder { *folder, core::platform::homeDirectory(environment) } },
+          .isCancelled = [&] { return isInterrupted; },
+          .out = std::cout,
+          .err = std::cerr });
     if (isInterrupted)
         return Interrupted;
     return result.success ? EXIT_SUCCESS : EXIT_FAILURE;

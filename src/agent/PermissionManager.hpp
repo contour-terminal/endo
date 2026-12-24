@@ -70,7 +70,7 @@ using PermissionPromptCallback = std::function<PermissionDecision(PermissionProm
 struct PermissionConfig
 {
     PermissionPolicy policy = PermissionPolicy::Ask; ///< Active permission policy.
-    std::vector<std::string> trustedTools;           ///< Tools that are always auto-approved.
+    std::vector<std::string> trustedTools;           ///< Tools whose Mutating calls are not asked about.
     std::vector<std::string> blockedPatterns;        ///< Extra shell patterns to block.
 };
 
@@ -78,7 +78,7 @@ struct PermissionConfig
 ///
 /// Classifies tool risk, checks policy and session state, and delegates
 /// prompting to a callback. ReadOnly tools are always auto-approved.
-/// Mutating tools prompt until the user allows them for the session. Unknown and
+/// Mutating tools prompt, unless they are trusted, until the user allows them for the session. Unknown and
 /// Destructive calls always prompt. Blocked tools are always denied.
 class PermissionManager
 {
@@ -105,10 +105,12 @@ class PermissionManager
     /// @param toolName The tool name.
     /// @param baseRisk The tool's classified risk level.
     /// @param arguments The tool call arguments (used for command preview).
+    /// @param note What the user has to know besides the arguments, see AgentTool::noteForUser().
     /// @return The permission decision; never ApprovedForSession.
     [[nodiscard]] auto checkPermission(std::string_view toolName,
                                        ToolRisk baseRisk,
-                                       nlohmann::json const& arguments) -> PermissionDecision;
+                                       nlohmann::json const& arguments,
+                                       std::string_view note = {}) -> PermissionDecision;
 
     /// @brief Clears all per-session approvals.
     void resetApprovals();

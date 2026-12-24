@@ -9,6 +9,7 @@
 #include <core/Environment.hpp>
 #include <core/platform/MessageQueue.hpp>
 #include <core/platform/PathUtils.hpp>
+#include <core/platform/UserPaths.hpp>
 
 #include <chrono>
 #include <exception>
@@ -149,13 +150,17 @@ void PromptAgent::talk(std::filesystem::path const& folder, std::string const& n
                                         .files = _parts.files,
                                         .folder = folder,
                                         .startPath = _parts.startPath } };
-    auto tools = AgentTools { { .provider = models->model(),
-                                .httpClient = models->httpClient(),
-                                .config = config,
-                                .runLine = std::bind_front(&LineRunner::run, &runner),
-                                .meaningOf = std::bind_front(&CommandNames::meaningOf, &names),
-                                .askUser = worker.makeAskUserCallback(),
-                                .isCancelled = worker.makeCancelCheck() } };
+    auto tools = AgentTools {
+        { .provider = models->model(),
+          .httpClient = models->httpClient(),
+          .config = config,
+          .runLine = std::bind_front(&LineRunner::run, &runner),
+          .place = { .meaningOf = std::bind_front(&CommandNames::meaningOf, &names),
+                     .project =
+                         agent::ProjectFolder { folder, core::platform::homeDirectory(_parts.environment) } },
+          .askUser = worker.makeAskUserCallback(),
+          .isCancelled = worker.makeCancelCheck() }
+    };
     auto const stay = Stay { session, worker };
 
     permissions.setPromptCallback(worker.makePermissionCallback());

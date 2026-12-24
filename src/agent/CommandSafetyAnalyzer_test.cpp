@@ -13,11 +13,14 @@ using namespace endo::agent;
 namespace
 {
 
-/// Classifies a command where every name means the usual command.
+/// Classifies a command where every name means the usual command, in a project without files.
 CommandAnalysis classify(std::string_view command, std::span<std::string const> blocked = {})
 {
     return CommandSafetyAnalyzer::classify(
-        command, [](std::string_view) { return NameMeaning::Command; }, blocked);
+        command,
+        { .meaningOf = [](std::string_view) { return NameMeaning::Command; },
+          .project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" } },
+        blocked);
 }
 
 } // namespace
@@ -25,7 +28,7 @@ CommandAnalysis classify(std::string_view command, std::span<std::string const> 
 TEST_CASE("CommandSafetyAnalyzer.readonly_commands", "[agent][safety]")
 {
     CHECK(classify("ls -la").risk == ToolRisk::ReadOnly);
-    CHECK(classify("cat /etc/hosts").risk == ToolRisk::ReadOnly);
+    CHECK(classify("cat hosts").risk == ToolRisk::ReadOnly);
     CHECK(classify("find . -name '*.cpp'").risk == ToolRisk::ReadOnly);
     CHECK(classify("wc -l file.txt").risk == ToolRisk::ReadOnly);
     CHECK(classify("echo hello").risk == ToolRisk::ReadOnly);
@@ -42,7 +45,7 @@ TEST_CASE("CommandSafetyAnalyzer.mutating_commands", "[agent][safety]")
     CHECK(classify("npm install").risk == ToolRisk::Mutating);
     CHECK(classify("cp file1 file2").risk == ToolRisk::Mutating);
     CHECK(classify("mv old new").risk == ToolRisk::Mutating);
-    CHECK(classify("mkdir -p /tmp/test").risk == ToolRisk::Mutating);
+    CHECK(classify("mkdir -p tmp/test").risk == ToolRisk::Mutating);
     CHECK(classify("python script.py").risk == ToolRisk::Unknown);
     CHECK(classify("gcc -o hello hello.c").risk == ToolRisk::Mutating);
     CHECK(classify("cargo build").risk == ToolRisk::Mutating);
@@ -130,7 +133,7 @@ TEST_CASE("CommandSafetyAnalyzer.empty_and_whitespace", "[agent][safety]")
 TEST_CASE("CommandSafetyAnalyzer.path_prefix_stripped", "[agent][safety]")
 {
     CHECK(classify("/usr/bin/ls -la").risk == ToolRisk::ReadOnly);
-    CHECK(classify("/bin/cat /etc/hosts").risk == ToolRisk::ReadOnly);
+    CHECK(classify("/bin/cat hosts").risk == ToolRisk::ReadOnly);
 }
 
 TEST_CASE("CommandSafetyAnalyzer.sudo_prefix", "[agent][safety]")
@@ -198,7 +201,7 @@ TEST_CASE("CommandSafetyAnalyzer.read_only_commands_with_other_arguments", "[age
     }
     for (auto const* const command: {
              "find src -type f -name '*.cpp' -maxdepth 2",
-             "find -L . -print0",
+             "find -P . -print0",
              "sort -k2,2 -rn in",
              "sort --reverse --key=2 in",
              "uniq -c",
@@ -300,9 +303,11 @@ TEST_CASE("CommandSafetyAnalyzer.commands_that_run_a_given_text", "[agent][safet
 TEST_CASE("CommandSafetyAnalyzer.names_with_another_meaning", "[agent][safety]")
 {
     auto const withOther = [](std::string_view other) {
-        return [other](std::string_view name) {
-            return name == other ? NameMeaning::Unknown : NameMeaning::Command;
-        };
+        return CommandPlace { .meaningOf =
+                                  [other](std::string_view name) {
+                                      return name == other ? NameMeaning::Unknown : NameMeaning::Command;
+                                  },
+                              .project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" } };
     };
     for (auto const* const line:
          { "ls", "cat x | ls", "ls | cat", "pwd; ls", "pwd && ls -l", "pwd || ls", "ls;pwd", " ls " })

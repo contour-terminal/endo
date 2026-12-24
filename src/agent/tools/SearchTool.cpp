@@ -229,7 +229,8 @@ namespace
         for (auto const& entry: std::filesystem::recursive_directory_iterator(
                  basePath, std::filesystem::directory_options::skip_permission_denied, ec))
         {
-            if (!entry.is_regular_file(ec))
+            // A link can lead out of the project. Its target, if it is in here, is found itself.
+            if (entry.is_symlink(ec) || !entry.is_regular_file(ec))
                 continue;
 
             if (!shouldIncludeFile(entry.path(), globFilter, typeGlobs))

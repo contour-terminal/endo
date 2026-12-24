@@ -134,6 +134,24 @@ namespace
         return !text.empty() && std::ranges::all_of(text, [&](char c) { return Plain.contains(c); })
                && !text.starts_with("...") && !text.contains("//");
     }
+
+    /// @return The risk of a call by its subcommand and options alone.
+    auto riskOfOptions(GitCall const& call) -> ToolRisk
+    {
+        if (std::ranges::any_of(BlockedCalls, [&](BlockedCall const& blocked) {
+                return call.subcommand == blocked.subcommand
+                       && std::ranges::contains(call.args, blocked.argument);
+            }))
+            return ToolRisk::Blocked;
+        if (std::ranges::any_of(ReadOnlyCalls, [&](ReadOnlyCall const& row) { return fits(call, row); }))
+            return ToolRisk::ReadOnly;
+        // It changes what others see.
+        if (call.subcommand == "push")
+            return ToolRisk::Destructive;
+        if (std::ranges::contains(AddingSubcommands, call.subcommand))
+            return ToolRisk::Mutating;
+        return ToolRisk::Unknown;
+    }
 } // namespace
 
 auto gitCall(nlohmann::json const& arguments) -> GitCall
@@ -146,21 +164,16 @@ auto gitCall(nlohmann::json const& arguments) -> GitCall
     return call;
 }
 
-auto classifyGitCall(GitCall const& call) -> ToolRisk
+auto classifyGitCall(GitCall const& call, std::optional<ProjectFolder> const& project) -> ToolRisk
 {
-    if (std::ranges::any_of(BlockedCalls, [&](BlockedCall const& blocked) {
-            return call.subcommand == blocked.subcommand
-                   && std::ranges::contains(call.args, blocked.argument);
-        }))
-        return ToolRisk::Blocked;
-    if (std::ranges::any_of(ReadOnlyCalls, [&](ReadOnlyCall const& row) { return fits(call, row); }))
-        return ToolRisk::ReadOnly;
-    // It changes what others see.
-    if (call.subcommand == "push")
-        return ToolRisk::Destructive;
-    if (std::ranges::contains(AddingSubcommands, call.subcommand))
-        return ToolRisk::Mutating;
-    return ToolRisk::Unknown;
+    auto const risk = riskOfOptions(call);
+    if (risk > ToolRisk::Mutating)
+        return risk;
+    auto const needed = risk == ToolRisk::ReadOnly ? PathPlace::Protected : PathPlace::Inside;
+    return std::ranges::all_of(call.args,
+                               [&](std::string const& arg) { return placeOfWord(project, arg) >= needed; })
+               ? risk
+               : ToolRisk::Unknown;
 }
 
 auto gitCommandLine(GitCall const& call) -> std::string

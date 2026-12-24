@@ -29,20 +29,21 @@ AgentTools::AgentTools(Parts parts)
                                        .timedOut = result.timedOut };
     };
     auto explore = std::make_unique<agent::ExploreTool>(
-        parts.provider, parts.runLine, parts.meaningOf, parts.config.explore, std::move(parts.isCancelled));
+        parts.provider, parts.runLine, parts.place, parts.config.explore, std::move(parts.isCancelled));
     _explore = explore.get();
 
-    _registry.registerTool(std::make_unique<agent::ReadFileTool>());
-    _registry.registerTool(std::make_unique<agent::WriteFileTool>());
-    _registry.registerTool(std::make_unique<agent::EditFileTool>());
-    _registry.registerTool(std::make_unique<agent::GlobTool>());
-    _registry.registerTool(std::make_unique<agent::GrepTool>());
-    _registry.registerTool(std::make_unique<agent::SearchTool>());
-    _registry.registerTool(std::make_unique<agent::ListDirectoryTool>());
+    auto const& project = parts.place.project;
+    _registry.registerTool(std::make_unique<agent::ReadFileTool>(project));
+    _registry.registerTool(std::make_unique<agent::WriteFileTool>(project));
+    _registry.registerTool(std::make_unique<agent::EditFileTool>(project));
+    _registry.registerTool(std::make_unique<agent::GlobTool>(project));
+    _registry.registerTool(std::make_unique<agent::GrepTool>(project));
+    _registry.registerTool(std::make_unique<agent::SearchTool>(project));
+    _registry.registerTool(std::make_unique<agent::ListDirectoryTool>(project));
     _registry.registerTool(std::make_unique<agent::ShellExecuteTool>(
-        parts.runLine, parts.meaningOf, parts.config.permissions.blockedPatterns));
+        parts.runLine, parts.place, parts.config.permissions.blockedPatterns));
     _registry.registerTool(std::make_unique<agent::EndoExecuteTool>(runSource));
-    _registry.registerTool(std::make_unique<agent::GitTool>(parts.runLine, parts.meaningOf));
+    _registry.registerTool(std::make_unique<agent::GitTool>(parts.runLine, parts.place));
     // The next conversation reads what was saved.
     _registry.registerTool(std::make_unique<agent::SaveMemoryTool>([] {}));
     _registry.registerTool(std::make_unique<agent::SubmitPlanTool>());

@@ -15,10 +15,10 @@ namespace
 } // namespace
 
 ShellExecuteTool::ShellExecuteTool(ShellExecuteCallback executeCallback,
-                                   NameLookup meaningOf,
+                                   CommandPlace place,
                                    std::vector<std::string> blockedPatterns):
     _executeCallback(std::move(executeCallback)),
-    _meaningOf(std::move(meaningOf)),
+    _place(std::move(place)),
     _blockedPatterns(std::move(blockedPatterns))
 {
 }
@@ -99,8 +99,15 @@ auto ShellExecuteTool::classifyRisk(nlohmann::json const& arguments) const -> To
     if (command.empty())
         return ToolRisk::Mutating;
 
-    auto const analysis = CommandSafetyAnalyzer::classify(command, _meaningOf, _blockedPatterns);
+    auto const analysis = CommandSafetyAnalyzer::classify(command, _place, _blockedPatterns);
     return analysis.risk;
+}
+
+auto ShellExecuteTool::noteForUser(nlohmann::json const& arguments) const -> std::string
+{
+    auto analysis =
+        CommandSafetyAnalyzer::classify(arguments.value("command", std::string {}), _place, _blockedPatterns);
+    return analysis.risk == ToolRisk::Unknown ? std::move(analysis.reason) : std::string {};
 }
 
 } // namespace endo::agent

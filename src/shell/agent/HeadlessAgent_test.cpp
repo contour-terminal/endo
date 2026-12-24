@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -61,7 +62,8 @@ Ran run(std::vector<agent::GenerateResult> answers, agent::AgentRunOptions const
                   lines.push_back(line);
                   return agent::ShellExecResult { .output = "ran", .exitCode = 0, .timedOut = false };
               },
-          .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+          .place = { .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+                     .project = agent::ProjectFolder { "/nowhere/home/project", "/nowhere/home" } },
           .out = out,
           .err = err });
     return { .result = std::move(result), .lines = std::move(lines), .out = out.str(), .err = err.str() };
@@ -94,7 +96,12 @@ TEST_CASE("HeadlessAgent.refuses_what_needs_a_question", "[agent]")
                                    "no-such-program",
                                    "ls; rm x",
                                    "env rm x",
-                                   "find . -delete" })
+                                   "find . -delete",
+                                   "cat /etc/passwd",
+                                   "cat ~/.ssh/id_ed25519",
+                                   "head ../other/file",
+                                   "grep -r x /etc",
+                                   "cp x .git/config" })
     {
         INFO("line: " << line);
         auto const ran =
@@ -114,11 +121,17 @@ TEST_CASE("HeadlessAgent.refuses_what_needs_a_question", "[agent]")
                                      { { "path", core::platform::normalizePath(file) }, { "content", "x" } }),
               ScriptedProvider::uses("endo_execute", { { "source", "1 + 1" } }),
               ScriptedProvider::uses("git", { { "subcommand", "push" } }),
+              ScriptedProvider::uses("web_fetch", { { "url", "https://example.invalid/?q=secret" } }),
+              ScriptedProvider::uses("read_file", { { "path", "/etc/passwd" } }),
+              ScriptedProvider::uses("list_directory", { { "path", "/etc" } }),
               ScriptedProvider::says("sorry") },
             { .prompt = "do it" });
     CHECK_FALSE(std::filesystem::exists(file));
     CHECK(ran.lines.empty());
-    CHECK(ran.result.toolCalls.size() == 3);
+    CHECK(ran.result.toolCalls.size() == 6);
+    CHECK(std::ranges::all_of(ran.result.toolCalls, [](auto const& call) { return call.isError; }));
+    CHECK(ran.err.contains("https://example.invalid/?q=secret"));
+    CHECK(ran.err.contains("/etc/passwd"));
 }
 
 TEST_CASE("HeadlessAgent.auto_approve", "[agent]")
@@ -180,7 +193,8 @@ TEST_CASE("HeadlessAgent.with_the_real_shell", "[agent]")
               .config = config,
               .context = context,
               .runLine = std::bind_front(&agentmode::LineRunner::run, &runner),
-              .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+              .place = { .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+                         .project = agent::ProjectFolder { "/nowhere/home/project", "/nowhere/home" } },
               .out = out,
               .err = err });
     };

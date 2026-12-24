@@ -208,7 +208,8 @@ struct Fixture
                       std::this_thread::sleep_for(1ms);
                   return agent::ShellExecResult { .output = "ran", .exitCode = 0, .timedOut = false };
               },
-          .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+          .place = { .meaningOf = [](std::string_view) { return agent::NameMeaning::Command; },
+                     .project = agent::ProjectFolder { "/nowhere/home/project", "/nowhere/home" } },
           .askUser = worker.makeAskUserCallback(),
           .isCancelled = worker.makeCancelCheck() }
     };
@@ -307,6 +308,18 @@ TEST_CASE("AgentView.allows_from_now_on", "[agent]")
         CHECK(user.sees("done"));
         CHECK(user.ran().empty());
     }
+}
+
+TEST_CASE("AgentView.asks_about_files_out_of_the_project", "[agent]")
+{
+    auto user = Fixture { { ScriptedProvider::uses("read_file", { { "path", "../../etc/key" } }),
+                            ScriptedProvider::says("a pity") } };
+    user.say("read it");
+    REQUIRE(user.isAsked());
+    CHECK(user.screen().contains("/nowhere/etc/key"));
+    CHECK_FALSE(user.screen().contains("always"));
+    user.press(core::tui::KeyCode::Escape);
+    CHECK(user.sees("a pity"));
 }
 
 TEST_CASE("AgentView.shows_all_of_a_line_that_wants_to_hide", "[agent]")

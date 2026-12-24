@@ -157,8 +157,13 @@ TEST_CASE("GitTool.git_can_be_something_else", "[agent][tools]")
     auto const run = [](std::string const&, std::chrono::milliseconds) {
         return ShellExecResult {};
     };
-    auto const usual = GitTool { run, [](std::string_view) { return NameMeaning::Command; } };
-    auto const other = GitTool { run, [](std::string_view) { return NameMeaning::Unknown; } };
+    auto const project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" };
+    auto const usual = GitTool {
+        run, { .meaningOf = [](std::string_view) { return NameMeaning::Command; }, .project = project }
+    };
+    auto const other = GitTool {
+        run, { .meaningOf = [](std::string_view) { return NameMeaning::Unknown; }, .project = project }
+    };
     auto const status = nlohmann::json { { "subcommand", "status" } };
     CHECK(usual.classifyRisk(status) == ToolRisk::ReadOnly);
     CHECK(other.classifyRisk(status) == ToolRisk::Unknown);

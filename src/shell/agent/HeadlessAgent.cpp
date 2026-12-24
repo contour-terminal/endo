@@ -62,7 +62,7 @@ agent::HeadlessRunResult runHeadlessAgent(agent::AgentRunOptions const& options,
         .httpClient = parts.httpClient,
         .config = parts.config,
         .runLine = parts.runLine,
-        .meaningOf = parts.meaningOf,
+        .place = parts.place,
         .askUser =
             [](agent::UserQuestion const&) {
                 return agent::UserAnswer { .answer = "Nobody can answer: this runs without a user.",

@@ -7,6 +7,7 @@ add_library(endo-agent STATIC
     AgentConfig.hpp AgentConfig.cpp
     PermissionManager.hpp PermissionManager.cpp
     CommandNames.hpp
+    ProjectFolder.hpp ProjectFolder.cpp
     CommandSafetyAnalyzer.hpp CommandSafetyAnalyzer.cpp
     GitCommand.hpp GitCommand.cpp
     RunCommand.hpp RunCommand.cpp
@@ -67,7 +68,7 @@ add_library(endo-agent STATIC
     providers/ProviderFactory.hpp providers/ProviderFactory.cpp
 
     # Tools
-    tools/AgentTool.hpp
+    tools/AgentTool.hpp tools/FileTool.hpp
     tools/ToolRegistry.hpp tools/ToolRegistry.cpp
     tools/SubmitPlanTool.hpp tools/SubmitPlanTool.cpp
     tools/ReadFileTool.hpp tools/ReadFileTool.cpp
@@ -147,6 +148,7 @@ add_executable(test-endo-agent
     PermissionManager_test.cpp
     CommandSafetyAnalyzer_test.cpp
     GitCommand_test.cpp
+    ProjectFolder_test.cpp
     RunCommand_test.cpp
     HeadlessRunner_test.cpp
 
