@@ -7,34 +7,33 @@ Endo is a modern interactive shell combining F#-style functional programming wit
 ### Compilation Pipeline
 
 ```
-Source → Lexer → Parser → AST → Semantic Analysis → Code Generation → CoreVM (bytecode execution)
+Source → Lexer → Parser → Checker → Typed tree → Code generator → WebAssembly module → Isoline
 ```
 
 ### Component Map
 
 | Directory | Purpose |
 |-----------|---------|
-| `src/CoreVM/` | Bytecode virtual machine, IR, type system, garbage collector, runtime |
-| `src/endo-language/` | Compiler frontend: lexer, parser, AST, semantic analysis, codegen, formatter, IDE support |
-| `src/shell/` | Interactive shell: builtins, job control, completion, history, TTY abstraction |
-| `src/frontend/` | Front end of the strict language, behind `endo check`: parser, names, types, rules, and the translation into the typed tree. Free of CoreVM |
+| `src/lexer/` | Lexical analysis, for the front end, highlighting and completion |
+| `src/shell/` | Interactive shell: prompt, job control, completion, history, TTY abstraction. `engine/` runs the code, `interactive/` is the session at the prompt |
+| `src/frontend/` | Parser, names, types and rules of the language, and the translation into the typed tree. `prompt/` reads what is typed, and the files of a session. Knows neither the runtime nor the shell |
 | `src/typedtree/` | The typed tree, what the front end hands on: its data, text form and validator. Described in `docs/internals/typed-tree.md` |
-| `src/lsp/` | Language Server Protocol implementation (50+ providers across 4 tiers) |
+| `src/lsp/` | Language server: diagnostics, hover, completion, definitions and formatting |
 | `src/platform/` | endo's own OS abstraction: processes (`ProcessManager`), `Pipe`, `ProcessProvider`, `ProjectFileTree`, install paths. The generic layer is core-cpp's `core::platform` |
 | `src/agent/` | AI agent integration (LLM providers, MCP client) |
-| `src/dap/` | Debug Adapter Protocol |
 | `src/editor-protocol/` | Editor communication abstractions (`DocumentStore`, JSON transport) |
 | `src/http/` | HTTP client abstraction (for `fetch` builtin) |
-| `src/commands/` | The built-in commands that need no shell (`cat`, `sort`, …): what they may use (`Context`), their table, and how they read and write. Today's shell runs them too. Uses neither the language nor the shell |
-| `src/runtime/` | Endo's future runtime on Isoline: the runtime module, and sessions, which link compiled modules and run them. In `endo` only with `ENDO_ISOLINE_SHELL` |
-| `src/runtime/library/` | The library of the strict language: `Natives.endoi` declares the built-in types and the functions that the runtime implements, `Prelude.endo` and `Seq.endo` are written in Endo |
-| `src/codegen/` | Endo's future code generator, from checked files to WebAssembly modules for `src/runtime`; so far the builders for modules and functions |
+| `src/commands/` | The built-in commands that need no shell (`cat`, `sort`, …): what they may use (`Context`), their table, and how they read and write. Uses neither the language nor the shell |
+| `src/runtime/` | Endo's runtime on Isoline: the runtime module, the native functions, and sessions, which link compiled modules and run them |
+| `src/runtime/library/` | The library of the language: `Natives.endoi` declares the built-in types and the functions that the runtime implements, `Prelude.endo` and `Seq.endo` are written in Endo |
+| `src/codegen/` | The code generator, from typed trees to WebAssembly modules for `src/runtime` |
+| `src/program/` | Compiles and runs whole programs: joins front end, code generator and runtime |
+| `src/ide/` | What the prompt and the language server share: completion, hover, definitions |
+| `src/format/` | `endo format` |
 | `src/endo-test/` | E2E test runner for `.endo` test files |
 | `src/testing/` | The Windows dialog suppression linked into every executable (`cmake/WindowsDialogs.cmake`) |
 | `tests/` | E2E test files organized by category (37+ subdirectories) |
-| `tests-strict/` | Programs in the strict language, checked by the tests of `src/frontend/`; those in `docs/` are the samples of `docs/strict/language/` |
 | `docs/language/` | Language specification (18 pages, MkDocs site) |
-| `docs/strict/` | Pages in the strict language, which replace today's at the switch; not published before |
 
 ---
 
@@ -65,7 +64,7 @@ Reach for this pattern when you see:
 - Copy-pasted code blocks differing only in literal values (names, flags, descriptions, types)
 - Several features (dispatch, parsing, help text, completion, LSP) that must all be updated together whenever a case is added — a sign they should share one descriptor
 
-Canonical example: builtin metadata is declared once in `static constexpr` descriptor tables and consumed by many features. The `InlineOptionDef[]` tables in `src/commands/Table.cpp` (e.g. `RmOptions`, `CpOptions`) declare each builtin's flags a single time, and that one declaration drives dispatch, argument parsing, help generation, completion, and LSP. To teach a builtin a new flag you add a row to its table — no new branching code. See "Adding a New Builtin Function" below for the practical workflow.
+Canonical example: the commands are declared once, in `src/commands/Table.cpp`. The `InlineOptionDef[]` tables there (e.g. `CatOptions`, `CpOptions`) declare the flags of each command a single time, and that one declaration drives argument parsing, help and completion. To teach a command a new flag you add a row to its table — no new branching code. See "New Command" below for the practical workflow.
 
 - Avoid hardcoding values; use configuration, tables, or descriptors
 - Prefer a descriptor table feeding many consumers over parallel hand-maintained code paths
@@ -83,17 +82,13 @@ return sendRequest("initialize", std::move(params))
     });
 ```
 
-Exceptions are reserved for truly exceptional, unrecoverable situations (e.g., `QuotaExceeded` in the VM).
-
-### AST Visitor Pattern
-
-Compiler and LSP features that traverse the AST use `ast::Visitor` and `pattern::PatternVisitor`. Follow this pattern for new language features (see `src/endo-language/format/SourceFormatter.cpp` as a canonical example).
+Exceptions are reserved for truly exceptional, unrecoverable situations.
 
 ### Memory Management
 
 - Smart pointers (`std::unique_ptr`, `std::shared_ptr`) for ownership
 - RAII for resource management
-- Mark-and-sweep garbage collection exists **only inside CoreVM** for cyclic references among `TypedObject` instances — do not use or extend it elsewhere
+- The values of Endo programs live in Isoline's memory and are collected there; see `docs/internals/runtime.md`
 
 ---
 
@@ -146,7 +141,7 @@ The generic code endo shares with the other Contour Terminal projects comes from
 | `core::testing` | `core::testing::`, `<core/testing/...>` | the `src/testing` helpers |
 
 Under Emscripten only core-cpp's WebAssembly subset is built: `core::base`, `core::log`,
-`core::cli` and the subset of `core::platform` that the compiler's `ModuleLoader` needs.
+`core::cli` and the subset of `core::platform` that the front end needs.
 
 **Never work around core-cpp from here.** A defect or a missing seam is fixed in core-cpp,
 released, and picked up by moving the pin. To build against a local core-cpp checkout:
@@ -159,7 +154,7 @@ cmake --preset clang-debug -DCPM_core-cpp_SOURCE=/path/to/core-cpp -DUSE_COMPILE
 that path changes
 ([fastcached#1597](https://github.com/LASTRADA-Software/fastcached/issues/1597)).
 
-endo's own language highlighting is not core-cpp's: `Shell` owns a
+endo's own language highlighting is not core-cpp's: endo has a
 `core::tui::SyntaxHighlighterRegistry`, registers the endo language in it (`.endo` files,
 ```` ```endo ```` fences), and hands it to every renderer that highlights.
 
@@ -168,19 +163,16 @@ endo's own language highlighting is not core-cpp's: `Shell` owns a
 ## Isoline
 
 [Isoline](https://github.com/contour-terminal/isoline), the WebAssembly runtime of the Contour Terminal
-projects, will replace CoreVM together with the switch to the strict language. For now only tests use it, and
-`endo` itself if it is configured with `-DENDO_ISOLINE_SHELL=ON` (default `OFF`); a build with neither does not
-fetch it.
+projects, runs everything that `endo` runs. Every build needs it.
 
-- With the option, `endo --engine=isoline FILE.tree` runs a typed tree in its text form. In `src/shell` only
-  `engine/Engine.cpp` may use `src/codegen` and `src/runtime`, and no header there names an `isoline::` type.
+- In `src/shell`, only `engine/Engine.cpp` and `engine/EngineCommand.cpp` may use `src/codegen` and the sessions of
+  `src/runtime`, and no header there names an `isoline::` type.
 - What it costs is in `docs/internals/runtime.md`.
 - It is pinned to a commit in `cmake/EndoThirdParties.cmake`; it has no release yet. To move the pin, change the
   commit and the archive's SHA-256 together, in a commit of its own.
 - **Never work around Isoline from here**, as with core-cpp.
 - It uses Endo's core-cpp and libunicode. Neither may be older than what Isoline's `vendor/core-cpp` needs.
-- It needs Clang 19 or newer, or GCC 14 or newer. `-DENDO_TESTING=OFF` builds endo without it,
-  unless `ENDO_ISOLINE_SHELL` is on.
+- It needs Clang 19 or newer, or GCC 14 or newer.
 - To build against a local checkout: `-DCPM_isoline_SOURCE=/path/to/isoline -DUSE_COMPILER_CACHE=OFF`.
 
 ---
@@ -190,10 +182,9 @@ fetch it.
 The AI agent features (`src/agent/`, agent mode in the shell, MCP) are experimental and
 opt-in: `ENDO_ENABLE_AGENT` defaults to `OFF`. Use the `clang-debug-agent` preset (or pass
 `-DENDO_ENABLE_AGENT=ON`) when working on them. With the option off, `src/agent` is not
-built at all, `AgentModeSession.cpp` is dropped from `endo-shell`, the llama.cpp dependency
-is skipped, and `Shell::registerAgentConfigBuiltins()` registers no-op stubs driven by
-`agentPropertyDescriptors()` so `init.endo` scripts still load. CI covers both
-configurations; changes to shell builtins or `Shell.cpp` should be checked in both.
+built at all, and the llama.cpp dependency is skipped. The agent at the prompt and `endo agent run` are not
+available for now. Lines of `init.endo` that set an `agent_…` property give a warning, in both
+configurations. CI covers both; changes to `main.cpp` or the prompt should be checked in both.
 
 Every target under `src/` compiles with the pedantic warning set in `cmake/PedanticCompiler.cmake`,
 and warnings are errors (`ENDO_WARNINGS_AS_ERRORS`, default `ON`; pass `OFF` to see every warning at
@@ -276,7 +267,9 @@ Write E2E tests as `.endo` files in the `tests/` directory. Organize by category
 # description: What this test verifies
 # expect: expected output line (repeatable, joined with \n)
 # expect-exit: 0
-# mode: execute
+# mode: check
+
+uses console
 
 let x = 42
 println x
@@ -289,37 +282,44 @@ println x
 | `# description: <text>` | Human-readable test description |
 | `# expect: <line>` | Expected output line (repeatable) |
 | `# expect-exit: <code>` | Expected exit code (default: 0) |
-| `# expect-error: <substring>` | Expected compilation error (repeatable) |
+| `# expect-error: <substring>` | Expected error of the checker (repeatable) |
+| `# expect-parse-error: <substring>` | Expected error of the parser (repeatable) |
+| `# expect-follow-on-error: <substring>` | Expected error that only follows from another one |
+| `# expect-warning: <substring>` | Expected warning (repeatable) |
+| `# expect-expr: <expr>` | Condition on the output, which is `_` |
 | `# expect-nonempty` | Assert output is non-empty |
-| `# mode: <mode>` | `execute` (default), `ir-only`, `parse-only`, `structured`, `shell` |
+| `# mode: <mode>` | `check` (default) or `prompt` |
 | `# skip: <reason>` | Skip this test |
+| `# only-on: <system>` | Skip it on all other systems: `posix` or `windows` |
 | `# mock-env: KEY=VALUE` | Set mock environment variable |
-| `# mock-which: PROG=/path` | Set mock which path |
+| `# mock-which: PROG=/path` | Set mock which path; with one, no other program is found by its name |
+| `# mock-cwd: <path>` | Set mock working directory |
+| `# mock-system: structured` | Fixed files and processes for `ls` and `ps` |
+| `# needs-endo:` | The test starts `endo`, which is the one of this build |
+| `# session-file: <kind>` | Counts as a file of the session: `init`, `directory-config` or `completer` |
 | `# expect-env: KEY=VALUE` | Verify environment variable after execution |
 | `# aux-file: <filename>` | Start auxiliary file section (multi-file/module tests) |
 | `# main-file:` | End aux file section |
 | `# module-path: <path>` | Add module search path |
-| `# session-separator: <sep>` | Split source into REPL prompts |
-| `# source-file: <path>` | Load external file as session prompt |
-| `# unused-detection` | Enable unused value detection |
-| `# mock-clipboard: <terminal>` | Terminal `clip` talks to in shell mode: `osc52` (default), `osc5522`, `deny`, `silent`, `none` |
+| `# session-separator: <sep>` | Split source into the lines of a prompt, in mode `prompt` |
+| `# source-file: <path>` | Load an external file in front of the test |
+| `# mock-clipboard: <terminal>` | Terminal `clip` talks to: `osc52` (default), `osc5522`, `deny`, `silent`, `none` |
 | `# expect-clipboard: <line>` | Expected clipboard content line (repeatable, joined with \n; `\n` and `\\` are escapes) |
 | `# expect-clipboard-type: <mime>` | Expected MIME type of the last copy (empty for OSC 52) |
 | `# expect-clipboard-target: <sel>` | Expected selection of the last copy: `clipboard` or `primary` |
 
 **Test modes:**
-- `execute` — full pipeline: parse, analyze, codegen, run (default)
-- `ir-only` — parse and generate IR only, no execution
-- `parse-only` — parse only, verify no parse errors
-- `structured` — execute with pre-populated structured command state
-- `shell` — execute through a real Shell instance (for script/module tests)
+- `check` — check, compile and run a program (default)
+- `prompt` — type the lines into a session of the prompt
+
+A test that cannot run yet is listed in `skipped.txt` of its folder; see `tests/README.md`.
 
 ### Use Catch2 only when endo-test cannot cover it
 
 Catch2 unit tests go in the source tree as `*_test.cpp` files. Use them for:
-- Internal data structures (PrefixTree, Cidr, ObjectPool)
+- Internal data structures (lexer, typed tree, history)
 - Parsing logic that needs programmatic assertions (InlineArgParser, FindExpression)
-- Components that don't produce observable output (GarbageCollector, TypeSystem)
+- Components that don't produce observable output (code generator, runtime)
 
 If the behavior can be expressed as "given this source, expect this output/error", use endo-test instead.
 
@@ -328,36 +328,39 @@ If the behavior can be expressed as "given this source, expect this output/error
 Configuration is in `.endo-format`. When `.endo` files are created or updated, format them:
 ```bash
 endo format <file.endo>       # format in place
-endo format --check <file>    # verify formatting (used in CI)
+endo format --check <file>    # verify formatting
 ```
+
+CI checks all of them with `scripts/check-endo-format.py`. A part that has to stay as written stands behind
+`# endo format off`.
 
 ---
 
 ## Adding Features
 
-### New Builtin Function
+### New Command
 
-1. **Register** the builtin in `src/shell/builtins/Registration.cpp` using the method-chaining API:
-   ```cpp
-   _runtime.registerFunction("name")
-       .param<CoreVM::CoreNumber>("arg")
-       .returnType(CoreVM::LiteralType::Void)
-       .bind(&Shell::builtinName, this);
-   ```
-2. For inline builtins (commands with options/flags), add a row in `src/commands/Table.cpp` and a function that takes a `commands::Context`, or, if the command needs the shell itself, an entry in `src/shell/builtins/InlineCommandDescriptors.cpp` — this drives dispatch, arg parsing, help text, and completion
-3. **Document** in `docs/language/standard-library.md` and ensure the builtin metadata provides description text for LSP hover/completion
-4. **Register for LSP** via `src/endo-language/builtins/BuiltinSignatures.hpp` (`registerInlineBuiltins()`)
-5. **Test** with endo-test E2E tests in `tests/builtins/`
+1. **Add** a row in `src/commands/Table.cpp` and a function that takes a `commands::Context`. This drives dispatch, arg parsing, help text, and completion
+2. If the command needs the shell itself, its row stands in `src/commands/PromptCommands.cpp`, and its function in `src/shell/engine/PromptCommandsOfShell.cpp`
+3. **Document** in `docs/shell/builtins.md`
+4. **Test** with endo-test E2E tests in `tests/builtins/`
+
+### New Function of the Language
+
+1. **Write** it in Endo, in `src/runtime/library/Prelude.endo` or `Seq.endo`, if that is possible
+2. Otherwise **declare** it in `src/runtime/library/Natives.endoi`, and implement it in `src/runtime/natives/`
+3. **Document** in `docs/language/standard-library.md`
+4. **Test** with endo-test E2E tests in `tests/stdlib/`
 
 ### New Language Syntax / Semantics
 
 1. **Specify** in the relevant `docs/language/` page
-2. **Lexer** — add tokens in `src/endo-language/lexer/`
-3. **Parser** — add AST nodes and parsing in `src/endo-language/parser/`
-4. **Semantic analysis** — add type checking in `src/endo-language/sema/`
-5. **Code generation** — emit bytecode in `src/endo-language/codegen/`
-6. **Formatter** — handle the new AST nodes in `src/endo-language/format/SourceFormatter.cpp`
-7. **LSP providers** — update relevant providers (completion, hover, semantic tokens, etc.) in `src/lsp/`
+2. **Lexer** — add tokens in `src/lexer/`
+3. **Parser** — add syntax nodes and parsing in `src/frontend/syntax/`
+4. **Checker** — add names, types and rules in `src/frontend/check/`
+5. **Typed tree** — if it needs a new kind of node: `src/typedtree/` and `docs/internals/typed-tree.md`, with a new version
+6. **Code generation** — emit WebAssembly in `src/codegen/`
+7. **Formatter, editor, highlighting** — `src/format/`, `src/ide/`, and `docs/pygments_endo/check_highlighting.py` for a new word
 8. **Test** with endo-test E2E tests covering happy path, errors, and edge cases
 
 ### New Platform Feature
@@ -376,7 +379,7 @@ endo format --check <file>    # verify formatting (used in CI)
 4. Update the relevant roadmap file(s):
    - `ROADMAP.md` — general features and milestones
    - `ROADMAP-Language.md` — language feature implementation status
-   - `ROADMAP-LSP.md`, `ROADMAP-DAP.md`, `ROADMAP-AGENT.md`, etc. — if applicable
+   - `ROADMAP-LSP.md`, `ROADMAP-AGENT.md`, etc. — if applicable
 5. Extend documentation in `docs/` for any language, CLI, or user-facing changes
 6. Execute `/simplify` to reduce code duplication and quality issues
    - If the simplify command finds issues that are out of scope, then **ask** the user whether or not to address them. If they say yes, then address them and include the changes in the PR. If they say no, then ignore them and move on.
