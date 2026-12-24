@@ -10,6 +10,6 @@ alpha
 # aux-file: sub/b.txt
 beta
 # main-file:
-uses console, process, fs.read
+uses console, fs.read, clock
 
 & find . -type d

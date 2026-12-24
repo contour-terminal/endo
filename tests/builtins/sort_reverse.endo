@@ -6,6 +6,6 @@
 # expect: apple
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "cherry\napple\nbanana" | sort -r

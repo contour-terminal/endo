@@ -7,6 +7,6 @@
 # expect-clipboard-type: text/plain
 # mode: check
 
-uses console, process
+uses console
 
 & clip -p sel

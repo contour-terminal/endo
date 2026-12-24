@@ -4,6 +4,6 @@
 # expect: HELLO WORLD
 # mode: check
 
-uses console, process
+uses console
 
 & echo "hello world" | tr a-z A-Z

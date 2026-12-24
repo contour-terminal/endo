@@ -4,6 +4,6 @@
 # expect-exit: 1
 # mode: check
 
-uses console, process
+uses console, env
 
 & pidof -q no-such-program-xyzzy-12345

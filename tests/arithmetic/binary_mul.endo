@@ -3,6 +3,6 @@
 # description: Binary mul
 # mode: check
 
-uses console
+uses none
 
 let x = 4 * 5

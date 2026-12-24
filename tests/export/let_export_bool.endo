@@ -4,7 +4,7 @@
 # expect: true
 # mode: check
 
-uses console, env
+uses console, env, state
 
 let export X = true
 

@@ -3,7 +3,7 @@
 # description: Match on Option with Some and None patterns
 # mode: check
 
-uses console
+uses none
 
 let opt = Some 42
 

@@ -3,6 +3,6 @@
 # description: Three-parameter function
 # mode: check
 
-uses console
+uses none
 
 let add3 (x: bigint) (y: bigint) (z: bigint) = x + y + z

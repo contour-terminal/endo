@@ -3,7 +3,7 @@
 # description: Match with None value
 # mode: check
 
-uses console
+uses none
 
 let opt = None
 

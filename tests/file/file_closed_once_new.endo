@@ -27,7 +27,7 @@ let openTwice (path: str): list<FileHandle>
     | (Error _, Error _) -> []
 
 let line (): unit
-    uses console, fs.read, fs.write
+    uses console, fs.read
   =
     match current () with
     | Some file -> println (File.readLine file)

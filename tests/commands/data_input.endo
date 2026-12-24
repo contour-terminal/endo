@@ -21,7 +21,7 @@ x
 2
 3
 # main-file:
-uses console, process, fs.read
+uses console, fs.read
 
 let dash = "-"
 & echo b | cat (dash)

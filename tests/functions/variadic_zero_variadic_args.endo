@@ -3,7 +3,7 @@
 # description: Zero variadic args should produce an empty list
 # mode: check
 
-uses console
+uses none
 
 let f ...xs = xs
 

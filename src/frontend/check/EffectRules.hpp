@@ -21,7 +21,7 @@ enum class EffectChecks : uint8_t
 };
 
 /// Task 11 of plan 1.2 turns this on, and a later change removes it.
-inline constexpr auto DefaultEffectChecks = EffectChecks::Off;
+inline constexpr auto DefaultEffectChecks = EffectChecks::On;
 
 /// What a file has to declare. A module, whatever its place, has pure top-level code, and what it exports
 /// declares its effects.

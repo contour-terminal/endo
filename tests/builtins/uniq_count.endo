@@ -4,6 +4,6 @@
 # expect-expr: _ == "      2 a\n      1 b\n      1 a"
 # mode: check
 
-uses console, process
+uses console, fs.read
 
 & echo "a\na\nb\na" | uniq -c

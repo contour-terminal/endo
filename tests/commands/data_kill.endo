@@ -10,7 +10,7 @@
 # mode: check
 # only-on: posix
 
-uses console, process, fs.read, fs.write
+uses console, process, fs.read, fs.write, state
 
 let show (result: result<str, Error>) =
     match result with

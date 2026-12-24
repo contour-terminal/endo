@@ -10,20 +10,17 @@ Normally a value is computed where it is defined. There are two exceptions: `laz
 ## Lazy Values
 
 <!-- tests/docs/lazy_values.endo -->
-<!-- endo-no-check -->
 ```endo
 uses console
 
 let answer = lazy {
-    println "computing"
-    42
+    6 * 7
 }
 
 println answer
 # => <lazy>
 
 println (force answer)
-# => computing
 # => 42
 
 println (force answer)
@@ -39,8 +36,8 @@ println (force answer)
   in it.
 - A `lazy` value whose body needs that value itself stops the program.
 
-The body is meant to have no effects, which `endo check` does not test yet. This sample prints in it only to show
-when it runs.
+The body has no effects, since nobody could tell when they happen: `endo check` refuses a `println` in it. Make it a
+function instead, `fun () -> …`.
 
 ## Sequences
 
