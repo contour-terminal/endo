@@ -361,6 +361,12 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
                     return self->frontEnd.scope().isDefined(name, besides);
                 },
             .ask = [self = state.get()](std::string_view text) { return self->ask(text); },
+            .tellSlowStart =
+                [self = state.get()] {
+                    // An editor or multiplexer that it has started owns the screen.
+                    if (self->jobTerminal == nullptr || self->jobTerminal->readsLines())
+                        self->tty->writeToStderr("endo: init.endo is still running; Ctrl-C ends it\n");
+                },
         },
         parts.places);
     state->lines.emplace(*state->engine,

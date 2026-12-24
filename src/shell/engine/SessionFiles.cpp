@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <shell/engine/SessionFiles.hpp>
+#include <shell/engine/SlowNotice.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <format>
 #include <iterator>
@@ -120,6 +122,9 @@ namespace
         std::unreachable();
     }
 
+    /// When the user is told that `init.endo` still runs.
+    constexpr auto SlowStart = std::chrono::seconds { 2 };
+
     /// Said with each question about the trust, whatever the config defines: its names do not tell what it
     /// does, and the hash covers only what it is made of.
     constexpr std::string_view WhatItCanDo = "it runs commands, and can change variables and settings of the "
@@ -196,14 +201,45 @@ std::optional<int> SessionFiles::start(PromptLines& lines)
 {
     auto shellExit = std::optional<int> {};
     keepingExitCode([&] {
-        if (!_places.initFile || !_parts.files.exists(*_places.initFile))
+        if (!_places.initFile)
             return;
-        auto const result = runTrusted(lines, *_places.initFile, SessionFile::Init);
+        auto const& path = *_places.initFile;
+        if (!_parts.files.exists(path))
+        {
+            // Such as one whose target has moved. Without the file, all is as it should be.
+            if (_parts.files.isSymlink(path))
+                say(std::format("endo: init.endo does not run: {} is a link that leads to no file",
+                                inQuotes(path)));
+            return;
+        }
+        if (_parts.files.isDirectory(path))
+        {
+            say(std::format("endo: init.endo does not run: {} is a folder", inQuotes(path)));
+            return;
+        }
+        auto const result = [&] {
+            auto notice = std::optional<SlowNotice> {};
+            if (_parts.tellSlowStart)
+                notice.emplace(SlowStart, _parts.tellSlowStart);
+            return runTrusted(lines, path, SessionFile::Init);
+        }();
         if (!result)
             return;
         shellExit = result->shellExit;
-        if (result->exitCode != EXIT_SUCCESS && !shellExit)
-            say(std::format("endo: warning: init.endo exited with code {}", result->exitCode));
+        if (!result->stop)
+        {
+            if (result->status == frontend::InputStatus::Ready && result->exitCode != EXIT_SUCCESS
+                && !shellExit)
+                say("endo: init.endo did not run to its end");
+            return;
+        }
+        auto const& skipped = result->stop->skipped;
+        say(std::format("endo: {}{}{}",
+                        describeStop("init.endo", *result->stop),
+                        skipped ? "; " : "",
+                        skipped ? describeSkipped(*skipped) : ""));
+        if (skipped && result->stop->cause == StopCause::Failure)
+            say("endo: to go on after a failure, write ignore (& cmd), or try … with");
     });
     if (shellExit)
         return shellExit;
@@ -436,7 +472,9 @@ std::optional<PromptLines::Result> SessionFiles::enter(PromptLines& lines, Confi
     // The engine has closed what it had opened.
     forget();
     if (result.end == PartEnd::Failed)
-        say(std::format("endo: warning: {} exited with code {}", inQuotes(config.path), result.exitCode));
+        say(std::format("endo: {}; nothing that it has set stays",
+                        result.stop ? describeStop(inQuotes(config.path), *result.stop)
+                                    : inQuotes(config.path) + " did not run to its end"));
     return result;
 }
 

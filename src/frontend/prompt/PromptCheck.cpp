@@ -447,18 +447,15 @@ namespace
             diagnostics.error(lost.range, notThereMessage(lost.name));
     }
 
-    /// Adds the sessions that define types.
-    /// @param types The types.
-    /// @param known The sessions that can define them.
-    /// @param sessions Receives those that do.
-    void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
-    {
-        for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
-            if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
-                if (auto const session = known.find(named->module); session != known.end())
-                    sessions.insert(*session);
-    }
 } // namespace
+
+void addSessionsOf(typedtree::TypeTable const& types, ModuleExports const& known, ModuleExports& sessions)
+{
+    for (auto const id: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]))
+            if (auto const session = known.find(named->module); session != known.end())
+                sessions.insert(*session);
+}
 
 BroughtNames broughtBy(ResolvedFile const& names, ModuleExports const& imported)
 {

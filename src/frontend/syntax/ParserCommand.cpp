@@ -87,7 +87,7 @@ namespace
     constexpr auto ForeignPrograms = std::array {
         ForeignProgram { .name = "!",
                          .message = "'!' does not negate a command",
-                         .hint = "compare the result of (& command) instead" },
+                         .hint = "compare the result of (& cmd) instead" },
         ForeignProgram { .name = "[",
                          .message = "'[' is not available in files",
                          .hint = "write a condition, such as: if File.exists path then" },
@@ -453,7 +453,9 @@ void Parser::checkProgramName()
         return;
     auto const text = std::string_view { token.text };
     auto const variable = text.substr(0, std::min(text.find('='), text.size()));
-    if (failForeignCommand() || (_layout.closer == ')' && failShellCommand(token)))
+    // Files have a message of their own for the commands of the prompt.
+    auto const isOfPrompt = _dialect != Dialect::Prompt && findBuiltinCommand(token.text) != nullptr;
+    if ((!isOfPrompt && failForeignCommand()) || (_layout.closer == ')' && failShellCommand(token)))
         return;
     // `& !ok` is as wrong as `& ! ok`.
     auto const program = _dialect == Dialect::Prompt && text.starts_with('!') ? text.substr(0, 1) : text;
@@ -465,16 +467,16 @@ void Parser::checkProgramName()
              assignmentHint(variable, _cursor.restOfLine(token.range).substr(variable.size() + 1)));
 }
 
-/// Fails if the current token is a built-in command of another shell, at the prompt. A name of the user
-/// comes first; in a file, the program of this name runs.
+/// Fails if the current token is a built-in command of another shell. At the prompt, a name of the user comes
+/// first.
 /// @return Whether it did.
 bool Parser::failForeignCommand()
 {
-    if (_dialect != Dialect::Prompt)
-        return false;
     auto const& token = peek();
     auto const* const foreign = findForeignCommand(token.text);
-    if (foreign == nullptr || _scope->meaningOf(token.text).origin == WordOrigin::User)
+    if (foreign == nullptr)
+        return false;
+    if (_dialect == Dialect::Prompt && _scope->meaningOf(token.text).origin == WordOrigin::User)
         return false;
     auto rest = _cursor.restOfLine(token.range).substr(token.text.size());
     // The first argument that is no option is what the hint talks about.
@@ -493,8 +495,9 @@ bool Parser::failForeignCommand()
         return false;
     auto const fallback = foreign->name == "help" ? std::string_view { "cmd" } : std::string_view { "x" };
     fail(token.range,
-         std::format("'{}' is a command of other shells, which Endo does not have", foreign->name),
-         filled(foreign->hint, argument.empty() ? fallback : shownCode(argument)));
+         filled(ForeignCommandMessage, foreign->name),
+         filled(_dialect == Dialect::Prompt ? foreign->hint : foreign->hintInFile,
+                argument.empty() ? fallback : shownCode(argument)));
     return true;
 }
 

@@ -11,6 +11,11 @@
 namespace endo::frontend
 {
 
+/// @param property A property.
+/// @param catalogue Has its type.
+/// @return The cases of its type, for a hint; empty if it is no union.
+[[nodiscard]] std::string casesHint(ShellProperty const& property, Catalogue const& catalogue);
+
 /// @param property A property whose type is not `str`.
 /// @param catalogue Has the cases of its type.
 /// @param value A text that is assigned to it, as in `Prompt.layout <- "two-line"`.

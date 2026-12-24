@@ -853,12 +853,18 @@ TEST_CASE("PromptLines.source")
     CHECK(fixture.run({ { printing("alone", "alone") } }).exitCode == 0);
     CHECK(around.output.take() == "alone\n");
 
-    // One that runs itself comes to an end.
-    auto count = 0;
-    file("loop").parts.emplace_back(std::function<Tree()> {
-        [&] { return runningBuiltin(std::format("loop-{}", ++count), "source", "loop.endo"); } });
-    CHECK(fixture.run({ { runningBuiltin("h", "source", "loop.endo") } }).exitCode == 1);
-    CHECK(count == 50);
+    // One that runs itself comes to an end, and the message shows how.
+    file("a").parts.emplace_back(runningBuiltin("h-a", "source", "b.endo"));
+    file("b").parts.emplace_back(runningBuiltin("h-b", "source", "a.endo"));
+    CHECK(fixture.run({ { runningBuiltin("h", "source", "a.endo") } }).exitCode == 1);
+    CHECK(messages.take() == Texts { "source: a file cannot run itself: a.endo -> b.endo -> a.endo" });
+
+    // The stack has an end, too.
+    for (auto const number: std::views::iota(1, 60))
+        file(std::format("deep-{}", number))
+            .parts.emplace_back(runningBuiltin(
+                std::format("deep-{}", number), "source", std::format("deep-{}.endo", number + 1)));
+    CHECK(fixture.run({ { runningBuiltin("i", "source", "deep-1.endo") } }).exitCode == 1);
     CHECK(messages.take() == Texts { "source: more than 50 files run each other" });
 }
 
@@ -1129,6 +1135,84 @@ TEST_CASE("PromptLines.init_file")
     CHECK(prompt.run("word").starts_with("127 "));
 }
 
+TEST_CASE("PromptLines.init_file_runs_others")
+{
+    using endo::frontend::SessionFile;
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    auto const write = [&](std::string_view name, std::string_view text) {
+        std::ofstream { folder / name, std::ios::binary } << text;
+    };
+    write("one.endo", "let one = 1\n& . \"two.endo\"\n& echo one\n");
+    write("two.endo", "let two = 2\n& echo two\n");
+    // Each file runs at the line that asks for it, and what follows sees its names.
+    CHECK(prompt.runFile("& echo first\n& source \"one.endo\"\n& echo (one + two)\n")
+          == "0 first\ntwo\none\n3\n");
+    CHECK(prompt.run("println (one + two)") == "0 3\n");
+
+    // The base first, and the own settings behind it.
+    write("base.endo", "let export WORD = \"base\"\nlet ll ...args = & echo base ...args\n");
+    CHECK(prompt.runFile("let private mine = \"own\"\n"
+                         "& source \"base.endo\"\n"
+                         "let export WORD = mine\n"
+                         "let ll ...args = & echo (mine) ...args\n")
+          == "0 ");
+    CHECK(prompt.run("ll $WORD") == "0 own own\n");
+    CHECK(prompt.run("mine").starts_with("127 "));
+
+    // A failure ends the file, and one in a sourced file does too.
+    write("failing.endo", "& echo before\n& false\n& echo never\n");
+    auto const failed = prompt.runFile("& source \"failing.endo\"\nlet behind = 1\n& echo never\n");
+    CAPTURE(failed);
+    CHECK_FALSE(failed.starts_with("0 "));
+    CHECK(failed.contains(" before\n"));
+    CHECK_FALSE(failed.contains("never"));
+    CHECK(prompt.run("behind").contains("init.endo stopped before it was defined"));
+
+    // A mistake behind the `source` is shown with its line in the whole file, and one sentence at the end.
+    auto const mistake =
+        prompt.runFile("let one: i64 = \"x\"\n& source \"base.endo\"\nlet three: i64 = \"x\"\n& echo end\n");
+    CAPTURE(mistake);
+    CHECK(mistake.starts_with("0 end\n"));
+    CHECK(mistake.contains("init.endo: 2 statements did not run: lines 1, 3"));
+    CHECK(prompt.run("three").contains("its definition in init.endo had a mistake"));
+
+    // One with a mistake costs only what it should have defined.
+    write("wrong.endo", "let good = 1\nlet bad: i64 = \"x\"\n");
+    auto const goesOn = prompt.runFile("& source \"wrong.endo\"\nlet export OWN = \"set\"\n");
+    CAPTURE(goesOn);
+    CHECK(goesOn.starts_with("0 "));
+    CHECK(goesOn.contains("expected i64, got str"));
+    CHECK(goesOn.contains("init.endo: 1 statement did not run: line 1"));
+    CHECK(prompt.run("echo $OWN") == "0 set\n");
+    CHECK(prompt.run("println good").contains("since wrong.endo had a mistake"));
+    // Also if it is the last statement.
+    CHECK(prompt.runFile("& echo first\n& source \"wrong.endo\"\n").starts_with("0 first\n"));
+    CHECK(prompt.run("echo $?") == "0 0\n");
+    // At the prompt, it is a failure.
+    CHECK(prompt.run("source wrong.endo").starts_with("1 "));
+}
+
+TEST_CASE("PromptLines.source_of_another_shell")
+{
+    auto prompt = RealPrompt {};
+    auto const& folder = prompt.around.directory;
+    REQUIRE(prompt.around.system.directory.changeDirectory(folder.path()));
+    std::ofstream { folder / "two.endo", std::ios::binary } << "& echo two\n";
+    // What only the run shows gets the same message as a written name, and no file is looked for.
+    constexpr auto Message = std::string_view { "runs a file of Endo, whose name ends with '.endo'" };
+    CHECK(prompt.run("source nowhere.sh").contains(Message));
+    CHECK(prompt.run("let export F = \"nowhere.sh\"") == "0 ");
+    auto const shown = prompt.run("source $F");
+    CAPTURE(shown);
+    CHECK(shown.starts_with("1 "));
+    CHECK(shown.contains(Message));
+    CHECK(shown.contains("source-env"));
+    CHECK(prompt.run("let export F = \"two.endo\"") == "0 ");
+    CHECK(prompt.run("source $F") == "0 two\n");
+}
+
 TEST_CASE("PromptLines.init_file_with_mistakes")
 {
     auto const folder = core::testing::ScopedTempDir { "endo_init" };
@@ -1159,7 +1243,7 @@ TEST_CASE("PromptLines.init_file_with_mistakes")
     CHECK(shown.starts_with("0 after\n"));
     CHECK(shown.contains("this does not run, since the statement that brings 'a' has a mistake"));
     CHECK(std::filesystem::exists(trace));
-    CHECK(prompt.run("a").contains("its definition had a mistake"));
+    CHECK(prompt.run("a").contains("its definition in init.endo had a mistake"));
 }
 
 TEST_CASE("PromptLines.names_of_session_files")

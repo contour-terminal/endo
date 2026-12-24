@@ -71,6 +71,9 @@ struct Outcome
     /// Why, for people, without the place. Empty if there is nothing to say, also if a program or command
     /// failed that ran, as it has normally said why.
     std::string message;
+    /// The message of the `Error` that it left with, with the place in front if it is a file. Also if nobody
+    /// needs to show it, as a program that ran has said why it failed. Empty if it ended otherwise.
+    std::string failure;
     /// The numbers of the exported definitions that count; nothing if the tree could not run at all. Only
     /// from Engine::run().
     std::optional<std::vector<typedtree::BindingId>> counted;

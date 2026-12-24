@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <format>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -14,6 +15,8 @@
 #include <variant>
 
 #include <frontend/SourcePosition.hpp>
+#include <frontend/catalogue/BuiltinCommands.hpp>
+#include <frontend/check/CommandPlaces.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/ModuleCheck.hpp>
@@ -108,14 +111,18 @@ namespace
                                        std::filesystem::path const& path)
     {
         auto lines = std::string {};
+        auto lastLine = uint32_t { 0 };
         for (auto const& [range, reason]: leftOut)
         {
+            // Several statements can stand on one line.
+            if (range.endLine == std::exchange(lastLine, range.endLine))
+                continue;
             lines += std::format("{}{}", lines.empty() ? "" : ", ", range.line);
             if (range.endLine != range.line)
                 lines += std::format(" to {}", range.endLine);
         }
         auto const isOne = leftOut.size() == 1;
-        auto const isOneLine = isOne && leftOut.front().range.line == leftOut.front().range.endLine;
+        auto const isOneLine = leftOut.front().range.line == lastLine;
         return { .severity = Severity::Warning,
                  .message = std::format("{}: {} statement{} did not run: line{} {}",
                                         pathForMessage(path.filename()),
@@ -249,24 +256,51 @@ namespace
         return file;
     }
 
-    /// Checks a file again and again, each time without the statements that turned out to be faulty.
+    /// @return Whether a statement runs other files with `source` or `.`, also in a branch or loop. In a
+    ///         function, that is a mistake.
+    [[nodiscard]] bool hasSource(syntax::Stmt const& statement)
+    {
+        auto isAny = false;
+        auto const visit = [&](this auto const& self, auto const& node) -> void {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(node)>, syntax::Expr>)
+                if (auto const* const command = std::get_if<syntax::CommandExpr>(&node.node))
+                    for (auto const& stage: command->stages)
+                    {
+                        auto const* const program = std::get_if<syntax::ProgramStage>(&stage);
+                        auto const* const builtin = program == nullptr ? nullptr : builtinCommandOf(*program);
+                        isAny = isAny || (builtin != nullptr && builtin->scope == CommandScope::TopLevel);
+                    }
+            syntax::forEachChild(node, self);
+        };
+        visit(statement);
+        return isAny;
+    }
+
+    /// @return The numbers of some statements.
+    [[nodiscard]] auto indexes(std::size_t begin, std::size_t end)
+    {
+        return std::views::iota(begin, end);
+    }
+
+    /// Checks a file again and again, each time without the statements that turned out to be faulty. A file
+    /// that runs others is checked part by part.
     class FileChecker
     {
       public:
         FileChecker(std::string const& source,
                     std::filesystem::path const& path,
-                    std::string session,
                     Catalogue const& catalogue,
                     SessionModules& modules,
-                    PropertyAccess access,
+                    FileAccess access,
+                    OnMistake onMistake,
                     ReadImports const* read):
             _lines { source },
             _path { path },
             _name { pathForMessage(path) },
-            _part { .session = std::move(session) },
             _catalogue { catalogue },
             _modules { modules },
             _access { access },
+            _onMistake { onMistake },
             _read { read }
         {
             auto diagnostics = Diagnostics { _name };
@@ -282,34 +316,104 @@ namespace
                     _names.back() = lost->names;
                 auto const* const import = std::get_if<syntax::ImportStmt>(&statement->node);
                 _imports.push_back(import == nullptr ? std::string {} : import->module.name);
+                if (access.sources == SourceAccess::Allowed && hasSource(*statement))
+                    _cuts.push_back(_places.size());
             }
             judgeSyntax(file, listOf(diagnostics));
             findSkippedLines(file);
         }
 
-        [[nodiscard]] CheckedSessionFile check(OnMistake onMistake)
+        /// See SessionFileParts::runsOthers().
+        [[nodiscard]] bool runsOthers() const noexcept
         {
-            auto result = CheckedSessionFile {};
-            if (!_places.empty())
-                result.range = { .line = _places.front().line,
-                                 .column = _places.front().column,
-                                 .endLine = _places.back().endLine,
-                                 .endColumn = _places.back().endColumn };
+            return std::ranges::any_of(_cuts,
+                                       [&](std::size_t cut) { return _verdicts[cut - 1] == Verdict::Runs; });
+        }
+
+        [[nodiscard]] bool isAtEnd() const noexcept { return _isStarted && _begin == _places.size(); }
+
+        /// See SessionFileParts::next().
+        [[nodiscard]] CheckedSessionFile check(std::string session, PromptScope const* earlier)
+        {
+            _part.session = std::move(session);
+            _earlier = earlier;
+            _isStarted = true;
+            _end = endFrom(_begin);
             // Also behind an error in the syntax, all others are worth knowing.
             auto hasMistake = haveErrors(_diagnostics);
             auto round = Round {};
-            do
+            while (true)
             {
                 round = checkOnce();
                 hasMistake = hasMistake || round.hasNewMistake;
-            } while (round.hasNewMistake && onMistake == OnMistake::LeaveOut);
+                if (round.hasNewMistake && _onMistake == OnMistake::LeaveOut)
+                    continue;
+                // The statement that ends the part can be out by now. Then no other file runs there.
+                auto const end = endFrom(_begin);
+                if (end == _end || (hasMistake && _onMistake == OnMistake::RunNothing))
+                    break;
+                _end = end;
+            }
+            auto result = CheckedSessionFile {};
             result.loaded = std::move(round.loaded);
             result.checked = std::move(round.checked);
-            auto const isAllOut = !_verdicts.empty() && !std::ranges::contains(_verdicts, Verdict::Runs);
-            if (isAllOut || (onMistake == OnMistake::RunNothing && hasMistake))
+            if (_begin < _end)
+                result.range = rangeOf(_begin, _end);
+            auto const isAllOut =
+                _begin < _end
+                && std::ranges::none_of(
+                    indexes(_begin, _end), [&](auto index) { return _verdicts[index] == Verdict::Runs; });
+            if (isAllOut || (_onMistake == OnMistake::RunNothing && hasMistake))
                 result.checked.tree.reset();
-            finish(result, onMistake);
+            if (result.checked.tree && !isWhole())
+                result.privateNames = privateNames(*result.checked.typed);
+            // Nothing follows if the file cannot start, or if a mistake stops it.
+            if (!result.checked.tree && (_begin == 0 || _onMistake == OnMistake::RunNothing))
+                _end = _places.size();
+            finish(result);
+            _begin = _end;
             return result;
+        }
+
+        /// See SessionFileParts::noteDefined().
+        void noteDefined(std::set<std::string, std::less<>> names) { _arrived[_begin].merge(names); }
+
+        /// See SessionFileParts::noteFaultyFile().
+        void noteFaultyFile(std::span<std::string const> names)
+        {
+            auto const statement = _begin - 1;
+            _verdicts[statement] = Verdict::Faulty;
+            _names[statement].append_range(names);
+            for (auto const& name: names)
+                _arrived[_begin].erase(name);
+        }
+
+        /// See SessionFileParts::restOfNames().
+        [[nodiscard]] std::vector<std::string> restOfNames() const
+        {
+            auto names = std::vector<std::string> {};
+            for (auto const index: indexes(_begin, _places.size()))
+                addNamesOf(index, names);
+            return names;
+        }
+
+        /// See SessionFileParts::rest().
+        [[nodiscard]] std::optional<SourceRange> rest() const
+        {
+            return _begin < _places.size() ? std::optional { rangeOf(_begin, _places.size()) } : std::nullopt;
+        }
+
+        /// See SessionFileParts::end().
+        [[nodiscard]] SessionFileParts::Summary end()
+        {
+            auto summary = SessionFileParts::Summary { .leftOut = joined(outParts()), .diagnostics = {} };
+            if (_onMistake == OnMistake::LeaveOut && !summary.leftOut.empty())
+                summary.diagnostics.push_back(summaryOf(summary.leftOut, _path));
+            forgetSwallowed();
+            summary.diagnostics.append_range(std::exchange(_diagnostics, {}));
+            summary.diagnostics.append_range(std::exchange(_swallowed, {}));
+            std::ranges::stable_sort(summary.diagnostics, {}, &Diagnostic::range);
+            return summary;
         }
 
       private:
@@ -320,6 +424,57 @@ namespace
             SessionModules::Loaded loaded;
             bool hasNewMistake = false; ///< Whether a statement is out now that was not before.
         };
+
+        /// @return The place of some statements, at least one.
+        [[nodiscard]] SourceRange rangeOf(std::size_t begin, std::size_t end) const
+        {
+            return { .line = _places[begin].line,
+                     .column = _places[begin].column,
+                     .endLine = _places[end - 1].endLine,
+                     .endColumn = _places[end - 1].endColumn };
+        }
+
+        /// @return Where a part ends that starts at a statement.
+        [[nodiscard]] std::size_t endFrom(std::size_t begin) const noexcept
+        {
+            auto const cut = std::ranges::find_if(_cuts, [&](std::size_t each) {
+                return each > begin && _verdicts[each - 1] == Verdict::Runs;
+            });
+            return cut == _cuts.end() ? _places.size() : *cut;
+        }
+
+        /// @return Whether the current part is the whole file.
+        [[nodiscard]] bool isWhole() const noexcept { return _begin == 0 && _end == _places.size(); }
+
+        /// Adds what a statement defines or imports.
+        void addNamesOf(std::size_t index, std::vector<std::string>& names) const
+        {
+            names.append_range(_names[index]);
+            if (!_imports[index].empty())
+                names.emplace_back(headOf(_imports[index]));
+        }
+
+        /// @return The names in the interface of a part that are private in the file.
+        [[nodiscard]] static std::vector<std::string> privateNames(TypedFile const& file)
+        {
+            auto nodes = std::set<syntax::NodeId> {};
+            for (auto const& statement: file.resolved.file.statements)
+                if (auto const* const let = std::get_if<syntax::Let>(&statement->node);
+                    let != nullptr && let->visibility == syntax::Visibility::Private)
+                    for (auto const& binding: let->bindings)
+                        syntax::forEachName(*binding.target,
+                                            [&](syntax::Pattern const& name) { nodes.insert(name.id); });
+                else if (auto const* const property = std::get_if<syntax::PropertyDecl>(&statement->node);
+                         property != nullptr && property->visibility == syntax::Visibility::Private)
+                    for (auto const& accessor: property->accessors)
+                        nodes.insert(accessor.function.target->id);
+            auto names = std::vector<std::string> {};
+            for (auto const& [binding, name]:
+                 std::views::zip(file.resolved.bindings, interfaceNamesOf(file.resolved)))
+                if (name && nodes.contains(binding.node))
+                    names.push_back(*name);
+            return names;
+        }
 
         [[nodiscard]] std::string_view textAt(SourceRange const& place) const
         {
@@ -503,15 +658,32 @@ namespace
                       });
         }
 
-        /// @return The file with only those statements that run, and with what stands for the others.
+        /// @return The file with only those statements of the current part that run, and with what stands for
+        ///         the others. What runs in other parts leaves nothing behind but its place.
         [[nodiscard]] syntax::File remainingFile() const
         {
             auto ignored = Diagnostics { _name };
             auto file = parseStatements(_lines.source(), _name, ignored);
             for (auto const& [index, statement]: std::views::enumerate(file.statements))
-                if (auto const at = static_cast<std::size_t>(index);
-                    _verdicts[at] != Verdict::Runs && !staysInFile(*statement, _verdicts[at]))
-                    statement->node = syntax::ErrorStmt { .names = _names[at] };
+            {
+                auto const at = static_cast<std::size_t>(index);
+                auto const isEarlier = at < _begin;
+                if (at >= _end || (isEarlier && _verdicts[at] == Verdict::Runs))
+                {
+                    statement->node = syntax::ErrorStmt {};
+                    continue;
+                }
+                // Something behind it can have defined the same name.
+                auto const counts = [&](std::string_view name) {
+                    return !isEarlier || isHidden(name, _begin);
+                };
+                if (_verdicts[at] == Verdict::Runs
+                    || (staysInFile(*statement, _verdicts[at])
+                        && (_imports[at].empty() || counts(headOf(_imports[at])))))
+                    continue;
+                statement->node = syntax::ErrorStmt { .names = _names[at] | std::views::filter(counts)
+                                                               | std::ranges::to<std::vector>() };
+            }
             return file;
         }
 
@@ -520,9 +692,9 @@ namespace
         {
             auto file = remainingFile();
             auto runs = std::vector<syntax::StmtPtr> {};
-            for (auto const& [index, statement]: std::views::enumerate(file.statements))
-                if (_verdicts[static_cast<std::size_t>(index)] == Verdict::Runs)
-                    runs.push_back(std::move(statement));
+            for (auto const index: indexes(_begin, _end))
+                if (_verdicts[index] == Verdict::Runs)
+                    runs.push_back(std::move(file.statements[index]));
             file.statements = std::move(runs);
             return _modules.load(file, _path, ImportOrigin::File, _read);
         }
@@ -540,16 +712,31 @@ namespace
             }
             auto const& imported = round.loaded.imported;
             auto diagnostics = Diagnostics { _name };
+            auto const isPart = !isWhole() && _earlier != nullptr;
+            auto const shown = isPart ? _earlier->shownTypes() : PromptScope::ShownTypes {};
+            auto const exportsFor = [&](ResolvedFile const& names) {
+                return isPart ? _earlier->exportsFor(names) : ModuleExports {};
+            };
+            auto const earlier = isPart ? std::optional { EarlierNames { .table = _earlier->table(),
+                                                                         .exportsFor = exportsFor,
+                                                                         .types = shown.names,
+                                                                         .records = shown.records } }
+                                        : std::nullopt;
             auto typed = checkFile(remainingFile(),
                                    _lines.source(),
                                    typedtree::FileKind::Session,
                                    _access,
                                    _catalogue,
                                    imported,
-                                   diagnostics);
+                                   diagnostics,
+                                   earlier ? &*earlier : nullptr);
+            auto needed = imported;
+            needed.insert_range(exportsFor(typed.resolved));
+            auto known = needed;
+            known.insert_range(shown.records);
             auto& checked = round.checked;
             if (!diagnostics.hasErrors() && !takeOutNeedy(typed.resolved))
-                checked.tree = lower(typed, _catalogue, imported, diagnostics, &_part);
+                checked.tree = lower(typed, _catalogue, known, diagnostics, &_part);
             else
                 round.hasNewMistake = true;
             if (takeOutFaulty(listOf(diagnostics)))
@@ -568,7 +755,9 @@ namespace
                     NamePublisher { typed.resolved, _part.session }.published(*checked.brought.opened);
             // Whoever calls this says why the names of faulty statements are not defined.
             checked.brought.failedImports.clear();
-            auto interface = interfaceOf(typed, _part.session, imported);
+            if (checked.tree)
+                addSessionsOf(checked.tree->types(), known, needed);
+            auto interface = interfaceOf(typed, _part.session, needed);
             interface.lostNames.clear();
             checked.interface = std::make_shared<ModuleInterface const>(std::move(interface));
             if (checked.tree)
@@ -577,6 +766,8 @@ namespace
                 if (std::ranges::any_of(checked.tree->usedCommands(), syntax::changesNames)
                     || !round.loaded.nameChangers.empty())
                     checked.uses.nameChange = syntax::NameChange::Possible;
+                else if (isPart)
+                    checked.uses.nameChange = _earlier->nameChangeOf(*checked.tree);
             }
             checked.typed = std::move(typed);
             // A mistake that belongs to no statement does not go away.
@@ -627,15 +818,18 @@ namespace
         ///         a statement in between does not run.
         [[nodiscard]] bool isHidden(std::string_view name, std::size_t user) const
         {
-            auto const above = std::views::iota(std::size_t { 0 }, user) | std::views::reverse;
-            auto const last =
-                std::ranges::find_if(above, [&](std::size_t index) { return defines(index, name); });
-            if (last != above.end())
-                return _verdicts[*last] != Verdict::Runs;
+            auto isBehindOpen = false;
+            for (auto const index: indexes(0, user) | std::views::reverse)
+            {
+                auto const arrived = _arrived.find(index + 1);
+                if (arrived != _arrived.end() && arrived->second.contains(name))
+                    return false;
+                if (defines(index, name))
+                    return _verdicts[index] != Verdict::Runs;
+                isBehindOpen = isBehindOpen || (_verdicts[index] != Verdict::Runs && _isOpen[index]);
+            }
             // The file does not define it, so an `open` has brought it. A later one can bring it again.
-            return std::ranges::any_of(above, [&](std::size_t index) {
-                return _verdicts[index] != Verdict::Runs && _isOpen[index];
-            });
+            return isBehindOpen;
         }
 
         /// @return The uses of names behind a faulty statement that should have defined them again. The
@@ -690,27 +884,26 @@ namespace
             return hidden;
         }
 
-        /// Tells what does not run, and puts the diagnostics in order.
-        void finish(CheckedSessionFile& result, OnMistake onMistake)
+        /// Something that does not run.
+        struct OutPart
+        {
+            LeftOutStatement statement;
+            bool isSwallowed = false; ///< Whether it belongs to what stands in front of it.
+        };
+
+        /// @return All statements that do not run, and what could not be read in between.
+        [[nodiscard]] std::vector<OutPart> outParts() const
         {
             auto parts = std::vector<OutPart> {};
             for (auto const& place: _unread)
                 parts.push_back({ .statement = { .range = place, .reason = LeftOutReason::Faulty } });
-            for (auto const& [index, verdict]: std::views::enumerate(_verdicts))
-            {
-                auto const at = static_cast<std::size_t>(index);
-                if (verdict == Verdict::Runs && result.checked.tree)
-                    continue;
-                result.undefined.append_range(_names[at]);
-                if (auto const& module = _imports[at]; !module.empty())
-                    result.undefined.emplace_back(headOf(module));
+            for (auto const& [place, verdict]: std::views::zip(_places, _verdicts))
                 if (verdict != Verdict::Runs)
-                    parts.push_back({ .statement = { .range = _places[at],
+                    parts.push_back({ .statement = { .range = place,
                                                      .reason = verdict == Verdict::NeedsFaulty
                                                                    ? LeftOutReason::NeedsFaulty
                                                                    : LeftOutReason::Faulty },
                                       .isSwallowed = verdict == Verdict::Swallowed });
-            }
             for (auto const& place: _skipped)
             {
                 // It belongs to the statement above it, which has the mistake.
@@ -718,26 +911,45 @@ namespace
                 parts.push_back({ .statement = { .range = place, .reason = LeftOutReason::Faulty },
                                   .isSwallowed = above && _verdicts[*above] != Verdict::Runs });
             }
-            result.leftOut = joined(std::move(parts));
-            if (onMistake == OnMistake::LeaveOut && !result.leftOut.empty())
-                result.checked.diagnostics.push_back(summaryOf(result.leftOut, _path));
-            // What is wrong with the lines of an open text does not matter.
+            return parts;
+        }
+
+        /// What is wrong with the lines of an open text does not matter.
+        void forgetSwallowed()
+        {
             std::erase_if(_diagnostics, [&](Diagnostic const& diagnostic) {
                 auto const index = statementAt(diagnostic.range);
                 return index && _verdicts[*index] == Verdict::Swallowed;
             });
-            auto& diagnostics = result.checked.diagnostics;
-            diagnostics.append_range(_diagnostics);
-            diagnostics.append_range(_swallowed);
-            std::ranges::stable_sort(diagnostics, {}, &Diagnostic::range);
         }
 
-        /// Something that does not run.
-        struct OutPart
+        /// Tells what does not run of the current part, and puts the diagnostics in order.
+        void finish(CheckedSessionFile& result)
         {
-            LeftOutStatement statement;
-            bool isSwallowed = false; ///< Whether it belongs to what stands in front of it.
-        };
+            for (auto const index: indexes(_begin, _end))
+                if (_verdicts[index] != Verdict::Runs || !result.checked.tree)
+                    addNamesOf(index, result.undefined);
+            auto& diagnostics = result.checked.diagnostics;
+            // Of a file that runs others, more can be out in the end.
+            if (isWhole() && (!result.checked.tree || !runsOthers()))
+            {
+                auto summary = end();
+                result.leftOut = std::move(summary.leftOut);
+                // The sentence about all comes first, as it has no place.
+                diagnostics.append_range(summary.diagnostics);
+            }
+            else
+            {
+                forgetSwallowed();
+                auto const isLater = [&](Diagnostic const& diagnostic) {
+                    return _end < _places.size() && startOf(diagnostic.range) >= startOf(_places[_end]);
+                };
+                auto const later = std::ranges::stable_partition(_diagnostics, std::not_fn(isLater));
+                diagnostics.append_range(std::ranges::subrange(_diagnostics.begin(), later.begin()));
+                _diagnostics.erase(_diagnostics.begin(), later.begin());
+            }
+            std::ranges::stable_sort(diagnostics, {}, &Diagnostic::range);
+        }
 
         /// Puts what does not run in order, so that each line is named once.
         [[nodiscard]] std::vector<LeftOutStatement> joined(std::vector<OutPart> parts)
@@ -792,14 +1004,15 @@ namespace
         }
 
         SourceLines _lines;
-        std::filesystem::path const& _path;
+        std::filesystem::path _path;
         std::string _name; ///< The name of the file in messages.
-        SessionPart _part;
+        SessionPart _part; ///< The current part.
         Catalogue const& _catalogue;
         SessionModules& _modules;
-        PropertyAccess _access;           ///< What the file can do with the properties of the shell.
-        ReadImports const* _read;         ///< See SessionModules::load().
-        std::vector<SourceRange> _places; ///< Where each statement stands.
+        FileAccess _access; ///< What the file can do with the shell.
+        OnMistake _onMistake;
+        ReadImports const* _read;                     ///< See SessionModules::load().
+        std::vector<SourceRange> _places;             ///< Where each statement stands.
         std::vector<std::vector<std::string>> _names; ///< What each defines.
         std::vector<bool> _isDefinition;              ///< See isDefinition().
         std::vector<bool> _isOpen;                    ///< Whether each is an `open`, also a faulty one.
@@ -809,6 +1022,14 @@ namespace
         std::vector<SourceRange> _skipped;            ///< Lines that are in no statement, and not in _unread.
         std::vector<Diagnostic> _diagnostics;         ///< The errors.
         std::vector<Diagnostic> _swallowed;           ///< What faulty statements take along.
+        std::vector<std::size_t>
+            _cuts;               ///< Behind which statements a part ends, if they run; their numbers + 1.
+        std::size_t _begin = 0;  ///< The first statement of the current part.
+        std::size_t _end = 0;    ///< Behind its last one.
+        bool _isStarted = false; ///< Whether a part was checked.
+        PromptScope const* _earlier = nullptr; ///< What the current part sees of the others.
+        /// What the files define that ran in front of a statement, by the number of that.
+        std::map<std::size_t, std::set<std::string, std::less<>>> _arrived;
         bool _isUnusable = false; ///< Whether there is a mistake that belongs to no statement.
     };
 } // namespace
@@ -818,12 +1039,71 @@ CheckedSessionFile checkSessionFile(std::string const& source,
                                     std::string session,
                                     Catalogue const& catalogue,
                                     SessionModules& modules,
-                                    PropertyAccess access,
+                                    FileAccess access,
                                     OnMistake onMistake,
                                     ReadImports const* read)
 {
-    return FileChecker { source, path, std::move(session), catalogue, modules, access, read }.check(
-        onMistake);
+    return FileChecker { source, path, catalogue, modules, access, onMistake, read }.check(std::move(session),
+                                                                                           nullptr);
+}
+
+struct SessionFileParts::Contents
+{
+    FileChecker checker;
+};
+
+SessionFileParts::SessionFileParts(std::string const& source,
+                                   std::filesystem::path const& path,
+                                   Catalogue const& catalogue,
+                                   SessionModules& modules,
+                                   FileAccess access,
+                                   OnMistake onMistake,
+                                   ReadImports const* read):
+    _contents { std::make_unique<Contents>(
+        Contents { .checker = FileChecker { source, path, catalogue, modules, access, onMistake, read } }) }
+{
+}
+
+SessionFileParts::~SessionFileParts() = default;
+
+bool SessionFileParts::runsOthers() const noexcept
+{
+    return _contents->checker.runsOthers();
+}
+
+CheckedSessionFile SessionFileParts::next(std::string session, PromptScope const* earlier)
+{
+    return _contents->checker.check(std::move(session), earlier);
+}
+
+bool SessionFileParts::isAtEnd() const noexcept
+{
+    return _contents->checker.isAtEnd();
+}
+
+void SessionFileParts::noteDefined(std::set<std::string, std::less<>> names)
+{
+    _contents->checker.noteDefined(std::move(names));
+}
+
+void SessionFileParts::noteFaultyFile(std::span<std::string const> names)
+{
+    _contents->checker.noteFaultyFile(names);
+}
+
+std::vector<std::string> SessionFileParts::restOfNames() const
+{
+    return _contents->checker.restOfNames();
+}
+
+std::optional<SourceRange> SessionFileParts::rest() const
+{
+    return _contents->checker.rest();
+}
+
+SessionFileParts::Summary SessionFileParts::end()
+{
+    return _contents->checker.end();
 }
 
 namespace

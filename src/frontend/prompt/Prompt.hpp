@@ -40,7 +40,8 @@ class PromptInput
     /// What is wrong or suspicious, in the order of the places. With Incomplete: why it is not complete.
     [[nodiscard]] std::span<Diagnostic const> diagnostics() const noexcept;
 
-    /// The statements that do not run although the status is Ready; none for a typed line.
+    /// The statements that do not run although the status is Ready; none for a typed line. Of a file that
+    /// runs others with `source`, they are known once next() has given nothing.
     [[nodiscard]] std::span<LeftOutStatement const> leftOut() const noexcept;
 
     /// What a session file runs: first the file itself, with exactly the text that runs, then every module
@@ -51,6 +52,20 @@ class PromptInput
     /// trust in a config covers exactly these texts: they are what next() gives out, even if a file changes
     /// in between.
     [[nodiscard]] std::span<NeededFile const> neededFiles() const noexcept;
+
+    /// What to say once next() has given nothing: about a file that runs others with `source`, since not all
+    /// of its mistakes are known before.
+    [[nodiscard]] std::span<Diagnostic const> closing() const noexcept;
+
+    /// @return Of a file that has ended early the parts that did not come to run any more; nothing if there
+    /// are
+    ///         none.
+    [[nodiscard]] std::optional<SourceRange> notRun() const noexcept;
+
+    /// @return Whether an `init.endo` that runs others has come to its end. That is also so if the last file
+    /// that
+    ///         it asked for has a mistake: this counts as one of its own, which is no failure.
+    [[nodiscard]] bool hasEndedWell() const noexcept;
 
     /// Finds the next part that has to run, and leaves out those that `&&` and `||` skip.
     /// @param previous How the last part ended; Succeeded for the first call.
@@ -133,8 +148,13 @@ class PromptFrontEnd
     /// @param folder The working directory.
     [[nodiscard]] PromptInput readLine(std::string source, std::filesystem::path const& folder);
 
-    /// The same for a session file, which is one part. A directory config that needs the user's trust comes
-    /// from resolveConfig() instead, since this reads its modules anew.
+    /// The same for a session file. It is one part, but `init.endo` and a sourced file end one behind each
+    /// statement with a `source`: the files that it asks for have to run before the next call of next(). What
+    /// follows sees their names. A part that fails ends the file, and so does something that fails in these
+    /// files. If one of them has a mistake, a sourced file ends as well, but `init.endo` goes on.
+    ///
+    /// A directory config that needs the user's trust comes from resolveConfig() instead, since this reads
+    /// its modules anew.
     /// @param layer Layer::Prompt for Init, Sourced and Completer; for a config one from openLayer().
     [[nodiscard]] PromptInput readFile(std::string source,
                                        std::filesystem::path const& path,

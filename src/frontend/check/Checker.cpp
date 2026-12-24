@@ -129,7 +129,7 @@ ExaminedFile Checker::examineWith(std::string source,
     auto typed = checkFile(std::move(file),
                            source,
                            fileKindOf(path),
-                           propertyAccessOf(path),
+                           fileAccessOf(path),
                            _catalogue,
                            imports.exports,
                            diagnostics);
