@@ -75,7 +75,9 @@ void EffectGraph::pass(EffectEdgeId id)
     auto const declared = isDeclared ? from.declared - to.value.declared : EffectSet {};
     auto const real = includes(next.count, EffectCount::Real) ? from.real - to.value.real : EffectSet {};
     auto const added = (declared | real) - to.value.all();
-    auto const areUnknownsMissing = isDeclared && !std::ranges::includes(to.value.unknowns, from.unknowns);
+    auto const passesUnknowns = isDeclared || next.count == EffectCount::RealAndUnknown;
+    auto const areUnknownsMissing =
+        passesUnknowns && !std::ranges::includes(to.value.unknowns, from.unknowns);
     if (declared.empty() && real.empty() && !areUnknownsMissing)
         return;
 

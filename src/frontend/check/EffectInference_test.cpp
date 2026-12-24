@@ -263,6 +263,47 @@ TEST_CASE("EffectInference: a function is given where its effects are not allowe
     CHECK(written.effects.mismatches.front().written->column == 13);
 }
 
+TEST_CASE("EffectInference: the order of a group does not matter", "[frontend][effects]")
+{
+    checkMain({
+        { "let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\nf 1\n", "console" },
+        { "let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+          "and b = fun (y: i64) -> println y\na 1\n",
+          "console" },
+        { "let f () =\n    let rec a = fun (x: i64) -> (if x == 0 then () else b x)\n"
+          "    and b = fun (y: i64) -> println y\n    a 1\nf ()\n",
+          "console" },
+        { "let f () =\n    let rec a (x: i64): unit = b x\n    and b = fun (y: i64) -> println y\n    a 1\nf "
+          "()\n",
+          "console" },
+        { "let rec f (x: i64): unit = g ignore x\nand g = fun k (y: i64) -> k y\nf 1\n", "none" },
+        { "let rec f (x: i64): unit = g println x\nand g = fun k (y: i64) -> k y\nf 1\n", "console" },
+    });
+    CHECK(arrowsOf(analysed("let rec f (x: i64): unit = g x\nand g = fun (y: i64) -> println y\n"), "f")
+          == "console");
+}
+
+TEST_CASE("EffectInference: a local declaration hides no parameter of the function around it",
+          "[frontend][effects]")
+{
+    constexpr auto Source = std::string_view { "let outer f =\n"
+                                               "    let inner g\n"
+                                               "        uses none\n"
+                                               "      =\n"
+                                               "        g ()\n"
+                                               "        f ()\n"
+                                               "    inner (fun () -> ())\n"
+                                               "outer (fun () -> println 1)\n" };
+    auto const file = analysed(Source);
+    CHECK(arrowsOf(file, "outer") == "+ 0; + 0");
+    CHECK(mainOf(file) == "console");
+    // The numbers are those of `outer`, so they do not stand at the inner one.
+    auto const inner = std::ranges::find_if(
+        file.effects.bodies, [&](auto const& each) { return each.first != nodeOf(file, "outer"); });
+    REQUIRE(inner != file.effects.bodies.end());
+    CHECK(textOf(inner->second.effects) == "none");
+}
+
 TEST_CASE("EffectInference: an endless sequence is no effect until it runs", "[frontend][effects]")
 {
     checkMain({ { "let x = seq { while true do yield 1 }\n", "none" } });

@@ -403,7 +403,10 @@ EffectWalk::Head EffectWalk::headOf(syntax::Binding const& binding, syntax::Let 
         head.arrow = _graph.addNode();
         if (binding.clauses.uses)
             _graph.add(head.arrow, effectsIn(*binding.clauses.uses), count);
-        _shapes.connect({ .from = head.body, .to = head.arrow, .count = EffectCount::Real });
+        // In a local function, what is not known are parameters of the function around it.
+        _shapes.connect({ .from = head.body,
+                          .to = head.arrow,
+                          .count = isTopLevel ? EffectCount::Real : EffectCount::RealAndUnknown });
         for (auto const parameter: head.parameters)
             _shapes.forEachArrow(
                 parameter, ArrowPosition::Taken, [&](EffectNode node, ArrowPosition position) {
@@ -468,7 +471,28 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
     head.shape = functionShape(head);
 }
 
-void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& let, Level level)
+ShapeId EffectWalk::shareInGroup(syntax::Binding const& binding)
+{
+    // Whether it is a function does not matter in its group: what each arrow does comes from its definition.
+    auto const shape = _shapes.fresh(typeOf(binding.target->id));
+    share(binding,
+          { .shape = shape, .variables = {}, .kind = DefinitionKind::Function, .fixedArguments = {} });
+    return shape;
+}
+
+void EffectWalk::share(syntax::Binding const& binding, SharedName name)
+{
+    auto const* const target = targetOf(binding.target->id);
+    if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target))
+        _group.insert_or_assign(topLevel->binding, std::move(name));
+    else
+        define(*binding.target, std::move(name));
+}
+
+void EffectWalk::visitValue(syntax::Binding const& binding,
+                            syntax::Let const& let,
+                            Level level,
+                            std::optional<ShapeId> own)
 {
     auto const& target = *binding.target;
     auto const isFunction = isLambda(*binding.body);
@@ -485,19 +509,6 @@ void EffectWalk::visitValue(syntax::Binding const& binding, syntax::Let const& l
     if (isFunction && level == Level::Top)
         _definition = target.id;
 
-    auto own = std::optional<ShapeId> {};
-    if (let.recursion == syntax::Recursion::Recursive)
-    {
-        // It can use itself. Its kind does not matter in there.
-        own = _shapes.fresh(typeOf(target.id));
-        auto const name = SharedName {
-            .shape = *own, .variables = {}, .kind = DefinitionKind::Function, .fixedArguments = {}
-        };
-        if (topLevel != nullptr)
-            _group.insert_or_assign(topLevel->binding, name);
-        else
-            define(target, name);
-    }
     if (hasOwnLocals)
         std::swap(_locals, locals);
     auto const made = newRef(binding, let, level);
@@ -545,32 +556,38 @@ void EffectWalk::define(syntax::Let const& let, Level level)
     for (auto const& binding: let.bindings)
         if (isFunction(binding))
             heads.emplace_back(&binding, headOf(binding, let, level));
-    auto const share = [&](syntax::Binding const& binding, Head const& head, ShapeId shape) {
-        auto name = SharedName { .shape = shape,
-                                 .variables = variablesOf(binding.target->id),
-                                 .kind = DefinitionKind::Function,
-                                 .fixedArguments = head.fixedArguments };
-        auto const* const target = targetOf(binding.target->id);
-        auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
-        if (topLevel != nullptr)
-            _group.insert_or_assign(topLevel->binding, std::move(name));
-        else
-            define(*binding.target, std::move(name));
+    auto const shareFunction = [&](syntax::Binding const& binding, Head const& head, ShapeId shape) {
+        share(binding,
+              { .shape = shape,
+                .variables = variablesOf(binding.target->id),
+                .kind = DefinitionKind::Function,
+                .fixedArguments = head.fixedArguments });
     };
+    // All of a group are there before the first body, in whatever order they stand.
+    auto shared = std::unordered_map<syntax::NodeId, ShapeId> {};
     if (isRecursive)
+    {
         for (auto const& [binding, head]: heads)
-            share(*binding, head, functionShape(head));
+            shareFunction(*binding, head, functionShape(head));
+        for (auto const& binding: let.bindings)
+            if (!isFunction(binding))
+                shared.emplace(binding.target->id, shareInGroup(binding));
+    }
 
     for (auto& [binding, head]: heads)
         visitFunction(*binding, head);
     for (auto const& binding: let.bindings)
         if (!isFunction(binding))
-            visitValue(binding, let, level);
+        {
+            auto const own = shared.find(binding.target->id);
+            visitValue(
+                binding, let, level, own == shared.end() ? std::nullopt : std::optional { own->second });
+        }
     if (level == Level::Local)
     {
         if (!isRecursive)
             for (auto const& [binding, head]: heads)
-                share(*binding, head, head.shape);
+                shareFunction(*binding, head, head.shape);
         return;
     }
 
@@ -660,8 +677,9 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
     auto const& value = _graph.value(body.node);
     auto result = BodyEffects {
         .effects = { .own = value.declared,
-                     .ofParameters = body.definition ? _shapes.parametersIn(body.node, *body.definition)
-                                                     : std::vector<uint32_t> {} },
+                     .ofParameters = body.definition == body.pattern
+                                         ? _shapes.parametersIn(body.node, body.pattern)
+                                         : std::vector<uint32_t> {} },
         .complete = value.real,
         .causes = {},
     };

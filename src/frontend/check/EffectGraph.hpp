@@ -36,9 +36,12 @@ enum class EffectEdgeId : uint32_t
 /// Which effects an edge or a start is about. A graph solves both at once.
 enum class EffectCount : uint8_t
 {
-    Declared = 0b01, ///< Those that callers count: what a definition declares hides what it does.
-    Real = 0b10,     ///< Those that the definitions of the file really have.
-    Both = 0b11,     ///< Both.
+    Declared = 0b001, ///< Those that callers count: what a definition declares hides what it does. What is
+                      ///< not known counts like these.
+    Real = 0b010, ///< Those that the definitions of the file really have.
+    Both = 0b011, ///< Both.
+    /// The real ones and what is not known: a declaration cannot hide the latter.
+    RealAndUnknown = 0b110,
 };
 
 /// Why a set is contained in another one.

@@ -52,7 +52,9 @@ struct EffectCause
 /// What the code of a function does.
 struct BodyEffects
 {
-    LatentEffects effects; ///< All of them, where callers count what is declared.
+    /// All of them, where callers count what is declared. The numbers of a local function are left out: what
+    /// it does with the parameters of the function around it counts there.
+    LatentEffects effects;
     /// The same, but with what the definitions of this file really do. Of an exported one, what it declares
     /// counts too. This is what a fix writes, so that one pass is enough. The `diverge` of an EndingOf with a
     /// `measure` is not in it.

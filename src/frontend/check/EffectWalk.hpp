@@ -215,7 +215,16 @@ class EffectWalk
     [[nodiscard]] Head headOf(syntax::Binding const& binding, syntax::Let const& let, Level level);
     [[nodiscard]] bool isExported(syntax::Let const& let, Level level) const;
     void visitFunction(syntax::Binding const& binding, Head& head);
-    void visitValue(syntax::Binding const& binding, syntax::Let const& let, Level level);
+    /// Defines a name that is shared by all its uses.
+    void share(syntax::Binding const& binding, SharedName name);
+    /// Defines a name without parameters for the recursive group in which it is.
+    /// @return Its shape there, into which its value has to flow.
+    ShapeId shareInGroup(syntax::Binding const& binding);
+    /// @param own What shareInGroup() has returned, in a recursive group.
+    void visitValue(syntax::Binding const& binding,
+                    syntax::Let const& let,
+                    Level level,
+                    std::optional<ShapeId> own);
     [[nodiscard]] ShapeId functionShape(Head const& head);
     [[nodiscard]] ShapeId resultOf(syntax::Expr const& body,
                                    std::optional<typedtree::TypeId> type,
