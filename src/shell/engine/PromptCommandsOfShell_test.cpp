@@ -91,9 +91,10 @@ struct Parts
                                        .highlighters = highlighters,
                                        .language = core::tui::LanguageId::Bash,
                                        .display = &display,
-                                       .directoryConfig = [](std::span<std::string const> arguments) {
-                                           return std::format("dirconfig got {}\n", arguments.size());
-                                       } } };
+                                       .directoryConfig =
+                                           [](std::span<endo::commands::CommandWord const> arguments) {
+                                               return std::format("dirconfig got {}\n", arguments.size());
+                                           } } };
 
     /// @return What a command prints, or its code and message.
     std::string run(PromptRequest request, Texts const& arguments, OutputPlace place = OutputPlace::Elsewhere)

@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include <commands/CommandWord.hpp>
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/prompt/Prompt.hpp>
@@ -110,7 +111,8 @@ struct Fixture
     /// Allows the config of a folder.
     void allow(std::string const& folder)
     {
-        auto const output = session.runDirconfig({ { "allow", (home / folder).string() } });
+        auto const output = session.runDirconfig(std::vector<endo::commands::CommandWord> {
+            { .text = "allow" }, { .text = (home / folder).string() } });
         CAPTURE((output ? *output : output.error().message));
         REQUIRE(output.has_value());
     }
@@ -210,7 +212,8 @@ TEST_CASE("RealConfigs.a_module_that_this_shell_keeps")
     fixture.allow("a");
     CHECK(fixture.enter("a").empty());
     auto const runDirconfig = [&](std::string const& command) {
-        auto const output = fixture.session.runDirconfig({ { command } });
+        auto const output =
+            fixture.session.runDirconfig(std::vector<endo::commands::CommandWord> { { .text = command } });
         return output ? *output : output.error().message;
     };
     CHECK_FALSE(runDirconfig("status").contains("on the disk"));

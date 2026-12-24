@@ -68,7 +68,7 @@ std::expected<std::string, CommandError> PromptCommandsOfShell::run(
         case PromptRequest::Bind: return bind(arguments, place);
         case PromptRequest::DirectoryConfig:
             return _parts.directoryConfig
-                       ? _parts.directoryConfig(commands::textsOf(arguments))
+                       ? _parts.directoryConfig(arguments)
                        : Result { failure("dirconfig: there are no directory configs here", NotAvailable) };
         case PromptRequest::Source: return _parts.sources.add(arguments.front().text);
     }

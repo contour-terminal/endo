@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <commands/CommandError.hpp>
+#include <commands/CommandWord.hpp>
 #include <commands/PromptCommands.hpp>
 
 /// @file PromptCommandsOfShell.hpp
@@ -34,8 +35,8 @@ namespace endo::engine
 {
 
 /// Does the work of `dirconfig`: gets its arguments, and returns what it prints or what is wrong.
-using DirectoryConfigCommand =
-    std::function<std::expected<std::string, commands::CommandError>(std::span<std::string const> arguments)>;
+using DirectoryConfigCommand = std::function<std::expected<std::string, commands::CommandError>(
+    std::span<commands::CommandWord const> arguments)>;
 
 /// The parts of the shell that the commands of the prompt work on. All of them must outlive whoever has them.
 struct PromptCommandParts
