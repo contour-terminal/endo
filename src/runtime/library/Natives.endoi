@@ -149,7 +149,7 @@ val Command.endLine : str -> str
 
 /// Shows the value of a bare expression. How it looks is up to the shell. Only the checker of the prompt writes
 /// it.
-val Prompt.show : 'a -> unit
+val Prompt.show : 'a -> unit uses console
 
 /// The exit code of the last command that ran, 0 before the first. Only the prompt has it, as `$?`.
 val Prompt.lastExitCode : i64
@@ -160,7 +160,7 @@ val Prompt.words : str -> list<str>
 
 /// The paths that a pattern for file names matches, or an `Error` if there are none. Only the prompt has it, for the
 /// words of functions with `...rest`.
-val Prompt.expand : str -> result<list<str>, Error>
+val Prompt.expand : str -> result<list<str>, Error> uses fs.read
 
 /// The entries of a directory, in the order of their names. Hidden ones are included, `.` and `..` are not.
 /// For the path of a file, only that file. An `Error` if there is nothing at the path or it cannot be read.
