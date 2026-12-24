@@ -71,6 +71,9 @@ struct ValueTests
     NodeTest holdsCode; ///< Whether a value can have code in it that runs later: a function, `lazy` or `seq`.
     NodeTest canHoldCode; ///< The same, but a type variable can stand for such a value, too.
     ExprTest isClosing;   ///< Whether a function closes what it is given.
+    /// Whether one of these values, or code that uses it, can still be somewhere when an expression has run,
+    /// besides its result, because a function keeps it.
+    std::function<bool(syntax::Expr const&, std::span<typedtree::LocalId const>)> canStay;
 };
 
 /// @param access A field or element of something.
@@ -101,8 +104,8 @@ struct ValueTests
                                                         ValueTests const& tests);
 
 /// Tells whether code that uses a closed value can still run after a block or arm, for what closedResultsOf()
-/// does not find: a function may put it into what it gives, or an assignment may keep it. This is a guess
-/// that is wrong only in one direction.
+/// does not find: a function may put it into what it gives, or keep it, and so may an assignment. This is a
+/// guess that is wrong only in one direction.
 /// @param expr The block, or the body of the arm.
 /// @param closed What is closed at its end, see withOtherNames().
 /// @param code The names of what comes from the same place as the closed values and can have code in it. That

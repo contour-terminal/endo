@@ -29,7 +29,11 @@ OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):
              .givenOnBy = [this](syntax::Expr const& call) { return _sources.givenOnBy(call); },
              .holdsCode = [this](syntax::NodeId node) { return _values.holdsCode(node); },
              .canHoldCode = [this](syntax::NodeId node) { return _values.canHoldCode(node); },
-             .isClosing = [this](syntax::Expr const& function) { return _values.isFinishing(function); } }
+             .isClosing = [this](syntax::Expr const& function) { return _values.isFinishing(function); },
+             .canStay =
+                 [this](syntax::Expr const& expr, std::span<typedtree::LocalId const> locals) {
+                     return _sources.staysAfter(expr, locals) != Stays::Never;
+                 } }
 {
 }
 

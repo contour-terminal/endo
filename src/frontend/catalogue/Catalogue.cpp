@@ -52,6 +52,9 @@ namespace
         MarkKind::NegativeExponent,
     });
 
+    /// The types beside functions whose values can have code in them, or keep it.
+    constexpr auto PlacesOfCode = std::to_array<std::string_view>({ "lazy", "ref", "seq" });
+
     constexpr auto NoContracts = std::string_view { "contracts in library files are not supported yet" };
 
     constexpr auto RemovedFunctions = std::to_array<RemovedFunction>({
@@ -565,12 +568,22 @@ class Catalogue::Loader
             source.diagnostics.error(value.marks.front().range, "only a function has marks");
         auto const arity =
             function == nullptr ? uint32_t { 0 } : static_cast<uint32_t>(function->parameters.size());
+        if (function == nullptr && value.keeps)
+            source.diagnostics.error(value.name.range, "only a function can keep something");
+        if (function != nullptr && !value.keeps && takesCode(*function))
+            source.diagnostics.error(
+                value.name.range,
+                std::format("'{}' takes code that it could keep: write 'keeps' or 'keeps nothing'",
+                            value.name.name));
         auto sources = ResultSources {};
         if (value.givesNew)
             sources = { .hasNew = true,
                         .isUnsure = false,
                         .owner = {},
-                        .parameters = std::vector<Kept>(arity, Kept::Never) };
+                        .parameters = std::vector<Kept>(arity, Kept::Never),
+                        .stored = {} };
+        // Without a mark, its type offers no place for what it could keep.
+        sources.stored.assign(arity, { .canBeStored = value.keeps == syntax::NativeKeeps::Arguments });
         addFunction(source,
                     value.name.range,
                     { .name = value.name.name,
@@ -581,6 +594,29 @@ class Catalogue::Loader
                       .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
+    }
+
+    /// @return Whether a function that the runtime implements gets something that can have code in it, or a
+    ///         `ref`, by the types of its parameters.
+    [[nodiscard]] static bool takesCode(syntax::FunctionType const& function)
+    {
+        return std::ranges::any_of(function.parameters, [](syntax::FunctionTypeParameter const& parameter) {
+            return hasCode(*parameter.type);
+        });
+    }
+
+    [[nodiscard]] static bool hasCode(syntax::TypeExpr const& type)
+    {
+        auto const* const named = std::get_if<syntax::NamedType>(&type.node);
+        if (std::holds_alternative<syntax::FunctionType>(type.node)
+            || (named != nullptr && std::ranges::contains(PlacesOfCode, named->name)))
+            return true;
+        auto isFound = false;
+        syntax::forEachChild(type, [&]<typename Child>(Child const& child) {
+            if constexpr (std::is_same_v<Child, syntax::TypeExpr>)
+                isFound = isFound || hasCode(child);
+        });
+        return isFound;
     }
 
     /// @return The effects of a function that the runtime implements.

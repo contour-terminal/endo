@@ -4,6 +4,8 @@
 #
 #   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
 #   val name : type gives new                  a function whose result holds new values that must be closed
+#   val name : type keeps                      a function that still has its arguments when it has returned
+#   val name : type keeps nothing              one that takes code, but only runs it
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   type Name = …                              any type declaration of the language
@@ -14,6 +16,10 @@
 #
 # Of what a function gives and what must be closed, such as an open file, `gives new` says that nothing else has it.
 # Without it, nobody knows whose it is: Endo never closes it by itself, but warns.
+#
+# Whoever keeps an argument can use a file in it after the call, so Endo does not close that file either. A function
+# that takes a function, `seq`, `lazy` or `ref` must say `keeps` or `keeps nothing`, or the library cannot be read.
+# Any other one keeps nothing, unless it says `keeps`.
 #
 # The `uses` of a function is the only source of its effects, for the checker and for the engine. Without it, the
 # function has none, so whoever adds one looks at what its implementation does. A message to standard error about
@@ -195,7 +201,7 @@ val sleep : TimeSpan -> unit uses clock
 
 /// Runs a function once and measures how long it takes, in whole milliseconds, cut off. The clock never goes
 /// back, so the time is never negative. The result of the function is dropped.
-val time : (unit -> 'a) -> TimeSpan uses clock
+val time : (unit -> 'a) -> TimeSpan uses clock keeps nothing
 
 # --- Network ---
 
@@ -210,7 +216,7 @@ val fetch : str -> result<str, str> uses net, fs.write, random
 /// function gets the path of a request and returns the body of the answer; it is called for one request at a
 /// time. Returns 0 after an interruption, or 1 at once if the port is outside of 1 to 65535 or cannot be
 /// opened.
-val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge
+val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge keeps nothing
 
 # --- Text ---
 
@@ -548,7 +554,7 @@ val DateTime.fromEpoch : i64 -> DateTime
 /// Sets the function that completes the arguments of a command: command, function. The function gets the
 /// arguments before the cursor and the start of the one at the cursor. Replaces the one that was set before
 /// for this command.
-val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state
+val Completion.register : str -> (list<str> -> str -> list<Completion>) -> unit uses state keeps
 
 /// A suggestion: text.
 val Completion.entry : str -> Completion
@@ -584,7 +590,7 @@ val Shell.setUserVariable : str -> str -> result<unit, Error> uses console
 val private Prompt.get : str -> 'a uses state
 
 /// Sets the value of a property: name, value.
-val private Prompt.set : str -> 'a -> unit uses state
+val private Prompt.set : str -> 'a -> unit uses state keeps
 
 /// Sets the function that the shell calls for a property: name, function.
-val private Prompt.setFunction : str -> (unit -> str) -> unit uses state
+val private Prompt.setFunction : str -> (unit -> str) -> unit uses state keeps

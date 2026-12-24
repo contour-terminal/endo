@@ -99,7 +99,8 @@ bool OwnershipAnalysis::isFinishedIn(syntax::Expr const& body, std::span<ClosedN
 bool OwnershipAnalysis::isLentOnly(syntax::Expr const& body, ArmValues::Value const& value)
 {
     auto const locals = value.names | std::views::keys | std::ranges::to<std::vector>();
-    return !_values.holdsCode(body.id) && _sources.isGivenByCallerOnly(body, locals);
+    return !_values.holdsCode(body.id) && _sources.isGivenByCallerOnly(body, locals)
+           && _sources.staysAfter(body, locals) != Stays::Possibly;
 }
 
 Kept OwnershipAnalysis::keptIn(syntax::Expr const& body, ArmValues::Value const& value)

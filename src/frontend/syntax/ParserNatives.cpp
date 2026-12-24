@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -17,7 +18,9 @@ namespace
     constexpr auto ValWord = std::string_view { "val" };
     constexpr auto MarksWord = std::string_view { "marks" };
     constexpr auto GivesWord = std::string_view { "gives" };
+    constexpr auto KeepsWord = std::string_view { "keeps" };
     constexpr auto NewWord = std::string_view { "new" };
+    constexpr auto NothingWord = std::string_view { "nothing" };
     constexpr auto ClosedWord = std::string_view { "closed" };
     constexpr auto ByWord = std::string_view { "by" };
 } // namespace
@@ -59,7 +62,7 @@ void Parser::parseNativeItem(NativesFile& file)
         file.types.push_back(parseNativeType());
 }
 
-/// `val private name<'a: limit> : type marks kind, kind gives new`
+/// `val private name<'a: limit> : type marks kind, kind gives new keeps nothing`
 NativeValue Parser::parseNativeValue()
 {
     auto const opening = Opening { .text = ValWord, .range = peek().range };
@@ -88,12 +91,24 @@ NativeValue Parser::parseNativeValue()
             failExpected("'new'");
         take();
     }
+    auto keeps = std::optional<NativeKeeps> {};
+    if (peek().text == KeepsWord && !isBoundary(peek()))
+    {
+        take();
+        keeps = NativeKeeps::Arguments;
+        if (peek().text == NothingWord && !isBoundary(peek()))
+        {
+            take();
+            keeps = NativeKeeps::Nothing;
+        }
+    }
     return { .range = spanFrom(opening.range),
              .name = std::move(name),
              .parameters = std::move(parameters),
              .type = std::move(type),
              .marks = std::move(marks),
              .givesNew = givesNew,
+             .keeps = keeps,
              .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
 }
 

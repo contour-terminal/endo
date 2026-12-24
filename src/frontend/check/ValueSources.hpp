@@ -5,10 +5,12 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <frontend/catalogue/ResultSources.hpp>
@@ -37,6 +39,15 @@ struct Origin
         false; ///< Whether that name is outside of all functions, so that others can use it, too.
 };
 
+/// Whether something can still use a value when an expression has run, besides its result: because a function
+/// in it, or an assignment, put the value or code that uses it into a `ref`, a property or the runtime.
+enum class Stays : uint8_t
+{
+    Never,
+    ByCaller, ///< Only if a function does so that the program takes as an argument.
+    Possibly,
+};
+
 /// Finds out where the values come from that an expression or function gives and that somebody has to finish.
 ///
 /// Each function is looked at once, or until nothing changes if it is recursive. What its result holds is
@@ -61,6 +72,11 @@ class ValueSources
     [[nodiscard]] bool isGivenByCallerOnly(syntax::Expr const& expr,
                                            std::span<typedtree::LocalId const> locals);
 
+    /// @param locals Some names of values, or of code.
+    /// @return Whether one of these, or code that uses it, can be somewhere outside when the expression has
+    /// run.
+    [[nodiscard]] Stays staysAfter(syntax::Expr const& expr, std::span<typedtree::LocalId const> locals);
+
     /// @return The arguments of a call that are in its result exactly once for sure. Those for a function
     /// that
     ///         is passed on do not count.
@@ -74,6 +90,14 @@ class ValueSources
   private:
     /// Tells apart what is in a value: a local, or a `_` that stands for an argument.
     using Name = uint64_t;
+
+    [[nodiscard]] static Name nameOf(typedtree::LocalId local) { return std::to_underlying(local); }
+
+    [[nodiscard]] static Name nameOf(syntax::Expr const& placeholder)
+    {
+        constexpr auto PlaceholderBit = Name { 1 } << 32;
+        return PlaceholderBit | std::to_underlying(placeholder.id);
+    }
 
     /// What the value of an expression holds.
     struct Held
@@ -97,11 +121,61 @@ class ValueSources
         bool operator==(Held const&) const = default;
     };
 
+    /// Whether a value, or code that uses it, is put where it is still there afterwards.
+    struct Stored
+    {
+        bool isSure = false;   ///< Whether that happens, or nobody knows.
+        std::set<Name> lentTo; ///< Functions that get it, or names of what has them. They may store it, too.
+
+        bool operator==(Stored const&) const = default;
+
+        /// @return Whether this has changed anything.
+        bool add(Stored const& other);
+    };
+
+    /// The same for a parameter of a function.
+    struct StoredParameter
+    {
+        StoredArgument argument; ///< What can be said without names.
+        std::set<Name> lentTo;   ///< As Stored::lentTo, for functions from outside.
+
+        bool operator==(StoredParameter const&) const = default;
+
+        /// @param numbers The parameters of the function.
+        void add(Stored const& stored, std::map<Name, std::size_t> const& numbers);
+    };
+
+    /// What a function stores.
+    struct Storage
+    {
+        std::vector<StoredParameter> parameters;
+        Stored others { .isSure = true, .lentTo = {} }; ///< Each argument behind these.
+
+        bool operator==(Storage const&) const = default;
+    };
+
+    /// What a part of the file does with its values, whatever the order in which it runs.
+    struct Flow
+    {
+        std::map<Name, Stored> stored;
+        std::map<Name, std::set<Name>> held; ///< What can be in the value of a name of the part.
+        std::set<Name> assigned;             ///< The names that something is assigned to.
+        std::set<Name> defined;              ///< The names that the part defines.
+    };
+
+    /// Whether a part of the file is in code that can run later. That has all that it uses.
+    enum class InCode : uint8_t
+    {
+        No,
+        Yes,
+    };
+
     /// What a function gives.
     struct Function
     {
         Held given; ///< Whatever its arguments are.
         std::vector<Kept> parameters;
+        Storage storage {};
 
         bool operator==(Function const&) const = default;
     };
@@ -143,6 +217,7 @@ class ValueSources
     template <typename Part>
     void collect(Part const& part, std::vector<Source>& found);
     void define(syntax::Pattern const& name, bool isFunction);
+    void noteParameters(std::span<syntax::Parameter const> parameters);
     /// Notes which names of a pattern stand for a whole expression that is written in the subject.
     void noteValues(syntax::Pattern const& pattern, syntax::Expr const& subject);
     /// Finds out what these functions give, which can call each other.
@@ -190,6 +265,51 @@ class ValueSources
     /// @return What the functions among the arguments do with what they are given.
     [[nodiscard]] Kept keptByFunctions(Application const& application);
 
+    /// @return Whether a function is a parameter, or in one, as in `reader.read`.
+    [[nodiscard]] bool isInParameter(syntax::Expr const& function) const;
+
+    // }}}
+    // {{{ StoredValues.cpp: what is still somewhere afterwards
+
+    /// @return Whether a value can have one in it that must be finished, or code that uses one.
+    [[nodiscard]] bool canCarry(syntax::NodeId node);
+    /// @return The names whose values can be in the value of an expression, or are used by code in it.
+    [[nodiscard]] std::set<Name> namesIn(syntax::Expr const& expr, InCode inCode);
+    template <typename Part>
+    void addNames(Part const& part, InCode inCode, std::set<Name>& names);
+
+    /// @return What an expression does, also in the functions that it defines, as if each of them ran.
+    [[nodiscard]] Flow const& flowIn(syntax::Expr const& expr);
+    /// Adds the same for the body of a function.
+    void addFlowIn(syntax::Expr const& body, Flow& flow);
+    template <typename Part>
+    void follow(Part const& part, Flow& flow);
+    void followAssignment(syntax::Binary const& assignment, Flow& flow);
+    void followCall(syntax::Expr const& call, Flow& flow);
+    /// Notes that the names of a pattern can have a value, or a part of it.
+    void noteHeld(syntax::Pattern const& pattern, syntax::Expr const& value, InCode inCode, Flow& flow);
+    /// @return What becomes of each name, also by way of the names that hold its value.
+    [[nodiscard]] static std::map<Name, Stored> storedIn(Flow const& flow);
+
+    /// @param numbers The parameters of a function by their names.
+    /// @param count How many it has.
+    [[nodiscard]] Storage storageOf(std::map<Name, std::size_t> const& numbers,
+                                    std::size_t count,
+                                    syntax::Expr const& body);
+    [[nodiscard]] Storage storageOf(std::span<syntax::Pattern const* const> parameters,
+                                    syntax::Expr const& body);
+    /// @return What a function still stores that has got some of its arguments.
+    [[nodiscard]] Storage storageOfRest(Function const& function, std::span<Argument const> arguments);
+    /// @return What two functions store of which the second one gets the result of the first one.
+    [[nodiscard]] Storage storageOfBoth(Storage first, Function const& second);
+    /// @param arguments All that the function gets.
+    /// @return What becomes of the argument for a parameter.
+    [[nodiscard]] Stored storedAs(Function const& function,
+                                  std::size_t parameter,
+                                  std::span<Argument const> arguments);
+    /// @return What a function, or one that is in a value, does with anything that it gets.
+    [[nodiscard]] Stored storedBy(syntax::Expr const& value);
+
     // }}}
     // {{{ Sets of values
 
@@ -220,6 +340,8 @@ class ValueSources
     std::unordered_map<syntax::NodeId, Definition> _definitions; ///< By the uses and definitions of locals.
     std::unordered_map<syntax::NodeId, Function> _functions;     ///< By the nodes of their names.
     std::unordered_map<syntax::NodeId, Held> _held;              ///< The answers of heldIn().
+    std::unordered_map<syntax::NodeId, Flow> _flows;             ///< The answers of flowIn().
+    std::set<Name> _parameters; ///< The names of the parameters of all functions.
 };
 
 } // namespace endo::frontend
