@@ -93,8 +93,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=${RELEASE_TAG#v}
-          cp build/clang-release-static/src/shell/endo endo-${VERSION}-linux-x86_64
-          gh release upload ${{ env.RELEASE_TAG }} endo-${VERSION}-linux-x86_64 --clobber
+          NAME=endo-${VERSION}-linux-x86_64
+          # The archive has everything that is installed, with the notices of the libraries. The executable alone
+          # cannot carry them, so they lie beside it.
+          (cd build/clang-release-static && cpack -G TGZ -D CPACK_PACKAGE_FILE_NAME=${NAME} -B "$PWD/package")
+          tar -tzf build/clang-release-static/package/${NAME}.tar.gz | grep -q 'THIRD-PARTY-NOTICES.txt$'
+          cp build/clang-release-static/src/shell/endo ${NAME}
+          cp build/clang-release-static/THIRD-PARTY-NOTICES.txt endo-${VERSION}-THIRD-PARTY-NOTICES.txt
+          gh release upload ${{ env.RELEASE_TAG }} ${NAME} endo-${VERSION}-THIRD-PARTY-NOTICES.txt \
+            build/clang-release-static/package/${NAME}.tar.gz --clobber
 
   linux-deb:
     needs: create-release

@@ -135,6 +135,13 @@ On Linux, installing (from source or from the `.deb`/`.rpm`) also adds a desktop
 the Endo icon to the freedesktop icon theme, so Endo shows up in application menus and
 launchers and opens in your terminal emulator.
 
+### Licences of the Libraries
+
+Every package has the licence of Endo and a file `THIRD-PARTY-NOTICES.txt` with those of the libraries that Endo
+contains or comes with. It is in `share/doc/endo` below the folder where Endo is installed, so in
+`/usr/share/doc/endo` with the `.deb`. For the Linux executable that is offered without a package, the file lies beside
+it on the release page, and the `.tar.gz` contains both.
+
 ### Windows Installer (.msi)
 
 Windows releases ship as an `.msi` installer. It installs Endo into a version-specific

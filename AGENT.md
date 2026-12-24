@@ -113,7 +113,7 @@ Exceptions are reserved for truly exceptional, unrecoverable situations.
 - Code formatting rules are defined in `.clang-format`; run `clang-format` after changes
 - Do not suppress clang-tidy warnings with `NOLINT` comments; fix the underlying issue
 - Use smart pointers for ownership; do not use raw owning pointers
-- Do not introduce new third-party dependencies without strong justification
+- Do not introduce new third-party dependencies without strong justification; a new one needs a row in `cmake/ThirdPartyNotices.cmake` and its licence text in `packaging/licences/` (the configuration fails without)
 - Do not bypass the platform abstraction layer in `src/platform/`
 
 ---
