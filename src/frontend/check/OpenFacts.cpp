@@ -2,14 +2,19 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <map>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <frontend/SourcePosition.hpp>
@@ -190,6 +195,117 @@ namespace
         std::unordered_set<syntax::NodeId> _called;
     };
 
+    /// Looks for the names of effects that do not exist. In a file that the prompt runs all the same, each
+    /// can be any effect.
+    class UnknownNameSearch
+    {
+      public:
+        UnknownNameSearch(TypedFile const& file, ModuleExports const& imported): _file { file }
+        {
+            auto left = std::vector<ModuleInterface const*> {};
+            for (auto const& module: imported | std::views::values)
+                left.push_back(module.get());
+            while (!left.empty())
+            {
+                auto const* const module = left.back();
+                left.pop_back();
+                if (_modules.emplace(module->name, module).second)
+                    for (auto const& each: module->imports)
+                        left.push_back(each.get());
+            }
+        }
+
+        /// @return Whether the file has such a name or uses one of an earlier part, by a type or by something
+        /// whose
+        ///         effects are not known.
+        [[nodiscard]] bool run()
+        {
+            auto isFound = false;
+            auto const visit = [&](this auto const& self, auto const& node) -> void {
+                using Node = std::remove_cvref_t<decltype(node)>;
+                if constexpr (std::is_same_v<Node, syntax::TypeExpr>)
+                    isFound = isFound || hasUnknownName(node);
+                if constexpr (std::is_same_v<Node, syntax::Stmt>)
+                {
+                    if (auto const* const let = std::get_if<syntax::Let>(&node.node))
+                        for (auto const& binding: let->bindings)
+                            isFound = isFound || hasUnknownUses(binding);
+                    if (auto const* const property = std::get_if<syntax::PropertyDecl>(&node.node))
+                        for (auto const& accessor: property->accessors)
+                            isFound = isFound || hasUnknownUses(accessor.function);
+                }
+                syntax::forEachChild(node, self);
+            };
+            for (auto const& statement: _file.resolved.file.statements)
+                visit(*statement);
+            return isFound
+                   || std::ranges::any_of(_file.resolved.targets | std::views::values,
+                                          [&](auto const& each) {
+                                              auto const* const import = std::get_if<ImportRef>(&each);
+                                              return import != nullptr && isOpen(*import);
+                                          })
+                   || isIn(_file.types);
+        }
+
+      private:
+        [[nodiscard]] static bool hasUnknownUses(syntax::Binding const& binding)
+        {
+            return binding.clauses.uses && hasUnknownName(*binding.clauses.uses);
+        }
+
+        [[nodiscard]] bool isOpen(ImportRef const& import) const
+        {
+            auto const module = _modules.find(import.module);
+            if (module == _modules.end())
+                return true;
+            auto const value = module->second->values.find(import.name);
+            return value == module->second->values.end() || value->second.furtherEffects == Answer::NotKnown;
+        }
+
+        /// @return Whether a type of an earlier part among some types has such a name, also in what it is
+        /// made of.
+        [[nodiscard]] bool isIn(typedtree::TypeTable const& types)
+        {
+            return std::ranges::any_of(
+                std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())), [&](uint32_t id) {
+                    auto const* const named =
+                        std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { id }]);
+                    return named != nullptr && _seen.emplace(named->module, named->name).second
+                           && isIn(*named);
+                });
+        }
+
+        [[nodiscard]] bool isIn(typedtree::NamedType const& named)
+        {
+            auto const module = _modules.find(named.module);
+            if (module == _modules.end())
+                return false; // One of the language or of this file.
+            auto const type = module->second->types.find(named.name);
+            if (type == module->second->types.end() || !type->second.parts)
+                return true;
+            auto const isWrong = [&](std::optional<Scheme> const& scheme, EffectScheme const& effects) {
+                return effects.hasUnknownName || (scheme && isIn(scheme->types));
+            };
+            auto const isWrongPart = [&](TypePart const& part) {
+                return isWrong(part.type, part.effects);
+            };
+            auto const& definition = type->second.parts->definition;
+            if (auto const* const fields = std::get_if<std::vector<TypePart>>(&definition))
+                return std::ranges::any_of(*fields, isWrongPart);
+            if (auto const* const cases = std::get_if<std::vector<CaseParts>>(&definition))
+                return std::ranges::any_of(*cases, [&](CaseParts const& each) {
+                    return std::ranges::any_of(each.parts, isWrongPart);
+                });
+            auto const& conversion = std::get<ConversionParts>(definition);
+            return isWrong(conversion.base, conversion.effects);
+        }
+
+        TypedFile const& _file;
+        std::map<std::string, ModuleInterface const*, std::less<>>
+            _modules;                                        ///< Also those behind the imports.
+        std::set<std::pair<std::string, std::string>> _seen; ///< The types that were looked at.
+    };
+
     /// Finds the facts of a file.
     class FactFinder
     {
@@ -200,6 +316,8 @@ namespace
             for (auto const index: std::views::iota(std::size_t { 0 }, file.resolved.bindings.size()))
                 _keys.emplace(file.resolved.bindings[index].node, index);
             shareHalves(file.resolved.file.statements);
+            _hasUnknownName = file.resolved.kind == typedtree::FileKind::Session && file.effects
+                              && UnknownNameSearch { file, imported }.run();
         }
 
         [[nodiscard]] OpenFactsOfFile run()
@@ -385,7 +503,7 @@ namespace
             if (_file.resolved.bindings[key].kind == BindingKind::Value && value != _file.typeOf.end()
                 && !canHoldCode(_file.types, value->second))
                 _plain.insert(key);
-            else if (hasWrongEffects(_file, binding))
+            else if (_hasUnknownName || hasWrongEffects(_file, binding))
                 _unknown.insert(key);
             auto walk = BodyWalk { _file, _imported };
             walk.visit(code);
@@ -446,14 +564,18 @@ namespace
         TypedFile const& _file;
         ModuleExports const& _imported;
         std::unordered_map<syntax::NodeId, std::size_t> _keys; ///< By ResolvedBinding::node.
-        Uses _users;              ///< For each definition those whose code has it.
-        Uses _givers;             ///< For each definition those that can give it out.
-        Definitions _waiting;     ///< Those with something that waits for a proof.
-        Definitions _further;     ///< Those with ModuleValue::furtherEffects.
-        Definitions _unknown;     ///< Those where that is not known.
-        Definitions _plain;       ///< The values that hold no code.
-        Definitions _conditioned; ///< Those with conditions.
-        Definitions _ofOthers;    ///< See OpenFacts::isOfOthers.
+        Uses _users;          ///< For each definition those whose code has it.
+        Uses _givers;         ///< For each definition those that can give it out.
+        Definitions _waiting; ///< Those with something that waits for a proof.
+        Definitions _further; ///< Those with ModuleValue::furtherEffects.
+        Definitions _unknown; ///< Those where that is not known.
+        Definitions _plain;   ///< The values that hold no code.
+        /// Whether this is a part of a session with the name of an effect that does not exist, see
+        /// UnknownNameSearch. Then nobody follows which of its names can run such code: each that holds code
+        /// can.
+        bool _hasUnknownName = false;
+        Definitions _conditioned;                                ///< Those with conditions.
+        Definitions _ofOthers;                                   ///< See OpenFacts::isOfOthers.
         std::map<std::size_t, typedtree::EffectSet> _undeclared; ///< See ModuleValue::undeclared.
     };
 } // namespace
