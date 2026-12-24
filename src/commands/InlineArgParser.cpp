@@ -308,6 +308,10 @@ bool wantsSystemProgram(CommandDescription const& command, std::span<CommandWord
 {
     if (!command.systemProgram)
         return false;
+    // The program of the system takes a word for what it looks like, so it gets no value that could be taken
+    // for an option or for another part of its syntax. The command then says itself what it does not know.
+    if (std::ranges::any_of(words, &CommandWord::readsLikeSyntax))
+        return false;
     if (command.systemProgram->refuses != nullptr)
         return command.systemProgram->refuses(words);
     return findUnknownWord(command, words).has_value();

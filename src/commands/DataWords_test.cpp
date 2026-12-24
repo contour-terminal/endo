@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+// A word that comes from a value is never an option, never `--`, and never the `-` for standard input.
+// These run in a file system in memory and with processes that only note what they are sent.
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <commands/InlineArgParser.hpp>
+#include <commands/TestServices.hpp>
+
+using namespace endo::commands;
+using namespace endo::commands::testing;
+
+namespace
+{
+
+/// A word as the source writes it.
+CommandWord written(std::string_view text)
+{
+    return { .text = std::string { text } };
+}
+
+/// A word that comes from a value.
+CommandWord data(std::string_view text)
+{
+    return { .text = std::string { text }, .origin = WordOrigin::Data };
+}
+
+/// The files that a test begins with, each with its name as its content.
+void createFiles(Services& services, std::vector<std::string> const& paths)
+{
+    for (auto const& path: paths)
+        REQUIRE(services.files.writeFile(path, path).has_value());
+}
+
+/// What is said behind an error if one of the words that are data looks like an option.
+std::string noteOn(std::string_view command, std::string_view word)
+{
+    return std::string { command } + ": '" + std::string { word }
+           + "' comes from a value, so it is no option; to pass options, write ...[\"" + std::string { word }
+           + "\"]\n";
+}
+
+} // namespace
+
+TEST_CASE("data words: rm takes them for names", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "/-rf", "/keep", "/d/file" });
+    CHECK(runWords(services, std::vector { written("rm"), data("/-rf") }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/-rf"));
+    CHECK(services.files.exists("/keep"));
+
+    // `-r` from a value removes no directory.
+    createFiles(services, { "/-r" });
+    CHECK(runWords(services, std::vector { written("rm"), data("-r"), written("/d") }).exitCode == 1);
+    CHECK(services.files.exists("/d/file"));
+    CHECK(runWords(services, std::vector { written("rm"), written("-r"), written("/d") }) == Outcome {});
+    CHECK_FALSE(services.files.exists("/d/file"));
+}
+
+TEST_CASE("data words: a command says why one that looks like an option was none", "[commands]")
+{
+    auto services = Services {};
+    auto const missing = runWords(services, std::vector { written("ls"), data("-l") });
+    CHECK(missing.exitCode != 0);
+    CHECK(missing.errors.ends_with(noteOn("ls", "-l")));
+    // Without an error there is nothing to explain.
+    CHECK(runWords(services, std::vector { written("mkdir"), data("--help") }) == Outcome {});
+    CHECK(services.files.isDirectory("--help"));
+    // A written option is explained by nothing.
+    CHECK_FALSE(runWords(services, std::vector { written("rm"), written("-z") }).errors.contains("value"));
+}
+
+TEST_CASE("data words: `-` is a file, not the standard input", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.files.writeFile("-", "a").has_value());
+    CHECK(runWords(services, std::vector { written("cat"), data("-") }, "b") == Outcome { .output = "a" });
+    CHECK(runWords(services, std::vector { written("cat"), written("-") }, "b") == Outcome { .output = "b" });
+    CHECK(runWords(services, std::vector { written("head"), data("-") }, "b").output.starts_with("a"));
+}
+
+TEST_CASE("data words: only a written option counts", "[commands]")
+{
+    auto services = Services {};
+    CHECK(runWords(services, std::vector { written("echo"), data("-n"), data("x") })
+          == Outcome { .output = "-n x\n" });
+    CHECK(runWords(services, std::vector { written("echo"), written("-n"), data("-e") })
+          == Outcome { .output = "-e" });
+    CHECK(runWords(services, std::vector { written("echo"), data("--help") })
+          == Outcome { .output = "--help\n" });
+
+    REQUIRE(services.files.writeFile("/t", "-v\nx\n").has_value());
+    CHECK(runWords(services, std::vector { written("grep"), data("-v"), written("/t") })
+          == Outcome { .output = "-v\n" });
+    CHECK(runWords(services, std::vector { written("grep"), written("-e"), data("-v"), written("/t") })
+          == Outcome { .output = "-v\n" });
+
+    REQUIRE(services.files.writeFile("-3", "1\n2\n3\n").has_value());
+    CHECK(runWords(services, std::vector { written("head"), written("-n"), data("2"), data("-3") })
+          == Outcome { .output = "1\n2\n" });
+}
+
+TEST_CASE("data words: find takes none for a part of its expression", "[commands]")
+{
+    auto services = Services {};
+    createFiles(services, { "-x/-delete" });
+    auto const found =
+        runWords(services, std::vector { written("find"), data("-x"), written("-name"), data("-delete") });
+    CAPTURE(found.output, found.errors);
+    // The file system in memory writes the path from its root.
+    CHECK(found.exitCode == 0);
+    CHECK(found.errors.empty());
+    CHECK(found.output.ends_with("-x/-delete\n"));
+    CHECK(services.files.exists("-x/-delete"));
+
+    for (auto const* const word: { "-delete", "!", "(" })
+    {
+        CAPTURE(word);
+        auto const refused = runWords(services, std::vector { written("find"), written("."), data(word) });
+        CHECK(refused.exitCode == 1);
+        CHECK(refused.errors.starts_with(std::string { "find: unexpected argument '" } + word + "'\n"));
+    }
+    CHECK(services.files.exists("-x/-delete"));
+}
+
+TEST_CASE("data words: kill takes no signal and no process group from a value", "[commands]")
+{
+    auto services = Services {};
+    auto const refused = runWords(services, std::vector { written("kill"), data("-9"), data("12") });
+    CHECK(refused.exitCode == 1);
+    CHECK(refused.errors.starts_with("kill: '-9' is no process\n"));
+    // The other operand is a process all the same, and it gets the signal that is sent without an option.
+    REQUIRE(services.processes.sentSignals().size() == 1);
+    CHECK(services.processes.sentSignals().front().first == 12);
+    CHECK(services.processes.sentSignals().front().second == 15);
+
+    CHECK(runWords(services, std::vector { written("kill"), written("-s"), data("KILL"), data("13") })
+          == Outcome {});
+    REQUIRE(services.processes.sentSignals().size() == 2);
+    CHECK(services.processes.sentSignals().back().second == 9);
+}
+
+TEST_CASE("data words: cd takes `-` for a directory", "[commands]")
+{
+    auto services = Services {};
+    REQUIRE(services.environment.set("OLDPWD", "/old").has_value());
+    CHECK(runWords(services, std::vector { written("cd"), data("-") }) == Outcome {});
+    CHECK(services.environment.get("PWD").value_or("").ends_with("-"));
+}
+
+TEST_CASE("data words: no program of the system takes over if one could be taken for an option", "[commands]")
+{
+    for (auto const& [name, option]: { std::pair { "grep", "-P" }, std::pair { "find", "-exec" } })
+    {
+        CAPTURE(name);
+        auto const& command = *findCommand(name);
+        CHECK(wantsSystemProgram(command, std::vector { written(option), data("x") }));
+        CHECK_FALSE(wantsSystemProgram(command, std::vector { written(option), data("-r") }));
+        CHECK_FALSE(wantsSystemProgram(command, std::vector { written(option), data("!") }));
+    }
+}

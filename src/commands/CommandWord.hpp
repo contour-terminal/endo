@@ -51,6 +51,15 @@ struct CommandWord
         return origin == WordOrigin::Written && text == word;
     }
 
+    /// @return Whether it is data that reads like an option, or like another part of a command's syntax: a
+    /// program of the system, which knows no origin, would take it for that.
+    [[nodiscard]] bool readsLikeSyntax() const noexcept
+    {
+        return origin == WordOrigin::Data
+               && ((text.size() > 1 && text.starts_with('-')) || text == "!" || text == "(" || text == ")"
+                   || text == ",");
+    }
+
     /// Whether two are the same text of the same origin.
     [[nodiscard]] bool operator==(CommandWord const&) const = default;
 };

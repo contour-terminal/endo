@@ -144,7 +144,9 @@ namespace
         /// Consume leading path arguments (anything before first predicate/operator token).
         void parsePaths()
         {
-            while (!atEnd() && !isExpressionToken(word()))
+            // Data that reads like a predicate is a path only as the first one: `find (dir)`, but `find .
+            // (name)` was not meant to name a second directory.
+            while (!atEnd() && !isExpressionToken(word()) && (_pos == 0 || !word().readsLikeSyntax()))
             {
                 _options.searchPaths.emplace_back(std::string(current()));
                 advance();
@@ -283,6 +285,9 @@ namespace
                 return expr;
             }
 
+            if (word().origin == commands::WordOrigin::Data)
+                return std::unexpected(std::format("unexpected argument '{}'", current()));
+
             return parsePredicate();
         }
 
@@ -292,9 +297,7 @@ namespace
             if (atEnd())
                 return std::unexpected("Expected predicate, got end of arguments");
 
-            // What is written is a predicate; data never is one.
-            auto const token =
-                word().origin == commands::WordOrigin::Written ? current() : std::string_view {};
+            auto const token = current();
 
             // -name PATTERN
             if (token == "-name" || token == "-iname")

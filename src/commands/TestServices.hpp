@@ -146,7 +146,16 @@ class Services
                                               core::platform::NativeHandle output,
                                               core::platform::NativeHandle errors)
     {
-        auto const* const command = findCommand(arguments.front());
+        return runWords(endo::commands::writtenWords(arguments), input, output, errors);
+    }
+
+    /// The same with words that say where they come from.
+    std::pair<int, platform::WriteResult> runWords(std::span<CommandWord const> arguments,
+                                                   core::platform::NativeHandle input,
+                                                   core::platform::NativeHandle output,
+                                                   core::platform::NativeHandle errors)
+    {
+        auto const* const command = findCommand(arguments.front().text);
         if (command == nullptr)
             return { -1, platform::WriteResult::Failed };
         auto context = Context { .files = *fileSystem,
@@ -165,7 +174,7 @@ class Services
                                  .stop = stop,
                                  .shell = shell,
                                  .variablesToChange = variablesToChange };
-        auto const exitCode = runCommand(*command, context, endo::commands::writtenWords(arguments));
+        auto const exitCode = runCommand(*command, context, arguments);
         return { exitCode, context.written };
     }
 
@@ -212,6 +221,23 @@ inline Outcome runWith(Services& services, Arguments const& arguments, std::stri
     REQUIRE(platform::writeAll(input->writer(), inputText) == platform::WriteResult::Complete);
     input->closeWriter();
     auto const exitCode = services.run(arguments, input->reader(), output->writer(), errors->writer()).first;
+    output->closeWriter();
+    errors->closeWriter();
+    return { .exitCode = exitCode, .output = readAll(*output), .errors = readAll(*errors) };
+}
+
+/// The same with words that say where they come from.
+inline Outcome runWords(Services& services,
+                        std::span<CommandWord const> arguments,
+                        std::string_view inputText = {})
+{
+    auto const input = newPipe();
+    auto const output = newPipe();
+    auto const errors = newPipe();
+    REQUIRE(platform::writeAll(input->writer(), inputText) == platform::WriteResult::Complete);
+    input->closeWriter();
+    auto const exitCode =
+        services.runWords(arguments, input->reader(), output->writer(), errors->writer()).first;
     output->closeWriter();
     errors->closeWriter();
     return { .exitCode = exitCode, .output = readAll(*output), .errors = readAll(*errors) };

@@ -101,6 +101,7 @@ if(ENDO_TESTING)
     add_executable(test-endo-commands
         test_main.cpp
         CatRenderMode_test.cpp
+        DataWords_test.cpp
         Files_test.cpp
         FindExpression_test.cpp
         GrepCommand_test.cpp

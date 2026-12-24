@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <format>
 #include <iterator>
 #include <span>
 #include <string_view>
@@ -377,9 +378,31 @@ CommandDescription const* findCommand(std::string_view name) noexcept
     return row != std::ranges::end(Commands) && row->name == name ? row : nullptr;
 }
 
+namespace
+{
+    /// Says why a value that looks like an option was none, since whoever wrote the command may have meant
+    /// one.
+    /// @param context Where to say it.
+    /// @param arguments The command's name, then its arguments.
+    void noteDataThatLooksLikeAnOption(Context& context, std::span<CommandWord const> arguments)
+    {
+        auto const word = std::ranges::find_if(arguments.subspan(1), [](CommandWord const& each) {
+            return each.origin == WordOrigin::Data && each.text.size() > 1 && each.text.starts_with('-');
+        });
+        if (word != arguments.end())
+            context.error(
+                std::format("{0}: '{1}' comes from a value, so it is no option; to pass options, write "
+                            "...[\"{1}\"]",
+                            arguments.front().text,
+                            word->text));
+    }
+} // namespace
+
 int runCommand(CommandDescription const& command, Context& context, std::span<CommandWord const> arguments)
 {
     auto const exitCode = command.run(context, arguments);
+    if (context.wroteError)
+        noteDataThatLooksLikeAnOption(context, arguments);
     return context.written == platform::WriteResult::Stopped ? StoppedExitCode : exitCode;
 }
 
