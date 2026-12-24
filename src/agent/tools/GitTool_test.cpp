@@ -138,3 +138,37 @@ TEST_CASE("GitTool.missing_subcommand", "[agent][tools]")
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().message.find("subcommand") != std::string::npos);
 }
+
+TEST_CASE("GitTool.arguments_cannot_start_another_command", "[agent][tools]")
+{
+    auto capturedCommand = std::string {};
+    auto tool = GitTool(makeCapturingCallback(capturedCommand));
+
+    auto const args = nlohmann::json {
+        { "subcommand", "status" },
+        { "args", nlohmann::json::array({ ";", "rm", "-rf", "it's" }) },
+    };
+    REQUIRE(tool.execute(args).has_value());
+    CHECK(capturedCommand == R"(git status ";" rm -rf "it's")");
+}
+
+TEST_CASE("GitTool.git_can_be_something_else", "[agent][tools]")
+{
+    auto const run = [](std::string const&, std::chrono::milliseconds) {
+        return ShellExecResult {};
+    };
+    auto const project = ProjectFolder { "/nowhere/home/project", "/nowhere/home" };
+    auto const usual = GitTool {
+        run, { .meaningOf = [](std::string_view) { return NameMeaning::Command; }, .project = project }
+    };
+    auto const other = GitTool {
+        run, { .meaningOf = [](std::string_view) { return NameMeaning::Unknown; }, .project = project }
+    };
+    auto const status = nlohmann::json { { "subcommand", "status" } };
+    CHECK(usual.classifyRisk(status) == ToolRisk::ReadOnly);
+    CHECK(other.classifyRisk(status) == ToolRisk::Unknown);
+    CHECK(GitTool { run }.classifyRisk(status) == ToolRisk::Unknown);
+    auto const commit = nlohmann::json { { "subcommand", "commit" } };
+    CHECK(usual.classifyRisk(commit) == ToolRisk::Mutating);
+    CHECK(other.classifyRisk(commit) == ToolRisk::Unknown);
+}

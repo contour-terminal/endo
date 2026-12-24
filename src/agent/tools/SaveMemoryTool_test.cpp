@@ -139,6 +139,24 @@ TEST_CASE("SaveMemoryTool.rejects_path_traversal", "[agent][tools]")
     CHECK(result.error().message.find("path separators") != std::string::npos);
 }
 
+TEST_CASE("SaveMemoryTool.writes_only_its_own_file", "[agent][tools]")
+{
+    auto const home = TempHome {};
+    auto tool = SaveMemoryTool {};
+    for (auto const& name: { std::string { "a:b" }, std::string { "a\\b" }, std::string { "a\0b", 3 } })
+        CHECK_FALSE(tool.execute({ { "filename", name }, { "content", "x" } }).has_value());
+
+    std::filesystem::create_directories(home.memoryDir());
+    auto const other = home.memoryDir() / "other";
+    std::ofstream { other } << "mine";
+    auto error = std::error_code {};
+    std::filesystem::create_symlink(other, home.memoryDir() / "link.md", error);
+    if (error)
+        SKIP("no symbolic links here");
+    CHECK_FALSE(tool.execute({ { "filename", "link" }, { "content", "x" } }).has_value());
+    CHECK(home.readFile(other) == "mine");
+}
+
 TEST_CASE("SaveMemoryTool.missing_filename", "[agent][tools]")
 {
     auto tool = SaveMemoryTool {};

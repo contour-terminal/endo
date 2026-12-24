@@ -4,6 +4,7 @@
 #include <print>
 #include <string>
 
+#include <agent/Types.hpp>
 #include <agent/tracing/TraceReplay.hpp>
 #include <nlohmann/json.hpp>
 
@@ -136,7 +137,7 @@ auto runTraceReplay(std::string_view traceFilePath) -> int
             auto argsStr = std::string {};
             if (doc.contains("arguments") && !doc["arguments"].is_null())
             {
-                argsStr = doc["arguments"].dump();
+                argsStr = dumpJson(doc["arguments"]);
                 if (argsStr.size() > 80)
                     argsStr = argsStr.substr(0, 77) + "...";
             }

@@ -149,31 +149,34 @@ namespace
             config.maxFiles = node["max_files"].as<size_t>();
     }
 
-    /// @brief Emits a provider section containing only api_key and api_key_env.
+    /// @brief Puts the key of a provider into the settings, and leaves everything else in its section as it
+    /// is.
     ///
-    /// @param emitter       YAML emitter to write to.
-    /// @param sectionName   Provider section name (e.g. "claude", "openai").
-    /// @param apiKey        Stored API key (empty = not set).
-    /// @param apiKeyEnv     Environment variable name for API key lookup.
+    /// @param root              All settings, a map.
+    /// @param sectionName       Provider section name (e.g. "claude", "openai").
+    /// @param apiKey            Stored API key (empty = not set).
+    /// @param apiKeyEnv         Environment variable name for API key lookup.
     /// @param defaultApiKeyEnv  Default environment variable name (to skip if unchanged).
-    void emitProviderKeys(YAML::Emitter& emitter,
-                          std::string_view sectionName,
-                          std::string const& apiKey,
-                          std::string const& apiKeyEnv,
-                          std::string const& defaultApiKeyEnv)
+    void setProviderKeys(YAML::Node& root,
+                         std::string const& sectionName,
+                         std::string const& apiKey,
+                         std::string const& apiKeyEnv,
+                         std::string const& defaultApiKeyEnv)
     {
-        auto const hasApiKey = !apiKey.empty();
-        auto const hasCustomApiKeyEnv = apiKeyEnv != defaultApiKeyEnv;
+        auto const existing = root[sectionName];
+        auto section =
+            existing && existing.IsMap() ? YAML::Clone(existing) : YAML::Node { YAML::NodeType::Map };
+        section.remove("api_key");
+        section.remove("api_key_env");
+        if (!apiKey.empty())
+            section["api_key"] = apiKey;
+        if (apiKeyEnv != defaultApiKeyEnv)
+            section["api_key_env"] = apiKeyEnv;
 
-        if (!hasApiKey && !hasCustomApiKeyEnv)
-            return;
-
-        emitter << YAML::Key << std::string(sectionName) << YAML::Value << YAML::BeginMap;
-        if (hasApiKey)
-            emitter << YAML::Key << "api_key" << YAML::Value << apiKey;
-        if (hasCustomApiKeyEnv)
-            emitter << YAML::Key << "api_key_env" << YAML::Value << apiKeyEnv;
-        emitter << YAML::EndMap;
+        if (section.size() == 0)
+            root.remove(sectionName);
+        else
+            root[sectionName] = section;
     }
 } // namespace
 
@@ -264,26 +267,28 @@ auto saveAgentConfig(AgentConfig const& config, std::filesystem::path const& pat
     {
         (void) std::filesystem::create_directories(path.parent_path());
 
-        auto emitter = YAML::Emitter {};
-        emitter << YAML::BeginMap;
+        // The user writes the other settings into the same file. A file that cannot be read is not replaced.
+        auto root = std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node {};
+        if (root.IsNull())
+            root = YAML::Node { YAML::NodeType::Map };
+        if (!root.IsMap())
+            return std::format("Not a file with settings: {}", path.string());
 
         auto const defaults = AgentConfig {};
+        setProviderKeys(
+            root, "claude", config.claude.apiKey, config.claude.apiKeyEnv, defaults.claude.apiKeyEnv);
+        setProviderKeys(
+            root, "openai", config.openai.apiKey, config.openai.apiKeyEnv, defaults.openai.apiKeyEnv);
+        setProviderKeys(root,
+                        "openai_compat",
+                        config.openaiCompat.apiKey,
+                        config.openaiCompat.apiKeyEnv,
+                        defaults.openaiCompat.apiKeyEnv);
+        setProviderKeys(
+            root, "gemini", config.gemini.apiKey, config.gemini.apiKeyEnv, defaults.gemini.apiKeyEnv);
 
-        // Only persist API keys and custom api_key_env — all other settings
-        // belong in init.endo and are session-only at runtime.
-        emitProviderKeys(
-            emitter, "claude", config.claude.apiKey, config.claude.apiKeyEnv, defaults.claude.apiKeyEnv);
-        emitProviderKeys(
-            emitter, "openai", config.openai.apiKey, config.openai.apiKeyEnv, defaults.openai.apiKeyEnv);
-        emitProviderKeys(emitter,
-                         "openai_compat",
-                         config.openaiCompat.apiKey,
-                         config.openaiCompat.apiKeyEnv,
-                         defaults.openaiCompat.apiKeyEnv);
-        emitProviderKeys(
-            emitter, "gemini", config.gemini.apiKey, config.gemini.apiKeyEnv, defaults.gemini.apiKeyEnv);
-
-        emitter << YAML::EndMap;
+        auto emitter = YAML::Emitter {};
+        emitter << root;
 
         // Atomic write: write to .tmp, then rename
         auto const tmpPath = std::filesystem::path(path.string() + ".tmp");
@@ -319,6 +324,48 @@ auto saveAgentConfig(AgentConfig const& config) -> std::optional<std::string>
 
     auto const path = *configDir / "endo" / "agent.yml";
     return saveAgentConfig(config, path);
+}
+
+namespace
+{
+    /// What can be chosen for a provider.
+    struct ProviderChoices
+    {
+        std::string* model = nullptr;         ///< Null for an unknown provider.
+        ThinkingMode* thinkingMode = nullptr; ///< The same.
+    };
+
+    auto choicesOf(AgentConfig& config, std::string_view provider) -> ProviderChoices
+    {
+        auto const of = [](auto& settings) {
+            return ProviderChoices { .model = &settings.model, .thinkingMode = &settings.thinkingMode };
+        };
+        if (provider == "claude")
+            return of(config.claude);
+        if (provider == "openai")
+            return of(config.openai);
+        if (provider == "openai_compat")
+            return of(config.openaiCompat);
+        if (provider == "gemini")
+            return of(config.gemini);
+        if (provider == "copilot")
+            return of(config.copilot);
+        return {};
+    }
+} // namespace
+
+auto setProviderModel(AgentConfig& config, std::string_view provider, std::string model) -> bool
+{
+    auto const choices = choicesOf(config, provider);
+    if (choices.model == nullptr)
+        return false;
+    *choices.model = std::move(model);
+    return true;
+}
+
+auto thinkingModeOf(AgentConfig& config, std::string_view provider) -> ThinkingMode*
+{
+    return choicesOf(config, provider).thinkingMode;
 }
 
 } // namespace endo::agent

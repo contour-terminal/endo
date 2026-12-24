@@ -303,7 +303,18 @@ class PromptComponent: public core::tui::Component
         ClearScreen,    ///< User requested screen clear (Ctrl+L).
         CommandPalette, ///< User pressed Ctrl+Shift+P to open the command palette.
         NewPrompt,      ///< User requested a new prompt without executing current input.
+        AgentMode,      ///< User pressed the key for the agent, see AgentKey.
     };
+
+    /// @brief What the key `#` in an empty line and InputFieldAction::AgentMode do.
+    enum class AgentKey : std::uint8_t
+    {
+        None,       ///< `#` is a character as any other.
+        StartsMode, ///< They give Action::AgentMode.
+    };
+
+    /// @param key What the key for the agent does.
+    void setAgentKey(AgentKey key) noexcept { _agentKey = key; }
 
     /// @brief Processes an input event and returns the action.
     [[nodiscard]] Action processInput(core::tui::InputEvent const& event);
@@ -563,6 +574,8 @@ class PromptComponent: public core::tui::Component
                                                       int cellPixelHeight,
                                                       int contentWidthCols,
                                                       core::tui::RgbColor bgColor) const;
+
+    AgentKey _agentKey = AgentKey::None; ///< See setAgentKey().
 };
 
 } // namespace endo

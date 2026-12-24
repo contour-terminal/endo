@@ -54,6 +54,14 @@ class AgentTool
     {
         return riskLevel();
     }
+
+    /// @brief Tells what the user has to know before allowing a call, and cannot see in its arguments.
+    /// @param arguments The tool call arguments.
+    /// @return Such as where a path really leads; empty if there is nothing to tell.
+    [[nodiscard]] virtual auto noteForUser(nlohmann::json const& /*arguments*/) const -> std::string
+    {
+        return {};
+    }
 };
 
 } // namespace endo::agent

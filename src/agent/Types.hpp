@@ -16,6 +16,15 @@
 namespace endo::agent
 {
 
+/// Writes JSON whose texts can have come from anywhere, such as the output of a program.
+/// @param json The value.
+/// @param indent The spaces of each level; -1 for one line.
+/// @return The JSON. Bytes that are no UTF-8 are replaced; without this, dump() would throw.
+[[nodiscard]] inline auto dumpJson(nlohmann::json const& json, int indent = -1) -> std::string
+{
+    return json.dump(indent, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 /// Role of a participant in a chat conversation.
 enum class Role : uint8_t
 {

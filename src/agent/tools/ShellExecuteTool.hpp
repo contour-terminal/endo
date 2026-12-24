@@ -4,7 +4,9 @@
 #include <chrono>
 #include <functional>
 #include <string>
+#include <vector>
 
+#include <agent/ProjectFolder.hpp>
 #include <agent/tools/AgentTool.hpp>
 
 namespace endo::agent
@@ -38,16 +40,24 @@ class ShellExecuteTool final: public AgentTool
   public:
     /// @brief Constructs a shell execution tool with the given callback.
     /// @param executeCallback Callback that performs the actual command execution.
-    explicit ShellExecuteTool(ShellExecuteCallback executeCallback);
+    /// @param place Where the commands run. Without it, every command is asked
+    /// about.
+    /// @param blockedPatterns Texts that no command may contain, see PermissionConfig::blockedPatterns.
+    explicit ShellExecuteTool(ShellExecuteCallback executeCallback,
+                              CommandPlace place = {},
+                              std::vector<std::string> blockedPatterns = {});
 
     [[nodiscard]] auto name() const noexcept -> std::string_view override;
     [[nodiscard]] auto definition() const -> ToolDefinition override;
     [[nodiscard]] auto execute(nlohmann::json const& arguments)
         -> std::expected<ToolResult, ToolError> override;
     [[nodiscard]] auto classifyRisk(nlohmann::json const& arguments) const -> ToolRisk override;
+    [[nodiscard]] auto noteForUser(nlohmann::json const& arguments) const -> std::string override;
 
   private:
     ShellExecuteCallback _executeCallback;
+    CommandPlace _place;
+    std::vector<std::string> _blockedPatterns;
 };
 
 } // namespace endo::agent

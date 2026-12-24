@@ -74,7 +74,18 @@ auto ToolRegistry::execute(ToolCall const& call) const -> ToolResult
         };
     }
 
-    auto result = tool->execute(call.arguments);
+    // The arguments come from the model. A tool that reads one of another type than it expects throws.
+    auto result = [&]() -> std::expected<ToolResult, ToolError> {
+        try
+        {
+            return tool->execute(call.arguments);
+        }
+        catch (nlohmann::json::exception const& error)
+        {
+            return std::unexpected(
+                ToolError { .message = std::format("Invalid arguments: {}", error.what()) });
+        }
+    }();
     if (!result.has_value())
     {
         return ToolResult {

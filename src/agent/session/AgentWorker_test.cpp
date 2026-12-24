@@ -225,6 +225,9 @@ class AskUserMockProvider final: public LlmProvider
   public:
     std::string finalResponseText = "Got user answer";
 
+    /// @return How often the model was called.
+    [[nodiscard]] auto calls() const -> int { return _callCount.load(std::memory_order_relaxed); }
+
     [[nodiscard]] auto generate(std::span<ChatMessage const> /*messages*/,
                                 std::span<ToolDefinition const> /*tools*/,
                                 StreamCallback streamCb)
@@ -387,4 +390,49 @@ TEST_CASE("AgentWorker.ask_user_cancellation_during_wait", "[agent][worker][ask_
     CHECK(gotCompletion);
 
     worker.stop();
+}
+
+TEST_CASE("AgentWorker.a_question_ends_with_the_turn", "[agent][worker][permissions]")
+{
+    auto outbound = core::platform::MessageQueue<FromAgentMessage> {};
+    auto provider = AskUserMockProvider {};
+    auto session = AgentSession(provider);
+    auto worker = AgentWorker(session, outbound);
+    auto const ask = worker.makePermissionCallback();
+    auto decision = std::atomic { PermissionDecision::Approved };
+    auto registry = ToolRegistry {};
+    registry.registerTool(std::make_unique<AskUserTool>([&](UserQuestion const&) {
+        decision = ask(PermissionPrompt {});
+        return UserAnswer { .cancelled = true };
+    }));
+    session.setToolRegistry(&registry);
+
+    worker.start();
+    worker.inbound().push(UserPromptMessage { .text = "go" });
+    auto isAsked = false;
+    while (!isAsked)
+    {
+        auto const message = outbound.popFor(std::chrono::seconds(60));
+        REQUIRE(message.has_value());
+        isAsked = std::holds_alternative<PermissionRequest>(*message);
+    }
+
+    // Nobody answers.
+    SECTION("the turn is cancelled")
+    {
+        worker.cancel();
+        auto isComplete = false;
+        while (!isComplete)
+        {
+            auto const message = outbound.popFor(std::chrono::seconds(60));
+            REQUIRE(message.has_value());
+            isComplete = std::holds_alternative<CompletionMessage>(*message);
+        }
+    }
+    SECTION("the worker is stopped")
+    {
+    }
+    worker.stop();
+    CHECK(decision == PermissionDecision::Cancelled);
+    CHECK(provider.calls() == 1);
 }

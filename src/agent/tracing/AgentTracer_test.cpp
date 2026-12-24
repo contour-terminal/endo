@@ -534,7 +534,7 @@ TEST_CASE("resolveTraceLogDirectory.returns_project_dir_in_git_repo", "[agent]")
     CHECK(dir.filename() == "trace-logs");
     CHECK(dir.parent_path().filename() == ".endo");
     // Verify the project root actually has .git
-    CHECK(std::filesystem::is_directory(dir.parent_path().parent_path() / ".git"));
+    CHECK(std::filesystem::exists(dir.parent_path().parent_path() / ".git"));
 }
 
 // ============================================================================

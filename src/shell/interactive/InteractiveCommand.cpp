@@ -29,6 +29,13 @@
 #include <vector>
 
 #include <commands/SystemText.hpp>
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+    #include <shell/agent/Models.hpp>
+    #include <shell/agent/PromptAgent.hpp>
+
+    #include <agent/AgentConfig.hpp>
+    #include <platform/Process.hpp>
+#endif
 #include <platform/InstallPaths.hpp>
 #include <platform/SystemInformation.hpp>
 
@@ -51,6 +58,17 @@ namespace
     using NativeTTY = WindowsTTY;
 #else
     using NativeTTY = RealTTY;
+#endif
+
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+    platform::ProcessManager& nativeProcesses()
+    {
+    #if defined(_WIN32)
+        return platform::WindowsProcessManager::instance();
+    #else
+        return platform::PosixProcessManager::instance();
+    #endif
+    }
 #endif
 
     /// The environment of a shell, with the variables that each one sets.
@@ -96,6 +114,10 @@ namespace
         auto around = Surroundings {};
         auto& [files, variables, directory, integration] = around;
         integration.setInteractive(true);
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+        // Before any config can change it.
+        auto const startPath = variables->get("PATH");
+#endif
 
         // Ctrl-C before the other signals, which the input line takes. The session before the input line,
         // which asks it about the language of the lines.
@@ -131,7 +153,11 @@ namespace
                                            .integration = integration,
                                            .environment = *variables,
                                            .workingDirectory = *directory,
-                                           .files = files } };
+                                           .files = files,
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+                                           .agentKey = PromptComponent::AgentKey::StartsMode
+#endif
+        } };
         if (!input.isReady())
         {
             std::println(stderr, "endo: this terminal cannot show a prompt");
@@ -139,12 +165,34 @@ namespace
         }
         // Before init.endo runs, which can ask for colors.
         (*session)->setColorScheme(input.colorScheme());
+        AgentMode* agent = nullptr;
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+        auto promptAgent = agentmode::PromptAgent { {
+            .terminal = input.terminal(),
+            .runtime = input.runtime(),
+            .workingDirectory = *directory,
+            .environment = *variables,
+            .files = files,
+            .startPath = startPath,
+            .processes = nativeProcesses(),
+            .endo = platform::executablePath(),
+            .loadConfig = [] { return agent::loadAgentConfig(); },
+            .openModels =
+                [](agent::AgentConfig const& settings) {
+                    return agentmode::ConfiguredModels::create(settings, {});
+                },
+            .isTerminalGone = &engine::hasHungUp,
+            .trace = options.agentTrace,
+        } };
+        agent = &promptAgent;
+#endif
         return InteractiveShell {
             { .input = input,
               .session = **session,
               .integration = integration,
               .tty = tty,
-              .clock = core::defaultSteadyClock() }
+              .clock = core::defaultSteadyClock(),
+              .agent = agent }
         }.run();
     }
 } // namespace

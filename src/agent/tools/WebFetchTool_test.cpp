@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <http/HttpClient.hpp>
+#include <http/LocalTcpListener.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <format>
+#include <future>
+#include <string>
 
 #include <agent/tools/WebFetchTool.hpp>
 
@@ -75,6 +81,45 @@ TEST_CASE("WebFetchTool.invalid_url_scheme_error", "[agent][tools]")
     auto const result = tool.execute(nlohmann::json { { "url", "ftp://example.com" } });
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().message.find("must start with http") != std::string::npos);
+}
+
+TEST_CASE("WebFetchTool.asks_about_each_address", "[agent][tools][permissions]")
+{
+    auto const httpClient = endo::http::HttpClient {};
+    auto const config = makeDefaultConfig();
+    auto const tool = WebFetchTool(httpClient, config);
+    CHECK(tool.classifyRisk({ { "url", "https://example.com" } }) == ToolRisk::Unknown);
+}
+
+TEST_CASE("WebFetchTool.follows_no_redirect", "[agent][tools][permissions]")
+{
+    auto listener = endo::http::LocalTcpListener {};
+    auto other = endo::http::LocalTcpListener {};
+    auto const port = listener.start();
+    auto const otherPort = other.start();
+    REQUIRE(port.has_value());
+    REQUIRE(otherPort.has_value());
+    auto const target = std::format("http://127.0.0.1:{}/there", *otherPort);
+    auto served = std::async(std::launch::async, [&] {
+        return listener.serveOnce(
+            std::chrono::seconds { 20 },
+            std::format(
+                "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                target));
+    });
+
+    auto const httpClient = endo::http::HttpClient {};
+    auto const response = httpClient.execute(
+        WebFetchTool::requestFor(std::format("http://127.0.0.1:{}/", *port), makeDefaultConfig()));
+    REQUIRE(served.get().has_value());
+    REQUIRE(response.has_value());
+    CHECK(response->statusCode == 302);
+    auto const told = WebFetchTool::redirectIn(*response);
+    REQUIRE(told.has_value());
+    CHECK(told->isError);
+    CHECK(told->content == "HTTP 302: the page has moved to " + target);
+    CHECK_FALSE(other.acceptConnection(std::chrono::seconds { 0 }).has_value());
+    CHECK_FALSE(WebFetchTool::redirectIn({ .statusCode = 200, .body = "", .headers = {} }).has_value());
 }
 
 TEST_CASE("WebFetchTool.htmlToMarkdown_headings", "[agent][tools]")
