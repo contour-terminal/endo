@@ -255,24 +255,29 @@ namespace
         return lines;
     }
 
-    /// @return What was found in a module, as a diagnostic about an import line.
-    [[nodiscard]] Diagnostic atLine(Diagnostic diagnostic, SourceRange const& line)
+    /// @param file The name of the file with the import line; empty for a typed line.
+    /// @return What was found in a module, as a diagnostic about that line.
+    [[nodiscard]] Diagnostic atLine(Diagnostic diagnostic, std::string const& file, SourceRange const& line)
     {
         diagnostic.message = std::format("{}:{}:{}: {}",
                                          diagnostic.file,
                                          diagnostic.range.line,
                                          diagnostic.range.column,
                                          diagnostic.message);
-        diagnostic.file.clear();
+        diagnostic.file = file;
         diagnostic.range = line;
         return diagnostic;
     }
 
-    [[nodiscard]] Diagnostic noticeAt(SourceRange const& line, std::string message, std::string hint = {})
+    /// @param file The same.
+    [[nodiscard]] Diagnostic noticeAt(std::string const& file,
+                                      SourceRange const& line,
+                                      std::string message,
+                                      std::string hint = {})
     {
         return { .severity = Severity::Note,
                  .message = std::move(message),
-                 .file = {},
+                 .file = file,
                  .range = line,
                  .hint = std::move(hint) };
     }
@@ -373,8 +378,12 @@ EarlierModules SessionModules::earlier(ReadImports const* read) const
 
 /// Tells once for each file that it is different from what is kept, also for those that a kept module needs.
 /// @param module A kept module, with the present text of its file.
-/// @param line The line that imports it.
-void SessionModules::noteChanges(ImportedModule const& module, SourceRange const& line, Loaded& loaded)
+/// @param file The name of the file that imports it.
+/// @param line The line there.
+void SessionModules::noteChanges(ImportedModule const& module,
+                                 std::string const& file,
+                                 SourceRange const& line,
+                                 Loaded& loaded)
 {
     auto left = std::vector { module.path };
     auto seen = std::set<std::filesystem::path> {};
@@ -392,7 +401,8 @@ void SessionModules::noteChanges(ImportedModule const& module, SourceRange const
                 : _files->readFile(path) == std::expected<std::string, std::string> { kept.source };
         if (!isSame && _shown.changes.insert(path).second)
             loaded.notices.push_back(
-                noticeAt(line,
+                noticeAt(file,
+                         line,
                          std::format("'{}' is different now; this shell keeps the version that it has read",
                                      pathForMessage(path)),
                          "start a new shell to use the new one"));
@@ -498,7 +508,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
         auto const& line = places[static_cast<std::size_t>(index)];
         if (auto const kept = _kept.find(module.path); kept != _kept.end())
         {
-            noteChanges(module, line, loaded);
+            noteChanges(module, file.name, line, loaded);
             modules.push_back(kept->second);
             isFaulty.push_back(false);
             continue;
@@ -522,7 +532,7 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
                                        [&](std::size_t needed) { return modules[needed].canChangeNames; }),
         };
         for (auto const& diagnostic: module.diagnostics.all())
-            loaded.diagnostics.push_back(atLine(diagnostic, line));
+            loaded.diagnostics.push_back(atLine(diagnostic, file.name, line));
         isFaulty.push_back(!tree || module.diagnostics.hasErrors());
         if (!isFaulty.back())
             loaded.newModules.push_back({ .module = result, .tree = *std::move(tree) });
@@ -545,8 +555,10 @@ SessionModules::Loaded SessionModules::load(syntax::File const& file,
             loaded.nameChangers.insert(module.name);
         if (isTyped && forLine.isFromWorkingDirectory(module.path)
             && _shown.places.insert(module.path).second)
-            loaded.notices.push_back(noticeAt(
-                line.range, std::format("the module '{}' is '{}'", line.name, pathForMessage(module.path))));
+            loaded.notices.push_back(
+                noticeAt(file.name,
+                         line.range,
+                         std::format("the module '{}' is '{}'", line.name, pathForMessage(module.path))));
     }
     if (haveErrors(loaded.diagnostics))
         loaded.newModules.clear();

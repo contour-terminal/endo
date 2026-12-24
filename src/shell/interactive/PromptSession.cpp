@@ -69,15 +69,6 @@ namespace
             return {};
         return &highlightColors;
     }
-
-    /// @param scope The names in scope.
-    /// @return Whether the user has defined a function of this name at the prompt.
-    bool isOwnFunction(frontend::PromptScope const& scope, std::string_view name)
-    {
-        return std::ranges::any_of(scope.names(), [&](frontend::VisibleName const& each) {
-            return each.name == name && each.layer == frontend::Layer::Prompt && each.type.contains("->");
-        });
-    }
 } // namespace
 
 /// Shows messages on the terminal, or keeps them while the prompt is there.
@@ -363,8 +354,11 @@ std::expected<std::unique_ptr<PromptSession>, std::string> PromptSession::create
             .messages = state->messages,
             .isTaken =
                 [self = state.get()](std::string_view name) {
-                    return engine::isCommand(name, *self->variables, self->services.files)
-                           || isOwnFunction(self->frontEnd.scope(), name);
+                    return engine::isCommand(name, *self->variables, self->services.files);
+                },
+            .isDefined =
+                [self = state.get()](std::string_view name, std::optional<frontend::Layer> besides) {
+                    return self->frontEnd.scope().isDefined(name, besides);
                 },
             .ask = [self = state.get()](std::string_view text) { return self->ask(text); },
         },

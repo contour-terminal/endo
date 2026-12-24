@@ -517,6 +517,16 @@ std::vector<VisibleName> PromptScope::names() const
     return names;
 }
 
+bool PromptScope::isDefined(std::string_view name, std::optional<Layer> besides) const
+{
+    if (_library.all().contains(name))
+        return true;
+    auto const known = _meanings.find(name);
+    return known != _meanings.end() && std::ranges::any_of(known->second, [&](auto const& meaning) {
+               return meaning.layer != besides;
+           });
+}
+
 std::vector<ReleasedDefinition> PromptScope::define(std::shared_ptr<ModuleInterface const> const& session,
                                                     std::span<std::string const> counted,
                                                     SessionUses uses,

@@ -457,6 +457,21 @@ TEST_CASE("Session files: the files of a config", "[frontend][prompt][files]")
           == "let twice (x: str): str = x + x\n");
 }
 
+TEST_CASE("Session files: the place of a notice", "[frontend][prompt][files]")
+{
+    auto test = TestConfig {};
+    test.files.addFile("/work/Tools.endo", "let old = 1\n");
+    test.files.addFile(TestConfig::Config, "# a comment\nimport Tools\n");
+    CHECK(test.run("import Tools") == "1-13");
+    test.files.addFile("/work/Tools.endo", "let new = 1\n");
+    auto const input = test.frontEnd.resolveConfig(TestConfig::Config)->read(test.frontEnd.openLayer());
+    REQUIRE(input.diagnostics().size() == 1);
+    auto const& notice = input.diagnostics().front();
+    CHECK(notice.message.starts_with("'/work/Tools.endo' is different now"));
+    CHECK(notice.file == TestConfig::Config);
+    CHECK(notice.range.line == 2);
+}
+
 TEST_CASE("Session files: what a config runs is what was read", "[frontend][prompt][files]")
 {
     auto test = TestConfig {};

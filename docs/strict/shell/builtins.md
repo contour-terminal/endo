@@ -1429,9 +1429,11 @@ require explicit trust approval. The `dirconfig` command manages this trust data
 
 If no path is given, defaults to `.local-env.endo` in the current directory.
 
-`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, with
-those that hide a command at the end, and asks `y/N`; without a terminal it needs `--yes`. The
-approval ends if the file changes, or a module that it imports. More is on the page
+`dirconfig` is for the prompt only. `dirconfig allow` shows the names that the file defines, first the
+environment variables and what hides a command or an earlier name, and asks `y/N`; without a terminal
+it needs `--yes`. The names do not tell all that the file does, so read it first. The approval ends if
+the file changes, or a module that it imports. If a module has changed since the shell read it,
+`allow` refuses: start a new shell, and allow it there. More is on the page
 [Moving to the New Language](../migration.md#directory-configurations).
 
 **Subcommands:**
@@ -1442,6 +1444,7 @@ approval ends if the file changes, or a module that it imports. More is on the p
 | `deny [path]` | Deny a directory config |
 | `revoke [path]` | Remove the trust entry for a directory config |
 | `list` | List all registered directory config trust entries |
+| `status` | Tell which directory configs count here, and whether they are active |
 | `reload` | Reload all directory configs |
 
 **Options:**

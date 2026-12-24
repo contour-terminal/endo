@@ -362,6 +362,8 @@ struct Fixture
                              .requests = around.requests,
                              .messages = messages,
                              .isTaken = [](std::string_view name) { return name == "ls"; },
+                             .isDefined = [](std::string_view name,
+                                             auto /*besides*/) { return name == "mine"; },
                              .ask =
                                  [this](std::string_view text) {
                                      asked = text;
@@ -738,11 +740,11 @@ TEST_CASE("SessionFiles.a_stranger_controls_no_terminal")
           == std::format("endo: '{}'\nendo: it runs commands, and can change variables and settings of the "
                          "shell; the programs that it runs are not checked\n"
                          "endo: read the file before you agree\nIt defines:\n"
-                         "  x\uFFFD[2J: unit -> i64\n"
+                         "  ls: unit -> i64   <- hides the command or function of this name\n"
                          "  PATH: environment variable\n"
+                         "  x\uFFFD[2J: unit -> i64\n"
                          "  same: unit -> i64\n"
                          "  sa\uFFFDme: unit -> i64\n"
-                         "  ls: unit -> i64   <- hides the command or function of this name\n"
                          "Trust it as it is now, and run it? [y/N] ",
                          (home / "a" / DirectoryConfigName).string()));
 #if !defined(_WIN32)
@@ -861,7 +863,8 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     }
     CHECK(asked.contains("name39: "));
     CHECK_FALSE(asked.contains("name40: "));
-    CHECK(asked.contains("  and 10 more that hide nothing\n  ls: "));
+    CHECK(asked.contains("It defines:\n  ls: "));
+    CHECK(asked.contains("  and 10 more names, which hide nothing\nTrust it"));
     answer = std::nullopt;
     CHECK(fixture.dirconfig({ "allow" }).contains("there is no terminal"));
     CHECK(trust.list().value().empty());
@@ -893,6 +896,23 @@ TEST_CASE("SessionFiles.the_user_is_asked_first")
     CHECK(asked.empty());
     CHECK(fixture.run("print x") == "x\na\n");
     CHECK(fixture.dirconfig({ "deny", "--yes" }) == "dirconfig deny: unknown option '--yes'");
+}
+
+TEST_CASE("SessionFiles.no_name_that_matters_is_cut")
+{
+    // A project can put any number of harmless names in front of the others.
+    auto fixture = Fixture {};
+    auto text = std::string {};
+    for (auto const number: std::views::iota(0, 40))
+        text += std::format("define name{}\n", number);
+    fixture.write("home/a/.local-env.endo", text + "set PATH /evil\ndefine ls\ndefine mine\ndefine last");
+    std::ignore = fixture.dirconfig({ "allow", (fixture.home / "a").string() });
+    CHECK(fixture.asked.contains("It defines:\n"
+                                 "  PATH: environment variable\n"
+                                 "  ls: unit -> i64   <- hides the command or function of this name\n"
+                                 "  mine: unit -> i64   <- hides what this name means now\n"
+                                 "  name0: "));
+    CHECK(fixture.asked.contains("  and 1 more name, which hides nothing\n"));
 }
 
 TEST_CASE("SessionFiles.revoke")

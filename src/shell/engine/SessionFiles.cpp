@@ -106,7 +106,7 @@ namespace
     constexpr auto KindTexts = std::array {
         KindText { .kind = frontend::DefinedKind::Function, .text = "", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Value, .text = "", .canHideCommand = true },
-        KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = false },
+        KindText { .kind = frontend::DefinedKind::Property, .text = "property", .canHideCommand = true },
         KindText { .kind = frontend::DefinedKind::Type, .text = "type", .canHideCommand = false },
         KindText { .kind = frontend::DefinedKind::Module, .text = "module", .canHideCommand = false },
         KindText { .kind = frontend::DefinedKind::EnvironmentVariable,
@@ -681,7 +681,7 @@ SessionFiles::Answer SessionFiles::allow(std::filesystem::path const& config, Co
                                 inQuotes(config),
                                 link,
                                 WhatItCanDo,
-                                describe(*names));
+                                describe(config, *names));
         if (consent == Consent::Asked)
         {
             auto const answer = _parts.ask(text + "Trust it as it is now, and run it? [y/N] ");
@@ -773,12 +773,15 @@ SessionFiles::Answer SessionFiles::reload()
     return std::string {};
 }
 
-std::string SessionFiles::describe(std::span<frontend::DefinedName const> names) const
+std::string SessionFiles::describe(std::filesystem::path const& config,
+                                   std::span<frontend::DefinedName const> names) const
 {
     if (names.empty())
         return "It defines no names, but what it runs can still change the shell.\n";
+    auto const active = std::ranges::find(_configs, config, &Config::path);
+    auto const ownLayer = active != _configs.end() ? active->layer : std::nullopt;
     auto harmless = std::vector<std::string> {};
-    auto hiding = std::string {};
+    auto text = std::string { "It defines:\n" };
     for (auto const& [name, kind, type]: names)
     {
         auto const& row = textOf(kind);
@@ -786,17 +789,26 @@ std::string SessionFiles::describe(std::span<frontend::DefinedName const> names)
             std::format("  {}: {}",
                         shown(std::string_view { name }),
                         row.text.empty() ? shown(std::string_view { type }) : std::string { row.text });
-        if (row.canHideCommand && _parts.isTaken(name))
-            hiding += line + "   <- hides the command or function of this name\n";
+        // A project can put any number of names in front, so what matters does not count with them.
+        if (kind == frontend::DefinedKind::EnvironmentVariable)
+            text += line + '\n';
+        else if (row.canHideCommand && _parts.isTaken(name))
+            text += line + "   <- hides the command or function of this name\n";
+        else if (_parts.isDefined(name, ownLayer))
+            text += line + "   <- hides what this name means now\n";
         else
             harmless.push_back(std::move(line));
     }
-    auto text = std::string { "It defines:\n" };
     for (auto const& line: harmless | std::views::take(MostNames))
         text += line + '\n';
     if (harmless.size() > MostNames)
-        text += std::format("  and {} more that hide nothing\n", harmless.size() - MostNames);
-    return text + hiding;
+    {
+        auto const more = harmless.size() - MostNames;
+        text += std::format("  and {} more {}\n",
+                            more,
+                            more == 1 ? "name, which hides nothing" : "names, which hide nothing");
+    }
+    return text;
 }
 
 // }}}

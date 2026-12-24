@@ -235,8 +235,8 @@ For definitions that several files share, use `import`, see [Modules](#modules).
 A directory configuration is written in the new language, so you have to allow each one once again. The file is
 always called `.local-env.endo`.
 
-- `dirconfig allow` shows the names that the file defines, with those that hide a command at the end. Then it asks
-  `y/N`. Without a terminal it needs `--yes`.
+- `dirconfig allow` shows the names that the file defines, first the environment variables and what hides a
+  command or an earlier name. Then it asks `y/N`. Without a terminal it needs `--yes`.
 - The approval ends if the file changes, as today. Now it also ends if a module changes that the file imports.
   Modules from your own module folders and from the library do not count for that.
 - Programs that the file starts are not part of the approval. Endo does not notice if they change.
