@@ -109,6 +109,9 @@ namespace
           .called = MeansProgram },
     });
 
+    /// The built-in commands whose arguments are exactly one word each.
+    constexpr auto OneWordCommands = std::to_array<std::string_view>({ ".", "cd", "source" });
+
     /// The words that end a branch, but would be read as arguments.
     constexpr auto BranchWords = std::array { Word::Else, Word::Elif };
 
@@ -396,6 +399,10 @@ ProgramStage Parser::parseProgramStage(std::string_view opener)
     noteNameChange(stage.program);
     stage.kind = kindOf(stage.program);
     parseWords(stage);
+    if (auto const* const builtin = builtinOf(stage);
+        builtin != nullptr && std::ranges::contains(OneWordCommands, builtin->name))
+        for (auto& argument: stage.arguments)
+            makeOneWord(argument, builtin->name);
     stage.range = spanFrom(start);
     return stage;
 }

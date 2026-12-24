@@ -224,10 +224,9 @@ TEST_CASE("PromptCommands: one word is needed", "[frontend][prompt][commands]")
     for (auto const& [line, contains]: std::to_array<Mistake>({
              { "cd $(pwd)", R"_(write cd "$(pwd)")_" },
              { "& cd $(pwd)", R"_(write cd "$(pwd)")_" },
-             { "cd $HOME", R"(write cd "$HOME")" },
+             { "cd $HOME $HOME", "only one directory" },
              { "cd ...([\"a\"])", "& cd (dir)" },
              { "ls $(pwd) |> length", R"_(write ls "$(pwd)" |> …)_" },
-             { "ls $HOME |> length", R"(write ls "$HOME" |> …)" },
              { "ls a b |> length", "write (& ls a b)? |> …" },
              { "exit $V", "write exit (parseI64 $V ?| 1)" },
              { "exit $(echo 3)", "write exit (parseI64 $(echo 3) ?| 1)" },
@@ -241,6 +240,10 @@ TEST_CASE("PromptCommands: one word is needed", "[frontend][prompt][commands]")
     }
     for (auto const* const line: { "cd \"$(pwd)\"",
                                    "cd \"$HOME\"",
+                                   "cd $HOME",
+                                   "cd ${HOME}",
+                                   "source $F",
+                                   "ls $HOME |> length",
                                    "ls \"$(pwd)\" |> length",
                                    "exit (parseI64 $V ?| 1)",
                                    "exit (parseI64 $(echo 3) ?| 1)" })

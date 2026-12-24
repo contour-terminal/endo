@@ -145,7 +145,7 @@ These rules hold in every command of a typed line, also behind `&`.
 | `$?` | the exit code of the last part that ran, as text. In an expression it is an `i64` |
 | `$(command)` | its output. In it stands a pipeline without `&`; `&&`, `\|\|` and `;` in it are errors, and so are the commands that act on the shell itself, such as `cd`, `unset` and `export` (in other shells they change only a copy of the shell): `$(realpath DIR)`, `$(sh -c '…')` |
 | the same as a part of a word or in `"…"` | the text at this place, never divided |
-| `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains) |
+| `$NAME` as a whole word | one argument, or none if it is empty. It is not divided at blanks (as in zsh, fish and today; a program that gets `-a -b` as one argument complains). Where exactly one word is needed, see below |
 | `$(command)` as a whole word | one argument for each word of the output, as in bash and zsh |
 | `>&2`, `1>&2` | the output goes to where the errors go: `outputToErrors` |
 | `\` in front of a character that is no letter and no digit | that character without its meaning: `My\ Files`, `\;`, `\*` |
@@ -165,7 +165,7 @@ These rules hold in every command of a typed line, also behind `&`.
 - **Function with `...rest`:** its arguments are words as above. Each gives one element, a pattern one for each file. Redirects, `&` and `|` behind it are errors that name the program in it. (such a function is no stage; an alias in a pipeline does not work today either)
 - **`cmd |> f`** is `(& cmd)? |> f`. With a command that acts on the shell itself, such as `cd` or `source`, it is an error.
 - **`cmd | f`** runs the program `f`. If `f` is a function of the user, or the definition of `f` had a mistake, a warning says so. For a function of the library there is none, since `sort` and `head` are programs, too; only if there is no such program, the message shows `| (f)`.
-- Where one word is needed, `$NAME` and `$(…)` as a whole word are errors that show them in quotes: `cd "$(pwd)"`.
+- **Where exactly one word is needed** (`cd`, `source`, the folder in `ls $DIR |> f`, a parameter in front of `...rest`), `$NAME` as a whole word is that word, also with blanks in it. If it is empty or not set, the command does not start, and the error names the variable. (`cd $HOME` is a habit, and in other shells an empty variable goes to the home folder without a word) `$(…)` there is an error that shows it in quotes: `cd "$(pwd)"`.
 - **Here-documents.** `<<EOF` takes the lines up to one that is only `EOF`; `$NAME`, `${NAME}`, `$?`, `$(…)` work in it, and `\` in front of `$`, `` ` `` and `\`. With `<<'EOF'` or `<<"EOF"` nothing does. `<<-EOF` removes tabs at the start of lines. `<<< word` gives the word and a line break; `<<< (expr)` works too. All of them are for the first stage only, and only one per command. (the tree has one `input`)
 
 ### D4. Commands that the front end rewrites
