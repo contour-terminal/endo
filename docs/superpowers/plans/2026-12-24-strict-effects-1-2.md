@@ -1121,7 +1121,7 @@ command that does not know a *written* option runs the system's program of that 
 rare option, or `find`. That program cannot see which words are data. So nothing is handed over if a data word would
 mean something else than itself there: one that starts with `-`, also `-` alone; one that starts with `+` for `sort`,
 `tail` and `head`; and `!`, `(`, `)`, `,` for `find`. The command fails with exit code 2 before anything has run, and
-says that the word comes from a value, and the two ways out: `./-r` for a file, `...[x]` for an option. All other data
+says that the word comes from a value, and the two ways out: `./-r` for a file, `...([x])` for an option. All other data
 words are handed over unchanged. `& grep -P (p) f` with `p = "-r"` and with `p = "a+"` are rows of the tests.
 
 **One border.** A function with `...rest` takes its words as a `list<str>`, which carries no marks. So `ll $(echo -a)`
@@ -1145,7 +1145,7 @@ option that takes a value the next word may be that value.
   | files `-rf` and `keep`; `let f = "-rf"`, `& rm (f)` | `-rf` is gone, `keep` is there, exit code 0 |
   | the same with `& rm ("-rf")`, with `& rm $"{f}"`, and at the prompt with `rm $f` | the same |
   | a folder `d` with a file; `& rm (f) d` | error: `d` is a folder; it is still there |
-  | the same with `& rm ...[f; "d"]` | `d` is gone |
+  | the same with `& rm ...([f; "d"])` | `d` is gone |
   | a file `-` with the text `a`; `let p = "-"`, `(& cat (p))?`, with `b` as standard input | `a` |
   | the same with `& cat -` | `b` |
   | `& echo ("-n") ("x")`; `& echo -n (x)` with `x = "-e"` | `-n x` and a line break; `-e` without one |
@@ -1158,7 +1158,7 @@ option that takes a value the next word may be that value.
   | a folder `-`; `& cd (d)` with `d = "-"`; without that folder | in the folder `-`; `cd: cannot change to '-': …`, never `OLDPWD` |
   | `& mkdir (h)`, `h = "--help"` | a folder `--help`, no help |
   | `& ls (flag)`, `flag = "-l"`, no such file | exit code as for any missing file, today's message and the note below |
-  | `& ls ...[flag]` | the long list |
+  | `& ls ...([flag])` | the long list |
   | files `-rf` and `keep` and a folder `d`; `rm *` | error for `d`, which is still there; `-rf` and `keep` are gone |
   | the same at the prompt with `rm $(ls)`; and with `rm -r $(ls)` | the same; all three are gone |
   | a file `-` with `a`, a file `b` with `b`; `cat *`, with `c` as standard input | `a`, `b`, and no `c` |
@@ -1172,7 +1172,7 @@ option that takes a value the next word may be that value.
 
   **The note** is written once, where every command is run, not in each: if a command has written an error and one of
   its data words starts with `-` and is longer than that:
-  `ls: '-l' comes from a value, so it is no option; to pass options, write ...["-l"]`. For words of a list that the
+  `ls: '-l' comes from a value, so it is no option; to pass options, write ...(["-l"])`. For words of a list that the
   parser made (`DataTexts`), the end is `to pass options from $(…), write ...(split " " $(…))`. A command without an
   error gets none.
 
@@ -1188,7 +1188,7 @@ option that takes a value the next word may be that value.
   | `(& cat -- $(ls) a.txt)` | `fs.read` |
 
   `RuleOptionValues_test.cpp`: `endo check` and the editor warn where the text is known,
-  `'-l' is passed to 'ls' as a name, not as an option`, hint `write it as a word: ls -l; or pass a list: ...["-l"]`:
+  `'-l' is passed to 'ls' as a name, not as an option`, hint `write it as a word: ls -l; or pass a list: ...(["-l"])`:
   for `& ls ("-l")`, for `& kill (-9) (pid)`, and for `& ls (flag)` with `let flag = "-l"`. No warning behind `--`,
   behind a word that starts with `-` and could take a value, for `echo`, for a program from outside, or where the text
   is not known.
