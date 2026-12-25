@@ -495,7 +495,7 @@ endif()
 CPMAddPackage(
     NAME isoline
     URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-    URL_HASH SHA256=b7b1e38119eec84fa5d636300d33710747cc5073562aefe14645d542d6af312c
+    URL_HASH SHA256=65282d2981753271e5b9ce683d5a29d7b538faf8cd772847326497b21a6fddf5
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS
