@@ -239,24 +239,23 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
     return add(typedtree::BlockExpr {}, type, binding.body->range, std::move(statements));
 }
 
-ExprId Lowerer::assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses)
+ExprId Lowerer::assignedValue(ExprId value, syntax::Clauses const* clauses, SourceRange range)
 {
     auto const isOfType = [](syntax::Clause const& clause) {
         return clause.self.has_value();
     };
-    auto const lowered = lower(value);
     if (clauses == nullptr || std::ranges::none_of(clauses->conditions, isOfType))
-        return lowered;
-    auto const type = _tree.expr(lowered).type;
+        return value;
+    auto const type = _tree.expr(value).type;
     auto const local = newLocal(type);
-    auto statements = std::vector { add(
-        typedtree::LetExpr { .local = local, .name = {} }, _unit, value.range, { lowered }) };
+    auto statements =
+        std::vector { add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value }) };
     auto const outside = std::exchange(_clauseResult, local);
     for (auto const& clause: clauses->conditions | std::views::filter(isOfType))
-        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Where, value.range));
+        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Where, range));
     _clauseResult = outside;
-    statements.push_back(localAt(local, value.range));
-    return add(typedtree::BlockExpr {}, type, value.range, std::move(statements));
+    statements.push_back(localAt(local, range));
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
 }
 
 void Lowerer::addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop)

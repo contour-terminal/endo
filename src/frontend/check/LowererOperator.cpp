@@ -200,8 +200,9 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
             // The right side can define names, so nothing may point into `names` any more.
             auto const local = known->second;
             auto const variable = _body.variables.find(source->local);
-            auto const value =
-                assignedValue(*node.right, variable == _body.variables.end() ? nullptr : variable->second);
+            auto const value = assignedValue(lower(*node.right),
+                                             variable == _body.variables.end() ? nullptr : variable->second,
+                                             node.right->range);
             auto const assign = [&](ExprId given) {
                 return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { given });
             };
@@ -213,8 +214,9 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
     {
-        auto const value =
-            assignedValue(*node.right, _topLevel.at(std::to_underlying(topLevel->binding)).clauses);
+        auto const value = assignedValue(lower(*node.right),
+                                         _topLevel.at(std::to_underlying(topLevel->binding)).clauses,
+                                         node.right->range);
         auto const assign = [&](ExprId given) {
             return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { given });
         };
@@ -242,6 +244,9 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
         field != nullptr && target == nullptr && !_file.members.contains(reference->id)
         && typeAs<typedtree::RefType>(typeOf(*field->base)) != nullptr)
         reference = field->base.get();
+    else if (field != nullptr && target == nullptr && !_file.members.contains(reference->id)
+             && typeAs<typedtree::RefType>(typeOf(*reference)) == nullptr)
+        return store(*reference, lower(*node.right), FieldCheck::Now, expr.range);
     auto const cell = lower(*reference);
     auto const value = lower(*node.right);
     return add(typedtree::WriteRefExpr {}, _unit, expr.range, { cell, value });

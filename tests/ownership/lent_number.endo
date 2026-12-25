@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a parameter with mut changes the variable of the caller
+# expect: 2
+# expect: 12
+# expect: (3, 13)
+# mode: check
+
+uses console
+
+let add (n: mut i64) (by: i64): unit = n <- n + by
+
+let both (a: mut i64) (b: mut i64): (i64, i64) =
+    add (mut a) 1
+    add (mut b) 1
+    (a, b)
+
+let mut x = 1
+add (mut x) 1
+println x
+
+let f (): unit =
+    let mut y = 2
+    add (mut y) 10
+    println y
+    println (both (mut x) (mut y))
+
+f ()

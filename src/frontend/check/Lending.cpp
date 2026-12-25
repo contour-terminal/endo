@@ -271,12 +271,17 @@ namespace
             return std::nullopt;
         }
 
+        /// @return Who closes the value of a name or expression; null if nobody has to.
+        [[nodiscard]] OwnedKind const* kindOf(syntax::NodeId node) const
+        {
+            auto const type = _file.typeOf.find(node);
+            return type == _file.typeOf.end() ? nullptr : _file.ownedKinds.find(_file.types[type->second]);
+        }
+
         /// @return Whether the value of a new name is finished at its end.
         [[nodiscard]] bool endsHere(syntax::NodeId pattern, Holder const& holder) const
         {
-            auto const type = _file.typeOf.find(pattern);
-            auto const* const kind =
-                type == _file.typeOf.end() ? nullptr : _file.ownedKinds.find(_file.types[type->second]);
+            auto const* const kind = kindOf(pattern);
             if (kind == nullptr || _isClosing)
                 return false;
             // For the types of the catalogue, `let use` says it.
@@ -306,6 +311,11 @@ namespace
                         {
                             holder.pattern = pattern.id;
                             _ends.names.try_emplace(pattern.id, OwnerEnds::Holds::Always);
+                        }
+                        if (!hasPlace && holder.holding == Holding::Changes && kindOf(pattern.id) != nullptr)
+                        {
+                            holder.pattern = pattern.id;
+                            _ends.lent.try_emplace(pattern.id, OwnerEnds::Holds::Always);
                         }
                         _holders.insert_or_assign(*name, std::move(holder));
                         _texts.insert_or_assign(*name, node.name);
@@ -417,7 +427,9 @@ namespace
                 return;
             }
             _ends.handedOver.insert_or_assign(expr.id, *place.holder->pattern);
-            _ends.names.insert_or_assign(*place.holder->pattern, OwnerEnds::Holds::Maybe);
+            auto const name = *place.holder->pattern;
+            (_ends.lent.contains(name) ? _ends.lent : _ends.names)
+                .insert_or_assign(name, OwnerEnds::Holds::Maybe);
         }
 
         /// Hands over what is at a place.
@@ -684,6 +696,10 @@ namespace
             report(_paths.put(place->place), *node.left);
             if (place->holder != nullptr && place->holder->pattern && place->place.parts.empty())
                 _ends.replaced.insert_or_assign(whole.id, *place->holder->pattern);
+            else if (!place->place.parts.empty() && kindOf(node.left->id) != nullptr)
+                error(node.left->range,
+                      std::format("the value that '{}' has now has to be closed first", textOf(place->place)),
+                      "give the field to a function that has a 'mut' parameter and assigns to that");
         }
 
         void throughArms(std::span<syntax::Arm const> arms, Want want, auto const& defineNames)

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: what was changed in front of a ? stays changed
+# expect: (None, 1)
+# expect: (Some 5, 3)
+# mode: check
+
+uses console
+
+let half (n: i64): option<i64> = if n % 2 = 0 then Some (n / 2) else None
+
+let count (calls: mut i64) (n: i64): option<i64> =
+    calls <- calls + 1
+    let h = (half n)?
+    calls <- calls + 1
+    Some h
+
+let mut calls = 0
+let first = count (mut calls) 3
+println (first, calls)
+let second = count (mut calls) 10
+println (second, calls)

@@ -141,6 +141,10 @@ namespace
                 auto described = describe(*type);
                 described.isCollected = type->collected.has_value();
                 described.isOwned = type->owned.has_value();
+                if (auto const* const record = std::get_if<syntax::RecordDecl>(&type->definition))
+                    for (auto const& field: record->fields)
+                        if (field.changing)
+                            described.changingFields.insert(field.name);
                 interface.types.emplace(prefix + type->name.name, std::move(described));
             }
             else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))

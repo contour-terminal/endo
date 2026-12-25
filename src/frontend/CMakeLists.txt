@@ -125,6 +125,7 @@ add_library(endo-frontend-objects OBJECT
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
+    check/LowererLending.cpp
     check/LowererOperator.cpp
     check/LowererOwners.cpp
     check/LowererPattern.cpp

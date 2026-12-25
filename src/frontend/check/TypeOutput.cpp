@@ -48,7 +48,7 @@ namespace
     /// Whether a type says what a function does with its arguments.
     enum class Modes : uint8_t
     {
-        LeftOut, ///< No: the types of a file become those of its tree, see TypedFile::passing.
+        ForTree, ///< Only `mut`, since such an argument has another type in the tree, see inTree().
         Written, ///< Yes.
     };
 
@@ -154,9 +154,14 @@ namespace
             }
             if (kind != TermKind::Named)
             {
-                auto const hasMode = kind == TermKind::Function && _modes == Modes::Written;
-                return _types.intern(typeOfKind(
-                    kind, std::move(parts), hasMode ? _unifier.passingOf(type) : typedtree::Passing::Look));
+                auto passing =
+                    kind == TermKind::Function ? _unifier.passingOf(type) : typedtree::Passing::Look;
+                if (_modes == Modes::ForTree && passing == typedtree::Passing::Take)
+                    passing = typedtree::Passing::Look;
+                // What the tree needs has to stand in front of it.
+                if (_modes == Modes::ForTree && passing == typedtree::Passing::Change)
+                    std::ignore = _types.intern(typedtree::RefType { parts[0] });
+                return _types.intern(typeOfKind(kind, std::move(parts), passing));
             }
             auto const& name = _unifier.nameOf(type);
             return _types.intern(typedtree::NamedType {
@@ -279,7 +284,7 @@ namespace
             _inferred { types },
             _unifier { unifier },
             _errors { errors },
-            _main { unifier, file.types, Modes::LeftOut }
+            _main { unifier, file.types, Modes::ForTree }
         {
         }
 
@@ -327,7 +332,7 @@ namespace
         void visitBinding(syntax::Binding const& binding)
         {
             _hasTooLarge = false;
-            auto own = TypeConverter { _unifier, _file.types, Modes::LeftOut };
+            auto own = TypeConverter { _unifier, _file.types, Modes::ForTree };
             auto const* const scheme = schemeAt(binding.target->id);
             auto const hasOwn =
                 !binding.parameters.empty() || (scheme != nullptr && !scheme->variables.empty());

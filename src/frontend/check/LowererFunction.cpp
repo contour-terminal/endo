@@ -29,6 +29,15 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
         auto const& target = *parameter.pattern;
         auto const type = typeOf(target);
         auto const* const name = std::get_if<syntax::NamePattern>(&target.node);
+        if (parameter.passing == syntax::Passing::Change)
+        {
+            auto const cell = newLocal(_tree.types().intern(typedtree::RefType { type }));
+            auto const text = name == nullptr ? std::string {} : name->name;
+            result.params.push_back({ .local = cell, .name = text, .type = _body.locals.back().type });
+            if (name != nullptr)
+                result.lent.push_back({ .cell = cell, .variable = bindName(target, true), .name = &target });
+            continue;
+        }
         auto const local = name == nullptr ? newLocal(type) : bindName(target);
         result.params.push_back(
             { .local = local, .name = name == nullptr ? std::string {} : name->name, .type = type });
@@ -43,8 +52,10 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
 
 ExprId Lowerer::functionBody(Parameters const& parameters, FunctionParts const& function, TypeId resultType)
 {
-    auto result = finishingParameters(function, resultType, [&](Position position) {
-        return betweenClauses(function, resultType, position);
+    auto result = givingBack(parameters, function, resultType, [&](Position outer) {
+        return finishingParameters(function, resultType, outer, [&](Position position) {
+            return betweenClauses(function, resultType, position);
+        });
     });
     for (auto const& part: parameters.parts | std::views::reverse)
         result = takeApart(localAt(part.local, part.range), part.pattern, result, function.body->range);

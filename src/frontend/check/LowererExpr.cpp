@@ -158,7 +158,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Placeholder const& /*nod
 
 ExprId Lowerer::visit(syntax::Expr const& /*expr*/, syntax::Paren const& node, Position position)
 {
-    return lower(*node.inner, position);
+    return node.lending ? lend(*node.inner) : lower(*node.inner, position);
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Tuple const& node, Position /*position*/)

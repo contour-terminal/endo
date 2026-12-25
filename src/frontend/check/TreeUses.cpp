@@ -88,6 +88,17 @@ typedtree::Type withParts(typedtree::Type type, std::span<TypeId const> parts)
     return type;
 }
 
+typedtree::Type inTree(typedtree::Type type, typedtree::TypeTable& types)
+{
+    if (auto* const function = std::get_if<typedtree::FunctionType>(&type))
+    {
+        if (function->passing == typedtree::Passing::Change)
+            function->parameter = types.intern(typedtree::RefType { function->parameter });
+        function->passing = typedtree::Passing::Look;
+    }
+    return type;
+}
+
 typedtree::Generic genericFrom(std::span<TypeLimit const> limits)
 {
     auto generic = typedtree::Generic {};
@@ -135,7 +146,7 @@ typedtree::UsedFunction TreeUses::describe(std::string_view name)
             auto parts = typedtree::partsOf(type);
             for (auto& part: parts)
                 part = ids[std::to_underlying(part)];
-            ids.push_back(types.intern(withParts(type, parts)));
+            ids.push_back(types.intern(inTree(withParts(type, parts), types)));
         }
         result.type = ids[std::to_underlying(known->type.type)];
         result.arity = known->arity;

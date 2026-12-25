@@ -328,6 +328,10 @@ void Inferrer::findClosedTypes()
     forEachType(_file.file.statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
         if (type.closing)
             _closedTypes.insert(name.name);
+        if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+            for (auto const& field: record->fields)
+                if (field.changing)
+                    _changingFields.emplace(name.name, field.name);
     });
 }
 

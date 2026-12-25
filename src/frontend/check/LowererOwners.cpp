@@ -27,7 +27,9 @@ ExprId Lowerer::setFlag(Flag const& flag, bool hasValue, SourceRange range)
 
 std::optional<LocalId> Lowerer::addFlag(syntax::Pattern const& name, std::vector<ExprId>& statements)
 {
-    if (endOf(name) != OwnerEnds::Holds::Maybe)
+    auto const lent = _ownership.ends.lent.find(name.id);
+    auto const isMaybeGone = lent != _ownership.ends.lent.end() && lent->second == OwnerEnds::Holds::Maybe;
+    if (!isMaybeGone && endOf(name) != OwnerEnds::Holds::Maybe)
         return std::nullopt;
     auto const truth = primitive(typedtree::Primitive::Bool);
     auto const local = newLocal(truth, true);
@@ -104,6 +106,7 @@ ExprId Lowerer::replacing(syntax::Expr const& expr,
 
 ExprId Lowerer::finishingParameters(FunctionParts const& function,
                                     TypeId result,
+                                    Position position,
                                     std::function<ExprId(Position)> const& lowerBody)
 {
     auto statements = std::vector<ExprId> {};
@@ -132,7 +135,7 @@ ExprId Lowerer::finishingParameters(FunctionParts const& function,
         cleanup.push_back({ .local = local, .close = *close, .when = flag });
     }
     if (cleanup.empty())
-        return lowerBody(Position::Tail);
+        return lowerBody(position);
     statements.push_back(lowerBody(Position::Inner));
     return add(
         typedtree::BlockExpr { std::move(cleanup) }, result, function.body->range, std::move(statements));

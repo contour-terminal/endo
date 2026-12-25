@@ -19,6 +19,12 @@ namespace endo::frontend
 /// @param parts Its new parts, as many as typedtree::partsOf() gives for it.
 /// @return The same kind of type made of these parts.
 [[nodiscard]] typedtree::Type withParts(typedtree::Type type, std::span<typedtree::TypeId const> parts);
+/// @param type A type of the checker.
+/// @param types The types of a tree, which have its parts.
+/// @return The same for the tree. A tree knows no lending: an argument with `mut` is a `ref` of its own
+/// there, into which
+///         the caller puts the value, and from which it takes the new one when the call has returned.
+[[nodiscard]] typedtree::Type inTree(typedtree::Type type, typedtree::TypeTable& types);
 
 /// @param limits The limits of a type variable.
 /// @return Its restrictions in the tree, which has none for number types.

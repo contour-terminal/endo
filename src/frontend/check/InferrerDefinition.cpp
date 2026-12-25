@@ -158,7 +158,7 @@ Inferrer::Head Inferrer::headOf(syntax::Binding const& binding)
         if (parameter.kind == syntax::ParameterKind::Variadic)
             head.fixedArguments = static_cast<uint32_t>(head.parameters.size());
         head.parameters.push_back(parameterType(parameter));
-        bind(*parameter.pattern, head.parameters.back());
+        bind(*parameter.pattern, head.parameters.back(), mutabilityOf(parameter));
     }
     head.result = typeOr(binding.type, fresh());
     head.type = head.result;
@@ -247,6 +247,11 @@ void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& patter
         type = _unifier.any();
     }
     bind(pattern, type, let.kind == syntax::LetKind::Mutable ? Mutability::Mutable : Mutability::Fixed);
+}
+
+Inferrer::Mutability Inferrer::mutabilityOf(syntax::Parameter const& parameter) noexcept
+{
+    return parameter.passing == syntax::Passing::Change ? Mutability::Mutable : Mutability::Fixed;
 }
 
 TermId Inferrer::parameterType(syntax::Parameter const& parameter)

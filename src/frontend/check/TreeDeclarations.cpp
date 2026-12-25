@@ -205,7 +205,7 @@ std::optional<TypeId> TreeDeclarations::copiedParts(Copy& copy, TypeId type)
             return std::nullopt;
         part = *known;
     }
-    auto result = withParts(source, parts);
+    auto result = inTree(withParts(source, parts), _tree.types());
     auto* const named = std::get_if<typedtree::NamedType>(&result);
     if (named == nullptr || named->module == BuiltinModule)
         return _tree.types().intern(std::move(result));

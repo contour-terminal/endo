@@ -19,24 +19,30 @@
 #include <frontend/check/RuleWalk.hpp>
 
 /// @file RuleLending.cpp
-/// Where values with one owner can be kept. What happens to them along each way is in Lending.cpp. Lending
-/// for a change, with `mut`, cannot be compiled yet, so that word is refused.
+/// Where values with one owner can be kept, and where one can lend. What happens to the values along each way
+/// is in Lending.cpp.
 namespace endo::frontend
 {
 
 namespace
 {
-    /// Finds the words.
-    class LendingWalk: public RuleWalk
+    /// Finds words at places where they mean nothing.
+    class LendingWords: public RuleWalk
     {
       public:
         /// @param reports Receives the errors; must outlive this object.
-        explicit LendingWalk(Reports& reports): _reports { reports } {}
+        explicit LendingWords(Reports& reports): _reports { reports } {}
 
         void found(syntax::Expr const& /*whole*/, syntax::Paren const& node)
         {
-            if (node.lending)
-                refuse(*node.lending, "mut");
+            // An element is found by a number that is known only while the program runs.
+            auto const* inner = node.inner.get();
+            while (auto const* const field = std::get_if<syntax::Field>(&inner->node))
+                inner = field->base.get();
+            if (node.lending && std::holds_alternative<syntax::Index>(inner->node))
+                _reports.error(inner->range,
+                               "an element of a list cannot be lent for a change",
+                               "give the list itself, and let the function give a new one back");
         }
 
         void found(syntax::Expr const& /*whole*/, syntax::Lambda const& node) { lookAt(node.parameters); }
@@ -47,39 +53,29 @@ namespace
                 lookAt(binding.parameters);
         }
 
-        void found(syntax::TypeExpr const& /*whole*/, syntax::FunctionType const& node)
-        {
-            lookAt(node.parameters);
-        }
-
-        void found(syntax::Stmt const& /*whole*/, syntax::PropertyDecl const& node)
-        {
-            for (auto const& accessor: node.accessors)
-                lookAt(accessor.function.parameters);
-        }
-
         void found(syntax::Stmt const& /*whole*/, syntax::TypeDecl const& node)
         {
-            if (auto const* const record = std::get_if<syntax::RecordDecl>(&node.definition))
-                for (auto const& field: record->fields)
-                    if (field.changing)
-                        refuse(*field.changing, "mut");
+            auto const* const record = std::get_if<syntax::RecordDecl>(&node.definition);
+            if (record == nullptr || node.owned)
+                return;
+            for (auto const& field: record->fields)
+                if (field.changing)
+                    _reports.error(
+                        *field.changing,
+                        "only a value with one owner can have a field that changes",
+                        std::format("write 'own type {}', or leave out the 'mut'", node.name.name));
         }
 
       private:
-        /// @param parameters Those of a function or of a function type.
-        void lookAt(auto const& parameters)
+        void lookAt(std::span<syntax::Parameter const> parameters)
         {
+            // Nobody would check what the function writes.
             for (auto const& each: parameters)
-                if (each.passing == syntax::Passing::Change)
-                    refuse(each.range, "mut");
-        }
-
-        void refuse(SourceRange const& range, std::string_view word)
-        {
-            _reports.error(range,
-                           std::format("'{}' is not available here yet", word),
-                           "give the new value back as the result");
+                if (each.passing == syntax::Passing::Change && each.type != nullptr
+                    && std::holds_alternative<syntax::ConditionedType>(each.type->node))
+                    _reports.error(each.type->range,
+                                   "the type of a parameter with 'mut' cannot have a condition of its own",
+                                   "declare a type with it, or write 'requires' and 'ensures'");
         }
 
         Reports& _reports;
@@ -222,7 +218,7 @@ void checkLending(RuleInput const& input, Reports& reports)
         content.checkTypes(input.file.resolved.file.statements, {});
         content.visitAll(input.file.resolved.file);
     }
-    auto walk = LendingWalk { reports };
+    auto walk = LendingWords { reports };
     walk.visitAll(input.file.resolved.file);
 }
 

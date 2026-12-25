@@ -353,7 +353,7 @@ class Lowerer
                                 SourceRange range);
     /// Lowers the right side of an assignment, with checks of the conditions in the type of the variable.
     /// @param clauses Those of its definition; null if it has none.
-    [[nodiscard]] ExprId assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses);
+    [[nodiscard]] ExprId assignedValue(ExprId value, syntax::Clauses const* clauses, SourceRange range);
     /// Notes in front of each round, or behind the loop, what is known of the variables that a loop assigns
     /// to: each assignment has looked at the conditions in their types.
     void addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop);
@@ -457,8 +457,17 @@ class Lowerer
             SourceRange range;    ///< The place of the pattern.
         };
 
+        /// A parameter with `mut`, which the function works on in a variable of its own.
+        struct Lent
+        {
+            LocalId cell {};                ///< The parameter, a `ref`.
+            LocalId variable {};            ///< The variable.
+            syntax::Pattern const* name {}; ///< Its name.
+        };
+
         std::vector<typedtree::Param> params;
         std::vector<Part> parts;
+        std::vector<Lent> lent;
     };
 
     /// @return How many parameters stand in front of a `...rest`; nothing if there is none.
@@ -472,6 +481,39 @@ class Lowerer
                                       TypeId result);
     /// @return The body between the checks of its clauses.
     [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result, Position position);
+
+    // }}}
+    // {{{ LowererLending.cpp: values that are lent for a change
+
+    /// An argument with `mut`.
+    struct LentArgument
+    {
+        syntax::Expr const* place {}; ///< The name or field that gets the new value.
+        LocalId cell {};              ///< The `ref` that the function gets.
+        ExprId initial {};            ///< The value in front of the call.
+    };
+
+    /// When a condition of a changed record is checked.
+    enum class FieldCheck : uint8_t
+    {
+        Later, ///< Not here, since another part of it changes, too.
+        Now,
+    };
+
+    /// Lowers an argument with `mut`. The call around it writes the new value back, see withLent().
+    [[nodiscard]] ExprId lend(syntax::Expr const& place);
+    /// @param arguments What a call lends.
+    /// @param call The call.
+    /// @return It, with the cells in front of it, and the new values written behind it.
+    [[nodiscard]] ExprId withLent(std::span<LentArgument const> arguments, ExprId call);
+    /// Gives a name, or a field of what a name has, another value.
+    [[nodiscard]] ExprId store(syntax::Expr const& place, ExprId value, FieldCheck check, SourceRange range);
+    /// Lowers a body in which the parameters with `mut` are variables, and gives the new values back behind
+    /// it.
+    [[nodiscard]] ExprId givingBack(Parameters const& parameters,
+                                    FunctionParts const& function,
+                                    TypeId result,
+                                    std::function<ExprId(Position)> const& lowerBody);
 
     // }}}
     // {{{ LowererOwners.cpp: names that finish their value at their end, see OwnerEnds
@@ -502,6 +544,7 @@ class Lowerer
     /// @param lowerBody Lowers it, when the parameters have their names.
     [[nodiscard]] ExprId finishingParameters(FunctionParts const& function,
                                              TypeId result,
+                                             Position position,
                                              std::function<ExprId(Position)> const& lowerBody);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
@@ -834,6 +877,8 @@ class Lowerer
         std::size_t next = 0;                   ///< The number of arguments, without that before a `.`.
     };
 
+    /// Takes those out of the lent arguments that a call gets.
+    [[nodiscard]] std::vector<LentArgument> takeLent(std::span<Given const> given);
     /// @return An expression as a function, with the arguments that it has if it is a call.
     [[nodiscard]] Application applicationOf(syntax::Expr const& expr);
     /// @return An expression as a function without arguments.
@@ -914,6 +959,8 @@ class Lowerer
     std::vector<LocalId> _placeholders;              ///< What `_` stands for, the innermost last.
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
+    std::unordered_map<ExprId, LentArgument>
+        _lent; ///< The lent arguments of calls that are not finished yet.
     std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.
     uint32_t _topFlagCount =
         0; ///< How many flags are at the top level. They stand behind all other values there.

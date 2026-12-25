@@ -26,8 +26,6 @@ namespace
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
                                                   std::string const& module)
     {
-        if (module.empty())
-            return types;
         auto result = typedtree::TypeTable {};
         for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
         {
@@ -35,7 +33,9 @@ namespace
             if (auto* const named = std::get_if<typedtree::NamedType>(&type);
                 named != nullptr && named->module.empty())
                 named->module = module;
-            // Each type keeps its number, since the parts stand in front of it in both tables.
+            type = inTree(std::move(type), result);
+            // Each type keeps its number, since the parts, and the `ref` for a `mut`, stand in front of it in
+            // both tables.
             std::ignore = result.intern(std::move(type));
         }
         return result;

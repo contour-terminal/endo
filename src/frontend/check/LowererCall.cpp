@@ -238,6 +238,8 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
 
 ExprId Lowerer::finish(Application application, TypeId type, SourceRange range, Position position)
 {
+    if (auto const lent = takeLent(application.given); !lent.empty())
+        return withLent(lent, finish(std::move(application), type, range, Position::Inner));
     auto before = std::vector<ExprId> {};
     keepOrder(application.given, before);
 

@@ -170,6 +170,7 @@ struct ModuleType
     bool isOwned = false;     ///< Whether it is marked with `own`, see syntax::TypeDecl::owned.
     /// The function behind `closed by`; nothing if there is none, or before the types are inferred.
     std::optional<OwnedKind> kind;
+    std::set<std::string> changingFields; ///< Its fields with `mut`.
 };
 
 /// What other files can know about a module.
