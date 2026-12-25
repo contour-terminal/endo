@@ -245,6 +245,8 @@ TEST_CASE("Lending: programs that are refused")
         { "let f () =\n    for c in [makeC 1] do\n        ignore (lookC c)", "2: a loop cannot close" },
         { "let f () =\n    let manual c = makeC 1\n    ()",
           "2: this value is closed at the end of its name" },
+        { "let f (c: own C) (o: option<i64>) = Some (c, o?)",
+          "1: if this leaves the function, nobody closes" },
         // Functions that outlive what they use
         { "let f (t: own T) = fun () -> look t", "1: this uses 't', and can still be there" },
         { "let f (t: T) = fun () -> look t", "1: this uses 't', and can still be there" },

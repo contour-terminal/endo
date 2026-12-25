@@ -621,8 +621,14 @@ namespace
         }
 
         /// A `?` or a command can leave here.
-        void canFail()
+        /// @param range Where that is.
+        void canFail(SourceRange const& range)
         {
+            if (_isOnItsWay)
+                error(range,
+                      "if this leaves the function, nobody closes the value that is handed over in the same "
+                      "expression",
+                      "put this into a 'let' in front of it");
             if (!_failures.empty())
                 std::ignore = _failures.back().join(_paths);
         }
@@ -665,6 +671,7 @@ namespace
             auto const loops = std::exchange(_loops, {});
             auto const failures = std::exchange(_failures, {});
             auto const cleanups = std::exchange(_cleanups, {});
+            auto const isOnItsWay = std::exchange(_isOnItsWay, false);
             ++_depth;
             _inside.emplace_back();
             for (auto const& each: parameters)
@@ -685,6 +692,7 @@ namespace
             body();
             --_depth;
             _cleanups = cleanups;
+            _isOnItsWay = isOnItsWay;
             _failures = failures;
             _loops = loops;
             _paths = before;
@@ -747,6 +755,7 @@ namespace
         {
             auto const& callee = withoutParens(*application.callee);
             auto const loans = _paths.loans();
+            auto const outside = _isOnItsWay;
             auto const isCase = caseOf(_file, callee) != nullptr;
             // What a function with a name does with its arguments is looked at below.
             if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
@@ -777,6 +786,7 @@ namespace
                     give(*argument, mode);
             }
             _paths.end(loans);
+            _isOnItsWay = outside;
             auto const target = _file.resolved.targets.find(callee.id);
             if (target == _file.resolved.targets.end())
                 return;
@@ -901,7 +911,7 @@ namespace
             }
             if (passing == Passing::Take)
             {
-                through(argument, Want::Keep);
+                throughPart(argument, Want::Keep);
                 return;
             }
             auto const& expr = isLent ? *paren->inner : argument;
@@ -1086,8 +1096,10 @@ namespace
                 case Append:
                 case ComposeForward:
                 case ComposeBackward:
-                    through(*node.left, Want::Keep);
-                    through(*node.right, Want::Keep);
+                    parts([&] {
+                        throughPart(*node.left, Want::Keep);
+                        throughPart(*node.right, Want::Keep);
+                    });
                     break;
                 default:
                     through(*node.left, Want::Look);
@@ -1143,11 +1155,11 @@ namespace
                     [&](syntax::Unary const& node) {
                         through(*node.operand, node.op == syntax::UnaryOp::Propagate ? want : Want::Look);
                         if (node.op == syntax::UnaryOp::Propagate)
-                            canFail();
+                            canFail(expr.range);
                     },
                     [&](syntax::CommandExpr const& node) {
                         syntax::forEachChild(node, [&](auto const& child) { lookAt(child); });
-                        canFail();
+                        canFail(expr.range);
                     },
                     [&](syntax::Lambda const& node) {
                         checkKept(expr, function(node.parameters, [&] { through(*node.body, Want::Keep); }));
@@ -1174,8 +1186,10 @@ namespace
                         if constexpr (requires { this->through(node, want); })
                             through(node, want);
                         else
-                            syntax::forEachChild(node, [&](auto const& child) {
-                                lookAt(child, StoresItsParts<Node> ? Want::Keep : Want::Look);
+                            parts([&] {
+                                syntax::forEachChild(node, [&](auto const& child) {
+                                    lookAt(child, StoresItsParts<Node> ? Want::Keep : Want::Look);
+                                });
                             });
                     },
                 },
@@ -1186,8 +1200,25 @@ namespace
         template <typename Part>
         void lookAt(Part const& part, Want want = Want::Look)
         {
-            if constexpr (std::is_same_v<Part, syntax::Expr> || std::is_same_v<Part, syntax::Stmt>)
+            if constexpr (std::is_same_v<Part, syntax::Expr>)
+                throughPart(part, want);
+            else if constexpr (std::is_same_v<Part, syntax::Stmt>)
                 through(part, want);
+        }
+
+        /// Goes through something whose parts are all computed before it gets them.
+        void parts(auto const& go)
+        {
+            auto const outside = _isOnItsWay;
+            go();
+            _isOnItsWay = outside;
+        }
+
+        /// Goes through one of these parts.
+        void throughPart(syntax::Expr const& part, Want want)
+        {
+            through(part, want);
+            _isOnItsWay = _isOnItsWay || (want == Want::Keep && holdsClosing(part.id));
         }
 
         // }}}
@@ -1314,6 +1345,9 @@ namespace
         std::vector<Captures> _inside;       ///< For each function around the current place, what it uses.
         std::map<LentName, Captures> _captured; ///< What the functions with a name use.
         bool _isFinding = false;                ///< Whether findCapturesOf() is at work.
+        /// Whether a value that has to be closed was handed over already in the current expression, but
+        /// nobody has it yet.
+        bool _isOnItsWay = false;
         OwnerEnds _ends;
         /// In how many functions the parameter of a function behind a `closed by` is. It does not close it
         /// once more.
