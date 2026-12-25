@@ -415,3 +415,29 @@ TEST_CASE("engine.CtrlC.source_file")
         CHECK_FALSE(endo.screen().contains("after"));
     }
 }
+
+TEST_CASE("engine.CtrlC.webassembly_program")
+{
+    // A module that never ends: (module (func (export "_start") (loop (br 0))))
+    constexpr auto Endless = std::string_view { "\0asm\1\0\0\0"
+                                                "\1\4\1\x60\0\0"
+                                                "\3\2\1\0"
+                                                "\7\n\1\6_start\0\0"
+                                                "\n\t\1\7\0\3\x40\f\0\v\v",
+                                                41 };
+    auto const directory = core::testing::ScopedTempDir { "endo_ctrl_c" };
+    auto const program = directory / "endless.wasm";
+    auto& files = core::platform::NativeFileSystem::instance();
+    REQUIRE(files.writeFile(program, Endless));
+    REQUIRE(files.setPermissions(program, std::filesystem::perms { 0755 }));
+    auto const body =
+        command(std::format(R"((program @1:1-1:9 (string "{}" 0 @1:1-1:9)))", program.string()));
+    auto endo = Endo { { write(directory, body) } };
+    endo.expect("ready");
+    letItBegin();
+    endo.type(CtrlC);
+    CHECK(endo.exitCode() == 130);
+    CAPTURE(endo.screen());
+    CHECK(endo.screen().ends_with("finally\r\nclosed\r\n"));
+    CHECK_FALSE(endo.screen().contains("after"));
+}
