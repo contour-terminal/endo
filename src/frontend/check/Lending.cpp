@@ -305,7 +305,10 @@ namespace
         void checkFunctionValue(syntax::Expr const& expr)
         {
             auto const target = _file.resolved.targets.find(expr.id);
-            if (target == _file.resolved.targets.end() || !isForOwned(expr.id))
+            auto const type = _file.typeOf.find(expr.id);
+            // `None` has type arguments, too, but gets nothing.
+            if (target == _file.resolved.targets.end() || type == _file.typeOf.end() || !isForOwned(expr.id)
+                || !std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]))
                 return;
             auto const* const sources = sourcesOf(target->second);
             auto const count = sources == nullptr ? std::size_t { 0 } : sources->parameters.size();

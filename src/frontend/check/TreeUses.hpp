@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -77,6 +78,7 @@ class TreeUses
   private:
     [[nodiscard]] typedtree::UsedFunction describe(std::string_view name);
     [[nodiscard]] bool declare(std::string const& name);
+    [[nodiscard]] bool declareNew(CatalogueType const& known);
     [[nodiscard]] bool declareImported(TypeName const& name);
     [[nodiscard]] std::optional<typedtree::TypeId> typeFrom(syntax::TypeExpr const& type);
 
@@ -84,6 +86,8 @@ class TreeUses
     TreeDeclarations& _declarations;
     typedtree::Tree& _tree;
     std::set<std::string, std::less<>> _functions;
+    /// The built-in types that are declared, and whether all of each has a form in the tree.
+    std::map<std::string, bool, std::less<>> _builtinTypes;
     std::set<ImportRef> _imports;
     std::set<TypeName> _importedTypes; ///< Those that are declared, whatever their arguments are.
     std::vector<bool> _isSeen;         ///< Which types were looked at, by their ids.

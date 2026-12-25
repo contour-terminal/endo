@@ -6,7 +6,7 @@
 # expect: (3, 13)
 # mode: check
 
-uses console
+uses console, state
 
 let add (n: mut i64) (by: i64): unit = n <- n + by
 

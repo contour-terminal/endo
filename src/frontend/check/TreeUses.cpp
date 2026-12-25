@@ -55,7 +55,9 @@ namespace
 
         void operator()(typedtree::FunctionType& type) const
         {
-            type = { .parameter = parts[0], .result = parts[1] };
+            // What it does with its parameter stays.
+            type.parameter = parts[0];
+            type.result = parts[1];
         }
 
         void operator()(typedtree::ListType& type) const { type.element = parts[0]; }
@@ -288,17 +290,30 @@ bool TreeUses::declare(std::string const& name)
     auto const* const known = _catalogue.findType(name);
     if (known == nullptr)
         return false;
+    // One with type arguments comes once for each kind of them.
+    if (auto const done = _builtinTypes.find(name); done != _builtinTypes.end())
+        return done->second;
+    // It can stand in its own fields.
+    _builtinTypes.emplace(name, true);
+    auto const isComplete = declareNew(*known);
+    _builtinTypes.insert_or_assign(name, isComplete);
+    return isComplete;
+}
+
+bool TreeUses::declareNew(CatalogueType const& known)
+{
+    auto const& name = known.name;
     auto declaration = typedtree::UsedType { .module = std::string { BuiltinModule }, .name = name };
-    if (!known->closedBy.empty())
-        declaration.closedBy = BuiltinRef { known->closedBy };
-    if (known->declaration == nullptr)
+    if (!known.closedBy.empty())
+        declaration.closedBy = BuiltinRef { known.closedBy };
+    if (known.declaration == nullptr)
     {
         declaration.definition = typedtree::OpaqueDecl {};
-        declaration.parameters = known->parameters;
+        declaration.parameters = known.parameters;
         _tree.useType(std::move(declaration));
         return true;
     }
-    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known->declaration->definition))
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known.declaration->definition))
     {
         auto cases = typedtree::UnionDecl {};
         for (auto const& each: choice->cases)
@@ -307,8 +322,8 @@ bool TreeUses::declare(std::string const& name)
         _tree.useType(std::move(declaration));
         return true;
     }
-    auto const* const record = std::get_if<syntax::RecordDecl>(&known->declaration->definition);
-    if (record == nullptr || !known->declaration->parameters.empty())
+    auto const* const record = std::get_if<syntax::RecordDecl>(&known.declaration->definition);
+    if (record == nullptr || !known.declaration->parameters.empty())
         return false;
     auto fields = typedtree::RecordDecl {};
     for (auto const& field: record->fields)
@@ -320,7 +335,7 @@ bool TreeUses::declare(std::string const& name)
     }
     auto isComplete = true;
     for (auto const& field: fields.fields)
-        isComplete = type(field.type) && isComplete;
+        isComplete = this->type(field.type) && isComplete;
     declaration.definition = std::move(fields);
     _tree.useType(std::move(declaration));
     return isComplete;

@@ -3,6 +3,7 @@
 # description: a name that gets a new value closes the old one first, unless it was handed over
 # expect: close 1
 # expect: take 2
+# expect: close 2
 # expect: close 3
 # mode: check
 
