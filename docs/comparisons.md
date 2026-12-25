@@ -16,12 +16,13 @@ your workflow.
 | Bash compatibility | :material-approximately-equal: Commands, not scripts | :material-check-bold: Native | :material-close: Own syntax | :material-close: Own syntax | :material-close: Own syntax |
 | Structured data | :material-check-bold: Typed records | :material-close: Text | :material-close: Text | :material-check-bold: Tables | :material-approximately-equal: Values |
 | Type system | :material-check-bold: Static, inferred | :material-close: | :material-close: | :material-approximately-equal: Dynamic | :material-approximately-equal: Dynamic |
+| Proofs before a script runs | :material-check-bold: [Contracts, Z3](safety.md) | :material-close: | :material-close: | :material-close: | :material-close: |
 | Pattern matching | :material-check-bold: Full ADTs | :material-approximately-equal: case/glob | :material-close: | :material-approximately-equal: match | :material-close: |
 | LSP support | :material-approximately-equal: Basic | :material-approximately-equal: External | :material-close: | :material-approximately-equal: Basic | :material-approximately-equal: Built-in |
 | Tab completion | :material-check-bold: Type-aware | :material-approximately-equal: Basic | :material-check-bold: Rich | :material-check-bold: Rich | :material-approximately-equal: Basic |
 | Syntax highlighting | :material-check-bold: | :material-close: | :material-check-bold: | :material-check-bold: | :material-check-bold: |
 | Windows | :material-check-bold: Native | :material-approximately-equal: WSL/Git Bash | :material-approximately-equal: WSL | :material-check-bold: | :material-approximately-equal: Experimental |
-| Debugging | :material-close: Not for now | :material-approximately-equal: bashdb + DAP | :material-close: | :material-close: | :material-close: |
+| Debugging | :material-check-bold: [DAP](debugging.md) | :material-approximately-equal: bashdb + DAP | :material-close: | :material-close: | :material-close: |
 | Maturity | :material-new-box: 0.3.0 | :material-check-bold: 35+ years | :material-check-bold: 21+ years | :material-approximately-equal: ~7 years | :material-approximately-equal: ~8 years |
 
 ## Endo vs Nushell
@@ -31,6 +32,8 @@ plain text. The key differences:
 
 **Where Endo differs:**
 
+- **Proven scripts.** `endo FILE` runs a script only if it is proven that no contract, index or number in it can go
+  wrong. See [Safety](safety.md).
 - **Familiar commands.** At the prompt, commands, pipes, redirects, `&&`/`||`, globs and job
   control are written as in other shells. Bash scripts do not run: a `.endo` file is in Endo's own
   language. Nushell uses its own command syntax.
@@ -98,6 +101,7 @@ on their foundation:
 
 Endo is a great fit if you:
 
+- Want scripts that are proven before they run, so that they do not stop half way
 - Want mistakes reported before a line or script runs, with the types checked
 - Want functional programming at your prompt without leaving shell mode
 - Prefer typed pipelines over text-parsing chains

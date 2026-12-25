@@ -75,8 +75,19 @@ class Output {
 /// Says something after the output, also if that was too long.
 const say = (text) => postMessage({ type: 'output', parts: [{ stream: 1, text }] });
 
-onmessage = async ({ data: source }) => {
+onmessage = async ({ data: { type, source, number } }) => {
     const playground = await loaded;
+    if (type === 'colours') {
+        // Without them, the program is only less colourful.
+        let parts = [];
+        try {
+            parts = playground.colours(source);
+        } catch (error) {
+            console.warn(error);
+        }
+        postMessage({ type, number, parts });
+        return;
+    }
     const output = new Output();
     try {
         const { modules, diagnostics } = playground.compile(source);

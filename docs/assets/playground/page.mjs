@@ -4,6 +4,8 @@
 // mkdocs.yml loads this file with every page, as the site exchanges pages without loading them anew; it does nothing
 // where there is no playground.
 
+import { Editor } from './editor.mjs';
+
 /// A module that uses exnref, the newest of what programs of Endo need: its only function has a local of that type.
 const NeedsExnref = new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // the start of every module
@@ -12,7 +14,7 @@ const NeedsExnref = new Uint8Array([
     0x0a, 0x06, 0x01, 0x04, 0x01, 0x01, 0x69, 0x0b, // its code: one local of exnref, and the end
 ]);
 
-const Examples = ['hello', 'functions', 'matching', 'recursion', 'pipelines', 'results'];
+const Examples = ['hello', 'contracts', 'functions', 'matching', 'recursion', 'pipelines', 'results'];
 
 const SeverityNames = ['error', 'warning', 'note'];
 
@@ -64,10 +66,7 @@ const element = (name, properties = {}, children = []) => {
 };
 
 class Page {
-    #source = element('textarea', {
-        className: 'playground-source', spellcheck: false, autocapitalize: 'off', autocomplete: 'off',
-        ariaLabel: 'Program', rows: 14,
-    });
+    #source = new Editor((source, number) => this.#askForColours(source, number));
     #output = element('pre', { className: 'playground-output', ariaLive: 'polite', ariaLabel: 'Output', tabIndex: 0 });
     #run = element('button', { className: 'md-button md-button--primary', type: 'button', textContent: 'Run' });
     #share = element('button', { className: 'md-button', type: 'button', textContent: 'Share' });
@@ -90,7 +89,7 @@ class Page {
             element('div', { className: 'playground-toolbar' }, [
                 element('span', { className: 'playground-toolbar-label', textContent: 'Examples:' }), ...examples,
             ]),
-            this.#source,
+            this.#source.element,
             element('div', { className: 'playground-toolbar' }, [this.#run, this.#share, this.#status]),
             this.#output,
         );
@@ -102,7 +101,7 @@ class Page {
         }
         this.#run.addEventListener('click', () => (this.#isRunning ? this.#stop() : this.#start()));
         this.#share.addEventListener('click', () => this.#makeAddress());
-        this.#source.addEventListener('keydown', (event) => this.#key(event));
+        this.#source.field.addEventListener('keydown', (event) => this.#key(event));
         this.#showFirst();
         this.#status.textContent = Loading;
         this.#load();
@@ -175,7 +174,12 @@ class Page {
 
     #send() {
         this.#status.textContent = 'Running …';
-        this.#worker.postMessage(this.#source.value);
+        this.#worker.postMessage({ type: 'run', source: this.#source.value });
+    }
+
+    /// Asks the worker what the words of the program are. While a program runs, the answer comes when that has ended.
+    #askForColours(source, number) {
+        if (this.#isReady) this.#worker.postMessage({ type: 'colours', source, number });
     }
 
     #stop() {
@@ -194,9 +198,13 @@ class Page {
         switch (message.type) {
             case 'ready':
                 this.#isReady = true;
+                this.#source.askAgain();
                 if (this.#status.textContent === Loading) this.#status.textContent = '';
                 if (this.#isWaiting) this.#send();
                 this.#isWaiting = false;
+                break;
+            case 'colours':
+                this.#source.colour(message.number, message.parts);
                 break;
             case 'compiled':
                 this.#diagnoseAll(message.diagnostics);
@@ -246,8 +254,8 @@ class Page {
         const offset = (row, position) =>
             lines.slice(0, row - 1).reduce((sum, { length }) => sum + length + 1, 0)
             + [...(lines[row - 1] ?? '')].slice(0, position - 1).join('').length;
-        this.#source.focus();
-        this.#source.setSelectionRange(offset(line, column), offset(endLine, endColumn));
+        this.#source.field.focus();
+        this.#source.field.setSelectionRange(offset(line, column), offset(endLine, endColumn));
     }
 
     #key(event) {

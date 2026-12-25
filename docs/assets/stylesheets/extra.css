@@ -16,6 +16,23 @@
   border-radius: 8px;
 }
 
+/* Programs of Endo, by what each name means: see colours.mjs. The background is dark in both themes. */
+.language-endo code,
+.playground-colours { color: #a9b1d6; }
+
+:is(.language-endo, .playground-colours) .k { color: #bb9af7; }  /* a word of the language */
+:is(.language-endo, .playground-colours) .o { color: #89ddff; }  /* a sign of the language */
+:is(.language-endo, .playground-colours) .c1 { color: #7f8bb8; font-style: italic; }
+:is(.language-endo, .playground-colours) .s { color: #9ece6a; }
+:is(.language-endo, .playground-colours) .m { color: #ff9e64; }
+:is(.language-endo, .playground-colours) .n { color: #c0caf5; }  /* a value */
+:is(.language-endo, .playground-colours) .nf { color: #7aa2f7; } /* a function */
+:is(.language-endo, .playground-colours) .na { color: #73daca; } /* a field or a property */
+:is(.language-endo, .playground-colours) .kt { color: #2ac3de; } /* a type */
+:is(.language-endo, .playground-colours) .no { color: #e0af68; } /* a case of a union */
+:is(.language-endo, .playground-colours) .nn { color: #7dcfff; } /* a module */
+:is(.language-endo, .playground-colours) .endo-definition { font-weight: 600; }
+
 /* Inline code */
 .md-typeset code {
   background: var(--code-bg-inline);
@@ -110,6 +127,7 @@ html {
 /* -- Playground -- */
 
 .playground-source,
+.playground-colours,
 .playground-output {
   box-sizing: border-box;
   width: 100%;
@@ -124,9 +142,50 @@ html {
   line-height: 1.5;
 }
 
-.playground-source {
-  resize: vertical;
+/* The letters of the text field are invisible: the same ones stand behind it, in colours. */
+.playground-editor {
+  position: relative;
+}
+
+.md-typeset .playground-source,
+.md-typeset .playground-colours {
+  font-feature-settings: "kern";
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  line-height: 1.5;
   tab-size: 4;
+  white-space: pre;
+}
+
+.playground-source {
+  display: block;
+  position: relative;
+  overflow: auto;
+  resize: vertical;
+  background: transparent;
+  color: transparent;
+  caret-color: #c0caf5;
+}
+
+.playground-source::selection {
+  background: #7aa2f766;
+  color: transparent;
+}
+
+/* The theme has rules of its own for `pre`. */
+.md-typeset .playground-colours {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  /* A scroll bar of the text field covers no line for good. */
+  padding-bottom: 2.5rem;
+}
+
+/* With the colours that somebody has chosen for all pages, the field shows its own letters. */
+@media (forced-colors: active) {
+  .playground-source { color: FieldText; }
+  .playground-colours { display: none; }
 }
 
 .playground-output {
@@ -199,8 +258,12 @@ html {
 
 /* On a phone, the button and the output stay in sight, and browsers do not zoom in on the editor. */
 @media (max-width: 768px) {
+  .playground-source,
+  .playground-colours {
+    font-size: 16px;
+  }
+
   .playground-source {
     height: 14rem;
-    font-size: 16px;
   }
 }

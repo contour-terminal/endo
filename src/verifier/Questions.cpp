@@ -862,17 +862,34 @@ namespace
                                                      .local = local });
         }
 
-        /// Notes that nobody knows with which arguments a function will be called that has no name.
-        void useWithoutName(LambdaExpr const& lambda, Expr const& expr)
+        /// Asks whether the `requires` of a function without a name holds where it is used.
+        /// @param given What its first parameter gets, and nothing else; none if nobody knows that.
+        void useWithoutName(LambdaExpr const& lambda, Expr const& expr, std::optional<TermId> given)
         {
-            if (!_named.contains(&expr))
-                useAsValue(Callee { .tree = _tree,
-                                    .params = lambda.params,
-                                    .body = expr.children.front(),
-                                    .isTransparent = false,
-                                    .group = {},
-                                    .local = {} },
-                           expr.range);
+            if (_named.contains(&expr))
+                return;
+            auto const callee = Callee { .tree = _tree,
+                                         .params = lambda.params,
+                                         .body = expr.children.front(),
+                                         .isTransparent = false,
+                                         .group = {},
+                                         .local = {} };
+            // Of the other parameters, such as the sum in a `fold`, nothing is known.
+            if (!given || lambda.params.size() != 1
+                || terms()[*given].sort != sortOf(lambda.params.front().type))
+            {
+                useAsValue(callee, expr.range);
+                return;
+            }
+            auto const contract = contractOf(callee);
+            auto needed = std::vector<TermId> {};
+            _contents.assign(1, std::nullopt);
+            inside(callee, contract, { &*given, 1 }, [&] {
+                for (auto const* const need: contract.needs)
+                    needed.push_back(recall(need->children.front()));
+            });
+            for (auto const& [need, condition]: std::views::zip(contract.needs, needed))
+                askCaller(callee, *need, condition, expr.range);
         }
 
         /// Runs something as if it stood in a function, behind its parameters.
@@ -2185,7 +2202,8 @@ namespace
             // Only a call looks into it, see callForall().
             if (_mode == Mode::Recall)
                 return unknown(expr.type);
-            useWithoutName(kind, expr);
+            useWithoutName(
+                kind, expr, given && given->parameter == 0 ? std::optional { given->value } : std::nullopt);
             _running.push_back({ .group = {},
                                  .locals = std::exchange(_namesOfNext, {}),
                                  .measure = {},
