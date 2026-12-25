@@ -4,12 +4,12 @@
 # needs-endo:
 
 # aux-file: Math.endo
-let square (x: i64): i64 = x * x
-let cube (x: i64): i64 = x * x * x
+let square (x: i16): i64 = i64 x * i64 x
+let cube (x: i16): i64 = i64 x * i64 x * i64 x
 # aux-file: Science.endo
 import Math
 
-let volume (side: i64): i64 = Math.cube side
+let volume (side: i16): i64 = Math.cube side
 # aux-file: compute.endo
 uses console
 

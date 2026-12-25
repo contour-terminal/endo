@@ -2245,7 +2245,7 @@ TEST_CASE("Validator.requiredMarks")
     CHECK_THAT(marksOf(NotExpr {}, t.boolean), Catch::Matchers::IsEmpty());
     for (auto const op:
          { ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Div, ArithOp::Mod, ArithOp::Pow })
-        CHECK_THAT(marksOf(ArithExpr { op }, t.f64), Catch::Matchers::IsEmpty());
+        CHECK(marksOf(ArithExpr { op }, t.f64) == Kinds { NotANumber });
 
     CHECK(converted(t.i64, i8) == Kinds { Narrowing });
     CHECK_THAT(converted(i8, t.i64), Catch::Matchers::IsEmpty());
