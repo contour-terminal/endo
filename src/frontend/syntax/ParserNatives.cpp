@@ -64,6 +64,10 @@ void Parser::parseNativeItem(NativesFile& file)
         file.types.back()->range = spanFrom(mark);
         std::get<TypeDecl>(file.types.back()->node).collected = mark;
     }
+    else if (peek().word == Word::Own && isFollowedBy(Follower::TypeWord))
+    {
+        file.hiddenTypes.push_back(parseHiddenType());
+    }
     else if (peek().word != Word::Type)
     {
         failExpected("'val' or 'type'");
@@ -140,6 +144,18 @@ ClosedType Parser::parseClosedType()
     take();
     auto closedBy = parseMemberName("the function that closes it");
     return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// `own type Name<'a>`
+HiddenType Parser::parseHiddenType()
+{
+    auto const start = peek().range;
+    take(); // the `own`
+    take(); // the `type`
+    auto name = parseIdentifier("the name of the type");
+    auto parameters =
+        at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
+    return { .range = spanFrom(start), .name = std::move(name), .parameters = std::move(parameters) };
 }
 
 /// `type Module.Name = …`; in other files a type has no module in its name.

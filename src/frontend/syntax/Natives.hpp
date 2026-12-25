@@ -41,11 +41,20 @@ struct ClosedType
     Identifier closedBy; ///< The function that closes a value, with its module.
 };
 
+/// `own type Name<'a>`
+struct HiddenType
+{
+    SourceRange range;                     ///< Where it stands.
+    Identifier name;                       ///< The name.
+    std::vector<TypeParameter> parameters; ///< Its parameters.
+};
+
 /// A parsed file of this kind.
 struct NativesFile
 {
     std::vector<NativeValue> values;     ///< The functions and values.
-    std::vector<ClosedType> closedTypes; ///< The types without visible parts.
+    std::vector<ClosedType> closedTypes; ///< The types without visible parts whose values must be closed.
+    std::vector<HiddenType> hiddenTypes; ///< The other types without visible parts. Each value has one owner.
     std::vector<StmtPtr> types;          ///< The other types; each holds a TypeDecl, or an ErrorStmt.
 };
 

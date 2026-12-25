@@ -28,7 +28,7 @@ namespace
     });
 
     /// The only built-in type without visible parts.
-    constexpr auto OpaqueBuiltin = std::string_view { "FileHandle" };
+    constexpr auto OpaqueBuiltins = std::to_array<std::string_view>({ "Buffer", "FileHandle" });
 
     /// @return Whether a type is `lazy<'a> -> 'a`, with `'a` the first generic.
     bool isTypeOfForce(Facts const& facts, TypeId type)
@@ -228,7 +228,7 @@ namespace
                 report(std::format("type {} must be the record {}", quoted(decl), describe(*known)));
                 return;
             }
-            if (decl.module == BuiltinModule && decl.name != OpaqueBuiltin
+            if (decl.module == BuiltinModule && !std::ranges::contains(OpaqueBuiltins, decl.name)
                 && std::holds_alternative<OpaqueDecl>(decl.definition))
                 report(std::format("the built-in type {} cannot be opaque", quoted(decl)));
             if (auto const* record = std::get_if<RecordDecl>(&decl.definition))

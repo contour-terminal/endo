@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a buffer is changed in place, and tells whether an index exists
+# expect: 3
+# expect: [1; 2; 3]
+# expect: Some 2
+# expect: None
+# expect: true
+# expect: false
+# expect: [1; 20; 3]
+# expect: true
+# expect: [3; 20; 1]
+# expect: Some 1
+# expect: [3; 20]
+# expect: None
+# expect: [7; 7]
+# expect: []
+# expect: 100000 Some 99999
+# mode: check
+
+uses console
+
+let mut b = Buffer.ofList [1; 2]
+Buffer.append (mut b) 3
+println (Buffer.length b)
+println (Buffer.toList b)
+println (Buffer.get b 1)
+println (Buffer.get b 3)
+println (Buffer.set (mut b) 1 20)
+println (Buffer.set (mut b) (-1) 20)
+println (Buffer.toList b)
+println (Buffer.swap (mut b) 0 2)
+println (Buffer.toList b)
+println (Buffer.pop (mut b))
+println (Buffer.toList b)
+
+let mut none = Buffer.make 0 ""
+println (Buffer.pop (mut none))
+println (Buffer.toList (Buffer.make 2 7))
+println (Buffer.toList (Buffer.make (-1) 7))
+
+let fill (b: mut Buffer<i64>) (count: i64): unit =
+    for i in [0..count - 1] do
+        Buffer.append (mut b) i
+
+let mut many = Buffer.make 0 0
+fill (mut many) 100000
+println $"{Buffer.length many} {Buffer.get many 99999}"

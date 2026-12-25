@@ -8,6 +8,7 @@
 #   val name : type keeps nothing              one that takes code, but only runs it
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
+#   own type Name<'a>                          a type without visible parts, each of whose values has one owner
 #   type Name = …                              any type declaration of the language
 #
 # Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
@@ -84,6 +85,10 @@ type Completion = { text: str; description: str; detail: str }
 
 /// An open file.
 type FileHandle closed by File.close
+
+/// Values in a row, which can be changed in place. `Buffer.append` and access by index take the same time however many
+/// there are, where a `list` has to be walked through. Each buffer has one owner, so nobody else sees a change.
+own type Buffer<'a>
 
 # The types of the properties of the shell, see src/frontend/catalogue/ShellProperties.hpp. The cases hold
 # nothing, and a program always writes them with the type in front: `Prompt.Layout.TwoLine`. The shell gets the
@@ -440,6 +445,28 @@ val charRange : str -> str -> list<str>
 ///
 /// A directory cannot be opened.
 val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write gives new
+
+/// A buffer with the same value `count` times; an empty one if `count` is below 1.
+val Buffer.make : i64 -> 'a -> Buffer<'a> keeps
+
+/// A buffer with the elements of a list.
+val Buffer.ofList : list<'a> -> Buffer<'a> keeps
+
+/// The elements of a buffer as a list, which does not change with it.
+val Buffer.toList : Buffer<'a> -> list<'a>
+
+/// How many elements a buffer has.
+val Buffer.length : Buffer<'a> -> i64
+
+/// Adds an element at the end.
+val Buffer.append : mut Buffer<'a> -> 'a -> unit keeps
+
+# The index must be one of the buffer.
+val private Buffer.itemAt : Buffer<'a> -> i64 -> 'a
+val private Buffer.putAt : mut Buffer<'a> -> i64 -> 'a -> unit keeps
+
+# Removes the last element. There must be one.
+val private Buffer.shorten : mut Buffer<'a> -> unit
 
 /// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write

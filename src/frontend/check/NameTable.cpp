@@ -339,7 +339,11 @@ NameTable namesOf(Catalogue const& catalogue)
                 { .form = std::ranges::contains(NumberTypes, name) ? TypeForm::Number : TypeForm::Other,
                   .cases = languageCases(name) });
     for (auto const& type: catalogue.types())
-        addType(type.name, type.declaration == nullptr ? ModuleType {} : describe(*type.declaration));
+        addType(type.name,
+                type.declaration == nullptr
+                    ? ModuleType { .parameters = std::vector(type.parameters, ParameterKind::Type),
+                                   .isOwned = type.isOwned }
+                    : describe(*type.declaration));
     return names;
 }
 

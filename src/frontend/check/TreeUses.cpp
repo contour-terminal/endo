@@ -294,6 +294,7 @@ bool TreeUses::declare(std::string const& name)
     if (known->declaration == nullptr)
     {
         declaration.definition = typedtree::OpaqueDecl {};
+        declaration.parameters = known->parameters;
         _tree.useType(std::move(declaration));
         return true;
     }

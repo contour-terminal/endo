@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstdint>
 #include <format>
+#include <ranges>
 #include <variant>
 
 #include <frontend/check/FileNames.hpp>
@@ -16,6 +18,14 @@ OwnTypes::OwnTypes(RuleInput const& input)
         for (auto const& [name, type]: module->types)
             if (type.isOwned)
                 _names.emplace(module->name, name);
+    // Only those that the file has anything to do with.
+    auto const& types = input.file.types;
+    for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&types[typedtree::TypeId { index }]);
+            named != nullptr && named->module == BuiltinModule)
+            if (auto const* const known = input.catalogue.findType(named->name);
+                known != nullptr && known->isOwned)
+                _names.emplace(named->module, named->name);
 }
 
 bool OwnTypes::operator()(typedtree::Type const& type) const

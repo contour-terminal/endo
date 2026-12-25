@@ -51,6 +51,8 @@ struct CatalogueType
     typedtree::TypeTable types = {};        ///< What `fields` refers to.
     /// The types of the fields of a record, in the order of its declaration; empty for any other type.
     std::vector<typedtree::TypeId> fields;
+    uint32_t parameters = 0; ///< The number of type parameters, if it has no visible parts.
+    bool isOwned = false;    ///< Whether each value has one owner, see OwnTypes.
 };
 
 /// A property of the shell with its type.

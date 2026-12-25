@@ -429,6 +429,14 @@ class Catalogue::Loader
             addType(source,
                     type.name,
                     { .name = type.name.name, .declaration = nullptr, .closedBy = type.closedBy.name });
+        for (auto const& type: source.natives.hiddenTypes)
+            addType(source,
+                    type.name,
+                    { .name = type.name.name,
+                      .declaration = nullptr,
+                      .closedBy = {},
+                      .parameters = static_cast<uint32_t>(type.parameters.size()),
+                      .isOwned = true });
         for (auto& statement: source.natives.types)
             addTypeDecl(source, std::move(statement));
         for (auto& statement: source.statements)
@@ -510,7 +518,7 @@ class Catalogue::Loader
         auto const* const type = _catalogue.findType(name);
         if (type == nullptr)
             return std::nullopt;
-        return type->declaration == nullptr ? 0 : type->declaration->parameters.size();
+        return type->declaration == nullptr ? type->parameters : type->declaration->parameters.size();
     }
 
     /// @return A kind for each type that is `closed by` a function.
@@ -814,8 +822,9 @@ class Catalogue::Loader
                 parameters.push_back(statedType(signature, source, parameter.type, parameter.range, name));
         }
         auto type = statedType(signature, source, binding.type, binding.target->range, name);
-        for (auto const parameter: parameters | std::views::reverse)
-            type = signature.function(parameter, type);
+        for (auto const& [written, parameter]:
+             std::views::zip(binding.parameters, parameters) | std::views::reverse)
+            type = signature.function(parameter, type, written.passing);
         // The limits follow from the body.
         auto limits = std::vector<std::vector<TypeLimit>>(signature.variables().size());
         return std::move(signature).scheme(type, std::move(limits));

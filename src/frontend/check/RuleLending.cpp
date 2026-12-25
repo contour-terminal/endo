@@ -175,13 +175,24 @@ namespace
                         std::format("a '{}' can be shared, so it cannot hold a value with one owner", holder),
                         "give the value itself on, or make it where it is needed");
             };
-            std::visit(core::Overloaded {
-                           [&](typedtree::RefType const& it) { report("ref", it.value); },
-                           [&](typedtree::LazyType const& it) { report("lazy", it.value); },
-                           [&](typedtree::SeqType const& it) { report("seq", it.element); },
-                           [](auto const& /*other*/) {},
-                       },
-                       _file.types[type->second]);
+            std::visit(
+                core::Overloaded {
+                    [&](typedtree::RefType const& it) { report("ref", it.value); },
+                    [&](typedtree::LazyType const& it) { report("lazy", it.value); },
+                    [&](typedtree::SeqType const& it) { report("seq", it.element); },
+                    [&](typedtree::NamedType const& it) {
+                        if (it.module != BuiltinModule)
+                            return;
+                        for (auto const argument: it.arguments)
+                            if (_held.holds(argument))
+                                _reports.error(
+                                    place.range,
+                                    std::format("a '{}' cannot hold values with one owner yet", it.name),
+                                    "keep them in a list, or keep numbers or names of them");
+                    },
+                    [](auto const& /*other*/) {},
+                },
+                _file.types[type->second]);
         }
 
         /// Only the file with the declaration knows what has to happen instead of the closing function.
