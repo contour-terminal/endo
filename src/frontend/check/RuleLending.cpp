@@ -174,6 +174,10 @@ namespace
       private:
         void checkType(syntax::TypeDecl const& type, std::string const& name)
         {
+            if (type.closing && (!type.owned || type.collected))
+                _reports.error(type.closing->range,
+                               "only a value with one owner can be closed at the end of its name",
+                               std::format("write: own type {} closed by …", type.name.name));
             if (type.closing && !type.parameters.empty())
                 _reports.error(type.closing->range,
                                "a type with parameters cannot be closed by a function yet",

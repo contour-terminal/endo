@@ -107,6 +107,12 @@ TEST_CASE("Lending: programs that are right")
         "let f (t: mut T) = change (mut t)",
         "let f (p: mut P) = swap (mut p.a) (mut p.b)",
         "let f () =\n    let mut a = make 1\n    let mut b = make 2\n    swap (mut a) (mut b)",
+        // The function starts when all arguments are there
+        "let f () =\n    let mut t = make 1\n    changeBy (mut t) (look t + 1)",
+        // A plain value can change while a pattern has names for its old one
+        "let f () =\n    let mut n = Some 1\n    match n with\n    | Some m -> n <- Some (m + 1)\n    | None "
+        "-> ()",
+        "let f () =\n    let mut ns = [1; 2]\n    for n in ns do\n        ns <- [n]",
         // Each way by itself
         "let f (t: own T) (b: bool) = if b then take t else take t",
         "let f (t: own T) (b: bool) = if b then take t",
@@ -267,6 +273,25 @@ TEST_CASE("Lending: programs that are refused")
           "3: 'n' cannot be changed" },
         { "let t = make 1\nlet Size with\n    get () = look t",
           "2: a property cannot use a value with one owner" },
+        // What the second review found
+        { "let run2 (c: C): unit = ()\nlet f (t: own T) =\n    let look2 () = look t\n    take t\n"
+          "    ignore (look2 ())",
+          "5: this function uses 't', which was handed over in line 4" },
+        { "let mut t = make 1\nlet renew (): i64 =\n    t <- make 2\n    1\nchangeBy (mut t) (renew ())",
+          "5: nothing else can use 't' while the same call lends it" },
+        { "let mut t = make 1\nlet renew (): i64 =\n    t <- make 2\n    1\nmatch t with\n"
+          "| y -> ignore (renew () + look y)",
+          "6: 't' cannot be changed while a pattern has names for it" },
+        { "let f (t: own T) =\n    try\n        ignore (look t)\n    finally\n        match t with\n"
+          "        | a -> take a",
+          "6: 'a' cannot be handed over in a 'finally'" },
+        { "let mk (t: own T): i64 -> i64 = fun n -> n\nlet one (n: i64): i64 = n\n"
+          "let f (t: own T) = mk t >> one",
+          "3: a chain of functions can run more than once" },
+        { "let dup (x: own 'a): ('a, 'a) =\n    let y = x\n    (y, y)", "3: 'y' was handed over" },
+        { "let look2 (n: i64): i64 = n\nlet f (t: own T) = (take t; 1) |> (if look t == 1 then look2 else "
+          "look2)",
+          "2: 't' was handed over in line 2" },
         // What nobody would close
         { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },

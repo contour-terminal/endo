@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: a new value that a function has put into a mut parameter is closed if that function leaves
+# description: a new value that a function has put into a mut parameter is closed if that function stops the program
 # expect: close 1
 # expect: close 2
+# expect-exit: 1
 # mode: check
 
 uses console
@@ -14,9 +15,11 @@ module T =
 
 let make (n: i64): T = { n = n }
 
+let at (xs: list<i64>) (n: i64): i64 = xs[n]
+
 let renew (t: mut T): unit =
     t <- make 2
-    exit 0
+    println (at [] 9)
 
 let f (): unit =
     let mut t = make 1

@@ -1278,6 +1278,12 @@ namespace
         {
             for (auto const part: parts)
                 visitBelow(part, [&](Expr const& expr) {
+                    // A call can write to the cell of an argument with `mut`.
+                    auto const* const cell = std::get_if<LocalExpr>(&expr.kind);
+                    if (cell != nullptr && _tree == _own && _cells.contains(cell->local))
+                        if (auto const content = _state.locals.find(cell->local);
+                            content != _state.locals.end())
+                            content->second = unknown(std::get<RefType>(tree().types()[expr.type]).value);
                     auto const* const assignment = std::get_if<AssignExpr>(&expr.kind);
                     auto const* const local =
                         assignment == nullptr ? nullptr : std::get_if<LocalRef>(&assignment->target);

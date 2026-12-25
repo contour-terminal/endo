@@ -73,7 +73,8 @@ namespace
                 _reports.error(
                     expr.range,
                     std::format("a function inside of its block cannot use the variable '{}'", name.name),
-                    "use a 'ref'");
+                    variable->second.isLent ? "change it in a 'for' loop, or give it to a function with 'mut'"
+                                            : "use a 'ref'");
             // One `ref` solves all uses.
             _variables.erase(variable);
         }
@@ -85,9 +86,10 @@ namespace
             for (auto const& each: parameters)
                 if (auto const* const local =
                         each.passing == syntax::Passing::Change ? localOf(each.pattern->id) : nullptr)
-                    _variables.insert_or_assign(
-                        local->local,
-                        Variable { .name = each.pattern->id, .functions = functionsAround() + 1 });
+                    _variables.insert_or_assign(local->local,
+                                                Variable { .name = each.pattern->id,
+                                                           .functions = functionsAround() + 1,
+                                                           .isLent = true });
         }
 
         /// A `let mut` that is no name of the top level.
@@ -95,6 +97,7 @@ namespace
         {
             syntax::NodeId name {};       ///< The pattern that defines it.
             std::ptrdiff_t functions = 0; ///< How many functions are around that.
+            bool isLent = false;          ///< Whether it is a parameter with `mut`, which is no `ref`.
         };
 
         [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const
