@@ -431,11 +431,17 @@ void EffectWalk::countFinishing(OwnedKind const* kind, std::string name, SourceR
                   range);
     };
     if (kind == nullptr)
+    {
         countOwn(nullptr);
+    }
     else if (auto const* const builtin = std::get_if<BuiltinRef>(&kind->function))
+    {
         countBuiltin(builtin->name);
+    }
     else if (auto const* const import = std::get_if<ImportRef>(&kind->function))
+    {
         countOwn(importedName(*import));
+    }
     else if (auto const* const topLevel = std::get_if<TopLevelRef>(&kind->function))
     {
         // A function that stands in front of the closing one can end a value, too.

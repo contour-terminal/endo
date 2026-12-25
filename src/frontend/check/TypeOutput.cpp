@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/TypeAliases.hpp>
 #include <frontend/check/TypeOutput.hpp>
 
 namespace endo::frontend
@@ -279,10 +280,15 @@ namespace
     class TypeOutput
     {
       public:
-        TypeOutput(TypedFile& file, InferredTypes const& types, Unifier& unifier, TypeErrors& errors):
+        TypeOutput(TypedFile& file,
+                   InferredTypes const& types,
+                   DeclaredTypes const& declared,
+                   Unifier& unifier,
+                   TypeErrors& errors):
             _file { file },
             _inferred { types },
             _unifier { unifier },
+            _aliases { declared, unifier },
             _errors { errors },
             _main { unifier, file.types, Modes::ForTree }
         {
@@ -396,7 +402,9 @@ namespace
         {
             auto modes = std::vector<typedtree::Passing> {};
             auto count = std::size_t { 0 };
-            for (; _unifier.kind(type) == TermKind::Function; type = _unifier.part(type, 1))
+            // A function type can have a name.
+            for (type = _aliases.plain(type); _unifier.kind(type) == TermKind::Function;
+                 type = _aliases.plain(_unifier.part(type, 1)))
             {
                 modes.push_back(_unifier.passingOf(type));
                 if (modes.back() != typedtree::Passing::Look)
@@ -516,6 +524,7 @@ namespace
         TypedFile& _file;
         InferredTypes const& _inferred;
         Unifier& _unifier;
+        TypeAliases _aliases;
         TypeErrors& _errors;
         TypeConverter _main; ///< For what is not in a definition with variables of its own.
         std::unordered_map<TermId, Unknown> _unknown;
@@ -531,7 +540,7 @@ void writeTypes(TypedFile& file,
                 Unifier& unifier,
                 TypeErrors& errors)
 {
-    TypeOutput { file, types, unifier, errors }.run();
+    TypeOutput { file, types, declared, unifier, errors }.run();
     file.declared = DeclarationOutput { declared, unifier }.run();
 }
 

@@ -23,6 +23,7 @@
 #include <frontend/check/Rules.hpp>
 #include <frontend/check/TestInference.hpp>
 #include <frontend/check/TestResolver.hpp>
+#include <frontend/check/TreeUses.hpp>
 #include <frontend/syntax/LostNames.hpp>
 
 /// Who finishes a value.
@@ -160,6 +161,17 @@ void checkOwners(std::span<OwnerRow const> rows)
 }
 
 } // namespace
+
+TEST_CASE("Ownership: new parts in a function type leave what it does with its parameter")
+{
+    using typedtree::FunctionType;
+    using typedtree::Passing;
+    auto const parts = std::array { typedtree::TypeId { 3 }, typedtree::TypeId { 4 } };
+    for (auto const passing: { Passing::Look, Passing::Change, Passing::Take })
+        CHECK(withParts(FunctionType { .parameter = {}, .result = {}, .passing = passing }, parts)
+              == typedtree::Type {
+                  FunctionType { .parameter = parts[0], .result = parts[1], .passing = passing } });
+}
 
 TEST_CASE("Ownership: what an arm finishes and what it gives on")
 {

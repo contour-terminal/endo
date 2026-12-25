@@ -296,8 +296,9 @@ namespace
         {
             auto const arguments = _file.typeArguments.find(use);
             return arguments != _file.typeArguments.end()
-                   && std::ranges::any_of(arguments->second,
-                                          [&](typedtree::TypeId type) { return _owned.holds(type); });
+                   && std::ranges::any_of(arguments->second, [&](typedtree::TypeId type) {
+                          return _owned.holds(type) || (_takesOpen && _open.canHold(type));
+                      });
         }
 
         /// A generic function is passed on as a value, so nobody sees any more what it does with an owned
@@ -514,8 +515,7 @@ namespace
                         if (!name)
                             return;
                         auto holder = like;
-                        holder.canBeTaken =
-                            _takesOpen && like.holding != Holding::Looks && isOpen(pattern.id);
+                        holder.canBeTaken = _takesOpen && like.holding == Holding::Owns && isOpen(pattern.id);
                         holder.isOwned =
                             isOwned(pattern.id) || holder.canBeTaken || (like.isTaken && isOpen(pattern.id));
                         // A name for a part has the region of the whole.
@@ -865,13 +865,17 @@ namespace
             _paths = after;
         }
 
-        /// @return Whether a function takes or changes a value whose type is a variable, so that it can have
-        /// one owner. What a type with one owner holds, such as the elements of a buffer, has none.
+        /// @return Whether a function takes a value whose type is a variable, so that it can have one owner.
+        /// One that changes such a value cannot be called with one, see apply(). The elements of a buffer
+        /// have none.
         [[nodiscard]] bool canGetOwned(syntax::Parameter const& parameter)
         {
             auto const type = _file.typeOf.find(parameter.pattern->id);
-            return parameter.passing != Passing::Look && type != _file.typeOf.end()
-                   && isOpen(parameter.pattern->id) && !_ownTypes(_file.types[type->second]);
+            auto const* const named = type == _file.typeOf.end()
+                                          ? nullptr
+                                          : std::get_if<typedtree::NamedType>(&_file.types[type->second]);
+            return parameter.passing == Passing::Take && isOpen(parameter.pattern->id)
+                   && (named == nullptr || named->module != BuiltinModule);
         }
 
         /// @return How a parameter has its value.
@@ -1037,6 +1041,9 @@ namespace
                         checkKept(whole, capturesOf(place->place));
                     lendCaptures(place->place.name, callee.range);
                 }
+                // Nobody sees any more what it does with the arguments that are still missing.
+                if (isWaiting)
+                    checkFunctionValue(callee);
             };
             auto const reserved = _reserved.size();
             for (auto const* const argument: application.arguments)
@@ -1057,14 +1064,19 @@ namespace
                 auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
                 auto const written = hasMode ? modes->second[index] : Passing::Look;
                 auto const mode = isCase ? Passing::Take : written;
-                if (mode != Passing::Look && !isCase && isForOwned(callee.id) && holdsClosing(argument->id))
+                if (mode == Passing::Change && isForOwned(callee.id))
+                    error(argument->range,
+                          "a function that knows nothing about this value could give it to two owners",
+                          "write a function for this type");
+                else if (mode == Passing::Take && !isCase && isForOwned(callee.id)
+                         && holdsClosing(argument->id))
                     error(argument->range,
                           "a function that knows nothing about this value cannot close it",
                           "write a function for this type");
                 auto const isKeeping = isOwned(argument->id) || mode == Passing::Change;
                 if (isWaiting && isKeeping)
                     checkPartial(argument->range);
-                else if (mode == Passing::Look && isOwned(argument->id))
+                else if (mode == Passing::Look && canBeOwned(argument->id))
                     checkLoan(*argument, !isGeneric || onlyLooks(sources, index));
                 auto const stays = !isWaiting && staysInCall(sources, index, whole);
                 if (mode == Passing::Change)
@@ -1198,14 +1210,14 @@ namespace
         /// @param argument The argument that the change is for; null for an assignment.
         void checkChange(LentPlace const& place, SourceRange const& range, syntax::Expr const* argument)
         {
-            // Another file can call a function of this one while the call runs, and nothing says that it
-            // changes this.
-            if (argument != nullptr && _file.resolved.kind == typedtree::FileKind::Module
+            // Another file, or a later line of the prompt, can call a function of this one while the call
+            // runs, and nothing says that it changes this.
+            if (argument != nullptr && _file.resolved.kind != typedtree::FileKind::Script
                 && std::holds_alternative<typedtree::BindingId>(place.name))
                 error(range,
-                      std::format("'{}' is at the top level of a module, so it cannot be lent for a change",
+                      std::format("others can use '{}' at the same time, so it cannot be lent for a change",
                                   textOf(place)),
-                      "let who uses the module have the value, and take it as a parameter with 'mut'");
+                      "have the value in a function, and give it to others as a parameter with 'mut'");
             if (std::ranges::any_of(_aliased, [&](LentPlace const& each) { return each.overlaps(place); }))
                 error(range,
                       std::format("'{}' cannot be changed while a pattern has names for it", textOf(place)),
@@ -1284,13 +1296,13 @@ namespace
             }
             lookAtIndices(*place);
             checkChange(place->place, node.left->range, nullptr);
-            if (_file.resolved.kind == typedtree::FileKind::Module && isOwned(node.left->id)
+            if (_file.resolved.kind != typedtree::FileKind::Script && isOwned(node.left->id)
                 && std::holds_alternative<typedtree::BindingId>(place->place.name))
-                error(
-                    node.left->range,
-                    std::format("'{}' has one owner and is at the top level of a module, so it cannot change",
-                                textOf(place->place)),
-                    "let who uses the module have the value, and take it as a parameter with 'mut'");
+                error(node.left->range,
+                      std::format(
+                          "others can use '{}' at the same time, and it has one owner, so it cannot change",
+                          textOf(place->place)),
+                      "have the value in a function, and give it to others as a parameter with 'mut'");
             report(_paths.put(place->place), *node.left);
             noteUse(*place, LentFor::Changing);
             if (place->holder != nullptr && place->holder->pattern && place->place.parts.empty())
@@ -1740,13 +1752,15 @@ namespace
                               parts->second.definition);
         }
 
-        /// @return Whether a statement has a `?`, which can leave the function.
+        /// @return Whether a statement has a `?` or a command, which can leave the function.
         [[nodiscard]] static bool canLeave(syntax::Stmt const& statement)
         {
             auto isFound = false;
             auto const look = [&](this auto const& self, auto const& part) -> void {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(part)>, syntax::Unary>)
+                using Part = std::remove_cvref_t<decltype(part)>;
+                if constexpr (std::is_same_v<Part, syntax::Unary>)
                     isFound = isFound || part.op == syntax::UnaryOp::Propagate;
+                isFound = isFound || std::is_same_v<Part, syntax::CommandExpr>;
                 syntax::forEachChild(part, [&](auto const& child) { std::visit<void>(self, child.node); });
             };
             std::visit<void>(look, statement.node);

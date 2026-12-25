@@ -113,6 +113,11 @@ TEST_CASE("Lending: programs that are right")
         "let f () =\n    let mut n = Some 1\n    match n with\n    | Some m -> n <- Some (m + 1)\n    | None "
         "-> ()",
         "let f () =\n    let mut ns = [1; 2]\n    for n in ns do\n        ns <- [n]",
+        // Generic functions that change something, with plain values
+        "let exchange (a: mut 'a) (b: mut 'a): unit =\n    let old = a\n    a <- b\n    b <- old\n"
+        "let f () =\n    let mut x = 1\n    let mut y = 2\n    exchange (mut x) (mut y)",
+        "let push (xs: mut list<'a>) (x: 'a): unit = xs <- x :: xs\n"
+        "let f () =\n    let mut xs = [1]\n    push (mut xs) 2",
         // Each way by itself
         "let f (t: own T) (b: bool) = if b then take t else take t",
         "let f (t: own T) (b: bool) = if b then take t",
@@ -300,10 +305,26 @@ TEST_CASE("Lending: programs that are refused")
         { "let renew (t: mut T) (n: i64): unit = t <- make n\nlet f () =\n    let mut t = make 1\n"
           "    (renew (mut t)) 2",
           "4: this waits for one more argument" },
-        { "let steal (x: mut 'a): 'a = x", "1: 'x' is only lent to this function" },
-        { "let same (x: mut 'a) (y: mut 'a): unit = x <- y", "1: 'y' is only lent to this function" },
+        { "let steal (x: mut 'a): 'a = x\nlet f () =\n    let mut t = make 1\n    ignore (steal (mut t))",
+          "4: a function that knows nothing about this value could give it to two owners" },
+        { "let same (x: mut 'a) (y: 'a): unit = x <- y\nlet f (u: T) =\n    let mut t = make 1\n"
+          "    same (mut t) u",
+          "4: a function that knows nothing about this value could give it to two owners" },
         { "let twice (p: own ('a, 'a)): ('a, 'a) = (p.fst, p.fst)",
           "1: this is a part of a value with one owner" },
+        // What the fourth review found
+        { "let dup (n: i64) (x: 'a): ('a, 'a) = (x, x)\nlet f (t: own T) = ignore ((dup 1) t)",
+          "2: this function can keep what it gets" },
+        { "let dup (n: i64) (x: 'a): ('a, 'a) = (x, x)\nlet f (t: own T) =\n    let k = dup 1\n    ignore (k "
+          "t)",
+          "3: this function can keep what it gets" },
+        { "type Taker = own T -> unit\nlet twice (f: Taker) (t: own T): unit =\n    f t\n    f t",
+          "4: 't' was handed over in line 5" },
+        { "let pair (y: 'b): ('b, 'b) = (y, y)\nlet both (x: own 'a): ('a, 'a) = pair x",
+          "2: the function can keep this value" },
+        { "own type Box<'a> = { value: 'a }\nlet split (b: own Box<'a>): ('a, 'a) =\n"
+          "    let { value = v } = b\n    (v, v)",
+          "4: 'v' was handed over in line 6" },
         // What nobody would close
         { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },
