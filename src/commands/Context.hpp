@@ -10,6 +10,7 @@
 #include <core/tui/GenericSyntaxHighlighter.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -60,6 +61,7 @@ struct Context
     core::Environment const& environment;               ///< The environment variables.
     platform::EnvironmentOverlay const& variables;      ///< `& { A = "1" }`; only `timeout` hands them on.
     platform::ProcessManager& processes;                ///< Starts programs and sends signals.
+    std::filesystem::path const& endoProgram;           ///< Runs WebAssembly files.
     platform::ProcessProvider const& processList;       ///< All processes of the system.
     platform::SystemInformation const& system;          ///< Names, the user, the time.
     core::tui::SyntaxHighlighterRegistry const& highlighters; ///< Languages to highlight.

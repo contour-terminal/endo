@@ -168,7 +168,7 @@ struct Services
     std::function<core::tui::ClipboardWriter()> makeClipboard;
     PathStyle patternStyle = NativePathStyle; ///< How patterns are written.
     TerminalProperties terminal = {};  ///< The terminal. Its functions are never called at the same time.
-    std::filesystem::path endoProgram; ///< Runs `.endo` files.
+    std::filesystem::path endoProgram; ///< Runs `.endo` and WebAssembly files.
     StandardHandles standard;          ///< The streams of endo.
     platform::ProgramRules programRules = platform::nativeProgramRules(); ///< How programs are found.
     ClosedPipeRule closedPipeRule = nativeClosedPipeRule();               ///< When a stage has not failed.

@@ -31,6 +31,7 @@
 #include <platform/ProcessEnding.hpp>
 #include <platform/ProgramSearch.hpp>
 #include <platform/Signals.hpp>
+#include <platform/WasmProgram.hpp>
 
 namespace endo::commands
 {
@@ -636,7 +637,8 @@ namespace
         if (!options.foreground)
             config.markBackgroundGroup();
 
-        auto const process = context.processes.spawn(config);
+        auto const process = context.processes.spawn(
+            platform::withWasmRunner(std::move(config), context.files, context.endoProgram));
         if (process)
             return *process;
         context.error(std::format("timeout: failed to spawn {}: {}", name, toString(process.error())));

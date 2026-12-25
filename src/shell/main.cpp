@@ -51,7 +51,9 @@
 #include <utility>
 #include <vector>
 
+#include <platform/WasmProgram.hpp>
 #include <verifier/SolverWorker.hpp>
+#include <wasi/WasmCommand.hpp>
 
 #if defined(_WIN32)
     #include <cstdio>
@@ -368,6 +370,14 @@ int main(int argc, char const* argv[])
         return endo::check::runCheckCommand(
             args.subspan(2), core::platform::NativeFileSystem::instance(), std::cout, std::cerr, settings);
     }
+
+    // The shell runs commands that are WebAssembly files with this, and a user can grant them more with it.
+    if (args.size() >= 2 && std::string_view(args[1]) == endo::platform::WasmSubcommand)
+        return endo::wasi::runWasmCommand(args.subspan(2),
+                                          { .environment = core::LiveEnvironment {},
+                                            .files = core::platform::NativeFileSystem::instance(),
+                                            .output = std::cout,
+                                            .errors = std::cerr });
 
     // Handle `endo agent <subcommand>` before general argument parsing
     if (args.size() >= 2 && std::string_view(args[1]) == "agent"sv)

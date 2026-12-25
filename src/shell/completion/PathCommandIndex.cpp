@@ -34,11 +34,13 @@ namespace
             return std::nullopt;
 
 #if defined(_WIN32)
-        // Windows executability is by extension, and the command is typed without it.
+        // Windows executability is by extension, and the command is typed without it. Endo runs WebAssembly
+        // files itself, so that extension is in no list, and has to be typed.
         auto const extension = core::toLower(entry.path.extension().string());
-        if (std::ranges::find(extensions, extension) == extensions.end())
+        auto const isListed = std::ranges::contains(extensions, extension);
+        if (!isListed && extension != ".wasm")
             return std::nullopt;
-        auto name = entry.path.stem().string();
+        auto name = (isListed ? entry.path.stem() : entry.path.filename()).string();
 #else
         auto name = entry.path.filename().string();
 #endif

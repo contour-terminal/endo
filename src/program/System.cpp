@@ -50,6 +50,7 @@ System::System(Surroundings surroundings):
         .conventions = _surroundings.conventions,
         .colors = _surroundings.colors,
         .arguments = _surroundings.arguments,
+        .endoProgram = _surroundings.endoProgram,
         .streams = { .input = _surroundings.standard.input,
                      .output = _surroundings.standard.output,
                      .errors = _surroundings.standard.errors },

@@ -103,6 +103,19 @@ TEST_CASE("timeout hands on its streams and variables", "[commands]")
           == Outcome { .exitCode = 127, .errors = "timeout: none: command not found\n" });
 }
 
+TEST_CASE("timeout has endo run a WebAssembly file", "[commands]")
+{
+    auto services = Services {};
+    addTool(services);
+    REQUIRE(services.files.writeFile("/bin/tool", std::string_view { "\0asm\1\0\0\0", 8 }));
+    services.processes.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
+    CHECK(runWith(services, { "timeout", "5", "/bin/tool", "x" }).exitCode == 3);
+    REQUIRE(services.processes.spawnedConfigs().size() == 1);
+    CHECK(services.processes.spawnedConfigs().front().program == "/bin/endo");
+    CHECK(services.processes.spawnedConfigs().front().arguments
+          == Arguments { "wasm", "run", "--", "/bin/tool", "x" });
+}
+
 TEST_CASE("timeout ends its program", "[commands]")
 {
     auto services = Services {};
