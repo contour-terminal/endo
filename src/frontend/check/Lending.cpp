@@ -63,8 +63,7 @@ namespace
         /// Whether its type is a variable, in a function that takes a value of such a type with `own`: it can
         /// be that value.
         bool canBeTaken = false;
-        std::optional<syntax::NodeId>
-            pattern {}; ///< Where it is defined, if it finishes its value at its end.
+        std::optional<syntax::NodeId> pattern; ///< Where it is defined, if it finishes its value at its end.
     };
 
     /// A name, field or element in the program.
@@ -109,7 +108,7 @@ namespace
             if constexpr (std::is_same_v<Part, syntax::Paren>)
                 if (part.lending)
                     found.push_back(part.inner.get());
-            syntax::forEachChild(part, [&](auto const& child) { std::visit(self, child.node); });
+            syntax::forEachChild(part, [&](auto const& child) { std::visit<void>(self, child.node); });
         };
         for (auto const& statement: input.file.resolved.file.statements)
             std::visit(look, statement->node);
@@ -430,9 +429,11 @@ namespace
                           "take the whole apart with 'match'");
             }
             else if (want == Want::Look && isChoice(expr))
+            {
                 error(expr.range,
                       "this can be one of several values with one owner",
                       "give each a name, or write the call where it is known which one it is");
+            }
         }
 
         /// @return Whether the value of an expression is that of one of its parts.
@@ -721,37 +722,51 @@ namespace
             auto const name = textOf(place.place);
             auto const* const holder = place.holder;
             if (holder == nullptr || holder->depth != _depth)
+            {
                 error(expr.range,
                       std::format("'{}' is from outside of this function, which can run more than once, so "
                                   "it cannot be "
                                   "handed over here",
                                   name),
                       "give it to the function as a parameter with 'own'");
+            }
             else if (holder->holding != Holding::Owns)
+            {
                 error(expr.range,
                       std::format("'{}' is only lent to this function, so it cannot keep it or give it on",
                                   name),
                       "write 'own' in front of the type of the parameter");
+            }
             else if (holder->region < _region)
+            {
                 error(expr.range,
                       std::format("'{}' cannot be handed over in a 'finally' or in the condition of an arm",
                                   name),
                       "do it in front of that, or behind it");
+            }
             else if (holder->isClosing && !_isTakenApart)
+            {
                 error(expr.range,
                       std::format("'{}' is what this function closes, so nobody else can have it", name),
                       "take it apart with 'let { … } = …'");
+            }
             else if (_depth == 0 && std::holds_alternative<typedtree::BindingId>(place.place.name)
                      && _file.resolved.kind != typedtree::FileKind::Script)
+            {
                 error(expr.range,
                       std::format("'{}' can still be used later, so it cannot be handed over", name),
                       "make the value in the same expression, or do all of it in a function");
+            }
             else if (std::ranges::contains(place.place.parts, LentPlace::Element))
+            {
                 error(expr.range,
                       std::format("'{}' is one of several, and cannot be taken out here", name),
                       "take the whole apart with 'match', or hand over the whole");
+            }
             else if (auto const conflict = _paths.take(place.place, expr.range))
+            {
                 report(conflict, expr);
+            }
             else
             {
                 for (auto& each: _cleanups)
@@ -839,6 +854,18 @@ namespace
             _paths = after;
         }
 
+        /// @return How a parameter has its value.
+        [[nodiscard]] static Holding holdingOf(Passing passing)
+        {
+            switch (passing)
+            {
+                case Passing::Take: return Holding::Owns;
+                case Passing::Change: return Holding::Changes;
+                case Passing::Look: break;
+            }
+            return Holding::Looks;
+        }
+
         /// Looks at a function, which runs later, or more than once.
         /// @return What it uses from outside.
         Captures function(std::span<syntax::Parameter const> parameters, auto const& body)
@@ -867,9 +894,7 @@ namespace
                           "take it apart in the function");
                 else if (each.passing == Passing::Take && !isClosing)
                     checkNames(*each.pattern);
-                auto const holding = each.passing == Passing::Take     ? Holding::Owns
-                                     : each.passing == Passing::Change ? Holding::Changes
-                                                                       : Holding::Looks;
+                auto const holding = holdingOf(each.passing);
                 define(*each.pattern,
                        { .holding = holding,
                          .place = {},
@@ -976,7 +1001,9 @@ namespace
             auto const lookAtCallee = [&] {
                 // What a function with a name does with its arguments is looked at below.
                 if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
+                {
                     through(callee, Want::Look);
+                }
                 else if (auto const place = placeOf(callee))
                 {
                     report(_paths.look(place->place), callee);
@@ -1003,7 +1030,8 @@ namespace
             {
                 auto const* const argument = application.arguments[index];
                 auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
-                auto const mode = isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look;
+                auto const written = hasMode ? modes->second[index] : Passing::Look;
+                auto const mode = isCase ? Passing::Take : written;
                 if (mode != Passing::Look && !isCase && isForOwned(callee.id) && holdsClosing(argument->id))
                     error(argument->range,
                           "a function that knows nothing about this value cannot close it",
@@ -1294,7 +1322,9 @@ namespace
                 noteUse(*place, LentFor::Looking);
             }
             else
+            {
                 through(*node.subject, Want::Keep);
+            }
             throughArms(node.arms, want, !place, [&](syntax::Pattern const& pattern) {
                 if (place)
                     defineParts(pattern, *place);
