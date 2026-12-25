@@ -153,6 +153,8 @@ class Layouter
     void pattern(Pattern const& pattern) { verbatim(pattern.range); }
 
     void parameter(frontend::syntax::Parameter const& parameter);
+    /// The `own` or `mut` in front of the type of a parameter.
+    void passing(frontend::syntax::Passing passing);
     // }}}
 
     // {{{ Expressions (LayoutExpr.cpp)

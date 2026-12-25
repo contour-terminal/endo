@@ -346,7 +346,15 @@ class Parser
     struct AnnotatedPattern
     {
         PatternPtr pattern;
-        TypePtr type; ///< Null if there is none.
+        TypePtr type;       ///< Null if there is none.
+        Passing passing {}; ///< The word in front of the type.
+    };
+
+    /// A type and the word in front of it.
+    struct PassedType
+    {
+        Passing passing {};
+        TypePtr type;
     };
 
     /// What a `->` behind a type means.
@@ -581,7 +589,11 @@ class Parser
 
     [[nodiscard]] TypePtr parseTypeAnnotation(ArrowMeaning arrow = ArrowMeaning::FunctionType);
     [[nodiscard]] TypePtr parseType(ArrowMeaning arrow = ArrowMeaning::FunctionType);
-    [[nodiscard]] TypePtr parseUnconditionedType(ArrowMeaning arrow = ArrowMeaning::FunctionType);
+    [[nodiscard]] PassedType parsePassedType(ArrowMeaning arrow);
+    [[nodiscard]] PassedType parsePassedAnnotation();
+    [[nodiscard]] Passing parsePassing();
+    void failMisplacedPassing(Passing passing, SourceRange const& range);
+    [[nodiscard]] PassedType parseUnconditionedType(ArrowMeaning arrow = ArrowMeaning::FunctionType);
     [[nodiscard]] TypePtr parseFunctionType(SourceRange const& start,
                                             FunctionTypeParameter first,
                                             ArrowMeaning arrow);
@@ -643,7 +655,8 @@ class Parser
     [[nodiscard]] Item parseAssume();
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
-    [[nodiscard]] Item parseCollectedType();
+    [[nodiscard]] Item parseMarkedType();
+    [[nodiscard]] Identifier parseClosing();
     [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();

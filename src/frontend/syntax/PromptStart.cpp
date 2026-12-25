@@ -73,10 +73,10 @@ namespace
     }
 
     /// `type X =`, `type X<…>` or `type X 'a`; `type git` is a command of other shells. The same behind a
-    /// `gc`, which is a program if it stands in front of anything else.
+    /// `gc` or `own`, which is a program if it stands in front of anything else.
     [[nodiscard]] bool isTypeDefinition(Start const& start)
     {
-        auto const isMarked = hasWord(start, "gc") && startsCollectedType(start.text);
+        auto const isMarked = !markOfType(start.text).empty();
         auto const rest = isMarked
                               ? withoutBlanks(behindWord(start).substr(std::string_view { "type" }.size()))
                               : behindWord(start);

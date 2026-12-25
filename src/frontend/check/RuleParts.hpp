@@ -63,6 +63,9 @@ void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 /// marks that are not needed. Counting who holds a value never frees one that holds itself.
 void checkCollectedTypes(RuleInput const& input, Reports& reports);
 
+/// Refuses the words for owners and lending, which nothing checks yet.
+void checkLending(RuleInput const& input, Reports& reports);
+
 /// Reports calculations with numbers alone whose result is not a number, such as `0.0 / 0.0`.
 void checkConstantFloats(RuleInput const& input, Reports& reports);
 

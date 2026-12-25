@@ -303,7 +303,7 @@ void Layouter::layout(PlaceholderLambda const& node, Expr const& /*expr*/)
 
 void Layouter::layout(Paren const& node, Expr const& expr)
 {
-    _out.write("(");
+    _out.write(node.lending ? "(mut " : "(");
     auto const* const block = std::get_if<Block>(&node.inner->node);
     if (block != nullptr && block->statements.size() > 1 && !refuseFlat())
     {

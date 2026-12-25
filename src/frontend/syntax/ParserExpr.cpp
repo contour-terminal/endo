@@ -194,6 +194,30 @@ namespace
                || std::holds_alternative<ErrorExpr>(expr.node);
     }
 
+    /// @return Whether an expression is a name, or a field or element of one, as far as its form tells.
+    [[nodiscard]] bool isPlace(Expr const& expr) noexcept
+    {
+        auto const* place = &expr;
+        while (true)
+        {
+            if (auto const* const field = std::get_if<Field>(&place->node); field != nullptr)
+            {
+                if (field->access != FieldAccess::Direct)
+                    return false;
+                place = field->base.get();
+            }
+            else if (auto const* const index = std::get_if<Index>(&place->node); index != nullptr)
+            {
+                place = index->base.get();
+            }
+            else
+            {
+                return std::holds_alternative<Name>(place->node)
+                       || std::holds_alternative<ErrorExpr>(place->node);
+            }
+        }
+    }
+
     /// @return What a field, an element or a `?` is taken from, or null for other expressions.
     [[nodiscard]] Expr const* baseOf(Expr const& expr) noexcept
     {
@@ -768,7 +792,14 @@ ExprPtr Parser::parseParen()
         std::exchange(_placeholders, { .count = 0, .binder = PlaceholderBinder::Parentheses });
     auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsStatement) };
     take();
-    auto inner = at(Token::RndClose) ? ExprPtr {} : parseExpr();
+    auto const lending = peek().word == Word::Mut ? std::optional { peek().range } : std::nullopt;
+    if (lending)
+        take();
+    auto inner = at(Token::RndClose) && !lending ? ExprPtr {} : parseExpr();
+    if (lending && !_failed && !isPlace(*inner))
+        fail(inner->range,
+             "only a name can be lent with 'mut', or a field or an element of one",
+             "write 'let mut x = …' in front of it, and lend x");
     if (at(Token::Comma))
         inner = parseTupleRest(opening.range, std::move(inner), Precedence::Assign);
     expect(Token::RndClose, "to close", opening);
@@ -785,7 +816,8 @@ ExprPtr Parser::parseParen()
         auto const innerRange = inner->range;
         inner = make<Expr>(innerRange, PlaceholderLambda { .body = std::move(inner) });
     }
-    return isTuple ? std::move(inner) : make<Expr>(range, Paren { .inner = std::move(inner) });
+    return isTuple ? std::move(inner)
+                   : make<Expr>(range, Paren { .inner = std::move(inner), .lending = lending });
 }
 
 /// Reads the elements of a tuple behind the first one.

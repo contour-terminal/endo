@@ -233,12 +233,13 @@ Parser::AnnotatedPattern Parser::parseParenPattern(Annotation annotation)
         take();
         auto const range = spanFrom(opening.range);
         return { .pattern = make<Pattern>(range, LiteralPattern { .literal = make<Expr>(range, UnitLit {}) }),
-                 .type = nullptr };
+                 .type = nullptr,
+                 .passing = Passing::Look };
     }
 
     auto pattern = parsePattern();
     auto const isAnnotated = annotation == Annotation::Allowed && at(Token::Colon);
-    auto type = isAnnotated ? parseTypeAnnotation() : TypePtr {};
+    auto [passing, type] = isAnnotated ? parsePassedAnnotation() : PassedType {};
     expect(Token::RndClose,
            "to close",
            opening,
@@ -247,7 +248,7 @@ Parser::AnnotatedPattern Parser::parseParenPattern(Annotation annotation)
                : "");
     if (std::holds_alternative<TuplePattern>(pattern->node) && !isAnnotated)
         pattern->range = spanFrom(opening.range);
-    return { .pattern = std::move(pattern), .type = std::move(type) };
+    return { .pattern = std::move(pattern), .type = std::move(type), .passing = passing };
 }
 
 /// `[a; b]`

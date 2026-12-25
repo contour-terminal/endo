@@ -459,7 +459,7 @@ namespace
 
         void readFirstWord(std::string_view rest, std::string_view word, PartStart start)
         {
-            if (word == "gc" && startsCollectedType(rest))
+            if (!markOfType(rest).empty())
                 word = "type";
             auto const* const info = findWord(word);
             if ((info != nullptr && info->role != WordRole::Contextual)
@@ -709,8 +709,8 @@ namespace
     [[nodiscard]] std::vector<std::string> namesDefinedBy(std::string_view part)
     {
         std::ignore = takeWord(part, "private");
-        if (startsCollectedType(part))
-            std::ignore = takeWord(part, "gc");
+        if (auto const mark = markOfType(part); !mark.empty())
+            std::ignore = takeWord(part, mark);
         for (auto const word: { std::string_view { "type" }, std::string_view { "module" } })
             if (takeWord(part, word))
             {

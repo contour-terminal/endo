@@ -397,7 +397,8 @@ void Layouter::layout(PropertyDecl const& property)
 
 void Layouter::layout(TypeDecl const& declaration)
 {
-    _out.write(declaration.collected ? "gc type " : "type ");
+    _out.write(declaration.collected ? "gc " : declaration.owned ? "own " : "");
+    _out.write("type ");
     _out.write(declaration.name.name);
     if (!declaration.parameters.empty())
     {
@@ -413,10 +414,13 @@ void Layouter::layout(TypeDecl const& declaration)
     }
     _out.write(" =");
     auto const condition = [&] {
-        if (!declaration.condition)
-            return;
-        _out.write(" where ");
-        head(*declaration.condition);
+        if (declaration.condition)
+        {
+            _out.write(" where ");
+            head(*declaration.condition);
+        }
+        if (declaration.closing)
+            _out.write(" closed by " + declaration.closing->name);
     };
 
     if (auto const* const alias = std::get_if<AliasDecl>(&declaration.definition))
@@ -442,6 +446,7 @@ void Layouter::layout(TypeDecl const& declaration)
                     _out.newline();
                     comments(field.range);
                 }
+                _out.write(field.changing ? "mut " : "");
                 _out.write(field.name);
                 _out.write(": ");
                 type(*field.type);
@@ -612,8 +617,16 @@ void Layouter::parameter(Parameter const& parameter)
     }
     _out.write("(");
     pattern(*parameter.pattern);
-    annotation(parameter.type);
+    _out.write(": ");
+    passing(parameter.passing);
+    type(*parameter.type);
     _out.write(")");
+}
+
+void Layouter::passing(Passing passing)
+{
+    if (passing != Passing::Look)
+        _out.write(passing == Passing::Take ? "own " : "mut ");
 }
 
 void Layouter::innerType(TypeExpr const& inner)
@@ -668,11 +681,13 @@ void Layouter::type(TypeExpr const& written)
         {
             if (each.name.empty())
             {
+                passing(each.passing);
                 innerType(*each.type);
             }
             else
             {
                 _out.write("(" + each.name + ": ");
+                passing(each.passing);
                 type(*each.type);
                 _out.write(")");
             }
