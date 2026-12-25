@@ -1072,11 +1072,7 @@ class ThreadHost final: public Host
 
     /// To be called before each call.
     /// @param isStopped See ThreadWorker::call(). Outlives the call.
-    void begin(std::atomic<bool> const& isStopped) noexcept
-    {
-        _isStopped = &isStopped;
-        _hasTold = false;
-    }
+    void begin(std::atomic<bool> const& isStopped) noexcept { _isStopped = &isStopped; }
 
     [[nodiscard]] platform::WriteResult write(Stream stream, std::string_view text) noexcept override
     {
@@ -1085,19 +1081,14 @@ class ThreadHost final: public Host
 
     [[nodiscard]] platform::WriteResult flush() noexcept override { return _host.flush(); }
 
-    /// Tells it once: a second time would end the cleanup.
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
-        if (_hasTold || _isStopped == nullptr || !*_isStopped)
-            return CtrlC::NotPressed;
-        _hasTold = true;
-        return CtrlC::Pressed;
+        return _isStopped != nullptr && *_isStopped ? CtrlC::NotNeeded : CtrlC::NotPressed;
     }
 
   private:
     SessionHost& _host;
     std::atomic<bool> const* _isStopped = nullptr;
-    bool _hasTold = false;
 };
 
 /// Runs calls with a session of its own.

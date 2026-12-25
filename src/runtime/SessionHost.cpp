@@ -29,13 +29,9 @@ platform::WriteResult SessionHost::flush() noexcept
 
 CtrlC SessionHost::takeInterrupt() noexcept
 {
-    // A second time would end the cleanup.
-    if (_stop.isStopped != nullptr && !_stop.hasTold && *_stop.isStopped)
-    {
-        _stop.hasTold = true;
-        return CtrlC::Pressed;
-    }
-    return _host->takeInterrupt();
+    auto const interrupt = _host->takeInterrupt();
+    auto const isNeeded = _stop.isStopped == nullptr || !*_stop.isStopped;
+    return interrupt != CtrlC::NotPressed || isNeeded ? interrupt : CtrlC::NotNeeded;
 }
 
 void SessionHost::setMode(Mode mode) noexcept

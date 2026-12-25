@@ -36,7 +36,7 @@ namespace
     {
 #if defined(_WIN32)
         auto isNonBlocking = u_long { 0 };
-        ioctlsocket(handle, FIONBIO, &isNonBlocking);
+        ioctlsocket(handle, static_cast<long>(FIONBIO), &isNonBlocking);
 #else
         fcntl(handle, F_SETFD, FD_CLOEXEC);
         // On macOS, one that was accepted has the mode of the one that listens.
