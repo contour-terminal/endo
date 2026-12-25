@@ -212,6 +212,8 @@ bool TypeAliases::fitParts(TermId expected, TermId actual) const
             && (kind != TermKind::Named || _unifier.nameOf(wanted) == _unifier.nameOf(given));
         if (isSameKind && kind == TermKind::Function)
         {
+            if (_unifier.passingOf(wanted) != _unifier.passingOf(given))
+                return false;
             // A function that takes more than what is needed can be used.
             todo.emplace_back(_unifier.part(given, 0), _unifier.part(wanted, 0));
             todo.emplace_back(_unifier.part(wanted, 1), _unifier.part(given, 1));

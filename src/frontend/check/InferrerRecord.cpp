@@ -441,7 +441,9 @@ std::optional<TermId> Inferrer::useMember(syntax::Expr const& expr,
         others.emplace_back(_unifier.part(type, 0), _unifier.passingOf(type));
         type = _unifier.part(type, 1);
     }
-    if (_unifier.kind(type) != TermKind::Function || !_aliases.tryFit(_unifier.part(type, 0), base))
+    // `x.f` does not say that `f` changes or keeps `x`.
+    if (_unifier.kind(type) != TermKind::Function || _unifier.passingOf(type) != typedtree::Passing::Look
+        || !_aliases.tryFit(_unifier.part(type, 0), base))
         return std::nullopt;
     type = _unifier.part(type, 1);
     for (auto const& [parameter, passing]: others | std::views::reverse)

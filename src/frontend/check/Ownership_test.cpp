@@ -1574,8 +1574,8 @@ TEST_CASE("Ownership: the kinds come from the catalogue")
         CHECK((kind == nullptr) == type.closedBy.empty());
         CHECK((kind == nullptr || kind->finishedBy == type.closedBy));
     }
-    CHECK(kinds.isFinishing("File.close"));
-    CHECK_FALSE(kinds.isFinishing("File.open"));
+    CHECK(kinds.isFinishing(BuiltinRef { "File.close" }));
+    CHECK_FALSE(kinds.isFinishing(BuiltinRef { "File.open" }));
     CHECK(kinds.find(endo::typedtree::NamedType { .module = "mine", .name = "FileHandle" }) == nullptr);
 }
 

@@ -155,6 +155,9 @@ class Lowerer
         std::unordered_map<LocalId, GenericName> generics; ///< The locals of the source that are generic.
         /// TopLevelInfo::clauses for the locals of the source that are variables.
         std::unordered_map<LocalId, syntax::Clauses const*> variables;
+        /// For a parameter with `mut` whose value has to be closed, by its variable: the `ref` of the caller.
+        /// It always has the current value, so that the caller can close that if this function fails.
+        std::unordered_map<LocalId, LocalId> cells;
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
@@ -506,6 +509,8 @@ class Lowerer
     /// @param call The call.
     /// @return It, with the cells in front of it, and the new values written behind it.
     [[nodiscard]] ExprId withLent(std::span<LentArgument const> arguments, ExprId call);
+    /// Assigns to a local variable.
+    [[nodiscard]] ExprId assignLocal(LocalId local, ExprId value, SourceRange range);
     /// Gives a name, or a field of what a name has, another value.
     [[nodiscard]] ExprId store(syntax::Expr const& place, ExprId value, FieldCheck check, SourceRange range);
     /// Computes what `old` stands for in the promises of a function, in front of its body.
@@ -536,6 +541,27 @@ class Lowerer
     [[nodiscard]] ExprId setFlag(Flag const& flag, bool hasValue, SourceRange range);
     /// Gives the value of an expression on, after which its name does not have it any more.
     [[nodiscard]] ExprId handedOver(syntax::Expr const& expr, syntax::NodeId name, ExprId value);
+    /// @return What closes a value of a type that ends without a word; nothing for all others.
+    [[nodiscard]] std::optional<typedtree::Target> endingOf(TypeId type);
+    /// Lowers a part of something that is made only when all parts are there, such as an argument. If it
+    /// hands a name over, the name keeps its value until then, see protect().
+    [[nodiscard]] ExprId lowerPart(syntax::Expr const& expr);
+
+    /// What is computed in front of something that takes values over.
+    struct Protected
+    {
+        std::vector<ExprId> before;
+        std::vector<typedtree::LocalCleanup> cleanup;
+    };
+
+    /// Makes sure that somebody closes each of several values if computing a later one fails.
+    /// @param values The values, as they are computed; replaced by names if necessary.
+    void protect(std::span<ExprId*> values, Protected& result);
+    /// Puts what is computed in front of an expression there.
+    [[nodiscard]] ExprId behind(Protected before, ExprId last);
+    /// Lowers the parts of something, and makes it of them.
+    [[nodiscard]] ExprId gathered(std::span<syntax::Expr const* const> parts,
+                                  std::function<ExprId(std::vector<ExprId>)> const& make);
     /// Finishes the old value of a name in front of an assignment.
     /// @param assign Makes the assignment from the new value.
     [[nodiscard]] ExprId replacing(syntax::Expr const& expr,
@@ -704,15 +730,12 @@ class Lowerer
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
     [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
 
-    /// The names and values of fields, as they are written.
-    struct Fields
-    {
-        std::vector<std::string> names; ///< The names.
-        std::vector<ExprId> values;     ///< The value of each one.
-    };
-
-    /// @param before What is computed before the values.
-    [[nodiscard]] Fields fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before = {});
+    /// Lowers the values of fields, and makes something of them and their names.
+    /// @param base What is computed in front of them; null if there is nothing.
+    [[nodiscard]] ExprId withFields(
+        syntax::Expr const* base,
+        std::span<syntax::FieldInit const> fields,
+        std::function<ExprId(std::vector<std::string>, std::vector<ExprId>)> const& make);
 
     // }}}
     // {{{ LowererWrapped.cpp: options and results
@@ -967,7 +990,9 @@ class Lowerer
     std::unordered_map<syntax::NodeId, LocalId>
         _oldValues; ///< What each call of `old` in a promise stands for.
     std::unordered_map<ExprId, LentArgument>
-        _lent; ///< The lent arguments of calls that are not finished yet.
+        _lent;                                 ///< The lent arguments of calls that are not finished yet.
+    std::unordered_map<ExprId, Flag> _pending; ///< Values that are handed over once all others are computed.
+    std::optional<syntax::NodeId> _partAtHand; ///< The part that lowerPart() is at.
     std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.
     uint32_t _topFlagCount =
         0; ///< How many flags are at the top level. They stand behind all other values there.

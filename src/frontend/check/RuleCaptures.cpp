@@ -29,6 +29,8 @@ namespace
 
         void found(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
+            for (auto const& binding: let.bindings)
+                addChanged(binding.parameters);
             if (let.kind != syntax::LetKind::Mutable)
                 return;
             for (auto const& binding: let.bindings)
@@ -41,6 +43,7 @@ namespace
 
         void found(syntax::Expr const& expr, syntax::Lambda const& lambda)
         {
+            addChanged(lambda.parameters);
             if (lambda.purpose == syntax::LambdaPurpose::Element)
                 _element = expr.range;
         }
@@ -64,18 +67,29 @@ namespace
                 && endOf(expr.range) <= endOf(*_element))
                 _reports.error(
                     expr.range,
-                    std::format("the condition of an element cannot use the 'let mut' '{}'", name.name),
+                    std::format("the condition of an element cannot use the variable '{}'", name.name),
                     "keep its value in a 'let' in front of it, and use that");
             else
                 _reports.error(
                     expr.range,
-                    std::format("a function inside of its block cannot use the 'let mut' '{}'", name.name),
+                    std::format("a function inside of its block cannot use the variable '{}'", name.name),
                     "use a 'ref'");
             // One `ref` solves all uses.
             _variables.erase(variable);
         }
 
       private:
+        /// A parameter with `mut` is a variable of the function.
+        void addChanged(std::span<syntax::Parameter const> parameters)
+        {
+            for (auto const& each: parameters)
+                if (auto const* const local =
+                        each.passing == syntax::Passing::Change ? localOf(each.pattern->id) : nullptr)
+                    _variables.insert_or_assign(
+                        local->local,
+                        Variable { .name = each.pattern->id, .functions = functionsAround() + 1 });
+        }
+
         /// A `let mut` that is no name of the top level.
         struct Variable
         {

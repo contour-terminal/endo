@@ -42,6 +42,7 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
                                            "let makeC (c: i64): C = { c = c }\n"
                                            "let lookC (c: C): i64 = c.c\n"
                                            "let takeC (c: own C): unit = ()\n"
+                                           "let changeNumber (n: mut i64): unit = ()\n"
                                            "let run (f: unit -> unit): unit = f ()\n"
                                            "let withNew (f: own T -> unit): unit = f (make 1)\n" };
 
@@ -49,11 +50,11 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
 [[nodiscard]] std::string mistakesIn(std::string_view source)
 {
     auto const imported = exportsOf({ { .name = "M", .source = Module } });
-    auto const inferred =
-        inferredWith("import M\nopen M with (T, P, make, look, two, take, takeTwo, takePair, "
-                     "change, changeBy, swap, changeAll, run, withNew, C, makeC, lookC, takeC)\n"
-                         + std::string { source },
-                     imported);
+    auto const inferred = inferredWith(
+        "import M\nopen M with (T, P, make, look, two, take, takeTwo, takePair, "
+        "change, changeBy, swap, changeAll, run, withNew, C, makeC, lookC, takeC, changeNumber)\n"
+            + std::string { source },
+        imported);
     auto text = std::string {};
     for (auto const& each: inferred.diagnostics)
         text += std::format("not inferred: {}\n", each.message);
@@ -153,7 +154,8 @@ TEST_CASE("Lending: programs that are right")
         "let f (t: T) = t.s",
         "let f (t: T) = (t.n, t.s)",
         // Cleaning up
-        "let f () =\n    let t = make 1\n    try\n        ignore (look t)\n    finally\n        take t",
+        "let f () =\n    let t = make 1\n    try\n        ignore (look t)\n    finally\n        ignore (look "
+        "t)",
     }));
     CAPTURE(source);
     CHECK(mistakesIn(source).empty());
@@ -184,7 +186,7 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (ts: own list<T>) =\n    for t in ts do\n        take t", "3: 'ts[]' is one of several" },
         // Many look, or one changes.
         { "let f () =\n    let mut t = make 1\n    swap (mut t) (mut t)", "3: nothing else can use 't'" },
-        { "let f (ts: mut list<T>) = swap (mut ts[0]) (mut ts[1])", "1: nothing else can use 'ts[]'" },
+        { "let f (ts: mut list<T>) = change (mut ts[0])", "1: 'ts[]' cannot be changed" },
         { "let f (p: mut P) (g: mut P -> T -> unit) = g (mut p) p.a", "1: nothing else can use 'p'" },
         { "let f (g: T -> mut T -> unit) =\n    let mut t = make 1\n    g t (mut t)",
           "3: 't' cannot be changed or handed over while the same call looks at it" },
@@ -232,6 +234,39 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (t: own T) =\n    let g () = take t\n    g ()", "2: 't' is from outside of this function" },
         { "let t = make 1\nlet f () = take t", "2: 't' is from outside of this function" },
         { "let t = make 1\ntake t\nignore (look t)", "3: 't' was handed over in line 4" },
+        // What the first review found
+        { "let f (t: own T) = t |> ignore; ignore (t.take)", "1: " },
+        { "let both (a: own T) (n: i64): unit = take a\nlet f (t: own T) =\n    let g = both t\n    g 1",
+          "3: this waits for one more argument" },
+        { "let f (t: own T) =\n    let h (a: i64) (b: i64): i64 = look t + a + b\n    let g = h 1\n    g 2",
+          "3: this uses 't', and can still be there" },
+        { "let f () = (take _)", "1: '_' only looks at its value" },
+        { "let f (t: own T) = (take t; 1) |> two (make 2) |> ignore", "1: " },
+        { "let g (a: T) (b: own T): i64 = look a\nlet f (t: own T) (u: own T) = g (if true then t else u) t",
+          "2: this can be one of several values with one owner" },
+        { "let f (t: own T) =\n    try\n        ignore (look t)\n    finally\n        take t",
+          "5: 't' cannot be handed over in a 'finally'" },
+        { "let f (t: own T) =\n    match t with\n    | a when (take t; false) -> ()\n    | b -> ignore (look "
+          "b)",
+          "3: 't' cannot be handed over in a 'finally' or in the condition" },
+        { "let f () =\n    let mut t = make 1\n    match t with\n    | y -> (t <- make 2; ignore (look y))",
+          "4: 't' cannot be changed while a pattern has names for it" },
+        { "let f () =\n    let mut t = make 1\n    changeBy (mut t) (t <- make 2; 1)",
+          "3: nothing else can use 't' while the same call lends it" },
+        { "let f (p: own (T, T)) =\n    take p.fst\n    take p.fst",
+          "2: this is a part of a value with one owner" },
+        { "let f () =\n    match make 1 with\n    | (x as y) -> take x",
+          "3: a value with one owner can have only one name" },
+        { "let f ((a, b): own (C, C)): unit = ()", "1: this parameter needs one name" },
+        { "let f ((a, b): mut (i64, i64)): unit = ()", "1: this parameter needs one name" },
+        { "let f (o: mut option<C>) = o <- None", "1: the value that 'o' has now has to be closed first" },
+        { "let reset (x: mut 'a) (y: 'a): unit = x <- y\nlet f () =\n    let mut c = makeC 1\n"
+          "    reset (mut c) (makeC 2)",
+          "4: " },
+        { "let f (n: mut i64) =\n    match n with\n    | m -> changeNumber (mut m)",
+          "3: 'n' cannot be changed" },
+        { "let t = make 1\nlet Size with\n    get () = look t",
+          "2: a property cannot use a value with one owner" },
         // What nobody would close
         { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },

@@ -163,7 +163,12 @@ ExprId Lowerer::visit(syntax::Expr const& /*expr*/, syntax::Paren const& node, P
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Tuple const& node, Position /*position*/)
 {
-    return add(typedtree::TupleExpr {}, typeOf(expr), expr.range, lowerAll(node.elements));
+    auto parts = std::vector<syntax::Expr const*> {};
+    for (auto const& element: node.elements)
+        parts.push_back(element.get());
+    return gathered(parts, [&](std::vector<ExprId> values) {
+        return add(typedtree::TupleExpr {}, typeOf(expr), expr.range, std::move(values));
+    });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::List const& node, Position position)
@@ -281,32 +286,42 @@ ExprId Lowerer::tuplePart(ExprId value, std::string_view name, SourceRange range
     return takeApart(value, tuple, localAt(local, range), range);
 }
 
-Lowerer::Fields Lowerer::fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before)
+ExprId Lowerer::withFields(syntax::Expr const* base,
+                           std::span<syntax::FieldInit const> fields,
+                           std::function<ExprId(std::vector<std::string>, std::vector<ExprId>)> const& make)
 {
-    auto result = Fields { .names = {}, .values = std::move(before) };
+    auto names = std::vector<std::string> {};
+    auto parts = std::vector<syntax::Expr const*> {};
+    if (base != nullptr)
+        parts.push_back(base);
     for (auto const& field: fields)
     {
-        result.names.push_back(field.name);
-        result.values.push_back(lower(*field.value));
+        names.push_back(field.name);
+        parts.push_back(field.value.get());
     }
-    return result;
+    return gathered(parts,
+                    [&](std::vector<ExprId> values) { return make(std::move(names), std::move(values)); });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Record const& node, Position /*position*/)
 {
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
-    auto [names, values] = fieldsOf(node.fields);
-    return checkedNew(add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    return withFields({}, node.fields, [&](std::vector<std::string> names, std::vector<ExprId> values) {
+        return checkedNew(
+            add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Update const& node, Position /*position*/)
 {
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
-    auto [names, values] = fieldsOf(node.fields, { lower(*node.base) });
-    return checkedNew(
-        add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    return withFields(
+        node.base.get(), node.fields, [&](std::vector<std::string> names, std::vector<ExprId> values) {
+            return checkedNew(
+                add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+        });
 }
 
 // }}}

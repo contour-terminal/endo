@@ -65,7 +65,7 @@ Lowerer::Application Lowerer::applicationOf(syntax::Expr const& expr)
     auto const hasRest = application.fixedArguments && arguments.size() >= *application.fixedArguments;
     auto const fixed = hasRest ? arguments.first(*application.fixedArguments) : arguments;
     for (auto const& argument: fixed)
-        give(application, lower(*argument));
+        give(application, lowerPart(*argument));
     if (!hasRest)
         return application;
 
@@ -242,6 +242,13 @@ ExprId Lowerer::finish(Application application, TypeId type, SourceRange range, 
 {
     if (auto const lent = takeLent(application.given); !lent.empty())
         return withLent(lent, finish(std::move(application), type, range, Position::Inner));
+    auto values = std::vector<ExprId*> {};
+    for (auto& given: application.given)
+        values.push_back(&given.value);
+    auto safe = Protected {};
+    protect(values, safe);
+    if (!safe.before.empty())
+        return behind(std::move(safe), finish(std::move(application), type, range, Position::Inner));
     auto before = std::vector<ExprId> {};
     keepOrder(application.given, before);
 

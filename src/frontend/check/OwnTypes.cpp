@@ -48,4 +48,34 @@ void OwnTypes::add(std::span<syntax::StmtPtr const> statements, std::string cons
         }
 }
 
+ChangingFields::ChangingFields(RuleInput const& input)
+{
+    add(input.file.resolved.file.statements, "");
+    for (auto const* const module: reachableModules(input.imported))
+        for (auto const& [name, type]: module->types)
+            for (auto const& field: type.changingFields)
+                _fields.emplace(module->name, name, field);
+}
+
+bool ChangingFields::canChange(typedtree::NamedType const& record, std::string const& field) const
+{
+    return _fields.contains({ record.module, record.name, field });
+}
+
+void ChangingFields::add(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
+{
+    for (auto const& statement: statements)
+        if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+        {
+            if (auto const* const record = std::get_if<syntax::RecordDecl>(&type->definition))
+                for (auto const& field: record->fields)
+                    if (field.changing)
+                        _fields.emplace("", prefix + type->name.name, field.name);
+        }
+        else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+        {
+            add(statementsOf(*module), std::format("{}{}.", prefix, module->name.name));
+        }
+}
+
 } // namespace endo::frontend

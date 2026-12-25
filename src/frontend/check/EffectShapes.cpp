@@ -265,7 +265,7 @@ std::vector<TypeName> EffectShapes::addUses(TypeName const& name,
         if (!scheme)
             return;
         auto const& types = scheme->types;
-        auto const& [whole, part] = std::get<typedtree::FunctionType>(types[scheme->type]);
+        auto const& [whole, part, passing] = std::get<typedtree::FunctionType>(types[scheme->type]);
         auto const* const named = std::get_if<typedtree::NamedType>(&types[whole]);
         if (named == nullptr)
             return;
@@ -358,7 +358,7 @@ void EffectShapes::findArguments(TypeName const& name,
     if (conversion == nullptr || !conversion->base)
         return;
     auto const& types = conversion->base->types;
-    auto const& [own, base] = std::get<typedtree::FunctionType>(types[conversion->base->type]);
+    auto const& [own, base, passing] = std::get<typedtree::FunctionType>(types[conversion->base->type]);
     auto const* const named = std::get_if<typedtree::NamedType>(&types[own]);
     if (named == nullptr)
         return;
@@ -764,7 +764,7 @@ ShapeId EffectShapes::limitedShape(Scheme const& function,
                                    std::span<ShapeId const> arguments,
                                    EffectLimit const& limit)
 {
-    auto const& [whole, part] = std::get<typedtree::FunctionType>(function.types[function.type]);
+    auto const& [whole, part, passing] = std::get<typedtree::FunctionType>(function.types[function.type]);
     // The variables are numbered in the order of their first use, which are the arguments of the whole.
     auto found = std::vector<std::optional<ShapeId>>(function.variables.size());
     if (auto const* const named = std::get_if<typedtree::NamedType>(&function.types[whole]))
@@ -800,7 +800,8 @@ std::vector<ShapeId> EffectShapes::partShapes(std::span<TypePart const> parts,
             arrows.effects = effectsOfType(*(*own)[index].type).arrows;
             addRanges(*(*own)[index].type, arrows.ranges);
         }
-        auto const& [record, field] = std::get<typedtree::FunctionType>(each.type->types[each.type->type]);
+        auto const& [record, field, passing] =
+            std::get<typedtree::FunctionType>(each.type->types[each.type->type]);
         auto const* const named = std::get_if<typedtree::NamedType>(&each.type->types[record]);
         auto const count = named == nullptr ? std::size_t { 0 } : named->arguments.size();
         auto const arguments =

@@ -4,6 +4,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include <frontend/check/RuleParts.hpp>
@@ -29,6 +30,23 @@ class OwnTypes
     void add(std::span<syntax::StmtPtr const> statements, std::string const& prefix);
 
     std::set<std::pair<std::string, std::string>> _names; ///< Module and name.
+};
+
+/// The fields that are declared with `mut`, in a file and its modules.
+class ChangingFields
+{
+  public:
+    /// @param input The file and its modules.
+    explicit ChangingFields(RuleInput const& input);
+
+    /// @param record A type of the file.
+    /// @param field The name of one of its fields.
+    [[nodiscard]] bool canChange(typedtree::NamedType const& record, std::string const& field) const;
+
+  private:
+    void add(std::span<syntax::StmtPtr const> statements, std::string const& prefix);
+
+    std::set<std::tuple<std::string, std::string, std::string>> _fields; ///< Module, type and field.
 };
 
 } // namespace endo::frontend

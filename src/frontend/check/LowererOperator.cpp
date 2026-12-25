@@ -204,7 +204,7 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
                                              variable == _body.variables.end() ? nullptr : variable->second,
                                              node.right->range);
             auto const assign = [&](ExprId given) {
-                return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { given });
+                return assignLocal(local, given, expr.range);
             };
             auto const name = _ownership.ends.replaced.find(expr.id);
             return name == _ownership.ends.replaced.end()
@@ -279,7 +279,7 @@ ExprId Lowerer::assignToEarlier(syntax::Expr const& expr,
 
 ExprId Lowerer::pipe(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
-    auto const value = lower(*node.left);
+    auto const value = lowerPart(*node.left);
     auto application = applicationOf(*node.right);
     give(application, value);
     // It is computed before all that stands behind the `|>`.

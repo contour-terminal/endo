@@ -91,8 +91,7 @@ ExprId Lowerer::withLent(std::span<LentArgument const> arguments, ExprId call)
         statements.push_back(
             add(typedtree::LetExpr { .local = each.cell, .name = {} }, _unit, each.place->range, { cell }));
     }
-    auto const result = newLocal(type);
-    statements.push_back(add(typedtree::LetExpr { .local = result, .name = {} }, _unit, range, { call }));
+    auto writes = std::vector<ExprId> {};
     for (auto const& [index, each]: std::views::zip(std::views::iota(std::size_t { 0 }), arguments))
     {
         auto const* const root = targetOf(rootOf(*each.place).id);
@@ -104,10 +103,37 @@ ExprId Lowerer::withLent(std::span<LentArgument const> arguments, ExprId call)
                                _tree.expr(each.initial).type,
                                each.place->range,
                                { localAt(each.cell, each.place->range) });
-        statements.push_back(
+        writes.push_back(
             store(*each.place, value, changesAgain ? FieldCheck::Later : FieldCheck::Now, each.place->range));
     }
+    auto const hasEnd = std::ranges::any_of(
+        arguments, [&](auto const& each) { return endingOf(_tree.expr(each.initial).type).has_value(); });
+    if (hasEnd)
+    {
+        // If the call fails, it can have closed the old value already, and somebody has to close the new one.
+        auto const last = writes.back();
+        writes.pop_back();
+        auto const cleanup = behind(std::move(writes), last);
+        return behind(std::move(statements),
+                      add(typedtree::TryFinallyExpr {}, type, range, { call, cleanup }));
+    }
+    auto const result = newLocal(type);
+    statements.push_back(add(typedtree::LetExpr { .local = result, .name = {} }, _unit, range, { call }));
+    std::ranges::copy(writes, std::back_inserter(statements));
     return behind(std::move(statements), localAt(result, range));
+}
+
+ExprId Lowerer::assignLocal(LocalId local, ExprId value, SourceRange range)
+{
+    auto const assignment = add(typedtree::AssignExpr { LocalRef { local } }, _unit, range, { value });
+    auto const cell = _body.cells.find(local);
+    if (cell == _body.cells.end())
+        return assignment;
+    return behind(std::vector { assignment },
+                  add(typedtree::WriteRefExpr {},
+                      _unit,
+                      range,
+                      { localAt(cell->second, range), localAt(local, range) }));
 }
 
 ExprId Lowerer::store(syntax::Expr const& place, ExprId value, FieldCheck check, SourceRange range)
@@ -127,10 +153,7 @@ ExprId Lowerer::store(syntax::Expr const& place, ExprId value, FieldCheck check,
         auto const local = _body.names.at(source->local);
         auto const variable = _body.variables.find(source->local);
         auto const* const clauses = variable == _body.variables.end() ? nullptr : variable->second;
-        return add(typedtree::AssignExpr { LocalRef { local } },
-                   _unit,
-                   range,
-                   { assignedValue(value, clauses, range) });
+        return assignLocal(local, assignedValue(value, clauses, range), range);
     }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target))
     {
@@ -197,7 +220,8 @@ ExprId Lowerer::givingBack(Parameters const& parameters,
                                  _unit,
                                  place,
                                  { value }));
-        std::ignore = addFlag(*name, statements);
+        if (endingOf(type))
+            _body.cells.insert_or_assign(variable, cell);
         newValues.push_back(add(
             typedtree::WriteRefExpr {}, _unit, range, { localAt(cell, range), localAt(variable, range) }));
     }

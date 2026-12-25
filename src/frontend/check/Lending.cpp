@@ -56,8 +56,10 @@ namespace
         bool canChange = false; ///< Whether it can be written: a `let mut` or a `mut` parameter.
         /// Whether it is a parameter with `own`. Then a value whose type is a variable counts as owned, too.
         bool isTaken = false;
-        bool isLet = false;   ///< Whether a `let` defines it.
-        bool isOwned = false; ///< Whether its value has one owner.
+        bool isLet = false;     ///< Whether a `let` defines it.
+        bool isOwned = false;   ///< Whether its value has one owner.
+        bool isClosing = false; ///< Whether it is the parameter of the function behind a `closed by`.
+        std::size_t region = 0; ///< See LendingWalk::_region.
         std::optional<syntax::NodeId>
             pattern {}; ///< Where it is defined, if it finishes its value at its end.
     };
@@ -79,6 +81,7 @@ namespace
     {
         syntax::Expr const* callee {};
         std::vector<syntax::Expr const*> arguments;
+        std::vector<std::size_t> order; ///< The numbers of the arguments, as the program computes them.
     };
 
     [[nodiscard]] syntax::Expr const& withoutParens(syntax::Expr const& expr)
@@ -91,6 +94,24 @@ namespace
                 return *inner;
             inner = paren->inner.get();
         }
+    }
+
+    /// @return Whether a file has an argument with `mut`.
+    [[nodiscard]] bool lendsVariables(RuleInput const& input)
+    {
+        auto isFound = false;
+        auto const look = [&](this auto const& self, auto const& part) -> void {
+            using Part = std::remove_cvref_t<decltype(part)>;
+            if constexpr (std::is_same_v<Part, syntax::Paren>)
+                isFound = isFound || part.lending.has_value();
+            syntax::forEachChild(part, [&](auto const& child) {
+                if (!isFound)
+                    std::visit(self, child.node);
+            });
+        };
+        for (auto const& statement: input.file.resolved.file.statements)
+            std::visit(look, statement->node);
+        return isFound;
     }
 
     /// Follows the program along each way.
@@ -122,7 +143,9 @@ namespace
                            return kind != nullptr && !std::holds_alternative<BuiltinRef>(kind->function);
                        },
                        HeldTypes::Content::AlsoLater },
-            _reports { reports }
+            _reports { reports },
+            _changing { input },
+            _lendsVariables { lendsVariables(input) }
         {
         }
 
@@ -363,16 +386,6 @@ namespace
                                if (!_closing.otherFieldsHolding(_file.typeOf.at(pattern.id), named).empty())
                                    lost(pattern.range);
                            },
-                           [&](syntax::AsPattern const& /*node*/) {
-                               error(pattern.range,
-                                     "a value that has to be closed can have only one name",
-                                     "leave out the 'as', or what stands in front of it");
-                           },
-                           [&](syntax::OrPattern const& /*node*/) {
-                               error(pattern.range,
-                                     "a value that has to be closed cannot come from one of several patterns",
-                                     "write an arm for each");
-                           },
                            [&](syntax::ListPattern const& /*node*/) {},
                            [](auto const& /*node*/) {},
                        },
@@ -381,6 +394,73 @@ namespace
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
                     checkNames(child);
             });
+        }
+
+        /// Reports a value with one owner from an expression that does not say whose it is.
+        void checkUnknown(syntax::Expr const& expr, Want want)
+        {
+            if (auto const member = _file.members.find(expr.id); member != _file.members.end())
+            {
+                checkMember(expr, member->second);
+                return;
+            }
+            if (!isOwned(expr.id))
+                return;
+            auto const isPart = std::holds_alternative<syntax::Field>(expr.node)
+                                || std::holds_alternative<syntax::Index>(expr.node);
+            auto const isTarget = _file.resolved.targets.contains(expr.id);
+            if (std::holds_alternative<syntax::Placeholder>(expr.node))
+            {
+                if (want == Want::Keep)
+                    error(expr.range,
+                          "'_' only looks at its value, which has one owner",
+                          "write: fun (x: own …) -> …");
+            }
+            else if (isPart && !isTarget)
+            {
+                if (want == Want::Keep)
+                    error(expr.range,
+                          "this is a part of a value with one owner, and cannot be taken out like this",
+                          "take the whole apart with 'match'");
+            }
+            else if (want == Want::Look && isChoice(expr))
+                error(expr.range,
+                      "this can be one of several values with one owner",
+                      "give each a name, or write the call where it is known which one it is");
+        }
+
+        /// @return Whether the value of an expression is that of one of its parts.
+        [[nodiscard]] static bool isChoice(syntax::Expr const& expr)
+        {
+            auto const* const unary = std::get_if<syntax::Unary>(&expr.node);
+            auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
+            return std::holds_alternative<syntax::If>(expr.node)
+                   || std::holds_alternative<syntax::Match>(expr.node)
+                   || std::holds_alternative<syntax::Block>(expr.node)
+                   || std::holds_alternative<syntax::LetIn>(expr.node)
+                   || std::holds_alternative<syntax::TryWith>(expr.node)
+                   || std::holds_alternative<syntax::TryFinally>(expr.node)
+                   || (unary != nullptr && unary->op == syntax::UnaryOp::Propagate)
+                   || (binary != nullptr && binary->op == syntax::BinaryOp::Default);
+        }
+
+        /// Checks a function that is written like a field, as in `x.f`. It can only look at the value.
+        void checkMember(syntax::Expr const& expr, MemberUse const& member)
+        {
+            auto const* const field = std::get_if<syntax::Field>(&expr.node);
+            auto const* const topLevel = std::get_if<TopLevelRef>(&member.function);
+            auto const known = topLevel == nullptr ? _captured.end() : _captured.find(topLevel->binding);
+            auto const usesOwned = known != _captured.end() && !known->second.empty();
+            auto const isKept = field != nullptr && isOwned(field->base->id) && isForOwned(expr.id)
+                                && !onlyLooks(sourcesOf(member.function), member.receiver);
+            auto const type = _file.typeOf.find(expr.id);
+            auto const isWaiting =
+                field != nullptr && isOwned(field->base->id) && type != _file.typeOf.end()
+                && std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]);
+            if (usesOwned || isKept || isWaiting)
+                error(expr.range,
+                      "with values that have one owner, a function cannot be written like a field here",
+                      "write the function in front of its arguments");
         }
 
         /// Reports a value that is made only to be looked at, so that nobody closes it.
@@ -416,8 +496,15 @@ namespace
                         if (!name)
                             return;
                         auto holder = like;
-                        holder.isOwned =
-                            like.isOwned || isOwned(pattern.id) || (like.isTaken && isOpen(pattern.id));
+                        holder.isOwned = isOwned(pattern.id) || (like.isTaken && isOpen(pattern.id));
+                        holder.region = _region;
+                        // A name for a part is not a variable, even if what it is a part of is one.
+                        if (hasPlace)
+                            holder.canChange = false;
+                        // The numbers of local names start again in each function at the top level.
+                        _captured.erase(*name);
+                        if (auto const* const local = std::get_if<typedtree::LocalId>(&*name))
+                            _functions.erase(*local);
                         if (!hasPlace)
                             holder.place = { .name = *name, .parts = {} };
                         if (!hasPlace && holder.holding == Holding::Owns && endsHere(pattern.id, holder))
@@ -428,7 +515,6 @@ namespace
                         if (!hasPlace && holder.holding == Holding::Changes && kindOf(pattern.id) != nullptr)
                         {
                             holder.pattern = pattern.id;
-                            _ends.lent.try_emplace(pattern.id, OwnerEnds::Holds::Always);
                         }
                         _holders.insert_or_assign(*name, std::move(holder));
                         _texts.insert_or_assign(*name, node.name);
@@ -455,10 +541,22 @@ namespace
                         part(*node.tail, LentPlace::Element);
                     },
                     [&](syntax::AsPattern const& node) {
+                        if (!hasPlace && isOwned(pattern.id))
+                            error(pattern.range,
+                                  "a value with one owner can have only one name",
+                                  "leave out the 'as', or what stands in front of it");
                         define(*node.pattern, like, hasPlace);
                         define(*node.name, like, hasPlace);
                     },
                     [&](syntax::OrPattern const& node) {
+                        auto namesOwned = false;
+                        syntax::forEachName(pattern, [&](syntax::Pattern const& each) {
+                            namesOwned = namesOwned || isOwned(each.id) || (like.isTaken && isOpen(each.id));
+                        });
+                        if (namesOwned)
+                            error(pattern.range,
+                                  "a value with one owner cannot come from one of several patterns",
+                                  "write an arm for each");
                         for (auto const& each: node.alternatives)
                             define(*each, like, hasPlace);
                     },
@@ -496,6 +594,42 @@ namespace
             define(pattern, holder, true);
         }
 
+        /// @return Whether a type is a record that a program declares.
+        [[nodiscard]] bool isRecord(typedtree::Type const& type) const
+        {
+            auto const* const named = std::get_if<typedtree::NamedType>(&type);
+            if (named == nullptr)
+                return false;
+            auto const isIt = [](TypeParts const& parts) {
+                return std::holds_alternative<std::vector<TypePart>>(parts.definition);
+            };
+            if (named->module.empty())
+            {
+                auto const own = _file.declared.find(named->name);
+                return own != _file.declared.end() && isIt(own->second);
+            }
+            return std::ranges::any_of(reachableModules(_input.imported), [&](ModuleInterface const* module) {
+                auto const known = module->types.find(named->name);
+                return module->name == named->module && known != module->types.end() && known->second.parts
+                       && isIt(*known->second.parts);
+            });
+        }
+
+        /// @return Whether a program may write to a place: each step to it is a field with `mut`.
+        [[nodiscard]] bool canChangePart(syntax::Expr const& whole) const
+        {
+            auto const& expr = withoutParens(whole);
+            auto const* const field = std::get_if<syntax::Field>(&expr.node);
+            if (field == nullptr || _file.resolved.targets.contains(expr.id))
+                return !std::holds_alternative<syntax::Index>(expr.node);
+            auto const type = _file.typeOf.find(field->base->id);
+            auto const* const named = type == _file.typeOf.end()
+                                          ? nullptr
+                                          : std::get_if<typedtree::NamedType>(&_file.types[type->second]);
+            return named != nullptr && _changing.canChange(*named, field->name)
+                   && canChangePart(*field->base);
+        }
+
         /// @return What an expression names; nothing if it computes something.
         [[nodiscard]] std::optional<Place> placeOf(syntax::Expr const& whole)
         {
@@ -514,6 +648,10 @@ namespace
             if (field != nullptr && !_file.resolved.targets.contains(expr.id))
             {
                 if (_file.members.contains(expr.id) || field->access != syntax::FieldAccess::Direct)
+                    return std::nullopt;
+                // The parts of a tuple or union have several names.
+                auto const base = _file.typeOf.find(field->base->id);
+                if (base == _file.typeOf.end() || !isRecord(_file.types[base->second]))
                     return std::nullopt;
                 auto place = placeOf(*field->base);
                 if (place)
@@ -548,9 +686,7 @@ namespace
                 return;
             }
             _ends.handedOver.insert_or_assign(expr.id, *place.holder->pattern);
-            auto const name = *place.holder->pattern;
-            (_ends.lent.contains(name) ? _ends.lent : _ends.names)
-                .insert_or_assign(name, OwnerEnds::Holds::Maybe);
+            _ends.names.insert_or_assign(*place.holder->pattern, OwnerEnds::Holds::Maybe);
         }
 
         /// Hands over what is at a place.
@@ -570,6 +706,20 @@ namespace
                       std::format("'{}' is only lent to this function, so it cannot keep it or give it on",
                                   name),
                       "write 'own' in front of the type of the parameter");
+            else if (holder->region < _region)
+                error(expr.range,
+                      std::format("'{}' cannot be handed over in a 'finally' or in the condition of an arm",
+                                  name),
+                      "do it in front of that, or behind it");
+            else if (holder->isClosing && !_isTakenApart)
+                error(expr.range,
+                      std::format("'{}' is what this function closes, so nobody else can have it", name),
+                      "take it apart with 'let { … } = …'");
+            else if (_depth == 0 && std::holds_alternative<typedtree::BindingId>(place.place.name)
+                     && _file.resolved.kind != typedtree::FileKind::Script)
+                error(expr.range,
+                      std::format("'{}' can still be used later, so it cannot be handed over", name),
+                      "make the value in the same expression, or do all of it in a function");
             else if (std::ranges::contains(place.place.parts, LentPlace::Element))
                 error(expr.range,
                       std::format("'{}' is one of several, and cannot be taken out here", name),
@@ -674,9 +824,19 @@ namespace
             auto const isOnItsWay = std::exchange(_isOnItsWay, false);
             ++_depth;
             _inside.emplace_back();
+            auto const region = std::exchange(_region, 0);
+            auto const aliased = std::exchange(_aliased, {});
             for (auto const& each: parameters)
             {
-                if (each.passing == Passing::Take && _depth != _closingDepth)
+                auto const isClosing = each.passing == Passing::Take && _depth == _closingDepth;
+                auto const isName = std::holds_alternative<syntax::NamePattern>(each.pattern->node);
+                if (!isName
+                    && (each.passing == Passing::Change
+                        || (each.passing == Passing::Take && holdsClosing(each.pattern->id))))
+                    error(each.pattern->range,
+                          "this parameter needs one name for the whole value",
+                          "take it apart in the function");
+                else if (each.passing == Passing::Take && !isClosing)
                     checkNames(*each.pattern);
                 auto const holding = each.passing == Passing::Take     ? Holding::Owns
                                      : each.passing == Passing::Change ? Holding::Changes
@@ -686,11 +846,14 @@ namespace
                          .place = {},
                          .depth = _depth,
                          .canChange = holding == Holding::Changes,
-                         .isTaken = holding == Holding::Owns },
+                         .isTaken = holding == Holding::Owns,
+                         .isClosing = isClosing },
                        false);
             }
             body();
             --_depth;
+            _region = region;
+            _aliased = aliased;
             _cleanups = cleanups;
             _isOnItsWay = isOnItsWay;
             _failures = failures;
@@ -715,39 +878,56 @@ namespace
             {
                 auto inner = applicationOf(*call->callee);
                 auto result =
-                    inner ? *std::move(inner) : Application { .callee = call->callee.get(), .arguments = {} };
+                    inner ? *std::move(inner)
+                          : Application { .callee = call->callee.get(), .arguments = {}, .order = {} };
                 for (auto const& argument: call->arguments)
+                {
+                    result.order.push_back(result.arguments.size());
                     result.arguments.push_back(argument.get());
+                }
                 return result;
             }
             auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
             if (binary == nullptr || binary->op != syntax::BinaryOp::Pipe)
                 return std::nullopt;
             auto inner = applicationOf(*binary->right);
-            auto result =
-                inner ? *std::move(inner) : Application { .callee = binary->right.get(), .arguments = {} };
+            auto result = inner ? *std::move(inner)
+                                : Application { .callee = binary->right.get(), .arguments = {}, .order = {} };
+            // What stands in front of a `|>` is computed first.
+            result.order.insert(result.order.begin(), result.arguments.size());
             result.arguments.push_back(binary->left.get());
             return result;
         }
 
         /// Checks that an owned value is only looked at by the function that it is lent to.
         /// @param argument The value.
-        /// @param whole The call.
         /// @param isLookedAt Whether the function itself only looks.
-        void checkLoan(syntax::Expr const& argument, syntax::Expr const& whole, bool isLookedAt)
+        void checkLoan(syntax::Expr const& argument, bool isLookedAt)
         {
-            auto const type = _file.typeOf.find(whole.id);
-            auto const isPartial =
-                type != _file.typeOf.end()
-                && std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]);
-            if (isPartial)
-                error(argument.range,
-                      "this waits for one more argument, and until then it would keep the value",
-                      "give all arguments, or write a 'fun' with the whole call");
-            else if (!isLookedAt)
+            if (!isLookedAt)
                 error(argument.range,
                       "the function can keep this value, which has one owner",
                       "take the value apart yourself, or use a function that only looks at it");
+        }
+
+        /// @param sources What is known about the function; null if that is nothing.
+        /// @return Whether a call gives fewer arguments than the function needs, as far as one knows.
+        [[nodiscard]] bool isPartial(Application const& application,
+                                     syntax::Expr const& whole,
+                                     ResultSources const* sources) const
+        {
+            auto const type = _file.typeOf.find(whole.id);
+            return type != _file.typeOf.end()
+                   && std::holds_alternative<typedtree::FunctionType>(_file.types[type->second])
+                   && (sources == nullptr || application.arguments.size() < sources->parameters.size());
+        }
+
+        /// A call without all arguments keeps those that it has, and can be used any number of times.
+        void checkPartial(SourceRange const& range)
+        {
+            error(range,
+                  "this waits for one more argument, and until then it would keep the value",
+                  "give all arguments, or write a 'fun' with the whole call");
         }
 
         /// @param whole The expression with the call.
@@ -757,6 +937,10 @@ namespace
             auto const loans = _paths.loans();
             auto const outside = _isOnItsWay;
             auto const isCase = caseOf(_file, callee) != nullptr;
+            auto const function = _file.resolved.targets.find(callee.id);
+            auto const* const sources =
+                function == _file.resolved.targets.end() ? nullptr : sourcesOf(function->second);
+            auto const isWaiting = !isCase && isPartial(application, whole, sources);
             // What a function with a name does with its arguments is looked at below.
             if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
                 through(callee, Want::Look);
@@ -764,27 +948,37 @@ namespace
             {
                 report(_paths.look(place->place), callee);
                 noteUse(*place, LentFor::Looking);
+                if (isWaiting)
+                    checkKept(whole, capturesOf(place->place));
                 lendCaptures(place->place.name, callee.range);
             }
-            auto const function = _file.resolved.targets.find(callee.id);
-            auto const* const sources =
-                function == _file.resolved.targets.end() ? nullptr : sourcesOf(function->second);
+            auto const reserved = _reserved.size();
+            for (auto const* const argument: application.arguments)
+                if (auto const* const paren = std::get_if<syntax::Paren>(&argument->node);
+                    paren != nullptr && paren->lending)
+                    if (auto const place = placeOf(*paren->inner))
+                        _reserved.push_back({ .argument = argument, .place = place->place });
             auto const isGeneric = !isCase && isForOwned(callee.id);
             auto const modes = _file.passing.find(callee.id);
-            for (auto const& [index, argument]:
-                 std::views::zip(std::views::iota(std::size_t { 0 }), application.arguments))
+            for (auto const index: application.order)
             {
+                auto const* const argument = application.arguments[index];
                 auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
                 auto const mode = isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look;
-                if (mode == Passing::Take && !isCase && isForOwned(callee.id) && holdsClosing(argument->id))
+                if (mode != Passing::Look && !isCase && isForOwned(callee.id) && holdsClosing(argument->id))
                     error(argument->range,
                           "a function that knows nothing about this value cannot close it",
                           "write a function for this type");
-                if (mode == Passing::Look && isOwned(argument->id))
-                    checkLoan(*argument, whole, !isGeneric || onlyLooks(sources, index));
-                if (mode == Passing::Change || !giveFunction(*argument, staysInCall(sources, index, whole)))
+                auto const isKeeping = isOwned(argument->id) || mode == Passing::Change;
+                if (isWaiting && isKeeping)
+                    checkPartial(argument->range);
+                else if (mode == Passing::Look && isOwned(argument->id))
+                    checkLoan(*argument, !isGeneric || onlyLooks(sources, index));
+                auto const stays = !isWaiting && staysInCall(sources, index, whole);
+                if (mode == Passing::Change || !giveFunction(*argument, stays))
                     give(*argument, mode);
             }
+            _reserved.resize(reserved);
             _paths.end(loans);
             _isOnItsWay = outside;
             auto const target = _file.resolved.targets.find(callee.id);
@@ -892,6 +1086,24 @@ namespace
             return type != _file.typeOf.end() && !_code.canHold(type->second);
         }
 
+        /// Reports a change of something that has another name here, or that the same call lends for a
+        /// change: its value is taken in front of all arguments.
+        /// @param argument The argument that the change is for; null for an assignment.
+        void checkChange(LentPlace const& place, SourceRange const& range, syntax::Expr const* argument)
+        {
+            if (std::ranges::any_of(_aliased, [&](LentPlace const& each) { return each.overlaps(place); }))
+                error(range,
+                      std::format("'{}' cannot be changed while a pattern has names for it", textOf(place)),
+                      "change it behind the 'match' or 'for'");
+            if (std::ranges::any_of(_reserved, [&](Reserved const& each) {
+                    return each.argument != argument && each.place.overlaps(place);
+                }))
+                error(range,
+                      std::format("nothing else can use '{}' while the same call lends it for a change",
+                                  textOf(place)),
+                      "put this into a 'let' in front of the call");
+        }
+
         /// Gives an argument to a function.
         void give(syntax::Expr const& argument, Passing passing)
         {
@@ -918,15 +1130,22 @@ namespace
             auto const place = placeOf(expr);
             if (!place)
             {
+                if (isLent)
+                    error(expr.range,
+                          "this cannot be lent for a change",
+                          "only a 'let mut', a parameter with 'mut', and their fields with 'mut' can");
                 through(expr, Want::Look);
                 return;
             }
             lookAtIndices(*place);
+            if (isLent)
+                checkChange(place->place, expr.range, &argument);
             noteUse(*place, isLent ? LentFor::Changing : LentFor::Looking);
-            if (isLent && (place->holder == nullptr || !place->holder->canChange))
+            if (isLent && (place->holder == nullptr || !place->holder->canChange || !canChangePart(expr)))
                 error(expr.range,
                       std::format("'{}' cannot be changed", textOf(place->place)),
-                      "only a 'let mut' or a parameter with 'mut' can be lent for that");
+                      "only a 'let mut', a parameter with 'mut', and their fields with 'mut' can be lent for "
+                      "that");
             else
                 report(_paths.lend(place->place, isLent ? LentFor::Changing : LentFor::Looking, expr.range),
                        expr);
@@ -938,21 +1157,36 @@ namespace
             auto const place = placeOf(*node.left);
             if (!place)
             {
+                if (isOwned(node.left->id))
+                    error(node.left->range,
+                          "this value with one owner was made elsewhere, so it can only be looked at here",
+                          "write a function there that changes it");
                 through(*node.left, Want::Look);
                 return;
             }
             lookAtIndices(*place);
+            checkChange(place->place, node.left->range, nullptr);
             report(_paths.put(place->place), *node.left);
             noteUse(*place, LentFor::Changing);
             if (place->holder != nullptr && place->holder->pattern && place->place.parts.empty())
                 _ends.replaced.insert_or_assign(whole.id, *place->holder->pattern);
-            else if (!place->place.parts.empty() && kindOf(node.left->id) != nullptr)
+            else if (holdsClosing(node.left->id))
                 error(node.left->range,
                       std::format("the value that '{}' has now has to be closed first", textOf(place->place)),
                       "give the field to a function that has a 'mut' parameter and assigns to that");
         }
 
-        void throughArms(std::span<syntax::Arm const> arms, Want want, auto const& defineNames)
+        /// @return Whether a pattern has a name for something that has to be closed.
+        [[nodiscard]] bool holdsNamesToClose(syntax::Pattern const& pattern)
+        {
+            auto isFound = false;
+            syntax::forEachName(
+                pattern, [&](syntax::Pattern const& name) { isFound = isFound || holdsClosing(name.id); });
+            return isFound;
+        }
+
+        /// @param isNew Whether the arms take a new value apart.
+        void throughArms(std::span<syntax::Arm const> arms, Want want, bool isNew, auto const& defineNames)
         {
             auto ways = Ways { _paths };
             for (auto const& arm: arms)
@@ -960,7 +1194,15 @@ namespace
                 ways.begin();
                 defineNames(*arm.pattern);
                 if (arm.guard)
+                {
+                    if (isNew && holdsNamesToClose(*arm.pattern))
+                        error(arm.guard->range,
+                              "if this fails, nobody closes what the pattern has taken out",
+                              "test it in the arm, with 'if'");
+                    ++_region;
                     through(*arm.guard, Want::Look);
+                    --_region;
+                }
                 through(*arm.body, want);
                 ways.end();
             }
@@ -970,19 +1212,23 @@ namespace
         void through(syntax::Match const& node, Want want)
         {
             auto const place = placeOf(*node.subject);
+            auto const aliased = _aliased.size();
             if (place)
             {
+                lookAtIndices(*place);
+                _aliased.push_back(place->place);
                 report(_paths.look(place->place), *node.subject);
                 noteUse(*place, LentFor::Looking);
             }
             else
                 through(*node.subject, Want::Keep);
-            throughArms(node.arms, want, [&](syntax::Pattern const& pattern) {
+            throughArms(node.arms, want, !place, [&](syntax::Pattern const& pattern) {
                 if (place)
                     defineParts(pattern, *place);
                 else
                     defineOwner(pattern);
             });
+            _aliased.resize(aliased);
         }
 
         void through(syntax::If const& node, Want want)
@@ -1011,7 +1257,7 @@ namespace
             failed = std::move(_failures.back());
             _failures.pop_back();
             auto after = std::exchange(_paths, failed);
-            throughArms(node.arms, want, [&](syntax::Pattern const& pattern) { defineOwner(pattern); });
+            throughArms(node.arms, want, true, [&](syntax::Pattern const& pattern) { defineOwner(pattern); });
             std::ignore = after.join(_paths);
             _paths = std::move(after);
         }
@@ -1023,7 +1269,10 @@ namespace
             through(*node.body, want);
             auto after = std::exchange(_paths, std::move(_cleanups.back()));
             _cleanups.pop_back();
+            // Those around it would not learn that something is gone.
+            ++_region;
             through(*node.cleanup, Want::Look);
+            --_region;
             _paths = std::move(after);
         }
 
@@ -1046,6 +1295,9 @@ namespace
                           "go over the list with a function that calls itself, and takes it apart with "
                           "'match'");
             }
+            auto const aliased = _aliased.size();
+            if (place)
+                _aliased.push_back(place->place);
             loop([] {},
                  [&] {
                      if (place)
@@ -1060,6 +1312,7 @@ namespace
                      }
                      body();
                  });
+            _aliased.resize(aliased);
         }
 
         void throughGenerators(syntax::Comprehension const& node, std::size_t next)
@@ -1111,7 +1364,7 @@ namespace
         template <typename Node>
         static constexpr bool StoresItsParts =
             std::is_same_v<Node, syntax::Tuple> || std::is_same_v<Node, syntax::List>
-            || std::is_same_v<Node, syntax::Record> || std::is_same_v<Node, syntax::Update>;
+            || std::is_same_v<Node, syntax::Record>;
 
         /// Goes through an expression.
         void through(syntax::Expr const& whole, Want want)
@@ -1130,10 +1383,13 @@ namespace
                 return;
             }
             checkFunctionValue(expr);
+            checkUnknown(expr, want);
             if (want == Want::Look)
                 checkTemporary(expr);
             else
                 checkForeign(expr);
+            auto const isTakenApart = std::exchange(_isTakenApart, false);
+            std::ignore = isTakenApart;
             if (auto const application = applicationOf(expr))
             {
                 apply(*application, expr);
@@ -1181,6 +1437,19 @@ namespace
                     },
                     [&](syntax::Block const& node) { through(std::span { node.statements }, want); },
                     [&](syntax::Comprehension const& node) { throughGenerators(node, 0); },
+                    [&](syntax::Update const& node) {
+                        parts([&] {
+                            throughPart(*node.base, Want::Keep);
+                            for (auto const& each: node.fields)
+                            {
+                                if (holdsClosing(each.value->id))
+                                    error(each.range,
+                                          "nobody closes what this field has now",
+                                          "take the record apart, and make a new one");
+                                throughPart(*each.value, Want::Keep);
+                            }
+                        });
+                    },
                     [&](syntax::Unreachable const& /*node*/) { _paths.leave(); },
                     [&]<typename Node>(Node const& node) {
                         if constexpr (requires { this->through(node, want); })
@@ -1282,8 +1551,44 @@ namespace
                     _captured.insert_or_assign(*name, std::move(captures));
                 return;
             }
+            if (isClosingFunction(binding.target->id))
+                error(binding.target->range,
+                      "a function that closes a value needs its parameter in front of the '='",
+                      "write: let close (value: own …): unit = …");
+            auto const isName = std::holds_alternative<syntax::NamePattern>(binding.target->node);
+            _isTakenApart = !isName;
             through(*binding.body, Want::Keep);
+            _isTakenApart = false;
+            auto const source = placeOf(*binding.body);
+            auto captures = source ? capturesOf(source->place) : Captures {};
             defineOwner(*binding.target, kind);
+            // Another name for a function
+            if (auto const name = nameOf(binding.target->id); name && !captures.empty())
+                _captured.insert_or_assign(*name, std::move(captures));
+        }
+
+        /// Reading or setting a property looks like a use of a name, so nobody would see what it does to
+        /// others.
+        void checkAccessor(syntax::PropertyDecl const& property,
+                           syntax::Accessor const& accessor,
+                           Captures const& captures)
+        {
+            auto const isRefused = [&](auto const& capture) {
+                auto const holder = _holders.find(capture.first.name);
+                return holder != _holders.end()
+                       && (holder->second.isOwned
+                           || (capture.second == LentFor::Changing && _lendsVariables));
+            };
+            auto const& body = *accessor.function.body;
+            auto const isOfOwned =
+                isOwned(body.id) || std::ranges::any_of(accessor.function.parameters, [&](auto const& each) {
+                    return isOwned(each.pattern->id);
+                });
+            if (isOfOwned || std::ranges::any_of(captures, isRefused))
+                error(property.name.range,
+                      "a property cannot use a value with one owner, or change what the program lends for a "
+                      "change",
+                      "write functions for it");
         }
 
         void through(syntax::Stmt const& statement, Want want)
@@ -1298,8 +1603,9 @@ namespace
                            },
                            [&](syntax::PropertyDecl const& node) {
                                for (auto const& accessor: node.accessors)
-                                   function(accessor.function.parameters,
-                                            [&] { through(*accessor.function.body, Want::Keep); });
+                                   checkAccessor(node, accessor, function(accessor.function.parameters, [&] {
+                                                     through(*accessor.function.body, Want::Keep);
+                                                 }));
                            },
                            [&](syntax::ModuleDecl const& node) { through(statementsOf(node), Want::Look); },
                            [&](syntax::While const& node) {
@@ -1348,6 +1654,22 @@ namespace
         /// Whether a value that has to be closed was handed over already in the current expression, but
         /// nobody has it yet.
         bool _isOnItsWay = false;
+
+        /// What a call at hand lends for a change.
+        struct Reserved
+        {
+            syntax::Expr const* argument {}; ///< The argument.
+            LentPlace place;                 ///< Its place.
+        };
+
+        std::vector<Reserved> _reserved; ///< For all calls around the current place.
+        std::vector<LentPlace> _aliased; ///< What patterns around the current place have names for.
+        /// Rises in a `finally` and in the condition of an arm. What has its name from outside cannot be
+        /// handed over there.
+        std::size_t _region = 0;
+        bool _isTakenApart = false; ///< Whether the current expression is what a pattern takes apart.
+        ChangingFields _changing;   ///< The fields with `mut`.
+        bool _lendsVariables;       ///< Whether the file has an argument with `mut`.
         OwnerEnds _ends;
         /// In how many functions the parameter of a function behind a `closed by` is. It does not close it
         /// once more.
@@ -1359,21 +1681,7 @@ namespace
 
 bool mentionsLending(RuleInput const& input)
 {
-    if (!input.file.passing.empty() || OwnTypes { input }.hasSome())
-        return true;
-    auto isFound = false;
-    auto const look = [&](this auto const& self, auto const& part) -> void {
-        using Part = std::remove_cvref_t<decltype(part)>;
-        if constexpr (std::is_same_v<Part, syntax::Paren>)
-            isFound = isFound || part.lending.has_value();
-        syntax::forEachChild(part, [&](auto const& child) {
-            if (!isFound)
-                std::visit(self, child.node);
-        });
-    };
-    for (auto const& statement: input.file.resolved.file.statements)
-        std::visit(look, statement->node);
-    return isFound;
+    return !input.file.passing.empty() || OwnTypes { input }.hasSome() || lendsVariables(input);
 }
 
 OwnerEnds findLendingMistakes(RuleInput const& input, Reports& reports)

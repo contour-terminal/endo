@@ -55,9 +55,6 @@ struct OwnerEnds
 
     /// By the pattern of the name: a `let`, or a parameter with `own`.
     std::unordered_map<syntax::NodeId, Holds> names;
-    /// The parameters with `mut`. Their value goes back to the caller, but another one can take its place
-    /// before that.
-    std::unordered_map<syntax::NodeId, Holds> lent;
     /// The expressions that hand over what such a name has, with its pattern.
     std::unordered_map<syntax::NodeId, syntax::NodeId> handedOver;
     /// The assignments that put another value into such a name, with its pattern. The old value ends there.

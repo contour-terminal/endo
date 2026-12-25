@@ -211,7 +211,7 @@ constexpr auto Samples = std::to_array<Sample>({
     // `let mut` in functions
     { .wrong =
           "let f (xs: list<f64>) =\n    let mut k = 2.0\n    k <- k + 1.0\n    map (fun x -> x * k + k) xs",
-      .message = "4:23 a function inside of its block cannot use the 'let mut' 'k' -> use a 'ref'",
+      .message = "4:23 a function inside of its block cannot use the variable 'k' -> use a 'ref'",
       .right = "let f (xs: list<f64>) =\n    let mut k = 2.0\n    k <- k + 1.0\n    let last = k\n"
                "    map (fun x -> x * last) xs" },
     { .wrong = "let f () =\n    let mut k = 2\n    let add x = x + k\n    add 1",
@@ -417,16 +417,16 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong =
           "let f () =\n    let mut k = 2\n    let xs: list<(i64 where self > k)> = [3]\n    k <- 4\n    xs",
       .message =
-          "3:36 the condition of an element cannot use the 'let mut' 'k' -> keep its value in a 'let' in "
+          "3:36 the condition of an element cannot use the variable 'k' -> keep its value in a 'let' in "
           "front of it, and use that",
       .right = "let f () =\n    let mut k = 2\n    let least = k\n"
                "    let xs: list<(i64 where self > least)> = [3]\n    k <- 4\n    xs" },
     // Comprehensions
     { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys -> force (lazy (y + n))]",
-      .message = "3:38 a function inside of its block cannot use the 'let mut' 'n' -> use a 'ref'",
+      .message = "3:38 a function inside of its block cannot use the variable 'n' -> use a 'ref'",
       .right = "let f ys =\n    let mut n = 0\n    [for y in ys when y > n -> { n <- n + 1; y + n }]" },
     { .wrong = "let f xs =\n    let mut n = [1]\n    map (fun x -> [for y in n -> x + y]) xs",
-      .message = "a function inside of its block cannot use the 'let mut' 'n'",
+      .message = "a function inside of its block cannot use the variable 'n'",
       .right = "let f ys =\n    let mut n = [1]\n    n <- [2]\n    [for y in ys -> for z in n -> y + z]" },
     { .wrong = "for x in [1] do println [for y in [x] -> { if y > 1 then break; y }]",
       .message = "'break' cannot leave a comprehension -> use a 'for' loop in place of it",

@@ -55,6 +55,8 @@ memory is given back. That function takes one argument with `own`, and gives `un
 - **Without a word**, a parameter is only lent: the function looks at the value, and cannot keep it, store it or give it
   back.
 - A value that is given away on some ways only is closed on the others.
+- A value inside of a list, option, tuple or record that is only being made is lost if a check fails just then. The program
+  ends in that case, and the system closes what it had open.
 - Only the file that declares a type with `closed by` can take a value apart, as `send` does. Then nothing is left to
   close.
 
@@ -140,6 +142,9 @@ No index can go wrong, so a program with buffers needs no proof about them.
 
 ## Not Available Yet
 
+- Giving a value with one owner on from a `finally`, or from the condition of an arm.
+- Handing over, at the prompt, a value that an earlier line has made. Do both in one function.
+- Properties that use a value with one owner, and types with parameters and `closed by`.
 - A `Buffer` of values with one owner.
 - A lambda that changes a `let mut` of the function around it. Give the value along as a parameter with `mut`, or use a
   `ref`.

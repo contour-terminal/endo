@@ -883,6 +883,8 @@ namespace
         {
             auto const* const around = std::exchange(_tree, callee.tree);
             auto const locals = _state.locals;
+            // Its names can have the same numbers.
+            auto const cells = std::exchange(_cells, {});
             for (auto const& [param, argument]: std::views::zip(callee.params, arguments))
                 _state.locals.insert_or_assign(param.local, argument);
             auto const mode = std::exchange(_mode, Mode::Recall);
@@ -901,6 +903,7 @@ namespace
             _mode = mode;
             code();
             _state.locals = locals;
+            _cells = cells;
             _tree = around;
         }
 

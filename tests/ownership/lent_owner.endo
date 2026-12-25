@@ -3,7 +3,7 @@
 # description: a function that changes an owner closes the old value, and the caller closes the new one
 # expect: close 1
 # expect: now 2
-# expect: take 2
+# expect: close 2
 # expect: now 3
 # expect: close 3
 # mode: check
@@ -16,19 +16,14 @@ module T =
     let close (t: own T): unit = println $"close {t.n}"
 
 let make (n: i64): T = { n = n }
-let take (t: own T): unit = println $"take {t.n}"
 
 let renew (t: mut T) (n: i64): unit = t <- make n
-
-let replace (t: mut T) (n: i64): unit =
-    take t
-    t <- make n
 
 let f (): unit =
     let mut t = make 1
     renew (mut t) 2
     println $"now {t.n}"
-    replace (mut t) 3
+    renew (mut t) 3
     println $"now {t.n}"
 
 f ()

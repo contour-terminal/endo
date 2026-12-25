@@ -323,6 +323,18 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Paren const& node, TermId
 {
     if (auto const piped = _pipedInto.find(expr.id); piped != _pipedInto.end())
         _pipedInto.emplace(node.inner->id, piped->second);
+    if (node.lending)
+    {
+        // The function writes to it, so the types have to be the same. One that allows more is not enough.
+        auto const type = infer(*node.inner);
+        if (_unifier.unify(expected, type))
+            return;
+        auto write = TermWriter { _unifier };
+        _errors.report(node.inner->range,
+                       std::format("the function changes {}, and this is {}", write(expected), write(type)),
+                       "use a variable of the same type");
+        return;
+    }
     check(*node.inner, expected);
 }
 

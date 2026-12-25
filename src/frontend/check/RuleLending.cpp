@@ -48,7 +48,7 @@ namespace
         void found(syntax::Expr const& /*whole*/, syntax::Lambda const& node)
         {
             lookAt(node.parameters);
-            allowOld(node.clauses);
+            allowOld(node.parameters, node.clauses);
         }
 
         void found(syntax::Expr const& whole, syntax::Name const& /*node*/)
@@ -57,9 +57,10 @@ namespace
             auto const* const builtin =
                 target == _file.targets.end() ? nullptr : std::get_if<BuiltinRef>(&target->second);
             if (builtin != nullptr && builtin->name == OldValue && !_allowed.contains(whole.id))
-                _reports.error(whole.range,
-                               "'old' means something only in an 'ensures', with one argument",
-                               "keep the value in a 'let' before it changes");
+                _reports.error(
+                    whole.range,
+                    "'old' means something only in the 'ensures' of a function with a 'mut' parameter",
+                    "keep the value in a 'let' before it changes");
         }
 
         void found(syntax::Stmt const& /*whole*/, syntax::Let const& node)
@@ -67,7 +68,7 @@ namespace
             for (auto const& binding: node.bindings)
             {
                 lookAt(binding.parameters);
-                allowOld(binding.clauses);
+                allowOld(binding.parameters, binding.clauses);
             }
         }
 
@@ -86,8 +87,12 @@ namespace
 
       private:
         /// Notes the names in the promises of a function that are called with one argument.
-        void allowOld(syntax::Clauses const& clauses)
+        void allowOld(std::span<syntax::Parameter const> parameters, syntax::Clauses const& clauses)
         {
+            // Without a parameter that changes, nothing would keep the old value.
+            if (std::ranges::find(parameters, syntax::Passing::Change, &syntax::Parameter::passing)
+                == parameters.end())
+                return;
             auto const look = [&](this auto const& self, syntax::Expr const& expr) -> void {
                 if (auto const* const call = std::get_if<syntax::Call>(&expr.node);
                     call != nullptr && call->arguments.size() == 1)
@@ -169,6 +174,10 @@ namespace
       private:
         void checkType(syntax::TypeDecl const& type, std::string const& name)
         {
+            if (type.closing && !type.parameters.empty())
+                _reports.error(type.closing->range,
+                               "a type with parameters cannot be closed by a function yet",
+                               "declare a type for each kind of content");
             auto const parts = _file.declared.find(name);
             if (parts == _file.declared.end())
                 return;
