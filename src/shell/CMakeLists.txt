@@ -524,6 +524,12 @@ install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # TARGET_RUNTIME_DLLS collects all DLLs from imported targets (e.g. vcpkg).
 if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:endo-bin> DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(CODE "
+        set(ENDO_DLLS \"$<TARGET_RUNTIME_DLLS:endo-bin>\")
+        set(ENDO_DLL_DIRS \"$<TARGET_FILE_DIR:CURL::libcurl>\")
+        set(ENDO_DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        include(\"${CMAKE_SOURCE_DIR}/cmake/InstallNeededDlls.cmake\")
+    ")
 endif()
 # Endo loads it from there, see src/verifier/Z3Library.cpp. Not in CMAKE_INSTALL_LIBDIR, whose name differs.
 if(ENDO_Z3_FILE)
