@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: an owner is closed by itself, and who takes it over closes it
+# expect: reading a
+# expect: done a
+# expect: sent b
+# mode: check
+
+uses console
+
+own type Job closed by Job.finish = { name: str }
+
+module Job =
+    let finish (job: own Job): unit = println $"done {job.name}"
+
+let read (job: Job): unit = println $"reading {job.name}"
+
+let send (job: own Job): unit =
+    let { name = name } = job
+    println $"sent {name}"
+
+let work (): unit =
+    let first = { name = "a" }
+    read first
+
+let handOver (): unit =
+    let second = { name = "b" }
+    send second
+
+work ()
+handOver ()

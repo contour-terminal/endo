@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a parameter with mut changes what the caller has
+# expect: (3, 2)
+# mode: check
+
+uses console
+
+own type Point = { mut x: i64; mut y: i64 }
+
+let swap (a: mut i64) (b: mut i64): unit =
+    let old = a
+    a <- b
+    b <- old
+
+let turn (p: mut Point): unit = swap (mut p.x) (mut p.y)
+
+let mut p = { x = 2; y = 3 }
+turn (mut p)
+println (p.x, p.y)

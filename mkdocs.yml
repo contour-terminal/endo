@@ -87,6 +87,7 @@ nav:
     - Interoperability: language/interoperability.md
     - Standard Library: language/standard-library.md
     - Memory Model: language/memory-model.md
+    - Ownership: language/ownership.md
     - Lazy Evaluation: language/lazy-evaluation.md
     - Grammar: language/grammar.md
     - Checking Files: language/check.md

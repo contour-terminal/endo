@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a buffer changes in place
+# expect: Some 20
+# expect: [10; 20; 30]
+# expect: None
+# mode: check
+
+uses console
+
+let mut numbers = Buffer.ofList [10; 20]
+Buffer.append (mut numbers) 30
+println (Buffer.get numbers 1)
+println (Buffer.toList numbers)
+println (Buffer.get numbers 7)
