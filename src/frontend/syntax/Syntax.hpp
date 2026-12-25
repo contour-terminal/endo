@@ -481,7 +481,7 @@ struct Paren
 {
     ExprPtr inner; ///< What stands between them.
     /// The `mut` in `f (mut x)`: the function may change what the name, field or element holds.
-    std::optional<SourceRange> lending {};
+    std::optional<SourceRange> lending;
 
     static constexpr auto Children = std::tuple { &Paren::inner };
 };
@@ -969,7 +969,7 @@ struct FieldDecl
     std::string name;  ///< The name. In a union it can be empty, but not only for some parts of a case.
     TypePtr type;      ///< The type.
     /// The `mut` in front of a field of a record: it can be written.
-    std::optional<SourceRange> changing {};
+    std::optional<SourceRange> changing;
 
     static constexpr auto Children = std::tuple { &FieldDecl::type };
 };
