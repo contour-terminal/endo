@@ -60,6 +60,9 @@ Size.fromGB: none
 Size.fromKB: none
 Size.fromMB: none
 Size.fromTB: none
+Thread.both: threads
+Thread.each: threads
+Thread.map: threads
 TimeSpan.fromDays: none
 TimeSpan.fromHours: none
 TimeSpan.fromMilliseconds: none

@@ -226,6 +226,9 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
                     .first;
     }
     auto const value = useKnown(node, known->second, name, range);
+    if (auto const* const function = _catalogue.findFunction(name);
+        function != nullptr && function->runsOn == syntax::RunsOn::OtherThreads)
+        keepStateFrom(value.shape, name, range);
     auto const arguments = _file.typeArguments.find(node);
     if (!makesText(name) || arguments == _file.typeArguments.end())
         return value;
@@ -238,6 +241,22 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
     _shapes.connect({ .from = _shapes[value.shape].arrow, .to = arrow });
     auto parts = _shapes[value.shape].parts;
     return { .shape = _shapes.make(ShapeKind::Function, std::move(parts), arrow), .passing = value.passing };
+}
+
+void EffectWalk::keepStateFrom(ShapeId taker, std::string const& name, SourceRange range)
+{
+    auto const limited = _shapes.limited(
+        { .kind = EffectMismatch::Kind::Thread,
+          .allowed = { typedtree::Effect::Process, typedtree::Effect::Gc, typedtree::Effect::Threads },
+          .taker = name });
+    auto const place = _shapes.addPlace({ .range = range, .kind = std::nullopt, .name = {} });
+    while (_shapes[taker].kind == ShapeKind::Function)
+    {
+        auto const parameter = _shapes.part(taker, 0);
+        if (_shapes[parameter].kind == ShapeKind::Function)
+            _shapes.connect({ .from = _shapes[parameter].arrow, .to = limited, .place = place });
+        taker = _shapes.part(taker, 1);
+    }
 }
 
 ModuleValue const* EffectWalk::valueOf(ImportRef const& import) const

@@ -295,6 +295,12 @@ class EffectWalk
                                    std::function<Value()> const& visit);
     /// @return What numbers the type variables in a definition at the top level: itself, if it has some.
     [[nodiscard]] std::optional<syntax::NodeId> ownerOf(syntax::Binding const& binding) const;
+
+    /// Forbids the functions that another one takes to use state.
+    /// @param taker The one that takes them and runs them on other threads.
+    /// @param name Its name.
+    void keepStateFrom(ShapeId taker, std::string const& name, SourceRange range);
+
     /// @param limited `_shown` or `_kept`.
     /// @return See EffectScheme::shown and EffectScheme::kept.
     [[nodiscard]] std::vector<uint32_t> limitedOf(syntax::Pattern const& pattern,

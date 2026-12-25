@@ -64,6 +64,38 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "1:6 a 'Node' can reach itself through 'next', so counting alone would never free it -> "
                  "write 'gc type Node', or refer to others by a number or a name",
       .right = "gc type Node = { name: str; next: ref<option<Node>> }" },
+    // What other threads get, use and give is copied.
+    { .wrong = "let f (g: i64 -> i64) = [1] |> Thread.map g",
+      .message = "1:43 'Thread.map' needs a function that is written here, or a name of one that is defined "
+                 "at the top level -> write fun x -> … here",
+      .right = "let g (x: i64) = x\nlet f () = [1] |> Thread.map g" },
+    { .wrong = "let f () = Thread.map",
+      .message = "1:12 'Thread.map' has to get its function here -> write Thread.map (fun x -> …)",
+      .right = "let f (xs: list<i64>) = Thread.map (fun x -> x + 1) xs" },
+    { .wrong = "let f () = [1] |> Thread.map (fun x -> fun y -> x + y)",
+      .message = "1:19 'Thread.map' copies what its threads get and give, but this has a function -> only "
+                 "data can be copied: take out what the threads need before",
+      .right = "let f () = [1] |> Thread.map (fun x -> (x, Some \"a\"))" },
+    { .wrong = "let f (r: ref<i64>) = [r] |> Thread.map (fun x -> 1)",
+      .message = "1:30 'Thread.map' copies what its threads get and give, but this has a ref -> only data "
+                 "can be copied: take out what the threads need before",
+      .right = "let f (r: ref<i64>) = [r.value] |> Thread.map (fun x -> 1)" },
+    { .wrong = "let f (xs: list<'a>) = xs |> Thread.map (fun x -> 1)",
+      .message = "1:30 'Thread.map' copies what its threads get and give, but this has a value of any type "
+                 "-> only data can be copied: take out what the threads need before",
+      .right = "let f (xs: list<str>) = xs |> Thread.map (fun x -> 1)" },
+    { .wrong = "type T = { f: i64 -> i64 }\nlet f (t: T) = [1] |> Thread.map (fun x -> t.f x)",
+      .message = "2:44 'Thread.map' copies 't' to its threads, but that has a function -> only data can be "
+                 "copied: take out what the threads need before",
+      .right = "type T = { n: i64 }\nlet f (t: T) = [1] |> Thread.map (fun x -> t.n + x)" },
+    { .wrong = "let later = lazy 1\nlet g x = x + force later\nlet h x = g x\nlet r = [1] |> Thread.map h",
+      .message = "4:27 'Thread.map' copies 'later' to its threads, but that has a 'lazy' -> only data can be "
+                 "copied: take out what the threads need before",
+      .right = "let now = 1\nlet g x = x + now\nlet h x = g x\nlet r = [1] |> Thread.map h" },
+    { .wrong = "let f (h: FileHandle) = Thread.both (fun () -> File.readLine h) (fun () -> 1)",
+      .message = "1:62 'Thread.both' copies 'h' to its threads, but that has a 'FileHandle' -> only data can "
+                 "be copied: take out what the threads need before",
+      .right = "let f (h: str) = Thread.both (fun () -> h) (fun () -> 1)" },
     // Whatever holds a value with one owner has one owner, too.
     { .wrong = "module J =\n    let close (j: own J): unit = ()\ntype J closed by J.close = { n: i64 }",
       .message =

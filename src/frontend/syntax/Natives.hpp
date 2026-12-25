@@ -20,6 +20,13 @@ enum class NativeKeeps : uint8_t
     Arguments, ///< `keeps`
 };
 
+/// Where a function runs the functions that it takes.
+enum class RunsOn : uint8_t
+{
+    ThisThread,   ///< Where it was called.
+    OtherThreads, ///< `crosses`: on other threads, too.
+};
+
 /// `val private name<'a: limit> : type marks kind, kind gives new keeps`
 struct NativeValue
 {
@@ -30,6 +37,7 @@ struct NativeValue
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
     bool givesNew = false;                 ///< With `gives new`: what must be closed in its result is new.
     std::optional<NativeKeeps> keeps;      ///< With `keeps` or `keeps nothing`.
+    RunsOn runsOn {};                      ///< With `crosses`, on other threads.
     Visibility visibility {};              ///< With `private`, programs cannot use it.
 };
 

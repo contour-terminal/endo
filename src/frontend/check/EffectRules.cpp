@@ -1009,6 +1009,21 @@ namespace
             return std::format("'{}' keeps this, so it cannot be a function that uses state", taker);
         }
 
+        /// @param mismatch One whose kind is Thread.
+        [[nodiscard]] static std::string messageForThread(EffectMismatch const& mismatch)
+        {
+            using Reason = EffectMismatch::Reason;
+            if (mismatch.reason == Reason::Ref)
+                return std::format("'{}' runs this on other threads, so it cannot use the ref '{}'",
+                                   mismatch.taker,
+                                   mismatch.what);
+            if (mismatch.reason == Reason::Effects)
+                return std::format("'{}' runs this on other threads, so it cannot use state", mismatch.taker);
+            return std::format("'{}' runs this on other threads, but the effects of '{}' are not known",
+                               mismatch.taker,
+                               mismatch.what);
+        }
+
         [[nodiscard]] std::string messageFor(EffectMismatch const& mismatch) const
         {
             using Kind = EffectMismatch::Kind;
@@ -1025,6 +1040,8 @@ namespace
                                          mismatch.taker);
             if (mismatch.kind == Kind::Kept)
                 return messageForKept(mismatch);
+            if (mismatch.kind == Kind::Thread)
+                return messageForThread(mismatch);
             auto const tooMuch = tooMuchIn(mismatch);
             if (auto const word = wordFor(mismatch.kind); !word.empty())
             {
@@ -1071,6 +1088,8 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "write a type with a name of its own for its parts";
+            if (mismatch.kind == Kind::Thread)
+                return "give out a result instead, and put the results together afterwards";
             if (mismatch.kind == Kind::Text
                 || (mismatch.kind == Kind::Kept && mismatch.reason == Reason::Ref))
                 return mismatch.what.empty() ? std::string {}

@@ -128,6 +128,7 @@ struct EffectMismatch
         /// The same if `taker` keeps the value in a `lazy`, a `seq` or a function that it gives out. Then a
         /// function that uses a ref is wrong as well.
         Kept,
+        Thread, ///< It runs on another thread, where nobody may change what others see.
     };
 
     /// Why it does not fit.

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A thread cannot use a ref of the function around it
+# expect-error: 'Thread.map' copies 'seen' to its threads, but that has a ref
+# mode: check
+
+uses console, threads
+
+let count (words: list<str>): i64 =
+    let seen = ref 0
+    ignore (words |> Thread.map (fun word -> seen <- seen.value + 1))
+    seen.value
+
+println (count ["a"; "b"])

@@ -671,7 +671,8 @@ class Catalogue::Loader
                       .isNative = true,
                       .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
-                      .visibility = value.visibility });
+                      .visibility = value.visibility,
+                      .runsOn = value.runsOn });
     }
 
     /// @return Whether no value of a type can hold an argument: it is a number, a text or the like.

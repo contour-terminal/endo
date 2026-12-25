@@ -308,7 +308,7 @@ namespace
         /// @return What the tables have no place for, if there is something.
         [[nodiscard]] std::optional<std::string> add(CatalogueFunction const& function)
         {
-            auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = function;
+            auto const& [name, type, effects, arity, isNative, sources, marks, visibility, runsOn] = function;
             auto const& [arrows, shown, kept, hasUnknownName] = effects;
             auto const& [hasNew, isUnsure, owner, parameters, stored] = sources;
             if (shown || kept || hasUnknownName
@@ -320,7 +320,8 @@ namespace
                 return foreignTypeOf(name);
             _functions.add(std::format(
                 "EmbeddedFunction {{ .name = {}, .type = {}, .arrows = {}, .arity = {}, .isNative = {}, "
-                ".hasNew = {}, .isUnsure = {}, .kept = {}, .stored = {}, .marks = {}, .visibility = {} }}",
+                ".hasNew = {}, .isUnsure = {}, .kept = {}, .stored = {}, .marks = {}, .visibility = {}, "
+                ".runsOn = {} }}",
                 literalOf(name),
                 scheme(type),
                 _arrows.addAll(arrows, [&](LatentEffects const& arrow) { return arrowOf(arrow); }),
@@ -338,7 +339,8 @@ namespace
                                        lentTo);
                                }),
                 _marks.addAll(marks, [](MarkKind each) { return valueOf("MarkKind", each); }),
-                valueOf("Visibility", visibility)));
+                valueOf("Visibility", visibility),
+                valueOf("RunsOn", runsOn)));
             return std::nullopt;
         }
 
@@ -377,6 +379,7 @@ namespace
                 "namespace\n"
                 "{{\n"
                 "using namespace endo::frontend;\n"
+                "using endo::frontend::syntax::RunsOn;\n"
                 "using endo::frontend::syntax::Visibility;\n"
                 "using endo::typedtree::Effect;\n"
                 "using endo::typedtree::MarkKind;\n"
@@ -509,6 +512,7 @@ CatalogueFunction functionFrom(EmbeddedCatalogue const& catalogue, EmbeddedFunct
                          entriesOf(catalogue.stored, function.stored) | std::ranges::to<std::vector>() },
         .marks = entriesOf(catalogue.marks, function.marks) | std::ranges::to<std::vector>(),
         .visibility = function.visibility,
+        .runsOn = function.runsOn,
     };
 }
 

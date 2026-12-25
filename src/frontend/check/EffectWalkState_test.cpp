@@ -395,7 +395,7 @@ TEST_CASE("EffectWalkState: a generic function cannot hide a ref in what it give
         // A function that uses a ref.
         { .definitions = "let later x = fun () -> x\n",
           .use = "later (fun () -> r <- 1)",
-          .mismatches = "Kept given state allowed process, gc taker later\n" },
+          .mismatches = "Kept given state allowed process, gc, threads taker later\n" },
         // The function does not leave.
         { .definitions = "let all x ys = map (fun y -> (x, y)) ys\n", .use = "all r [1]", .mismatches = "" },
         { .definitions = "let pair a b = (a, b)\nlet all x ys = map (pair x) ys\n",

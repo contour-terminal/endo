@@ -41,11 +41,12 @@ println $"no.txt: {(countLines "no.txt").isError}"
 | `state` | what several parts of a program share and change | a `let mut` of the script that a function uses, `& cd`, `let export` |
 | `diverge` | may never end | `while true do …` |
 | `gc` | builds a value that can [reach itself](memory-model.md#values-that-reach-themselves) | a record of a `gc type` |
+| `threads` | runs code on several threads at once | nothing yet |
 
 `uses none` says that there are none. It is a promise: nothing takes it back but a person.
 
-**`process` includes all others except `state` and `gc`**, since a program from outside can do anything. It cannot reach
-the variables and values of yours, though. And it is no excuse for a loop of your own that may never end: that needs `diverge`.
+**`process` includes all others except `state`, `gc` and `threads`**, since a program from outside can do anything. It cannot
+reach the variables and values of yours, though. And it is no excuse for a loop of your own that may never end: that needs `diverge`.
 
 ## Who Has to Say Something
 

@@ -28,7 +28,7 @@ inline constexpr auto SignatureHeader =
 ///
 /// It never says less than the module does. A condition that it cannot name, a `let mut`, what a property
 /// can, an ending that waits for a proof, and who closes a value have a comment. Effects that are not known
-/// are written as `process, state, gc`, with a comment that says so.
+/// are written as `process, state, gc, threads`, with a comment that says so.
 /// @param file A module without errors, with its effects.
 /// @return The text of the `.endoi`, with line feeds only and one at its end.
 [[nodiscard]] std::string signaturesOf(ExaminedFile const& file);

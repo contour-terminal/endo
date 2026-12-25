@@ -18,6 +18,7 @@ namespace
         &checkCapturedVariables, &checkPlaces,         &checkYields,       &checkRecursiveTypes,
         &checkExportedFunctions, &checkOptionValues,   &checkAliases,      &checkReservedNames,
         &checkCollectedTypes,    &checkConstantFloats, &checkLending,      &checkValueParameters,
+        &checkThreads,
     };
 } // namespace
 

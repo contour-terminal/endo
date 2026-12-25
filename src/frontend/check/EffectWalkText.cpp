@@ -77,9 +77,10 @@ void EffectWalk::check(GivenType const& given)
     if (given.arrows.empty())
         return;
     // A function can do anything but use a ref.
-    auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Kept,
-                                           .allowed = { typedtree::Effect::Process, typedtree::Effect::Gc },
-                                           .taker = given.taker });
+    auto const limited = _shapes.limited(
+        { .kind = EffectMismatch::Kind::Kept,
+          .allowed = { typedtree::Effect::Process, typedtree::Effect::Gc, typedtree::Effect::Threads },
+          .taker = given.taker });
     auto const place = _shapes.addPlace({ .range = given.range, .kind = std::nullopt, .name = {} });
     for (auto const arrow: given.arrows)
         _shapes.connect({ .from = arrow, .to = limited, .place = place });

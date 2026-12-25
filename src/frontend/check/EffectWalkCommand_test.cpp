@@ -220,7 +220,7 @@ TEST_CASE("EffectWalkCommand: the properties of another module", "[frontend][eff
         return mainOf(analysed(std::format("import Tools\n{}", code), exports));
     };
     // As long as nothing is known about it.
-    CHECK(mainWith("ignore Tools.home\n") == "process, state, gc");
+    CHECK(mainWith("ignore Tools.home\n") == "process, state, gc, threads");
 
     auto interface = *exports.at("Tools");
     interface.values.at("home").effects = ValueEffects {
@@ -245,8 +245,8 @@ TEST_CASE("EffectWalkCommand: the properties of another module", "[frontend][eff
     part.values.at("act").effects->get = {};
     exports.at("Tools") = std::make_shared<ModuleInterface>(std::move(part));
     CHECK(mainWith("ignore Tools.home\n") == "none");
-    CHECK(mainWith("Tools.home <- \"b\"\n") == "process, state, gc");
-    CHECK(mainWith("let f = Tools.act\n") == "process, state, gc");
+    CHECK(mainWith("Tools.home <- \"b\"\n") == "process, state, gc, threads");
+    CHECK(mainWith("let f = Tools.act\n") == "process, state, gc, threads");
 }
 
 TEST_CASE("EffectWalkCommand: the end of a block finishes a value", "[frontend][effects]")
@@ -348,7 +348,7 @@ TEST_CASE("EffectWalkCommand: what finishes a value may not be known", "[fronten
     CHECK(effectsWith(Catalogue::builtIn()) == "fs.write");
     auto const empty = Catalogue::load({});
     REQUIRE(empty.has_value());
-    CHECK(effectsWith(*empty) == "process, state, gc");
+    CHECK(effectsWith(*empty) == "process, state, gc, threads");
 }
 
 TEST_CASE("EffectWalkCommand: the words that a line gives to a function", "[frontend][effects]")

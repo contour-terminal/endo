@@ -27,6 +27,7 @@ namespace
     constexpr auto KeepsWord = std::string_view { "keeps" };
     constexpr auto NewWord = std::string_view { "new" };
     constexpr auto NothingWord = std::string_view { "nothing" };
+    constexpr auto CrossesWord = std::string_view { "crosses" };
     constexpr auto ClosedWord = std::string_view { "closed" };
     constexpr auto ByWord = std::string_view { "by" };
 } // namespace
@@ -143,6 +144,9 @@ NativeValue Parser::parseNativeValue()
             keeps = NativeKeeps::Nothing;
         }
     }
+    auto const crosses = peek().text == CrossesWord && !isBoundary(peek());
+    if (crosses)
+        take();
     return { .range = spanFrom(opening.range),
              .name = std::move(name),
              .parameters = std::move(parameters),
@@ -150,6 +154,7 @@ NativeValue Parser::parseNativeValue()
              .marks = std::move(marks),
              .givesNew = givesNew,
              .keeps = keeps,
+             .runsOn = crosses ? RunsOn::OtherThreads : RunsOn::ThisThread,
              .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
 }
 

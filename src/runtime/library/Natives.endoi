@@ -6,6 +6,7 @@
 #   val name : type gives new                  a function whose result holds new values that must be closed
 #   val name : type keeps                      a function that still has its arguments when it has returned
 #   val name : type keeps nothing              one that takes code, but only runs it
+#   val name : type keeps nothing crosses      one that runs it on other threads, too
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   own type Name<'a>                          a type without visible parts, each of whose values has one owner
@@ -590,6 +591,20 @@ val DateTime.now : unit -> DateTime uses clock
 
 /// The time so many seconds after the start of 1970.
 val DateTime.fromEpoch : i64 -> DateTime
+
+# --- Threads ---
+
+/// Runs two functions at the same time and gives both results. What they use and give is copied. If all processors are
+/// busy, one runs after the other.
+val Thread.both : (unit -> 'a) -> (unit -> 'b) -> ('a, 'b) uses threads keeps nothing crosses
+
+/// Calls a function for each element, several at the same time: function, list. The results are in the order of the list.
+/// What the function gets, uses and gives is copied.
+val Thread.map : ('a -> 'b) -> list<'a> -> list<'b> uses threads keeps nothing crosses
+
+/// Calls a function for each element, several at the same time and in no certain order: function, list. It returns when
+/// all calls have.
+val Thread.each : ('a -> unit) -> list<'a> -> unit uses threads keeps nothing crosses
 
 # --- Completion ---
 

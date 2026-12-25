@@ -19,6 +19,7 @@
 #include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
+#include <frontend/syntax/Natives.hpp>
 #include <frontend/syntax/Syntax.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -40,6 +41,7 @@ struct CatalogueFunction
     std::vector<typedtree::MarkKind> marks; ///< The marks that a call has, in the order of MarkKind.
     /// A private one is only for the calls that the lowering makes. A program cannot name it.
     syntax::Visibility visibility {};
+    syntax::RunsOn runsOn {}; ///< Where it runs the functions that it takes.
 };
 
 /// A built-in type with a name of its own.

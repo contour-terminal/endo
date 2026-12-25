@@ -22,8 +22,9 @@ namespace endo::frontend
 
 /// What counts for something of which nothing is known: all effects, since `process` implies the rest. An
 /// effect that is lost is noticed by nobody, so no place may take "nothing" instead.
-inline constexpr auto NotKnownEffects =
-    typedtree::EffectSet { typedtree::Effect::Process, typedtree::Effect::State, typedtree::Effect::Gc };
+inline constexpr auto NotKnownEffects = typedtree::EffectSet {
+    typedtree::Effect::Process, typedtree::Effect::State, typedtree::Effect::Gc, typedtree::Effect::Threads
+};
 
 /// What happens when one `->` of a type is passed.
 struct LatentEffects

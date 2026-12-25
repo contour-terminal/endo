@@ -24,13 +24,14 @@ enum class Effect : uint8_t
     FsWrite, ///< Changes files or directories.
     Net,     ///< Uses the network.
     Process, ///< Starts programs or sends them signals. They can do anything except reach the data of this
-             ///< program, so it implies all others but `State` and `Gc`.
+             ///< program, so it implies all others but `State`, `Gc` and `Threads`.
     Env,     ///< Environment variables, the working directory, the user, the computer and its processes.
     Clock,   ///< Asks for the time, or waits.
     Random,  ///< Random numbers, also in the name of a new file.
     State,   ///< Data that other parts of a program or the shell can change.
     Diverge, ///< May never finish.
     Gc,      ///< Builds a value that can reach itself, so that a collector has to free it.
+    Threads, ///< Runs code on several threads at once.
 };
 
 /// Several effects.
@@ -66,6 +67,7 @@ inline constexpr auto EffectInfos = std::to_array<EffectInfo>({
     { .effect = Effect::State, .name = "state", .implies = {} },
     { .effect = Effect::Diverge, .name = "diverge", .implies = {} },
     { .effect = Effect::Gc, .name = "gc", .implies = {} },
+    { .effect = Effect::Threads, .name = "threads", .implies = {} },
 });
 
 /// @param name The name of an effect, such as `fs.read`.

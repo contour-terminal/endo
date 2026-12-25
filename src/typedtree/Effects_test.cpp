@@ -24,6 +24,7 @@ constexpr auto Names = std::to_array<std::string_view>({
     "state",
     "diverge",
     "gc",
+    "threads",
 });
 
 } // namespace
@@ -44,23 +45,24 @@ TEST_CASE("Effects.names_go_both_ways")
     }
 }
 
-TEST_CASE("Effects.process_implies_all_others_but_state_and_gc")
+TEST_CASE("Effects.process_implies_what_a_program_from_outside_can_do")
 {
     auto const implied = withImplied({ Effect::Process });
+    auto const others = EffectSet { Effect::State, Effect::Gc, Effect::Threads };
     auto all = EffectSet {};
     for (auto const& info: EffectInfos)
     {
         INFO(info.name);
         all = all | EffectSet { info.effect };
-        CHECK(implied.contains(info.effect) == (info.effect != Effect::State && info.effect != Effect::Gc));
+        CHECK(implied.contains(info.effect) == !others.contains(info.effect));
     }
-    CHECK(withImplied({ Effect::Process, Effect::State, Effect::Gc }) == all);
+    CHECK(withImplied(others | EffectSet { Effect::Process }) == all);
     CHECK(withImplied({ Effect::Net }) == EffectSet { Effect::Net });
     CHECK(withImplied({}).empty());
 
     CHECK(shortest({ Effect::Process, Effect::Net }) == EffectSet { Effect::Process });
     CHECK(shortest(implied) == EffectSet { Effect::Process });
-    CHECK(toString(shortest(all)) == "process, state, gc");
+    CHECK(toString(shortest(all)) == "process, state, gc, threads");
     CHECK(shortest({ Effect::Net, Effect::Env }) == EffectSet { Effect::Env, Effect::Net });
 }
 

@@ -1534,8 +1534,9 @@ TEST_CASE("Session files: names of files keep their effects", "[frontend][prompt
     }
     // What a function does without saying so counts here all the same. Behind another one, it may be
     // anything.
-    CHECK(test.effects
-          == std::vector<std::string> { "console", "console", "process, state, gc", "env", "state" });
+    CHECK(
+        test.effects
+        == std::vector<std::string> { "console", "console", "process, state, gc, threads", "env", "state" });
 
     // A line takes the name for itself.
     CHECK(test.run("let hello () = 1") == "1-17");
@@ -1642,7 +1643,7 @@ TEST_CASE("Session files: an effect that does not exist, at a function", "[front
         CHECK(test.messages
               == std::vector<std::string> { "2: unknown effect 'consle'", "3: unknown effect 'consle'" });
         // It can be any effect that was meant.
-        CHECK(test.effects == std::vector<std::string> { "console, process, state, gc" });
+        CHECK(test.effects == std::vector<std::string> { "console, process, state, gc, threads" });
         CHECK(test.effectsOf("f ()").contains("process, state"));
     }
     for (auto const kind: { SessionFile::DirectoryConfig, SessionFile::Completer })
@@ -1838,5 +1839,5 @@ TEST_CASE("Session files: a value without code has no effects of its own",
         CAPTURE(line);
         CHECK(test.effectsOf(line) == "none");
     }
-    CHECK(test.effectsOf("length wrapped") == "process, state, gc");
+    CHECK(test.effectsOf("length wrapped") == "process, state, gc, threads");
 }

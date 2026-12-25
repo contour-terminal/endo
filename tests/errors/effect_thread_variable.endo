@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A thread cannot change a variable that others see
+# expect-error: 'Thread.each' runs this on other threads, so it cannot use state
+# mode: check
+
+uses console, state, threads
+
+let mut total = 0
+
+let add (n: i64): unit = total <- total + n
+
+[1; 2; 3] |> Thread.each add
+println total

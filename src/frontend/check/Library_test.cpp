@@ -165,7 +165,7 @@ void checkSame(Scheme const& left, Scheme const& right)
 
 void checkSame(CatalogueFunction const& left, CatalogueFunction const& right)
 {
-    auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = left;
+    auto const& [name, type, effects, arity, isNative, sources, marks, visibility, runsOn] = left;
     CAPTURE(name);
     CHECK(name == right.name);
     checkSame(type, right.type);
@@ -175,6 +175,7 @@ void checkSame(CatalogueFunction const& left, CatalogueFunction const& right)
     CHECK(sources == right.sources);
     CHECK(marks == right.marks);
     CHECK(visibility == right.visibility);
+    CHECK(runsOn == right.runsOn);
 }
 
 void checkSame(CatalogueType const& left, CatalogueType const& right)
