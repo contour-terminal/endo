@@ -92,6 +92,12 @@ type FileHandle closed by File.close
 /// there are, where a `list` has to be walked through. Each buffer has one owner, so nobody else sees a change.
 own type Buffer<'a>
 
+/// A port of this computer that takes HTTP requests.
+own type Server closed by Server.close
+
+/// A client that waits for its answer. It can be handed over to another thread.
+own type Connection closed by Connection.close
+
 /// A value that several threads can change, one after the other. Each lock has a level: whoever holds one can only take
 /// another with a higher level, so that threads never wait for each other in a circle.
 shared type Lock<'a>
@@ -239,6 +245,28 @@ val fetch : str -> result<str, str> uses net, fs.write, random
 /// time. Returns 0 after an interruption, or 1 at once if the port is outside of 1 to 65535 or cannot be
 /// opened.
 val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge keeps nothing
+
+/// Opens a port of this computer, at 127.0.0.1, for HTTP requests. With 0, it is one that is free.
+val Server.listen : i64 -> result<Server, str> uses net gives new
+
+/// The port that a server has.
+val Server.port : Server -> i64
+
+/// Waits for the next client. It does not wait for the request, so a slow client keeps nobody else waiting if the
+/// connection goes to another thread, as with `Thread.serve`. It always gives one.
+val Server.next : Server -> option<Connection> uses net, diverge gives new
+
+/// Closes a port. That happens by itself at the end of a server.
+val Server.close : own Server -> unit uses net
+
+/// The path that a client asks for. Waits up to 10 seconds for the request.
+val Connection.path : Connection -> result<str, str> uses net
+
+/// Sends a client the body of its answer. There can be only one.
+val Connection.answer : own Connection -> str -> result<unit, str> uses net
+
+/// Closes a connection. That happens by itself at its end.
+val Connection.close : own Connection -> unit uses net
 
 # --- Text ---
 

@@ -532,8 +532,12 @@ TEST_CASE("Library.is_the_catalogue")
             CHECK_NOTHROW(builtinInPlace(row.name));
         auto const native = described.find(row.name);
         CHECK((native != described.end()) == (builtin->home == BuiltinHome::Host));
+        // Who owns an argument is not a part of its type in C++.
+        auto type = row.type;
+        if (type.starts_with("own "))
+            type.erase(0, std::string_view { "own " }.size());
         if (native != described.end())
-            CHECK(native->second == row.type);
+            CHECK(native->second == type);
         others.insert(row.name);
     }
     // Those written in Endo are compared where their trees are, see src/program.

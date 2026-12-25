@@ -170,15 +170,21 @@ ClosedType Parser::parseClosedType()
     auto const start = peek().range;
     take();
     auto name = parseIdentifier("the name of the type");
+    auto closedBy = parseClosedBy();
+    return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// `closed by function`
+Identifier Parser::parseClosedBy()
+{
     take(); // the `closed`
     if (peek().text != ByWord)
         failExpected("'by' and the function that closes it");
     take();
-    auto closedBy = parseMemberName("the function that closes it");
-    return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+    return parseMemberName("the function that closes it");
 }
 
-/// `own type Name<'a>` or `shared type Name<'a>`
+/// `own type Name<'a>` or `shared type Name<'a>`, also with `closed by function`
 HiddenType Parser::parseHiddenType()
 {
     auto const start = peek().range;
@@ -187,7 +193,13 @@ HiddenType Parser::parseHiddenType()
     auto name = parseIdentifier("the name of the type");
     auto parameters =
         at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
-    return { .range = spanFrom(start), .name = std::move(name), .parameters = std::move(parameters) };
+    auto closedBy = std::optional<Identifier> {};
+    if (peek().text == ClosedWord && !isBoundary(peek()))
+        closedBy = parseClosedBy();
+    return { .range = spanFrom(start),
+             .name = std::move(name),
+             .parameters = std::move(parameters),
+             .closedBy = std::move(closedBy) };
 }
 
 /// `type Module.Name = …`; in other files a type has no module in its name.

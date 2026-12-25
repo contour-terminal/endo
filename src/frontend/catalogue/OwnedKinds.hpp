@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <ranges>
@@ -16,6 +17,13 @@
 namespace endo::frontend
 {
 
+/// Which rules say who finishes a value.
+enum class FinishingRules : uint8_t
+{
+    Ownership, ///< Those of `own type`: always its owner.
+    Resources, ///< Those of an open file, which others can keep: see findOwnership().
+};
+
 /// A kind of value that has an owner, who has to finish it.
 struct OwnedKind
 {
@@ -23,6 +31,7 @@ struct OwnedKind
     Target function;             ///< The same function.
     std::string_view verb;       ///< For messages: "close".
     std::string_view participle; ///< "closed".
+    FinishingRules rules {};     ///< Which rules it follows.
 };
 
 /// Knows the kinds: each type of the catalogue that is `closed by` a function, and in a file also those that
@@ -65,6 +74,16 @@ class OwnedKinds
             for (auto const& kind: ofModule | std::views::values)
                 kinds.emplace_back(kind);
         return kinds;
+    }
+
+    /// @return Those that follow the rules for resources.
+    [[nodiscard]] OwnedKinds resources() const
+    {
+        auto kinds = _kinds;
+        for (auto& ofModule: kinds | std::views::values)
+            std::erase_if(ofModule,
+                          [](auto const& each) { return each.second.rules != FinishingRules::Resources; });
+        return OwnedKinds { std::move(kinds) };
     }
 
     /// @return Whether a function finishes the values of a kind.

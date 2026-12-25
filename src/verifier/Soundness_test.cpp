@@ -7,6 +7,7 @@
 #include <core/platform/NativeFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ostream>
 #include <random>
 #include <ranges>
 #include <set>
@@ -321,7 +323,7 @@ class ProgramWriter
             case 3:
                 return _variables.empty() ? std::format("{}assert {}\n", start, truth(1))
                                           : std::format("{}{} <- {}\n", start, pick(_variables), number(2));
-            case 4: return std::format("{}assert {}\n", start, truth(2));
+            case 4: return std::format("{}assert {}\n", start, below(2) == 0 ? truth(2) : provenTruth());
             case 5: return std::format("{}ignore ({})\n", start, number(2));
             case 6:
             case 7:
@@ -330,6 +332,17 @@ class ProgramWriter
             case 8: return whileLoop(level, depth);
             default: return forLoop(level, depth);
         }
+    }
+
+    /// @return A condition that is always proven, while what it computes can fail. Numbers that are computed
+    /// in a
+    ///         contract are no `i64`, so the calls only get names.
+    [[nodiscard]] std::string provenTruth()
+    {
+        auto const call =
+            pick({ "g {}", "useP (P {})", "useR {{ d = {}; e = 1 }}", "useS (A {})", "useAll [{}]" });
+        auto const number = std::format("({})", pick(_numbers));
+        return std::format("(a == {} || true)", std::vformat(call, std::make_format_args(number)));
     }
 
     /// @return The definition of a list, or an assignment to one.
@@ -422,6 +435,13 @@ struct Outcome
     runtime::Ending ending; ///< How it ended.
     std::string output;     ///< What it printed.
     bool operator==(Outcome const&) const = default;
+
+    /// Writes @p outcome into the message of a failed check.
+    friend std::ostream& operator<<(std::ostream& out, Outcome const& outcome)
+    {
+        auto const [code, message] = program::exitOf(outcome.ending, "t.endo");
+        return out << std::format("exit {} [{}] after [{}]", code, message, outcome.output);
+    }
 };
 
 /// Runs a program.
@@ -511,7 +531,7 @@ TEST_CASE("verifier.what_is_proven_does_not_fail")
             // A wrong proof would show here even if the check that is left out has no mark of its own: an
             // overflow without its check goes on with a wrong number.
             REQUIRE(startsWithMarksOf(*program.tree, *lowered.tree));
-            CHECK((outcomeOf(*program.tree, table) == checked));
+            CHECK(outcomeOf(*program.tree, table) == checked);
             auto const* const failure = std::get_if<runtime::Failure>(&checked.ending);
             if (failure == nullptr)
                 continue;
@@ -539,4 +559,43 @@ TEST_CASE("verifier.a_wrong_proof_shows_without_its_check")
     auto const checked = outcomeOf(*program.tree, {});
     CHECK(std::holds_alternative<runtime::Failure>(checked.ending));
     CHECK((outcomeOf(*program.tree, wrong) != checked));
+}
+
+TEST_CASE("verifier.what_a_proven_condition_computes_can_still_fail")
+{
+    // Each `assert` is proven, since the program only gets to it if what it computes has not failed.
+    auto const [function, call] = GENERATE(Catch::Generators::values<std::pair<std::string, std::string>>({
+        // A check in the condition itself.
+        { "type R = { d: i64 where self > 0; e: i64 }\n"
+          "let useR (r: R): i64 = 100 / r.d\n"
+          "let f (n: i64): i64 =\n"
+          "    assert useR { d = 0; e = n } != n\n"
+          "    n\n",
+          "println (f 5)\n" },
+        // One in a function that it calls.
+        { "let positive (n: i64): i64\n"
+          "    ensures result > 0\n"
+          "  = n\n"
+          "let f (n: i64): i64 =\n"
+          "    assert positive n > 0\n"
+          "    n\n",
+          "println (f (-5))\n" },
+        // One in a function that it gives to another one.
+        { "let f (xs: list<i64>): i64 =\n"
+          "    assert forall (fun x -> 10 / x <= 10) xs || true\n"
+          "    1\n",
+          "println (f [0])\n" },
+    }));
+    CAPTURE(function);
+    auto const lowered = frontend::testing::lowered(function);
+    REQUIRE(lowered.tree.has_value());
+    auto const proofs = verifier::prove(*lowered.tree, {}, verifier::testing::theSolver());
+    REQUIRE(proofs.has_value());
+    auto const table = verifier::tableOf(*lowered.tree, *proofs);
+    auto const program = frontend::testing::lowered(function + call);
+    REQUIRE(program.tree.has_value());
+    REQUIRE(startsWithMarksOf(*program.tree, *lowered.tree));
+    auto const checked = outcomeOf(*program.tree, {});
+    CHECK(std::holds_alternative<runtime::Failure>(checked.ending));
+    CHECK(outcomeOf(*program.tree, table) == checked);
 }

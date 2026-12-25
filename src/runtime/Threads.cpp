@@ -72,8 +72,8 @@ void Threads::give(int32_t work, std::string argument)
         auto call = std::make_shared<Call>(Call { .argument = std::move(argument), .ending = std::nullopt });
         known.calls.push_back(call);
         known.waiting.push_back(std::move(call));
-        // Whoever waits runs one itself.
-        startThread(1);
+        // Whoever waits for the results runs one itself.
+        startThread(known.isServed ? 0 : 1);
     }
     _hasWork.notify_one();
 }
@@ -213,6 +213,7 @@ std::optional<ThreadEnding> Threads::waitForFewer(int32_t work,
 {
     auto lock = std::unique_lock { _mutex };
     auto const known = _works.at(work);
+    known->isServed = true;
     if (_gone == 0)
         _most = std::max(_most, limit);
     while (true)
@@ -221,8 +222,6 @@ std::optional<ThreadEnding> Threads::waitForFewer(int32_t work,
             return known->failure;
         std::erase_if(known->calls,
                       [](std::shared_ptr<Call> const& call) { return call->ending.has_value(); });
-        if (known->calls.size() < limit)
-            return ThreadEnding {};
         startThread(0);
         if (!known->waiting.empty() && _threads.size() == _gone)
         {
@@ -230,6 +229,8 @@ std::optional<ThreadEnding> Threads::waitForFewer(int32_t work,
                 return failure;
             continue;
         }
+        if (known->calls.size() < limit)
+            return ThreadEnding {};
         _hasEnded.wait_for(lock, Patience);
         lock.unlock();
         if (isStopped())

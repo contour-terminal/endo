@@ -183,6 +183,10 @@ namespace
                         // Only the number of a lock is copied.
                         if (named.module == BuiltinModule && named.name == LockName)
                             return std::string {};
+                        // The same goes for a connection, but only one thread can have it.
+                        if (named.module == BuiltinModule && named.name == ConnectionName
+                            && crossing == Crossing::HandedOver)
+                            return std::string {};
                         auto const isHidden = known != nullptr && known->declaration == nullptr;
                         auto const hasOwner = crossing == Crossing::Copied && _ownTypes(type);
                         return isHidden || hasOwner ? std::format("a '{}'", named.name) : std::string {};
@@ -414,6 +418,7 @@ namespace
         }
 
         static constexpr auto LockName = std::string_view { "Lock" };
+        static constexpr auto ConnectionName = std::string_view { "Connection" };
         static constexpr auto OnlyData =
             std::string_view { "only data can be copied: take out what the threads need before" };
 

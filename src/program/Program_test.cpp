@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <http/HttpClient.hpp>
+#include <http/LocalTcpListener.hpp>
+
 #include <core/platform/testing/InMemoryFileSystem.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/platform/testing/TestWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <expected>
 #include <format>
 #include <functional>
+#include <future>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,11 +35,13 @@
 #include <isoline/api/Engine.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
+#include <program/System.hpp>
 #include <runtime/EmbeddedCode.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/SharedRuntime.hpp>
+#include <runtime/natives/Connections.hpp>
 #include <typedtree/Tree.hpp>
 #include <verifier/Solver.hpp>
 
@@ -528,4 +540,84 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     // Those that only the code generator refuses.
     CHECK(kindOf("let f (x: seq<(i64 where self > 0)>) = x\nprintln 1")
           == program::RejectionKind::NotSupported);
+}
+
+TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connection")
+{
+    constexpr auto Clients = 8;
+    constexpr auto Requests = 125;
+    auto variables = core::platform::testing::TestProcessEnvironment {};
+    auto directory = core::platform::testing::TestWorkingDirectory { "/w" };
+    auto connections = std::make_shared<runtime::natives::NetConnections>();
+    auto system = program::System {
+        { .variables = variables,
+          .directory = directory,
+          .terminal = {},
+          .standard = {},
+          .endoProgram = "endo" },
+        connections,
+    };
+    // A port that was free a moment ago.
+    auto const port = http::LocalTcpListener {}.start().value();
+    // `ends` counts what ends without an answer, as every third one does.
+    auto program = compiled(
+        std::format("let taken = Lock.make 0\n"
+                    "let next (server: Server): option<Connection> =\n"
+                    "    let n = Lock.change taken (fun (n: mut i64) ->\n"
+                    "        n <- n + 1\n"
+                    "        n)\n"
+                    "    if n > {} then None else Server.next server\n"
+                    "let answer (client: own Connection): unit =\n"
+                    "    match Connection.path client with\n"
+                    "    | Ok path -> if path != \"/none\" then ignore (Connection.answer client path)\n"
+                    "    | Error reason -> println reason\n"
+                    "let serve (): result<unit, str> =\n"
+                    "    let server = (Server.listen {})?\n"
+                    "    println \"open\"\n"
+                    "    Thread.serve 8 (fun () -> next server) answer\n"
+                    "    Ok ()\n"
+                    "println (serve ())\n",
+                    Clients * Requests,
+                    port));
+    if (!program)
+        for (auto const& diagnostic: program.error().diagnostics)
+            UNSCOPED_INFO(program::toLine(diagnostic));
+    REQUIRE(program.has_value());
+
+    auto host = TestHost {};
+    auto session = system.createSession(host);
+    REQUIRE(session.has_value());
+    auto wrong = std::atomic<int> { 0 };
+    auto clients = std::vector<std::future<void>> {};
+    for (auto const client: std::views::iota(0, Clients))
+        clients.push_back(std::async(std::launch::async, [&, client] {
+            auto const get = [&](std::string const& path) {
+                auto const response =
+                    http::HttpClient {}.get(std::format("http://127.0.0.1:{}{}", port, path));
+                return response ? std::optional { response->body } : std::nullopt;
+            };
+            for (auto const request: std::views::iota(0, Requests))
+            {
+                auto const path =
+                    request % 3 == 2 ? std::string { "/none" } : std::format("/{}/{}", client, request);
+                auto body = get(path);
+                // The first ones can come before the port is open. No request is counted for them.
+                for (auto tries = 0; request == 0 && !body && tries < 500; ++tries)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds { 20 });
+                    body = get(path);
+                }
+                if (body != (path == "/none" ? std::nullopt : std::optional { path }))
+                    ++wrong;
+            }
+        }));
+    auto const ending = program::run(*session, *std::move(program), [&](runtime::Host& threadHost) {
+        return system.createThreadSession(threadHost);
+    });
+    for (auto& client: clients)
+        client.get();
+    REQUIRE(ending.has_value());
+    CHECK(host.output == "open\nOk ()\n");
+    CHECK(wrong == 0);
+    CHECK(connections->count() == 0);
 }

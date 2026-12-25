@@ -159,6 +159,7 @@ class Threads
         std::size_t running = 0;                   ///< How many have started and not ended.
         std::optional<ThreadEnding> failure;       ///< The first that did not return.
         std::atomic<bool> isStopped = false;       ///< See ThreadWorker::call().
+        bool isServed = false; ///< Whether waitForFewer() is used: nobody waits for the result of a call.
     };
 
     /// A call that somebody has to run.

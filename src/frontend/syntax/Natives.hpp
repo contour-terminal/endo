@@ -49,13 +49,14 @@ struct ClosedType
     Identifier closedBy; ///< The function that closes a value, with its module.
 };
 
-/// `own type Name<'a>`
+/// `own type Name<'a>`, also with `closed by function`
 struct HiddenType
 {
     bool isOwned = true;                   ///< With `own`, not `shared`: whether each value has one owner.
     SourceRange range;                     ///< Where it stands.
     Identifier name;                       ///< The name.
     std::vector<TypeParameter> parameters; ///< Its parameters.
+    std::optional<Identifier> closedBy;    ///< The function that closes a value, with its module.
 };
 
 /// A parsed file of this kind.

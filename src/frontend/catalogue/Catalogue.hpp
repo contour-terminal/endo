@@ -139,6 +139,9 @@ class Catalogue
     ///         catalogue or one that it was moved to is there.
     [[nodiscard]] OwnedKinds const& ownedKinds() const noexcept { return _ownedKinds; }
 
+    /// @return Those of them that follow the rules for resources, such as open files.
+    [[nodiscard]] OwnedKinds const& resourceKinds() const noexcept { return _resourceKinds; }
+
     /// @param name A name with its module.
     /// @return The property of the shell, or null if there is none.
     [[nodiscard]] CatalogueProperty const* findProperty(std::string_view name) const;
@@ -167,6 +170,7 @@ class Catalogue
     std::map<std::string, CatalogueType, std::less<>> _types;
     std::map<std::string, CatalogueProperty, std::less<>> _properties;
     OwnedKinds _ownedKinds;
+    OwnedKinds _resourceKinds;
 };
 
 /// @param file The name of a library file that is written in Endo.

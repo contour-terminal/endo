@@ -26,7 +26,7 @@ const Other = new Set([
 /// The functions that programs in a browser cannot have. A test that misses any other one fails: then the playground has
 /// fallen behind.
 const NeedSystem = [
-    '&', 'args', 'env', 'Env.set', 'which', 'exec', 'ps', 'ls', /^Process\./, 'rand', 'sleep', 'time', 'fetch', 'httpServe',
+    '&', 'args', 'env', 'Env.set', 'which', 'exec', 'ps', 'ls', /^Process\./, 'rand', 'sleep', 'time', 'fetch', 'httpServe', /^Server\./, /^Connection\./,
     'Markdown.render', /^File\./, /^Path\./, 'DateTime.now', 'Completion.register', /^Prompt\./, /^Shell\./, /^prompt_/,
 ];
 

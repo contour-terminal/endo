@@ -286,3 +286,34 @@ TEST_CASE("Threads.what_was_handed_over_is_run_once_even_when_all_is_stopped")
         }
     }
 }
+
+TEST_CASE("Threads.a_call_of_a_long_work_starts_although_nobody_waits_for_it")
+{
+    auto calls = std::atomic<int> { 0 };
+    auto const behaviour = Behaviour { [&](auto const&, auto const&) {
+        ++calls;
+        return ThreadEnding {};
+    } };
+    SECTION("on a thread")
+    {
+        auto threads = Threads { 1 };
+        threads.provideWorkers(workersAs(behaviour));
+        auto const work = threads.begin({});
+        REQUIRE(threads.waitForFewer(work, 4, hereAs(behaviour), Never).value().kind == EndingKind::Returned);
+        threads.give(work, "x");
+        // As a server that waits for its next client.
+        for (auto tries = 0; calls == 0 && tries < 1000; ++tries)
+            std::this_thread::sleep_for(std::chrono::milliseconds { 5 });
+        CHECK(calls == 1);
+        threads.end(work);
+    }
+    SECTION("here, before the next one, if there are no threads")
+    {
+        auto threads = Threads { 1 };
+        auto const work = threads.begin({});
+        threads.give(work, "x");
+        REQUIRE(threads.waitForFewer(work, 4, hereAs(behaviour), Never).value().kind == EndingKind::Returned);
+        CHECK(calls == 1);
+        threads.end(work);
+    }
+}

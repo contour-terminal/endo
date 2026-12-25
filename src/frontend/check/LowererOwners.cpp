@@ -120,9 +120,8 @@ std::optional<typedtree::Target> Lowerer::endingOf(TypeId type)
 {
     auto const* const named = typeAs<typedtree::NamedType>(type);
     auto const* const kind = named == nullptr ? nullptr : _declarations.kindOf(*named);
-    return kind == nullptr || std::holds_alternative<BuiltinRef>(kind->function)
-               ? std::nullopt
-               : _uses.closingFunctionOf(type);
+    return kind == nullptr || kind->rules == FinishingRules::Resources ? std::nullopt
+                                                                       : _uses.closingFunctionOf(type);
 }
 
 ExprId Lowerer::lowerPart(syntax::Expr const& expr)

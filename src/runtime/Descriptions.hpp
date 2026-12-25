@@ -73,6 +73,8 @@ enum class ObjectFormId : uint8_t
     Completion,
     FileHandle,
     Lock,
+    Server,
+    Connection,
 };
 
 /// Describes the objects of one ObjectFormId: what their descriptor says.
@@ -441,6 +443,18 @@ struct Crossing<natives::Completion>:
 template <>
 struct Crossing<natives::FileHandle>:
     RecordCrossing<natives::FileHandle, ObjectFormId::FileHandle, &natives::FileHandle::number>
+{
+};
+
+template <>
+struct Crossing<natives::Server>:
+    RecordCrossing<natives::Server, ObjectFormId::Server, &natives::Server::number>
+{
+};
+
+template <>
+struct Crossing<natives::Connection>:
+    RecordCrossing<natives::Connection, ObjectFormId::Connection, &natives::Connection::number>
 {
 };
 

@@ -176,6 +176,8 @@ if(ENDO_USE_ISOLINE)
         natives/Paths.hpp
         natives/Processes.cpp
         natives/Processes.hpp
+        natives/Connections.cpp
+        natives/Connections.hpp
         natives/RequestServer.cpp
         natives/RequestServer.hpp
         natives/System.hpp
@@ -258,6 +260,7 @@ if(ENDO_TESTING)
         natives/Markdown_test.cpp
         natives/Paths_test.cpp
         natives/Processes_test.cpp
+        natives/Connections_test.cpp
         natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )

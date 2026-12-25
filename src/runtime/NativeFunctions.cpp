@@ -774,6 +774,49 @@ std::vector<NativeFunction> systemFunctions()
             }),
         native("httpServe", httpServe),
         native(
+            "Server.listen",
+            +[](Call& call, int64_t port) -> expected<Server, string> {
+                if (!std::in_range<uint16_t>(port))
+                    return std::unexpected { std::format("{} is no port", port) };
+                return call.library()
+                    .connections.listen(static_cast<uint16_t>(port))
+                    .transform([](int64_t number) { return Server { number }; });
+            }),
+        native(
+            "Server.port",
+            +[](Call& call, Server server) {
+                return int64_t { call.library().connections.port(server.number) };
+            }),
+        native(
+            "Server.next",
+            +[](Call& call, Server server) {
+                auto const number = call.library().connections.next(server.number, call.stop());
+                if (!number)
+                    call.end();
+                return optional { Connection { *number } };
+            }),
+        native(
+            "Server.close",
+            +[](Call& call, Server server) { call.library().connections.closeServer(server.number); }),
+        native(
+            "Connection.path",
+            +[](Call& call, Connection connection) -> Stoppable<expected<string, string>> {
+                return {
+                    call.library().connections.path(connection.number, call.stop()).transform(&toValidUtf8)
+                };
+            }),
+        native(
+            "Connection.answer",
+            +[](Call& call, Connection connection, Text body) {
+                auto& connections = call.library().connections;
+                auto answered = connections.answer(connection.number, body, call.stop());
+                connections.close(connection.number);
+                return answered;
+            }),
+        native(
+            "Connection.close",
+            +[](Call& call, Connection connection) { call.library().connections.close(connection.number); }),
+        native(
             "Markdown.render",
             +[](Call& call, Markdown const& text) {
                 call.write(Stream::Output, renderMarkdown(text.content, call.library().colors));

@@ -16,6 +16,9 @@ Completion.detailed: none
 Completion.entry: none
 Completion.register: state
 Completion.text: none
+Connection.answer: net
+Connection.close: net
+Connection.path: net
 DateTime.fromEpoch: none
 DateTime.now: clock
 Env.set: env, state
@@ -54,6 +57,10 @@ Prompt.set: state
 Prompt.setFunction: state
 Prompt.show: console
 Prompt.words: none
+Server.close: net
+Server.listen: net
+Server.next: net, diverge
+Server.port: none
 Shell.bind: state
 Shell.loadEnvironment: fs.read, process, env, state
 Shell.resetBindings: state

@@ -77,7 +77,10 @@ class System
     };
 
     /// @param surroundings What differs between those who run programs.
-    explicit System(Surroundings surroundings);
+    /// @param connections The servers of the program; those of the first thread for another one of it.
+    explicit System(Surroundings surroundings,
+                    std::shared_ptr<runtime::natives::Connections> connections =
+                        std::make_shared<runtime::natives::NetConnections>());
 
     System(System const&) = delete;
     System(System&&) = delete;
@@ -141,6 +144,7 @@ class System
     std::unique_ptr<runtime::natives::ProcessControl> _control;
     Downloader _downloader;
     runtime::natives::NetRequestServer _server;
+    std::shared_ptr<runtime::natives::Connections> _connections; ///< Never null.
     runtime::natives::ThreadPauser _pauser;
     runtime::natives::Library _library; ///< Refers to the members before it.
 };

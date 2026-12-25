@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +46,19 @@ class LocalTcpListener
     /// Binds to 127.0.0.1 with an OS-assigned ephemeral port and starts listening.
     /// @return The assigned port number on success, or an error message.
     [[nodiscard]] auto start() -> std::expected<uint16_t, std::string>;
+
+    /// Binds to a port of 127.0.0.1 and starts listening. Programs that this one starts do not get the
+    /// socket.
+    /// @param port The port; 0 for one that is free.
+    /// @param waiting How many connections can wait to be accepted, as far as the system allows it.
+    /// @return The port, or an error message.
+    [[nodiscard]] auto start(uint16_t port, int waiting) -> std::expected<uint16_t, std::string>;
+
+    /// Blocks until an incoming connection arrives or the timeout expires.
+    /// @param timeout Maximum time to wait for a connection.
+    /// @return The accepted client socket, whose operations block; nothing if none came; or an error message.
+    [[nodiscard]] auto waitForConnection(std::chrono::milliseconds timeout)
+        -> std::expected<std::optional<SocketHandle>, std::string>;
 
     /// Blocks until an incoming connection arrives or the timeout expires.
     /// @param timeout Maximum time to wait for a connection.

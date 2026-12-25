@@ -121,6 +121,7 @@ struct TestLibrary
     FakeProcessControl control;
     FakeDownloader downloader;
     FakeRequestServer server;
+    natives::NetConnections connections; ///< Opens no port unless a program does.
     core::ManualClock steady;
     core::platform::ManualWallClock wall;
     FakePauser pauser { steady };
@@ -133,6 +134,7 @@ struct TestLibrary
                                  .control = control,
                                  .downloader = downloader,
                                  .server = server,
+                                 .connections = connections,
                                  .steady = steady,
                                  .wall = wall,
                                  .pauser = pauser,

@@ -672,6 +672,7 @@ class Parser
     void parseNativeItem(NativesFile& file);
     [[nodiscard]] NativeValue parseNativeValue();
     [[nodiscard]] ClosedType parseClosedType();
+    [[nodiscard]] Identifier parseClosedBy();
     [[nodiscard]] HiddenType parseHiddenType();
     [[nodiscard]] StmtPtr parseNativeType();
     [[nodiscard]] Identifier parseMemberName(std::string_view what);

@@ -90,6 +90,16 @@ namespace
           .kind = ObjectKind::Opaque,
           .fields = 1,
           .names = "Lock  " },
+        { .id = ObjectFormId::Server,
+          .layout = ObjectLayout::Number,
+          .kind = ObjectKind::Opaque,
+          .fields = 1,
+          .names = "Server  " },
+        { .id = ObjectFormId::Connection,
+          .layout = ObjectLayout::Number,
+          .kind = ObjectKind::Opaque,
+          .fields = 1,
+          .names = "Connection  " },
     });
     static_assert(std::ranges::all_of(std::views::iota(std::size_t { 0 }, Forms.size()),
                                       [](std::size_t index) {

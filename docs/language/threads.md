@@ -38,11 +38,64 @@ There are never more threads than processors. A function that runs on a thread c
 **When it pays:** for calls that take long, such as computing much or waiting for a server. For `n + 1`, a plain `map` is
 faster, since everything that a thread gets and gives is copied.
 
+## Serving
+
+`Thread.serve count next work` is for values that come one after the other, such as the clients of a server. It calls
+`next` again and again, until that gives `None`, and hands each value over to a call of `work` on another thread. No more
+than `count` of them run at once. This is a web server:
+
+<!-- examples/web_server.endo -->
+<!-- endo-no-check -->
+```endo
+uses console, diverge, net, shared 0, threads
+
+let zero: bigint = 0
+let served = Lock.make zero
+
+let page (path: str): str =
+    let number = Lock.change served (fun (count: mut bigint) ->
+        count <- count + 1
+        count)
+    $"Hello {path}, you are number {number}\n"
+
+let answer (client: own Connection): unit =
+    match Connection.path client with
+    | Ok path -> ignore (Connection.answer client (page path))
+    | Error reason -> println $"no request: {reason}"
+
+let serve (port: i64): result<unit, str> =
+    let server = (Server.listen port)?
+    println $"http://127.0.0.1:{Server.port server}/"
+    Thread.serve 8 (fun () -> Server.next server) answer
+    Ok ()
+
+let start (): result<unit, str> =
+    let port = (parseI64 (args |> head |> Option.defaultValue "8080"))?
+    serve port
+
+match start () with
+| Ok () -> ()
+| Error reason -> println reason
+```
+
+A `Connection` has [one owner](ownership.md). Handing it over takes it away from the thread that has accepted it, so two
+threads never use the same one. It is closed exactly once, at the end of `answer`: also if a check fails there, if no
+answer was given, or if Ctrl-C comes before the call has begun.
+
+| | |
+|---|---|
+| `Server.listen port` | opens a port at 127.0.0.1; with 0, one that is free, see `Server.port` |
+| `Server.next server` | waits for the next client |
+| `Connection.path client` | the path of the request, or an `Error` if none comes within 10 seconds |
+| `Connection.answer client body` | sends the answer, and closes the connection |
+
+HTTPS does not work yet, and nor does anything of a request but its path.
+
 ## What a Thread Can Use
 
 A thread gets copies: of its argument, and of all names from outside that its function uses. So these can only be data:
 numbers, texts, lists, tuples, records and cases. A `ref`, a `lazy`, a `seq`, an open file and a function cannot go to a
-thread, nor come back from one.
+thread, nor come back from one. A value with one owner cannot be copied either; `Thread.serve` hands it over instead.
 
 And nothing that runs on a thread can have the effect [`state`](effects.md#shared-data). This program does not run:
 

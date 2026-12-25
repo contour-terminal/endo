@@ -144,9 +144,10 @@ namespace
                 || std::holds_alternative<ResultType>(type))
                 addForms(id);
             if (auto const* const named = std::get_if<NamedType>(&type);
-                named != nullptr && named->module == BuiltinModule && named->name == "Lock")
+                named != nullptr && named->module == BuiltinModule
+                && (named->name == "Lock" || named->name == "Connection"))
             {
-                // Only its number crosses. What it guards stays with the host.
+                // Only its number crosses. What it stands for stays with the host.
                 keep(opaqueForm(_module, named->name));
                 return;
             }
