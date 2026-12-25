@@ -347,6 +347,24 @@ TEST_CASE("verifier.where_elements_come_from")
         { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / n) [1; 2]\n", "overflow, divisionByZero" },
         { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / sum) [1; 2]\n", "overflow, divisionByZero!" },
         { "let x = exists (fun (n: u8) -> 100 / n > 3) [1; 2]\n", "divisionByZero" },
+        // A condition on the parameter of the function has to hold for each element, and for no other value.
+        { "let x = map (fun (n: i64 where self > 0) -> 100 / n) [1; 2]\n",
+          "requires, overflow, divisionByZero" },
+        { "let x = map (fun (n: i64 where self > 0) -> 100 / n) [1; 0]\n",
+          "requires!, overflow, divisionByZero" },
+        { "let f (xs: list<i64>) = map (fun (n: i64 where self > 0) -> n) xs\n", "requires!" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs |> map (fun (n: i64 where self > 0) -> n)\n",
+          "requires" },
+        { "let f (xs: list<(i64 where self > 0)>) = xs |> map (fun (n: i64 where self > 1) -> n)\n",
+          "requires!" },
+        { "let f (xs: list<i64>) = xs |> filter (_ > 2) |> each (fun (n: i64 where self > 1) -> ())\n",
+          "requires" },
+        { "let f (xs: list<i64>) (k: i64) = xs |> filter (_ > k) |> map (fun (n: i64 where self > k) -> n)\n",
+          "requires" },
+        { "let x = fold 0 (fun (sum: i64 where self >= 0) (n: i64) -> n) [1; 2]\n", "requires!" },
+        // Nobody calls it.
+        { "let x = sortBy (fun (n: i64 where self > 0) -> n) []\n", "contradiction, requires" },
+        { "let g (h: i64 -> i64) = h 0\nlet x = g (fun (n: i64 where self > 0) -> n)\n", "requires!" },
         // A function with a name can be called from elsewhere.
         { "let inverse (n: u8) = 100 / n\nlet x = map inverse [1; 2]\n", "divisionByZero!" },
         // Nothing wrong follows from a list that no program gets to see.
@@ -846,7 +864,7 @@ TEST_CASE("verifier.types_with_a_condition")
         { "let g () =\n    let f = fun (p: i64 where self > 0) -> 100 / p\n    map f [1]\n",
           "requires!, overflow, divisionByZero" },
         { "let g () = map (fun (p: i64 where self > 0) -> 100 / p) [1]\n",
-          "requires!, overflow, divisionByZero" },
+          "requires, overflow, divisionByZero" },
         { "let g () =\n    let mut f = fun (p: i64 where self > 0) -> 100 / p\n    f 1\n",
           "requires!, overflow, divisionByZero" },
         { "let g () = map (fun (n: i64): (i64 where self >= n) -> n) [1]\n", "ensures" },

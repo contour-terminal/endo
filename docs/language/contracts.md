@@ -239,8 +239,9 @@ If neither helps, `without proof` lets the file run with its checks.
 
 ## What Does Not Work Yet
 
-- A `fun` that is passed on, as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`, checks its condition each time it is
-  called. `--prove` cannot say that it always holds, since it does not know with what `map` calls it.
+- A `fun` that is passed on checks its condition each time it is called. For one with a single parameter, `--prove` knows
+  what it gets from `map`, `filter`, `each`, `forall`, `exists`, `find`, `groupBy` and `sortBy`: the elements of the list,
+  as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`. If any other function calls it, nothing proves its condition.
 - A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or in the type of a field of a
   generic type is read, but not checked. A program with one does not run. Give the type a name, as in
   `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt, and for the

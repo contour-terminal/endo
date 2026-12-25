@@ -1296,6 +1296,9 @@ namespace
                       std::format("'{}' cannot be changed", textOf(place->place)),
                       "only a 'let mut', a parameter with 'mut', and their fields with 'mut' can be lent for "
                       "that");
+            else if (!isLent && !canBeOwned(expr.id))
+                // The function gets the value that is there now, whatever happens to the variable.
+                report(_paths.look(place->place), expr);
             else
                 report(_paths.lend(place->place, isLent ? LentFor::Changing : LentFor::Looking, expr.range),
                        expr);
