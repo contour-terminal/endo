@@ -60,9 +60,12 @@ cross, and c2 only adds `threads` and `shared n`.
 
 - c1, c2: as planned. The rule stands in `check/RuleThreads.cpp` and `check/LockLevels.cpp`. Also what closes a value is
   looked at. Not at the prompt yet, and a function that takes the function for the thread as a parameter does not work.
-- c3: `copied_out` and `copied_in` in `runtime.wat`, instead of a class `Parcel` in C++. The parts of a value stand behind
+- c3: `copied_out` and `copied_in` in `threads.wat`, instead of a class `Parcel` in C++. The parts of a value stand behind
   it and are read backwards, so there is no recursion. **A text or list that is used twice becomes two.** What must not
   cross has no row in the table of kinds, so it traps.
+- T6, measured: with all of this in `runtime.wat`, each program took 28.60 million instructions to start instead of 24.35.
+  So it stands in `threads.wat`, a module that is only loaded for programs with threads or locks: 24.93 million. The types
+  that both modules use are in `types.wat`.
 - c4: read through instead of a table: what is shared has a lock or never changes. The sessions of other threads never ask
   the terminal. ThreadSanitizer runs in CI.
 - c5: `Threads` is the pool. Whoever waits runs calls itself. A list of more than 512 elements goes in 512 parts.

@@ -36,4 +36,12 @@ struct SharedRuntime
 [[nodiscard]] SharedRuntime const& sharedRuntime(
     isoline::api::ExecutionEngine kind, isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
 
+/// Finds the module for threads and locks, which the first caller loads, see threadsModule(). Any thread may
+/// call this.
+/// @param kind The kind of engine.
+/// @param debugCode See sharedRuntime().
+/// @return The module, valid until the process ends; or why it cannot be loaded.
+[[nodiscard]] std::expected<isoline::api::Module, isoline::api::LoadError> const& sharedThreads(
+    isoline::api::ExecutionEngine kind, isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
+
 } // namespace endo::runtime

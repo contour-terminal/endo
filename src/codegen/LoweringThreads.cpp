@@ -19,7 +19,7 @@
 #include <codegen/Lowering.hpp>
 
 /// Calls that run functions on other threads, and locks: see "Copies for other threads" and "Threads" in
-/// runtime.wat.
+/// threads.wat.
 ///
 /// Each thread has a store of its own, with the same modules. So a function goes there as the number of the
 /// place that it is given at, and what it uses from outside goes as a copy. For each such place, a module
@@ -219,8 +219,8 @@ namespace
                              .pack = module.objects().pack(form.layout),
                              .isBuiltin = !form.module || *form.module == BuiltinModule });
         }
-        auto const kind = module.runtimeType("kind");
-        auto const type = module.runtimeType("kinds");
+        auto const kind = module.threadsType("kind");
+        auto const type = module.threadsType("kinds");
         return module.builder().addGlobal(
             wasm::GlobalType { .type = refTo(type) }, [&](ExpressionBuilder& value) {
                 for (auto const& row: rows)
@@ -278,7 +278,7 @@ namespace
         auto const held = code.temporary(refTo(module.runtimeType("arguments")));
         code.emit(LocalGet, code.parameter(0));
         code.emit(GlobalGet, *table);
-        maker.call(module.runtimeFunction("copied_in"));
+        maker.call(module.threadsFunction("copied_in"));
         code.emit(LocalSet, held);
         auto next = int32_t { 0 };
         auto const take = [&](LocalStorage const& storage) {
@@ -334,7 +334,7 @@ namespace
                   module.runtimeType("arguments"),
                   static_cast<uint32_t>(place->used.locals.size() + place->used.values.size()));
         code.emit(GlobalGet, place->kinds);
-        lowering.call(module.runtimeFunction("thread_start"));
+        lowering.call(module.threadsFunction("thread_start"));
         return place;
     }
 
@@ -353,7 +353,7 @@ namespace
         return begin(lowering, expr.children.at(0)).transform([&](Place const& place) {
             code.emit(GlobalGet, place.kinds);
             code.emit(LocalGet, list);
-            lowering.call(module.runtimeFunction("thread_map"));
+            lowering.call(module.threadsFunction("thread_map"));
         });
     }
 
@@ -376,7 +376,7 @@ namespace
             code.emit(GlobalGet, left.kinds);
             return begin(lowering, expr.children.at(1)).transform([&](Place const& right) {
                 code.emit(GlobalGet, right.kinds);
-                lowering.call(module.runtimeFunction("thread_both"));
+                lowering.call(module.threadsFunction("thread_both"));
                 auto const second = code.temporary(GenericValue);
                 auto const first = code.temporary(GenericValue);
                 code.emit(LocalSet, second);
@@ -406,7 +406,7 @@ namespace
             code.emit(GlobalGet, place.kinds);
             code.emit(LocalGet, count);
             code.emit(LocalGet, next);
-            lowering.call(module.runtimeFunction("thread_serve"));
+            lowering.call(module.threadsFunction("thread_serve"));
         });
     }
 
@@ -434,7 +434,7 @@ namespace
             return lowered;
         return lowering.lowerAs(expr.children.at(value), GenericRepresentation)
             .and_then([&] { return pushKinds(lowering, expr.type); })
-            .transform([&] { lowering.call(lowering.module().runtimeFunction("lock_make")); });
+            .transform([&] { lowering.call(lowering.module().threadsFunction("lock_make")); });
     }
 
     Lowered lowerLockMake(Lowering& lowering, Expr const& expr)
@@ -455,7 +455,7 @@ namespace
             .and_then([&] { return pushKinds(lowering, lowering.expr(expr.children.front()).type); })
             .and_then([&] { return representationOf(module, expr.type); })
             .transform([&](Representation const& wanted) {
-                lowering.call(module.runtimeFunction(function));
+                lowering.call(module.threadsFunction(function));
                 changeRepresentation(module, lowering.code(), GenericRepresentation, wanted);
             });
     }

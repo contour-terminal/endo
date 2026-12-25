@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <codegen/Lowering.hpp>
+#include <runtime/RuntimeModule.hpp>
 
 namespace endo::codegen
 {
@@ -158,6 +159,18 @@ std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
 
 // ---- ModuleContext
 
+namespace
+{
+    /// The types of the module for threads and locks, which few programs need.
+    RuntimeTypes const& threadsTypes()
+    {
+        static auto const types = RuntimeTypes::read(runtime::threadsModule(), RuntimeTypes::ThreadsName);
+        if (!types)
+            throw BuilderMisuse { types.error() };
+        return *types;
+    }
+} // namespace
+
 ModuleContext::ModuleContext(typedtree::Tree const& tree,
                              typedtree::ProofTable const& proofs,
                              RuntimeTypes const& runtime,
@@ -185,6 +198,16 @@ TypeRef ModuleContext::runtimeType(std::string_view name)
 FunctionRef ModuleContext::runtimeFunction(std::string_view name)
 {
     return remembered(_functions, name, [&] { return _runtime.function(_builder, name); });
+}
+
+TypeRef ModuleContext::threadsType(std::string_view name)
+{
+    return remembered(_types, name, [&] { return threadsTypes().type(_builder, name); });
+}
+
+FunctionRef ModuleContext::threadsFunction(std::string_view name)
+{
+    return remembered(_functions, name, [&] { return threadsTypes().function(_builder, name); });
 }
 
 GlobalRef ModuleContext::runtimeGlobal(std::string_view name)

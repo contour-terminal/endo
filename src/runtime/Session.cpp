@@ -45,6 +45,7 @@ namespace
 
     /// The modules a session itself provides.
     constexpr auto RuntimeName = std::string_view { "runtime" };
+    constexpr auto ThreadsName = std::string_view { "threads" };
     constexpr auto HostName = std::string_view { "host" };
     constexpr auto ModuleName = std::string_view { "module" };
 
@@ -326,7 +327,8 @@ struct Session::State
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
     std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
     std::optional<api::Function> takeLastWords;    ///< Its `take_last_words`; the same.
-    std::optional<api::Function> enterCopied;      ///< Its `enter_copied`; the same.
+    std::optional<api::Instance> threadsModule;    ///< The one for threads and locks, once a module needs it.
+    std::optional<api::Function> enterCopied;      ///< Its `enter_copied`.
     api::DebugCode debugCode {};                   ///< Whether a debugger can stop its programs.
 
     std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
@@ -412,6 +414,10 @@ struct Session::State
     /// @return Nothing, or what the runtime module lacks.
     [[nodiscard]] std::expected<void, std::string> connectRuntime();
 
+    /// Makes an instance of the module for threads and locks, if there is none yet.
+    /// @return Whether there is one now.
+    [[nodiscard]] bool connectThreads();
+
     /// Turns the results of `enter` into an ending.
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
         std::tuple<int32_t, int32_t, int32_t> const& results);
@@ -470,6 +476,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .recover = std::nullopt,
         .enterKept = std::nullopt,
         .takeLastWords = std::nullopt,
+        .threadsModule = std::nullopt,
         .enterCopied = std::nullopt,
         .debugCode = debugCodeFor(options),
     });
@@ -569,7 +576,6 @@ std::expected<void, std::string> Session::State::connectRuntime()
              std::pair { std::string_view { "call_described" }, &calls.callDescribed },
              std::pair { std::string_view { "obey" }, &calls.obey },
              std::pair { std::string_view { "phase" }, &calls.phase },
-             std::pair { std::string_view { "call_copied" }, &calls.callCopied },
          })
     {
         auto const function = runtime->function(name);
@@ -583,9 +589,6 @@ std::expected<void, std::string> Session::State::connectRuntime()
     takeLastWords = runtime->function("take_last_words");
     if (!takeLastWords)
         return lacks("take_last_words");
-    enterCopied = runtime->function("enter_copied");
-    if (!enterCopied)
-        return lacks("enter_copied");
 
     auto const define = runtime->function("define_descriptor");
     if (!define)
@@ -610,6 +613,28 @@ std::expected<void, std::string> Session::State::connectRuntime()
     return {};
 }
 
+bool Session::State::connectThreads()
+{
+    if (threadsModule)
+        return true;
+    auto const& module = sharedThreads(executionEngine(kind), debugCode);
+    if (!module)
+        return false;
+    auto const imports = link(*module, 0);
+    if (!imports)
+        return false;
+    auto instance = store->instantiateByPosition(*module, *imports);
+    if (!instance)
+        return false;
+    auto const call = instance->function("call_copied");
+    enterCopied = instance->function("enter_copied");
+    if (!call || !enterCopied)
+        return false;
+    hostSide->calls.callCopied = call->address();
+    threadsModule = *std::move(instance);
+    return true;
+}
+
 std::optional<api::Extern> Session::State::resolve(api::ImportDescription const& import, std::size_t number)
 {
     if (import.module == HostName)
@@ -629,6 +654,8 @@ std::optional<api::Extern> Session::State::resolve(api::ImportDescription const&
     }
     if (import.module == RuntimeName)
         return runtime ? exportOf(*runtime, import.name, import.type) : std::nullopt;
+    if (import.module == ThreadsName)
+        return connectThreads() ? exportOf(*threadsModule, import.name, import.type) : std::nullopt;
     auto const other = named.find(import.module);
     return other != named.end() ? exportOf(other->second, import.name, import.type) : std::nullopt;
 }

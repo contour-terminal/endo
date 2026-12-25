@@ -234,6 +234,7 @@ extern "C"
         for (auto const& operation: runtime::bigint::Operations)
             operations.push_back(operation.name);
         return answer(Json { { "runtime", describe(runtime::runtimeModule()) },
+                             { "threads", describe(runtime::threadsModule()) },
                              { "forms", std::move(forms) },
                              { "natives", std::move(natives) },
                              { "operations", std::move(operations) } });

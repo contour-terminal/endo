@@ -29,11 +29,16 @@ class RuntimeTypes
     /// The name under which generated modules import the runtime module.
     static constexpr auto ModuleName = std::string_view { "runtime" };
 
+    /// The name under which they import the module for threads and locks (runtime::threadsModule()).
+    static constexpr auto ThreadsName = std::string_view { "threads" };
+
     /// Reads the runtime module.
     /// @param bytes The module (runtime::runtimeModule()). It has to have a name section, as types are found
     ///              by the names they have there.
+    /// @param name The name under which generated modules import it.
     /// @return Its types; or a message saying why they cannot be read.
-    [[nodiscard]] static std::expected<RuntimeTypes, std::string> read(std::span<std::byte const> bytes);
+    [[nodiscard]] static std::expected<RuntimeTypes, std::string> read(std::span<std::byte const> bytes,
+                                                                       std::string_view name = ModuleName);
 
     /// Declares a type in @p module, with its recursion group and everything that names.
     /// @param module The module under construction.
@@ -64,7 +69,9 @@ class RuntimeTypes
     using Declared = std::map<uint32_t, TypeRef>;
 
     /// Takes the decoded module and the indices of its types by name.
-    RuntimeTypes(wasm::Module module, std::map<std::string, uint32_t, std::less<>> types);
+    RuntimeTypes(std::string_view name,
+                 wasm::Module module,
+                 std::map<std::string, uint32_t, std::less<>> types);
 
     /// Declares the type with the index @p index in @p module.
     [[nodiscard]] TypeRef declare(ModuleBuilder& module, uint32_t index, Declared& declared) const;
@@ -73,6 +80,7 @@ class RuntimeTypes
     /// The import behind the index @p index of @p kind; null if the runtime module defines it itself.
     [[nodiscard]] wasm::Import const* importAt(wasm::ExternKind kind, uint32_t index) const;
 
+    std::string _name;                                   ///< See read().
     wasm::Module _module;                                ///< The runtime module.
     std::map<std::string, uint32_t, std::less<>> _types; ///< The indices of its types, by name.
 };

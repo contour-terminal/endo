@@ -129,6 +129,14 @@ class ModuleContext
     /// @return The function, imported.
     [[nodiscard]] FunctionRef runtimeFunction(std::string_view name);
 
+    /// Finds a type of the module for threads and locks, threads.wat.
+    /// @param name Its name there, without `$`.
+    [[nodiscard]] TypeRef threadsType(std::string_view name);
+
+    /// Imports a function of that module, which a session only loads for modules that do so.
+    /// @param name What it is exported as.
+    [[nodiscard]] FunctionRef threadsFunction(std::string_view name);
+
     /// @param name What runtime.wat exports a global as.
     /// @return The global, imported.
     [[nodiscard]] GlobalRef runtimeGlobal(std::string_view name);

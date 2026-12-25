@@ -332,7 +332,7 @@ FunctionRef Objects::pack(ObjectLayout const& layout)
         return known->second;
 
     // Its parameters: the descriptor, the values, and where the first one stands.
-    auto& code = _module.builder().addFunction(_module.runtimeType("pack"), "pack");
+    auto& code = _module.builder().addFunction(_module.threadsType("pack"), "pack");
     code.emit(LocalGet, code.parameter(0));
     for (auto const& [index, field]: std::views::zip(std::views::iota(0), layout.fields))
     {

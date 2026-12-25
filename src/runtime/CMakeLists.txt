@@ -39,7 +39,7 @@ function(endo_assemble_wat wat output)
     add_custom_command(
         OUTPUT "${output}"
         COMMAND "${tool}" "${wat}" "${output}"
-        DEPENDS "${wat}" "${tool}"
+        DEPENDS "${wat}" "${tool}" "${CMAKE_SOURCE_DIR}/src/runtime/module/types.wat"
         COMMENT "Assembling ${wat}"
         VERBATIM
     )
@@ -101,6 +101,7 @@ add_library(endo-runtime-module STATIC
 target_include_directories(endo-runtime-module PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-runtime-module PUBLIC core::platform)
 endo_embed_wat(endo-runtime-module module/runtime.wat)
+endo_embed_wat(endo-runtime-module module/threads.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -204,6 +205,11 @@ std::span<std::byte const> endo::runtime::precompiledRuntimeModule() noexcept
     return {};
 }
 
+std::span<std::byte const> endo::runtime::precompiledThreadsModule() noexcept
+{
+    return {};
+}
+
 endo::runtime::Precompilation endo::runtime::precompilation() noexcept
 {
     return Precompilation::CrossCompiled;
@@ -225,7 +231,7 @@ endo::runtime::Precompilation endo::runtime::precompilation() noexcept
             OUTPUT "${precompiled}"
             COMMAND endo-precompile "${precompiled}"
             DEPENDS endo-precompile
-            COMMENT "Compiling runtime.wat to machine code"
+            COMMENT "Compiling the modules of the runtime to machine code"
             VERBATIM
         )
         set_source_files_properties("${precompiled}" PROPERTIES SKIP_LINTING ON)

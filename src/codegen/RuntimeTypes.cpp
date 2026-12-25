@@ -16,12 +16,15 @@
 namespace endo::codegen
 {
 
-RuntimeTypes::RuntimeTypes(wasm::Module module, std::map<std::string, uint32_t, std::less<>> types):
-    _module { std::move(module) }, _types { std::move(types) }
+RuntimeTypes::RuntimeTypes(std::string_view name,
+                           wasm::Module module,
+                           std::map<std::string, uint32_t, std::less<>> types):
+    _name { name }, _module { std::move(module) }, _types { std::move(types) }
 {
 }
 
-std::expected<RuntimeTypes, std::string> RuntimeTypes::read(std::span<std::byte const> bytes)
+std::expected<RuntimeTypes, std::string> RuntimeTypes::read(std::span<std::byte const> bytes,
+                                                            std::string_view name)
 {
     auto const describe = [](std::string_view what) {
         return [what](wasm::DecodeError const& error) {
@@ -42,9 +45,9 @@ std::expected<RuntimeTypes, std::string> RuntimeTypes::read(std::span<std::byte 
         return std::unexpected { std::move(names).error() };
 
     auto types = std::map<std::string, uint32_t, std::less<>> {};
-    for (auto& [index, name]: names->direct.at(std::to_underlying(wasm::NameKind::Type)))
-        types.emplace(std::move(name), index);
-    return RuntimeTypes { *std::move(module), std::move(types) };
+    for (auto& [index, typeName]: names->direct.at(std::to_underlying(wasm::NameKind::Type)))
+        types.emplace(std::move(typeName), index);
+    return RuntimeTypes { name, *std::move(module), std::move(types) };
 }
 
 TypeRef RuntimeTypes::type(ModuleBuilder& module, std::string_view name) const
@@ -64,7 +67,7 @@ FunctionRef RuntimeTypes::function(ModuleBuilder& module, std::string_view name)
                           ? import->typeIndex
                           : _module.functions.at(index - _module.importedCount(wasm::ExternKind::Func));
     auto declared = Declared {};
-    return module.importFunction(ModuleName, name, declare(module, type, declared));
+    return module.importFunction(_name, name, declare(module, type, declared));
 }
 
 GlobalRef RuntimeTypes::global(ModuleBuilder& module, std::string_view name) const
@@ -77,7 +80,7 @@ GlobalRef RuntimeTypes::global(ModuleBuilder& module, std::string_view name) con
     auto declared = Declared {};
     type.type = wasm::mapTypeIndex(
         type.type, [&](uint32_t named) { return std::to_underlying(declare(module, named, declared)); });
-    return module.importGlobal(ModuleName, name, type);
+    return module.importGlobal(_name, name, type);
 }
 
 TagRef RuntimeTypes::tag(ModuleBuilder& module, std::string_view name) const
@@ -88,7 +91,7 @@ TagRef RuntimeTypes::tag(ModuleBuilder& module, std::string_view name) const
                           ? import->typeIndex
                           : _module.tags.at(index - _module.importedCount(wasm::ExternKind::Tag)).typeIndex;
     auto declared = Declared {};
-    return module.importTag(ModuleName, name, declare(module, type, declared));
+    return module.importTag(_name, name, declare(module, type, declared));
 }
 
 TypeRef RuntimeTypes::declare(ModuleBuilder& module, uint32_t index, Declared& declared) const
