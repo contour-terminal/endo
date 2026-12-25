@@ -16,4 +16,7 @@ let sell (item: str): unit =
         Lock.change journal (fun (lines: mut list<str>) -> lines <- $"1 of {item}" :: lines))
 
 [1; 2; 3] |> Thread.each (fun _ -> sell "a")
-println (Lock.read stock (fun count -> count), Lock.read journal (fun lines -> lines |> filter (fun line -> line != "")))
+println (
+    Lock.read stock (fun count -> count),
+    Lock.read journal (fun lines -> lines |> filter (fun line -> line != ""))
+)

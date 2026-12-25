@@ -18,13 +18,16 @@ let count (n: i64) (both: mut (i64, i64)): unit =
 own type Job closed by Job.finish = { n: i64 }
 
 module Job =
-    let finish (job: own Job): unit = Lock.change closed (fun (both: mut (i64, i64)) -> count job.n (mut both))
+    let finish (job: own Job): unit =
+        Lock.change closed (fun (both: mut (i64, i64)) -> count job.n (mut both))
 
 let next (): option<Job> =
-    let n = Lock.change made (fun (last: mut i64) ->
-        last <- last + 1
-        last)
-    if n > 500 then None else Some { n = n }
+    let n =
+        Lock.change made (fun (last: mut i64) ->
+            last <- last + 1
+            last)
+    if n > 500 then None
+    else Some { n = n }
 
 Thread.serve 8 next (fun (job: own Job) ->
     Lock.change handled (fun (both: mut (i64, i64)) -> count job.n (mut both)))

@@ -12,7 +12,7 @@ let total = Lock.make 0
 
 let add (n: i64): unit = Lock.change total (fun (sum: mut i64) -> sum <- sum + n)
 
-[1 .. 100] |> Thread.each add
+[1..100] |> Thread.each add
 println (Lock.read total (fun sum -> sum))
 
 type Stock = { count: i64; names: list<str> }

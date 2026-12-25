@@ -222,11 +222,12 @@ void checkSameKinds(Catalogue const& left, Catalogue const& right)
         REQUIRE((one == nullptr) == (other == nullptr));
         if (one == nullptr)
             continue;
-        auto const& [finishedBy, function, verb, participle] = *one;
+        auto const& [finishedBy, function, verb, participle, rules] = *one;
         CHECK(finishedBy == other->finishedBy);
         CHECK(verb == other->verb);
         CHECK(participle == other->participle);
         CHECK(function == other->function);
+        CHECK(rules == other->rules);
     }
 }
 

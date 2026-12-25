@@ -7,7 +7,7 @@
 # expect:
 # mode: check
 
-uses console, env, fs.read, fs.write, process, threads
+uses console, env, fs.read, fs.write, clock, threads
 
 let file (n: i64): str = Path.join (Path.temporary_directory ()) $"endo-system-{n}"
 
@@ -18,9 +18,13 @@ let work (n: i64): bool =
     let echoed = & echo $"{n}"
     let time = DateTime.now ()
     ignore (File.delete (file n))
-    written.isOk && read == Ok (repeat 100 $"{n} ") && path.isSome && echoed == Ok $"{n}" && time.year > 2000
+    written.isOk
+        && read == Ok (repeat 100 $"{n} ")
+        && path.isSome
+        && echoed == Ok $"{n}"
+        && time.year > 2000
 
-let results = [1 .. 40] |> Thread.map work
+let results = [1..40] |> Thread.map work
 println (distinct results)
 println [length results]
 println "done"

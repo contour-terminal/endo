@@ -7,6 +7,8 @@
 
 uses console, threads
 
-let rec count (n: i64): i64 = if n == 0 then 0 else 1 + count (n - 1)
+let rec count (n: i64): i64 =
+    if n == 0 then 0
+    else 1 + count (n - 1)
 
 println ([5000; 5000] |> Thread.map count)

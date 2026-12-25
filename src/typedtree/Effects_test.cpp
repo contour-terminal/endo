@@ -105,6 +105,11 @@ TEST_CASE("Effects.the_lowest_level_of_a_lock_belongs_to_shared")
     CHECK((ten - EffectSet {}) == ten);
     CHECK((EffectSet { Effect::Console } - ten) == EffectSet { Effect::Console });
     CHECK_FALSE((ten - EffectSet { Effect::Shared }).lowestLock() == std::nullopt);
+    CHECK((ten | EffectSet { Effect::Console }).without(Effect::Shared) == EffectSet { Effect::Console });
+    CHECK((ten | EffectSet { Effect::Console }).without(Effect::Console) == ten);
+    CHECK((ten | EffectSet { Effect::Console }).only(Effect::Shared) == ten);
+    CHECK((ten | EffectSet { Effect::Console }).only(Effect::Console) == EffectSet { Effect::Console });
+    CHECK(ten.only(Effect::Net).empty());
     CHECK((EffectSet { Effect::Shared, Effect::Console } - EffectSet { Effect::Shared }).lowestLock()
           == std::nullopt);
 }

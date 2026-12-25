@@ -94,6 +94,21 @@ class EffectSet
         return { rest | EnumSet<Effect> { Effect::Shared }, _lowest };
     }
 
+    /// @return The set without an effect; without Effect::Shared, it takes no locks of any level.
+    [[nodiscard]] constexpr EffectSet without(Effect effect) const noexcept
+    {
+        return { _effects - EnumSet<Effect> { effect }, effect == Effect::Shared ? NoLock : _lowest };
+    }
+
+    /// @return Nothing but one effect of the set, with the level of its locks; empty if the set does not have
+    /// it.
+    [[nodiscard]] constexpr EffectSet only(Effect effect) const noexcept
+    {
+        if (!contains(effect))
+            return {};
+        return { EnumSet<Effect> { effect }, effect == Effect::Shared ? _lowest : NoLock };
+    }
+
     constexpr bool operator==(EffectSet const&) const = default;
 
   private:

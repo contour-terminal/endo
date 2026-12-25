@@ -10,4 +10,4 @@ uses console, process, threads
 
 let run (n: i64): bool = (exec (if n % 2 == 0 then "true" else "false") []).isOk == (n % 2 == 0)
 
-println ([1 .. 40] |> Thread.map run |> distinct)
+println ([1..40] |> Thread.map run |> distinct)

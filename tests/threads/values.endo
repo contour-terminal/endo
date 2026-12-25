@@ -10,17 +10,27 @@
 
 uses console, threads
 
-type Shape = | Circle of f64 | Box of i64 * i64 | Named of str * Shape
+type Shape =
+    | Circle of f64
+    | Box of i64 * i64
+    | Named of str * Shape
+
 type Item = { name: str; tags: list<str>; size: Size; shape: option<Shape> }
 
-let item (name: str): Item = { name = name; tags = [name; "x"]; size = Size.fromBytes 5; shape = Some (Circle 1.5) }
+let item (name: str): Item = {
+    name = name;
+    tags = [name; "x"];
+    size = Size.fromBytes 5;
+    shape = Some (Circle 1.5)
+}
 
 println (["a"; "ü"] |> Thread.map item)
 println ([1; 2; 3] |> Thread.map (fun n -> if n % 2 == 0 then Error $"no {n}" else Ok n))
 
 let failed (n: i64): result<str, Error> = Error { code = n; message = "x" }
 println ([1] |> Thread.map failed)
-println ([None; Some (Circle 2.0)] |> Thread.map (fun shape ->
-    match shape with
-    | None -> None
-    | Some _ -> Some (Named ("dot", Box (1, 2)))))
+println ([None; Some (Circle 2.0)]
+    |> Thread.map (fun shape ->
+        match shape with
+        | None -> None
+        | Some _ -> Some (Named ("dot", Box (1, 2)))))

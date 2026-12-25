@@ -14,12 +14,14 @@ let closed = Lock.make 0
 own type Job closed by Job.finish = { n: i64 }
 
 module Job =
-    let finish (job: own Job): unit = Lock.change closed (fun (n: mut i64) -> n <- n + (if job.n > 0 then 1 else 0))
+    let finish (job: own Job): unit =
+        Lock.change closed (fun (n: mut i64) -> n <- n + (if job.n > 0 then 1 else 0))
 
 let next (): option<Job> =
-    let n = Lock.change made (fun (last: mut i64) ->
-        last <- last + 1
-        last)
+    let n =
+        Lock.change made (fun (last: mut i64) ->
+            last <- last + 1
+            last)
     Some { n = n }
 
 try

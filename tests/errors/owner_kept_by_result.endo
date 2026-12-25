@@ -2,6 +2,7 @@
 #
 # description: A function that comes back out of a lock cannot use a value with one owner
 # expect-error: and can still be there when that has ended
+# expect-error: and can still be there when that has ended
 # mode: check
 
 uses console, shared 0

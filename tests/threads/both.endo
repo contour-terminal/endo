@@ -12,6 +12,9 @@ uses console, threads
 println (Thread.both (fun () -> "left") (fun () -> [u8 1; u8 2]))
 
 let large (): bigint = 12345678901234567890123
-let (first, second) = Thread.both large (fun () -> (0 - large (), 1.5, true, i8 (-3), u16 65535, f32 0.25, ()))
+
+let (first, second) =
+    Thread.both large (fun () -> (0 - large (), 1.5, true, i8 (-3), u16 65535, f32 0.25, ()))
+
 println first
 println second

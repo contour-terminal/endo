@@ -984,7 +984,7 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
             if (!added.contains(info.effect) || comesFrom(body.node, edge, info.effect))
                 continue;
             result.causes.push_back(causeOf(edge, info.effect));
-            known = known | EffectSet { info.effect };
+            known = known | added.only(info.effect);
         }
     }
     std::ranges::stable_sort(result.causes, {}, &EffectCause::range);

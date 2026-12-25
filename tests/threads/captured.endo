@@ -11,7 +11,6 @@ let twice (n: i64): i64 =
     let half = n
     half + half
 
-let run (m: i64) (k: i64): list<i64> =
-    [1; 2; 3] |> Thread.map (fun n -> m + twice n + k)
+let run (m: i64) (k: i64): list<i64> = [1; 2; 3] |> Thread.map (fun n -> m + twice n + k)
 
 println (run 100 1000)

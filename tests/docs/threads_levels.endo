@@ -12,7 +12,8 @@ let journal = Lock.at 20 [""]
 
 let sell (item: str): unit
     uses shared 10
-  = Lock.change sold (fun (count: mut bigint) ->
+  =
+    Lock.change sold (fun (count: mut bigint) ->
         count <- count + 1
         Lock.change journal (fun (lines: mut list<str>) -> lines <- item :: lines))
 

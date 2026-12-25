@@ -11,8 +11,7 @@ uses console, shared 0
 let first = Lock.at 5 1
 let second = Lock.at 5 2
 
-let both (a: Lock<i64>) (b: Lock<i64>): i64 =
-    Lock.read a (fun x -> Lock.read b (fun y -> x + y))
+let both (a: Lock<i64>) (b: Lock<i64>): i64 = Lock.read a (fun x -> Lock.read b (fun y -> x + y))
 
 println (Lock.read first (fun x -> x))
 println (both first second)

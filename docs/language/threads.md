@@ -18,7 +18,9 @@ uses console, threads
 
 let rec fib (n: bigint): bigint
     decreases n
-  = if n < 2 then n else fib (n - 1) + fib (n - 2)
+  =
+    if n < 2 then n
+    else fib (n - 1) + fib (n - 2)
 
 println ([1; 6; 8; 10] |> Thread.map fib)
 # => [1; 8; 21; 55]
@@ -53,9 +55,10 @@ let zero: bigint = 0
 let served = Lock.make zero
 
 let page (path: str): str =
-    let number = Lock.change served (fun (count: mut bigint) ->
-        count <- count + 1
-        count)
+    let number =
+        Lock.change served (fun (count: mut bigint) ->
+            count <- count + 1
+            count)
     $"Hello {path}, you are number {number}\n"
 
 let answer (client: own Connection): unit =
@@ -133,7 +136,7 @@ let total = Lock.make zero
 
 let add (n: bigint): unit = Lock.change total (fun (sum: mut bigint) -> sum <- sum + n)
 
-[1 .. 100] |> Thread.each (fun n -> add (bigint n))
+[1..100] |> Thread.each (fun n -> add (bigint n))
 println (Lock.read total (fun sum -> sum))
 # => 5050
 ```
@@ -156,7 +159,8 @@ let journal = Lock.at 20 [""]
 
 let sell (item: str): unit
     uses shared 10
-  = Lock.change sold (fun (count: mut bigint) ->
+  =
+    Lock.change sold (fun (count: mut bigint) ->
         count <- count + 1
         Lock.change journal (fun (lines: mut list<str>) -> lines <- item :: lines))
 

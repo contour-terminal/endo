@@ -10,9 +10,10 @@ let zero: bigint = 0
 let served = Lock.make zero
 
 let page (path: str): str =
-    let number = Lock.change served (fun (count: mut bigint) ->
-        count <- count + 1
-        count)
+    let number =
+        Lock.change served (fun (count: mut bigint) ->
+            count <- count + 1
+            count)
     $"Hello {path}, you are number {number}\n"
 
 let answer (client: own Connection): unit =

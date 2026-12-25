@@ -614,14 +614,14 @@ namespace
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect)
                     && isGuess(info.effect))
-                    needed = needed - EffectSet { info.effect };
+                    needed = needed.without(info.effect);
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect))
                     if (auto const mistake = mistakeIn(body, info.effect);
                         mistake
                         && (!_mistakes.at(*mistake).canWiden
                             || (info.effect == Effect::Diverge && _endless.contains(*mistake))))
-                        needed = needed - EffectSet { info.effect };
+                        needed = needed.without(info.effect);
             auto const isOfOthers = body.effects.own.contains(Effect::Diverge)
                                     && !mayRepeatForever(declaration) && !mistakeIn(body, Effect::Diverge);
             // As long as anything may never end without saying so, a declaration can be about that.
