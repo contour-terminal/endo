@@ -65,26 +65,20 @@ jobs:
         with:
           key: ccache-playground
           max-size: 1G
-      - name: Cache the tool that assembles the runtime module
-        if: steps.changes.outputs.playground == 'true'
-        id: tool
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: build/clang-release/src/runtime/endo-assemble-wat
-          key: assemble-wat-${{ runner.os }}-${{ hashFiles('src/runtime/module/Assemble.cpp', 'src/runtime/CMakeLists.txt', 'cmake/**') }}
       - name: Install clang
-        if: steps.changes.outputs.playground == 'true' && steps.tool.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.playground == 'true'
         run: |
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh ${{ env.LLVM_VERSION }}
-      - name: Build the tool that assembles the runtime module
-        if: steps.changes.outputs.playground == 'true' && steps.tool.outputs.cache-hit != 'true'
+      # The browser build cannot run what generates the tables of libunicode. A native build leaves them beside its sources.
+      - name: Build what the playground needs from this machine
+        if: steps.changes.outputs.playground == 'true'
         run: |
           cmake --preset clang-release \
             -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} \
             -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
-          cmake --build build/clang-release --target endo-assemble-wat
+          cmake --build build/clang-release --target endo-assemble-wat unicode
       - name: Cache Emscripten
         if: steps.changes.outputs.playground == 'true'
         id: emsdk
