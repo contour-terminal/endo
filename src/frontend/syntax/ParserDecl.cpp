@@ -561,10 +561,10 @@ RecordDecl Parser::parseRecordDecl()
         while (!at(Token::BraceClose) && !_failed)
         {
             _layout.anchor = peek().serial;
-            auto const start = peek().range;
-            auto const changing = peek().word == Word::Mut ? std::optional { start } : std::nullopt;
+            auto const changing = peek().word == Word::Mut ? std::optional { peek().range } : std::nullopt;
             if (changing)
                 take();
+            auto const start = peek().range;
             if (!at(Token::Identifier))
                 failExpected("the name of a field");
             auto name = peek().text;

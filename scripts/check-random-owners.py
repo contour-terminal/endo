@@ -137,7 +137,7 @@ class Writer:
             return [f"{space}swap (mut {self.variable()}) (mut {self.variable()})"]
         if choice == 10:
             name = f"f{self.number()}"
-            body = self.random.choice([self.looked(), f"({self.variable()} <- {self.owner()}; 1)"])
+            body = self.random.choice([self.looked(), f"(let _ = {self.variable()} <- {self.owner()} in 1)"])
             self.functions.append(name)
             return [f"{space}let {name} (): i64 = {body}"]
         inner = indent + 4

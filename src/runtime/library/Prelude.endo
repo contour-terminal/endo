@@ -358,7 +358,8 @@ module Buffer =
         let count = Buffer.length buffer
         if first >= 0 && first < count && second >= 0 && second < count then
             let kept = Buffer.itemAt buffer first
-            Buffer.putAt (mut buffer) first (Buffer.itemAt buffer second)
+            let other = Buffer.itemAt buffer second
+            Buffer.putAt (mut buffer) first other
             Buffer.putAt (mut buffer) second kept
             true
         else

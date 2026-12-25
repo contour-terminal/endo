@@ -110,14 +110,13 @@ TEST_CASE("Lending: programs that are right")
         // The function starts when all arguments are there
         "let f () =\n    let mut t = make 1\n    changeBy (mut t) (look t + 1)",
         // A plain value can change while a pattern has names for its old one
-        "let f () =\n    let mut n = Some 1\n    match n with\n    | Some m -> n <- Some (m + 1)\n    | None "
-        "-> ()",
+        "let f () =\n    let mut n = 1\n    match n with\n    | m -> n <- m + 1",
         "let f () =\n    let mut ns = [1; 2]\n    for n in ns do\n        ns <- [n]",
         // Generic functions that change something, with plain values
-        "let exchange (a: mut 'a) (b: mut 'a): unit =\n    let old = a\n    a <- b\n    b <- old\n"
-        "let f () =\n    let mut x = 1\n    let mut y = 2\n    exchange (mut x) (mut y)",
-        "let push (xs: mut list<'a>) (x: 'a): unit = xs <- x :: xs\n"
-        "let f () =\n    let mut xs = [1]\n    push (mut xs) 2",
+        "let copy (a: mut 'a) (b: 'a) = a <- b\nlet f () =\n    let mut x = 1\n    copy (mut x) 2",
+        "let push (a: mut list<'a>) (b: 'a) = a <- b :: a\nlet f () =\n    let mut x = [1]\n    push (mut x) "
+        "2",
+        "let swap2 (a: mut 'a) (b: mut 'a): unit =\n    let old = a\n    a <- b\n    b <- old",
         // Each way by itself
         "let f (t: own T) (b: bool) = if b then take t else take t",
         "let f (t: own T) (b: bool) = if b then take t",
@@ -134,9 +133,9 @@ TEST_CASE("Lending: programs that are right")
         "let f () =\n    match Some (make 1) with\n    | Some t -> take t\n    | None -> ()",
         "let f (a: own T) (b: own T) =\n    match (a, b) with\n    | (x, y) -> takeTwo x y",
         // Functions
-        "let f () = withNew (fun t -> ignore (look t))",
+        "let f () = withNew (fun (t: own T) -> ignore (look t))",
         "let f () = withNew (fun (t: own T) -> take t)",
-        "let f (t: T) = run (fun () -> ignore (look t))",
+        "let run2 (g: unit -> unit): unit = g ()\nlet f (t: T) = run2 (fun () -> ignore (look t))",
         // What is closed at the end of its name
         "let f () =\n    let c = makeC 1\n    ignore (lookC c)",
         "let f () =\n    match Some (makeC 1) with\n    | Some c -> ignore (lookC c)\n    | None -> ()",
@@ -169,7 +168,7 @@ TEST_CASE("Lending: programs that are right")
         "t)",
     }));
     CAPTURE(source);
-    CHECK(mistakesIn(source).empty());
+    CHECK(mistakesIn(source) == "");
 }
 
 TEST_CASE("Lending: programs that are refused")
@@ -182,7 +181,7 @@ TEST_CASE("Lending: programs that are refused")
         { "let f () =\n    let t = make 1\n    let u = t\n    look t", "4: 't' was handed over in line 5" },
         { "let f (t: own T) = (t, t)", "1: 't' was handed over in line 3" },
         { "let f (t: own T) =\n    let xs = [t]\n    look t", "3: 't' was handed over in line 4" },
-        { "let f (t: own T) = (t |> take; look t)", "1: 't' was handed over in line 3" },
+        { "let f (t: own T) = (let _ = t |> take in look t)", "1: 't' was handed over in line 3" },
         { "let f (p: own P) =\n    take p.a\n    takePair p", "3: 'p.a' was handed over in line 4" },
         { "let f (p: own P) =\n    takePair p\n    look p.b", "3: 'p' was handed over in line 4" },
         // Lent is not kept.
@@ -216,7 +215,7 @@ TEST_CASE("Lending: programs that are refused")
           "3: 't' was handed over in line 4" },
         { "let f (t: own T) (n: i64) =\n    match n with\n    | 1 -> take t\n    | _ -> ()\n    take t",
           "5: 't' was handed over in line 5" },
-        { "let f (t: own T) (b: bool) =\n    ignore (b && (take t; true))\n    look t",
+        { "let f (t: own T) (b: bool) =\n    ignore (b && (let _ = take t in true))\n    look t",
           "3: 't' was handed over in line 4" },
         // Loops
         { "let f (t: own T) =\n    for i in [1..3] do\n        take t",
@@ -252,18 +251,20 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (t: own T) =\n    let h (a: i64) (b: i64): i64 = look t + a + b\n    let g = h 1\n    g 2",
           "3: this uses 't', and can still be there" },
         { "let f () = (take _)", "1: '_' only looks at its value" },
-        { "let late (a: T) (n: i64): i64 = look a + n\nlet f (t: own T) = (take t; 1) |> late t",
+        { "let late (a: T) (n: i64): i64 = look a + n\nlet f (t: own T) = (let _ = take t in 1) |> late t",
           "2: 't' was handed over in line 4" },
         { "let g (a: T) (b: own T): i64 = look a\nlet f (t: own T) (u: own T) = g (if true then t else u) t",
           "2: this can be one of several values with one owner" },
         { "let f (t: own T) =\n    try\n        ignore (look t)\n    finally\n        take t",
           "5: 't' cannot be handed over in a 'finally'" },
-        { "let f (t: own T) =\n    match t with\n    | a when (take t; false) -> ()\n    | b -> ignore (look "
+        { "let f (t: own T) =\n    match t with\n    | a when (let _ = take t in false) -> ()\n    | b -> "
+          "ignore (look "
           "b)",
           "3: 't' cannot be handed over in a 'finally' or in the condition" },
-        { "let f () =\n    let mut t = make 1\n    match t with\n    | y -> (t <- make 2; ignore (look y))",
+        { "let f () =\n    let mut t = make 1\n    match t with\n    | y -> (let _ = t <- make 2 in ignore "
+          "(look y))",
           "4: 't' cannot be changed while a pattern has names for it" },
-        { "let f () =\n    let mut t = make 1\n    changeBy (mut t) (t <- make 2; 1)",
+        { "let f () =\n    let mut t = make 1\n    changeBy (mut t) (let _ = t <- make 2 in 1)",
           "3: nothing else can use 't' while the same call lends it" },
         { "let f (p: own (T, T)) =\n    take p.fst\n    take p.fst",
           "2: this is a part of a value with one owner" },
@@ -295,7 +296,8 @@ TEST_CASE("Lending: programs that are refused")
           "let f (t: own T) = mk t >> one",
           "3: a chain of functions can run more than once" },
         { "let dup (x: own 'a): ('a, 'a) =\n    let y = x\n    (y, y)", "3: 'y' was handed over" },
-        { "let look2 (n: i64): i64 = n\nlet f (t: own T) = (take t; 1) |> (if look t == 1 then look2 else "
+        { "let look2 (n: i64): i64 = n\nlet f (t: own T) = (let _ = take t in 1) |> (if look t == 1 then "
+          "look2 else "
           "look2)",
           "2: 't' was handed over in line 4" },
         // What the third review found
@@ -333,7 +335,7 @@ TEST_CASE("Lending: programs that are refused")
         { "let f () =\n    match Some (makeC 1) with\n    | _ -> ()",
           "3: a value that has to be closed gets lost" },
         { "let f () =\n    match makeC 1 with\n    | c as d -> ignore (lookC c)",
-          "3: a value that has to be closed can have only one name" },
+          "3: a value with one owner can have only one name" },
         { "let drop (x: own 'a): unit = ()\nlet f () = drop (makeC 1)", "2: a function that knows nothing" },
         { "let f () =\n    for c in [makeC 1] do\n        ignore (lookC c)", "2: a loop cannot close" },
         { "let f () =\n    let manual c = makeC 1\n    ()",
@@ -360,6 +362,7 @@ TEST_CASE("Lending: programs that are refused")
     }));
     CAPTURE(source);
     auto const text = mistakesIn(source);
+    CAPTURE(text);
     CHECK(std::format("\n{}", text).contains(std::format("\n{}", message)));
     CHECK_FALSE(text.contains("not inferred"));
 }

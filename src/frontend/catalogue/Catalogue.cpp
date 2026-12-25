@@ -615,6 +615,12 @@ class Catalogue::Loader
                         .owner = {},
                         .parameters = std::vector<Kept>(arity, Kept::Never),
                         .stored = {} };
+        else if (function != nullptr && isPlain(*function->result))
+            sources = { .hasNew = false,
+                        .isUnsure = false,
+                        .owner = {},
+                        .parameters = std::vector<Kept>(arity, Kept::Never),
+                        .stored = {} };
         // Without a mark, its type offers no place for what it could keep.
         sources.stored.assign(arity, { .canBeStored = value.keeps == syntax::NativeKeeps::Arguments });
         addFunction(source,
@@ -627,6 +633,14 @@ class Catalogue::Loader
                       .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
+    }
+
+    /// @return Whether no value of a type can hold an argument: it is a number, a text or the like.
+    [[nodiscard]] static bool isPlain(syntax::TypeExpr const& type)
+    {
+        auto const* const named = std::get_if<syntax::NamedType>(&type.node);
+        return std::holds_alternative<syntax::UnitType>(type.node)
+               || (named != nullptr && named->arguments.empty() && primitiveNamed(named->name).has_value());
     }
 
     /// @return Whether a function that the runtime implements gets something that can have code in it, or a

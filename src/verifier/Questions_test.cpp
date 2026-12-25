@@ -1023,13 +1023,14 @@ TEST_CASE("verifier.what_a_function_changes")
     auto const [rest, verdicts] = GENERATE(table<std::string_view, std::string_view>({
         // The caller knows the new value.
         { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    100 / (x - 2)\n",
-          "requires, overflow, divisionByZero" },
+          "requires, overflow, ensures, overflow, divisionByZero, overflow" },
         { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    100 / (x - 3)\n",
-          "requires, overflow, divisionByZero!" },
+          "requires, overflow, ensures, overflow, divisionByZero!, overflow" },
         // Twice, and what is needed of the value in between
         { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    add (mut x) 3\n    100 / x\n",
-          "requires, requires, divisionByZero" },
-        { "let f () =\n    let mut x = 60\n    add (mut x) 60\n    add (mut x) 3\n", "requires, requires!" },
+          "requires, requires, overflow, ensures, overflow, divisionByZero" },
+        { "let f () =\n    let mut x = 60\n    add (mut x) 60\n    add (mut x) 3\n",
+          "requires, requires!, overflow, ensures" },
         // Without a promise, nothing is known behind a call.
         { "let clear (n: mut i64): unit = n <- 0\n"
           "let f () =\n    let mut x = 1\n    clear (mut x)\n    100 / x\n",

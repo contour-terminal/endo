@@ -126,7 +126,9 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
         if (topLevel != nullptr
             && _file.resolved.bindings.at(std::to_underlying(topLevel->binding)).kind
                    == BindingKind::Function)
+        {
             topFunction(let, binding, *topLevel);
+        }
         else
         {
             auto ending =

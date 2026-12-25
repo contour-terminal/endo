@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstddef>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -14,6 +17,9 @@ namespace endo::frontend::syntax
 
 namespace
 {
+    /// How far to look for the `=` of a type: no name with parameters is longer.
+    constexpr auto MaxHeadTokens = std::size_t { 64 };
+
     // These words have a meaning only in such files, so the table of words does not have them.
     constexpr auto ValWord = std::string_view { "val" };
     constexpr auto MarksWord = std::string_view { "marks" };
@@ -66,7 +72,22 @@ void Parser::parseNativeItem(NativesFile& file)
     }
     else if (peek().word == Word::Own && isFollowedBy(Follower::TypeWord))
     {
-        file.hiddenTypes.push_back(parseHiddenType());
+        // One with a `=` in its line has visible parts.
+        auto const line = std::views::iota(std::size_t { 3 }, MaxHeadTokens)
+                          | std::views::transform([&](std::size_t each) { return _cursor.ahead(each); })
+                          | std::views::take_while([&](auto const& token) { return !isBoundary(token); });
+        if (std::ranges::any_of(line, [](auto const& token) { return token.text == "="; }))
+        {
+            auto const mark = peek().range;
+            take();
+            file.types.push_back(parseNativeType());
+            file.types.back()->range = spanFrom(mark);
+            std::get<TypeDecl>(file.types.back()->node).owned = mark;
+        }
+        else
+        {
+            file.hiddenTypes.push_back(parseHiddenType());
+        }
     }
     else if (peek().word != Word::Type)
     {

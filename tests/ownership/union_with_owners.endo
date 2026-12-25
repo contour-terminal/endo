@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: a union that holds an owner is closed by a function that takes it apart
+# expect: made
 # expect: close 1
 # expect: was closed
 # mode: check
@@ -27,6 +28,6 @@ let make (n: i64): T = { n = n }
 let f (): unit =
     let b = Closed
     let a = Open (make 1)
-    ()
+    println "made"
 
 f ()

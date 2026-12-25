@@ -445,9 +445,8 @@ namespace
 
         void write(TypeDecl const& declaration)
         {
-            auto const* const word = declaration.collected ? "(type gc"
-                                     : declaration.owned   ? "(type own"
-                                                           : "(type";
+            auto const* const plain = declaration.owned ? "(type own" : "(type";
+            auto const* const word = declaration.collected ? "(type gc" : plain;
             sequence(word, declaration.name, declaration.parameters);
             if (declaration.closing)
             {

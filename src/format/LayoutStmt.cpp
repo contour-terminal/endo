@@ -397,7 +397,10 @@ void Layouter::layout(PropertyDecl const& property)
 
 void Layouter::layout(TypeDecl const& declaration)
 {
-    _out.write(declaration.collected ? "gc " : declaration.owned ? "own " : "");
+    if (declaration.collected)
+        _out.write("gc ");
+    else if (declaration.owned)
+        _out.write("own ");
     _out.write("type ");
     _out.write(declaration.name.name);
     if (!declaration.parameters.empty())

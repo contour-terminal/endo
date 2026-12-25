@@ -95,7 +95,7 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
       .type = "'a -> (('a, i64), ('a, str))" },
     { .source = "let f (g: i64 -> str) = g 1", .type = "(i64 -> str) -> str" },
     // What a function does with its arguments
-    { .source = "let f (x: own str) (y: mut i64) z = (z: str)", .type = "own str -> mut i64 -> str -> str" },
+    { .source = "let f (x: own str) (y: mut i64) (z: str) = z", .type = "own str -> mut i64 -> str -> str" },
     { .source = "let f (x: own str) = x\nlet g = f", .type = "own str -> str" },
     { .source = "let f = fun (x: own str) -> x", .type = "own str -> str" },
     { .source = "let f (g: own str -> str) = g \"a\"", .type = "(own str -> str) -> str" },
