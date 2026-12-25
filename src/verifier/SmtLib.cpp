@@ -153,9 +153,13 @@ namespace
         for (auto const character: value)
         {
             if (character == '#' || character == ' ' || character == ')')
+            {
                 step = 0;
+            }
             else if (step == 0 && (character == 'b' || character == 'x'))
+            {
                 step = character == 'b' ? 1 : 4;
+            }
             else if (step != 0)
             {
                 auto const digit = character <= '9' ? character - '0' : (character | 0x20) - 'a' + 10;
