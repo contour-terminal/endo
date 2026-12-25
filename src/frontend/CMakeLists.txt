@@ -156,6 +156,7 @@ add_library(endo-frontend-objects OBJECT
     check/OpenFacts.hpp
     check/OpenFacts.cpp
     check/OwnedPaths.hpp
+    check/OwnTypes.cpp
     check/OwnedPaths.cpp
     check/OwnedValues.hpp
     check/OwnedValues.cpp
