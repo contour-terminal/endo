@@ -48,8 +48,10 @@ inline constexpr auto ThreadFunctionInfos = std::to_array<ThreadFunctionInfo>({
 /// @return What is known about it, or null if it runs nothing on other threads.
 [[nodiscard]] constexpr ThreadFunctionInfo const* findThreadFunction(std::string_view name) noexcept
 {
-    auto const found = std::ranges::find(ThreadFunctionInfos, name, &ThreadFunctionInfo::name);
-    return found == ThreadFunctionInfos.end() ? nullptr : &*found;
+    for (auto const& info: ThreadFunctionInfos)
+        if (info.name == name)
+            return &info;
+    return nullptr;
 }
 
 } // namespace endo::frontend
