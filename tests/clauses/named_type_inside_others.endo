@@ -20,7 +20,9 @@ let ofTuple (both: (str, Port)): i64 =
 
 let ofRecord (box: Box<Port>): i64 = 100 / box.value
 
-let ofElement (ports: list<Port>): i64 = if length ports > 0 then 100 / ports[0] else 0
+let ofElement (ports: list<Port>): i64 =
+    if length ports > 0 then 100 / ports[0]
+    else 0
 
 let ofLoop (ports: list<Port>): i64 =
     let mut last = 0
@@ -35,7 +37,10 @@ let b = ofTuple ("x", Port 4)
 let c = ofRecord { value = Port 10 }
 let d = ofElement [Port 3]
 let e = ofLoop [Port 1; Port 2]
-let f = match ofLambda [Port 20] with
-        | first :: _ -> first
-        | [] -> 0
+
+let f =
+    match ofLambda [Port 20] with
+    | first :: _ -> first
+    | [] -> 0
+
 println $"{a} {b} {c} {d} {e} {f}"
