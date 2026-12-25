@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A lock can only guard what can be copied
+# expect-error: a lock can only guard data, but this has a function
+# mode: check
+
+uses console, shared
+
+let f = Lock.make (fun (x: i64) -> x)
+println 1

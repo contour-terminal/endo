@@ -10,6 +10,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -17,7 +18,8 @@
 
 #include <codegen/Lowering.hpp>
 
-/// Calls that run functions on other threads: see "Copies for other threads" and "Threads" in runtime.wat.
+/// Calls that run functions on other threads, and locks: see "Copies for other threads" and "Threads" in
+/// runtime.wat.
 ///
 /// Each thread has a store of its own, with the same modules. So a function goes there as the number of the
 /// place that it is given at, and what it uses from outside goes as a copy. For each such place, a module
@@ -130,6 +132,13 @@ namespace
                 || std::holds_alternative<ResultType>(type))
                 addForms(id);
             if (auto const* const named = std::get_if<NamedType>(&type);
+                named != nullptr && named->module == BuiltinModule && named->name == "Lock")
+            {
+                // Only its number crosses. What it guards stays with the host.
+                keep(opaqueForm(_module, named->name));
+                return;
+            }
+            if (auto const* const named = std::get_if<NamedType>(&type);
                 named != nullptr && _seen.emplace(named->module, named->name).second)
             {
                 addForms(id);
@@ -148,13 +157,16 @@ namespace
         void addForms(TypeId id)
         {
             for (auto& form: formsOf(_module, id))
-                if (_known
-                        .emplace(form.module.value_or(std::string {}),
-                                 form.typeName,
-                                 form.caseName,
-                                 form.fieldNames.size())
-                        .second)
-                    _forms.push_back(std::move(form));
+                keep(std::move(form));
+        }
+
+        void keep(ObjectForm form)
+        {
+            auto key = std::tuple {
+                form.module.value_or(std::string {}), form.typeName, form.caseName, form.fieldNames.size()
+            };
+            if (_known.insert(std::move(key)).second)
+                _forms.push_back(std::move(form));
         }
 
         [[nodiscard]] static std::vector<TypeId> fieldsOf(TypeDecl const& declaration)
@@ -364,7 +376,71 @@ namespace
         });
     }
 
+    // ---- Locks
+
+    /// Pushes the kinds of objects that a lock guards.
+    /// @param lock The type of the lock.
+    Lowered pushKinds(Lowering& lowering, TypeId lock)
+    {
+        auto& module = lowering.module();
+        auto kinds = Kinds { module };
+        kinds.add(std::get<NamedType>(module.tree().types()[lock]).arguments.front());
+        return defineKinds(module, kinds).transform([&](GlobalRef table) {
+            lowering.code().emit(GlobalGet, table);
+        });
+    }
+
+    /// Lowers `Lock.make` and `Lock.at`.
+    /// @param value The position of what the lock guards, behind the level if there is one.
+    Lowered lowerLock(Lowering& lowering, Expr const& expr, std::size_t value)
+    {
+        if (value == 0)
+            lowering.code().constI64(0);
+        else if (auto lowered = lowering.lower(expr.children.front()); !lowered)
+            return lowered;
+        return lowering.lowerAs(expr.children.at(value), GenericRepresentation)
+            .and_then([&] { return pushKinds(lowering, expr.type); })
+            .transform([&] { lowering.call(lowering.module().runtimeFunction("lock_make")); });
+    }
+
+    Lowered lowerLockMake(Lowering& lowering, Expr const& expr)
+    {
+        return lowerLock(lowering, expr, 0);
+    }
+
+    Lowered lowerLockAt(Lowering& lowering, Expr const& expr)
+    {
+        return lowerLock(lowering, expr, 1);
+    }
+
+    /// Lowers a call of a function of the runtime module with a lock and a function.
+    Lowered lowerUse(Lowering& lowering, Expr const& expr, std::string_view function)
+    {
+        auto& module = lowering.module();
+        return lowering.lowerAll(expr.children)
+            .and_then([&] { return pushKinds(lowering, lowering.expr(expr.children.front()).type); })
+            .and_then([&] { return representationOf(module, expr.type); })
+            .transform([&](Representation const& wanted) {
+                lowering.call(module.runtimeFunction(function));
+                changeRepresentation(module, lowering.code(), GenericRepresentation, wanted);
+            });
+    }
+
+    Lowered lowerLockRead(Lowering& lowering, Expr const& expr)
+    {
+        return lowerUse(lowering, expr, "lock_read");
+    }
+
+    Lowered lowerLockChange(Lowering& lowering, Expr const& expr)
+    {
+        return lowerUse(lowering, expr, "lock_change");
+    }
+
     constexpr auto BuiltinRules = std::to_array<BuiltinRule>({
+        { .name = "Lock.at", .lower = lowerLockAt },
+        { .name = "Lock.change", .lower = lowerLockChange },
+        { .name = "Lock.make", .lower = lowerLockMake },
+        { .name = "Lock.read", .lower = lowerLockRead },
         { .name = "Thread.both", .lower = lowerBoth },
         { .name = "Thread.each", .lower = lowerEach },
         { .name = "Thread.map", .lower = lowerMap },

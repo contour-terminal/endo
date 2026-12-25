@@ -25,6 +25,7 @@ constexpr auto Names = std::to_array<std::string_view>({
     "diverge",
     "gc",
     "threads",
+    "shared",
 });
 
 } // namespace
@@ -48,7 +49,7 @@ TEST_CASE("Effects.names_go_both_ways")
 TEST_CASE("Effects.process_implies_what_a_program_from_outside_can_do")
 {
     auto const implied = withImplied({ Effect::Process });
-    auto const others = EffectSet { Effect::State, Effect::Gc, Effect::Threads };
+    auto const others = EffectSet { Effect::State, Effect::Gc, Effect::Threads, Effect::Shared };
     auto all = EffectSet {};
     for (auto const& info: EffectInfos)
     {
@@ -62,7 +63,7 @@ TEST_CASE("Effects.process_implies_what_a_program_from_outside_can_do")
 
     CHECK(shortest({ Effect::Process, Effect::Net }) == EffectSet { Effect::Process });
     CHECK(shortest(implied) == EffectSet { Effect::Process });
-    CHECK(toString(shortest(all)) == "process, state, gc, threads");
+    CHECK(toString(shortest(all)) == "process, state, gc, threads, shared");
     CHECK(shortest({ Effect::Net, Effect::Env }) == EffectSet { Effect::Env, Effect::Net });
 }
 
@@ -81,4 +82,29 @@ TEST_CASE("Effects.sets")
     CHECK(both.isSubsetOf(both));
     CHECK(EffectSet {}.isSubsetOf({}));
     CHECK_FALSE(both.isSubsetOf({ Effect::Net }));
+}
+
+TEST_CASE("Effects.the_lowest_level_of_a_lock_belongs_to_shared")
+{
+    auto const none = EffectSet { Effect::Shared };
+    auto const ten = EffectSet::locksFrom(10);
+    auto const twenty = EffectSet::locksFrom(20);
+    CHECK(toString(none) == "shared");
+    CHECK(toString(ten | EffectSet { Effect::Console }) == "console, shared 10");
+    CHECK((ten | twenty) == ten);
+    CHECK((ten | none) == ten);
+    // Whoever may take locks from 10 on may take one with 20, but not the other way round.
+    CHECK(twenty.isSubsetOf(ten));
+    CHECK(none.isSubsetOf(twenty));
+    CHECK_FALSE(ten.isSubsetOf(twenty));
+    CHECK_FALSE(ten.isSubsetOf(none));
+    CHECK((twenty - ten).empty());
+    CHECK((ten - twenty) == ten);
+    CHECK((ten - none) == ten);
+    CHECK((none - ten).empty());
+    CHECK((ten - EffectSet {}) == ten);
+    CHECK((EffectSet { Effect::Console } - ten) == EffectSet { Effect::Console });
+    CHECK_FALSE((ten - EffectSet { Effect::Shared }).lowestLock() == std::nullopt);
+    CHECK((EffectSet { Effect::Shared, Effect::Console } - EffectSet { Effect::Shared }).lowestLock()
+          == std::nullopt);
 }

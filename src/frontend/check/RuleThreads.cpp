@@ -17,6 +17,7 @@
 #include <frontend/check/OwnTypes.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/syntax/Parentheses.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::frontend
@@ -86,15 +87,6 @@ namespace
         return std::move(definitions.byName);
     }
 
-    /// @return An expression without the parentheses around it.
-    [[nodiscard]] syntax::Expr const& withoutParentheses(syntax::Expr const& expr)
-    {
-        auto const* inner = &expr;
-        while (auto const* const paren = std::get_if<syntax::Paren>(&inner->node))
-            inner = paren->inner.get();
-        return *inner;
-    }
-
     /// Looks at each use of a function that runs others on other threads. What such a thread gets and gives
     /// is copied, so it can only be plain data.
     class Threads: public RuleWalk
@@ -115,12 +107,13 @@ namespace
         {
             // The last argument of `xs |> Thread.map f` stands in front.
             if (binary.op == syntax::BinaryOp::Pipe)
-                _piped.insert(withoutParentheses(*binary.right).id);
+                _piped.insert(syntax::withoutParentheses(*binary.right).id);
         }
 
         void found(syntax::Expr const& expr, syntax::Call const& call)
         {
-            auto const& callee = withoutParentheses(*call.callee);
+            auto const& callee = syntax::withoutParentheses(*call.callee);
+            checkLock(callee);
             auto const* const function = threadFunction(callee);
             if (function == nullptr)
                 return;
@@ -138,7 +131,7 @@ namespace
             }
             checkTypes(callee, *function);
             for (auto const& argument: call.arguments | std::views::take(needed))
-                checkFunction(withoutParentheses(*argument), function->name);
+                checkFunction(syntax::withoutParentheses(*argument), function->name);
         }
 
         void found(syntax::Expr const& expr, syntax::Name const& /*node*/) { checkUse(expr); }
@@ -161,6 +154,9 @@ namespace
                     [&](typedtree::NamedType const& named) {
                         auto const* const known =
                             named.module == BuiltinModule ? _input.catalogue.findType(named.name) : nullptr;
+                        // Only the number of a lock is copied.
+                        if (named.module == BuiltinModule && named.name == LockName)
+                            return std::string {};
                         auto const isHidden = known != nullptr && known->declaration == nullptr;
                         return isHidden || _ownTypes(type) ? std::format("a '{}'", named.name)
                                                            : std::string {};
@@ -181,6 +177,27 @@ namespace
                 builtin == nullptr ? nullptr : _input.catalogue.findFunction(builtin->name);
             return function != nullptr && function->runsOn == syntax::RunsOn::OtherThreads ? function
                                                                                            : nullptr;
+        }
+
+        /// Checks what a lock guards, which is copied to whoever takes it.
+        /// @param callee What is called.
+        void checkLock(syntax::Expr const& callee)
+        {
+            auto const& targets = _input.file.resolved.targets;
+            auto const target = targets.find(callee.id);
+            auto const* const builtin =
+                target == targets.end() ? nullptr : std::get_if<BuiltinRef>(&target->second);
+            if (builtin == nullptr || !builtin->name.starts_with(std::format("{}.", LockName)))
+                return;
+            // What a lock guards is the first type variable of all these functions.
+            auto const arguments = _input.file.typeArguments.find(callee.id);
+            if (arguments == _input.file.typeArguments.end() || arguments->second.empty()
+                || !_uncopied.canHold(arguments->second.front()))
+                return;
+            _reports.error(
+                callee.range,
+                std::format("a lock can only guard data, but this has {}", heldBy(arguments->second.front())),
+                "guard the data that is needed for it");
         }
 
         /// @return How many functions it takes. They are its first arguments.
@@ -349,6 +366,7 @@ namespace
                 std::string { OnlyData });
         }
 
+        static constexpr auto LockName = std::string_view { "Lock" };
         static constexpr auto OnlyData =
             std::string_view { "only data can be copied: take out what the threads need before" };
 

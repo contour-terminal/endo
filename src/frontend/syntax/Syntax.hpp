@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,8 +53,12 @@ using TypePtr = std::unique_ptr<TypeExpr>;
 /// One effect of a `uses` list, such as `fs.read`.
 struct Effect
 {
-    SourceRange range; ///< Where it stands.
-    std::string name;  ///< Its name.
+    SourceRange range;             ///< Where it stands.
+    std::string name;              ///< Its name.
+    std::optional<uint32_t> level; ///< The number behind it, as in `shared 10`.
+
+    /// @return It as it is written.
+    [[nodiscard]] std::string text() const { return level ? std::format("{} {}", name, *level) : name; }
 };
 
 /// `uses fs.read, net`, or `uses none`

@@ -129,6 +129,7 @@ struct EffectMismatch
         /// function that uses a ref is wrong as well.
         Kept,
         Thread, ///< It runs on another thread, where nobody may change what others see.
+        Lock,   ///< It runs while a lock is held.
     };
 
     /// Why it does not fit.

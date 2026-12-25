@@ -27,6 +27,7 @@ namespace
     constexpr auto KeepsWord = std::string_view { "keeps" };
     constexpr auto NewWord = std::string_view { "new" };
     constexpr auto NothingWord = std::string_view { "nothing" };
+    constexpr auto SharedWord = std::string_view { "shared" };
     constexpr auto CrossesWord = std::string_view { "crosses" };
     constexpr auto ClosedWord = std::string_view { "closed" };
     constexpr auto ByWord = std::string_view { "by" };
@@ -89,6 +90,11 @@ void Parser::parseNativeItem(NativesFile& file)
         {
             file.hiddenTypes.push_back(parseHiddenType());
         }
+    }
+    else if (peek().text == SharedWord && isFollowedBy(Follower::TypeWord))
+    {
+        file.hiddenTypes.push_back(parseHiddenType());
+        file.hiddenTypes.back().isOwned = false;
     }
     else if (peek().word != Word::Type)
     {
@@ -172,11 +178,11 @@ ClosedType Parser::parseClosedType()
     return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
 }
 
-/// `own type Name<'a>`
+/// `own type Name<'a>` or `shared type Name<'a>`
 HiddenType Parser::parseHiddenType()
 {
     auto const start = peek().range;
-    take(); // the `own`
+    take(); // the `own` or `shared`
     take(); // the `type`
     auto name = parseIdentifier("the name of the type");
     auto parameters =

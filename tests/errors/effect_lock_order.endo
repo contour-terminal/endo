@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Locks are taken in the order of their levels, also through other functions
+# expect-error: 'Lock.read' runs this while it holds the lock with level 20, so it cannot take one with level 10
+# mode: check
+
+uses console, shared 10
+
+let stock = Lock.at 10 0
+let journal = Lock.at 20 [""]
+
+let sell (item: str): i64 = Lock.read stock (fun count -> count + byte_length item)
+let again (item: str): i64 = sell item
+
+println (Lock.read journal (fun lines -> lines |> map again |> sum))

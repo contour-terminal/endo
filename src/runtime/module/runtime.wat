@@ -272,6 +272,15 @@
   ;; Ends a work, also one that is not complete: when it returns, no call of it runs any more.
   (import "host" "thread_end" (func $host_thread_end (param $work i32)))
 
+  ;; The locks of a program: ../Locks.hpp. What one guards is as `copied_out` writes it. Results: a LockRefusal, or 0;
+  ;; and what the lock guards.
+  (import "host" "lock_make" (func $host_lock_make (param $content (ref array)) (param $level i64) (result i64)))
+  (import "host" "lock_take" (func $host_lock_take (param $lock i64) (result i32 (ref array))))
+  ;; Gives the lock back that was taken last: as it was, with another content, or broken.
+  (import "host" "lock_leave" (func $host_lock_leave (param $lock i64)))
+  (import "host" "lock_change" (func $host_lock_change (param $lock i64) (param $content (ref array))))
+  (import "host" "lock_break" (func $host_lock_break (param $lock i64)))
+
   ;; Counts the calls of `recover`, from 1. A trap leaves the marks of all that was going on behind, as in a
   ;; $lazy; that they name an earlier era tells that they no longer hold.
   (global $era (mut i32) (i32.const 1))
@@ -3049,6 +3058,65 @@
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (br $next)))
     (call $copied_out (local.get $values) (local.get $known)))
+
+  ;; ---- Locks
+
+  ;; A lock with a level and what it guards.
+  (func (export "lock_make") (param $level i64) (param $value eqref) (param $kinds (ref $kinds))
+    (result (ref $object_number))
+    ;; A level out of range is a RuntimeCheck.
+    (if (i64.gt_u (local.get $level) (i64.const 4294967294))
+      (then (throw $failure (i32.const -1) (i32.const 4))))
+    (struct.new $object_number
+      ;; ObjectFormId::Lock
+      (ref.as_non_null (array.get $descriptors (global.get $descriptors) (i32.const 14)))
+      (call $host_lock_make
+        (call $copied_out (array.new_fixed $arguments 1 (local.get $value)) (local.get $kinds))
+        (local.get $level))))
+
+  ;; Takes a lock. What it guards.
+  (func $lock_take (param $lock i64) (param $kinds (ref $kinds)) (result eqref)
+    (local $refusal i32) (local $code (ref array))
+    (call $host_lock_take (local.get $lock))
+    (local.set $code) (local.set $refusal)
+    ;; LockRefusal and RuntimeCheck: broken, wrong order.
+    (if (local.get $refusal)
+      (then (throw $failure (i32.const -1) (i32.add (local.get $refusal) (i32.const 1)))))
+    (array.get $arguments (call $copied_in (local.get $code) (local.get $kinds)) (i32.const 0)))
+
+  ;; `Lock.read`. The function gets a copy, so the lock is free again before it runs.
+  (func (export "lock_read")
+    (param $lock (ref $object_number)) (param $function (ref $function)) (param $kinds (ref $kinds)) (result eqref)
+    (local $number i64) (local $value eqref)
+    (local.set $number (struct.get $object_number 1 (local.get $lock)))
+    (block $threw (result exnref)
+      (try_table (catch_all_ref $threw)
+        (local.set $value (call $lock_take (local.get $number) (local.get $kinds))))
+      (call $host_lock_leave (local.get $number))
+      (return
+        (call $apply_many (local.get $function) (array.new_fixed $arguments 1 (local.get $value)))))
+    ;; Nothing was changed. If the lock was not taken, this does nothing.
+    (call $host_lock_leave (local.get $number))
+    (throw_ref))
+
+  ;; `Lock.change`. The function gets a cell with the value.
+  (func (export "lock_change")
+    (param $lock (ref $object_number)) (param $function (ref $function)) (param $kinds (ref $kinds)) (result eqref)
+    (local $number i64) (local $cell (ref $ref)) (local $result eqref)
+    (local.set $number (struct.get $object_number 1 (local.get $lock)))
+    (block $threw (result exnref)
+      (try_table (catch_all_ref $threw)
+        (local.set $cell
+          (struct.new $ref (call $lock_take (local.get $number) (local.get $kinds)) (i32.const 0)))
+        (local.set $result
+          (call $apply_many (local.get $function) (array.new_fixed $arguments 1 (local.get $cell))))
+        (call $host_lock_change (local.get $number)
+          (call $copied_out
+            (array.new_fixed $arguments 1 (struct.get $ref $content (local.get $cell))) (local.get $kinds))))
+      (return (local.get $result)))
+    ;; If the lock was not taken, this does nothing.
+    (call $host_lock_break (local.get $number))
+    (throw_ref))
 
   ;; ---- For the host
 

@@ -24,7 +24,7 @@ namespace endo::frontend
 /// effect that is lost is noticed by nobody, so no place may take "nothing" instead.
 inline constexpr auto NotKnownEffects = typedtree::EffectSet {
     typedtree::Effect::Process, typedtree::Effect::State, typedtree::Effect::Gc, typedtree::Effect::Threads
-};
+} | typedtree::EffectSet::locksFrom(0);
 
 /// What happens when one `->` of a type is passed.
 struct LatentEffects

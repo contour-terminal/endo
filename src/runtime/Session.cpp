@@ -118,6 +118,9 @@ namespace
         std::function<codegen::TableDescription const*(int32_t module, int32_t table)> findTable;
         std::optional<commands::Services> commands;
         MadeFunction madeFunction; ///< See HostServices.
+        HeldLocks heldLocks;       ///< See HostServices.
+        /// Those of the first session if this one is for another thread. Changed only before anything runs.
+        std::shared_ptr<Locks> locks = std::make_shared<Locks>();
         std::function<std::optional<ThreadPlace>(int32_t module, int32_t place)> findThreadPlace;
         /// As many as there are processors, with the thread of the session.
         Threads threads { std::max(std::thread::hardware_concurrency(), 1U) - 1 };
@@ -510,6 +513,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .findTable = state->hostSide->findTable,
         .findCommand = state->hostSide->findCommand,
         .threads = state->hostSide->threads,
+        .locks = state->hostSide->locks,
+        .heldLocks = state->hostSide->heldLocks,
         .madeFunction = state->hostSide->madeFunction,
         .findThreadPlace = state->hostSide->findThreadPlace,
         .commands = state->hostSide->commands,
@@ -520,6 +525,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
             functions.push_back(std::move(native.function));
     };
     functions.append_range(threadFunctions());
+    functions.append_range(lockFunctions());
     addNatives(pureFunctions());
     addNatives(promptNatives());
     if (options.library != nullptr)
@@ -938,6 +944,8 @@ std::expected<void, std::string> Session::State::resetRuntime()
 std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error,
                                                                natives::Files::Handle firstFile)
 {
+    // Nobody else gives them back, and those who wait for one have to learn it.
+    hostSide->locks->breakFrom(hostSide->heldLocks);
     // No cleanup has run, so nobody else closes them.
     if (hostSide->library)
         hostSide->library->files.closeFrom(firstFile);
@@ -1098,16 +1106,25 @@ class ThreadHost final: public Host
 class SessionWorker final: public ThreadWorker
 {
   public:
-    explicit SessionWorker(SessionHost& host): _host { host } {}
+    /// @param host Where to write.
+    /// @param locks Those of the session that the calls come from.
+    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks):
+        _host { host }, _locks { std::move(locks) }
+    {
+    }
 
     /// Has to be called once before call().
     /// @param make See Session::provideThreads().
     /// @return Whether there is a session now.
     [[nodiscard]] bool start(std::function<std::expected<ThreadSession, std::string>(Host&)> const& make)
     {
-        if (auto session = make(_host))
-            _session.emplace(*std::move(session));
-        return _session.has_value();
+        auto session = make(_host);
+        if (!session)
+            return false;
+        _session.emplace(*std::move(session));
+        // Nothing has made a lock yet: modules cannot.
+        _session->session._state->hostSide->locks = _locks;
+        return true;
     }
 
     [[nodiscard]] ThreadEnding call(std::shared_ptr<ThreadFunction const> const& function,
@@ -1120,6 +1137,7 @@ class SessionWorker final: public ThreadWorker
 
   private:
     ThreadHost _host;
+    std::shared_ptr<Locks> _locks;
     std::optional<ThreadSession> _session;
 };
 
@@ -1127,8 +1145,9 @@ void Session::provideThreads(std::function<std::expected<ThreadSession, std::str
 {
     _state->hostSide->threads.provideWorkers(
         [makeSession = std::move(make),
-         &outside = _state->hostSide->host]() -> std::unique_ptr<ThreadWorker> {
-            auto worker = std::make_unique<SessionWorker>(outside);
+         &outside = _state->hostSide->host,
+         locks = _state->hostSide->locks]() -> std::unique_ptr<ThreadWorker> {
+            auto worker = std::make_unique<SessionWorker>(outside, locks);
             if (!worker->start(makeSession))
                 return nullptr;
             return worker;

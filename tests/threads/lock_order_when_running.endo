@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A level that the source does not show is compared when the program runs
+# expect: 1
+# expect:
+# expect-exit: 1
+# mode: check
+
+uses console, shared 0
+
+let first = Lock.at 5 1
+let second = Lock.at 5 2
+
+let both (a: Lock<i64>) (b: Lock<i64>): i64 =
+    Lock.change a (fun (x: mut i64) -> Lock.read b (fun y -> x + y))
+
+println (Lock.read first (fun x -> x))
+println (both first second)
