@@ -78,11 +78,21 @@ struct TypeVariable
     auto operator<=>(TypeVariable const&) const = default;
 };
 
+/// What a function does with the value that a parameter gets.
+enum class Passing : uint8_t
+{
+    Look,   ///< `x: T`: it is lent for the time of the call, and only looked at.
+    Change, ///< `x: mut T`: it is lent, and can be changed.
+    Take,   ///< `x: own T`: it is handed over for good.
+};
+
 /// A function of one parameter. Functions of several parameters are curried.
 struct FunctionType
 {
     TypeId parameter {}; ///< The type of the parameter.
     TypeId result {};    ///< The type of the result, which may be a function again.
+    /// Only for the front end, which checks it. In a tree it is always Look.
+    Passing passing {};
     auto operator<=>(FunctionType const&) const = default;
 };
 

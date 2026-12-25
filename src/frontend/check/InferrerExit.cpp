@@ -8,6 +8,7 @@
 #include <utility>
 #include <variant>
 
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/Inferrer.hpp>
 
 /// What can fail: `?`, `?|`, `?.`, `try`, and values that must be closed.
@@ -329,14 +330,26 @@ void Inferrer::visit(syntax::Expr const& /*expr*/, syntax::TryFinally const& nod
 // }}}
 // {{{ Values that must be closed
 
+bool Inferrer::isClosed(TypeName const& type) const
+{
+    if (type.module == BuiltinModule)
+    {
+        auto const* const known = _catalogue.findType(type.name);
+        return known != nullptr && !known->closedBy.empty();
+    }
+    if (type.module.empty())
+        return _closedTypes.contains(type.name);
+    return std::ranges::any_of(reachableModules(_imported), [&](ModuleInterface const* module) {
+        auto const known = module->types.find(type.name);
+        return module->name == type.module && known != module->types.end() && known->second.kind.has_value();
+    });
+}
+
 void Inferrer::checkClosable(syntax::Let const& let, syntax::Pattern const& pattern, TermId type)
 {
     auto const isClosable = [&](TermId id) {
         auto const plain = _aliases.plain(id);
-        if (_unifier.kind(plain) != TermKind::Named || _unifier.nameOf(plain).module != BuiltinModule)
-            return false;
-        auto const* const known = _catalogue.findType(_unifier.nameOf(plain).name);
-        return known != nullptr && !known->closedBy.empty();
+        return _unifier.kind(plain) == TermKind::Named && isClosed(_unifier.nameOf(plain));
     };
     auto const kind = _unifier.kind(type);
     if (kind == TermKind::Any || isClosable(type))

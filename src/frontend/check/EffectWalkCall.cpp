@@ -565,6 +565,7 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Lambda con
                     return shape;
             return std::nullopt;
         });
+        finishParameters(node.parameters);
         result = resultOf(*node.body, typeOf(node.body->id), [&] { return walk(*node.body); });
         if (name)
             countRecursion(name->first, expr.range);
@@ -855,6 +856,8 @@ EffectWalk::Value EffectWalk::assign(syntax::Expr const& expr, syntax::Binary co
         return {};
     auto const value = walk(*node.right).shape;
     auto const& left = *node.left;
+    if (auto const old = _ownership.ends.replaced.find(expr.id); old != _ownership.ends.replaced.end())
+        countFinishing(finisherOf(old->second), nameOf(left), left.range);
     auto const* const target = targetOf(left.id);
     auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
     if (builtin != nullptr && _catalogue.findProperty(builtin->name) != nullptr)
@@ -986,6 +989,7 @@ void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
         values.emplace_back(walk(*arm.body).shape, arm.body->range);
         if (auto const* const end = _ownership.findArm(arm.pattern->id))
             finishValues(*arm.pattern, end->finishes);
+        finishNames(*arm.pattern);
     }
 }
 

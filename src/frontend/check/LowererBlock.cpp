@@ -81,9 +81,15 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
         }
 
     // A call is no tail call if something is closed after it.
-    auto const isUse = [](syntax::StmtPtr const& statement) {
+    auto const isUse = [&](syntax::StmtPtr const& statement) {
         auto const* const let = std::get_if<syntax::Let>(&statement->node);
-        return let != nullptr && let->kind == syntax::LetKind::Use;
+        return let != nullptr
+               && (let->kind == syntax::LetKind::Use
+                   || std::ranges::any_of(let->bindings, [&](auto const& binding) {
+                          return std::ranges::any_of(namesOf(*binding.target), [&](auto const* name) {
+                              return endOf(*name).has_value();
+                          });
+                      }));
     };
     if (!cleanup.empty() || std::ranges::any_of(statements, isUse))
         position = Position::Inner;
@@ -198,11 +204,13 @@ void Lowerer::local(syntax::Stmt const& statement, syntax::Let const& let, OpenB
         auto const range = all.size() == 1 ? statement.range : all[index].range;
         if (!deferGeneric(all.subspan(index, 1), range, let.recursion, block))
         {
+            auto const& name = *all[index].target;
+            auto const flag = addFlag(name, block.statements.back());
             auto const local = letValue(let, all[index], range, block);
-            if (let.kind != syntax::LetKind::Use)
+            if (let.kind != syntax::LetKind::Use && !endOf(name))
                 continue;
             if (auto const close = _uses.closingFunctionOf(_body.locals.at(std::to_underlying(local)).type))
-                block.cleanup.push_back({ .local = local, .close = *close });
+                block.cleanup.push_back({ .local = local, .close = *close, .when = flag });
         }
     }
 }
@@ -233,24 +241,23 @@ ExprId Lowerer::rightSide(syntax::Binding const& binding)
     return add(typedtree::BlockExpr {}, type, binding.body->range, std::move(statements));
 }
 
-ExprId Lowerer::assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses)
+ExprId Lowerer::assignedValue(ExprId value, syntax::Clauses const* clauses, SourceRange range)
 {
     auto const isOfType = [](syntax::Clause const& clause) {
         return clause.self.has_value();
     };
-    auto const lowered = lower(value);
     if (clauses == nullptr || std::ranges::none_of(clauses->conditions, isOfType))
-        return lowered;
-    auto const type = _tree.expr(lowered).type;
+        return value;
+    auto const type = _tree.expr(value).type;
     auto const local = newLocal(type);
-    auto statements = std::vector { add(
-        typedtree::LetExpr { .local = local, .name = {} }, _unit, value.range, { lowered }) };
+    auto statements =
+        std::vector { add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value }) };
     auto const outside = std::exchange(_clauseResult, local);
     for (auto const& clause: clauses->conditions | std::views::filter(isOfType))
-        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Where, value.range));
+        statements.push_back(checkOf(*clause.condition, typedtree::MarkKind::Where, range));
     _clauseResult = outside;
-    statements.push_back(localAt(local, value.range));
-    return add(typedtree::BlockExpr {}, type, value.range, std::move(statements));
+    statements.push_back(localAt(local, range));
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
 }
 
 void Lowerer::addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop)
@@ -372,6 +379,7 @@ LocalId Lowerer::letParts(syntax::Let const& let,
     auto const isMutable = let.kind == syntax::LetKind::Mutable;
     for (auto const* const name: found)
     {
+        auto const flag = addFlag(*name, block.statements.back());
         auto const& text = std::get<syntax::NamePattern>(name->node).name;
         auto names = PatternNames { .areCopies = true, .only = text, .copies = {}, .locals = {} };
         auto const parts = pattern(*binding.target, names);
@@ -383,6 +391,11 @@ LocalId Lowerer::letParts(syntax::Let const& let,
             _unit,
             name->range,
             { content }));
+        if (endOf(*name))
+            if (auto const close = _uses.closingFunctionOf(_body.locals.back().type))
+                block.cleanup.push_back({ .local = LocalId { static_cast<uint32_t>(_body.locals.size() - 1) },
+                                          .close = *close,
+                                          .when = flag });
     }
     return whole;
 }
@@ -642,7 +655,7 @@ ExprId Lowerer::roundOf(syntax::Stmt const& statement, syntax::For const& loop)
     // In the tree, a block closes only what it binds itself.
     auto children = std::vector<ExprId> {};
     auto cleanup = std::vector<typedtree::LocalCleanup> {};
-    for (auto const& [element, close]: cleanupOf(finished->second))
+    for (auto const& [element, close, when]: cleanupOf(finished->second))
     {
         auto const value = localAt(element, loop.pattern->range);
         auto const local = newLocal(_tree.expr(value).type);

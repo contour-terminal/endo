@@ -180,8 +180,15 @@ class Unifier
     /// @param kind Not Variable, Rigid, Any, Primitive or Named.
     [[nodiscard]] TermId make(TermKind kind, std::vector<TermId> parts);
 
+    /// @param passing What it does with its argument. Two functions that differ in it have different types.
     /// @return A function of one parameter.
-    [[nodiscard]] TermId function(TermId parameter, TermId result);
+    [[nodiscard]] TermId function(TermId parameter,
+                                  TermId result,
+                                  typedtree::Passing passing = typedtree::Passing::Look);
+
+    /// @param id A Function.
+    /// @return What it does with its argument.
+    [[nodiscard]] typedtree::Passing passingOf(TermId id) const;
 
     /// @return A declared type.
     [[nodiscard]] TermId named(TypeName const& name, std::vector<TermId> arguments);
@@ -290,7 +297,7 @@ class Unifier
         TermKind kind {};                  ///< What it is.
         typedtree::Primitive primitive {}; ///< For Primitive.
         bool isClosed = false;             ///< Whether it has no variable and no Any in it.
-        uint32_t detail = 0;               ///< The index in _variables or _names.
+        uint32_t detail = 0;               ///< The index in _variables or _names; for a Function its Passing.
         std::vector<TermId> parts;         ///< Its parts.
         TermSize size;                     ///< Its size, if it is closed.
     };

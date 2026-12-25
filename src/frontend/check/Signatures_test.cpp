@@ -49,7 +49,7 @@ namespace
     for (auto const& each: file.diagnostics)
         if (each.severity == Severity::Error)
             return std::format("{}:{} {}", each.range.line, each.range.column, each.message);
-    auto const text = signaturesOf(file, builtInLibrary().catalogue);
+    auto const text = signaturesOf(file);
     auto const header = std::format("{}\n", SignatureHeader);
     REQUIRE(text.starts_with(header));
     return text.substr(header.size());
@@ -425,7 +425,7 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
     auto file = examined(Source);
     REQUIRE(file.typed.effects.has_value());
     file.typed.effects.reset();
-    auto const text = signaturesOf(file, builtInLibrary().catalogue);
+    auto const text = signaturesOf(file);
     CHECK(text
           == std::format("{}\n"
                          "# Whether the code that runs at the import ends waits for a proof.\n\n"
@@ -446,7 +446,7 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
 
 TEST_CASE("Signatures: which files were written by the command", "[frontend][signatures]")
 {
-    CHECK(hasSignatureHeader(signaturesOf(examined(""), builtInLibrary().catalogue)));
+    CHECK(hasSignatureHeader(signaturesOf(examined(""))));
     CHECK(hasSignatureHeader(std::format("{}\r\nval a : i64\r\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("{} Or do.\n", SignatureHeader)));
     CHECK_FALSE(hasSignatureHeader(std::format("\n{}\n", SignatureHeader)));
@@ -475,7 +475,7 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             continue;
         ++count;
         INFO(program.name);
-        auto const text = signaturesOf(file, builtInLibrary().catalogue);
+        auto const text = signaturesOf(file);
         INFO(text);
         CHECK(text.ends_with('\n'));
         CHECK_FALSE(text.contains("type is not known"));
@@ -634,6 +634,5 @@ TEST_CASE("Signatures: the last definition of each name of a session", "[fronten
                                                "let private old = 2\n" };
     auto const file = examined(Source, {}, "/init.endo");
     REQUIRE(file.typed.resolved.kind == endo::typedtree::FileKind::Session);
-    CHECK(signaturesOf(file, builtInLibrary().catalogue)
-          == std::format("{}\n\nval f : (s: str) -> str\n", SignatureHeader));
+    CHECK(signaturesOf(file) == std::format("{}\n\nval f : (s: str) -> str\n", SignatureHeader));
 }

@@ -178,9 +178,14 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
                                 .value = refOrNullTo(module.runtimeType("cell")),
                                 .runtimeType = "cell" };
     if (isOpaque(module, type))
+    {
+        // The host makes a FileHandle, as an object with a number.
+        auto const* const name =
+            std::get<typedtree::NamedType>(type).name == "Buffer" ? "growing" : "object_number";
         return Representation { .layout = Object,
-                                .value = refTo(module.runtimeType("object_number")),
-                                .runtimeType = "object_number" };
+                                .value = refTo(module.runtimeType(name)),
+                                .runtimeType = name };
+    }
     // Not by its forms: a union can have none, and this is asked for every expression.
     if (hasCases(module, type))
         return Representation { .layout = Object,

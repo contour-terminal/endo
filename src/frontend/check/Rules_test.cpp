@@ -64,6 +64,23 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "1:6 a 'Node' can reach itself through 'next', so counting alone would never free it -> "
                  "write 'gc type Node', or refer to others by a number or a name",
       .right = "gc type Node = { name: str; next: ref<option<Node>> }" },
+    // Whatever holds a value with one owner has one owner, too.
+    { .wrong = "module J =\n    let close (j: own J): unit = ()\ntype J closed by J.close = { n: i64 }",
+      .message =
+          "only a value with one owner can be closed at the end of its name -> write: own type J closed by …",
+      .right = "module J =\n    let close (j: own J): unit = ()\nown type J closed by J.close = { n: i64 }" },
+    { .wrong = "own type T = { n: i64 }\ntype P = { t: T }",
+      .message = "'t' of 'P' has one owner, so a 'P' has one, too -> write 'own type P'",
+      .right = "own type T = { n: i64 }\nown type P = { t: T }" },
+    { .wrong = "own type T = { n: i64 }\ntype P = | A of list<T> | B",
+      .message = "a part of 'P' has one owner, so a 'P' has one, too",
+      .right = "own type T = { n: i64 }\nown type P = | A of list<T> | B" },
+    { .wrong = "own type T = { n: i64 }\ngc type N = { t: T; next: ref<option<N>> }",
+      .message = "'t' of 'N' has one owner, but nobody knows when a value of a 'gc' type ends",
+      .right = "own type T = { n: i64 }\ngc type N = { t: i64; next: ref<option<N>> }" },
+    { .wrong = "own type T = { n: i64 }\nlet f () = ref (Some { n = 1 })",
+      .message = "a 'ref' can be shared, so it cannot hold a value with one owner",
+      .right = "own type T = { n: i64 }\nlet f () = Some { n = 1 }" },
     { .wrong = "gc type Tree = { label: ref<str>; children: list<Tree> }",
       .message = "1:1 a 'Tree' cannot reach itself through a ref, so it needs no 'gc' -> write: type Tree = ",
       .right = "type Tree = { label: ref<str>; children: list<Tree> }" },
@@ -198,7 +215,7 @@ constexpr auto Samples = std::to_array<Sample>({
     // `let mut` in functions
     { .wrong =
           "let f (xs: list<f64>) =\n    let mut k = 2.0\n    k <- k + 1.0\n    map (fun x -> x * k + k) xs",
-      .message = "4:23 a function inside of its block cannot use the 'let mut' 'k' -> use a 'ref'",
+      .message = "4:23 a function inside of its block cannot use the variable 'k' -> use a 'ref'",
       .right = "let f (xs: list<f64>) =\n    let mut k = 2.0\n    k <- k + 1.0\n    let last = k\n"
                "    map (fun x -> x * last) xs" },
     { .wrong = "let f () =\n    let mut k = 2\n    let add x = x + k\n    add 1",
@@ -404,16 +421,16 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong =
           "let f () =\n    let mut k = 2\n    let xs: list<(i64 where self > k)> = [3]\n    k <- 4\n    xs",
       .message =
-          "3:36 the condition of an element cannot use the 'let mut' 'k' -> keep its value in a 'let' in "
+          "3:36 the condition of an element cannot use the variable 'k' -> keep its value in a 'let' in "
           "front of it, and use that",
       .right = "let f () =\n    let mut k = 2\n    let least = k\n"
                "    let xs: list<(i64 where self > least)> = [3]\n    k <- 4\n    xs" },
     // Comprehensions
     { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys -> force (lazy (y + n))]",
-      .message = "3:38 a function inside of its block cannot use the 'let mut' 'n' -> use a 'ref'",
+      .message = "3:38 a function inside of its block cannot use the variable 'n' -> use a 'ref'",
       .right = "let f ys =\n    let mut n = 0\n    [for y in ys when y > n -> { n <- n + 1; y + n }]" },
     { .wrong = "let f xs =\n    let mut n = [1]\n    map (fun x -> [for y in n -> x + y]) xs",
-      .message = "a function inside of its block cannot use the 'let mut' 'n'",
+      .message = "a function inside of its block cannot use the variable 'n'",
       .right = "let f ys =\n    let mut n = [1]\n    n <- [2]\n    [for y in ys -> for z in n -> y + z]" },
     { .wrong = "for x in [1] do println [for y in [x] -> { if y > 1 then break; y }]",
       .message = "'break' cannot leave a comprehension -> use a 'for' loop in place of it",

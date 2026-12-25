@@ -86,6 +86,8 @@ TermId TypeAliases::withParts(TermId type, Replacement const& replacement) const
         parts.front() = old.front();
     if (std::ranges::equal(parts, old, {}, {}, [&](TermId part) { return _unifier.resolve(part); }))
         return type;
+    if (kind == TermKind::Function)
+        return _unifier.function(parts[0], parts[1], _unifier.passingOf(type));
     return kind == TermKind::Named ? _unifier.named(TypeName { _unifier.nameOf(type) }, std::move(parts))
                                    : _unifier.make(kind, std::move(parts));
 }
@@ -210,6 +212,8 @@ bool TypeAliases::fitParts(TermId expected, TermId actual) const
             && (kind != TermKind::Named || _unifier.nameOf(wanted) == _unifier.nameOf(given));
         if (isSameKind && kind == TermKind::Function)
         {
+            if (_unifier.passingOf(wanted) != _unifier.passingOf(given))
+                return false;
             // A function that takes more than what is needed can be used.
             todo.emplace_back(_unifier.part(given, 0), _unifier.part(wanted, 0));
             todo.emplace_back(_unifier.part(wanted, 1), _unifier.part(given, 1));

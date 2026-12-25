@@ -127,6 +127,12 @@ TEST_CASE("StrictFormatter: expressions", "[format]")
             "}\n",
         },
         { "marked type", "gc   type N = {a:i64}\n", "gc type N = { a: i64 }\n" },
+        { "owned type",
+          "own  type N   closed  by  N.close = {mut  a:i64;b:str}\n",
+          "own type N closed by N.close = { mut a: i64; b: str }\n" },
+        { "passing",
+          "let f (a:own  T) (b:mut T) (g:own T->(n:mut i64)->unit) = f (mut  a.b[1]) b\n",
+          "let f (a: own T) (b: mut T) (g: own T -> (n: mut i64) -> unit) = f (mut a.b[1]) b\n" },
         { "union", "type S =\n  | C of radius:i64\n  | E\n", "type S =\n    | C of radius: i64\n    | E\n" },
         { "try", "try\n  f ()\nfinally\n  g ()\n", "try\n    f ()\nfinally\n    g ()\n" },
     });

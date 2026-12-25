@@ -296,6 +296,10 @@ namespace
                     _result.misread.push_back(statement->range);
                 _errors.unmute();
             }
+            // The function takes a value of the type, so it stands behind it.
+            for (auto const& statement: statements)
+                if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                    walk(type->closing);
         }
 
         template <typename Node>

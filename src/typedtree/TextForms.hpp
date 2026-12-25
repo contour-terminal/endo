@@ -464,10 +464,14 @@ inline constexpr auto FormOf<RecName> =
     form(std::tuple { Binds { &RecName::local }, Plain { &RecName::name } });
 template <>
 inline constexpr auto FormOf<LocalCleanup> =
-    form(std::tuple { Plain { &LocalCleanup::local }, Plain { &LocalCleanup::close } });
+    form(std::tuple { Plain { &LocalCleanup::local },
+                      Plain { &LocalCleanup::close },
+                      OptionalClause { .name = "when", .member = &LocalCleanup::when } });
 template <>
 inline constexpr auto FormOf<BindingCleanup> =
-    form(std::tuple { Plain { &BindingCleanup::binding }, Plain { &BindingCleanup::close } });
+    form(std::tuple { Plain { &BindingCleanup::binding },
+                      Plain { &BindingCleanup::close },
+                      OptionalClause { .name = "when", .member = &BindingCleanup::when } });
 
 // }}}
 // {{{ declarations

@@ -2,10 +2,15 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace endo::frontend
 {
+
+/// What the name of a file ends with that describes what the runtime implements. All others are written in
+/// Endo.
+inline constexpr auto NativesExtension = std::string_view { ".endoi" };
 
 /// A file that describes or implements built-in functions.
 struct LibraryFile

@@ -368,7 +368,7 @@
         },
         {
           "name": "keyword.other.collected.endo",
-          "match": "(?<![\\w'.])gc(?=[ \\t]+type(?![\\w']))"
+          "match": "(?<![\\w'.])(gc|own)(?=[ \\t]+type(?![\\w']))"
         },
         {
           "name": "keyword.other.assertion.endo",

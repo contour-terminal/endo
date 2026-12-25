@@ -13,7 +13,8 @@ namespace
     using typedtree::TypeId;
 
     /// What messages say about a value of which only the type variable is known.
-    constexpr auto AnyKind = OwnedKind { .finishedBy = {}, .verb = "finish", .participle = "finished" };
+    constexpr auto AnyKind =
+        OwnedKind { .finishedBy = {}, .function = {}, .verb = "finish", .participle = "finished" };
 
     [[nodiscard]] bool isCodeOrOpen(typedtree::Type const& type)
     {
@@ -170,8 +171,7 @@ OwnedKind const& OwnedValues::kindIn(syntax::NodeId node, syntax::NodeId otherwi
 bool OwnedValues::isFinishing(syntax::Expr const& function) const
 {
     auto const* const target = targetOf(functionIn(function).id);
-    auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
-    return builtin != nullptr && _kinds.isFinishing(builtin->name);
+    return target != nullptr && _kinds.isFinishing(*target);
 }
 
 } // namespace endo::frontend

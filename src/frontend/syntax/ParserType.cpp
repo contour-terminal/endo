@@ -63,28 +63,80 @@ TypePtr Parser::parseTypeAnnotation(ArrowMeaning arrow)
     return parseType(arrow);
 }
 
+/// The same for a parameter, whose type can have an `own` or `mut` in front.
+Parser::PassedType Parser::parsePassedAnnotation()
+{
+    auto const ticks = TickScope { *this, TickMeaning::TypeName };
+    take();
+    return parsePassedType(ArrowMeaning::FunctionType);
+}
+
+/// Reads the `own` or `mut` in front of the type of a parameter, if there is one.
+Passing Parser::parsePassing()
+{
+    if (isBoundary(peek()))
+        return Passing::Look;
+    if (peek().word == Word::Mut)
+    {
+        take();
+        return Passing::Change;
+    }
+    auto const& next = _cursor.next();
+    auto const isMark = peek().word == Word::Own && next.word != Word::Where
+                        && (next.isName() || next.kind == Token::RndOpen || next.kind == Token::TypeVar);
+    if (!isMark)
+        return Passing::Look;
+    take();
+    return Passing::Take;
+}
+
 /// Reads a type, and its condition if it has one. A tick has to start a type name.
 /// @param arrow What a `->` behind the type means.
 TypePtr Parser::parseType(ArrowMeaning arrow)
 {
     auto const start = peek().range;
-    auto type = parseUnconditionedType(arrow);
+    auto read = parsePassedType(arrow);
+    failMisplacedPassing(read.passing, start);
+    return std::move(read.type);
+}
+
+/// Reports an `own` or `mut` that is not in front of the type of a parameter.
+/// @param passing What was read.
+/// @param range Where it stands.
+void Parser::failMisplacedPassing(Passing passing, SourceRange const& range)
+{
+    if (passing != Passing::Look && !_failed)
+        fail(range,
+             std::format("'{}' stands only in front of the type of a parameter",
+                         passing == Passing::Take ? "own" : "mut"),
+             passing == Passing::Take ? "leave it out: whoever gets a value from a function owns it" : "");
+}
+
+/// Reads a type, its condition if it has one, and the word in front of it. In `own A -> B`, the word belongs
+/// to the parameter of the function.
+/// @param arrow What a `->` behind the type means.
+Parser::PassedType Parser::parsePassedType(ArrowMeaning arrow)
+{
+    auto read = parseUnconditionedType(arrow);
     if (peek().word != Word::Where || isBoundary(peek()))
-        return type;
-    auto condition = parseTypeCondition(type.get());
-    return make<TypeExpr>(spanFrom(start),
-                          ConditionedType { .base = std::move(type), .condition = std::move(condition) });
+        return read;
+    auto const start = read.type->range;
+    auto condition = parseTypeCondition(read.type.get());
+    read.type = make<TypeExpr>(
+        spanFrom(start), ConditionedType { .base = std::move(read.type), .condition = std::move(condition) });
+    return read;
 }
 
 /// Reads a type without a condition of its own.
 /// @param arrow What a `->` behind the type means.
-TypePtr Parser::parseUnconditionedType(ArrowMeaning arrow)
+Parser::PassedType Parser::parseUnconditionedType(ArrowMeaning arrow)
 {
     auto const start = peek().range;
     auto first = parseFunctionTypeParameter();
     auto const isFunction = arrow == ArrowMeaning::FunctionType && at(Token::Arrow) && !isBoundary(peek());
-    return isFunction || !first.name.empty() ? parseFunctionType(start, std::move(first), arrow)
-                                             : std::move(first.type);
+    if (isFunction || !first.name.empty())
+        return { .passing = Passing::Look, .type = parseFunctionType(start, std::move(first), arrow) };
+    return { .passing = first.passing, .type = std::move(first.type) };
 }
 
 /// Reads the rest of `a -> b -> c uses effects` behind the first type.
@@ -104,6 +156,7 @@ TypePtr Parser::parseFunctionType(SourceRange const& start, FunctionTypeParamete
         fail(last.range,
              "only the parameters of a function type can have names",
              "write the type alone, or as in (x: i64) -> str");
+    failMisplacedPassing(last.passing, last.range);
     type.result = std::move(last.type);
     // In brackets, the effects may stand on a line of their own.
     if (peek().word == Word::Uses && !isLayoutBoundary(peek()))
@@ -116,21 +169,25 @@ FunctionTypeParameter Parser::parseFunctionTypeParameter()
 {
     auto const opening = Opening { .text = "(", .range = peek().range };
     auto name = std::string {};
-    auto type = TypePtr {};
+    auto read = PassedType {};
     if (at(Token::RndOpen) && _cursor.ahead(1).isName() && _cursor.ahead(2).kind == Token::Colon)
     {
         auto const scope = LayoutScope { *this, bracketLayout(Semicolon::EndsElement) };
         take();
         name = peek().text;
         take();
-        type = parseTypeAnnotation();
+        read = parsePassedAnnotation();
         expect(Token::RndClose, "to close", opening);
     }
     else
     {
-        type = parseTypePrimary();
+        read.passing = parsePassing();
+        read.type = parseTypePrimary();
     }
-    return { .range = spanFrom(opening.range), .name = std::move(name), .type = std::move(type) };
+    return { .range = spanFrom(opening.range),
+             .name = std::move(name),
+             .type = std::move(read.type),
+             .passing = read.passing };
 }
 
 /// Reads a type without arrows.

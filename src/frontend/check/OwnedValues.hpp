@@ -86,6 +86,8 @@ class OwnedValues
 
     Catalogue const& _catalogue;
     TypedFile const& _file;
+    /// Those of the catalogue. What a program declares with `closed by` follows the stricter rules of
+    /// Lending.cpp.
     OwnedKinds const& _kinds;
     std::map<std::string_view, ModuleInterface const*> _modules; ///< All that the types can mention.
     HeldTypes _held;                                             ///< Finds values of one of the kinds.

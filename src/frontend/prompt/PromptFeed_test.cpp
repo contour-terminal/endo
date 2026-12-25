@@ -4,7 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <chrono>
+#include <cstddef>
 #include <ranges>
 #include <set>
 #include <string>
@@ -551,26 +551,89 @@ TEST_CASE("PromptFeed: the lines of a here-document", "[frontend][prompt][feed]"
     CHECK(textsOf("cat <<EOF\na\nprintln 1").front().starts_with("incomplete: "));
 }
 
-TEST_CASE("PromptFeed: a long here-document takes no longer for each line", "[frontend][prompt][feed]")
+namespace
+{
+
+/// Counts how much text a PromptFeed has looked at.
+class CountingReader final: public PromptTextReader
+{
+  public:
+    /// @param reader Gives the answers; must outlive this object.
+    explicit CountingReader(PromptTextReader const& reader) noexcept: _reader { reader } {}
+
+    [[nodiscard]] PromptScope const& scope() const noexcept override { return _reader.scope(); }
+
+    [[nodiscard]] PromptView look(std::string_view source) const override
+    {
+        _bytes += source.size();
+        return _reader.look(source);
+    }
+
+    [[nodiscard]] bool goesOnWith(std::string_view source, std::string_view line) const override
+    {
+        _bytes += source.size() + line.size();
+        return _reader.goesOnWith(source, line);
+    }
+
+    /// @return The bytes of all texts together.
+    [[nodiscard]] std::size_t bytes() const noexcept { return _bytes; }
+
+  private:
+    PromptTextReader const& _reader;
+    mutable std::size_t _bytes = 0; ///< Counting is no change of the answers.
+};
+
+} // namespace
+
+TEST_CASE("PromptFeed: the lines of a here-document are looked at once", "[frontend][prompt][feed]")
 {
     if (testing::hasNoHereDocuments())
         return;
     auto files = core::platform::testing::InMemoryFileSystem {};
     auto const frontEnd = PromptFrontEnd { Catalogue::builtIn(), files, {} };
-    auto const timeFor = [&](int lines) {
-        auto feed = PromptFeed { frontEnd };
-        auto const start = std::chrono::steady_clock::now();
-        feed.add("cat <<EOF");
-        CHECK(!feed.next());
-        for ([[maybe_unused]] auto const line: std::views::iota(0, lines))
-        {
-            feed.add("a line of text, as long as such lines are");
-            if (feed.next())
-                FAIL("the text has ended");
-        }
-        return std::chrono::steady_clock::now() - start;
+
+    /// A here-document, right or refused, and what is given out before its text.
+    struct Case
+    {
+        std::string_view start; ///< Its first line.
+        std::size_t texts;      ///< How many texts are given out for it.
     };
-    std::ignore = timeFor(100);
-    // It took 5.6 s for 2,000 lines when each of them was looked at with all lines above it.
-    CHECK(timeFor(100'000) < std::chrono::seconds { 5 });
+
+    for (auto const& [start, expectedTexts]: {
+             Case { .start = "cat <<EOF", .texts = 0 },
+             Case { .start = "cat <<-'EOF' | sort", .texts = 0 },
+             Case { .start = "cat <<A <<EOF", .texts = 0 },
+             Case { .start = "! cat <<EOF", .texts = 1 },
+         })
+    {
+        CAPTURE(start);
+        auto const reader = CountingReader { frontEnd };
+        auto feed = PromptFeed { reader };
+        auto texts = std::size_t { 0 };
+        auto const add = [&](std::string_view line) {
+            feed.add(std::string { line });
+            while (feed.next())
+                ++texts;
+        };
+        add(start);
+        auto const before = reader.bytes();
+        for ([[maybe_unused]] auto const line: std::views::iota(0, 2'000))
+            add("a line of text, with a \\ at its end \\");
+        CHECK(reader.bytes() == before);
+        CHECK(texts == expectedTexts);
+    }
+}
+
+TEST_CASE("PromptFeed: a line like the end word goes on with a refused here-document",
+          "[frontend][prompt][feed]")
+{
+    if (testing::hasNoHereDocuments())
+        return;
+    // Of two, the first word does not end the second text, and what follows is text again.
+    CHECK(textsOf("! cat <<A <<B\nTRACE\nA\nTRACE\nA\nTRACE\nB\necho end")
+          == Texts { "faulty: ! cat <<A <<B", "echo end" });
+    // The word goes on in the next line, as in other shells.
+    CHECK(textsOf("! cat <<A\\\nB\nTRACE\nAB\nA\necho end").front() == "faulty: ! cat <<A\\");
+    // Here `<<` and its word stand in the text of another one.
+    CHECK(textsOf("! cat <<A\ncat <<B\nB\nTRACE\nA\necho end") == Texts { "faulty: ! cat <<A", "echo end" });
 }

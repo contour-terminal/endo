@@ -126,15 +126,26 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
         if (topLevel != nullptr
             && _file.resolved.bindings.at(std::to_underlying(topLevel->binding)).kind
                    == BindingKind::Function)
+        {
             topFunction(let, binding, *topLevel);
+        }
         else
+        {
+            auto ending =
+                std::vector<std::pair<syntax::Pattern const*, std::optional<typedtree::BindingId>>> {};
+            for (auto const* const name: namesOf(*binding.target))
+                if (endOf(*name))
+                    ending.emplace_back(name, addTopFlag(*name));
             topValue(let, binding, let.bindings.size() == 1 ? statement.range : binding.range);
-        if (let.kind == syntax::LetKind::Use)
-            closeAtEnd(*binding.target);
+            if (let.kind == syntax::LetKind::Use && ending.empty())
+                closeAtEnd(*binding.target, std::nullopt);
+            for (auto const& [name, flag]: ending)
+                closeAtEnd(*name, flag);
+        }
     }
 }
 
-void Lowerer::closeAtEnd(syntax::Pattern const& target)
+void Lowerer::closeAtEnd(syntax::Pattern const& target, std::optional<typedtree::BindingId> when)
 {
     auto const close = _uses.closingFunctionOf(typeOf(target));
     auto const* const topLevel = topLevelOf(target.id);
@@ -143,7 +154,7 @@ void Lowerer::closeAtEnd(syntax::Pattern const& target)
     else if (_file.resolved.kind == typedtree::FileKind::Module)
         notSupported(target.range, not_lowered::ModuleUse);
     else
-        _cleanup.push_back({ .binding = topLevel->binding, .close = *close });
+        _cleanup.push_back({ .binding = topLevel->binding, .close = *close, .when = when });
 }
 
 std::vector<typedtree::Generic> Lowerer::genericsOf(syntax::NodeId name) const

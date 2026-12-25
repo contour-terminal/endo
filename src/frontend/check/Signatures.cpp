@@ -41,11 +41,9 @@ namespace
     {
       public:
         /// @param module The module; must outlive this object.
-        /// @param catalogue The built-in functions; must outlive this object.
-        SignatureWriter(ExaminedFile const& module, Catalogue const& catalogue):
+        explicit SignatureWriter(ExaminedFile const& module):
             _file { module.typed },
             _imported { module.imported },
-            _catalogue { catalogue },
             _lines { module.source },
             // Without a name, the types of the file are written without the module in front of them.
             _interface { interfaceOf(module.typed, {}, module.imported, &module.ownership) },
@@ -285,7 +283,7 @@ namespace
                                                         .parameters = parameters },
                                                       _file,
                                                       _imported,
-                                                      _catalogue.ownedKinds()))
+                                                      _file.ownedKinds))
                 addRemark(remark);
         }
 
@@ -600,7 +598,6 @@ namespace
 
         TypedFile const& _file;
         ModuleExports const& _imported;
-        Catalogue const& _catalogue;
         SourceLines _lines;
         ModuleInterface _interface;
         OpenFactsOfFile _facts;
@@ -622,9 +619,9 @@ bool hasSignatureHeader(std::string_view text)
     return line == SignatureHeader;
 }
 
-std::string signaturesOf(ExaminedFile const& file, Catalogue const& catalogue)
+std::string signaturesOf(ExaminedFile const& file)
 {
-    return SignatureWriter { file, catalogue }.run();
+    return SignatureWriter { file }.run();
 }
 
 } // namespace endo::frontend

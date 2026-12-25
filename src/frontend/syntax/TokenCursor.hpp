@@ -44,6 +44,7 @@ enum class Word : uint8_t
     For,
     Fun,
     Gc,
+    Own,
     Get,
     Global,
     If,

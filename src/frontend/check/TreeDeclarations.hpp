@@ -34,6 +34,10 @@ class TreeDeclarations
     /// @return The module of the types that the file itself declares: see Tree::moduleName().
     [[nodiscard]] std::string const& ownModule() const noexcept { return _ownModule; }
 
+    /// @param type A type of the tree.
+    /// @return Who finishes its values; null if nobody has to.
+    [[nodiscard]] OwnedKind const* kindOf(typedtree::NamedType const& type) const;
+
     /// @param name A record or union, with the module that it has in the tree.
     /// @return Its declaration; nothing if it is too large.
     [[nodiscard]] std::optional<typedtree::TypeDecl> declarationOf(TypeName const& name);

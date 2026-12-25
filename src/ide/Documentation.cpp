@@ -169,6 +169,11 @@ namespace
                                   Documentation { .text = textAbove(lines, type.range.line),
                                                   .effects = {},
                                                   .declaration = "type " + type.name.name });
+        for (auto const& type: natives.hiddenTypes)
+            library.types.emplace(type.name.name,
+                                  Documentation { .text = textAbove(lines, type.range.line),
+                                                  .effects = {},
+                                                  .declaration = textIn(lines, type.range) });
         for (auto const& statement: natives.types)
             if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
                 library.types.emplace(type->name.name,

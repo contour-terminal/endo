@@ -158,12 +158,13 @@ Inferrer::Head Inferrer::headOf(syntax::Binding const& binding)
         if (parameter.kind == syntax::ParameterKind::Variadic)
             head.fixedArguments = static_cast<uint32_t>(head.parameters.size());
         head.parameters.push_back(parameterType(parameter));
-        bind(*parameter.pattern, head.parameters.back());
+        bind(*parameter.pattern, head.parameters.back(), mutabilityOf(parameter));
     }
     head.result = typeOr(binding.type, fresh());
     head.type = head.result;
-    for (auto const parameter: head.parameters | std::views::reverse)
-        head.type = _unifier.function(parameter, head.type);
+    for (auto const& [written, parameter]:
+         std::views::zip(binding.parameters, head.parameters) | std::views::reverse)
+        head.type = _unifier.function(parameter, head.type, written.passing);
     swapLocals(head);
     return head;
 }
@@ -246,6 +247,11 @@ void Inferrer::finishValue(syntax::Let const& let, syntax::Pattern const& patter
         type = _unifier.any();
     }
     bind(pattern, type, let.kind == syntax::LetKind::Mutable ? Mutability::Mutable : Mutability::Fixed);
+}
+
+Inferrer::Mutability Inferrer::mutabilityOf(syntax::Parameter const& parameter) noexcept
+{
+    return parameter.passing == syntax::Passing::Change ? Mutability::Mutable : Mutability::Fixed;
 }
 
 TermId Inferrer::parameterType(syntax::Parameter const& parameter)
@@ -360,8 +366,8 @@ TermId Inferrer::visit(syntax::TypeExpr const& /*type*/, syntax::FunctionType co
     for (auto const& parameter: node.parameters)
         parameters.push_back(typeFrom(*parameter.type));
     auto type = typeFrom(*node.result);
-    for (auto const parameter: parameters | std::views::reverse)
-        type = _unifier.function(parameter, type);
+    for (auto const& [written, parameter]: std::views::zip(node.parameters, parameters) | std::views::reverse)
+        type = _unifier.function(parameter, type, written.passing);
     return type;
 }
 

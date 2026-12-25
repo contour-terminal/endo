@@ -172,6 +172,16 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
 
 void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
 {
+    // A `|>` does not say what the function does with its argument. The function itself does, and who looks
+    // at the call later has to see that.
+    auto const known = _aliases.plain(actual);
+    if (_pipedInto.contains(expr.id) && _unifier.kind(expected) == TermKind::Function
+        && _unifier.kind(known) == TermKind::Function)
+    {
+        expected = _unifier.function(
+            _unifier.part(expected, 0), _unifier.part(expected, 1), _unifier.passingOf(known));
+        _result.typeOf[std::to_underlying(expr.id)] = expected;
+    }
     auto const result = _aliases.fit(expected, actual);
     if (result)
         return;
@@ -323,6 +333,18 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Paren const& node, TermId
 {
     if (auto const piped = _pipedInto.find(expr.id); piped != _pipedInto.end())
         _pipedInto.emplace(node.inner->id, piped->second);
+    if (node.lending)
+    {
+        // The function writes to it, so the types have to be the same. One that allows more is not enough.
+        auto const type = infer(*node.inner);
+        if (_unifier.unify(expected, type))
+            return;
+        auto write = TermWriter { _unifier };
+        _errors.report(node.inner->range,
+                       std::format("the function changes {}, and this is {}", write(expected), write(type)),
+                       "use a variable of the same type");
+        return;
+    }
     check(*node.inner, expected);
 }
 
@@ -414,11 +436,11 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermI
         parameters.push_back(parameterType(parameter));
     auto const result = typeOr(node.type, fresh());
     auto type = result;
-    for (auto const parameter: parameters | std::views::reverse)
-        type = _unifier.function(parameter, type);
+    for (auto const& [written, parameter]: std::views::zip(node.parameters, parameters) | std::views::reverse)
+        type = _unifier.function(parameter, type, written.passing);
     expect(expected, type);
     for (auto const& [parameter, parameterTerm]: std::views::zip(node.parameters, parameters))
-        bind(*parameter.pattern, parameterTerm);
+        bind(*parameter.pattern, parameterTerm, mutabilityOf(parameter));
     checkClauses(node.clauses, result);
     within({ .kind = ExitKind::Function, .type = result }, [&] { check(*node.body, result); });
     give(expr, expected, type);

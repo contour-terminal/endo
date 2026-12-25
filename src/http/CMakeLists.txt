@@ -23,6 +23,23 @@ if(UNIX AND NOT EMSCRIPTEN AND NOT ENABLE_STATIC_LINKING AND THIRDPARTY_BUILTIN_
     target_link_libraries(endo-http PUBLIC ${CMAKE_DL_LIBS})
 else()
     target_link_libraries(endo-http PUBLIC CURL::libcurl)
+    # On Windows, the linker can do that by itself if libcurl is a DLL: endo loads it with the first call of one of its
+    # functions. In a static build, nothing is loaded. The DLL is still installed beside endo. In the
+    # build tree, vcpkg copies it there, but only its older script (VCPKG_USE_LEGACY_APPLOCAL in the presets) knows DLLs
+    # that are loaded later.
+    if(MSVC)
+        foreach(_curl_target IN ITEMS CURL::libcurl_shared CURL::libcurl)
+            if(NOT TARGET ${_curl_target})
+                continue()
+            endif()
+            get_target_property(_curl_type ${_curl_target} TYPE)
+            if(_curl_type STREQUAL "SHARED_LIBRARY")
+                target_link_options(endo-http INTERFACE "/DELAYLOAD:$<TARGET_FILE_NAME:${_curl_target}>")
+                target_link_libraries(endo-http INTERFACE delayimp)
+                break()
+            endif()
+        endforeach()
+    endif()
 endif()
 target_include_directories(endo-http PUBLIC ${CMAKE_SOURCE_DIR}/src)
 

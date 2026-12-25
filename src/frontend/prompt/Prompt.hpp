@@ -124,8 +124,36 @@ class PromptConfig
     std::unique_ptr<Contents> _contents; ///< Never null, but after a move.
 };
 
+/// Tells what a text is without running it: what PromptFeed needs to put lines together. Each call reads the
+/// whole text, so it takes as long as that is.
+class PromptTextReader
+{
+  public:
+    PromptTextReader() = default;
+    PromptTextReader(PromptTextReader const&) = delete;
+    PromptTextReader(PromptTextReader&&) = delete;
+    PromptTextReader& operator=(PromptTextReader const&) = delete;
+    PromptTextReader& operator=(PromptTextReader&&) = delete;
+    virtual ~PromptTextReader() = default;
+
+    /// The names in scope; for completion and for analyze() of the tools. Valid until the next change.
+    [[nodiscard]] virtual PromptScope const& scope() const noexcept = 0;
+
+    /// Looks at a line while it is typed. Changes nothing.
+    [[nodiscard]] virtual PromptView look(std::string_view source) const = 0;
+
+    /// For whoever reads lines one by one, such as PromptFeed: they must not run a text while the next line
+    /// belongs to it. Changes nothing.
+    /// @param source The text so far, without its last line break.
+    /// @param line The next line, without its line break.
+    /// @return Whether the line belongs to the last part of the text, as an indented one or an `else` below
+    ///         an `if` does. Always for an empty line: only the one behind it can tell. Behind a mistake in
+    ///         the syntax this is a guess, so that no rest of a faulty block runs.
+    [[nodiscard]] virtual bool goesOnWith(std::string_view source, std::string_view line) const = 0;
+};
+
 /// Makes trees of what is typed, and knows which names are in scope. Belongs to one thread.
-class PromptFrontEnd
+class PromptFrontEnd final: public PromptTextReader
 {
   public:
     /// @param catalogue The built-in functions and types; must outlive this object.
@@ -141,7 +169,7 @@ class PromptFrontEnd
     PromptFrontEnd& operator=(PromptFrontEnd const&) = delete;
     PromptFrontEnd(PromptFrontEnd&&) = delete; ///< Inputs refer to it.
     PromptFrontEnd& operator=(PromptFrontEnd&&) = delete;
-    ~PromptFrontEnd();
+    ~PromptFrontEnd() override;
 
     /// Reads and checks a typed line, or the text of `endo -c`. Runs nothing and defines nothing. What a
     /// faulty line would have defined is noted: as long as nothing else has such a name, its use is an error,
@@ -190,21 +218,11 @@ class PromptFrontEnd
     /// @return What the engine can drop.
     [[nodiscard]] std::vector<ReleasedDefinition> closeLayer(Layer layer);
 
-    /// The names in scope; for completion and for analyze() of the tools. Valid until the next change.
-    [[nodiscard]] PromptScope const& scope() const noexcept;
+    [[nodiscard]] PromptScope const& scope() const noexcept override;
 
-    /// Looks at a line while it is typed. Changes nothing.
-    [[nodiscard]] PromptView look(std::string_view source) const;
+    [[nodiscard]] PromptView look(std::string_view source) const override;
 
-    /// For whoever reads lines one by one, such as PromptFeed: they must not run a text while the next line
-    /// belongs to it. Changes nothing.
-    /// @param source The text so far, without its last line break.
-    /// @param line The next line, without its line break.
-    /// @return Whether the line belongs to the last part of the text, as an indented one or an `else` below
-    /// an
-    ///         `if` does. Always for an empty line: only the one behind it can tell. Behind a mistake in the
-    ///         syntax this is a guess, so that no rest of a faulty block runs.
-    [[nodiscard]] bool goesOnWith(std::string_view source, std::string_view line) const;
+    [[nodiscard]] bool goesOnWith(std::string_view source, std::string_view line) const override;
 
     /// Reads and checks the part of a line around a place, for completion and hover. Changes nothing. The
     /// names of earlier commands count as in readLine().
