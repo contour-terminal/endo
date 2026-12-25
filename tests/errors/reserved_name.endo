@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name that a later version of the language needs
+# expect-error: 'unsafe' is reserved for a later version of the language
+# mode: check
+
+uses console
+
+let unsafe = 1
+println unsafe

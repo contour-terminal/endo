@@ -36,6 +36,33 @@ println account
 - A `let mut` belongs to one name. Another name for its value keeps that value.
 - A `ref` is a cell. Whoever has it sees each change, also through a record or a list that it is in.
 
+## Values That Reach Themselves
+
+Through a `ref`, a value can lead back to itself: a node that knows the next one, whose next one is the first again.
+Such a type is marked with `gc`, for "garbage collected":
+
+<!-- tests/types/gc_type.endo -->
+<!-- endo-no-check -->
+```endo
+uses console, state
+
+gc type Node = { name: str; next: ref<option<Node>> }
+
+let last: Node = { name = "b"; next = ref None }
+let first: Node = { name = "a"; next = ref (Some last) }
+
+last.next <- Some first
+```
+
+- Without the mark, `endo` refuses the type, and says through which field or case it reaches itself.
+- A mark that is not needed is an error too. A type such as `{ label: ref<str>; children: list<Tree> }` needs none: a
+  `ref<str>` leads nowhere.
+- If several types lead to each other through a `ref`, each record and union of them needs the mark.
+
+For now, the mark changes nothing about how a program runs. It shows which types will need a collector once the memory
+of all others is given back by counting who holds a value. To do without it, refer to other values by a number or a
+name instead of a `ref`.
+
 ## Files That Must Be Closed
 
 `File.open` gives a `FileHandle`, which has to be closed. In most programs, that happens by itself:

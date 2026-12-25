@@ -1352,3 +1352,27 @@ TEST_CASE("PromptComponent.a_waiting_prompt_changes_only_with_its_clock", "[prom
         CHECK_FALSE(comp.updateWhileWaiting());
     }
 }
+
+TEST_CASE("PromptComponent.key_for_the_agent", "[prompt]")
+{
+    auto const key = [](core::tui::Modifier modifiers) {
+        return core::tui::KeyEvent { .key = static_cast<core::tui::KeyCode>('#'),
+                                     .modifiers = modifiers,
+                                     .codepoint = U'#' };
+    };
+    auto language = TestLanguage {};
+    {
+        // Without an agent, it is a character.
+        auto comp = PromptComponent { language };
+        CHECK(comp.processInput(key(core::tui::Modifier::None)) == PromptComponent::Action::Changed);
+        CHECK(comp.text() == "#");
+    }
+    auto comp = PromptComponent { language };
+    comp.setAgentKey(PromptComponent::AgentKey::StartsMode);
+    CHECK(comp.processInput(key(core::tui::Modifier::None)) == PromptComponent::Action::AgentMode);
+    CHECK(comp.processInput(key(core::tui::Modifier::Shift)) == PromptComponent::Action::AgentMode);
+    CHECK(comp.text().empty());
+    type(comp, "a ");
+    CHECK(comp.processInput(key(core::tui::Modifier::None)) == PromptComponent::Action::Changed);
+    CHECK(comp.text() == "a #");
+}

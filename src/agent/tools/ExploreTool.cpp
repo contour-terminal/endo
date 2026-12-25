@@ -14,8 +14,16 @@
 namespace endo::agent
 {
 
-ExploreTool::ExploreTool(LlmProvider& provider, ShellExecuteCallback shellExecCb, ExploreConfig config):
-    _provider(provider), _shellExecCb(std::move(shellExecCb)), _config(config)
+ExploreTool::ExploreTool(LlmProvider& provider,
+                         ShellExecuteCallback shellExecCb,
+                         CommandPlace place,
+                         ExploreConfig config,
+                         std::function<bool()> isCancelled):
+    _provider(provider),
+    _shellExecCb(std::move(shellExecCb)),
+    _place(std::move(place)),
+    _config(config),
+    _isCancelled(std::move(isCancelled))
 {
 }
 
@@ -79,21 +87,28 @@ auto ExploreTool::execute(nlohmann::json const& arguments) -> std::expected<Tool
 
     // Create a local tool registry with read-only tools only
     auto innerRegistry = ToolRegistry {};
-    innerRegistry.registerTool(std::make_unique<ReadFileTool>());
-    innerRegistry.registerTool(std::make_unique<GlobTool>());
-    innerRegistry.registerTool(std::make_unique<GrepTool>());
-    innerRegistry.registerTool(std::make_unique<SearchTool>());
-    innerRegistry.registerTool(std::make_unique<ListDirectoryTool>());
-    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb));
+    innerRegistry.registerTool(std::make_unique<ReadFileTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GlobTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GrepTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<SearchTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<ListDirectoryTool>(_place.project));
+    innerRegistry.registerTool(std::make_unique<GitTool>(_shellExecCb, _place));
+
+    // Nobody is asked about what the inner agent does, so it may only do what needs no question.
+    auto permissions = PermissionManager { PermissionConfig {
+        .policy = PermissionPolicy::ReadOnly, .trustedTools = {}, .blockedPatterns = {} } };
 
     // Create an isolated inner agent session
     auto innerSession = AgentSession(_provider);
     innerSession.setSystemPrompt(_systemPrompt);
     innerSession.setToolRegistry(&innerRegistry);
+    innerSession.setPermissionManager(&permissions);
     innerSession.setMaxToolIterations(_config.maxTurns);
+    innerSession.setCancelCheck(_isCancelled);
 
     // Run the inner agent — no streaming to the outer conversation
-    auto result = innerSession.processMessage(question, nullptr);
+    auto result = innerSession.processMessage(
+        question, [this](std::string_view /*token*/) { return !_isCancelled || !_isCancelled(); });
 
     if (!result.has_value())
     {

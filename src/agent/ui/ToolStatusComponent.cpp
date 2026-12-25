@@ -146,7 +146,7 @@ auto ToolStatusComponent::formatArgsSummary(std::string const& name, nlohmann::j
             truncated[key] = std::format("<{} chars>", len);
         }
     }
-    return truncated.dump(-1);
+    return dumpJson(truncated);
 }
 
 core::tui::Size ToolStatusComponent::preferredSize() const

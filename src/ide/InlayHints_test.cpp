@@ -54,6 +54,9 @@ TEST_CASE("Type hints: nothing where a type is written or not known", "[ide][hin
     CHECK(hinted("let f (x: i64) : i64 = x") == "let f (x: i64) : i64 = x");
     CHECK(hinted("let f () : i64 = 1") == "let f () : i64 = 1");
     CHECK(hinted("let x = missing") == "let x = missing");
+    // Its condition is a function that nobody has written.
+    CHECK(hinted("let f (xs: list<(i64 where self > 0)>) : unit = ()")
+          == "let f (xs: list<(i64 where self > 0)>) : unit = ()");
 }
 
 TEST_CASE("Type hints: only in the range", "[ide][hints]")

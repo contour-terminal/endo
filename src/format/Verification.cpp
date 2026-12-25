@@ -83,7 +83,7 @@ namespace
         auto indices = std::set<std::size_t> {};
         auto const expected = printedLines(file);
         auto const found = printedLines(again);
-        auto const above = std::size_t { file.uses ? 1U : 0U };
+        auto const above = std::size_t { file.uses ? 1U : 0U } + (file.proof ? 1U : 0U);
         auto const statementOf = [&](std::size_t line) {
             return std::min(line < above ? 0 : line - above, file.statements.size());
         };

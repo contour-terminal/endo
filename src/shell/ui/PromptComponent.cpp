@@ -1293,6 +1293,17 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             return Action::Changed;
         }
 
+        // '#' in an empty line begins a talk with the agent. Terminals differ in whether they report the
+        // Shift that some keyboards need for it.
+        if (auto const modifiers = core::tui::withoutLockKeys(key->modifiers);
+            _agentKey == AgentKey::StartsMode && key->codepoint == '#' && _inputField.text().empty()
+            && (modifiers == core::tui::Modifier::None || modifiers == core::tui::Modifier::Shift))
+        {
+            _inputField.clearGhostText();
+            resetHistoryCycling();
+            return Action::AgentMode;
+        }
+
         // Right arrow or End at end of line accepts ghost text
         if (_inputField.hasGhostText() && _inputField.cursor() == _inputField.text().size())
         {
@@ -1382,6 +1393,14 @@ PromptComponent::Action PromptComponent::processInput(core::tui::InputEvent cons
             triggerFuzzyFileFinder();
             return Action::Changed;
         case core::tui::InputFieldAction::AgentMode:
+            if (_agentKey == AgentKey::StartsMode)
+            {
+                _inputField.clearGhostText();
+                dismissPopup();
+                resetHistoryCycling();
+                return Action::AgentMode;
+            }
+            break;
         case core::tui::InputFieldAction::CycleAgentMode:
         case core::tui::InputFieldAction::CycleThinkingMode:
         case core::tui::InputFieldAction::CycleModel:

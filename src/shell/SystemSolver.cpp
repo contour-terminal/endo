@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "SystemSolver.hpp"
 
-#include <string>
-
-#include <platform/InstallPaths.hpp>
 #include <verifier/DirectSolver.hpp>
-#include <verifier/SolverProcess.hpp>
-#include <verifier/SolverWorker.hpp>
-#include <verifier/WorkerSolver.hpp>
+#include <verifier/InstalledSolver.hpp>
 #include <verifier/Z3Library.hpp>
 
 namespace endo::check
@@ -16,16 +11,6 @@ namespace endo::check
 namespace
 {
     using Opened = std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError>;
-
-    [[nodiscard]] Opened openWorker()
-    {
-        auto const program = platform::executablePath();
-        if (!program)
-            return std::unexpected(verifier::SolverError::NotRun);
-        return verifier::WorkerSolver::open([path = *program] {
-            return verifier::startSolverProcess(path, { std::string { verifier::SolverOption } });
-        });
-    }
 
     [[nodiscard]] Opened openDirect()
     {
@@ -41,7 +26,7 @@ std::vector<SolverChoice> systemSolvers()
     return {
         { .name = "z3",
           .help = "Z3 in another process of endo, so that a crash of it costs only one proof",
-          .open = openWorker },
+          .open = verifier::openInstalledSolver },
         { .name = "z3-direct", .help = "Z3 in the same process", .open = openDirect },
     };
 }

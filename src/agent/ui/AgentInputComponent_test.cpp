@@ -194,3 +194,17 @@ TEST_CASE("AgentInputComponent.history_recall_then_backspace_does_not_resurrect_
     CHECK(comp.inputField().text() == "ls -l");
     CHECK(comp.inputField().ghostText().empty());
 }
+
+TEST_CASE("AgentInputComponent.escape", "[agent]")
+{
+    auto const escape = core::tui::InputEvent { core::tui::KeyEvent { .key = core::tui::KeyCode::Escape } };
+    auto component = AgentInputComponent {};
+
+    // Without a text, one press is enough.
+    CHECK(component.processInput(escape) == AgentInputComponent::Action::Abort);
+
+    // A text is only given up with two.
+    component.inputField().setText("text");
+    CHECK(component.processInput(escape) == AgentInputComponent::Action::Changed);
+    CHECK(component.processInput(escape) == AgentInputComponent::Action::Abort);
+}

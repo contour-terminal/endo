@@ -753,7 +753,8 @@ def check_line_help(endo: str, home: str) -> None:
         shell.send(b"\x15")
         return shown[: -len(text)].rpartition(b"\x1b[m")[2]
 
-    colors = {color_of(b"1", b"1"), color_of(b'"', b'"'), color_of(b"#", b"#")}
+    # With the agent, a `#` on an empty line is no text, so a blank comes first.
+    colors = {color_of(b"1", b"1"), color_of(b'"', b'"'), color_of(b" #", b"#")}
     expect("colors of a number, a text and a comment", len(colors), 3)
 
     for typed, line in (

@@ -59,6 +59,13 @@ void checkClosedResults(RuleInput const& input, Reports& reports);
 /// loop without a visible recursion.
 void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 
+/// Reports types whose values can reach themselves through a `ref` and that are not marked with `gc`, and
+/// marks that are not needed. Counting who holds a value never frees one that holds itself.
+void checkCollectedTypes(RuleInput const& input, Reports& reports);
+
+/// Reports calculations with numbers alone whose result is not a number, such as `0.0 / 0.0`.
+void checkConstantFloats(RuleInput const& input, Reports& reports);
+
 /// Reports functions that a module exports without their types.
 void checkExportedFunctions(RuleInput const& input, Reports& reports);
 
@@ -69,5 +76,9 @@ void checkOptionValues(RuleInput const& input, Reports& reports);
 /// Warns about `let ls = & ls -la` at the prompt or in one of its files: it runs the command once, where an
 /// alias is probably meant. Only if the name is that of the command, since otherwise nobody can tell.
 void checkAliases(RuleInput const& input, Reports& reports);
+
+/// Reports types, values, functions, parameters and properties with a name that a later version of the
+/// language needs, where they are declared.
+void checkReservedNames(RuleInput const& input, Reports& reports);
 
 } // namespace endo::frontend

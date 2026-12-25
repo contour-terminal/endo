@@ -53,13 +53,29 @@ NativesFile Parser::parseNativesFile()
 void Parser::parseNativeItem(NativesFile& file)
 {
     if (peek().text == ValWord)
+    {
         file.values.push_back(parseNativeValue());
-    else if (peek().word != Word::Type)
-        failExpected("'val' or 'type'");
-    else if (_cursor.ahead(2).text == ClosedWord)
-        file.closedTypes.push_back(parseClosedType());
-    else
+    }
+    else if (peek().word == Word::Gc && isFollowedBy(Follower::TypeWord))
+    {
+        auto const mark = peek().range;
+        take();
         file.types.push_back(parseNativeType());
+        file.types.back()->range = spanFrom(mark);
+        std::get<TypeDecl>(file.types.back()->node).collected = mark;
+    }
+    else if (peek().word != Word::Type)
+    {
+        failExpected("'val' or 'type'");
+    }
+    else if (_cursor.ahead(2).text == ClosedWord)
+    {
+        file.closedTypes.push_back(parseClosedType());
+    }
+    else
+    {
+        file.types.push_back(parseNativeType());
+    }
 }
 
 /// `val private name<'a: limit> : type marks kind, kind gives new keeps nothing`

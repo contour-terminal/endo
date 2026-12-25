@@ -90,7 +90,8 @@ namespace
         for (auto const id: needed)
         {
             auto const& term = terms[id];
-            if (term.operation == Operation::Symbol && term.sort != Sort::Value && !terms.nameOf(id).empty())
+            auto const isValue = term.operation == Operation::Symbol || term.operation == Operation::Apply;
+            if (isValue && term.sort != Sort::Value && !terms.nameOf(id).empty())
                 shown.push_back({ .term = id, .name = std::string { terms.nameOf(id) } });
             else if (term.operation == Operation::Apply && term.text == "length"
                      && !terms.nameOf(term.parts.front()).empty())

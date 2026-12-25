@@ -39,6 +39,7 @@
 #include "interactive/InteractiveCommand.hpp"
 #include <format/StrictFormatter.hpp>
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+    #include "agent/AgentRunCommand.hpp"
     #include <agent/auth/LoginCommand.hpp>
     #include <agent/providers/local/ModelsCommand.hpp>
     #include <agent/tracing/TraceReplay.hpp>
@@ -102,11 +103,13 @@ struct ParsedArgs
 #endif
     std::optional<std::string> logFile;        ///< Log file path for protocol messages (DAP, etc.).
     std::vector<std::string_view> modulePaths; ///< Additional module search paths (--module-path).
-    bool noProfile = false;                    ///< Skip loading init.endo profile.
-    std::string_view outputFile;               ///< -o/--output: compile to .wasm/.wat instead of executing.
-    bool optimizeOutput = false;               ///< -O: optimize the compiled output module.
-    bool readsLines = false;                   ///< --lines: hidden, runs the lines of standard input.
-    bool wasmNoTailCall = false;               ///< Lower tail calls as plain calls (older WASM runtimes).
+    /// What a script has to be proven for before it runs (--proven).
+    endo::engine::ProofDemand proofs = endo::engine::ProofDemand::WhereAsked;
+    bool noProfile = false;      ///< Skip loading init.endo profile.
+    std::string_view outputFile; ///< -o/--output: compile to .wasm/.wat instead of executing.
+    bool optimizeOutput = false; ///< -O: optimize the compiled output module.
+    bool readsLines = false;     ///< --lines: hidden, runs the lines of standard input.
+    bool wasmNoTailCall = false; ///< Lower tail calls as plain calls (older WASM runtimes).
 };
 
 /// Tries to extract the value for a long option.
@@ -171,15 +174,27 @@ int runShell(ParsedArgs const& parsed)
     auto const options = endo::interactive::ShellOptions {
         .profile = parsed.noProfile ? endo::interactive::Profile::LeftOut : endo::interactive::Profile::Used,
         .moduleFolders = folders,
+#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
+        .agentTrace = parsed.agentTracePath,
+#endif
     };
+    auto const isPrompt =
+        parsed.readsLines || !parsed.command.empty()
+        || (parsed.scriptFile.empty() && core::platform::isTerminal(core::platform::standardInput()));
+    if (parsed.proofs == endo::engine::ProofDemand::WholeProgram && isPrompt)
+    {
+        std::print(stderr,
+                   "endo: '--proven' needs a script, since the prompt runs commands without a proof\n");
+        return EXIT_FAILURE;
+    }
     if (parsed.readsLines)
         return endo::engine::runLines(folders);
     if (!parsed.command.empty())
         return endo::interactive::runText(std::string { parsed.command }, texts(parsed.commandArgs), options);
     if (!parsed.scriptFile.empty())
-        return endo::engine::runFile(parsed.scriptFile, texts(parsed.scriptArgs), folders);
+        return endo::engine::runFile(parsed.scriptFile, texts(parsed.scriptArgs), folders, parsed.proofs);
     if (!core::platform::isTerminal(core::platform::standardInput()))
-        return endo::engine::runInput(texts(parsed.scriptArgs), folders);
+        return endo::engine::runInput(texts(parsed.scriptArgs), folders, parsed.proofs);
     return endo::interactive::runInteractive(options);
 }
 
@@ -240,6 +255,10 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         else if (arg == "--no-profile")
         {
             result.noProfile = true;
+        }
+        else if (arg == "--proven")
+        {
+            result.proofs = endo::engine::ProofDemand::WholeProgram;
         }
         else if (auto modulePath = consumeOptionValue(arg, "--module-path", i, args))
         {
@@ -386,7 +405,7 @@ int main(int argc, char const* argv[])
         if (args.size() < 3)
         {
             std::print(stderr, "Usage: {} agent <command>\n", programName);
-            std::print(stderr, "Available commands: login, status, logout, models, trace\n");
+            std::print(stderr, "Available commands: run, login, status, logout, models, trace\n");
             return EXIT_FAILURE;
         }
         auto const subcommand = std::string_view(args[2]);
@@ -407,14 +426,9 @@ int main(int argc, char const* argv[])
         if (subcommand == "models")
             return endo::agent::local::runModelsCommand(args.subspan(3));
         if (subcommand == "run")
-        {
-            std::print(
-                stderr,
-                "endo agent run: not available with the new language yet; nor is the agent at the prompt\n");
-            return EXIT_FAILURE;
-        }
+            return endo::agentmode::runAgentRunCommand(args.subspan(3));
         std::print(stderr, "Unknown agent command: {}\n", subcommand);
-        std::print(stderr, "Available commands: login, status, logout, models, trace\n");
+        std::print(stderr, "Available commands: run, login, status, logout, models, trace\n");
         return EXIT_FAILURE;
 #else
         std::print(stderr, "endo: agent features are not available in this build\n");
@@ -465,11 +479,6 @@ int main(int argc, char const* argv[])
         { .isGiven = !parsed.outputFile.empty() || parsed.optimizeOutput || parsed.wasmNoTailCall,
           .message = "compiling to WebAssembly is gone for now, see "
                      "https://github.com/contour-terminal/endo/issues/206" },
-#if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
-        { .isGiven = parsed.agentTracePath.has_value(),
-          .message =
-              "--agent-trace has nothing to trace, since the agent at the prompt is not available yet" },
-#endif
         { .isGiven = parsed.checkOnly, .message = "--check is replaced by: endo check FILE" },
         { .isGiven = parsed.unusedDetection,
           .message = "--unused-detection is replaced by: endo check FILE" },

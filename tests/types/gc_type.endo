@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Records whose values can reach themselves through a ref
+# expect: a
+# expect: b
+# mode: check
+
+uses console, state
+
+gc type Node = { name: str; next: ref<option<Node>> }
+
+let last: Node = { name = "b"; next = ref None }
+let first: Node = { name = "a"; next = ref (Some last) }
+
+println first.name
+match first.next.value with
+| Some node -> println node.name
+| None -> println "none"
+
+last.next <- Some first

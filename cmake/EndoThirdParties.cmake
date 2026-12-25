@@ -397,6 +397,9 @@ if(NOT EMSCRIPTEN AND ENDO_ENABLE_AGENT)
                 "LLAMA_BUILD_SERVER OFF"
                 "LLAMA_CURL OFF"
                 "BUILD_SHARED_LIBS OFF"
+                # It would set a launcher for every target of this build, and sccache cannot run the
+                # compiler together with clang-tidy.
+                "GGML_CCACHE OFF"
                 # GPU backends are auto-detected by llama.cpp's own CMake (CUDA, Vulkan, Metal)
             EXCLUDE_FROM_ALL YES
             SYSTEM YES

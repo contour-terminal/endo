@@ -252,7 +252,7 @@ TEST_CASE("Endings: a function that can get anything is not known to end")
                     "    | x :: rest -> sort2 (filter (_ < x) rest) @ [x] @ sort2 (filter (_ >= x) rest)",
           .expected = "sort2 NotShown" },
         // Through a ref, the nodes can stand in a circle.
-        { .source = "type Node = { next: ref<option<Node>> }\nlet rec walk (n: Node): i64 =\n"
+        { .source = "gc type Node = { next: ref<option<Node>> }\nlet rec walk (n: Node): i64 =\n"
                     "    match n.next.value with\n    | None -> 0\n    | Some m -> 1 + walk m",
           .expected = "walk NotShown" },
         { .source = "type Node = { next: lazy<option<Node>> }\nlet rec walk (n: Node): i64 =\n"

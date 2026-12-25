@@ -305,8 +305,8 @@ val grapheme_length : str -> i64
 val parseI64 : str -> result<i64, str>
 
 /// Reads a floating point number, or says why the text is none. The text has to be an optional `-`, digits,
-/// and then optionally a point with digits and an `e` or `E` with an optional sign and digits; or `nan`,
-/// `inf` or `-inf`. White space is not allowed. The result is the nearest `f64`; a number too large for one
+/// and then optionally a point with digits and an `e` or `E` with an optional sign and digits; or
+/// `inf` or `-inf`, but not `nan`. White space is not allowed. The result is the nearest `f64`; a number too large for one
 /// is an `Error`.
 val parseF64 : str -> result<f64, str>
 

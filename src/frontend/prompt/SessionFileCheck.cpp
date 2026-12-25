@@ -744,6 +744,8 @@ namespace
             std::ranges::for_each(_unread, add);
             if (file.uses)
                 add(file.uses->range);
+            if (file.proof)
+                add(*file.proof);
             for (auto const& comment: file.comments)
                 if (comment.place == syntax::CommentPlace::OwnLine)
                     add(comment.range);

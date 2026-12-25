@@ -13,6 +13,7 @@
 #include <isoline/debug/PausedGuest.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <runtime/Session.hpp>
+#include <verifier/InstalledSolver.hpp>
 
 namespace endo::debugger
 {
@@ -83,7 +84,8 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
                                     *sources,
                                     program::EmbeddedLibrary::instance(),
                                     frontend::DefaultEffectChecks,
-                                    codegen::InterruptChecks::Everywhere);
+                                    codegen::InterruptChecks::Everywhere,
+                                    { .demand = {}, .solver = verifier::openInstalledSolver });
     if (!program)
         return std::unexpected { program.error().diagnostics | std::views::transform(program::toLine)
                                  | std::ranges::to<std::vector>() };

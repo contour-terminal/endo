@@ -89,6 +89,8 @@ Parser::DeclarationRule const* Parser::findDeclaration()
         DeclarationRule {
             .word = Word::Type, .follower = Follower::Anything, .parse = &Parser::parseTypeDecl },
         DeclarationRule {
+            .word = Word::Gc, .follower = Follower::TypeWord, .parse = &Parser::parseCollectedType },
+        DeclarationRule {
             .word = Word::Import, .follower = Follower::CapitalizedName, .parse = &Parser::parseImport },
         DeclarationRule {
             .word = Word::Open, .follower = Follower::CapitalizedName, .parse = &Parser::parseOpen },
@@ -112,6 +114,8 @@ bool Parser::isFollowedBy(Follower follower)
     auto const& next = _cursor.next();
     if (follower == Follower::Operand)
         return startsOperand(next);
+    if (follower == Follower::TypeWord)
+        return next.word == Word::Type && !next.isFirstOnLine;
     // An `as` is no name, but it is meant as one, which is an error of its own.
     auto const isName =
         next.word == Word::As || (next.isName() && (follower == Follower::Name || isCapitalized(next.text)));
@@ -442,14 +446,26 @@ Parser::Item Parser::parseTypeDecl()
     return parseTypeDecl(opening, parseIdentifier("the name of the type"));
 }
 
+/// `gc type Name<'a> = …`
+Parser::Item Parser::parseCollectedType()
+{
+    auto const mark = peek().range;
+    take();
+    auto item = parseTypeDecl();
+    item.stmt->range = spanFrom(mark);
+    std::get<TypeDecl>(item.stmt->node).collected = mark;
+    return item;
+}
+
 /// Reads what stands behind the name of a type.
 /// @param opening The word `type`.
 /// @param name The name.
 Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
 {
     auto const ticks = TickScope { *this, TickMeaning::TypeName };
-    auto declaration =
-        TypeDecl { .name = std::move(name), .parameters = {}, .definition = {}, .condition = {} };
+    auto declaration = TypeDecl {
+        .name = std::move(name), .parameters = {}, .definition = {}, .condition = {}, .collected = {}
+    };
     if (at(Token::Less) && !isBoundary(peek()))
         declaration.parameters = parseTypeParameters();
     expect(Token::Equal, "after the name in", opening);

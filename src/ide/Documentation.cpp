@@ -50,6 +50,7 @@ namespace
         "manual",
         "private",
         "export",
+        "gc",
         "type",
         "module",
         "|",

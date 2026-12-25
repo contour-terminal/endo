@@ -135,6 +135,13 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
         auto const condition = conditionOf(ref.module, ref.name);
         if (!condition)
             return kind == CallKind::Try ? unknown(not_lowered::TryToMake) : known(CallKind::Same, 1);
+        // One that is still in the type itself, such as that of the content of an option, is not checked.
+        auto const* const others =
+            findConditions({ .module = ref.module.empty() ? _declarations.ownModule() : ref.module,
+                             .name = ref.name,
+                             .arguments = {} });
+        if (others != nullptr && !others->empty())
+            leaveOut({ typedtree::ClauseKind::Where });
         auto result = known(kind, 1);
         result.target = *condition;
         result.typeArguments = typeArgumentsOf(expr.id);

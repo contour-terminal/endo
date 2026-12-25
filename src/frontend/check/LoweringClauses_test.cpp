@@ -263,7 +263,26 @@ TEST_CASE("Lowering: every clause has a check, or is in the list of its function
           R"((unreachable (marks (0 requires)))))" },
         { "let f (n: i64) =\n    let x: (i64 where self > 0) = n\n    x",
           R"((let 2 "result" (local 0)) (if (compare gt (local 2) (int 0)) (unit) (unreachable (marks (0 ensures)))) (local 2))" },
-        { "let f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
+        // Those of elements are checked for the whole list, whatever the program calls `forall`.
+        { "let f (n: list<(i64 where self > 0)>) = n",
+          R"((notChecked) (block (cleanup) (if (callDirect (builtin "forall") (typeArgs 0) (lambda (params (1 "self" 0)) )"
+          R"((captures) (notChecked) (compare gt (local 1) (int 0))) (local 0)) (unit) (unreachable (marks (0 requires)))) (local 0)))" },
+        { "let forall (p: i64 -> bool) (xs: list<i64>) = false\nlet f (n: list<(i64 where self > 0)>) = n",
+          R"((if (callDirect (builtin "forall"))" },
+        { "let f (n: i64): list<(i64 where self > 0)> = [n]",
+          R"((unit) (unreachable (marks (0 ensures)))) (local 1)))" },
+        { "let f (n: list<list<(i64 where self > 0)>>) = n",
+          R"((lambda (params (1 "self" 1)) (captures) (notChecked) (callDirect (builtin "forall") tail (typeArgs 0) (lambda (params (2 "self" 0)) )" },
+        { "let f (k: i64) (n: list<(i64 where self > k)>) = n",
+          R"((lambda (params (2 "self" 0)) (captures 0) )" },
+        { "let f (n: i64) =\n    let mut x: list<(i64 where self > 0)> = []\n    x <- [n]\n    x",
+          R"((unreachable (marks (1 where))))" },
+        { "let h = fun (x: list<(i64 where self > 0)>) -> x", R"((unreachable (marks (0 requires))))" },
+        // Nothing checks those of other types, and of a list that the program declares.
+        { "let f (n: option<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
+        { "let f (n: list<option<(i64 where self > 0)>>) = n", R"((notChecked "where"))" },
+        { "let f (n: option<list<(i64 where self > 0)>>) = n", R"((notChecked "where"))" },
+        { "type list<'a> = { x: 'a }\nlet f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
         // Properties are functions; what runs later belongs to the function around it.
         { "let mut s = 1\nlet x with get () = s and set (v: i64 where self > 0) = s <- v",
           R"((params (0 "v" 0)) (captures) (notChecked) (block (cleanup) (if (compare gt (local 0) (int 0)) )"
@@ -288,6 +307,25 @@ TEST_CASE("Lowering: every clause has a check, or is in the list of its function
         CAPTURE(shape, part);
         CHECK(shape.contains(part));
     }
+}
+
+TEST_CASE("Lowering: the conditions of a list come behind those of its elements")
+{
+    // So `self[0]` is not 0 where the second one is computed.
+    CHECK(shapeOf("let f (n: list<(i64 where self != 0)> where 9 / self[0] > 1) = n")
+              .contains(R"((unreachable (marks (0 requires)))) (if (compare gt (arith div )"));
+}
+
+TEST_CASE("Lowering: no condition inside of a type with a condition of its own disappears")
+{
+    CHECK(
+        shapeOf("type Few = list<(i64 where self > 0)> where self != []\nlet f () = Few [1]")
+            .contains(
+                R"((lambda (params (1 "self" 0)) (captures) (notChecked) (compare gt (local 1) (int 0))))"));
+    constexpr auto Type =
+        std::string_view { "type Some5 = option<(i64 where self > 0)> where self != None\n" };
+    for (auto const* const use: { "let f () = Some5 (Some 0)", "let f () = trySome5 (Some 0)" })
+        CHECK(shapeOf(std::string { Type } + use).contains(R"((notChecked "where"))"));
 }
 
 TEST_CASE("Lowering: no clause of the corpus disappears")

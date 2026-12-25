@@ -20,6 +20,7 @@
 #include <utility>
 #include <variant>
 
+#include <verifier/Lists.hpp>
 #include <verifier/Questions.hpp>
 
 namespace endo::verifier
@@ -302,28 +303,18 @@ namespace
         // }}}
         // {{{ Lists and cases
 
-        [[nodiscard]] TermId lengthOf(TermId list)
-        {
-            auto const length = terms().apply("length", Sort::Integer, { list });
-            terms().always(length, terms().atMost(terms().number(0), length));
-            return length;
-        }
-
-        [[nodiscard]] TermId tailOf(TermId list)
-        {
-            auto const tail = terms().apply("tail", Sort::Value, { list });
-            auto const length = lengthOf(list);
-            auto const isEmpty = terms().equal(length, terms().number(0));
-            terms().always(
-                tail,
-                terms().either(isEmpty,
-                               terms().equal(terms().add(lengthOf(tail), terms().number(1)), length)));
-            return tail;
-        }
+        [[nodiscard]] TermId lengthOf(TermId list) { return _lists.length(list); }
 
         [[nodiscard]] TermId elementOf(TermId list, TermId index, TypeId type)
         {
-            return partOf(list, "element", type, { index });
+            return withLimits(type, _lists.element(list, index, sortOf(type)));
+        }
+
+        /// @return Whether an index is one of a list.
+        [[nodiscard]] TermId isIndexOf(TermId index, TermId list)
+        {
+            return terms().both(terms().atMost(terms().number(0), index),
+                                terms().less(index, lengthOf(list)));
         }
 
         [[nodiscard]] TermId isCase(TermId value, std::string const& name)
@@ -333,11 +324,23 @@ namespace
             return terms().equal(terms().apply("case", Sort::Integer, { value }), terms().number(number));
         }
 
+        /// @param parts The expressions for the parts of a value.
+        /// @param values What these compute.
+        /// @return Whether each number fits its type. One that does not is never a part, as the program has
+        ///         stopped before.
+        [[nodiscard]] TermId arePossible(std::span<ExprId const> parts, std::span<TermId const> values)
+        {
+            auto result = terms().truth(true);
+            for (auto const& [part, value]: std::views::zip(parts, values))
+                if (auto const* const limits = limitsOf(tree().expr(part).type))
+                    result = terms().both(result, isWithin(*limits, value));
+            return result;
+        }
+
         /// @param parts The expressions for its parts.
         /// @param values What these compute.
-        /// @return A new value that is made of parts, as made(). A number that does not fit its type is never
-        /// a part, as
-        ///         the program has stopped before. Without that, "the field is this number" and "the field
+        /// @return A new value that is made of parts, as made(), if they are possible. Without that, "the
+        /// field is this number" and "the field
         ///         fits its type" would contradict each other wherever the value is looked at, and prove
         ///         everything.
         [[nodiscard]] TermId madeOf(TypeId type,
@@ -345,12 +348,9 @@ namespace
                                     std::span<TermId const> values,
                                     std::function<TermId(TermId)> const& fact)
         {
-            auto arePossible = terms().truth(true);
-            for (auto const& [part, value]: std::views::zip(parts, values))
-                if (auto const* const limits = limitsOf(tree().expr(part).type))
-                    arePossible = terms().both(arePossible, isWithin(*limits, value));
+            auto const isPossible = arePossible(parts, values);
             return made(type, [&](TermId value) {
-                return terms().either(terms().negation(arePossible), fact(value));
+                return terms().either(terms().negation(isPossible), fact(value));
             });
         }
 
@@ -644,7 +644,7 @@ namespace
                            || std::same_as<Kind, BlockExpr> || std::same_as<Kind, FieldExpr>
                            || std::same_as<Kind, TupleExpr> || std::same_as<Kind, RecordExpr>
                            || std::same_as<Kind, ListExpr> || std::same_as<Kind, CaseExpr>
-                           || std::same_as<Kind, UnreachableExpr>;
+                           || std::same_as<Kind, UnreachableExpr> || std::same_as<Kind, LambdaExpr>;
                 },
                 expr.kind);
             return isPlainKind && std::ranges::all_of(expr.children, isPart)
@@ -856,7 +856,7 @@ namespace
         {
             auto const isLong = terms().less(terms().number(0), lengthOf(value));
             return matchesParts(pattern, isLong, [&](std::size_t index, TypeId type) {
-                return index == 0 ? elementOf(value, terms().number(0), type) : tailOf(value);
+                return index == 0 ? elementOf(value, terms().number(0), type) : _lists.tail(value);
             });
         }
 
@@ -1217,9 +1217,7 @@ namespace
         {
             auto const list = evaluate(expr.children.at(0));
             auto const index = evaluate(expr.children.at(1));
-            ask(expr,
-                MarkKind::Index,
-                terms().both(terms().atMost(terms().number(0), index), terms().less(index, lengthOf(list))));
+            ask(expr, MarkKind::Index, isIndexOf(index, list));
             return elementOf(list, index, expr.type);
         }
 
@@ -1337,15 +1335,14 @@ namespace
         /// Evaluates the body of a `for`.
         /// @param first The first round.
         /// @param next The round behind one with a value.
-        /// @param known What is known about the element or number of any round.
+        /// @param any Any round.
         TermId evaluateRounds(LocalId local,
                               std::string const& name,
-                              TypeId type,
                               ExprId body,
                               Expr const& expr,
                               Round const& first,
                               std::function<Round(TermId)> const& next,
-                              std::function<TermId(TermId)> const& known)
+                              std::function<Round()> const& any)
         {
             auto const invariants = checksIn(tree(), tree().expr(body), MarkKind::Invariant);
             auto const demandFor = [&](Round const& round) {
@@ -1366,15 +1363,15 @@ namespace
             demandFor(first);
             forgetAssignedIn({ &body, 1 });
             auto const start = _state;
-            auto const value = unknown(type, name);
-            define(local, name, value);
-            assume(known(value));
+            auto const round = any();
+            define(local, name, round.value);
+            assume(round.isThere);
             trust(invariants);
             evaluateRound(body, [&] {
                 auto const atEnd = _state;
                 demand(behind);
                 _state = atEnd;
-                demandFor(next(value));
+                demandFor(next(round.value));
             });
             _state = start;
             forgetAssignedIn({ &body, 1 });
@@ -1405,14 +1402,17 @@ namespace
                 auto const following = terms().add(value, step);
                 return Round { .value = following, .isThere = isInRange(following) };
             };
+            auto const any = [&] {
+                auto const value = unknown(type, kind.name);
+                return Round { .value = value, .isThere = isInRange(value) };
+            };
             return evaluateRounds(kind.local,
                                   kind.name,
-                                  type,
                                   expr.children.at(3),
                                   expr,
                                   { .value = first, .isThere = isInRange(first) },
                                   next,
-                                  isInRange);
+                                  any);
         }
 
         [[nodiscard]] TypeId elementTypeOf(TypeId type) const
@@ -1427,15 +1427,22 @@ namespace
         TermId evaluate(ForListExpr const& kind, Expr const& expr)
         {
             auto const list = evaluate(expr.children.at(0));
-            auto const isLong = terms().less(terms().number(0), lengthOf(list));
             auto const type = elementTypeOf(tree().expr(expr.children.at(0)).type);
-            auto const anyRound = [&](TermId) {
-                return Round { .value = unknown(type), .isThere = isLong };
+            // Each round has the element at some index.
+            auto const anyRound = [&] {
+                auto const index = terms().unknown(Sort::Integer);
+                auto const value = elementOf(list, index, type);
+                terms().call(value, kind.name);
+                return Round { .value = value, .isThere = isIndexOf(index, list) };
             };
             return evaluateRounds(
-                kind.local, kind.name, type, expr.children.at(1), expr, anyRound({}), anyRound, [&](TermId) {
-                    return isLong;
-                });
+                kind.local,
+                kind.name,
+                expr.children.at(1),
+                expr,
+                anyRound(),
+                [&](TermId) { return anyRound(); },
+                anyRound);
         }
 
         TermId evaluate(ForSeqExpr const& kind, Expr const& expr)
@@ -1443,13 +1450,17 @@ namespace
             evaluate(expr.children.at(0));
             auto const type = elementTypeOf(tree().expr(expr.children.at(0)).type);
             auto const always = terms().truth(true);
-            auto const anyRound = [&](TermId) {
-                return Round { .value = unknown(type), .isThere = always };
+            auto const anyRound = [&] {
+                return Round { .value = unknown(type, kind.name), .isThere = always };
             };
             return evaluateRounds(
-                kind.local, kind.name, type, expr.children.at(1), expr, anyRound({}), anyRound, [&](TermId) {
-                    return always;
-                });
+                kind.local,
+                kind.name,
+                expr.children.at(1),
+                expr,
+                anyRound(),
+                [&](TermId) { return anyRound(); },
+                anyRound);
         }
 
         TermId evaluate(BreakExpr const&, Expr const& expr)
@@ -1510,6 +1521,9 @@ namespace
 
         TermId evaluate(LambdaExpr const& kind, Expr const& expr)
         {
+            // Only a call looks into it, see callForall().
+            if (_mode == Mode::Recall)
+                return unknown(expr.type);
             useWithoutName(kind, expr);
             _running.push_back({ .group = {},
                                  .locals = std::exchange(_namesOfNext, {}),
@@ -1541,7 +1555,8 @@ namespace
                 locals.insert(name.local);
             for (auto const child: expr.children)
             {
-                _namesOfNext = locals;
+                if (_mode == Mode::Follow)
+                    _namesOfNext = locals;
                 evaluate(child);
             }
             return unknown(expr.type);
@@ -1679,7 +1694,7 @@ namespace
         TermId evaluate(ListExpr const&, Expr const& expr)
         {
             auto const elements = evaluateChildren(expr);
-            return madeOf(expr.type, expr.children, elements, [&](TermId list) {
+            auto const result = madeOf(expr.type, expr.children, elements, [&](TermId list) {
                 auto fact =
                     terms().equal(lengthOf(list), terms().number(static_cast<std::int64_t>(elements.size())));
                 for (auto const& [index, element]: std::views::enumerate(elements))
@@ -1689,6 +1704,8 @@ namespace
                                       element));
                 return fact;
             });
+            _lists.noteLiteral(result, elements, arePossible(expr.children, elements));
+            return result;
         }
 
         TermId evaluate(CaseExpr const& kind, Expr const& expr)
@@ -1696,13 +1713,15 @@ namespace
             if (kind.name == "::")
             {
                 auto const parts = evaluateChildren(expr);
-                return madeOf(expr.type, expr.children, parts, [&](TermId list) {
+                auto const result = madeOf(expr.type, expr.children, parts, [&](TermId list) {
                     auto const head = elementOf(list, terms().number(0), elementTypeOf(expr.type));
                     auto const length = terms().add(lengthOf(parts.at(1)), terms().number(1));
                     return terms().both(terms().equal(lengthOf(list), length),
                                         terms().both(terms().equal(head, parts.at(0)),
-                                                     terms().equal(tailOf(list), parts.at(1))));
+                                                     terms().equal(_lists.tail(list), parts.at(1))));
                 });
+                _lists.noteCons(result, parts.at(0), parts.at(1), arePossible(expr.children, parts));
+                return result;
             }
             auto const value = madeOfParts(
                 expr, [&](std::size_t index) { return std::format("case.{}.{}", kind.name, index); });
@@ -1758,10 +1777,32 @@ namespace
 
         std::optional<TermId> callAppend(Expr const& expr, std::span<TermId const> arguments)
         {
-            return made(expr.type, [&](TermId list) {
+            auto const result = made(expr.type, [&](TermId list) {
                 return terms().equal(lengthOf(list),
                                      terms().add(lengthOf(arguments[0]), lengthOf(arguments[1])));
             });
+            _lists.noteAppend(result, arguments[0], arguments[1]);
+            return result;
+        }
+
+        std::optional<TermId> callForall(Expr const& expr, std::span<TermId const> arguments)
+        {
+            auto const& function = tree().expr(expr.children.front());
+            auto const* const lambda = std::get_if<LambdaExpr>(&function.kind);
+            if (lambda == nullptr || lambda->params.size() != 1 || arguments.size() != 2
+                || !isPlain(tree(), function.children.front()))
+                return std::nullopt;
+            auto const& param = lambda->params.front();
+            auto const before = _state;
+            _state.path = terms().truth(true);
+            auto const condition = _lists.condition(sortOf(param.type), [&](TermId element) {
+                _state.locals.insert_or_assign(param.local, element);
+                return recall(function.children.front());
+            });
+            _state = before;
+            if (!condition)
+                return std::nullopt;
+            return _lists.all(*condition, arguments[1]);
         }
 
         std::optional<TermId> callMin(Expr const& expr, std::span<TermId const> arguments)
@@ -1809,6 +1850,7 @@ namespace
                 { .name = "abs", .meaning = &Walk::callAbs },
                 { .name = "append", .meaning = &Walk::callAppend },
                 { .name = "exit", .meaning = &Walk::callExit },
+                { .name = "forall", .meaning = &Walk::callForall },
                 { .name = "isEmpty", .meaning = &Walk::callIsEmpty },
                 { .name = "length", .meaning = &Walk::callLength },
                 { .name = "max", .meaning = &Walk::callMax },
@@ -1837,6 +1879,7 @@ namespace
         bool _isInCondition = false;        ///< Whether the condition of a clause is being evaluated.
         int _depth = 0;                     ///< In how many it is.
         Questions _result;                  ///< What is given back in the end.
+        Lists _lists { _result.terms };     ///< The lists among the values.
         /// Those found so far. Those without a mark are about conditions in other files.
         std::map<std::optional<MarkId>, std::vector<Question>> _questions;
         std::set<MarkId> _neededMarks;         ///< Those of each `requires`.

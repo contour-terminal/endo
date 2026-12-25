@@ -3,10 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <format>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <variant>
 
+#include <frontend/SourcePosition.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -37,6 +39,12 @@ namespace
                 });
         }
 
+        void found(syntax::Expr const& expr, syntax::Lambda const& lambda)
+        {
+            if (lambda.purpose == syntax::LambdaPurpose::Element)
+                _element = expr.range;
+        }
+
         /// Functions at the top level number their names from 0 again, so a name can replace a variable.
         void found(syntax::Pattern const& pattern, syntax::NamePattern const& /*node*/)
         {
@@ -52,10 +60,17 @@ namespace
             auto const variable = local == nullptr ? _variables.end() : _variables.find(local->local);
             if (variable == _variables.end() || functionsAround() <= variable->second.functions)
                 return;
-            _reports.error(
-                expr.range,
-                std::format("a function inside of its block cannot use the 'let mut' '{}'", name.name),
-                "use a 'ref'");
+            if (_element && startOf(*_element) <= startOf(expr.range)
+                && endOf(expr.range) <= endOf(*_element))
+                _reports.error(
+                    expr.range,
+                    std::format("the condition of an element cannot use the 'let mut' '{}'", name.name),
+                    "keep its value in a 'let' in front of it, and use that");
+            else
+                _reports.error(
+                    expr.range,
+                    std::format("a function inside of its block cannot use the 'let mut' '{}'", name.name),
+                    "use a 'ref'");
             // One `ref` solves all uses.
             _variables.erase(variable);
         }
@@ -85,6 +100,8 @@ namespace
         ResolvedFile const& _file;
         Reports& _reports;
         std::unordered_map<typedtree::LocalId, Variable> _variables; ///< Those defined so far.
+        /// The last condition of an element so far. For the program it is no function.
+        std::optional<SourceRange> _element;
     };
 } // namespace
 

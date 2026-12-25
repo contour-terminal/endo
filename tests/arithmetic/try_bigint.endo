@@ -16,5 +16,6 @@ println (tryBigint 42)
 println (tryBigint 2.75)
 println (tryBigint (-2.75))
 println (tryBigint 1e20)
-println (tryBigint (0.0 / 0.0))
+let zero = 0.0
+println (tryBigint (zero / zero))
 println (tryBigint (1.0 / 0.0))

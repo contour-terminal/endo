@@ -5,6 +5,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <agent/tools/HtmlUtils.hpp>
 #include <agent/tools/WebFetchTool.hpp>
@@ -85,25 +86,20 @@ auto WebFetchTool::execute(nlohmann::json const& arguments) -> std::expected<Too
     }
 
     // Perform HTTP request
-    auto request = http::HttpRequest {};
-    request.url = url;
-    request.method = http::HttpMethod::Get;
-    request.headers = { "User-Agent: Mozilla/5.0 (compatible; EndoShell/1.0)" };
-    request.timeout = _config.requestTimeout;
-    request.maxResponseSize = _config.maxContentSize;
-    request.followRedirects = true;
-
-    auto response = _httpClient.execute(request);
+    auto response = _httpClient.execute(requestFor(url, _config));
     if (!response.has_value())
         return std::unexpected(
             ToolError { .message = std::format("Request failed: {}", response.error().message) });
+
+    if (auto redirect = redirectIn(*response))
+        return *std::move(redirect);
 
     if (response->statusCode < 200 || response->statusCode >= 300)
         return std::unexpected(
             ToolError { .message = std::format("HTTP {} returned for {}", response->statusCode, url) });
 
     // Process content based on content type
-    auto const contentType = extractContentType(response->headers);
+    auto const contentType = headerValue(response->headers, "content-type");
     auto content = std::string {};
 
     if (contentType.find("text/html") != std::string::npos)
@@ -115,7 +111,7 @@ auto WebFetchTool::execute(nlohmann::json const& arguments) -> std::expected<Too
         try
         {
             auto const json = nlohmann::json::parse(response->body);
-            content = json.dump(2);
+            content = dumpJson(json, 2);
         }
         catch (nlohmann::json::exception const&)
         {
@@ -142,6 +138,31 @@ auto WebFetchTool::execute(nlohmann::json const& arguments) -> std::expected<Too
     }
 
     return ToolResult { .content = std::move(content), .isError = false };
+}
+
+auto WebFetchTool::requestFor(std::string url, WebFetchConfig const& config) -> http::HttpRequest
+{
+    auto request = http::HttpRequest {};
+    request.url = std::move(url);
+    request.method = http::HttpMethod::Get;
+    request.headers = { "User-Agent: Mozilla/5.0 (compatible; EndoShell/1.0)" };
+    request.timeout = config.requestTimeout;
+    request.maxResponseSize = config.maxContentSize;
+    // The user has allowed this address, and no other.
+    request.followRedirects = false;
+    return request;
+}
+
+auto WebFetchTool::redirectIn(http::HttpResponse const& response) -> std::optional<ToolResult>
+{
+    if (response.statusCode < 300 || response.statusCode >= 400)
+        return std::nullopt;
+    return ToolResult {
+        .content = std::format("HTTP {}: the page has moved to {}",
+                               response.statusCode,
+                               headerValue(response.headers, "location")),
+        .isError = true,
+    };
 }
 
 auto WebFetchTool::htmlToMarkdown(std::string_view html) -> std::string
@@ -326,7 +347,8 @@ auto WebFetchTool::htmlToMarkdown(std::string_view html) -> std::string
     return collapsed;
 }
 
-auto WebFetchTool::extractContentType(std::vector<std::string> const& headers) -> std::string
+auto WebFetchTool::headerValue(std::vector<std::string> const& headers, std::string_view wanted)
+    -> std::string
 {
     for (auto const& header: headers)
     {
@@ -336,7 +358,7 @@ auto WebFetchTool::extractContentType(std::vector<std::string> const& headers) -
             auto name = header.substr(0, colonPos);
             std::ranges::transform(
                 name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (name == "content-type")
+            if (name == wanted)
             {
                 auto const valueStart = header.find_first_not_of(" \t", colonPos + 1);
                 if (valueStart != std::string::npos)

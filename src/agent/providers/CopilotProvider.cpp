@@ -88,7 +88,7 @@ auto CopilotProvider::generate(std::span<ChatMessage const> messages,
         .url = std::format("{}/chat/completions", CopilotApiBaseUrl),
         .method = http::HttpMethod::Post,
         .headers = std::move(headers),
-        .body = requestBody.dump(),
+        .body = dumpJson(requestBody),
     };
 
     auto result = GenerateResult {};

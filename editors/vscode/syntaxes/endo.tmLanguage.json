@@ -367,6 +367,10 @@
           "match": "(?<![\\w'.])(requires|ensures|decreases|invariant)(?![\\w'])(?=[ \\t]+[\\w(\\\"'$\\[!-]|[ \\t]*$)"
         },
         {
+          "name": "keyword.other.collected.endo",
+          "match": "(?<![\\w'.])gc(?=[ \\t]+type(?![\\w']))"
+        },
+        {
           "name": "keyword.other.assertion.endo",
           "match": "(?<![\\w'.])(assert|assume)(?![\\w'])(?=[ \\t]+[\\w(\\\"'$\\[!-]|[ \\t]*$)"
         },

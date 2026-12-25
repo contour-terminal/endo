@@ -5,7 +5,7 @@
 #
 # Run via:
 #   cmake -DENDO=<endo> -DFILE=<file> -DEXPECT_EXIT=<code> -DEXPECT_TEXT=<regex> \
-#         [-DOUTPUT=unread] -P cmake/tests/TestEngineOption.cmake
+#         [-DOUTPUT=unread] [-DOPTION=<option of endo>] -P cmake/tests/TestEngineOption.cmake
 #
 # The program gets the arguments `first` and `second one`. With OUTPUT=unread, nobody reads the standard output.
 
@@ -20,7 +20,7 @@ if(OUTPUT STREQUAL "unread")
     set(_reader COMMAND "${CMAKE_COMMAND}" -E true)
 endif()
 execute_process(
-    COMMAND "${ENDO}" "${FILE}" first "second one"
+    COMMAND "${ENDO}" ${OPTION} "${FILE}" first "second one"
     ${_reader}
     RESULTS_VARIABLE _exits
     OUTPUT_VARIABLE _output

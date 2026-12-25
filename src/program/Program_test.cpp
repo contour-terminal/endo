@@ -7,6 +7,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <string>
@@ -29,6 +30,7 @@
 #include <runtime/Session.hpp>
 #include <runtime/SharedRuntime.hpp>
 #include <typedtree/Tree.hpp>
+#include <verifier/Solver.hpp>
 
 using namespace endo;
 
@@ -126,6 +128,117 @@ TEST_CASE("Program.a_source_runs")
 {
     CHECK(outcomeOf("let twice (x: i32) = i64 x * 2\nprintln (twice 21)\nprintln \"end\"")
           == "42\nend\nexit 0");
+}
+
+namespace
+{
+
+/// Gives the same verdict for every question.
+class ScriptedSolver final: public verifier::Solver
+{
+  public:
+    explicit ScriptedSolver(verifier::Answer answer): _answer { answer } {}
+
+    [[nodiscard]] std::string identity() const override { return "scripted"; }
+
+    [[nodiscard]] std::expected<verifier::Verdict, verifier::SolverError> decide(
+        verifier::Terms const& /*terms*/, verifier::Question const& /*question*/) override
+    {
+        return verifier::Verdict { .answer = _answer, .example = {}, .reason = "it took too long" };
+    }
+
+  private:
+    verifier::Answer _answer;
+};
+
+/// @return The messages for a source that is compiled with a solver that always says the same; empty if there
+/// is a
+///         program.
+[[nodiscard]] std::string messagesFor(std::string source,
+                                      proving::ProofDemand demand,
+                                      verifier::Answer answer)
+{
+    auto files = moduleFiles();
+    files.addFile("/w/Half.endo", "let half (n: i64): i64 = n / 2\n");
+    files.addFile("/w/Uses.endo", "import Half\nlet quarter (n: i64): i64 = Half.half n\n");
+    files.addFile("/w/Proven.endo", "requires proof\nlet third (n: i64): i64 = n / 3\n");
+    auto modules = frontend::FileModuleSource { files, {} };
+    auto const result = program::compile(
+        "/w/t.endo",
+        std::move(source),
+        modules,
+        program::EmbeddedLibrary::instance(),
+        frontend::DefaultEffectChecks,
+        codegen::InterruptChecks::InLongRuns,
+        { .demand = demand, .solver = [&] { return std::make_unique<ScriptedSolver>(answer); } });
+    if (result)
+        return {};
+    CHECK(result.error().kind == program::RejectionKind::NotProven);
+    auto text = std::string {};
+    for (auto const& each: result.error().diagnostics)
+        text += program::toLine(each) + "\n";
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("Program.what_needs_a_proof_does_not_run_without_one")
+{
+    using proving::ProofDemand;
+    using verifier::Answer;
+    constexpr auto Plain = "uses console\nlet f (n: i64): i64 = n / 2\nprintln (f 4)\n";
+    constexpr auto Asking = "uses console\nrequires proof\nlet f (n: i64): i64 = n / 2\nprintln (f 4)\n";
+
+    // Only who asks for a proof needs one.
+    CHECK(messagesFor(Plain, ProofDemand::WhereAsked, Answer::Unknown).empty());
+    CHECK(messagesFor(Plain, ProofDemand::WholeProgram, Answer::Unknown).starts_with("/w/t.endo:2:23: "));
+    CHECK(messagesFor(Asking, ProofDemand::WhereAsked, Answer::Unknown).starts_with("/w/t.endo:3:23: "));
+    CHECK(messagesFor(Plain, ProofDemand::WholeProgram, Answer::Proven).empty());
+    CHECK(messagesFor(Asking, ProofDemand::WhereAsked, Answer::Proven).empty());
+}
+
+TEST_CASE("Program.a_proof_covers_the_modules_that_a_file_needs")
+{
+    using proving::ProofDemand;
+    using verifier::Answer;
+    auto const wrongIn = [](std::string source) {
+        return messagesFor(std::move(source), ProofDemand::WhereAsked, Answer::Unknown);
+    };
+    // Also those that it needs only through another one
+    CHECK(wrongIn("requires proof\nimport Uses\nlet a = Uses.quarter 8\n").contains("Half.endo:1:26: "));
+    // A module that asks for it needs it in every program, and nothing else does.
+    auto const ofModule = wrongIn("import Proven\nlet a = Proven.third 9 / 2\n");
+    CHECK(ofModule.contains("Proven.endo:2:27: "));
+    CHECK_FALSE(ofModule.contains("t.endo"));
+}
+
+TEST_CASE("Program.a_proof_rests_on_nothing_that_is_not_proven")
+{
+    using proving::ProofDemand;
+    using verifier::Answer;
+    auto const wrongIn = [](std::string source, Answer answer) {
+        return messagesFor(std::move(source), ProofDemand::WhereAsked, answer);
+    };
+    CHECK(
+        wrongIn("requires proof\nlet f (n: i64) =\n    assume n > 0 because \"so\"\n    n\n", Answer::Unknown)
+            .contains("nothing proves this 'assume'"));
+    CHECK(
+        wrongIn("requires proof\nlet rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)\n", Answer::Proven)
+            .contains("nothing proves that 'f' ends"));
+    // Who says so may go on for ever.
+    CHECK(wrongIn("requires proof\nlet rec f (n: i64): i64 uses diverge\n  = f n\n", Answer::Proven).empty());
+}
+
+TEST_CASE("Program.without_a_solver_nothing_is_proven")
+{
+    auto const files = moduleFiles();
+    auto modules = frontend::FileModuleSource { files, {} };
+    auto const result = program::compile(
+        "/w/t.endo", "requires proof\nlet a = 1\n", modules, program::EmbeddedLibrary::instance());
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().kind == program::RejectionKind::NotProven);
+    CHECK(program::toLine(result.error().diagnostics.front())
+              .starts_with("/w/t.endo:1:1: nothing can be proven: "));
 }
 
 TEST_CASE("Program.the_functions_for_commands_can_be_called")
@@ -300,6 +413,6 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     CHECK(outcomeOf("type Port<'n: i64> = i64 where self > 'n\nlet p: option<Port<5>> = tryPort 1")
               .starts_with("rejected 1\n/w/t.endo:2:"));
     // Those that only the code generator refuses.
-    CHECK(kindOf("let x: list<(i64 where self > 0)> = [5]\nprintln x")
+    CHECK(kindOf("let x: option<(i64 where self > 0)> = Some 5\nprintln x")
           == program::RejectionKind::NotSupported);
 }
