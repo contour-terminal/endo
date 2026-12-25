@@ -498,6 +498,13 @@ if(ENDO_TESTING)
                 --endo-path $<TARGET_FILE:endo-bin> --count 300 --reasons
         )
         set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
+        # Random functions with 'mut': what counts as proven never fails when it runs.
+        add_test(
+            NAME check-random-proofs
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-proofs.py
+                --endo-path $<TARGET_FILE:endo-bin> --count 60 --reasons
+        )
+        set_tests_properties(check-random-proofs PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)

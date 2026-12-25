@@ -110,6 +110,13 @@ TEST_CASE("Lending: programs that are right")
         "let f () =\n    let mut a = make 1\n    let mut b = make 2\n    swap (mut a) (mut b)",
         // The function starts when all arguments are there
         "let f () =\n    let mut t = make 1\n    changeBy (mut t) (look t + 1)",
+        // A value without an owner is given as it is now.
+        "let f () =\n    let mut n = 1\n    let add (a: mut i64) (b: i64) = a <- a + b\n    add (mut n) n",
+        "let f () =\n    let mut t = make 1\n    changeBy (mut t) t.n\n    take t",
+        R"(let f () =
+    let mut xs = [1]
+    let add (a: mut list<i64>) (b: list<i64>) = a <- a @ b
+    add (mut xs) xs)",
         // The function in the argument has returned when the other one starts.
         R"(let f () =
     let mut n = 0
