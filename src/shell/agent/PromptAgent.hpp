@@ -7,6 +7,7 @@
 #include <shell/interactive/AgentMode.hpp>
 
 #include <core/async/Task.hpp>
+#include <core/platform/FileSystem.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 #include <core/tui/Terminal.hpp>
 #include <core/tui/runtime/TuiRuntime.hpp>

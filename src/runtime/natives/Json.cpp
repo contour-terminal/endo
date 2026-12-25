@@ -13,7 +13,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
-#include <runtime/FloatFunctions.hpp>
+#include <runtime/FloatText.hpp>
 #include <runtime/natives/Json.hpp>
 
 namespace endo::runtime::natives

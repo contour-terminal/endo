@@ -26,15 +26,15 @@ namespace endo::agentmode
 /// What a headless agent works with; all of it must outlive the run.
 struct HeadlessParts
 {
-    agent::LlmProvider& provider;           ///< The model.
-    http::HttpClient const& httpClient;     ///< For the tools of the web.
-    agent::AgentConfig const& config;       ///< The settings of the user.
-    AgentContext const& context;            ///< About the project.
-    agent::ShellExecuteCallback runLine;    ///< Runs a line of Endo.
-    agent::CommandPlace place;              ///< Where such a line runs, and the files of the tools are.
-    std::function<bool()> isCancelled = {}; ///< Whether the user has ended the run.
-    std::ostream& out;                      ///< Gets the answer, or the JSON.
-    std::ostream& err;                      ///< Gets what was refused, and errors.
+    agent::LlmProvider& provider;                ///< The model.
+    http::HttpClient const& httpClient;          ///< For the tools of the web.
+    agent::AgentConfig const& config;            ///< The settings of the user.
+    AgentContext const& context;                 ///< About the project.
+    agent::ShellExecuteCallback runLine;         ///< Runs a line of Endo.
+    agent::CommandPlace place;                   ///< Where such a line runs, and the files of the tools are.
+    std::function<bool()> isCancelled = nullptr; ///< Whether the user has ended the run.
+    std::ostream& out;                           ///< Gets the answer, or the JSON.
+    std::ostream& err;                           ///< Gets what was refused, and errors.
 };
 
 /// Runs one prompt until the model has answered.

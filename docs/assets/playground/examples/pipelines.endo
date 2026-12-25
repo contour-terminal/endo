@@ -1,0 +1,9 @@
+# description: Pipelines
+# expect: [9; 16; 25]
+# expect: 50
+uses console
+
+let squares = [1..5] |> map (fun x -> x * x) |> filter (_ > 5)
+
+println squares
+println (sum squares)
