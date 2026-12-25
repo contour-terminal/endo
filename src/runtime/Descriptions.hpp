@@ -167,7 +167,7 @@ struct Crossing<Anything>
     static std::string name() { return "'a"; }
 
     template <typename Reader>
-    static Anything readGeneric(Reader const& /*reader*/, typename Reader::Value const& /*value*/)
+    static Anything readGeneric(Reader const& /*reader*/, Reader::Value const& /*value*/)
     {
         return {};
     }
@@ -203,13 +203,13 @@ struct Crossing<int64_t>
     static std::string name() { return "i64"; }
 
     template <typename Reader>
-    static int64_t read(Reader const& reader, typename Reader::Value const& value)
+    static int64_t read(Reader const& reader, Reader::Value const& value)
     {
         return reader.integer(value);
     }
 
     template <typename Reader>
-    static int64_t readGeneric(Reader const& reader, typename Reader::Value const& value)
+    static int64_t readGeneric(Reader const& reader, Reader::Value const& value)
     {
         return read(reader, reader.field(value, 0));
     }
@@ -234,13 +234,13 @@ struct Crossing<std::string>
     static std::string name() { return "str"; }
 
     template <typename Reader>
-    static std::string read(Reader const& reader, typename Reader::Value const& value)
+    static std::string read(Reader const& reader, Reader::Value const& value)
     {
         return reader.text(value);
     }
 
     template <typename Reader>
-    static std::string readGeneric(Reader const& reader, typename Reader::Value const& value)
+    static std::string readGeneric(Reader const& reader, Reader::Value const& value)
     {
         return reader.text(value);
     }
@@ -257,17 +257,17 @@ struct Crossing<std::vector<T>>
     static std::string name() { return std::format("list<{}>", Crossing<T>::name()); }
 
     template <typename Reader>
-    static std::vector<T> read(Reader const& reader, typename Reader::Value const& value)
+    static std::vector<T> read(Reader const& reader, Reader::Value const& value)
     {
         auto result = std::vector<T> {};
-        reader.forEach(value, [&](typename Reader::Value const& element) {
+        reader.forEach(value, [&](Reader::Value const& element) {
             result.push_back(Crossing<T>::readGeneric(reader, element));
         });
         return result;
     }
 
     template <typename Reader>
-    static std::vector<T> readGeneric(Reader const& reader, typename Reader::Value const& value)
+    static std::vector<T> readGeneric(Reader const& reader, Reader::Value const& value)
     {
         return read(reader, value);
     }
@@ -348,7 +348,7 @@ struct RecordCrossing
     }
 
     template <typename Reader>
-    static T read(Reader const& reader, typename Reader::Value const& value)
+    static T read(Reader const& reader, Reader::Value const& value)
     {
         auto result = T {};
         // The first field is the descriptor.
@@ -358,7 +358,7 @@ struct RecordCrossing
     }
 
     template <typename Reader>
-    static T readGeneric(Reader const& reader, typename Reader::Value const& value)
+    static T readGeneric(Reader const& reader, Reader::Value const& value)
     {
         return read(reader, value);
     }
@@ -371,7 +371,7 @@ struct RecordCrossing
 
   private:
     template <typename Reader, typename Member>
-    static void readMember(Member& member, Reader const& reader, typename Reader::Value const& field)
+    static void readMember(Member& member, Reader const& reader, Reader::Value const& field)
     {
         // A number has no box in a field that is declared as one.
         member = Crossing<Member>::read(reader, field);
