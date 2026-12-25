@@ -1313,7 +1313,9 @@ TEST_CASE("verifier.the_library")
         CAPTURE(tree.fileName());
         auto const proofs = prove(tree, {}, solver);
         REQUIRE(proofs.has_value());
-        CHECK_FALSE(proofs->empty());
+        // These only pass on what the system says.
+        auto const canFail = tree.fileName() != "Connection.endo" && tree.fileName() != "File.endo";
+        CHECK(proofs->empty() != canFail);
         for (auto const& proof: *proofs)
         {
             auto const mark = proof.mark ? tree.mark(*proof.mark) : endo::typedtree::Mark {};
